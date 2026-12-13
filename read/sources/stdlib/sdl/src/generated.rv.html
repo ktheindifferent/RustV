@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/generated.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/generated.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/generated.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+
+<span class="tok-keyword">use</span> native;
+
+<span class="tok-comment">// SDL 3.4.14 generates seven copies of each of 24 format pairs.</span>
+<span class="tok-comment">// Describe a match with the same three choices the table encodes.</span>
+<span class="tok-comment">// Bit 0 scales the source, bit 1 modulates it, bit 2 reads the destination.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">generated_target</span>(<span class="tok-type">int</span> format) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> format == <span class="tok-number">0x16161804</span> || format == <span class="tok-number">0x16561804</span> ||
+           format == <span class="tok-number">0x16362004</span> || format == <span class="tok-number">0x16762004</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_generated_mode</span>(<span class="tok-type">int</span> src, <span class="tok-type">int</span> dst, <span class="tok-type">int</span> flags) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> !<span class="tok-method">generated_target</span>(dst) || flags &amp; <span class="tok-number">1024</span> != <span class="tok-number">0</span> ||
+       (!<span class="tok-method">generated_target</span>(src) &amp;&amp; src != <span class="tok-number">0x16462004</span> &amp;&amp; src != <span class="tok-number">0x16862004</span>) { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">let</span> modulate = <span class="tok-keyword">if</span> flags &amp; <span class="tok-number">3</span> != <span class="tok-number">0</span> { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+    <span class="tok-keyword">let</span> blend = <span class="tok-keyword">if</span> flags &amp; <span class="tok-number">0x3f0</span> != <span class="tok-number">0</span> { <span class="tok-number">4</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+    <span class="tok-comment">// With no relevant flags, the first matching entry is plain scale.</span>
+    <span class="tok-keyword">let</span> scale = <span class="tok-keyword">if</span> flags &amp; <span class="tok-number">2048</span> != <span class="tok-number">0</span> || (modulate | blend) == <span class="tok-number">0</span> { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+    <span class="tok-keyword">return</span> scale | modulate | blend;
+}
+
+<span class="tok-comment">// Rotate any low alpha byte to the top and align R and B with the</span>
+<span class="tok-comment">// destination. Carry both the source alpha and the masked tint as AABBGGRR</span>
+<span class="tok-comment">// or AARRGGBB for the rest of the operation, regardless of host byte order.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">GeneratedPlan</span>(<span class="tok-type">bool</span> direct, <span class="tok-type">bool</span> low, <span class="tok-type">Exchange</span> exchange, <span class="tok-type">int</span> mask, <span class="tok-type">int</span> tint, <span class="tok-type">int</span> blend);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">generated_blue</span>(<span class="tok-type">int</span> format) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> format == <span class="tok-number">0x16561804</span> || format == <span class="tok-number">0x16762004</span> || format == <span class="tok-number">0x16862004</span>;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">generated_plan</span>(<span class="tok-type">int</span> source, <span class="tok-type">int</span> target, <span class="tok-type">SdlCopy</span> op, <span class="tok-type">int</span> mode) -&gt; <span class="tok-type">GeneratedPlan</span> {
+    <span class="tok-keyword">let</span> low = source == <span class="tok-number">0x16462004</span> || source == <span class="tok-number">0x16862004</span>;
+    <span class="tok-keyword">let</span> alpha = source == <span class="tok-number">0x16161804</span> || source == <span class="tok-number">0x16561804</span>;
+    <span class="tok-keyword">let</span> mask = <span class="tok-keyword">if</span> target == <span class="tok-number">0x16161804</span> || target == <span class="tok-number">0x16561804</span> { <span class="tok-number">0xffffff</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0xffffffff</span> };
+    <span class="tok-keyword">let</span> swap = <span class="tok-keyword">if</span> <span class="tok-method">generated_blue</span>(source) == <span class="tok-method">generated_blue</span>(target) { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">255</span> };
+    <span class="tok-keyword">let</span> exchange = <span class="tok-type">Exchange</span>(swap, <span class="tok-number">0xffffffff</span>, <span class="tok-keyword">if</span> alpha { <span class="tok-number">0xff000000</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> });
+    <span class="tok-keyword">let</span> rgb = <span class="tok-keyword">if</span> op.flags &amp; <span class="tok-number">1</span> == <span class="tok-number">0</span> { <span class="tok-number">0xffffff00</span> } <span class="tok-keyword">else</span> { op.tint &amp; <span class="tok-number">0xffffff00</span> };
+    <span class="tok-keyword">let</span> a = <span class="tok-keyword">if</span> op.flags &amp; <span class="tok-number">2</span> == <span class="tok-number">0</span> { <span class="tok-number">255</span> } <span class="tok-keyword">else</span> { op.tint &amp; <span class="tok-number">255</span> };
+    <span class="tok-keyword">let</span> tint = (a &lt;&lt; <span class="tok-number">24</span>) | ((<span class="tok-keyword">if</span> <span class="tok-method">generated_blue</span>(target) { <span class="tok-method">blit_swap</span>(rgb) } <span class="tok-keyword">else</span> { rgb }) &gt;&gt; <span class="tok-number">8</span>);
+    <span class="tok-keyword">return</span> <span class="tok-type">GeneratedPlan</span>(mode == <span class="tok-number">1</span> &amp;&amp; source == target, low, exchange, mask, tint, op.flags &amp; <span class="tok-number">0x3f0</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">generated_color</span>(<span class="tok-type">int</span> src, <span class="tok-type">GeneratedPlan</span> op) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> rotate = <span class="tok-keyword">if</span> op.low { (src &gt;&gt; <span class="tok-number">8</span>) | ((src &amp; <span class="tok-number">255</span>) &lt;&lt; <span class="tok-number">24</span>) } <span class="tok-keyword">else</span> { src };
+    <span class="tok-keyword">let</span> word = <span class="tok-method">exchange_rgb</span>(rotate, op.exchange);
+    <span class="tok-keyword">if</span> op.tint == <span class="tok-number">0xffffffff</span> { <span class="tok-keyword">return</span> word; }
+    <span class="tok-keyword">let</span> a = (word &gt;&gt; <span class="tok-number">24</span>) * (op.tint &gt;&gt; <span class="tok-number">24</span>) / <span class="tok-number">255</span>;
+    <span class="tok-keyword">let</span> x = ((word &gt;&gt; <span class="tok-number">16</span>) &amp; <span class="tok-number">255</span>) * ((op.tint &gt;&gt; <span class="tok-number">16</span>) &amp; <span class="tok-number">255</span>) / <span class="tok-number">255</span>;
+    <span class="tok-keyword">let</span> y = ((word &gt;&gt; <span class="tok-number">8</span>) &amp; <span class="tok-number">255</span>) * ((op.tint &gt;&gt; <span class="tok-number">8</span>) &amp; <span class="tok-number">255</span>) / <span class="tok-number">255</span>;
+    <span class="tok-keyword">let</span> z = (word &amp; <span class="tok-number">255</span>) * (op.tint &amp; <span class="tok-number">255</span>) / <span class="tok-number">255</span>;
+    <span class="tok-keyword">return</span> (a &lt;&lt; <span class="tok-number">24</span>) | (x &lt;&lt; <span class="tok-number">16</span>) | (y &lt;&lt; <span class="tok-number">8</span>) | z;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">generated_copy</span>(<span class="tok-type">int</span> src, <span class="tok-type">GeneratedPlan</span> op) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> op.direct { <span class="tok-keyword">return</span> src; }
+    <span class="tok-keyword">return</span> <span class="tok-method">generated_color</span>(src, op) &amp; op.mask;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">generated_lane</span>(<span class="tok-type">int</span> src, <span class="tok-type">int</span> dst, <span class="tok-type">int</span> a, <span class="tok-type">int</span> blend) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> s = src &amp; <span class="tok-number">255</span>;
+    <span class="tok-keyword">let</span> d = dst &amp; <span class="tok-number">255</span>;
+    <span class="tok-keyword">let</span> rest = d * (<span class="tok-number">255</span> - a) / <span class="tok-number">255</span>;
+    <span class="tok-keyword">let</span> value = <span class="tok-keyword">match</span> blend {
+        <span class="tok-number">16</span> { (s * a / <span class="tok-number">255</span>) + rest }
+        <span class="tok-number">32</span> { s + rest }
+        <span class="tok-number">64</span> { (s * a / <span class="tok-number">255</span>) + d }
+        <span class="tok-number">128</span> { s + d }
+        <span class="tok-number">256</span> { (s * d / <span class="tok-number">255</span>) }
+        <span class="tok-comment">// SDL&#39;s generated MUL path truncates each product separately.</span>
+        <span class="tok-comment">// The slow blit instead divides the sum of the two products.</span>
+        <span class="tok-number">512</span> { (s * d / <span class="tok-number">255</span>) + rest }
+        _ { d }
+    };
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> value &gt; <span class="tok-number">255</span> { <span class="tok-number">255</span> } <span class="tok-keyword">else</span> { value };
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">generated_mix</span>(<span class="tok-type">int</span> src, <span class="tok-type">int</span> dst, <span class="tok-type">GeneratedPlan</span> op) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> color = <span class="tok-method">generated_color</span>(src, op);
+    <span class="tok-keyword">let</span> a = color &gt;&gt; <span class="tok-number">24</span>;
+    <span class="tok-keyword">let</span> old = dst &gt;&gt; <span class="tok-number">24</span>;
+    <span class="tok-keyword">let</span> out = <span class="tok-keyword">if</span> op.blend == <span class="tok-number">16</span> || op.blend == <span class="tok-number">32</span> { a + (<span class="tok-number">255</span> - a) * old / <span class="tok-number">255</span> } <span class="tok-keyword">else</span> { old };
+    <span class="tok-keyword">let</span> x = <span class="tok-method">generated_lane</span>(color &gt;&gt; <span class="tok-number">16</span>, dst &gt;&gt; <span class="tok-number">16</span>, a, op.blend);
+    <span class="tok-keyword">let</span> y = <span class="tok-method">generated_lane</span>(color &gt;&gt; <span class="tok-number">8</span>, dst &gt;&gt; <span class="tok-number">8</span>, a, op.blend);
+    <span class="tok-keyword">let</span> z = <span class="tok-method">generated_lane</span>(color, dst, a, op.blend);
+    <span class="tok-keyword">return</span> ((out &lt;&lt; <span class="tok-number">24</span>) | (x &lt;&lt; <span class="tok-number">16</span>) | (y &lt;&lt; <span class="tok-number">8</span>) | z) &amp; op.mask;
+}
+
+<span class="tok-comment">// Nearest-neighbor sampling uses the midpoint of each fixed-point step.</span>
+<span class="tok-comment">// Pitches may run in either direction. A non-blending copy must never</span>
+<span class="tok-comment">// read the old destination. Unscaled rows use a single bounds check.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_blit_generated</span>(native.<span class="tok-type">View</span> src, <span class="tok-type">SdlRows</span> from, <span class="tok-type">int</span> sf,
+                             native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlRows</span> to, <span class="tok-type">int</span> df, <span class="tok-type">SdlCopy</span> op) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> mode = <span class="tok-method">sdl_generated_mode</span>(sf, df, op.flags);
+    <span class="tok-keyword">if</span> mode == <span class="tok-number">0</span> || !<span class="tok-method">blit_valid</span>(from.plane, <span class="tok-number">4</span>, native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(src)) ||
+       !<span class="tok-method">blit_valid</span>(to.plane, <span class="tok-number">4</span>, native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(dst)) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> w = to.plane.width;
+    <span class="tok-keyword">let</span> h = to.plane.height;
+    <span class="tok-keyword">if</span> mode &amp; <span class="tok-number">1</span> == <span class="tok-number">0</span> &amp;&amp; (from.plane.width != w || from.plane.height != h) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> plan = <span class="tok-method">generated_plan</span>(sf, df, op, mode);
+    <span class="tok-keyword">let</span> mix = mode &amp; <span class="tok-number">4</span> != <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> dx = (from.plane.width &lt;&lt; <span class="tok-number">16</span>) / w;
+    <span class="tok-keyword">let</span> dy = (from.plane.height &lt;&lt; <span class="tok-number">16</span>) / h;
+    <span class="tok-keyword">let</span> before = native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(dst);
+    <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..h {
+        <span class="tok-keyword">let</span> row = <span class="tok-method">blit_row</span>(from, (dy / <span class="tok-number">2</span> + dy * y) &gt;&gt; <span class="tok-number">16</span>);
+        <span class="tok-keyword">let</span> target = <span class="tok-method">blit_row</span>(to, y);
+        <span class="tok-keyword">if</span> from.plane.width == w {
+            <span class="tok-keyword">let</span> input = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size."><span class="tok-method">slice</span></a>(src, row, w * <span class="tok-number">4</span>);
+            <span class="tok-keyword">let</span> output = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer."><span class="tok-method">region</span></a>(dst, target, w * <span class="tok-number">4</span>);
+            <span class="tok-keyword">if</span> mix { native.<a class="code-ref" href="../../../../module-native.html#native.combine_words" title="Read both the incoming word and the current output word, then call convert(input, previous, state)."><span class="tok-method">combine_words</span></a>(input, <span class="tok-number">4</span>, output, <span class="tok-number">4</span>, plan, generated_mix); }
+            <span class="tok-keyword">else</span> { native.<a class="code-ref" href="../../../../module-native.html#native.map_words" title="Read read bytes per input word, call convert(word, state) and store the low write bytes of the result in host byte order."><span class="tok-method">map_words</span></a>(input, <span class="tok-number">4</span>, output, <span class="tok-number">4</span>, plan, generated_copy); }
+            <span class="tok-keyword">continue</span>;
+        }
+        <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">0</span>..w {
+            <span class="tok-keyword">let</span> word = native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int."><span class="tok-method">u32</span></a>(src, row + (((dx / <span class="tok-number">2</span> + dx * x) &gt;&gt; <span class="tok-number">16</span>) * <span class="tok-number">4</span>));
+            <span class="tok-keyword">let</span> pos = target + <span class="tok-number">4</span> * x;
+            <span class="tok-keyword">let</span> value = <span class="tok-keyword">if</span> mix { <span class="tok-method">generated_mix</span>(word, native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(before, pos), plan) }
+                        <span class="tok-keyword">else</span> { <span class="tok-method">generated_copy</span>(word, plan) };
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order."><span class="tok-method">put_u32</span></a>(dst, pos, value);
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

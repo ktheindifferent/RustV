@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tools/rustv_sdl.py · RustV 0.0.2</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/tools/rustv_sdl.py" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../sdl.html#build-from-source">← RustV-SDL</a></div><h1 class="read-file">tools/rustv_sdl.py</h1><pre><code tabindex="0">&quot;&quot;&quot;Verify the downstream SDL files used by LanternEngine or import a pinned tree.&quot;&quot;&quot;
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+PORT = ROOT / &quot;stdlib/sdl&quot;
+LOCK = ROOT / &quot;stdlib/sdl.lock&quot;
+VERSION = &quot;3.4.14&quot;
+UPSTREAM = &quot;147a8ee32dbf9ac02f3794964490687b6bbda1bc&quot;
+TREE = &quot;727f1804f6c7ca819501f20a402a6e4f821272e9&quot;
+
+
+def contents(folder):
+    files = {}
+    if folder.is_symlink() or not folder.is_dir():
+        raise ValueError(f&quot;invalid RustV-SDL tree {folder}&quot;)
+    for source in sorted(folder.rglob(&quot;*&quot;)):
+        if source.is_symlink():
+            raise ValueError(f&quot;unexpected symlink {source}&quot;)
+        if source.is_file():
+            files[source.relative_to(folder).as_posix()] = source.read_bytes()
+    return files
+
+
+def digest(files):
+    # Include names and lengths. A rename, addition or deletion also changes the lock.
+    result = hashlib.sha256()
+    for name, data in sorted(files.items()):
+        result.update(name.encode() + b&quot;\0&quot; + len(data).to_bytes(8, &quot;big&quot;) + data)
+    return result.hexdigest()
+
+
+def verify():
+    lock = tomllib.loads(LOCK.read_text())
+    if (lock.get(&quot;sdl&quot;) != VERSION or lock.get(&quot;upstream&quot;) != UPSTREAM
+            or not re.fullmatch(&quot;[a-f0-9]{40}&quot;, lock.get(&quot;revision&quot;, &quot;&quot;))
+            or lock.get(&quot;sha256&quot;) != digest(contents(PORT))):
+        raise ValueError(&quot;RustV-SDL sources differ from stdlib/sdl.lock&quot;)
+    return lock
+
+
+def configure(build, engine, env):
+    &quot;&quot;&quot;Select the downstream sources while preserving the engine&#x27;s Linux settings.&quot;&quot;&quot;
+    lock = verify()
+    compiler = build / &quot;rustv1&quot;
+    toolchain = build / &quot;rustv-sdl.cmake&quot;
+
+    def literal(path):
+        value = str(path)
+        if &quot;]===]&quot; in value:
+            raise ValueError(&quot;unsupported CMake source path&quot;)
+        return f&quot;[===[{value}]===]&quot;
+
+    loader = ROOT / &quot;tools/lantern_sdl.cmake&quot;
+    settings = &quot;\n&quot;.join([
+        f&quot;include({literal(engine / &#x27;build-support/linux-sdl.cmake&#x27;)})&quot;,
+        f&quot;set(RUSTV_COMPILER {literal(compiler)})&quot;,
+        f&quot;set(RUSTV_PORT_INCLUDE {literal(PORT / &#x27;cmake/RustVSDL.cmake&#x27;)})&quot;,
+        f&quot;set(CMAKE_PROJECT_SDL3_INCLUDE {literal(loader)})&quot;,
+        &#x27;set(SDL_SHARED OFF CACHE BOOL &quot;RustV SDK links static SDL3&quot; FORCE)&#x27;,
+        &quot;&quot;,
+    ])
+    if not toolchain.exists() or toolchain.read_text() != settings:
+        toolchain.write_text(settings)
+    host = subprocess.check_output([&quot;rustc&quot;, &quot;-vV&quot;], text=True)
+    triple = next(line[6:] for line in host.splitlines() if line.startswith(&quot;host: &quot;))
+    if &quot;linux&quot; not in triple:
+        raise RuntimeError(&quot;The native Lantern SDK currently builds on Linux&quot;)
+    for name in [triple, triple.replace(&quot;-&quot;, &quot;_&quot;)]:
+        env[&quot;CMAKE_TOOLCHAIN_FILE_&quot; + name] = str(toolchain)
+
+    # Cargo cannot see a CMake include outside its package. Bind the cache key
+    # to the exact downstream sources and compiler output, then verify that
+    # very object was copied into sdl3-sys&#x27;s static archive.
+    with tempfile.TemporaryDirectory(dir=build) as tmp:
+        archive = Path(tmp) / &quot;rustv_sdl.a&quot;
+        obj = Path(tmp) / &quot;rustv_sdl.o&quot;
+        subprocess.run([compiler, &quot;build-lib&quot;, *sorted((PORT / &quot;src&quot;).glob(&quot;*.rv&quot;)),
+                        &quot;-o&quot;, archive], check=True)
+        subprocess.run([&quot;cmake&quot;, &quot;-DAR=ar&quot;, f&quot;-DARCHIVE={archive}&quot;, f&quot;-DOBJECT={obj}&quot;,
+                        &quot;-P&quot;, PORT / &quot;cmake/Extract.cmake&quot;], check=True)
+        obj_hash = hashlib.sha256(obj.read_bytes()).hexdigest()
+    # Only SDL&#x27;s build script needs this key. Global Rust flags invalidate
+    # every dependency even when just one input adapter has changed.
+    inputs = [lock[&quot;sha256&quot;], obj_hash, settings, loader.read_text(), host,
+              (engine / &quot;build-support/linux-sdl.cmake&quot;).read_text()]
+    cache = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+    env[&quot;RUSTV_SDL_INPUT&quot;] = cache
+    print(f&quot;Building LanternEngine with RustV-SDL {VERSION} at {lock[&#x27;revision&#x27;]}&quot;, flush=True)
+    return cache, obj_hash
+
+
+def verify_binding(folder, obj_hash, cache):
+    binding, = folder.glob(&quot;libsdl3_sys-*.rlib&quot;)
+    files = subprocess.check_output([&quot;ar&quot;, &quot;t&quot;, binding], text=True).splitlines()
+    # Partial translations replace SDL_name.c with RustV_name.c. Independently
+    # list the expected modules here so omissions in CMake cannot go unnoticed.
+    overlays = {&quot;render&quot;, &quot;pixels&quot;, &quot;surface&quot;, &quot;audiocvt&quot;, &quot;audioqueue&quot;, &quot;gamepad&quot;,
+                &quot;events&quot;, &quot;windowevents&quot;, &quot;systime&quot;, &quot;timer&quot;,
+                &quot;keyboard&quot;, &quot;keymap&quot;, &quot;mouse&quot;, &quot;touch&quot;, &quot;pen&quot;, &quot;rotate&quot;, &quot;iostream&quot;}
+    whole = {&quot;time&quot;, &quot;categories&quot;, &quot;rect&quot;, &quot;mixer&quot;, &quot;wave&quot;, &quot;fillrect&quot;, &quot;bmp&quot;, &quot;triangle&quot;, &quot;blit_copy&quot;, &quot;blit_slow&quot;,
+             &quot;blit_0&quot;, &quot;blit_1&quot;, &quot;blit_N&quot;, &quot;blit_A&quot;, &quot;blit&quot;, &quot;blit_auto&quot;, &quot;RLEaccel&quot;, &quot;stretch&quot;, &quot;yuv&quot;, &quot;yuv_sw&quot;, &quot;audiotypecvt&quot;, &quot;audioresample&quot;,
+             &quot;drawpoint&quot;, &quot;drawline&quot;, &quot;blendpoint&quot;, &quot;blendline&quot;, &quot;blendfillrect&quot;,
+             &quot;crc16&quot;, &quot;crc32&quot;, &quot;murmur3&quot;, &quot;random&quot;}
+    expected = {&quot;rustv_sdl.o&quot;, &quot;RustV_stamp.c.o&quot;}
+    expected.update(f&quot;RustV_{name}.c.o&quot; for name in overlays)
+    expected.update(f&quot;{path.name}.o&quot; for path in (PORT / &quot;adapter&quot;).glob(&quot;*.c&quot;))
+    replaced = {f&quot;SDL_{name}.c.o&quot; for name in whole | overlays}
+    replaced.update(f&quot;yuv_rgb_{impl}.c.o&quot; for impl in (&quot;lsx&quot;, &quot;sse&quot;, &quot;std&quot;))
+    errors = [f&quot;{name} occurs {files.count(name)} times&quot;
+              for name in sorted(expected) if files.count(name) != 1]
+    errors.extend(f&quot;unexpected {name}&quot; for name in sorted(replaced.intersection(files)))
+    if errors:
+        raise RuntimeError(&quot;expected one RustV-SDL implementation in the SDL3 binding. &quot; + &quot;, &quot;.join(errors))
+    obj = subprocess.check_output([&quot;ar&quot;, &quot;p&quot;, binding, &quot;rustv_sdl.o&quot;])
+    if hashlib.sha256(obj).hexdigest() != obj_hash:
+        raise RuntimeError(&quot;the SDL3 binding contains stale RustV code&quot;)
+    stamp = subprocess.check_output([&quot;ar&quot;, &quot;p&quot;, binding, &quot;RustV_stamp.c.o&quot;])
+    if f&quot;RustV-SDL-{cache}\0&quot;.encode() not in stamp:
+        raise RuntimeError(&quot;the SDL3 binding contains stale RustV-SDL adapters&quot;)
+    lock = verify()
+    (folder / &quot;SDL&quot;).write_text(f&quot;RustV-SDL {VERSION} {lock[&#x27;revision&#x27;]}\n&quot;)
+    print(&quot;Verified the RustV-SDL object in the static LanternEngine binding&quot;)
+
+
+def refresh(repository, revision):
+    &quot;&quot;&quot;Read blobs from a specific downstream commit. Never touch its checkout.&quot;&quot;&quot;
+    if not re.fullmatch(&quot;[a-f0-9]{40}&quot;, revision):
+        raise ValueError(&quot;expected a full commit ID&quot;)
+
+    def git(*args):
+        return subprocess.check_output([&quot;git&quot;, &quot;-C&quot;, repository, *args])
+
+    if (git(&quot;cat-file&quot;, &quot;-t&quot;, revision).strip() != b&quot;commit&quot;
+            or git(&quot;rev-parse&quot;, revision + &quot;:upstream&quot;).decode().strip() != TREE):
+        raise ValueError(&quot;expected a RustV-SDL commit with the original upstream release&quot;)
+    files = {}
+    for entry in git(&quot;ls-tree&quot;, &quot;-r&quot;, &quot;-z&quot;, revision + &quot;:port&quot;).split(b&quot;\0&quot;):
+        if not entry:
+            continue
+        details, path = entry.split(b&quot;\t&quot;, 1)
+        mode, kind, obj = details.split()
+        name = path.decode(&quot;ascii&quot;)
+        if (mode != b&quot;100644&quot; or kind != b&quot;blob&quot; or &quot;..&quot; in name
+                or not re.fullmatch(r&quot;LICENSE(?:\.(?:rotate|yuv2rgb))?\.txt|(?:adapter|cmake|src)/[A-Za-z0-9_.-]+&quot;, name)):
+            raise ValueError(f&quot;unexpected RustV-SDL entry {name}&quot;)
+        files[name] = git(&quot;cat-file&quot;, &quot;blob&quot;, obj)
+    if files.get(&quot;LICENSE.txt&quot;) != git(&quot;show&quot;, revision + &quot;:upstream/LICENSE.txt&quot;):
+        raise ValueError(&quot;missing or altered SDL license&quot;)
+    if &quot;src/rotate.rv&quot; in files:
+        header = git(&quot;show&quot;, revision + &quot;:upstream/src/video/SDL_rotate.c&quot;).split(b&quot;#include&quot;, 1)[0]
+        if files.get(&quot;LICENSE.rotate.txt&quot;) != header:
+            raise ValueError(&quot;missing or altered SDL_gfx rotation license&quot;)
+    if &quot;src/video_decode.rv&quot; in files:
+        notice = git(&quot;show&quot;, revision + &quot;:upstream/src/video/yuv2rgb/LICENSE&quot;)
+        if files.get(&quot;LICENSE.yuv2rgb.txt&quot;) != notice:
+            raise ValueError(&quot;missing or altered yuv2rgb license&quot;)
+    if PORT.exists() or LOCK.exists():
+        verify()  # Preserve local edits before replacing a previous pinned tree.
+    if PORT.is_symlink():
+        raise ValueError(&quot;cannot replace a symlink&quot;)
+    with tempfile.TemporaryDirectory(dir=PORT.parent) as tmp:
+        new = Path(tmp) / &quot;new&quot;
+        for name, data in files.items():
+            target = new / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        lock = Path(tmp) / &quot;sdl.lock&quot;
+        keys = dict(sdl=VERSION, upstream=UPSTREAM, revision=revision, sha256=digest(files))
+        lock.write_text(&quot;&quot;.join(f&quot;{key} = {json.dumps(value)}\n&quot; for key, value in keys.items()))
+        if PORT.exists():
+            PORT.rename(Path(tmp) / &quot;previous&quot;)
+        new.rename(PORT)
+        lock.replace(LOCK)
+    verify()
+
+
+if __name__ == &quot;__main__&quot;:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(&quot;--from-git&quot;, nargs=2, metavar=(&quot;RUSTV_SDL_DIR&quot;, &quot;COMMIT&quot;))
+    args = parser.parse_args()
+    if args.from_git:
+        refresh(*args.from_git)
+    print(f&quot;Verified RustV-SDL {VERSION} at {verify()[&#x27;revision&#x27;]}&quot;)
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

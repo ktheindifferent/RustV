@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>core/lantern_sparks.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/core/lantern_sparks.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Source file</div><h1 class="read-file">core/lantern_sparks.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// The playground compiles this sampler to WebAssembly. Native programs</span>
+<span class="tok-comment">// and synchronous hosts use the same implementation.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> random;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">sparks</span>(<span class="tok-type">Burst</span> effect, <span class="tok-type">f32</span> age) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">Spark</span>&gt;&gt; {
+    <span class="tok-keyword">if</span> effect.count &gt; <span class="tok-number">256</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;a burst supports up to 256 sparks&quot;</span>); }
+    <span class="tok-keyword">if</span> !(math.<a class="code-ref" href="../../module-math.html#math.finite" title="Test whether an f32 is a finite number."><span class="tok-method">finite</span></a>(age) &amp;&amp; math.<a class="code-ref" href="../../module-math.html#math.finite" title="Test whether an f32 is a finite number." tabindex="-1"><span class="tok-method">finite</span></a>(effect.duration) &amp;&amp; effect.duration &gt; <span class="tok-number">0.0</span>) {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;a burst needs a finite age and positive finite duration&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> !(math.<a class="code-ref" href="../../module-math.html#math.abs" title="Return the magnitude of a single-precision number, clearing the sign bit."><span class="tok-method">abs</span></a>(effect.origin.x) &lt;= <span class="tok-number">16384.0</span> &amp;&amp; math.<a class="code-ref" href="../../module-math.html#math.abs" title="Return the magnitude of a single-precision number, clearing the sign bit." tabindex="-1"><span class="tok-method">abs</span></a>(effect.origin.y) &lt;= <span class="tok-number">16384.0</span> &amp;&amp;
+         math.<a class="code-ref" href="../../module-math.html#math.finite" title="Test whether an f32 is a finite number." tabindex="-1"><span class="tok-method">finite</span></a>(effect.speed) &amp;&amp; effect.speed &gt;= <span class="tok-number">0.0</span> &amp;&amp; math.<a class="code-ref" href="../../module-math.html#math.finite" title="Test whether an f32 is a finite number." tabindex="-1"><span class="tok-method">finite</span></a>(effect.gravity) &amp;&amp;
+         math.<a class="code-ref" href="../../module-math.html#math.finite" title="Test whether an f32 is a finite number." tabindex="-1"><span class="tok-method">finite</span></a>(effect.direction) &amp;&amp; effect.spread &gt;= <span class="tok-number">0.0</span> &amp;&amp; effect.spread &lt;= <span class="tok-number">2.0</span> * math.<a class="code-ref" href="../../module-math.html#math.pi" title="Return the single-precision approximation of π."><span class="tok-method">pi</span></a>() &amp;&amp;
+         effect.radius &gt; <span class="tok-number">0.0</span> &amp;&amp; effect.radius &lt;= <span class="tok-number">64.0</span>) {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid burst origin, motion, spread or radius&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> points = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">Spark</span>&gt;();
+    <span class="tok-keyword">if</span> age &lt; <span class="tok-number">0.0</span> || age &gt;= effect.duration { <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(points); }
+    <span class="tok-keyword">let</span> phase = age / effect.duration;
+    <span class="tok-keyword">let</span> previous = math.<a class="code-ref" href="../../module-math.html#math.max" title="Select the larger of two f32 values."><span class="tok-method">max</span></a>(<span class="tok-number">0.0</span>, age - <span class="tok-number">0.055</span> * (<span class="tok-number">1.0</span> - phase));
+    <span class="tok-keyword">let</span> drop = <span class="tok-number">0.5</span> * effect.gravity * age * age;
+    <span class="tok-keyword">let</span> prior_drop = <span class="tok-number">0.5</span> * effect.gravity * previous * previous;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..effect.count {
+        <span class="tok-comment">// Jitter one ray per sector, so even a small burst covers the arc.</span>
+        <span class="tok-keyword">let</span> fraction = (math.<a class="code-ref" href="../../module-math.html#math.from_int" title="Convert an unsigned integer to f32."><span class="tok-method">from_int</span></a>(i) + random.<a class="code-ref" href="../../module-random.html#random.unit_at" title="Return an f32 from zero up to but excluding one."><span class="tok-method">unit_at</span></a>(effect.seed, <span class="tok-number">3</span> * i)) / math.<a class="code-ref" href="../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(effect.count);
+        <span class="tok-keyword">let</span> angle = effect.direction + (fraction - <span class="tok-number">0.5</span>) * effect.spread;
+        <span class="tok-keyword">let</span> speed = effect.speed * (<span class="tok-number">0.45</span> + <span class="tok-number">0.55</span> * random.<a class="code-ref" href="../../module-random.html#random.unit_at" title="Return an f32 from zero up to but excluding one." tabindex="-1"><span class="tok-method">unit_at</span></a>(effect.seed, <span class="tok-number">3</span> * i + <span class="tok-number">1</span>));
+        <span class="tok-keyword">let</span> size = effect.radius * (<span class="tok-number">0.6</span> + <span class="tok-number">0.4</span> * random.<a class="code-ref" href="../../module-random.html#random.unit_at" title="Return an f32 from zero up to but excluding one." tabindex="-1"><span class="tok-method">unit_at</span></a>(effect.seed, <span class="tok-number">3</span> * i + <span class="tok-number">2</span>));
+        <span class="tok-keyword">let</span> vx = speed * math.<a class="code-ref" href="../../module-math.html#math.cos" title="Return the cosine of an angle in radians."><span class="tok-method">cos</span></a>(angle);
+        <span class="tok-keyword">let</span> vy = speed * math.<a class="code-ref" href="../../module-math.html#math.sin" title="Return the sine of an angle in radians."><span class="tok-method">sin</span></a>(angle);
+        <span class="tok-keyword">let</span> head = <span class="tok-type">Vec2</span>(effect.origin.x + vx * age, effect.origin.y + vy * age + drop);
+        <span class="tok-keyword">let</span> tail = <span class="tok-type">Vec2</span>(effect.origin.x + vx * previous, effect.origin.y + vy * previous + prior_drop);
+        <span class="tok-keyword">if</span> !(math.<a class="code-ref" href="../../module-math.html#math.abs" title="Return the magnitude of a single-precision number, clearing the sign bit." tabindex="-1"><span class="tok-method">abs</span></a>(head.x) &lt;= <span class="tok-number">16384.0</span> &amp;&amp; math.<a class="code-ref" href="../../module-math.html#math.abs" title="Return the magnitude of a single-precision number, clearing the sign bit." tabindex="-1"><span class="tok-method">abs</span></a>(head.y) &lt;= <span class="tok-number">16384.0</span> &amp;&amp;
+             math.<a class="code-ref" href="../../module-math.html#math.abs" title="Return the magnitude of a single-precision number, clearing the sign bit." tabindex="-1"><span class="tok-method">abs</span></a>(tail.x) &lt;= <span class="tok-number">16384.0</span> &amp;&amp; math.<a class="code-ref" href="../../module-math.html#math.abs" title="Return the magnitude of a single-precision number, clearing the sign bit." tabindex="-1"><span class="tok-method">abs</span></a>(tail.y) &lt;= <span class="tok-number">16384.0</span>) {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;burst coordinates must stay within ±16384 pixels&quot;</span>);
+        }
+        <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(points, <span class="tok-type">Spark</span>(head, tail, size * (<span class="tok-number">1.0</span> - phase * phase)));
+    }
+    <a class="code-ref" href="../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(points)
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

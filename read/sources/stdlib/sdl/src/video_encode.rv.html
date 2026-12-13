@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/video_encode.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/video_encode.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/video_encode.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-comment">// Match the CPU conversion tables in SDL_yuv.c. P010&#39;s default in SDL is</span>
+<span class="tok-comment">// HDR10, a full-range RGB colorspace with BT.2020 primaries. Interpret</span>
+<span class="tok-comment">// that default as the corresponding BT.2020 matrix for its video samples.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">video_encoding</span>(<span class="tok-type">int</span> space, <span class="tok-type">bool</span> deep) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> matrix = space &amp; <span class="tok-number">31</span>;
+    <span class="tok-keyword">let</span> range = (space &gt;&gt; <span class="tok-number">24</span>) &amp; <span class="tok-number">15</span>;
+    <span class="tok-keyword">if</span> matrix == <span class="tok-number">5</span> || matrix == <span class="tok-number">6</span> { <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> range == <span class="tok-number">1</span> { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> }; }
+    <span class="tok-keyword">if</span> matrix == <span class="tok-number">1</span> { <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> range == <span class="tok-number">1</span> { <span class="tok-number">4</span> } <span class="tok-keyword">else</span> { <span class="tok-number">3</span> }; }
+    <span class="tok-keyword">if</span> (matrix == <span class="tok-number">9</span> &amp;&amp; range == <span class="tok-number">2</span>) || (deep &amp;&amp; space == <span class="tok-number">0x12002600</span>) { <span class="tok-keyword">return</span> <span class="tok-number">5</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+<span class="tok-comment">// Choose a directly supported packed format, or an intermediate for the</span>
+<span class="tok-comment">// ordinary RGB converter. Callers can tell by comparing the returned value.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_video_rgb</span>(<span class="tok-type">int</span> video, <span class="tok-type">int</span> space, <span class="tok-type">int</span> rgb, <span class="tok-type">bool</span> encode) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> kind = <span class="tok-method">sdl_video_kind</span>(video);
+    <span class="tok-keyword">if</span> kind == <span class="tok-number">0</span> || <span class="tok-method">video_encoding</span>(space, kind == <span class="tok-number">4</span>) == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">if</span> kind == <span class="tok-number">4</span> { <span class="tok-keyword">return</span> <span class="tok-number">0x16572004</span>; } <span class="tok-comment">// XBGR2101010</span>
+    <span class="tok-keyword">if</span> rgb == <span class="tok-number">0x16161804</span> || rgb == <span class="tok-number">0x16362004</span> { <span class="tok-keyword">return</span> rgb; }
+    <span class="tok-keyword">if</span> encode { <span class="tok-keyword">return</span> <span class="tok-number">0x16161804</span>; } <span class="tok-comment">// XRGB8888</span>
+    <span class="tok-keyword">match</span> rgb {
+        <span class="tok-number">0x15151002</span> | <span class="tok-number">0x17101803</span> | <span class="tok-number">0x16261804</span> | <span class="tok-number">0x16462004</span> |
+        <span class="tok-number">0x16561804</span> | <span class="tok-number">0x16762004</span> | <span class="tok-number">0x16661804</span> | <span class="tok-number">0x16862004</span> { <span class="tok-keyword">return</span> rgb; }
+        _ { <span class="tok-keyword">return</span> <span class="tok-number">0x16362004</span>; } <span class="tok-comment">// ARGB8888</span>
+    }
+}
+
+<span class="tok-comment">// Each row is one dot product. Round the signed chroma contribution</span>
+<span class="tok-comment">// toward zero after adding 0.5, then add the neutral sample offset.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">video_matrix</span>(<span class="tok-type">int</span> encoding) -&gt; native.<span class="tok-type">View</span> {
+    <span class="tok-keyword">match</span> encoding {
+        <span class="tok-number">1</span> { <span class="tok-keyword">return</span> native.<span class="tok-method">table_f32</span>(
+            <span class="tok-number">0.2990</span>, <span class="tok-number">0.5870</span>, <span class="tok-number">0.1140</span>, -<span class="tok-number">0.1687</span>, -<span class="tok-number">0.3313</span>, <span class="tok-number">0.5000</span>, <span class="tok-number">0.5000</span>, -<span class="tok-number">0.4187</span>, -<span class="tok-number">0.0813</span>); }
+        <span class="tok-number">2</span> { <span class="tok-keyword">return</span> native.<span class="tok-method">table_f32</span>(
+            <span class="tok-number">0.2568</span>, <span class="tok-number">0.5041</span>, <span class="tok-number">0.0979</span>, -<span class="tok-number">0.1482</span>, -<span class="tok-number">0.2910</span>, <span class="tok-number">0.4392</span>, <span class="tok-number">0.4392</span>, -<span class="tok-number">0.3678</span>, -<span class="tok-number">0.0714</span>); }
+        <span class="tok-number">3</span> { <span class="tok-keyword">return</span> native.<span class="tok-method">table_f32</span>(
+            <span class="tok-number">0.2126</span>, <span class="tok-number">0.7152</span>, <span class="tok-number">0.0722</span>, -<span class="tok-number">0.1141</span>, -<span class="tok-number">0.3839</span>, <span class="tok-number">0.4980</span>, <span class="tok-number">0.4980</span>, -<span class="tok-number">0.4524</span>, -<span class="tok-number">0.0457</span>); }
+        <span class="tok-number">4</span> { <span class="tok-keyword">return</span> native.<span class="tok-method">table_f32</span>(
+            <span class="tok-number">0.1826</span>, <span class="tok-number">0.6142</span>, <span class="tok-number">0.0620</span>, -<span class="tok-number">0.1006</span>, -<span class="tok-number">0.3386</span>, <span class="tok-number">0.4392</span>, <span class="tok-number">0.4392</span>, -<span class="tok-number">0.3989</span>, -<span class="tok-number">0.0403</span>); }
+        _ { <span class="tok-keyword">return</span> native.<span class="tok-method">table_f32</span>(
+            <span class="tok-number">0.2627</span>, <span class="tok-number">0.6780</span>, <span class="tok-number">0.0593</span>, -<span class="tok-number">0.1395</span>, -<span class="tok-number">0.3600</span>, <span class="tok-number">0.4995</span>, <span class="tok-number">0.4995</span>, -<span class="tok-number">0.4593</span>, -<span class="tok-number">0.0402</span>); }
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">video_component</span>(native.<span class="tok-type">View</span> table, <span class="tok-type">int</span> at, <span class="tok-type">SdlTriple</span> color, <span class="tok-type">i64</span> bias, <span class="tok-type">bool</span> deep) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> value = math.<a class="code-ref" href="../../../../module-math.html#math.saturating_i64" title="Convert f32 to i64 by truncating toward zero."><span class="tok-method">saturating_i64</span></a>(<span class="tok-method">row</span>(table, at, color) + <span class="tok-number">0.5</span>) + bias;
+    <span class="tok-keyword">if</span> deep { <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int."><span class="tok-method">i64_bits</span></a>(<span class="tok-method">limit_sample</span>(value, <span class="tok-number">0i64</span>, <span class="tok-number">1023i64</span>)) &lt;&lt; <span class="tok-number">6</span>; }
+    <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(<span class="tok-method">limit_sample</span>(value, <span class="tok-number">0i64</span>, <span class="tok-number">255i64</span>)) &lt;&lt; <span class="tok-number">8</span>;
+}
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">VideoColor</span>(<span class="tok-type">int</span> r, <span class="tok-type">int</span> g, <span class="tok-type">int</span> b);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">video_color</span>(native.<span class="tok-type">View</span> src, <span class="tok-type">int</span> at, <span class="tok-type">bool</span> deep) -&gt; <span class="tok-type">VideoColor</span> {
+    <span class="tok-keyword">let</span> p = native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int."><span class="tok-method">u32</span></a>(src, at);
+    <span class="tok-keyword">if</span> deep { <span class="tok-keyword">return</span> <span class="tok-type">VideoColor</span>(p &amp; <span class="tok-number">1023</span>, (p &gt;&gt; <span class="tok-number">10</span>) &amp; <span class="tok-number">1023</span>, (p &gt;&gt; <span class="tok-number">20</span>) &amp; <span class="tok-number">1023</span>); }
+    <span class="tok-keyword">return</span> <span class="tok-type">VideoColor</span>((p &gt;&gt; <span class="tok-number">16</span>) &amp; <span class="tok-number">255</span>, (p &gt;&gt; <span class="tok-number">8</span>) &amp; <span class="tok-number">255</span>, p &amp; <span class="tok-number">255</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">video_average</span>(<span class="tok-type">VideoColor</span> a, <span class="tok-type">VideoColor</span> b, <span class="tok-type">VideoColor</span> c, <span class="tok-type">VideoColor</span> d) -&gt; <span class="tok-type">SdlTriple</span> {
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlTriple</span>(math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32."><span class="tok-method">from_int</span></a>((a.r + b.r + c.r + d.r) / <span class="tok-number">4</span>),
+                     math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>((a.g + b.g + c.g + d.g) / <span class="tok-number">4</span>),
+                     math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>((a.b + b.b + c.b + d.b) / <span class="tok-number">4</span>));
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">video_rgb_valid</span>(<span class="tok-type">SdlPlane</span> rgb, <span class="tok-type">SdlPlane</span> video, <span class="tok-type">int</span> <span class="tok-type">bytes</span>, <span class="tok-type">int</span> length, <span class="tok-type">int</span> first) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> rgb.width == video.width &amp;&amp; (first &amp; <span class="tok-number">1</span>) == <span class="tok-number">0</span> &amp;&amp; first &lt;= video.height &amp;&amp;
+        rgb.height &lt;= video.height - first &amp;&amp;
+        rgb.pitch &gt; <span class="tok-number">0</span> &amp;&amp; rgb.pitch &lt;= <span class="tok-number">2147483647</span> &amp;&amp; <span class="tok-method">blit_valid</span>(rgb, <span class="tok-type">bytes</span>, length) &amp;&amp;
+        rgb.pitch &gt;= rgb.width * <span class="tok-type">bytes</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_video_encode</span>(native.<span class="tok-type">View</span> src, <span class="tok-type">SdlPlane</span> from, <span class="tok-type">int</span> format, <span class="tok-type">int</span> space,
+                           native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlPlane</span> to) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> from.height != to.height { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-method">video_encode_rows</span>(src, from, format, space, dst, to, <span class="tok-number">0</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">video_encode_rows</span>(native.<span class="tok-type">View</span> src, <span class="tok-type">SdlPlane</span> from, <span class="tok-type">int</span> format, <span class="tok-type">int</span> space,
+                     native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlPlane</span> to, <span class="tok-type">int</span> first_row) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> d = <span class="tok-method">sdl_video_layout</span>(format, to);
+    <span class="tok-keyword">let</span> deep = d.kind == <span class="tok-number">4</span>;
+    <span class="tok-keyword">let</span> encoding = <span class="tok-method">video_encoding</span>(space, deep);
+    <span class="tok-keyword">if</span> d.kind == <span class="tok-number">0</span> || encoding == <span class="tok-number">0</span> || native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(dst) &lt; d.length ||
+       !<span class="tok-method">video_rgb_valid</span>(from, to, <span class="tok-number">4</span>, native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(src), first_row) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> table = <span class="tok-method">video_matrix</span>(encoding);
+    <span class="tok-keyword">let</span> limited = encoding == <span class="tok-number">2</span> || encoding == <span class="tok-number">4</span>;
+    <span class="tok-keyword">let</span> black = <span class="tok-keyword">if</span> !limited { <span class="tok-number">0i64</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> deep { <span class="tok-number">64i64</span> } <span class="tok-keyword">else</span> { <span class="tok-number">16i64</span> };
+    <span class="tok-keyword">let</span> bias = <span class="tok-keyword">if</span> deep { <span class="tok-number">512i64</span> } <span class="tok-keyword">else</span> { <span class="tok-number">128i64</span> };
+    <span class="tok-keyword">let</span> packed = d.kind == <span class="tok-number">3</span>;
+    <span class="tok-keyword">let</span> step = <span class="tok-keyword">if</span> packed || deep { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> };
+    <span class="tok-keyword">let</span> chroma = <span class="tok-method">video_step</span>(d.kind);
+    <span class="tok-keyword">let</span> pairs = (from.width + <span class="tok-number">1</span>) / <span class="tok-number">2</span>;
+    <span class="tok-keyword">let</span> rows = <span class="tok-keyword">if</span> packed { from.height } <span class="tok-keyword">else</span> { (from.height + <span class="tok-number">1</span>) / <span class="tok-number">2</span> };
+    <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..from.height {
+        <span class="tok-keyword">let</span> pixels = y * from.pitch;
+        <span class="tok-keyword">let</span> luma = (first_row + y) * d.pitch + d.y;
+        <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">0</span>..from.width {
+            <span class="tok-keyword">let</span> p = <span class="tok-method">video_color</span>(src, pixels + x * <span class="tok-number">4</span>, deep);
+            <span class="tok-keyword">let</span> rgb = <span class="tok-type">SdlTriple</span>(math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(p.r), math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(p.g), math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(p.b));
+            <span class="tok-keyword">let</span> word = <span class="tok-method">video_component</span>(table, <span class="tok-number">0</span>, rgb, black, deep);
+            <span class="tok-method">video_put</span>(dst, luma + x * step, deep, word);
+            <span class="tok-keyword">if</span> packed &amp;&amp; x + <span class="tok-number">1</span> == from.width &amp;&amp; (from.width &amp; <span class="tok-number">1</span>) != <span class="tok-number">0</span> {
+                native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte."><span class="tok-method">put_u8</span></a>(dst, luma + from.width * <span class="tok-number">2</span>, word &gt;&gt; <span class="tok-number">8</span>);
+            }
+        }
+    }
+
+    <span class="tok-comment">// Duplicate a missing row or column. This gives the same integer</span>
+    <span class="tok-comment">// mean for a 2x2, 2x1, 1x2 or 1x1 block before applying U and V.</span>
+    <span class="tok-keyword">for</span> group <span class="tok-keyword">in</span> <span class="tok-number">0</span>..rows {
+        <span class="tok-keyword">let</span> y = <span class="tok-keyword">if</span> packed { group } <span class="tok-keyword">else</span> { group * <span class="tok-number">2</span> };
+        <span class="tok-keyword">let</span> top = y * from.pitch;
+        <span class="tok-keyword">let</span> lower = <span class="tok-keyword">if</span> packed || y + <span class="tok-number">1</span> == from.height { top } <span class="tok-keyword">else</span> { top + from.pitch };
+        <span class="tok-keyword">for</span> pair <span class="tok-keyword">in</span> <span class="tok-number">0</span>..pairs {
+            <span class="tok-keyword">let</span> a = pair * <span class="tok-number">8</span>;
+            <span class="tok-keyword">let</span> b = <span class="tok-keyword">if</span> pair * <span class="tok-number">2</span> + <span class="tok-number">1</span> == from.width { a } <span class="tok-keyword">else</span> { a + <span class="tok-number">4</span> };
+            <span class="tok-keyword">let</span> rgb = <span class="tok-method">video_average</span>(<span class="tok-method">video_color</span>(src, top + a, deep), <span class="tok-method">video_color</span>(src, top + b, deep),
+                                    <span class="tok-method">video_color</span>(src, lower + a, deep), <span class="tok-method">video_color</span>(src, lower + b, deep));
+            <span class="tok-keyword">let</span> at = (group + (<span class="tok-keyword">if</span> packed { first_row } <span class="tok-keyword">else</span> { first_row / <span class="tok-number">2</span> })) * d.chroma + pair * chroma;
+            <span class="tok-method">video_put</span>(dst, at + d.u, deep, <span class="tok-method">video_component</span>(table, <span class="tok-number">12</span>, rgb, bias, deep));
+            <span class="tok-method">video_put</span>(dst, at + d.v, deep, <span class="tok-method">video_component</span>(table, <span class="tok-number">24</span>, rgb, bias, deep));
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

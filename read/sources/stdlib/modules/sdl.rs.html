@@ -1,0 +1,904 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/modules/sdl.rs · RustV 0.0.2</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/stdlib/modules/sdl.rs" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../sdl.html#mix-samples-and-inspect-bytes">← RustV-SDL</a></div><h1 class="read-file">stdlib/modules/sdl.rs</h1><pre><code tabindex="0">// SPDX-License-Identifier: GPL-3.0-only
+//! Portable RustV-SDL operations shared by the SDK and the playground.
+//! The included functions come from the same pinned RustV sources that
+//! implement the native SDL entry points in the private engine build.
+#![forbid(unsafe_code)]
+use rustv_std::{worker, Image, RvList};
+use std::sync::Arc;
+
+mod generated {
+    include!(env!(&quot;RUSTV_SDL_SLICES_RS&quot;));
+}
+use generated::rustv as port;
+#[path = &quot;sdl_audio_stream.rs&quot;]
+mod audio_stream;
+pub use audio_stream::AudioStream;
+#[path = &quot;sdl_bitmap.rs&quot;]
+pub(super) mod bitmap;
+#[path = &quot;sdl_draw.rs&quot;]
+mod draw;
+#[path = &quot;sdl_index.rs&quot;]
+pub mod index;
+#[path = &quot;sdl_pixels.rs&quot;]
+mod pixels;
+use pixels::packed_format as details;
+#[path = &quot;sdl_mesh.rs&quot;]
+pub mod mesh;
+#[path = &quot;sdl_stamp.rs&quot;]
+pub mod stamp;
+#[path = &quot;sdl_wave.rs&quot;]
+#[doc(hidden)]
+pub mod wave;
+#[path = &quot;sdl_stream.rs&quot;]
+mod stream;
+pub use stream::Stream;
+
+/// Open an independent copy of the bytes at position zero.
+pub async fn rv_memory(data: Arc&lt;[u8]&gt;, mode: String) -&gt; Result&lt;Stream, String&gt; {
+    Stream::open(&amp;data, &amp;mode, stream::LIMIT)
+}
+
+/// Start with an empty growable file.
+pub async fn rv_writer() -&gt; Stream {
+    Stream::writer(stream::LIMIT)
+}
+
+pub async fn rv_tell(stream: Stream) -&gt; u64 {
+    stream.tell()
+}
+
+pub async fn rv_stream_size(stream: Stream) -&gt; u64 {
+    stream.size()
+}
+
+pub async fn rv_seek(stream: Stream, offset: i64, origin: String) -&gt; Result&lt;u64, String&gt; {
+    stream.seek(offset, &amp;origin)
+}
+
+/// Return a snapshot without changing the cursor.
+pub async fn rv_contents(stream: Stream) -&gt; Arc&lt;[u8]&gt; {
+    stream.contents()
+}
+
+pub async fn rv_read_bytes(stream: Stream, count: u64) -&gt; Arc&lt;[u8]&gt; {
+    stream.read(count)
+}
+
+pub async fn rv_read_exact(stream: Stream, count: u64) -&gt; Result&lt;Arc&lt;[u8]&gt;, String&gt; {
+    stream.read_exact(count)
+}
+
+pub async fn rv_write_bytes(stream: Stream, data: Arc&lt;[u8]&gt;) -&gt; Result&lt;u64, String&gt; {
+    stream.write(&amp;data)
+}
+
+pub async fn rv_read_uint(stream: Stream, format: String) -&gt; Result&lt;u64, String&gt; {
+    stream.read_word(&amp;format, false)
+}
+
+pub async fn rv_read_int(stream: Stream, format: String) -&gt; Result&lt;i64, String&gt; {
+    stream.read_word(&amp;format, true).map(|word| word as i64)
+}
+
+pub async fn rv_write_uint(stream: Stream, format: String, value: u64) -&gt; Result&lt;(), String&gt; {
+    stream.write_word(&amp;format, value, false)
+}
+
+pub async fn rv_write_int(stream: Stream, format: String, value: i64) -&gt; Result&lt;(), String&gt; {
+    stream.write_word(&amp;format, value as u64, true)
+}
+
+const DRAW_LIMIT: u64 = if cfg!(target_family = &quot;wasm&quot;) {
+    2 * 1024 * 1024
+} else {
+    64 * 1024 * 1024
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point {
+    pub p_x: f32,
+    pub p_y: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub p_x: f32,
+    pub p_y: f32,
+    pub p_width: u64,
+    pub p_height: u64,
+}
+
+pub async fn rv_point(x: f32, y: f32) -&gt; Point {
+    Point { p_x: x, p_y: y }
+}
+
+pub async fn rv_rect(x: f32, y: f32, width: u64, height: u64) -&gt; Rect {
+    Rect { p_x: x, p_y: y, p_width: width, p_height: height }
+}
+
+pub async fn rv_surface(width: u64, height: u64, rgba: u64) -&gt; Result&lt;Image, String&gt; {
+    worker(move || draw::surface(width, height, rgba)).await
+}
+
+pub async fn rv_blit(
+    canvas: Image,
+    source: Image,
+    target: Rect,
+    tint: u64,
+    mode: String,
+) -&gt; Result&lt;Image, String&gt; {
+    worker(move || stamp::copy(canvas, source, None, target, tint, &amp;mode)).await
+}
+
+pub async fn rv_blit_region(
+    canvas: Image,
+    source: Image,
+    crop: Rect,
+    target: Rect,
+    tint: u64,
+    mode: String,
+) -&gt; Result&lt;Image, String&gt; {
+    worker(move || stamp::copy(canvas, source, Some(crop), target, tint, &amp;mode)).await
+}
+
+pub async fn rv_draw_points(
+    canvas: Image,
+    points: RvList&lt;Point&gt;,
+    rgba: u64,
+    mode: String,
+) -&gt; Result&lt;Image, String&gt; {
+    worker(move || draw::paint(canvas, draw::Batch::Points(points), rgba, &amp;mode)).await
+}
+
+pub async fn rv_draw_lines(
+    canvas: Image,
+    points: RvList&lt;Point&gt;,
+    rgba: u64,
+    mode: String,
+) -&gt; Result&lt;Image, String&gt; {
+    worker(move || draw::paint(canvas, draw::Batch::Lines(points), rgba, &amp;mode)).await
+}
+
+pub async fn rv_fill_rects(
+    canvas: Image,
+    rects: RvList&lt;Rect&gt;,
+    rgba: u64,
+    mode: String,
+) -&gt; Result&lt;Image, String&gt; {
+    worker(move || draw::paint(canvas, draw::Batch::Rects(rects), rgba, &amp;mode)).await
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Vertex {
+    pub p_x: f32,
+    pub p_y: f32,
+    pub p_u: f32,
+    pub p_v: f32,
+    pub p_rgba: u64,
+}
+
+pub async fn rv_vertex(x: f32, y: f32, u: f32, v: f32, rgba: u64) -&gt; Vertex {
+    Vertex { p_x: x, p_y: y, p_u: u, p_v: v, p_rgba: rgba }
+}
+
+pub async fn rv_geometry(
+    canvas: Image,
+    source: Image,
+    vertices: RvList&lt;Vertex&gt;,
+    indices: RvList&lt;u64&gt;,
+) -&gt; Result&lt;Image, String&gt; {
+    worker(move || {
+        let (w, h, mut data) = canvas.rgba_pixels();
+        let (sw, sh, texture) = source.rgba_pixels();
+        super::raster::size(w as u64, h as u64)?;
+        super::raster::size(sw as u64, sh as u64)?;
+        let (v, i) = mesh::pack(vertices, indices)?;
+        mesh::rgba(&amp;v, &amp;i, (&amp;texture, sw, sh), (&amp;mut data, w, h))?;
+        Image::from_rgba(w as u64, h as u64, &amp;data)
+    })
+    .await
+}
+
+// Lantern addresses the face buttons by position. Also accept the letters
+// used in SDL mapping strings, regardless of the legends on the device.
+fn face_position(name: &amp;str) -&gt; i64 {
+    [&quot;South&quot;, &quot;East&quot;, &quot;West&quot;, &quot;North&quot;]
+        .iter()
+        .position(|position| name.eq_ignore_ascii_case(position))
+        .map_or_else(|| port::rv_sdl_pad_name(name.as_bytes(), 2), |id| id as i64)
+}
+
+pub async fn rv_gamepad_label(model: String, button: String) -&gt; Result&lt;String, String&gt; {
+    let kind = port::rv_sdl_pad_name(model.as_bytes(), 0);
+    if kind &lt; 0 || model.starts_with([&#x27;+&#x27;, &#x27;-&#x27;]) {
+        return Err(format!(&quot;unknown SDL gamepad type &#x27;{model}&#x27;&quot;));
+    }
+    let style = port::rv_sdl_pad_style(kind);
+    let label = port::rv_sdl_pad_label(style, face_position(&amp;button));
+    match label {
+        1..=8 =&gt; Ok(
+            [&quot;A&quot;, &quot;B&quot;, &quot;X&quot;, &quot;Y&quot;, &quot;Cross&quot;, &quot;Circle&quot;, &quot;Square&quot;, &quot;Triangle&quot;][(label - 1) as usize]
+                .into(),
+        ),
+        _ =&gt; Err(&quot;expected South, East, West or North&quot;.into()),
+    }
+}
+
+fn decimal(word: &amp;str) -&gt; bool {
+    !word.is_empty() &amp;&amp; word.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+// SDL tolerates trailing data in its database. A single element passed
+// directly by a game author is easier to debug with a strict spelling.
+fn pad_source(element: &amp;str) -&gt; bool {
+    let word = element.strip_prefix([&#x27;+&#x27;, &#x27;-&#x27;]).unwrap_or(element);
+    if let Some(axis) = word.strip_prefix(&#x27;a&#x27;) {
+        return decimal(axis.strip_suffix(&#x27;~&#x27;).unwrap_or(axis));
+    }
+    if let Some(button) = word.strip_prefix(&#x27;b&#x27;) {
+        return word == element &amp;&amp; decimal(button);
+    }
+    if let Some((hat, mask)) = word.strip_prefix(&#x27;h&#x27;).and_then(|s| s.split_once(&#x27;.&#x27;)) {
+        return word == element &amp;&amp; hat.len() == 1 &amp;&amp; decimal(hat) &amp;&amp; decimal(mask);
+    }
+    false
+}
+
+/// Sample one binding with polling semantics. Does not read a device.
+pub async fn rv_gamepad_value(control: String, element: String, raw: i64) -&gt; Result&lt;i64, String&gt; {
+    let prefix = control.as_bytes().first().copied().unwrap_or_default();
+    let axis = port::rv_sdl_pad_name(control.as_bytes(), 1);
+    let button = face_position(&amp;control);
+    if axis &lt; 0 &amp;&amp; button &lt; 0 {
+        return Err(format!(&quot;unknown SDL gamepad control &#x27;{control}&#x27;&quot;));
+    }
+    if element.len() &gt; 128 || !pad_source(&amp;element) {
+        return Err(format!(
+            &quot;expected an axis, button or hat such as a0, b2 or h0.8, got &#x27;{element}&#x27;&quot;
+        ));
+    }
+    let bind = port::rv_sdl_pad_binding(axis, button, u64::from(prefix), element.as_bytes());
+    match bind.p_kind {
+        1 if !(0..=1).contains(&amp;raw) =&gt; return Err(&quot;a button must be 0 or 1&quot;.into()),
+        2 if i16::try_from(raw).is_err() =&gt; return Err(&quot;an axis must be in -32768..32767&quot;.into()),
+        3 if !(1..=15).contains(&amp;bind.p_low) || !(0..=15).contains(&amp;raw) =&gt; {
+            return Err(&quot;expected a hat state from 0 to 15 and mask from 1 to 15&quot;.into());
+        }
+        1..=3 =&gt; Ok(port::rv_sdl_pad_value(bind, raw, false)),
+        _ =&gt; Err(&quot;invalid SDL gamepad binding or index&quot;.into()),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Roll {
+    pub p_state: u64,
+    pub p_value: u64,
+}
+
+/// Use the returned state for the next draw. An explicit zero is a seed.
+pub async fn rv_roll(state: u64, limit: u64) -&gt; Result&lt;Roll, String&gt; {
+    if !(1..=i32::MAX as u64).contains(&amp;limit) {
+        return Err(&quot;sdl.roll requires a limit from 1 to 2147483647&quot;.into());
+    }
+    let draw = port::rv_sdl_rand(state, limit as i64);
+    Ok(Roll {
+        p_state: draw.p_state,
+        p_value: draw.p_word,
+    })
+}
+
+pub async fn rv_crc16(seed: u64, data: Arc&lt;[u8]&gt;) -&gt; u64 {
+    worker(move || port::rv_sdl_crc16(seed, &amp;data)).await
+}
+
+pub async fn rv_crc32(seed: u64, data: Arc&lt;[u8]&gt;) -&gt; u64 {
+    worker(move || port::rv_sdl_crc32(seed, &amp;data)).await
+}
+
+pub async fn rv_murmur3(data: Arc&lt;[u8]&gt;, seed: u64) -&gt; u64 {
+    worker(move || port::rv_sdl_murmur3(&amp;data, seed)).await
+}
+
+fn plane(w: u64, h: u64) -&gt; port::rv_SdlPlane {
+    port::rv_SdlPlane(w, h, w * 4)
+}
+
+pub async fn rv_resize(
+    source: Image,
+    width: u64,
+    height: u64,
+    filter: String,
+) -&gt; Result&lt;Image, String&gt; {
+    super::raster::size(width, height)?;
+    if !matches!(filter.as_str(), &quot;nearest&quot; | &quot;linear&quot;) {
+        return Err(&quot;sdl.resize expects nearest or linear&quot;.into());
+    }
+    worker(move || {
+        let (w, h, bytes) = source.rgba_pixels();
+        let from = plane(w as u64, h as u64);
+        let to = plane(width, height);
+        let mut out = vec![0; (width * height * 4) as usize];
+        // Choose full intermediate precision on every platform.
+        let ok = if filter == &quot;nearest&quot; {
+            port::rv_sdl_nearest(&amp;bytes, from, &amp;mut out, to, 4, true)
+        } else {
+            port::rv_sdl_bilinear(&amp;bytes, from, &amp;mut out, to, true, true)
+        };
+        if !ok {
+            return Err(&quot;unsupported SDL image layout&quot;.into());
+        }
+        Image::from_rgba(width, height, &amp;out)
+    })
+    .await
+}
+
+// Rotation samples all four channels independently. Lantern can pass its
+// packed ARGB pixels directly in native byte order. The playground uses RGBA.
+pub fn rotate_pixels(
+    bytes: &amp;[u8],
+    w: usize,
+    h: usize,
+    degrees: f32,
+    filter: &amp;str,
+) -&gt; Result&lt;(usize, usize, Vec&lt;u8&gt;), String&gt; {
+    rotate_checked(bytes, w, h, degrees, filter, |w, h| super::raster::size(w, h).is_ok())
+}
+
+// A frozen playground frame can be wider than a standard image. Check
+// both the original and the rotated bounding box against the caller&#x27;s cap.
+pub(crate) fn rotate_checked(
+    bytes: &amp;[u8],
+    w: usize,
+    h: usize,
+    degrees: f32,
+    filter: &amp;str,
+    fits: impl Fn(u64, u64) -&gt; bool,
+) -&gt; Result&lt;(usize, usize, Vec&lt;u8&gt;), String&gt; {
+    let (w, h) = (w as u64, h as u64);
+    if !fits(w, h) {
+        return Err(&quot;invalid image dimensions&quot;.into());
+    }
+    if bytes.len() != (w * h * 4) as usize {
+        return Err(&quot;invalid rotation source&quot;.into());
+    }
+    if !degrees.is_finite() {
+        return Err(&quot;rotation expects a finite angle in degrees&quot;.into());
+    }
+    let smooth = match filter {
+        &quot;nearest&quot; =&gt; false,
+        &quot;linear&quot; =&gt; true,
+        _ =&gt; return Err(&quot;rotation expects nearest or linear&quot;.into()),
+    };
+    let center = port::rv_SdlPoint2(w as f32 * 0.5, h as f32 * 0.5);
+    let turn = port::rv_sdl_rotation(w, h, degrees.into(), center);
+    let (width, height) = (turn.p_bounds.p_w as u64, turn.p_bounds.p_h as u64);
+    if !fits(width, height) {
+        return Err(&quot;invalid image dimensions&quot;.into());
+    }
+    let mut out = vec![0; (width * height * 4) as usize];
+    if !port::rv_sdl_rotate(
+        bytes, plane(w, h), &amp;mut out, plane(width, height), 4, turn, center, false, false, smooth,
+    ) {
+        return Err(&quot;unsupported SDL rotation layout&quot;.into());
+    }
+    Ok((width as usize, height as usize, out))
+}
+
+pub async fn rv_rotate(source: Image, degrees: f32, filter: String) -&gt; Result&lt;Image, String&gt; {
+    worker(move || {
+        let (w, h, bytes) = source.rgba_pixels();
+        let (width, height, out) = rotate_pixels(&amp;bytes, w, h, degrees, &amp;filter)?;
+        Image::from_rgba(width as u64, height as u64, &amp;out)
+    })
+    .await
+}
+
+pub async fn rv_flip(source: Image, horizontal: bool, vertical: bool) -&gt; Result&lt;Image, String&gt; {
+    if !horizontal &amp;&amp; !vertical {
+        return Ok(source);
+    }
+    worker(move || {
+        let (w, h, mut pixels) = source.rgba_pixels();
+        let pitch = (w * 4) as u64;
+        if horizontal &amp;&amp; !port::rv_sdl_flip_horizontal(&amp;mut pixels, pitch, w as u64, 4)
+            || vertical &amp;&amp; !port::rv_sdl_flip_vertical(&amp;mut pixels, pitch)
+        {
+            return Err(&quot;unsupported SDL image layout&quot;.into());
+        }
+        Image::from_rgba(w as u64, h as u64, &amp;pixels)
+    })
+    .await
+}
+
+// Palette entries include alpha, so quantization can change transparency.
+fn palette_bytes(palette: RvList&lt;u64&gt;) -&gt; Result&lt;Vec&lt;u8&gt;, String&gt; {
+    if !(1..=256).contains(&amp;palette.len()) {
+        return Err(&quot;an SDL palette needs 1 to 256 RGBA colors&quot;.into());
+    }
+    let mut values = Vec::with_capacity(palette.len() * 4);
+    for pixel in palette.elements() {
+        let packed = u32::try_from(pixel).map_err(|_| &quot;expected RGBA colors in 0xRRGGBBAA form&quot;)?;
+        values.extend_from_slice(&amp;packed.to_be_bytes());
+    }
+    Ok(values)
+}
+
+pub async fn rv_closest(palette: RvList&lt;u64&gt;, rgba: u64) -&gt; Result&lt;u64, String&gt; {
+    if rgba &gt; u32::MAX as u64 {
+        return Err(&quot;expected an RGBA color in 0xRRGGBBAA form&quot;.into());
+    }
+    Ok(port::rv_sdl_find_color(&amp;palette_bytes(palette)?, rgba))
+}
+
+pub async fn rv_quantize(source: Image, palette: RvList&lt;u64&gt;) -&gt; Result&lt;Image, String&gt; {
+    let colors = palette_bytes(palette)?;
+    worker(move || index::quantize(source, &amp;colors)).await
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct IndexSpec {
+    pub p_bits: u64,
+    pub p_order: String,
+}
+
+pub async fn rv_index_spec(bits: u64, order: String) -&gt; Result&lt;IndexSpec, String&gt; {
+    let spec = IndexSpec {
+        p_bits: bits,
+        p_order: order,
+    };
+    spec.bitmap()?;
+    Ok(spec)
+}
+
+pub async fn rv_index_bytes(width: u64, height: u64, spec: IndexSpec) -&gt; Result&lt;u64, String&gt; {
+    spec.bytes(width, height)
+}
+
+pub async fn rv_pack_indices(
+    indices: Arc&lt;[u8]&gt;,
+    width: u64,
+    height: u64,
+    spec: IndexSpec,
+) -&gt; Result&lt;Arc&lt;[u8]&gt;, String&gt; {
+    worker(move || index::pack(&amp;indices, width, height, &amp;spec).map(Into::into)).await
+}
+
+pub async fn rv_unpack_indices(
+    data: Arc&lt;[u8]&gt;,
+    width: u64,
+    height: u64,
+    spec: IndexSpec,
+) -&gt; Result&lt;Arc&lt;[u8]&gt;, String&gt; {
+    worker(move || index::unpack(&amp;data, width, height, &amp;spec).map(Into::into)).await
+}
+
+pub async fn rv_encode_indexed(
+    source: Image,
+    spec: IndexSpec,
+    palette: RvList&lt;u64&gt;,
+) -&gt; Result&lt;Arc&lt;[u8]&gt;, String&gt; {
+    let colors = palette_bytes(palette)?;
+    worker(move || index::encode(source, &amp;spec, &amp;colors).map(Into::into)).await
+}
+
+pub async fn rv_indexed_image(
+    data: Arc&lt;[u8]&gt;,
+    width: u64,
+    height: u64,
+    spec: IndexSpec,
+    palette: RvList&lt;u64&gt;,
+) -&gt; Result&lt;Image, String&gt; {
+    let colors = palette_bytes(palette)?;
+    worker(move || index::expand(&amp;data, width, height, &amp;spec, &amp;colors)).await
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PixelSpec {
+    pub p_format: String,
+    pub p_space: String,
+}
+
+pub async fn rv_pixel_spec(format: String, space: String) -&gt; Result&lt;PixelSpec, String&gt; {
+    let spec = PixelSpec {
+        p_format: format,
+        p_space: space,
+    };
+    spec.layout()?;
+    Ok(spec)
+}
+
+pub async fn rv_pixel_bytes(width: u64, height: u64, spec: PixelSpec) -&gt; Result&lt;u64, String&gt; {
+    spec.bytes(width, height)
+}
+
+pub async fn rv_pixel_pitch(width: u64, spec: PixelSpec) -&gt; Result&lt;u64, String&gt; {
+    spec.bytes(width, 1)?;
+    Ok(port::rv_sdl_row_bytes(spec.p_format.as_bytes(), width))
+}
+
+pub async fn rv_pack_rows(
+    data: Arc&lt;[u8]&gt;,
+    width: u64,
+    height: u64,
+    pitch: u64,
+    spec: PixelSpec,
+) -&gt; Result&lt;Arc&lt;[u8]&gt;, String&gt; {
+    let area = Rect { p_x: 0.0, p_y: 0.0, p_width: width, p_height: height };
+    worker(move || pixels::update(None, width, height, spec, area, data, pitch)).await
+}
+
+pub async fn rv_update_pixels(
+    data: Arc&lt;[u8]&gt;,
+    width: u64,
+    height: u64,
+    spec: PixelSpec,
+    area: Rect,
+    patch: Arc&lt;[u8]&gt;,
+    pitch: u64,
+) -&gt; Result&lt;Arc&lt;[u8]&gt;, String&gt; {
+    worker(move || pixels::update(Some(data), width, height, spec, area, patch, pitch)).await
+}
+
+pub async fn rv_encode_pixels(source: Image, to: PixelSpec) -&gt; Result&lt;Arc&lt;[u8]&gt;, String&gt; {
+    worker(move || pixels::encode(source, to)).await
+}
+
+pub async fn rv_decode_pixels(
+    data: Arc&lt;[u8]&gt;,
+    width: u64,
+    height: u64,
+    from: PixelSpec,
+) -&gt; Result&lt;Image, String&gt; {
+    worker(move || pixels::decode(data, width, height, from)).await
+}
+
+pub async fn rv_convert_pixels(
+    data: Arc&lt;[u8]&gt;,
+    width: u64,
+    height: u64,
+    from: PixelSpec,
+    to: PixelSpec,
+) -&gt; Result&lt;Arc&lt;[u8]&gt;, String&gt; {
+    worker(move || pixels::transcode(data, width, height, from, to)).await
+}
+
+pub async fn rv_pack(format: String, rgba: u64) -&gt; Result&lt;u64, String&gt; {
+    if rgba &gt; u32::MAX as u64 {
+        return Err(&quot;expected an RGBA color in 0xRRGGBBAA form&quot;.into());
+    }
+    Ok(port::rv_sdl_pack(&amp;details(&amp;format)?, rgba, true))
+}
+
+pub async fn rv_unpack(format: String, pixel: u64) -&gt; Result&lt;u64, String&gt; {
+    let layout = details(&amp;format)?;
+    if pixel &gt;= 1u64 &lt;&lt; layout[4] {
+        return Err(&quot;pixel exceeds the selected SDL format&quot;.into());
+    }
+    Ok(port::rv_sdl_unpack(&amp;layout, pixel))
+}
+
+const AUDIO_MIB: u64 = if cfg!(target_arch = &quot;wasm32&quot;) { 8 } else { 32 };
+
+/// Original WAVE encoding and the decoded, interleaved sample buffer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wave {
+    pub p_spec: AudioSpec,
+    pub p_frames: u64,
+    pub p_encoding: String,
+    pub p_bits: u64,
+    pub p_samples: Arc&lt;[u8]&gt;,
+}
+
+pub async fn rv_load_wav(data: Arc&lt;[u8]&gt;) -&gt; Result&lt;Wave, String&gt; {
+    wave::check_size(data.len() as u64)?;
+    worker(move || wave::load(&amp;data)).await
+}
+
+pub async fn rv_save_wav(samples: Arc&lt;[u8]&gt;, spec: AudioSpec) -&gt; Result&lt;Arc&lt;[u8]&gt;, String&gt; {
+    wave::check_size(samples.len() as u64)?;
+    worker(move || wave::save(&amp;samples, spec)).await
+}
+
+fn sample_format(format: &amp;str) -&gt; Result&lt;u64, String&gt; {
+    Ok(match format {
+        &quot;u8&quot; =&gt; 0x0008,
+        &quot;s8&quot; =&gt; 0x8008,
+        &quot;s16le&quot; =&gt; 0x8010,
+        &quot;s16be&quot; =&gt; 0x9010,
+        &quot;s32le&quot; =&gt; 0x8020,
+        &quot;s32be&quot; =&gt; 0x9020,
+        &quot;f32le&quot; =&gt; 0x8120,
+        &quot;f32be&quot; =&gt; 0x9120,
+        _ =&gt; return Err(format!(&quot;unknown SDL sample format &#x27;{format}&#x27;&quot;)),
+    })
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AudioSpec {
+    pub p_format: String,
+    pub p_channels: u64,
+    pub p_rate: u64,
+}
+
+impl AudioSpec {
+    fn native(&amp;self) -&gt; Result&lt;port::rv_SdlAudioSpec, String&gt; {
+        let id = sample_format(&amp;self.p_format)?;
+        if !(1..=8).contains(&amp;self.p_channels) {
+            return Err(&quot;SDL audio expects 1 to 8 channels&quot;.into());
+        }
+        if !(8000..=192000).contains(&amp;self.p_rate) {
+            return Err(&quot;SDL audio expects a sample rate from 8000 to 192000 Hz&quot;.into());
+        }
+        Ok(port::rv_SdlAudioSpec(id, self.p_channels, self.p_rate))
+    }
+}
+
+pub async fn rv_audio_spec(format: String, channels: u64, rate: u64) -&gt; Result&lt;AudioSpec, String&gt; {
+    let spec = AudioSpec {
+        p_format: format,
+        p_channels: channels,
+        p_rate: rate,
+    };
+    spec.native()?;
+    Ok(spec)
+}
+
+pub async fn rv_audio_frames(data: Arc&lt;[u8]&gt;, spec: AudioSpec) -&gt; Result&lt;u64, String&gt; {
+    let layout = spec.native()?;
+    let plan = port::rv_sdl_audio_plan(data.len() as u64, layout, layout);
+    plan.p_valid
+        .then_some(plan.p_frames)
+        .ok_or_else(|| &quot;SDL audio requires complete interleaved sample frames&quot;.into())
+}
+
+/// Start a reusable converter for interleaved PCM sample frames.
+pub async fn rv_audio_stream(from: AudioSpec, to: AudioSpec) -&gt; Result&lt;AudioStream, String&gt; {
+    AudioStream::open(from, to, AUDIO_MIB * 1024 * 1024)
+}
+
+/// Return all complete output available without padding the recording.
+pub async fn rv_push_audio(stream: AudioStream, data: Arc&lt;[u8]&gt;) -&gt; Result&lt;Arc&lt;[u8]&gt;, String&gt; {
+    worker(move || stream.push(data, false)).await
+}
+
+/// Drain the filter and reset the stream for the next recording.
+pub async fn rv_finish_audio(stream: AudioStream) -&gt; Result&lt;Arc&lt;[u8]&gt;, String&gt; {
+    worker(move || stream.push(Arc::from([]), true)).await
+}
+
+/// Each output lane selects a zero-based input channel or -1 for silence.
+pub async fn rv_remap_audio(
+    data: Arc&lt;[u8]&gt;,
+    spec: AudioSpec,
+    channels: RvList&lt;i64&gt;,
+) -&gt; Result&lt;Arc&lt;[u8]&gt;, String&gt; {
+    worker(move || audio_stream::remap(data, spec, channels)).await
+}
+
+pub async fn rv_convert_audio(
+    data: Arc&lt;[u8]&gt;,
+    from: AudioSpec,
+    to: AudioSpec,
+) -&gt; Result&lt;Arc&lt;[u8]&gt;, String&gt; {
+    let from = from.native()?;
+    let to = to.native()?;
+    let plan = port::rv_sdl_audio_plan(data.len() as u64, from, to);
+    if !plan.p_valid {
+        return Err(&quot;SDL audio requires complete interleaved sample frames&quot;.into());
+    }
+    // Check the expanded size before allocating, including on wasm32.
+    wave::check_size(data.len() as u64)?;
+    wave::check_size(plan.p_size)?;
+    if from.p_rate == to.p_rate &amp;&amp; from.p_format == to.p_format &amp;&amp; from.p_channels == to.p_channels
+    {
+        return Ok(data);
+    }
+    worker(move || {
+        let mut result = vec![0; plan.p_size as usize];
+        let mut scratch = vec![0; plan.p_work as usize];
+        if !port::rv_sdl_convert_clip(&amp;mut result, &amp;data, &amp;mut scratch, from, to) {
+            return Err(&quot;SDL audio conversion failed&quot;.into());
+        }
+        Ok(Arc::from(result))
+    })
+    .await
+}
+
+pub async fn rv_mix(
+    base: Arc&lt;[u8]&gt;,
+    source: Arc&lt;[u8]&gt;,
+    format: String,
+    volume: f32,
+) -&gt; Result&lt;Arc&lt;[u8]&gt;, String&gt; {
+    let id = sample_format(&amp;format)?;
+    if !(0.0..=1.0).contains(&amp;volume) {
+        return Err(&quot;sdl.mix volume must be between 0 and 1&quot;.into());
+    }
+    if base.len() != source.len() {
+        return Err(&quot;sdl.mix expects equal-length sample buffers&quot;.into());
+    }
+    worker(move || {
+        let mut output = base.to_vec();
+        if !port::rv_sdl_mix_audio(&amp;mut output, &amp;source, id, volume) {
+            return Err(&quot;invalid SDL audio buffers&quot;.into());
+        }
+        Ok(Arc::from(output))
+    })
+    .await
+}
+
+pub async fn rv_srgb_to_linear(value: f32) -&gt; f32 {
+    port::rv_sdl_srgb_to_linear(value)
+}
+
+pub async fn rv_srgb_from_linear(value: f32) -&gt; f32 {
+    port::rv_sdl_srgb_from_linear(value)
+}
+
+pub async fn rv_pq_to_nits(value: f32) -&gt; f32 {
+    port::rv_sdl_pq_to_nits(value)
+}
+
+pub async fn rv_pq_from_nits(value: f32) -&gt; f32 {
+    port::rv_sdl_pq_from_nits(value)
+}
+
+/// Gregorian date and wall time. The offset is in seconds east of UTC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DateTime {
+    pub p_year: i64,
+    pub p_month: u64,
+    pub p_day: u64,
+    pub p_hour: u64,
+    pub p_minute: u64,
+    pub p_second: u64,
+    pub p_nanosecond: u64,
+    pub p_utc_offset: i64,
+}
+
+/// Sunday and the first day of January both have index zero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DayInfo {
+    pub p_days_since_epoch: i64,
+    pub p_weekday: u64,
+    pub p_day_of_year: u64,
+    pub p_days_in_month: u64,
+}
+
+fn calendar_index(value: u64) -&gt; i64 {
+    // Negative fields always fail validation, including huge unsigned inputs.
+    i64::try_from(value).unwrap_or(-1)
+}
+
+fn calendar_day(year: i64, month: u64, day: u64) -&gt; Result&lt;DayInfo, String&gt; {
+    if i32::try_from(year).is_err() {
+        return Err(&quot;calendar year must fit in a signed 32-bit integer&quot;.into());
+    }
+    let value = port::rv_sdl_civil_day(year, calendar_index(month), calendar_index(day));
+    if value.p_length == 0 {
+        return Err(&quot;month must be between 1 and 12&quot;.into());
+    }
+    if value.p_ordinal &lt; 0 {
+        return Err(format!(&quot;day must be between 1 and {}&quot;, value.p_length));
+    }
+    Ok(DayInfo {
+        p_days_since_epoch: value.p_days,
+        p_weekday: value.p_weekday as u64,
+        p_day_of_year: value.p_ordinal as u64,
+        p_days_in_month: value.p_length as u64,
+    })
+}
+
+/// Start at midnight UTC. Set the clock fields or offset on a mutable copy.
+pub async fn rv_date(year: i64, month: u64, day: u64) -&gt; Result&lt;DateTime, String&gt; {
+    calendar_day(year, month, day)?;
+    Ok(DateTime {
+        p_year: year,
+        p_month: month,
+        p_day: day,
+        p_hour: 0,
+        p_minute: 0,
+        p_second: 0,
+        p_nanosecond: 0,
+        p_utc_offset: 0,
+    })
+}
+
+/// Read the calendar fields as written, before applying a timezone offset.
+pub async fn rv_day_info(date: DateTime) -&gt; Result&lt;DayInfo, String&gt; {
+    calendar_day(date.p_year, date.p_month, date.p_day)
+}
+
+/// Split signed Unix nanoseconds into a UTC date and a nonnegative fraction.
+pub async fn rv_utc(nanos: i64) -&gt; DateTime {
+    let value = port::rv_sdl_utc(nanos);
+    DateTime {
+        p_year: value.p_year,
+        p_month: value.p_month as u64,
+        p_day: value.p_day as u64,
+        p_hour: value.p_hour as u64,
+        p_minute: value.p_minute as u64,
+        p_second: value.p_second as u64,
+        p_nanosecond: value.p_nanosecond as u64,
+        p_utc_offset: 0,
+    }
+}
+
+/// Convert to signed Unix nanoseconds. Fail if the instant cannot fit.
+pub async fn rv_timestamp(date: DateTime) -&gt; Result&lt;i64, String&gt; {
+    let value = port::rv_sdl_timestamp(port::rv_SdlDateTime {
+        p_year: date.p_year,
+        p_month: calendar_index(date.p_month),
+        p_day: calendar_index(date.p_day),
+        p_hour: calendar_index(date.p_hour),
+        p_minute: calendar_index(date.p_minute),
+        p_second: calendar_index(date.p_second),
+        p_nanosecond: calendar_index(date.p_nanosecond),
+        p_offset: date.p_utc_offset,
+    });
+    match value.p_error {
+        0 =&gt; Ok(value.p_nanos),
+        1 =&gt; Err(&quot;month must be between 1 and 12&quot;.into()),
+        2 =&gt; Err(&quot;day outside the selected month&quot;.into()),
+        3 =&gt; Err(&quot;hour must be between 0 and 23&quot;.into()),
+        4 =&gt; Err(&quot;minute must be between 0 and 59&quot;.into()),
+        5 =&gt; Err(&quot;second must be between 0 and 60&quot;.into()),
+        6 =&gt; Err(&quot;nanosecond must be between 0 and 999999999&quot;.into()),
+        7 =&gt; Err(&quot;calendar year and UTC offset must fit in signed 32-bit integers&quot;.into()),
+        _ =&gt; Err(&quot;date outside the signed Unix nanosecond range&quot;.into()),
+    }
+}
+
+/// Convert Unix nanoseconds to Windows 100 ns units, truncating toward zero.
+pub async fn rv_to_filetime(nanos: i64) -&gt; u64 {
+    port::rv_sdl_to_filetime(nanos)
+}
+
+/// Convert Windows 100 ns units to Unix nanoseconds, clamping at SDL&#x27;s limits.
+pub async fn rv_from_filetime(ticks: u64) -&gt; i64 {
+    port::rv_sdl_from_filetime(ticks)
+}
+
+fn elapsed_ticks(start: u64, now: u64, frequency: u64, ms: bool) -&gt; Result&lt;u64, String&gt; {
+    if frequency == 0 || frequency &gt; u32::MAX as u64 {
+        return Err(&quot;counter frequency must be between 1 and 4294967295 Hz&quot;.into());
+    }
+    let rate = port::rv_sdl_tick_rate(frequency, ms, false);
+    Ok(port::rv_sdl_ticks(start, now, rate))
+}
+
+/// Scale a wrapping performance counter to elapsed nanoseconds.
+pub async fn rv_ticks_ns(start: u64, now: u64, frequency: u64) -&gt; Result&lt;u64, String&gt; {
+    elapsed_ticks(start, now, frequency, false)
+}
+
+/// Scale a wrapping performance counter to elapsed whole milliseconds.
+pub async fn rv_ticks_ms(start: u64, now: u64, frequency: u64) -&gt; Result&lt;u64, String&gt; {
+    elapsed_ticks(start, now, frequency, true)
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

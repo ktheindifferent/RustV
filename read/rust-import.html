@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Rust interoperability · RustV 0.0.2</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/rust-import" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Rust interoperability</div><h1 id="importing-rust-source-into-rustv">Importing Rust source into RustV</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#building-a-program" class="depth-2">Building a program</a><a href="#porting-functions-from-a-larger-module" class="depth-2">Porting functions from a larger module</a><a href="#import-numeric-functions" class="depth-2">Import numeric functions</a><a href="#supported-rust" class="depth-2">Supported Rust</a><a href="#checking-a-translation" class="depth-2">Checking a translation</a></nav></details>
+<p>The SDK includes <code>rustv-import</code>, which translates supported Rust functions and their data types into editable RustV. The ordinary RustV compiler builds the result against the precompiled SDK. Start with a complete file or select a set of functions.</p>
+<p>For a Cargo workspace with platform bindings, traits or macros, see
+<a href="native-projects.html">Porting a Cargo project</a>. It supports mixed native
+and ordinary RustV modules while you migrate one component at a time.</p>
+<h2 id="building-a-program">Building a program</h2>
+<p>Save the following as <code>example.rs</code> and set <code>sdk</code> to the absolute path of your installed SDK.</p>
+<pre><code tabindex="0" class="language-rust"><span class="tok-keyword">enum</span> <span class="tok-type">Provider</span> { <span class="tok-type">GitHub</span>, <span class="tok-type">GitLab</span> }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">parse_provider</span>(name: &amp;str) -&gt; <span class="tok-type">Option</span>&lt;<span class="tok-type">Provider</span>&gt; {
+    <span class="tok-keyword">match</span> name {
+        <span class="tok-string">&quot;github&quot;</span> =&gt; <span class="tok-type">Some</span>(<span class="tok-type">Provider</span>::<span class="tok-type">GitHub</span>),
+        <span class="tok-string">&quot;gitlab&quot;</span> =&gt; <span class="tok-type">Some</span>(<span class="tok-type">Provider</span>::<span class="tok-type">GitLab</span>),
+        _ =&gt; <span class="tok-type">None</span>,
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">token_env</span>(name: &amp;str) -&gt; <span class="tok-type">Option</span>&lt;&amp;&#39;static str&gt; {
+    <span class="tok-keyword">match</span> <span class="tok-method">parse_provider</span>(name)? {
+        <span class="tok-type">Provider</span>::<span class="tok-type">GitHub</span> =&gt; <span class="tok-type">Some</span>(<span class="tok-string">&quot;GITHUB_TOKEN&quot;</span>),
+        <span class="tok-type">Provider</span>::<span class="tok-type">GitLab</span> =&gt; <span class="tok-type">Some</span>(<span class="tok-string">&quot;GITLAB_TOKEN&quot;</span>),
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() {
+    println!(<span class="tok-string">&quot;{}&quot;</span>, <span class="tok-method">token_env</span>(<span class="tok-string">&quot;gitlab&quot;</span>).<span class="tok-method">unwrap_or</span>(<span class="tok-string">&quot;unknown&quot;</span>));
+}
+</code></pre>
+<pre><code tabindex="0" class="language-sh">&quot;$sdk/rustv1&quot; build example.rs -o example
+./example
+</code></pre>
+<p>This prints <code>GITLAB_TOKEN</code>. To save the translation for editing, run the importer directly. A build can also take several source files, including a mixture of <code>.rs</code> and <code>.rv</code>.</p>
+<pre><code tabindex="0" class="language-sh">&quot;$sdk/rustv-import&quot; example.rs &gt; example.rv
+&quot;$sdk/rustv1&quot; build example.rv -o example
+</code></pre>
+<h2 id="porting-functions-from-a-larger-module">Porting functions from a larger module</h2>
+<p><code>--function</code> selects a top-level free function. Repeat it for each function in the file that you want to include, including any callees. The importer emits the structs and enums those functions use, follows their field and payload types, and inlines supported string constants. It parses the whole source file. Whole-file mode also checks every top-level item. Translation errors identify the Rust source path, line and column. The importer writes output after translation succeeds.</p>
+<p>The two functions in <code>example.rs</code> share the <code>Provider</code> enum. The command emits the enum once alongside both functions.</p>
+<pre><code tabindex="0" class="language-sh">&quot;$sdk/rustv-import&quot; --function parse_provider --function token_env \
+    example.rs &gt; provider.rv
+</code></pre>
+<h2 id="import-numeric-functions">Import numeric functions</h2>
+<p>Save these functions in <code>samples.rs</code>. The two widths matter when a calculation must preserve Rust's rounding.</p>
+<pre><code tabindex="0" class="language-rust">#[inline]
+<span class="tok-keyword">fn</span> <span class="tok-method">blend</span>(a: <span class="tok-type">f32</span>, b: <span class="tok-type">f32</span>, weight: <span class="tok-type">f32</span>) -&gt; <span class="tok-type">f32</span> {
+    (<span class="tok-number">1.0</span> - weight) * a + weight * b
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">interval</span>(x: <span class="tok-type">f64</span>, y: <span class="tok-type">f64</span>, height: <span class="tok-type">f64</span>) -&gt; <span class="tok-type">f64</span> {
+    (x - y).<span class="tok-method">abs</span>() * height / <span class="tok-number">2.0</span>
+}
+</code></pre>
+<p>Run <code>rustv-import samples.rs &gt; samples.rv</code> and inspect the result. The first literal becomes <code>1.0f32</code> and the divisor becomes <code>2.0f64</code>. The importer retains the order of operations. For example, rewriting the interpolation as <code>a + (b - a) * weight</code> can change the last bits.</p>
+<p>The importer handles finite literals, numeric constants initialized with a literal, selected standard constants such as <code>std::f64::consts::LN_2</code>, and plain <code>#[inline]</code> hints. An unsuffixed floating literal takes its width from a direct expected type or its other typed operand. A standalone floating literal defaults to Rust's <code>f64</code>. Use explicit annotations or suffixes when inference spans several statements. Give negative integer literals an <code>i64</code> suffix when their type is unclear.</p>
+<p>The generated code uses <a href="module-math.html">math functions</a> for checked signed arithmetic, supported wrapping operations, conversions, minima, maxima, trigonometry, logs and exponentials. Conversions using <code>as</code> cover <code>i64</code>, <code>u64</code>, 64-bit <code>usize</code>, <code>f32</code> and <code>f64</code>, including promotion of <code>u8</code> operands. Converting a float to an integer truncates it and saturates at the target limits. Converting a signed integer to an unsigned integer preserves its bits. Arbitrary narrowing to smaller integer widths remains outside the subset.</p>
+<p>Use checked methods when overflow is part of the algorithm. The importer maps <code>checked_add</code>, <code>checked_sub</code> and <code>checked_mul</code> on 64-bit integers to option-returning functions. Signed <code>checked_div</code> and <code>checked_rem</code> truncate toward zero. Use <code>checked_div_euclid</code> and <code>checked_rem_euclid</code> for a nonnegative remainder. For explicit modulo arithmetic, unsigned <code>wrapping_add</code>, <code>wrapping_sub</code> and <code>wrapping_mul</code> retain wrapping behavior.</p>
+<h2 id="supported-rust">Supported Rust</h2>
+<p>Rust strings, including raw strings and values containing NUL and other
+control characters, become <a href="language.html#text-and-byte-literals">escaped RustV text</a>.
+For example, the Rust literal <code>&quot;\0\x1b\u{1f980}&quot;</code> retains all three characters.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Examples and scope</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Values and expressions</td>
+<td><code>bool</code>, <code>u64</code>, <code>i64</code>, <code>f32</code>, <code>f64</code>, <code>usize</code> on the 64-bit SDK, <code>u8</code>, <code>()</code>, <code>String</code>, string slices, literals, calls to included functions, boolean operators and numeric comparisons. Give integer literals above <code>2147483647</code> an explicit suffix such as <code>u64</code>.</td>
+</tr>
+<tr>
+<td>Control flow</td>
+<td>Typed and inferred locals, <code>let mut</code>, local assignment, <code>+=</code> and <code>-=</code> for supported integers and floats, <code>return</code>, tail expressions, <code>if</code>, <code>if let</code>, <code>while</code>, <code>while let</code>, <code>break</code> and <code>continue</code>. Bounded integer loops support both <code>for i in start..end</code> and <code>for i in start..=end</code> with an immutable binding or <code>_</code>, compatible <code>u64</code>, <code>i64</code> or <code>usize</code> bounds, or nonnegative integer literals. A variant match can produce a value. A tail match can use literal alternatives or guarded arms with a final wildcard.</td>
+</tr>
+<tr>
+<td>Ordered maps</td>
+<td>Use <code>std::collections::BTreeMap&lt;K, V&gt;</code> or import <code>BTreeMap</code> by name. Supported keys are <code>bool</code>, <code>char</code>, <code>u8</code>, <code>u64</code>, <code>i64</code>, <code>usize</code>, and <code>String</code>. Give <code>new()</code> a map type through an annotation, expected type, or <code>BTreeMap::&lt;K, V&gt;::new()</code>. Supported methods include <code>len</code>, <code>is_empty</code>, <code>contains_key</code>, scalar <code>get(&amp;key).copied()</code>, <code>get(&amp;key).cloned()</code> for supported values, and mutable-local <code>insert</code>, <code>remove</code>, and <code>clear</code>. String keys also accept <code>&amp;str</code> lookups.</td>
+</tr>
+<tr>
+<td>Ordered sets</td>
+<td>A named import or full path to <code>std::collections::BTreeSet&lt;T&gt;</code> becomes <a href="language.html#ordered-sets"><code>set&lt;T&gt;</code></a>. The element types are the same as the supported map keys. Supply the type through an annotation, the expected type or <code>BTreeSet::&lt;T&gt;::new()</code>. Use <code>len</code>, <code>is_empty</code>, <code>contains</code>, <code>is_subset</code>, <code>is_disjoint</code> and mutable-local <code>insert</code>, <code>remove</code> and <code>clear</code>. A loop can visit the set directly or call <code>union</code>, <code>intersection</code>, <code>difference</code> or <code>symmetric_difference</code> with a reference to another set. Use <code>copied()</code> for borrowed scalars and <code>cloned()</code> for owned strings. <a href="sources/tests/rust_import_sets.rs.html">Comparison program</a></td>
+</tr>
+<tr>
+<td>Optional vector reads</td>
+<td>For a <code>Vec&lt;T&gt;</code>, follow <code>first()</code>, <code>last()</code> or <code>get(index)</code> with <code>cloned()</code> or, for scalar elements, <code>copied()</code>. Each read produces an <code>option&lt;T&gt;</code> and preserves the vector.</td>
+</tr>
+<tr>
+<td>Ordered map loops</td>
+<td><code>into_keys()</code> and <code>into_values()</code> yield owned items in ascending key order. <code>keys()</code> and <code>values()</code> support the same borrowed loop bindings as vector elements, including <code>&amp;value</code>, <code>copied()</code> for scalars, and <code>cloned()</code> for supported values. Append <code>enumerate()</code> for the zero-based ordinal.</td>
+</tr>
+<tr>
+<td>Collection loops</td>
+<td>Iterate over an owned <code>Vec&lt;T&gt;</code> directly or via <code>into_iter()</code>. Use <code>for &amp;value in &amp;xs</code> or <code>xs.iter().copied()</code> for integer and boolean vectors. Use <code>xs.iter().cloned()</code> for supported owned values. An enumerated borrow can bind <code>(index, &amp;value)</code>. Iterating over borrowed records permits reading supported fields. Byte slices support <code>for byte in data</code>, <code>for &amp;byte in data</code>, <code>iter()</code> and <code>iter().copied()</code>. Append <code>enumerate()</code> to a supported iterator to bind <code>(index, value)</code> with a zero-based <code>usize</code> index. Either binding can be <code>_</code>.</td>
+</tr>
+<tr>
+<td>Optional values and errors</td>
+<td><code>Option&lt;T&gt;</code> and <code>Result&lt;T, E&gt;</code>, including nested combinations, <code>Some</code>, <code>None</code>, <code>Ok</code>, <code>Err</code>, and <code>?</code> with a compatible return type. Supported methods include <code>then_some</code>, <code>unwrap_or</code>, <code>ok_or</code>, <a href="module-core.html#is_some"><code>is_some</code></a>, <a href="module-core.html#is_none"><code>is_none</code></a>, <a href="module-core.html#is_ok"><code>is_ok</code></a> and <a href="module-core.html#is_err"><code>is_err</code></a>.</td>
+</tr>
+<tr>
+<td>User-defined types</td>
+<td>Non-generic structs with named fields and enums with unit, tuple or named payloads. Construction preserves field-initializer order. Patterns can bind or ignore payloads. Immutable <code>&amp;Record</code> parameters support reading scalar fields such as <code>u64</code> and <code>bool</code>.</td>
+</tr>
+<tr>
+<td>Vectors</td>
+<td>Construct with <code>vec![…]</code>, a typed binding such as <code>let mut xs: Vec&lt;u64&gt; = Vec::new();</code>, or <code>Vec::&lt;u64&gt;::new()</code>. Use <code>len()</code>, <code>is_empty()</code>, indexed reads such as <code>xs[i]</code>, and owned slices such as <code>xs[1..=3].to_vec()</code> or <code>xs[start..].to_vec()</code>. Vector indices and slice bounds use <code>usize</code>. Use <code>contains(&amp;value)</code> when elements support equality. Mutable locals support <a href="module-core.html#push"><code>push(value)</code></a>, <code>pop()</code>, <code>insert(index, value)</code>, <code>remove(index)</code>, <code>swap_remove(index)</code>, <code>swap(first, second)</code>, <code>reverse()</code>, <code>split_off(index)</code>, <code>extend(other_vec)</code>, <code>truncate(usize)</code> and <code>clear()</code>. Use <code>dedup()</code> on mutable vectors of comparable elements to collapse consecutive duplicates. Use <code>sort()</code> or <code>sort_unstable()</code> on mutable vectors and <code>is_sorted()</code> on either mutable or immutable vectors of supported unsigned integers, booleans or strings. The supported <code>extend</code> argument is an owned vector of the same element type. Give empty vectors an element type when updating them.</td>
+</tr>
+<tr>
+<td>String construction</td>
+<td>Initialize with <code>String::new()</code>. A mutable <code>String</code> local supports <code>push_str(&amp;str)</code>, <code>+= &amp;str</code>, <a href="module-core.html#push"><code>push(ch)</code></a> with a <code>char</code> value, and <code>clear()</code>. Both string slices and owned strings support <code>repeat(usize)</code> and <code>chars().count()</code>.</td>
+</tr>
+<tr>
+<td>UTF-8 traversal and search</td>
+<td><code>chars()</code> yields characters, <code>chars().enumerate()</code> counts scalar positions, and <code>char_indices()</code> yields <code>(usize, char)</code> pairs with byte offsets. <code>find</code> and <code>rfind</code> accept string slices and characters. Use <code>&amp;s[start..end]</code> for indexing and <code>s.get(start..end)</code> for a checked read. Both support open and inclusive bounds.</td>
+</tr>
+<tr>
+<td>Text segment loops</td>
+<td>Use <code>lines()</code>, <code>split_whitespace()</code> or <code>split(pattern)</code> directly in a <code>for</code> loop, optionally followed by <code>enumerate()</code>. Each item has Rust type <code>&amp;str</code>. Split patterns can be characters or string slices.</td>
+</tr>
+<tr>
+<td>Text and native paths</td>
+<td>Selected string operations include ASCII lowercase, prefix and suffix checks, <code>rsplit_once</code> and byte classification. <code>&amp;Path</code>, <code>PathBuf</code>, <code>&amp;OsStr</code> and <code>OsString</code> map to RustV native paths. Supported operations include <code>file_name</code>, <code>parent</code>, <code>with_file_name</code>, OS-string append and fallible <code>to_str</code>. Native paths preserve non-UTF-8 names on Unix.</td>
+</tr>
+<tr>
+<td>Byte slices</td>
+<td>Immutable <code>&amp;[u8]</code>, byte literals, membership with <code>contains(&amp;byte)</code>, checked <code>get</code>, indexing, inclusive and half-open slices, UTF-8 validation and selected iterator predicates. Out-of-range indexing fails and out-of-range <code>get</code> returns <code>None</code>. In a <code>for</code> loop, <code>chunks(width)</code>, <code>chunks_exact(width)</code>, and <code>windows(width)</code> yield byte slices and accept a <code>usize</code> width. For example, <code>for (i, pair) in data.chunks_exact(2).enumerate()</code> visits complete pairs with their zero-based ordinal. Supported predicates include byte-range tests and matching a literal window.</td>
+</tr>
+<tr>
+<td>Output</td>
+<td><code>println!(&quot;literal&quot;)</code> and <code>println!(&quot;{}&quot;, value)</code> for supported text, boolean and integer values. Selected <code>format!</code> expressions support path messages and suffixes.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Repeated vectors such as <code>vec![vec![0u64; width]; height]</code> translate to
+repeated lists. Mutable local vectors support indexed assignment and
+nested writes such as <code>grid[row][column] += cost</code>. Use <code>usize</code> counts and
+indices. For <code>=</code> and primitive numeric <code>+=</code> or <code>-=</code>, the importer evaluates
+the right operand first to preserve Rust's evaluation order.</p>
+<p>The importer expects valid Rust and the standard meanings of the types, macros and methods it recognizes. Its type checks cover this subset. Borrowed outputs with an elided lifetime require one borrowed input. In these functions, the importer conservatively rejects <code>as_bytes()</code> on an owned <code>String</code>. A byte chunk from the borrowed input can be returned. RustV represents text, byte slices and native paths as values. Explicit lifetime relationships, mutable references, borrowed named-type returns and moves of owned fields through a borrowed struct are outside the subset.</p>
+<p>User-defined generic types, trait implementations, arbitrary derives, layout-sensitive attributes such as <code>repr(C)</code>, explicit enum discriminants, general iterator and closure translation, async Rust functions and Cargo project resolution are also outside the subset. Import and test a supported module or individual functions incrementally. Existing RustV <code>use rust</code> interop builds external crates through Cargo. The SDK compiles the importer's <code>syn</code> dependency once when packaging the toolchain. <a href="toolchain.html">Toolchain</a></p>
+<h2 id="checking-a-translation">Checking a translation</h2>
+<p>Use the same inputs for both executables and compare their outputs. For the example above, run these commands from the directory containing <code>example.rs</code>.</p>
+<pre><code tabindex="0" class="language-sh">rustc example.rs -o original
+&quot;$sdk/rustv1&quot; build example.rv -o translated
+./original &gt; expected.txt
+./translated &gt; actual.txt
+diff -u expected.txt actual.txt
+</code></pre>
+<p>Try replacing <code>&quot;gitlab&quot;</code> with an unknown name, translate the file again and repeat the comparison. Both programs should print <code>unknown</code>.</p>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="portable-sdk.html">← Portable SDKs</a><a rel="next" href="native-projects.html">Porting a Cargo project →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

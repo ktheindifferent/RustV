@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>native/replay_format.rs · RustV 0.0.2</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/native/replay_format.rs" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../lantern.html#bind-an-action">← LanternEngine</a></div><h1 class="read-file">native/replay_format.rs</h1><pre><code tabindex="0">// SPDX-License-Identifier: GPL-3.0-only
+//! Portable Lantern input. Both the native game loop and the browser worker
+//! check this schema. A row specifies a complete input state for one or more
+//! ticks. One-shot input belongs to the first tick in the row.
+use serde::{Deserialize, Serialize};
+
+pub const BYTE_LIMIT: usize = 2 * 1024 * 1024;
+pub const TICK_LIMIT: u64 = 36000;
+
+pub const BUTTONS: [&amp;str; 32] = [
+    &quot;South&quot;,
+    &quot;East&quot;,
+    &quot;West&quot;,
+    &quot;North&quot;,
+    &quot;Back&quot;,
+    &quot;Guide&quot;,
+    &quot;Start&quot;,
+    &quot;LeftStick&quot;,
+    &quot;RightStick&quot;,
+    &quot;LeftShoulder&quot;,
+    &quot;RightShoulder&quot;,
+    &quot;DpadUp&quot;,
+    &quot;DpadDown&quot;,
+    &quot;DpadLeft&quot;,
+    &quot;DpadRight&quot;,
+    &quot;Misc1&quot;,
+    &quot;RightPaddle1&quot;,
+    &quot;LeftPaddle1&quot;,
+    &quot;RightPaddle2&quot;,
+    &quot;LeftPaddle2&quot;,
+    &quot;Touchpad&quot;,
+    &quot;Misc2&quot;,
+    &quot;Misc3&quot;,
+    &quot;Misc4&quot;,
+    &quot;Misc5&quot;,
+    &quot;Misc6&quot;,
+    &quot;LeftTrigger&quot;,
+    &quot;RightTrigger&quot;,
+    &quot;LeftStickUp&quot;,
+    &quot;LeftStickDown&quot;,
+    &quot;LeftStickLeft&quot;,
+    &quot;LeftStickRight&quot;,
+];
+pub const KEY_NAMES: &amp;[&amp;str] = &amp;[
+    &quot;A&quot;,
+    &quot;B&quot;,
+    &quot;C&quot;,
+    &quot;D&quot;,
+    &quot;E&quot;,
+    &quot;F&quot;,
+    &quot;G&quot;,
+    &quot;H&quot;,
+    &quot;I&quot;,
+    &quot;J&quot;,
+    &quot;K&quot;,
+    &quot;L&quot;,
+    &quot;M&quot;,
+    &quot;N&quot;,
+    &quot;O&quot;,
+    &quot;P&quot;,
+    &quot;Q&quot;,
+    &quot;R&quot;,
+    &quot;S&quot;,
+    &quot;T&quot;,
+    &quot;U&quot;,
+    &quot;V&quot;,
+    &quot;W&quot;,
+    &quot;X&quot;,
+    &quot;Y&quot;,
+    &quot;Z&quot;,
+    &quot;Left&quot;,
+    &quot;Right&quot;,
+    &quot;Up&quot;,
+    &quot;Down&quot;,
+    &quot;Escape&quot;,
+    &quot;Space&quot;,
+    &quot;Return&quot;,
+    &quot;Backspace&quot;,
+    &quot;Tab&quot;,
+    &quot;LeftCtrl&quot;,
+    &quot;LeftShift&quot;,
+    &quot;LeftAlt&quot;,
+    &quot;LeftGui&quot;,
+    &quot;RightCtrl&quot;,
+    &quot;RightShift&quot;,
+    &quot;RightAlt&quot;,
+    &quot;RightGui&quot;,
+    &quot;Delete&quot;,
+    &quot;Home&quot;,
+    &quot;End&quot;,
+    &quot;PageUp&quot;,
+    &quot;PageDown&quot;,
+    &quot;Minus&quot;,
+    &quot;Equals&quot;,
+    &quot;Period&quot;,
+    &quot;Slash&quot;,
+    &quot;LeftBracket&quot;,
+    &quot;RightBracket&quot;,
+    &quot;Backslash&quot;,
+    &quot;Semicolon&quot;,
+    &quot;Apostrophe&quot;,
+    &quot;Comma&quot;,
+    &quot;F11&quot;,
+    &quot;Num0&quot;,
+    &quot;Num1&quot;,
+    &quot;Num2&quot;,
+    &quot;Num3&quot;,
+    &quot;Num4&quot;,
+    &quot;Num5&quot;,
+    &quot;Num6&quot;,
+    &quot;Num7&quot;,
+    &quot;Num8&quot;,
+    &quot;Num9&quot;,
+    &quot;F6&quot;,
+];
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tape {
+    pub version: u32,
+    #[serde(skip_serializing_if = &quot;Option::is_none&quot;)]
+    pub width: Option&lt;u64&gt;,
+    #[serde(skip_serializing_if = &quot;Option::is_none&quot;)]
+    pub height: Option&lt;u64&gt;,
+    #[serde(deserialize_with = &quot;read_frames&quot;)]
+    pub frames: Vec&lt;Step&gt;,
+}
+
+fn read_frames&lt;&#x27;de, D: serde::Deserializer&lt;&#x27;de&gt;&gt;(input: D) -&gt; Result&lt;Vec&lt;Step&gt;, D::Error&gt; {
+    struct Entries;
+    impl&lt;&#x27;de&gt; serde::de::Visitor&lt;&#x27;de&gt; for Entries {
+        type Value = Vec&lt;Step&gt;;
+        fn expecting(&amp;self, out: &amp;mut std::fmt::Formatter) -&gt; std::fmt::Result {
+            out.write_str(&quot;a list of Lantern inputs&quot;)
+        }
+        fn visit_seq&lt;A: serde::de::SeqAccess&lt;&#x27;de&gt;&gt;(
+            self,
+            mut items: A,
+        ) -&gt; Result&lt;Self::Value, A::Error&gt; {
+            let mut steps = Vec::new();
+            while let Some(step) = items.next_element()? {
+                if steps.len() == TICK_LIMIT as usize {
+                    return Err(serde::de::Error::custom(&quot;too many replay entries&quot;));
+                }
+                steps.push(step);
+            }
+            Ok(steps)
+        }
+    }
+    input.deserialize_seq(Entries)
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Pad {
+    #[serde(skip_serializing_if = &quot;Vec::is_empty&quot;)]
+    pub axes: Vec&lt;f32&gt;,
+    #[serde(skip_serializing_if = &quot;Vec::is_empty&quot;)]
+    pub buttons: Vec&lt;String&gt;,
+    #[serde(skip_serializing_if = &quot;Vec::is_empty&quot;)]
+    pub pressed: Vec&lt;String&gt;,
+    #[serde(skip_serializing_if = &quot;Vec::is_empty&quot;)]
+    pub released: Vec&lt;String&gt;,
+}
+
+fn blank&lt;T: PartialEq + Default&gt;(value: &amp;T) -&gt; bool {
+    *value == T::default()
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = &quot;lowercase&quot;)]
+pub enum Source {
+    #[default]
+    Touch,
+    Pen,
+}
+
+/// The primary mouse is already present on Step. Each non-mouse contact
+/// appears for every tick of its lifetime, including a final release sample.
+#[derive(Default, Clone, Copy, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = &quot;camelCase&quot;)]
+pub struct Contact {
+    pub id: u32,
+    pub kind: Source,
+    pub x: f32,
+    pub y: f32,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub dx: f32,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub dy: f32,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub pressure: f32,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub tilt_x: f32,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub tilt_y: f32,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub eraser: bool,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub barrel: bool,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub pressed: bool,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub released: bool,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub canceled: bool,
+}
+
+impl Contact {
+    pub fn held(&amp;self) -&gt; Option&lt;Self&gt; {
+        (!self.released).then_some(Self {
+            pressed: false,
+            dx: 0.0,
+            dy: 0.0,
+            ..*self
+        })
+    }
+
+    fn check(&amp;self) -&gt; Result&lt;(), String&gt; {
+        if ![self.x, self.y, self.dx, self.dy]
+            .iter()
+            .all(|n| n.is_finite())
+        {
+            return Err(&quot;contact coordinates must be finite&quot;.into());
+        }
+        if !(0.0..=1.0).contains(&amp;self.pressure) {
+            return Err(&quot;contact pressure must be between 0 and 1&quot;.into());
+        }
+        if !(-90.0..=90.0).contains(&amp;self.tilt_x) || !(-90.0..=90.0).contains(&amp;self.tilt_y) {
+            return Err(&quot;pen tilt must be between -90 and 90 degrees&quot;.into());
+        }
+        if self.kind != Source::Pen
+            &amp;&amp; (self.eraser || self.barrel || self.tilt_x != 0.0 || self.tilt_y != 0.0)
+        {
+            return Err(&quot;tilt, eraser and barrel require a pen&quot;.into());
+        }
+        if self.canceled &amp;&amp; !self.released {
+            return Err(&quot;a canceled contact must be released&quot;.into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = &quot;camelCase&quot;)]
+pub struct Step {
+    #[serde(skip_serializing_if = &quot;Option::is_none&quot;)]
+    pub ticks: Option&lt;u64&gt;,
+    #[serde(skip_serializing_if = &quot;Option::is_none&quot;)]
+    pub dt: Option&lt;f32&gt;,
+    #[serde(skip_serializing_if = &quot;Vec::is_empty&quot;)]
+    pub keys: Vec&lt;String&gt;,
+    #[serde(skip_serializing_if = &quot;Vec::is_empty&quot;)]
+    pub repeated: Vec&lt;String&gt;,
+    #[serde(skip_serializing_if = &quot;Vec::is_empty&quot;)]
+    pub pressed: Vec&lt;String&gt;,
+    #[serde(skip_serializing_if = &quot;Vec::is_empty&quot;)]
+    pub released: Vec&lt;String&gt;,
+    #[serde(skip_serializing_if = &quot;String::is_empty&quot;)]
+    pub text: String,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub x: f32,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub y: f32,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub dx: f32,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub dy: f32,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub wheel: f32,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub left: bool,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub right: bool,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub left_pressed: bool,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub right_pressed: bool,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub left_released: bool,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub right_released: bool,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub clicked: bool,
+    #[serde(skip_serializing_if = &quot;Option::is_none&quot;)]
+    pub clicked_at: Option&lt;[f32; 2]&gt;,
+    #[serde(skip_serializing_if = &quot;Option::is_none&quot;)]
+    pub focused: Option&lt;bool&gt;,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub focus_lost: bool,
+    #[serde(skip_serializing_if = &quot;blank&quot;)]
+    pub focus_gained: bool,
+    #[serde(skip_serializing_if = &quot;Vec::is_empty&quot;)]
+    pub contacts: Vec&lt;Contact&gt;,
+    #[serde(skip_serializing_if = &quot;Option::is_none&quot;)]
+    pub pad: Option&lt;Pad&gt;,
+}
+
+fn names&lt;const N: usize&gt;(available: &amp;[&amp;str], groups: [&amp;[String]; N]) -&gt; Result&lt;(), String&gt; {
+    for group in groups {
+        if group.len() &gt; available.len() {
+            return Err(&quot;too many button names&quot;.into());
+        }
+        let mut mask = 0u128;
+        for name in group {
+            let i = available
+                .iter()
+                .position(|&amp;s| s == name)
+                .ok_or_else(|| format!(&quot;unknown key or button {name:?}&quot;))?;
+            if mask &amp; (1 &lt;&lt; i) != 0 {
+                return Err(format!(&quot;duplicate key or button {name:?}&quot;));
+            }
+            mask |= 1 &lt;&lt; i;
+        }
+    }
+    Ok(())
+}
+
+impl Step {
+    pub fn check(&amp;self) -&gt; Result&lt;(), String&gt; {
+        if self.ticks == Some(0) {
+            return Err(&quot;ticks must be positive&quot;.into());
+        }
+        if self.dt.is_some_and(|t| !(0.0..=60.0).contains(&amp;t)) {
+            return Err(&quot;dt must be between 0 and 60 seconds&quot;.into());
+        }
+        if self.text.len() &gt; 4096 {
+            return Err(&quot;text exceeds 4096 bytes&quot;.into());
+        }
+        if [self.x, self.y, self.dx, self.dy, self.wheel]
+            .iter()
+            .any(|n| !n.is_finite())
+        {
+            return Err(&quot;pointer values must be finite&quot;.into());
+        }
+        if let Some([x, y]) = self.clicked_at {
+            if !self.clicked || !x.is_finite() || !y.is_finite() {
+                return Err(&quot;clickedAt needs a click and two finite coordinates&quot;.into());
+            }
+        }
+        names(KEY_NAMES, [&amp;self.keys, &amp;self.pressed, &amp;self.repeated, &amp;self.released])?;
+        if self.contacts.len() &gt; 16 {
+            return Err(&quot;at most 16 contacts can share a frame&quot;.into());
+        }
+        for (i, contact) in self.contacts.iter().enumerate() {
+            if contact.id == 0 || self.contacts[..i].iter().any(|c| c.id == contact.id) {
+                return Err(&quot;contact IDs must be positive and unique in each frame&quot;.into());
+            }
+            contact.check()?;
+        }
+        if let Some(pad) = &amp;self.pad {
+            if pad.axes.len() &gt; 6
+                || pad.axes.iter().enumerate().any(|(i, &amp;n)| {
+                    let min = if i &lt; 4 { -1.0 } else { 0.0 };
+                    !(min..=1.0).contains(&amp;n)
+                })
+            {
+                return Err(
+                    &quot;expected up to four stick axes in -1..1 and two triggers in 0..1&quot;.into(),
+                );
+            }
+            names(&amp;BUTTONS, [&amp;pad.buttons, &amp;pad.pressed, &amp;pad.released])?;
+        }
+        Ok(())
+    }
+}
+
+impl Tape {
+    pub fn read(source: &amp;[u8], width: u64, height: u64) -&gt; Result&lt;(Self, u64), String&gt; {
+        if source.len() &gt; BYTE_LIMIT {
+            return Err(&quot;replay exceeds 2 MiB&quot;.into());
+        }
+        let tape: Tape =
+            serde_json::from_slice(source).map_err(|e| format!(&quot;invalid Lantern replay. {e}&quot;))?;
+        if tape.version != 1 {
+            return Err(&quot;expected Lantern replay version 1&quot;.into());
+        }
+        if tape.width.is_some_and(|w| w != width) || tape.height.is_some_and(|h| h != height) {
+            return Err(format!(
+                &quot;replay dimensions do not match the {width} × {height} window&quot;
+            ));
+        }
+        if tape.frames.is_empty() {
+            return Err(&quot;replay needs at least one frame&quot;.into());
+        }
+        let mut ticks = 0;
+        for (i, step) in tape.frames.iter().enumerate() {
+            step.check()
+                .map_err(|e| format!(&quot;replay entry {}. {e}&quot;, i + 1))?;
+            ticks = u64::saturating_add(ticks, step.ticks.unwrap_or(1));
+            if ticks &gt; TICK_LIMIT {
+                return Err(format!(&quot;replay exceeds {TICK_LIMIT} ticks&quot;));
+            }
+        }
+        Ok((tape, ticks))
+    }
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/host_metrics.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/tests/host_metrics.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../host-metrics.html#verify-a-native-build">← Memory and CPU counters</a></div><h1 class="read-file">tests/host_metrics.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> sdk host_metrics;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> time;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">check</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> memory = <a class="code-ref" href="../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(host_metrics.<a class="code-ref" href="../../module-host_metrics.html#host_metrics.memory" title="Read physical memory in bytes and any available swap counters."><span class="tok-method">memory</span></a>(), <span class="tok-string">&quot;no physical memory reading&quot;</span>)?;
+    <span class="tok-keyword">if</span> memory.total == <span class="tok-number">0</span> || memory.available &gt; memory.total { <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid bytes&quot;</span>); }
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(free) = memory.swap_available {
+        <span class="tok-keyword">if</span> free &gt; <a class="code-ref" href="../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(memory.swap_total, <span class="tok-string">&quot;missing swap size&quot;</span>)? { <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid swap&quot;</span>); }
+    }
+    <span class="tok-keyword">let</span> count = <a class="code-ref" href="../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(host_metrics.<a class="code-ref" href="../../module-host_metrics.html#host_metrics.logical_processors" title="Count the online logical processors on the machine."><span class="tok-method">logical_processors</span></a>(), <span class="tok-string">&quot;missing CPU count&quot;</span>)?;
+    <span class="tok-keyword">if</span> count == <span class="tok-number">0</span> || <a class="code-ref" href="../../module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence."><span class="tok-method">option_unwrap_or</span></a>(host_metrics.<a class="code-ref" href="../../module-host_metrics.html#host_metrics.parallelism" title="Estimate how many tasks the process can run concurrently."><span class="tok-method">parallelism</span></a>(), <span class="tok-number">0</span>) == <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid CPU counts&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> uptime = <a class="code-ref" href="../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(host_metrics.<a class="code-ref" href="../../module-host_metrics.html#host_metrics.uptime" title="Read elapsed whole seconds since the system started."><span class="tok-method">uptime</span></a>(), <span class="tok-string">&quot;missing uptime&quot;</span>)?;
+    <span class="tok-keyword">let</span> before = host_metrics.<a class="code-ref" href="../../module-host_metrics.html#host_metrics.cpu" title="Read cumulative CPU counters."><span class="tok-method">cpu</span></a>();
+    time.<a class="code-ref" href="../../module-time.html#time.sleep" title="Suspend the current task for the requested number of milliseconds."><span class="tok-method">sleep</span></a>(<span class="tok-number">100</span>);
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(ticks) = before {
+        <span class="tok-keyword">let</span> after = <a class="code-ref" href="../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(host_metrics.<a class="code-ref" href="../../module-host_metrics.html#host_metrics.cpu" title="Read cumulative CPU counters." tabindex="-1"><span class="tok-method">cpu</span></a>(), <span class="tok-string">&quot;lost CPU counters&quot;</span>)?;
+        <span class="tok-keyword">if</span> ticks.idle &gt; ticks.total || after.idle &gt; after.total || after.total &lt; ticks.total {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid CPU ticks&quot;</span>);
+        }
+    }
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(load) = host_metrics.<a class="code-ref" href="../../module-host_metrics.html#host_metrics.load" title="Read one, five and fifteen minute load averages."><span class="tok-method">load</span></a>() {
+        <span class="tok-keyword">if</span> load.one &lt; <span class="tok-number">0.0f64</span> || load.five &lt; <span class="tok-number">0.0f64</span> || load.fifteen &lt; <span class="tok-number">0.0f64</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid load&quot;</span>);
+        }
+    }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(());
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">match</span> <span class="tok-method">check</span>() {
+        <a class="code-ref" href="../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(done) { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+        <a class="code-ref" href="../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(reason) { <a class="code-ref" href="../../module-core.html#stderr" title="Write one message and a newline to standard error, keeping it separate from normal program output."><span class="tok-method">stderr</span></a>(reason); <span class="tok-keyword">return</span> <span class="tok-number">1</span>; }
+    }
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

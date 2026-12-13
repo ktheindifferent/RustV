@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/texture.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/texture.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/texture.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-comment">// A contiguous update describes the complete local rectangle in its native</span>
+<span class="tok-comment">// pixel order. Split updates supply U and V by name (YV12 included), or a</span>
+<span class="tok-comment">// single UV/VU plane already in the destination order. All widths are bytes.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlUploadPart</span>(<span class="tok-type">SdlRows</span> rows, <span class="tok-type">int</span> offset, <span class="tok-type">int</span> length);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlUpload</span>(<span class="tok-type">SdlUploadPart</span> y, <span class="tok-type">SdlUploadPart</span> u, <span class="tok-type">SdlUploadPart</span> v);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">upload_empty</span>() -&gt; <span class="tok-type">SdlUploadPart</span> {
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlUploadPart</span>(<span class="tok-type">SdlRows</span>(<span class="tok-type">SdlPlane</span>(<span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>), <span class="tok-number">false</span>), <span class="tok-number">0</span>, <span class="tok-number">0</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">upload_part</span>(<span class="tok-type">int</span> width, <span class="tok-type">int</span> height, <span class="tok-type">int</span> pitch, <span class="tok-type">bool</span> reverse, <span class="tok-type">int</span> offset) -&gt; <span class="tok-type">SdlUploadPart</span> {
+    <span class="tok-keyword">if</span> pitch &lt; width || pitch &gt; <span class="tok-number">2147483647</span> || width == <span class="tok-number">0</span> || height == <span class="tok-number">0</span> ||
+       height &gt; <span class="tok-number">2147483647</span> { <span class="tok-keyword">return</span> <span class="tok-method">upload_empty</span>(); }
+    <span class="tok-keyword">let</span> rows = <span class="tok-type">SdlRows</span>(<span class="tok-type">SdlPlane</span>(width, height, pitch), reverse);
+    <span class="tok-keyword">let</span> span = (height - <span class="tok-number">1</span>) * pitch;
+    <span class="tok-comment">// The last row need only contain its active pixels.</span>
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlUploadPart</span>(rows, <span class="tok-keyword">if</span> reverse { span } <span class="tok-keyword">else</span> { offset }, span + width);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">upload_pitch</span>(<span class="tok-type">i64</span> step) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> step &lt; -<span class="tok-number">2147483647i64</span> || step &gt; <span class="tok-number">2147483647i64</span> { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int."><span class="tok-method">i64_bits</span></a>(<span class="tok-keyword">if</span> step &lt; <span class="tok-number">0i64</span> { <span class="tok-number">0i64</span> - step } <span class="tok-keyword">else</span> { step });
+}
+
+<span class="tok-comment">// Mode 0 is one allocation, 1 is Y + U + V, 2 is Y + UV (or VU).</span>
+<span class="tok-comment">// Reject incomplete planes together, before the first destination write.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_texture_plan</span>(<span class="tok-type">int</span> format, <span class="tok-type">SdlPlane</span> texture, <span class="tok-type">SdlRect</span> box, <span class="tok-type">int</span> mode,
+                           <span class="tok-type">i64</span> yp, <span class="tok-type">i64</span> up, <span class="tok-type">i64</span> vp) -&gt; <span class="tok-type">SdlUpload</span> {
+    <span class="tok-keyword">let</span> none = <span class="tok-method">upload_empty</span>();
+    <span class="tok-keyword">let</span> bad = <span class="tok-type">SdlUpload</span>(none, none, none);
+    <span class="tok-keyword">if</span> !<span class="tok-method">stretch_inside</span>(texture, box) || <span class="tok-method">empty_i</span>(box) { <span class="tok-keyword">return</span> bad; }
+    <span class="tok-keyword">let</span> target = <span class="tok-method">sdl_video_layout</span>(format, texture);
+    <span class="tok-keyword">let</span> kind = target.kind;
+    <span class="tok-keyword">if</span> kind == <span class="tok-number">0</span> || mode &gt; <span class="tok-number">2</span> || (mode == <span class="tok-number">1</span> &amp;&amp; kind != <span class="tok-number">1</span>) ||
+       (mode == <span class="tok-number">2</span> &amp;&amp; kind != <span class="tok-number">2</span> &amp;&amp; kind != <span class="tok-number">4</span>) { <span class="tok-keyword">return</span> bad; }
+    <span class="tok-keyword">let</span> w = math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(box.w);
+    <span class="tok-keyword">let</span> h = math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(box.h);
+    <span class="tok-keyword">let</span> ystep = <span class="tok-method">upload_pitch</span>(yp);
+    <span class="tok-keyword">if</span> kind == <span class="tok-number">3</span> {
+        <span class="tok-keyword">let</span> packed = <span class="tok-method">upload_part</span>((w + <span class="tok-number">1</span>) / <span class="tok-number">2</span> * <span class="tok-number">4</span>, h, ystep, yp &lt; <span class="tok-number">0i64</span>, <span class="tok-number">0</span>);
+        <span class="tok-keyword">return</span> <span class="tok-type">SdlUpload</span>(packed, none, none);
+    }
+    <span class="tok-keyword">let</span> <span class="tok-type">bytes</span> = <span class="tok-keyword">if</span> kind == <span class="tok-number">4</span> { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> };
+    <span class="tok-keyword">let</span> y = <span class="tok-method">upload_part</span>(w * <span class="tok-type">bytes</span>, h, ystep, yp &lt; <span class="tok-number">0i64</span>, <span class="tok-number">0</span>);
+    <span class="tok-keyword">if</span> y.length == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> bad; }
+    <span class="tok-keyword">let</span> count = (h + <span class="tok-number">1</span>) / <span class="tok-number">2</span>;
+    <span class="tok-keyword">let</span> row = (w + <span class="tok-number">1</span>) / <span class="tok-number">2</span> * <span class="tok-method">video_step</span>(kind);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> u = none;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> v = none;
+    <span class="tok-keyword">if</span> mode == <span class="tok-number">0</span> {
+        <span class="tok-comment">// There is no unambiguous start of chroma with a backwards</span>
+        <span class="tok-comment">// contiguous luma plane. Split updates may flip each plane.</span>
+        <span class="tok-keyword">if</span> yp &lt; <span class="tok-number">0i64</span> { <span class="tok-keyword">return</span> bad; }
+        <span class="tok-keyword">let</span> local = <span class="tok-method">sdl_video_layout</span>(format, <span class="tok-type">SdlPlane</span>(w, h, ystep));
+        <span class="tok-keyword">if</span> local.kind == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> bad; }
+        <span class="tok-keyword">if</span> kind == <span class="tok-number">1</span> {
+            u = <span class="tok-method">upload_part</span>(row, count, local.chroma, <span class="tok-number">false</span>, local.u);
+            v = <span class="tok-method">upload_part</span>(row, count, local.chroma, <span class="tok-number">false</span>, local.v);
+        } <span class="tok-keyword">else</span> {
+            u = <span class="tok-method">upload_part</span>(row, count, local.chroma, <span class="tok-number">false</span>, h * ystep);
+        }
+    } <span class="tok-keyword">else</span> {
+        u = <span class="tok-method">upload_part</span>(row, count, <span class="tok-method">upload_pitch</span>(up), up &lt; <span class="tok-number">0i64</span>, <span class="tok-number">0</span>);
+        <span class="tok-keyword">if</span> kind == <span class="tok-number">1</span> { v = <span class="tok-method">upload_part</span>(row, count, <span class="tok-method">upload_pitch</span>(vp), vp &lt; <span class="tok-number">0i64</span>, <span class="tok-number">0</span>); }
+    }
+    <span class="tok-keyword">if</span> u.length == <span class="tok-number">0</span> || (kind == <span class="tok-number">1</span> &amp;&amp; v.length == <span class="tok-number">0</span>) { <span class="tok-keyword">return</span> bad; }
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlUpload</span>(y, u, v);
+}
+
+<span class="tok-comment">// Each chroma value covers a pair of columns. When an even span starts on</span>
+<span class="tok-comment">// an odd coordinate, one more destination group is touched than the input</span>
+<span class="tok-comment">// contains. Extend the final sample into that group. Apply the same rule</span>
+<span class="tok-comment">// vertically for 4:2:0 and leave every luma sample outside the box alone.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">texture_rows</span>(native.<span class="tok-type">View</span> src, <span class="tok-type">SdlRows</span> rows, native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">int</span> start, <span class="tok-type">int</span> pitch,
+                <span class="tok-type">int</span> extend, <span class="tok-type">bool</span> last_row) {
+    <span class="tok-keyword">let</span> line = rows.plane.width;
+    <span class="tok-keyword">let</span> count = rows.plane.height;
+    <span class="tok-keyword">if</span> !last_row &amp;&amp; extend == <span class="tok-number">0</span> &amp;&amp; rows.plane.pitch == line &amp;&amp; pitch == line &amp;&amp; !rows.bottom_up {
+        native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges."><span class="tok-keyword">copy</span></a>(dst, start, src, <span class="tok-number">0</span>, count * line);
+        <span class="tok-keyword">return</span>;
+    }
+    <span class="tok-keyword">let</span> total = <span class="tok-keyword">if</span> last_row { count + <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { count };
+    <span class="tok-keyword">for</span> row <span class="tok-keyword">in</span> <span class="tok-number">0</span>..total {
+        <span class="tok-keyword">let</span> at = <span class="tok-method">blit_row</span>(rows, <span class="tok-keyword">if</span> row == count { row - <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { row });
+        <span class="tok-keyword">let</span> to = start + pitch * row;
+        native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(dst, to, src, at, line);
+        <span class="tok-keyword">if</span> extend != <span class="tok-number">0</span> { native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(dst, to + line, src, at + line - extend, extend); }
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">texture_packed</span>(native.<span class="tok-type">View</span> src, <span class="tok-type">SdlRows</span> rows, native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlVideoLayout</span> layout,
+                  <span class="tok-type">int</span> width, <span class="tok-type">int</span> x, <span class="tok-type">int</span> y, <span class="tok-type">int</span> w) {
+    <span class="tok-keyword">let</span> first = y * layout.pitch;
+    <span class="tok-keyword">if</span> (x &amp; <span class="tok-number">1</span>) == <span class="tok-number">0</span> &amp;&amp; ((w &amp; <span class="tok-number">1</span>) == <span class="tok-number">0</span> || x + w == width) {
+        <span class="tok-method">texture_rows</span>(src, rows, dst, first + x * <span class="tok-number">2</span>, layout.pitch, <span class="tok-number">0</span>, <span class="tok-number">false</span>);
+        <span class="tok-keyword">return</span>;
+    }
+    <span class="tok-keyword">let</span> cols = (w + <span class="tok-number">1</span>) / <span class="tok-number">2</span>;
+    <span class="tok-keyword">let</span> groups = ((x &amp; <span class="tok-number">1</span>) + w + <span class="tok-number">1</span>) / <span class="tok-number">2</span>;
+    <span class="tok-keyword">for</span> row <span class="tok-keyword">in</span> <span class="tok-number">0</span>..rows.plane.height {
+        <span class="tok-keyword">let</span> at = <span class="tok-method">blit_row</span>(rows, row);
+        <span class="tok-keyword">let</span> to = first + row * layout.pitch;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..groups {
+            <span class="tok-keyword">let</span> pair = at + <span class="tok-number">4</span> * (<span class="tok-keyword">if</span> i == cols { i - <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { i });
+            <span class="tok-keyword">let</span> out = to + <span class="tok-number">4</span> * (x / <span class="tok-number">2</span> + i);
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte."><span class="tok-method">put_u8</span></a>(dst, out + layout.u, native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(src, pair + layout.u));
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(dst, out + layout.v, native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(src, pair + layout.v));
+        }
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..w {
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(dst, to + (x + i) * <span class="tok-number">2</span> + layout.y, native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(src, at + i * <span class="tok-number">2</span> + layout.y));
+        }
+    }
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_texture_write</span>(<span class="tok-type">int</span> format, native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlPlane</span> texture, <span class="tok-type">SdlRect</span> box, <span class="tok-type">int</span> mode,
+                            native.<span class="tok-type">View</span> luma, <span class="tok-type">i64</span> yp, native.<span class="tok-type">View</span> u, <span class="tok-type">i64</span> up, native.<span class="tok-type">View</span> v, <span class="tok-type">i64</span> vp) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> p = <span class="tok-method">sdl_texture_plan</span>(format, texture, box, mode, yp, up, vp);
+    <span class="tok-keyword">let</span> to = <span class="tok-method">sdl_video_layout</span>(format, texture);
+    <span class="tok-keyword">if</span> p.y.length == <span class="tok-number">0</span> || native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(dst) &lt; to.length || native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(luma) &lt; p.y.length ||
+       native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(u) &lt; p.u.length || native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(v) &lt; p.v.length { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(box.x);
+    <span class="tok-keyword">let</span> y = math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(box.y);
+    <span class="tok-keyword">let</span> w = math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(box.w);
+    <span class="tok-keyword">let</span> h = math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(box.h);
+    <span class="tok-keyword">if</span> to.kind == <span class="tok-number">3</span> {
+        <span class="tok-method">texture_packed</span>(luma, p.y.rows, dst, to, texture.width, x, y, w);
+        <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+    }
+    <span class="tok-keyword">let</span> <span class="tok-type">bytes</span> = <span class="tok-keyword">if</span> to.kind == <span class="tok-number">4</span> { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> };
+    <span class="tok-method">texture_rows</span>(luma, p.y.rows, dst, to.pitch * y + x * <span class="tok-type">bytes</span>, to.pitch, <span class="tok-number">0</span>, <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> stride = <span class="tok-method">video_step</span>(to.kind);
+    <span class="tok-keyword">let</span> extra = <span class="tok-keyword">if</span> (x &amp; <span class="tok-number">1</span>) == <span class="tok-number">1</span> &amp;&amp; (w &amp; <span class="tok-number">1</span>) == <span class="tok-number">0</span> { stride } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+    <span class="tok-keyword">let</span> last = (y &amp; <span class="tok-number">1</span>) == <span class="tok-number">1</span> &amp;&amp; (h &amp; <span class="tok-number">1</span>) == <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> at = y / <span class="tok-number">2</span> * to.chroma + x / <span class="tok-number">2</span> * stride;
+    <span class="tok-keyword">if</span> to.kind == <span class="tok-number">1</span> {
+        <span class="tok-method">texture_rows</span>(u, p.u.rows, dst, to.u + at, to.chroma, extra, last);
+        <span class="tok-method">texture_rows</span>(v, p.v.rows, dst, to.v + at, to.chroma, extra, last);
+    } <span class="tok-keyword">else</span> {
+        <span class="tok-method">texture_rows</span>(u, p.u.rows, dst, to.pitch * texture.height + at, to.chroma, extra, last);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+}
+
+<span class="tok-comment">// A whole-frame presentation can decode directly into the display. Crops</span>
+<span class="tok-comment">// or size changes go through the RustV stretch implementation.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_texture_route</span>(<span class="tok-type">SdlPlane</span> texture, <span class="tok-type">SdlRect</span> box, <span class="tok-type">int</span> w, <span class="tok-type">int</span> h) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> !<span class="tok-method">stretch_inside</span>(texture, box) || <span class="tok-method">empty_i</span>(box) || w == <span class="tok-number">0</span> || h == <span class="tok-number">0</span> ||
+       w &gt; <span class="tok-number">2147483647</span> || h &gt; <span class="tok-number">2147483647</span> { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">if</span> texture.width == w &amp;&amp; texture.height == h &amp;&amp;
+       math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(box.w) == w &amp;&amp; math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(box.h) == h { <span class="tok-keyword">return</span> <span class="tok-number">1</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-number">2</span>;
+}
+
+<span class="tok-comment">// Minimum distance between successive RGB, luma or packed 4:2:2 rows.</span>
+<span class="tok-comment">// The SDK also accepts zero on input as shorthand for this pitch.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_row_bytes</span>(native.<span class="tok-type">View</span> name, <span class="tok-type">int</span> w) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> !<span class="tok-method">pixel_dimensions</span>(w, <span class="tok-number">1</span>) { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">let</span> rgb = <span class="tok-method">sdl_rgb_format</span>(name);
+    <span class="tok-keyword">if</span> rgb != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> (rgb &amp; <span class="tok-number">255</span>) * w; }
+    <span class="tok-keyword">return</span> <span class="tok-method">sdl_video_layout</span>(<span class="tok-method">sdl_video_format</span>(name), <span class="tok-type">SdlPlane</span>(w, <span class="tok-number">1</span>, <span class="tok-number">0</span>)).pitch;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">upload_fits</span>(native.<span class="tok-type">View</span> data, <span class="tok-type">SdlUploadPart</span> part) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> part.offset &lt;= native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(data) &amp;&amp; part.length &lt;= native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(data) - part.offset;
+}
+
+<span class="tok-comment">// One contiguous patch from an SDK byte buffer. Keep the allocation and</span>
+<span class="tok-comment">// snapshot policy in the caller. Only the affected rows change here.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_frame_update</span>(native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">int</span> width, <span class="tok-type">int</span> height, native.<span class="tok-type">View</span> name,
+                           <span class="tok-type">SdlRect</span> box, native.<span class="tok-type">View</span> data, <span class="tok-type">int</span> pitch) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> texture = <span class="tok-type">SdlPlane</span>(width, height, <span class="tok-number">0</span>);
+    <span class="tok-keyword">if</span> !<span class="tok-method">stretch_inside</span>(texture, box) || <span class="tok-method">empty_i</span>(box) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> length = <span class="tok-method">sdl_pixel_bytes</span>(name, width, height);
+    <span class="tok-keyword">if</span> length == <span class="tok-number">0</span> || native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(dst) &lt; length { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> w = math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(box.w);
+    <span class="tok-keyword">let</span> h = math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(box.h);
+    <span class="tok-keyword">let</span> row = <span class="tok-method">sdl_row_bytes</span>(name, w);
+    <span class="tok-keyword">let</span> step = <span class="tok-keyword">if</span> pitch == <span class="tok-number">0</span> { row } <span class="tok-keyword">else</span> { pitch };
+    <span class="tok-keyword">if</span> step &lt; row || step &gt; <span class="tok-number">2147483647</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> format = <span class="tok-method">sdl_video_format</span>(name);
+    <span class="tok-keyword">if</span> format == <span class="tok-number">0</span> {
+        <span class="tok-keyword">let</span> rows = <span class="tok-method">upload_part</span>(row, h, step, <span class="tok-number">false</span>, <span class="tok-number">0</span>);
+        <span class="tok-keyword">if</span> !<span class="tok-method">upload_fits</span>(data, rows) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+        <span class="tok-keyword">let</span> full = <span class="tok-method">sdl_row_bytes</span>(name, width);
+        <span class="tok-keyword">let</span> start = math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(box.y) * full + math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(box.x) * (row / w);
+        <span class="tok-method">texture_rows</span>(data, rows.rows, dst, start, full, <span class="tok-number">0</span>, <span class="tok-number">false</span>);
+        <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+    }
+    <span class="tok-keyword">let</span> yp = math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64."><span class="tok-method">i64_from_bits</span></a>(step);
+    <span class="tok-keyword">let</span> p = <span class="tok-method">sdl_texture_plan</span>(format, texture, box, <span class="tok-number">0</span>, yp, <span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>);
+    <span class="tok-keyword">if</span> p.y.length == <span class="tok-number">0</span> || !<span class="tok-method">upload_fits</span>(data, p.y) || !<span class="tok-method">upload_fits</span>(data, p.u) ||
+       !<span class="tok-method">upload_fits</span>(data, p.v) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-method">sdl_texture_write</span>(format, dst, texture, box, <span class="tok-number">0</span>, data, yp,
+                             native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size."><span class="tok-method">slice</span></a>(data, p.u.offset, p.u.length), <span class="tok-number">0i64</span>,
+                             native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(data, p.v.offset, p.v.length), <span class="tok-number">0i64</span>);
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/video_convert.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/video_convert.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/video_convert.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+
+<span class="tok-keyword">use</span> native;
+
+<span class="tok-comment">// The native P010 words store ten significant bits at the high end.</span>
+<span class="tok-comment">// Keep the high eight bits aligned when changing depths. A same-depth copy</span>
+<span class="tok-comment">// preserves the low bits too, including on a partially padded last row.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">video_sample</span>(native.<span class="tok-type">View</span> src, <span class="tok-type">int</span> at, <span class="tok-type">bool</span> deep) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> deep { native.<a class="code-ref" href="../../../../module-native.html#native.u16" title="Read an unsigned 16-bit value in host order and widen it to int."><span class="tok-method">u16</span></a>(src, at) } <span class="tok-keyword">else</span> { native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(src, at) &lt;&lt; <span class="tok-number">8</span> };
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">video_put</span>(native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">int</span> at, <span class="tok-type">bool</span> deep, <span class="tok-type">int</span> word) {
+    <span class="tok-keyword">if</span> deep { native.<a class="code-ref" href="../../../../module-native.html#native.put_u16" title="Store the low 16 bits of an integer in two bytes in host order."><span class="tok-method">put_u16</span></a>(dst, at, word); }
+    <span class="tok-keyword">else</span> { native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte."><span class="tok-method">put_u8</span></a>(dst, at, word &gt;&gt; <span class="tok-number">8</span>); }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">video_step</span>(<span class="tok-type">int</span> kind) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> kind == <span class="tok-number">1</span> { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> kind == <span class="tok-number">2</span> { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">4</span> };
+}
+
+<span class="tok-comment">// Planar and semiplanar frames have one chroma sample per 2x2 area.</span>
+<span class="tok-comment">// Packed frames share chroma horizontally, preserving both Y slots of</span>
+<span class="tok-comment">// the last group even for images with an odd number of visible pixels.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_video_convert</span>(<span class="tok-type">int</span> src_format, native.<span class="tok-type">View</span> src, <span class="tok-type">SdlPlane</span> from,
+                            <span class="tok-type">int</span> dst_format, native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlPlane</span> to) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> from.width != to.width || from.height != to.height { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> s = <span class="tok-method">sdl_video_layout</span>(src_format, from);
+    <span class="tok-keyword">let</span> d = <span class="tok-method">sdl_video_layout</span>(dst_format, to);
+    <span class="tok-keyword">if</span> s.kind == <span class="tok-number">0</span> || d.kind == <span class="tok-number">0</span> || native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(src) &lt; s.length ||
+       native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(dst) &lt; d.length { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> w = from.width;
+    <span class="tok-keyword">let</span> h = from.height;
+    <span class="tok-keyword">if</span> w == <span class="tok-number">0</span> || h == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-number">true</span>; }
+    <span class="tok-keyword">let</span> pairs = (w + <span class="tok-number">1</span>) / <span class="tok-number">2</span>;
+    <span class="tok-keyword">let</span> half = (h + <span class="tok-number">1</span>) / <span class="tok-number">2</span>;
+    <span class="tok-keyword">if</span> src_format == dst_format {
+        <span class="tok-keyword">if</span> s.kind == <span class="tok-number">3</span> {
+            <span class="tok-method">video_rows</span>(src, <span class="tok-number">0</span>, s.pitch, dst, <span class="tok-number">0</span>, d.pitch, <span class="tok-number">0</span>, <span class="tok-number">0</span>, pairs * <span class="tok-number">4</span>, h);
+        } <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">let</span> <span class="tok-type">bytes</span> = <span class="tok-keyword">if</span> s.kind == <span class="tok-number">4</span> { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> };
+            <span class="tok-method">video_rows</span>(src, <span class="tok-number">0</span>, s.pitch, dst, <span class="tok-number">0</span>, d.pitch, <span class="tok-number">0</span>, <span class="tok-number">0</span>, w * <span class="tok-type">bytes</span>, h);
+            <span class="tok-keyword">let</span> cols = pairs * <span class="tok-method">video_step</span>(s.kind);
+            <span class="tok-keyword">let</span> rows = <span class="tok-keyword">if</span> s.kind == <span class="tok-number">1</span> { <span class="tok-number">2</span> * half } <span class="tok-keyword">else</span> { half };
+            <span class="tok-method">video_rows</span>(src, h * s.pitch, s.chroma, dst, h * d.pitch, d.chroma, <span class="tok-number">0</span>, <span class="tok-number">0</span>, cols, rows);
+        }
+        <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+    }
+    <span class="tok-keyword">if</span> s.kind == <span class="tok-number">3</span> &amp;&amp; d.kind == <span class="tok-number">3</span> {
+        <span class="tok-keyword">for</span> row <span class="tok-keyword">in</span> <span class="tok-number">0</span>..h {
+            <span class="tok-keyword">for</span> pair <span class="tok-keyword">in</span> <span class="tok-number">0</span>..pairs {
+                <span class="tok-keyword">let</span> a = row * s.pitch + pair * <span class="tok-number">4</span>;
+                <span class="tok-keyword">let</span> b = row * d.pitch + pair * <span class="tok-number">4</span>;
+                native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(dst, b + d.y, native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(src, a + s.y));
+                native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(dst, b + d.y + <span class="tok-number">2</span>, native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(src, a + s.y + <span class="tok-number">2</span>));
+                native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(dst, b + d.u, native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(src, a + s.u));
+                native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(dst, b + d.v, native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(src, a + s.v));
+            }
+        }
+        <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+    }
+
+    <span class="tok-keyword">let</span> read = <span class="tok-keyword">if</span> s.kind &gt;= <span class="tok-number">3</span> { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> };
+    <span class="tok-keyword">let</span> write = <span class="tok-keyword">if</span> d.kind &gt;= <span class="tok-number">3</span> { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> };
+    <span class="tok-keyword">if</span> read == <span class="tok-number">1</span> &amp;&amp; write == <span class="tok-number">1</span> {
+        <span class="tok-method">video_rows</span>(src, <span class="tok-number">0</span>, s.pitch, dst, <span class="tok-number">0</span>, d.pitch, <span class="tok-number">0</span>, <span class="tok-number">0</span>, w, h);
+        <span class="tok-keyword">if</span> s.kind == <span class="tok-number">1</span> &amp;&amp; d.kind == <span class="tok-number">1</span> {
+            <span class="tok-method">video_rows</span>(src, s.u, s.chroma, dst, d.u, d.chroma, <span class="tok-number">0</span>, <span class="tok-number">0</span>, pairs, half);
+            <span class="tok-method">video_rows</span>(src, s.v, s.chroma, dst, d.v, d.chroma, <span class="tok-number">0</span>, <span class="tok-number">0</span>, pairs, half);
+            <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+        }
+    } <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">for</span> row <span class="tok-keyword">in</span> <span class="tok-number">0</span>..h {
+            <span class="tok-keyword">let</span> a = s.y + row * s.pitch;
+            <span class="tok-keyword">let</span> b = d.y + row * d.pitch;
+            <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">0</span>..w {
+                <span class="tok-keyword">let</span> word = <span class="tok-method">video_sample</span>(src, a + x * read, s.kind == <span class="tok-number">4</span>);
+                <span class="tok-method">video_put</span>(dst, b + x * write, d.kind == <span class="tok-number">4</span>, word);
+            }
+            <span class="tok-keyword">if</span> d.kind == <span class="tok-number">3</span> &amp;&amp; (w &amp; <span class="tok-number">1</span>) != <span class="tok-number">0</span> {
+                <span class="tok-keyword">let</span> last = <span class="tok-method">video_sample</span>(src, a + (w - <span class="tok-number">1</span>) * read, s.kind == <span class="tok-number">4</span>);
+                native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(dst, b + w * <span class="tok-number">2</span>, last &gt;&gt; <span class="tok-number">8</span>);
+            }
+        }
+    }
+
+    <span class="tok-keyword">let</span> ss = <span class="tok-method">video_step</span>(s.kind);
+    <span class="tok-keyword">let</span> ds = <span class="tok-method">video_step</span>(d.kind);
+    <span class="tok-keyword">for</span> row <span class="tok-keyword">in</span> <span class="tok-number">0</span>..half {
+        <span class="tok-keyword">let</span> top = row * (<span class="tok-keyword">if</span> s.kind == <span class="tok-number">3</span> { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> }) * s.chroma;
+        <span class="tok-keyword">let</span> out = row * (<span class="tok-keyword">if</span> d.kind == <span class="tok-number">3</span> { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> }) * d.chroma;
+        <span class="tok-keyword">let</span> next = row * <span class="tok-number">2</span> + <span class="tok-number">1</span> &lt; h;
+        <span class="tok-keyword">for</span> pair <span class="tok-keyword">in</span> <span class="tok-number">0</span>..pairs {
+            <span class="tok-keyword">let</span> a = top + pair * ss;
+            <span class="tok-keyword">let</span> b = out + pair * ds;
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> u = <span class="tok-method">video_sample</span>(src, a + s.u, s.kind == <span class="tok-number">4</span>);
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> v = <span class="tok-method">video_sample</span>(src, a + s.v, s.kind == <span class="tok-number">4</span>);
+            <span class="tok-keyword">if</span> s.kind == <span class="tok-number">3</span> &amp;&amp; next {
+                <span class="tok-comment">// Packed input samples are eight-bit. Average before</span>
+                <span class="tok-comment">// changing the bit depth and discard the fractional bit.</span>
+                u = ((u + <span class="tok-method">video_sample</span>(src, a + s.chroma + s.u, <span class="tok-number">false</span>)) &gt;&gt; <span class="tok-number">9</span>) &lt;&lt; <span class="tok-number">8</span>;
+                v = ((v + <span class="tok-method">video_sample</span>(src, a + s.chroma + s.v, <span class="tok-number">false</span>)) &gt;&gt; <span class="tok-number">9</span>) &lt;&lt; <span class="tok-number">8</span>;
+            }
+            <span class="tok-method">video_put</span>(dst, b + d.u, d.kind == <span class="tok-number">4</span>, u);
+            <span class="tok-method">video_put</span>(dst, b + d.v, d.kind == <span class="tok-number">4</span>, v);
+            <span class="tok-keyword">if</span> d.kind == <span class="tok-number">3</span> &amp;&amp; next {
+                native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(dst, b + d.chroma + d.u, u &gt;&gt; <span class="tok-number">8</span>);
+                native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(dst, b + d.chroma + d.v, v &gt;&gt; <span class="tok-number">8</span>);
+            }
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

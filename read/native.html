@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>C and C++ libraries · RustV 0.0.2</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/native" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / C and C++ libraries</div><h1 id="call-rustv-from-c-and-c">Call RustV from C and C++</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#animate-a-marker" class="depth-2">Animate a marker</a><a href="#choose-a-public-interface" class="depth-2">Choose a public interface</a><a href="#build-and-runtime" class="depth-2">Build and runtime</a><a href="#borrow-a-byte-buffer" class="depth-2">Borrow a byte buffer</a><a href="#match-a-byte-signature" class="depth-2">Match a byte signature</a><a href="#borrow-typed-arrays" class="depth-2">Borrow typed arrays</a><a href="#return-a-read-only-table" class="depth-2">Return a read-only table</a><a href="#work-with-a-whole-row" class="depth-2">Work with a whole row</a><a href="#convert-a-row-of-words" class="depth-2">Convert a row of words</a><a href="#mix-two-rows" class="depth-2">Mix two rows</a><a href="#call-from-a-safe-rust-host" class="depth-2">Call from a safe Rust host</a></nav></details>
+<p>Move a calculation into RustV while keeping a C application in charge of the window. The compiler can generate both a static archive and a C header from the same RustV files. This works in the core Linux SDK and the LanternEngine SDK.</p>
+<h2 id="animate-a-marker">Animate a marker</h2>
+<p>The <a href="sources/examples/embedded/glide.rv.html">glide example</a> moves a point from a start position to a target. It accelerates at the beginning and slows down near the end. A C game can supply the elapsed fraction of the animation on each frame.</p>
+<pre><code tabindex="0" class="language-rust"><span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Point</span>(<span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">ease</span>(<span class="tok-type">f32</span> t) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-keyword">let</span> s = <a class="code-ref" href="module-core.html#clamp" title="Restrict a single-precision number to the inclusive interval between lower and upper."><span class="tok-method">clamp</span></a>(t, <span class="tok-number">0.0</span>, <span class="tok-number">1.0</span>);
+    <span class="tok-keyword">return</span> s * s * (<span class="tok-number">3.0</span> - <span class="tok-number">2.0</span> * s);
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">glide</span>(<span class="tok-type">Point</span> start, <span class="tok-type">Point</span> target, <span class="tok-type">f32</span> progress) -&gt; <span class="tok-type">Point</span> {
+    <span class="tok-keyword">let</span> s = <span class="tok-method">ease</span>(progress);
+    <span class="tok-keyword">return</span> <span class="tok-type">Point</span>(start.x + (target.x - start.x) * s,
+                 start.y + (target.y - start.y) * s);
+}
+</code></pre>
+<p>Use the compiler in the RustV tree for the following commands. In an installed SDK, run <code>./rustv1</code> in place of <code>build/rustv1</code>. A C compiler is needed to compile the host.</p>
+<pre><code tabindex="0" class="language-sh">mkdir -p out
+build/rustv1 emit-header examples/embedded/glide.rv -o out/glide.h
+build/rustv1 build-lib examples/embedded/glide.rv -o out/glide.a
+cc -std=c99 -Iout examples/embedded/glide.c out/glide.a -lm -o out/glide
+out/glide
+</code></pre>
+<p>The <a href="sources/examples/embedded/glide.c.html">C program</a> calls <code>rv_glide</code> five times. It prints these pixel coordinates.</p>
+<pre><code tabindex="0" class="language-text">16 8
+26 13
+48 24
+70 35
+80 40
+</code></pre>
+<p>For a C++ caller, include the same header. It supplies <code>extern &quot;C&quot;</code>. For multiple source files, pass all of them to both commands. Regenerate the header with the archive when you change a signature. Repeating <code>emit-header</code> with the same declarations preserves the file modification time.</p>
+<h2 id="choose-a-public-interface">Choose a public interface</h2>
+<p>Write <code>export fn</code> on functions you intend to call. Helpers such as <code>ease</code> stay internal. The compiler prefixes the external names of functions and records with <code>rv_</code> and field names with <code>p_</code>. Choose distinct names across libraries in the same process. A record crossing this boundary needs a nonempty <code>copy struct</code> with fields from the table below.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>RustV type</th>
+<th>Generated C type</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>int</code></td>
+<td><code>uint64_t</code></td>
+</tr>
+<tr>
+<td><code>i64</code></td>
+<td><code>int64_t</code></td>
+</tr>
+<tr>
+<td><code>f32</code></td>
+<td><code>float</code></td>
+</tr>
+<tr>
+<td><code>f64</code></td>
+<td><code>double</code></td>
+</tr>
+<tr>
+<td><code>bool</code> parameter or record field</td>
+<td><code>bool</code></td>
+</tr>
+<tr>
+<td><code>bool</code> return value</td>
+<td><code>uint8_t</code> containing exactly 0 or 1</td>
+</tr>
+<tr>
+<td><code>unit</code> as a return type</td>
+<td><code>void</code></td>
+</tr>
+<tr>
+<td><code>copy struct Point(...)</code></td>
+<td><code>rv_Point</code> with C layout</td>
+</tr>
+</tbody>
+</table></div>
+<p>Records pass by value. Nested records appear in the header before their first use. Avoid hand-written packing rules or changing the layout with preprocessor options. Keep text, collections, enums and ownership inside the host. Translate optional results into a flag and a value if the caller needs both.</p>
+<h2 id="build-and-runtime">Build and runtime</h2>
+<p><code>build-lib</code> builds optimized, synchronous code with checked integer arithmetic. No Rust project, package registry or task executor is needed by the C program. The build still uses the Rust backend. The Linux SDK bundles that backend. Link with <code>-lm</code> for math functions.</p>
+<p>You can use arithmetic, loops, branching, private functions, records and <code>use std math;</code>. Use <a href="module-math.html#math.integer"><code>math.integer</code></a> for exact conversion or <a href="module-math.html#math.truncate_u64"><code>math.truncate_u64</code></a> to drop fractional units after checking the range. Format numbers in the host application because <a href="module-math.html#math.fixed64"><code>math.fixed64</code></a> allocates text. Range-check untrusted numbers before arithmetic. A panic such as integer division by zero aborts the host process. Use checked math, or explicit wrapping functions such as <a href="module-math.html#math.wrapping_add"><code>math.wrapping_add</code></a> when that is the intended contract.</p>
+<p>The <a href="sources/tests/native_library.py.html">native interface tests</a> build and run C99 and C++17 callers with all three compiler stages. Run <code>make check-bootstrap</code> from the source tree. Use <code>emit-sync</code> for a <a href="embedded.html">Rust host with callbacks</a>. In that mode exported functions are ordinary synchronous module functions. The browser playground runs application code and cannot link native archives.</p>
+<h2 id="borrow-a-byte-buffer">Borrow a byte buffer</h2>
+<p>A host can pass image rows, sample data or arrays of C points to a native library. Include <code>use native;</code> in each file that uses the memory helpers. Pass borrowed windows directly as <a href="api-types.html#nativeview"><code>native.View</code></a> or <a href="api-types.html#nativebuffer"><code>native.Buffer</code></a>. The compiler rejects them in exported record fields. A function with no borrowed parameters can also <a href="native.html#return-a-read-only-table">return a static view</a>.</p>
+<pre><code tabindex="0" class="language-rust"><span class="tok-keyword">use</span> native;
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">brighten</span>(native.<span class="tok-type">Buffer</span> row, <span class="tok-type">int</span> amount) {
+    <span class="tok-keyword">let</span> source = native.<a class="code-ref" href="module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(row);
+    <span class="tok-keyword">let</span> gain = <span class="tok-keyword">if</span> amount &gt; <span class="tok-number">255</span> { <span class="tok-number">255</span> } <span class="tok-keyword">else</span> { amount };
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..native.<span class="tok-method">length</span>(source) {
+        <span class="tok-keyword">let</span> value = native.<a class="code-ref" href="module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(source, i) + gain;
+        <span class="tok-keyword">let</span> channel = <span class="tok-keyword">if</span> value &gt; <span class="tok-number">255</span> { <span class="tok-number">255</span> } <span class="tok-keyword">else</span> { value };
+        native.<a class="code-ref" href="module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte."><span class="tok-method">put_u8</span></a>(row, i, channel);
+    }
+}
+</code></pre>
+<p>In C, initialize a buffer with a pointer and its byte count. The caller owns the bytes throughout the call.</p>
+<pre><code tabindex="0" class="language-c">uint8_t samples[] = {0, 80, 240};
+RustV_Buffer row = {samples, sizeof samples};
+rv_brighten(row, 24);
+/* samples now holds 24, 104 and 255 */
+</code></pre>
+<ul>
+<li><code>RustV_View</code> carries a <code>const uint8_t *</code> and a <code>uint64_t</code> byte count. <code>RustV_Buffer</code> has a writable pointer. Use <a href="module-native.html#native.view"><code>native.view(buffer)</code></a> to read back the same bytes.</li>
+<li><a href="module-native.html#native.length"><code>native.length(view)</code></a> and <a href="module-native.html#native.capacity"><code>native.capacity(buffer)</code></a> count bytes. Null pointers and lengths above the target's signed pointer range have length zero.</li>
+<li>Read at a byte offset with <a href="module-native.html#native.u8"><code>native.u8(view, i)</code></a>. The other suffixes are <code>i8</code>, <code>u16</code>, <code>i16</code>, <code>u24</code>, <code>i24</code>, <code>u32</code>, <code>i32</code>, <code>u64</code>, <code>i64</code>, <code>f32</code> and <code>f64</code>. Unsigned reads return <code>int</code>, signed reads return <code>i64</code>, and floating-point reads return the indicated precision. Multi-byte values use the host's byte order. Unaligned reads and writes are supported.</li>
+<li>The packed forms read or write exactly three bytes. <a href="module-native.html#native.u24"><code>native.u24(view, offset)</code></a> reads a packed RGB word. <a href="module-native.html#native.i24"><code>native.i24(view, offset)</code></a> sign-extends a two’s-complement 24-bit sample to <code>i64</code>. The last pixel or sample needs no padding. <a href="module-native.html#native.put_u24"><code>native.put_u24</code></a> and <a href="module-native.html#native.put_i24"><code>native.put_i24</code></a> store the low 24 bits in host byte order.</li>
+<li><a href="module-native.html#native.little_endian"><code>native.little_endian()</code></a> tells you the target's byte order. To read big-endian sensor data, call <a href="module-native.html#native.u16"><code>native.u16(view, i)</code></a> and apply <a href="module-math.html#math.swap_bytes16"><code>math.swap_bytes16</code></a> to the result on little-endian machines.</li>
+<li>Write using the corresponding <a href="module-native.html#native.put_u8"><code>native.put_u8(buffer, i, value)</code></a> form. Integer writes keep the low bits of the destination width. Out-of-bounds reads return zero. Out-of-bounds writes return false and leave the entire buffer unchanged.</li>
+<li>The host must supply a live allocation covering the advertised length, initialized bytes for reads and writable space for stores. Keep other threads from touching bytes that may be modified. Bounds checks cannot verify a pointer's provenance or the allocation size. Overlapping spans are allowed within a call, so a write is visible to the next read.</li>
+</ul>
+<h2 id="match-a-byte-signature">Match a byte signature</h2>
+<p>In a file with <code>use native;</code>, <code>b&quot;...&quot;</code> and <code>hex&quot;...&quot;</code> denote read-only <a href="api-types.html#nativeview"><code>native.View</code></a> values. They borrow static data and need no allocator. The first form uses UTF-8 and the second takes pairs of hexadecimal digits. Neither appends a zero byte.</p>
+<pre><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> native;
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">is_png</span>(native.<span class="tok-type">View</span> <span class="tok-type">image</span>) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.equal" title="Compare two views for the same length and identical byte contents."><span class="tok-method">equal</span></a>(native.<a class="code-ref" href="module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size."><span class="tok-method">slice</span></a>(<span class="tok-type">image</span>, <span class="tok-number">0</span>, <span class="tok-number">8</span>), hex<span class="tok-string">&quot;89504e470d0a1a0a&quot;</span>);
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">left_stick</span>(native.<span class="tok-type">View</span> axis) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z."><span class="tok-method">equal_ascii_case</span></a>(axis, b<span class="tok-string">&quot;leftx&quot;</span>);
+}
+</code></pre>
+<p><a href="module-native.html#native.equal"><code>native.equal</code></a> checks the length and every byte. <a href="module-native.html#native.equal_ascii_case"><code>native.equal_ascii_case</code></a> ignores case for the 26 English letters and compares all other bytes exactly. These operations work on arbitrary binary data including embedded zeros. Use <a href="module-native.html#native.copy"><code>native.copy</code></a> to write a literal to a caller’s buffer.</p>
+<h2 id="borrow-typed-arrays">Borrow typed arrays</h2>
+<p>For samples, weights or token IDs, pass an array directly. All lengths,
+offsets and region sizes in the typed APIs count elements. A C caller
+initializes the two fields <code>data</code> and <code>count</code>. The pointer must refer to
+initialized elements of the indicated type and remain valid throughout
+the call. The caller grants the function exclusive access to buffers
+for writing. A null pointer or a count whose byte length exceeds the
+addressable range is treated as empty.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>RustV input and output</th>
+<th>C element</th>
+<th>Rust input and output</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="api-types.html#nativef32view"><code>native.F32View</code></a>, <a href="api-types.html#nativef32buffer"><code>native.F32Buffer</code></a></td>
+<td><code>float</code></td>
+<td><code>&amp;[f32]</code>, <code>&amp;mut [f32]</code></td>
+</tr>
+<tr>
+<td><a href="api-types.html#nativef64view"><code>native.F64View</code></a>, <a href="api-types.html#nativef64buffer"><code>native.F64Buffer</code></a></td>
+<td><code>double</code></td>
+<td><code>&amp;[f64]</code>, <code>&amp;mut [f64]</code></td>
+</tr>
+<tr>
+<td><a href="api-types.html#nativeu32view"><code>native.U32View</code></a>, <a href="api-types.html#nativeu32buffer"><code>native.U32Buffer</code></a></td>
+<td><code>uint32_t</code></td>
+<td><code>&amp;[u32]</code>, <code>&amp;mut [u32]</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>For example, <code>RustV_F32View input = { samples, 256 };</code> lends 256 samples.
+Use <a href="module-native.html#native.f32_get"><code>native.f32_get(input, 1)</code></a> to read the second sample. The generated
+Rust interface accepts a slice of the same samples, with no conversion or
+allocation. Writable regions can overlap inside RustV. A view of a buffer
+always reads its latest contents. Only private helpers may return borrowed
+arrays. See the <a href="module-native.html#topic-scale-a-row-of-samples">typed array examples</a>.</p>
+<h2 id="return-a-read-only-table">Return a read-only table</h2>
+<p>A color filter, audio curve or set of sprite indices can live inside the library. Use <code>native.table_f32</code> for a fixed array of floats. Every call sees the same data without an allocation or a copy.</p>
+<pre><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> native;
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">weights</span>(<span class="tok-type">bool</span> soften) -&gt; native.<span class="tok-type">View</span> {
+    <span class="tok-keyword">if</span> soften { <span class="tok-keyword">return</span> native.<span class="tok-method">table_f32</span>(<span class="tok-number">0.25</span>, <span class="tok-number">0.5</span>, <span class="tok-number">0.25</span>); }
+    <span class="tok-keyword">return</span> native.<span class="tok-method">table_f32</span>(<span class="tok-number">0.0</span>, <span class="tok-number">1.0</span>, <span class="tok-number">0.0</span>);
+}
+</code></pre>
+<p>Each table needs one or more numeric literals. The suffix can be <code>u8</code>, <code>i8</code>, <code>u16</code>, <code>i16</code>, <code>u32</code>, <code>i32</code>, <code>u64</code>, <code>i64</code>, <code>f32</code> or <code>f64</code>. For example, <code>native.table_i16(-32768, 0, 32767)</code> contains six bytes. Values must fit. Use a decimal point for floating-point values. Table elements use the target’s byte order.</p>
+<p>An exported function returning <a href="api-types.html#nativeview"><code>native.View</code></a> may take scalars and value records. It cannot take a view or buffer. A byte literal or a slice of a table works too. A writable buffer can never be returned across this boundary.</p>
+<p>In C, <code>rv_weights(true)</code> returns a <code>RustV_View</code>. Its <code>size</code> counts bytes. Its data stays valid until the library unloads. Never write or free it. A complete numeric table has the natural alignment of its element type. For a slice at an arbitrary offset, read with <code>memcpy</code>.</p>
+<pre><code tabindex="0" class="language-c">RustV_View weights = rv_weights(true);
+if (weights.size == 3 * sizeof(float)) {
+    const float *values = (const float *)weights.data;
+    printf(&quot;%.2f\n&quot;, values[1]);  /* 0.50 */
+}
+</code></pre>
+<p>With <code>emit-sync --slices</code>, the Rust function returns <code>&amp;'static [u8]</code>. For example, <code>f32::from_ne_bytes(rv_weights(true)[4..8].try_into().unwrap())</code> reads the middle weight.</p>
+<h2 id="work-with-a-whole-row">Work with a whole row</h2>
+<p>Use a smaller window into a buffer to keep a drawing operation inside a row. The window borrows the original memory. Changes are visible immediately.</p>
+<pre><code tabindex="0" class="language-rust"><span class="tok-keyword">use</span> native;
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">paint_strip</span>(native.<span class="tok-type">Buffer</span> pixels, <span class="tok-type">int</span> start) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> row = native.<a class="code-ref" href="module-native.html#native.region" title="Borrow a writable window inside a buffer."><span class="tok-method">region</span></a>(pixels, start, <span class="tok-number">32</span>);
+    <span class="tok-comment">// Eight 32-bit pixels with a two-pixel highlight.</span>
+    <span class="tok-keyword">if</span> !native.<a class="code-ref" href="module-native.html#native.fill_u32" title="Write count consecutive four-byte values in host order using the low 32 bits."><span class="tok-method">fill_u32</span></a>(row, <span class="tok-number">0</span>, <span class="tok-number">8</span>, <span class="tok-number">0x142d48ff</span>) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">if</span> !native.<a class="code-ref" href="module-native.html#native.fill_u32" title="Write count consecutive four-byte values in host order using the low 32 bits." tabindex="-1"><span class="tok-method">fill_u32</span></a>(row, <span class="tok-number">4</span>, <span class="tok-number">2</span>, <span class="tok-number">0xffcb77ff</span>) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges."><span class="tok-keyword">copy</span></a>(row, <span class="tok-number">20</span>, native.<a class="code-ref" href="module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(row), <span class="tok-number">4</span>, <span class="tok-number">8</span>);
+}
+</code></pre>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Operation</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="module-native.html#native.slice"><code>native.slice(view, offset, bytes)</code></a></td>
+<td>Read-only window, empty if the range is invalid</td>
+</tr>
+<tr>
+<td><a href="module-native.html#native.region"><code>native.region(buffer, offset, bytes)</code></a></td>
+<td>Writable window with the same bounds rule</td>
+</tr>
+<tr>
+<td><a href="module-native.html#native.copy"><code>native.copy(dst, to, src_view, from, bytes)</code></a></td>
+<td>Move a range, preserving the original source bytes even when the spans overlap</td>
+</tr>
+<tr>
+<td><a href="module-native.html#native.swap"><code>native.swap(buffer, a, b, bytes)</code></a></td>
+<td>Exchange two disjoint ranges in one buffer. Identical ranges succeed. Partial overlap fails.</td>
+</tr>
+<tr>
+<td><a href="module-native.html#native.fill_u32"><code>native.fill_u32(buffer, offset, count, value)</code></a></td>
+<td>Repeat a value <code>count</code> times. Other widths are <code>u8</code>, <code>u16</code>, <code>u24</code> and <code>u64</code>.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Offsets and window lengths always count bytes. A fill counts elements. For example, <code>fill_u24</code> with count 10 writes 30 bytes using the low 24 bits of the value in native byte order. These operations accept unaligned addresses. Copy, swap and fill check the entire range before writing, return false on failure and accept a zero count at the end of a buffer.</p>
+<h2 id="convert-a-row-of-words">Convert a row of words</h2>
+<p>Use <a href="module-native.html#native.map_words"><code>native.map_words</code></a> to change the format of a row in one pass. A word is a group of 1 to 8 bytes in the host's byte order. This example copies visible pixels to an RGB565 surface and skips pixels whose alpha is zero. Change the input colors to try a different conversion.</p>
+<pre><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">to_565</span>(<span class="tok-type">int</span> rgba, <span class="tok-type">int</span> minimum) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">if</span> (rgba &amp; <span class="tok-number">255</span>) &lt; minimum { <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>(); }
+    <span class="tok-keyword">let</span> r = (rgba &gt;&gt; <span class="tok-number">27</span>) &amp; <span class="tok-number">31</span>;
+    <span class="tok-keyword">let</span> g = (rgba &gt;&gt; <span class="tok-number">18</span>) &amp; <span class="tok-number">63</span>;
+    <span class="tok-keyword">let</span> b = (rgba &gt;&gt; <span class="tok-number">11</span>) &amp; <span class="tok-number">31</span>;
+    <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>((r &lt;&lt; <span class="tok-number">11</span>) | (g &lt;&lt; <span class="tok-number">5</span>) | b);
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">stripe</span>(native.<span class="tok-type">Buffer</span> output) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> row = native.<span class="tok-method">table_u32</span>(<span class="tok-number">0xffffffff</span>, <span class="tok-number">0x00000000</span>, <span class="tok-number">0xff0000ff</span>);
+    <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.map_words" title="Read read bytes per input word, call convert(word, state) and store the low write bytes of the result in host byte order."><span class="tok-method">map_words</span></a>(row, <span class="tok-number">4</span>, output, <span class="tok-number">2</span>, <span class="tok-number">1</span>, to_565);
+}
+</code></pre>
+<p>Pass six writable bytes initialized to zero. Read back three native-endian 16-bit values. White becomes <code>0xffff</code>, transparent leaves the middle word at <code>0x0000</code> and red becomes <code>0xf800</code>.</p>
+<p>The arguments are the input view, bytes per input word, output buffer, bytes per output word, a value shared by every call and the conversion function. Here <code>1</code> is the minimum alpha. Use a <code>copy struct</code> for several settings. The function takes an <code>int</code> word and the settings. Return an <code>int</code> to write every word or <code>option&lt;int&gt;</code> to skip a write with <a href="module-core.html#none"><code>none()</code></a>. Only the low bytes that fit in the output word are stored.</p>
+<p>The two spans must contain the same number of whole words. Invalid widths or lengths return <code>false</code> before calling the converter or writing anything. Two empty spans with valid widths succeed. Use <a href="module-native.html#native.slice"><code>native.slice</code></a> and <a href="module-native.html#native.region"><code>native.region</code></a> to leave padding outside the row.</p>
+<p>Conversion proceeds from the first word to the last. An in-place conversion of equal widths reads each word before replacing it. When partially overlapping spans share bytes, a later read can see an earlier write. Use separate buffers for expansion.</p>
+<h2 id="mix-two-rows">Mix two rows</h2>
+<p>Use <a href="module-native.html#native.combine_words"><code>native.combine_words</code></a> when the old output matters. Here a row of four eight-bit light levels fades halfway toward a new row. In a host program, pass four initialized bytes set to 10. The new values are 5, 37, 69 and 132.</p>
+<pre><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">mix</span>(<span class="tok-type">int</span> sample, <span class="tok-type">int</span> old, <span class="tok-type">int</span> percent) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">return</span> (sample * percent + old * (<span class="tok-number">100</span> - percent)) / <span class="tok-number">100</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">fade</span>(native.<span class="tok-type">Buffer</span> lights) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> target = native.<span class="tok-method">table_u8</span>(<span class="tok-number">0</span>, <span class="tok-number">64</span>, <span class="tok-number">128</span>, <span class="tok-number">255</span>);
+    <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.combine_words" title="Read both the incoming word and the current output word, then call convert(input, previous, state)."><span class="tok-method">combine_words</span></a>(target, <span class="tok-number">1</span>, lights, <span class="tok-number">1</span>, <span class="tok-number">50</span>, mix);
+}
+</code></pre>
+<p>The callback receives the next input word, the current output word and your settings, in that order. Initialize all output bytes before calling it, including bytes a callback might skip with <a href="module-core.html#none"><code>none()</code></a>. The same widths, bounds, byte order and forward traversal rules apply as for <code>map_words</code>. Each callback sees both complete words before the result is stored. Use <code>map_words</code> for a write-only destination.</p>
+<h2 id="call-from-a-safe-rust-host">Call from a safe Rust host</h2>
+<p>Use <code>emit-sync --slices</code> on the same source files you pass to <code>build-lib</code>. This form generates a Rust module for a desktop application or a WebAssembly build. It takes <code>&amp;[u8]</code> for a <a href="api-types.html#nativeview"><code>native.View</code></a> and <code>&amp;mut [u8]</code> for a <a href="api-types.html#nativebuffer"><code>native.Buffer</code></a>. Only <code>export fn</code> entry points and the records in their signatures are visible.</p>
+<p>Save the <code>brighten</code> example above as <code>bright.rv</code>. Create <code>main.rs</code> beside it.</p>
+<pre><code tabindex="0" class="language-rust">#![<span class="tok-method">forbid</span>(unsafe_code)]
+include!(<span class="tok-string">&quot;bright.rs&quot;</span>);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> row = [<span class="tok-number">0</span>, <span class="tok-number">80</span>, <span class="tok-number">240</span>];
+    rustv::<span class="tok-method">rv_brighten</span>(&amp;<span class="tok-keyword">mut</span> row, <span class="tok-number">24</span>);
+    assert_eq!(row, [<span class="tok-number">24</span>, <span class="tok-number">104</span>, <span class="tok-number">255</span>]);
+}
+</code></pre>
+<pre><code tabindex="0" class="language-sh">rustv1 emit-sync --slices bright.rv -o bright.rs
+rustc --edition=2021 main.rs -o bright
+./bright
+</code></pre>
+<p>The generated module depends only on Rust's standard library. The host owns the bytes. To work in place, accept one buffer and call <a href="module-native.html#native.view"><code>native.view(buffer)</code></a> inside the RustV function. Rust's borrowing rules prevent passing overlapping writable slices as separate arguments. Within a call, views of the same buffer see each other's writes. The generated Rust module uses <code>Cell</code> for that shared access and compiles with <code>forbid(unsafe_code)</code>.</p>
+<p>Private helpers can return a <a href="api-types.html#nativeview"><code>native.View</code></a> backed by a byte literal. They can also return a view or writable region borrowed from their arguments. The generated Rust code limits that borrow to the shortest input lifetime. The <a href="native.html#return-a-read-only-table">static return rule</a> applies at the exported boundary.</p>
+<pre><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">digits</span>(<span class="tok-type">bool</span> upper) -&gt; native.<span class="tok-type">View</span> {
+    <span class="tok-keyword">if</span> upper { <span class="tok-keyword">return</span> b<span class="tok-string">&quot;0123456789ABCDEF&quot;</span>; }
+    <span class="tok-keyword">return</span> b<span class="tok-string">&quot;0123456789abcdef&quot;</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">hex_digit</span>(<span class="tok-type">int</span> nibble, <span class="tok-type">bool</span> upper) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(<span class="tok-method">digits</span>(upper), nibble &amp; <span class="tok-number">15</span>);
+}
+</code></pre>
+<p>The same slice wrapper works inside a <code>#![no_std]</code> Rust crate when all
+operations are available in <code>core</code>. Byte windows, typed buffers, integer
+arithmetic, floating-point bit conversions and comparisons need no allocator
+or external library. The generated code includes hosted math only when used.
+Calls such as <code>sqrt</code>, <a href="module-math.html#math.sin"><code>math.sin</code></a>, <a href="module-math.html#math.floor"><code>math.floor</code></a>, <a href="module-math.html#math.rem_euclid"><code>math.rem_euclid</code></a> and
+<a href="module-math.html#math.ln64"><code>math.ln64</code></a> require a Rust host with <code>std</code>. The static C interface uses the
+platform math library for these operations.</p>
+<p>Use ordinary <code>emit-sync</code> for application callbacks with strings, collections and LanternEngine types. The <code>--slices</code> option follows the stricter native-library interface and supports <code>use native;</code> and <code>use std math;</code>.</p>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="embedded.html">← Embedding RustV</a><a rel="next" href="system.html">System interfaces →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

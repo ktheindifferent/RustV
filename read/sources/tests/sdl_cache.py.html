@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/sdl_cache.py · RustV 0.0.2</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/tests/sdl_cache.py" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../sdl.html#build-from-source">← RustV-SDL</a></div><h1 class="read-file">tests/sdl_cache.py</h1><pre><code tabindex="0">&quot;&quot;&quot;Exercise an isolated SDL cache through LanternEngine&#x27;s actual Cargo build.
+
+Run after &#x27;make compiler-lantern&#x27;. This is a slower maintainer check. The
+SDK, its source lock and the user&#x27;s Cargo workspaces are read-only inputs.
+&quot;&quot;&quot;
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / &quot;tools&quot;))
+import build_lantern as engine
+import rustv_sdl as sdl
+
+original = sdl.verify()
+source = sdl.PORT
+os.environ[&quot;CARGO_NET_OFFLINE&quot;] = &quot;true&quot;
+os.environ.setdefault(&quot;CARGO_BUILD_JOBS&quot;, &quot;4&quot;)
+os.environ.setdefault(&quot;CARGO_PROFILE_DEV_INCREMENTAL&quot;, &quot;false&quot;)
+
+
+def snapshot(label):
+    start = time.monotonic()
+    destination = engine.BUILD / label
+    destination.mkdir()
+    engine.compile_engine(destination)
+    binding, = destination.glob(&quot;libsdl3_sys-*.rlib&quot;)
+    def member(name):
+        return subprocess.check_output([&quot;ar&quot;, &quot;p&quot;, binding, name])
+    assets = {file.name: file.stat().st_mtime_ns for file in destination.glob(&quot;*.rlib&quot;)
+              if not file.name.startswith((&quot;liblantern_engine&quot;, &quot;libsdl3_sys-&quot;))}
+    assert len(assets) &gt;= 5, assets
+    result = (assets, binding.stat().st_mtime_ns, hashlib.sha256(member(&quot;rustv_sdl.o&quot;)).digest(),
+              b&quot;RustV adapter cache canary&quot; in member(&quot;mixer.c.o&quot;))
+    print(f&quot;{label} verified after {time.monotonic() - start:.2f}s&quot;, flush=True)
+    return result
+
+
+def stamp():
+    before = sdl.LOCK.read_text()
+    text = &quot;\n&quot;.join(line for line in before.splitlines() if not line.startswith(&quot;sha256 = &quot;))
+    sdl.LOCK.write_text(text + f&#x27;\nsha256 = &quot;{sdl.digest(sdl.contents(sdl.PORT))}&quot;\n&#x27;)
+
+
+with tempfile.TemporaryDirectory(dir=engine.BUILD) as tmp:
+    build = Path(tmp)
+    for name in (&quot;vendor.toml&quot;, &quot;rustv1&quot;):
+        (build / name).symlink_to(engine.BUILD / name)
+    engine.BUILD = build
+    sdl.PORT = build / &quot;port&quot;
+    sdl.LOCK = build / &quot;pin&quot;
+    shutil.copytree(source, sdl.PORT)
+    shutil.copyfile(ROOT / &quot;stdlib/sdl.lock&quot;, sdl.LOCK)
+    assert sdl.verify() == original
+
+    first = snapshot(&quot;initial&quot;)
+    assert not first[3]
+    warm = snapshot(&quot;no-change&quot;)
+    assert warm == first, &quot;an unchanged build unexpectedly replaced a library&quot;
+
+    adapter = sdl.PORT / &quot;adapter/mixer.c&quot;
+    with adapter.open(&quot;a&quot;) as out:
+        out.write(&#x27;\nconst char rustv_adapter_probe[] = &quot;RustV adapter cache canary&quot;;\n&#x27;)
+    stamp()
+    changed = snapshot(&quot;adapter-only&quot;)
+    assert changed[0] == first[0], &quot;an unrelated Rust dependency was rebuilt&quot;
+    assert changed[1] != first[1] and changed[2] == first[2] and changed[3]
+
+    body = sdl.PORT / &quot;src/random.rv&quot;
+    with body.open(&quot;a&quot;) as out:
+        out.write(&quot;\nexport fn sdl_cache_test(int word) -&gt; int { return word ^ 0x4321; }\n&quot;)
+    stamp()
+    rustv = snapshot(&quot;rustv-only&quot;)
+    assert rustv[0] == first[0] and rustv[1] != changed[1] and rustv[2] != first[2] and rustv[3]
+
+    shutil.copyfile(source / &quot;adapter/mixer.c&quot;, adapter)
+    shutil.copyfile(source / &quot;src/random.rv&quot;, body)
+    stamp()
+    assert sdl.verify() == original
+    restored = snapshot(&quot;restored&quot;)
+    assert restored[0] == first[0] and restored[2:] == first[2:]
+    print(f&quot;SDL cache preserved {len(first[0])} unrelated Rust libraries across all changes&quot;)
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

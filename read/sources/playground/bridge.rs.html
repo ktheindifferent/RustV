@@ -1,0 +1,1203 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>playground/bridge.rs · RustV 0.0.2</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/playground/bridge.rs" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../README.html#maintain-the-guides">← Documentation build</a></div><h1 class="read-file">playground/bridge.rs</h1><pre><code tabindex="0">// SPDX-License-Identifier: GPL-3.0-only
+//! Typed in-memory calls from the playground worker. Object IDs are local to
+//! one program. They never refer to paths, files, sockets or OS resources.
+use crate::identifiers as uuid;
+use crate::{cli, color, hash, qr, raster, seeded, settings, Image, RvList};
+use base64::Engine;
+use serde_json::{json, Value};
+use sha2::Digest;
+use std::{
+    cell::RefCell,
+    future::Future,
+    path::PathBuf,
+    sync::Arc,
+    task::{Context, Poll, Waker},
+};
+
+type Reply = Result&lt;Value, String&gt;;
+const MAX_WIRE: usize = 3 * 1024 * 1024;
+const MAX_HANDLES: usize = 4096;
+const MAX_ITEMS: usize = 16_384;
+const MAX_TEXT: usize = 131_072;
+
+#[derive(Clone)]
+enum Object {
+    Hasher(hash::Blake3),
+    Document(settings::Document),
+    Query(settings::Query),
+    Pattern(regex::Regex),
+    Json(Arc&lt;Value&gt;),
+    Code(qr::Code),
+    Picture(Image),
+    Identifier(uuid::Value),
+    Color(color::Value),
+    Gradient(color::Gradient),
+    Arg(cli::Argument),
+    Command(cli::Command),
+    Matches(cli::Matches),
+    Options(crate::docopt::Matches),
+    Series(crate::stats::Series),
+    BytePattern(regex::bytes::Regex),
+    Sound(Arc&lt;crate::clips::Clip&gt;),
+    Stream(crate::sdl::Stream),
+    AudioStream(crate::sdl::AudioStream),
+}
+
+thread_local! {
+    static OCTETS: RefCell&lt;Vec&lt;u8&gt;&gt; = const { RefCell::new(Vec::new()) };
+    static REQUEST: RefCell&lt;Vec&lt;u8&gt;&gt; = const { RefCell::new(Vec::new()) };
+    static RESPONSE: RefCell&lt;Vec&lt;u8&gt;&gt; = const { RefCell::new(Vec::new()) };
+    static OBJECTS: RefCell&lt;Vec&lt;Object&gt;&gt; = const { RefCell::new(Vec::new()) };
+}
+
+fn save(object: Object) -&gt; Reply {
+    save_index(object).map(|index| json!(index))
+}
+
+fn save_index(object: Object) -&gt; Result&lt;usize, String&gt; {
+    OBJECTS.with_borrow_mut(|items| {
+        if items.len() &gt;= MAX_HANDLES {
+            return Err(&quot;playground SDK object limit reached&quot;.into());
+        }
+        let id = items.len();
+        items.push(object);
+        Ok(id)
+    })
+}
+
+fn get(value: &amp;Value) -&gt; Result&lt;Object, String&gt; {
+    let index = value
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or(&quot;expected SDK handle&quot;)?;
+    lookup(index)
+}
+
+fn lookup(index: usize) -&gt; Result&lt;Object, String&gt; {
+    OBJECTS
+        .with_borrow(|items| items.get(index).cloned())
+        .ok_or(&quot;unknown SDK handle&quot;.into())
+}
+
+macro_rules! handle {
+    ($arg:expr, $kind:ident) =&gt; {
+        match get($arg)? {
+            Object::$kind(item) =&gt; item,
+            _ =&gt; return Err(concat!(&quot;expected SDK &quot;, stringify!($kind)).into()),
+        }
+    };
+}
+
+#[path = &quot;data.rs&quot;]
+mod extended;
+#[path = &quot;sdl.rs&quot;]
+mod sdl_calls;
+#[path = &quot;sounds.rs&quot;]
+mod sounds;
+#[path = &quot;buffers.rs&quot;]
+mod buffers;
+#[path = &quot;strings.rs&quot;]
+mod text_calls;
+
+fn string(value: &amp;Value) -&gt; Result&lt;&amp;str, String&gt; {
+    value.as_str().ok_or(&quot;expected text&quot;.into())
+}
+
+fn text(value: &amp;Value) -&gt; Result&lt;String, String&gt; {
+    string(value).map(str::to_owned)
+}
+
+fn number(value: &amp;Value) -&gt; Result&lt;u64, String&gt; {
+    string(value)?
+        .parse()
+        .map_err(|_| &quot;expected an unsigned integer&quot;.into())
+}
+
+fn flag(value: &amp;Value) -&gt; Result&lt;bool, String&gt; {
+    value.as_bool().ok_or(&quot;expected a boolean&quot;.into())
+}
+
+fn real(value: &amp;Value) -&gt; Result&lt;f64, String&gt; {
+    string(value)?
+        .parse()
+        .map_err(|_| &quot;expected a double&quot;.into())
+}
+
+// Byte arguments share a bounded payload beside the JSON header. Its
+// offsets describe this call only. The RustV value gets its own snapshot.
+fn bytes(value: &amp;Value) -&gt; Result&lt;Arc&lt;[u8]&gt;, String&gt; {
+    // Nested CSV fields are still represented as strings.
+    if let Some(encoded) = value.as_str() {
+        return hex::decode(encoded).map(Arc::from).map_err(|e| e.to_string());
+    }
+    let [begin, end] = value.as_array().map(Vec::as_slice).unwrap_or_default() else {
+        return Err(&quot;expected a byte range&quot;.into());
+    };
+    let offset = |n: &amp;Value| n.as_u64().and_then(|v| usize::try_from(v).ok()).ok_or(&quot;invalid SDK byte range&quot;);
+    let (begin, end) = (offset(begin)?, offset(end)?);
+    if end.saturating_sub(begin) &gt; MAX_TEXT {
+        return Err(&quot;byte buffer exceeds 128 KiB&quot;.into());
+    }
+    OCTETS.with_borrow(|buf| {
+        buf.get(begin..end).map(Arc::from).ok_or_else(|| &quot;invalid SDK byte range&quot;.into())
+    })
+}
+
+// Write after consuming every argument. Only byte-returning bindings
+// interpret the reply as a byte count, including a successful empty result.
+fn byte_reply(value: impl AsRef&lt;[u8]&gt;) -&gt; Reply {
+    let data = value.as_ref();
+    if data.len() &gt; MAX_TEXT {
+        return Err(&quot;byte buffer exceeds 128 KiB&quot;.into());
+    }
+    OCTETS.with_borrow_mut(|buf| {
+        buf.clear();
+        buf.extend_from_slice(data);
+    });
+    Ok(json!(data.len()))
+}
+
+#[no_mangle]
+pub extern &quot;C&quot; fn sdk_octets(size: usize) -&gt; *mut u8 {
+    // Two input buffers suffice for pixel patches and audio mixing.
+    if size &gt; MAX_TEXT * 2 {
+        return std::ptr::null_mut();
+    }
+    OCTETS.with_borrow_mut(|buf| {
+        buf.resize(size, 0);
+        buf.as_mut_ptr()
+    })
+}
+
+fn strings(value: &amp;Value) -&gt; Result&lt;Vec&lt;String&gt;, String&gt; {
+    value
+        .as_array()
+        .ok_or(&quot;expected a list&quot;)?
+        .iter()
+        .map(text)
+        .collect()
+}
+
+fn integers(value: &amp;Value) -&gt; Result&lt;RvList&lt;u64&gt;, String&gt; {
+    let items = value.as_array().ok_or(&quot;expected integer list&quot;)?;
+    Ok(RvList::from_vec(
+        items.iter().map(number).collect::&lt;Result&lt;_, _&gt;&gt;()?,
+    ))
+}
+
+fn run(request: &amp;[u8]) -&gt; Reply {
+    let message: Value = serde_json::from_slice(request).map_err(|e| e.to_string())?;
+    let op = string(&amp;message[0])?;
+    ready(dispatch(op, &amp;message))
+}
+
+fn ready&lt;T&gt;(work: impl Future&lt;Output = Result&lt;T, String&gt;&gt;) -&gt; Result&lt;T, String&gt; {
+    let mut context = Context::from_waker(Waker::noop());
+    let mut response = std::pin::pin!(work);
+    match response.as_mut().poll(&amp;mut context) {
+        Poll::Ready(value) =&gt; value,
+        Poll::Pending =&gt; Err(&quot;this SDK call requires a native scheduler&quot;.into()),
+    }
+}
+
+#[no_mangle]
+pub extern &quot;C&quot; fn sdk_request(size: usize) -&gt; *mut u8 {
+    if size &gt; MAX_WIRE {
+        return std::ptr::null_mut();
+    }
+    OCTETS.with_borrow_mut(Vec::clear);
+    request_buffer(size)
+}
+
+fn request_buffer(size: usize) -&gt; *mut u8 {
+    REQUEST.with_borrow_mut(|input| {
+        input.resize(size, 0);
+        input.as_mut_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern &quot;C&quot; fn sdk_run() -&gt; usize {
+    let answer = REQUEST.with_borrow(|request| run(request));
+    write_response(&amp;answer)
+}
+
+// Frames arrive as RGBA bytes. Preserve the normal image limits and handle
+// ownership, while avoiding a pair of hex strings for every snapshot.
+// Negative results give the byte count of a JSON error in RESPONSE.
+#[no_mangle]
+pub extern &quot;C&quot; fn image_upload(w: usize, h: usize) -&gt; i32 {
+    let result = REQUEST.with_borrow(|data| {
+        let (w, h) = raster::size(w as u64, h as u64)?;
+        let image = Image::from_rgba(w.into(), h.into(), data)?;
+        save_index(Object::Picture(image))
+    });
+    match result {
+        Ok(index) =&gt; index as i32,
+        Err(message) =&gt; -(write_response(&amp;message) as i32),
+    }
+}
+
+fn send_image(image: Image) -&gt; i32 {
+    let (w, h, bytes) = image.rgba_pixels();
+    RESPONSE.with_borrow_mut(|out| *out = bytes);
+    ((w &lt;&lt; 16) | h) as i32
+}
+
+// A decoded sprite lives in the interpreter. Keep intermediate images out
+// of the SDK handle table, just as for indexed sprites.
+#[no_mangle]
+pub extern &quot;C&quot; fn sprite_decode() -&gt; i32 {
+    match REQUEST.with_borrow(|data| crate::raster::decode_bytes(data)) {
+        Ok(image) =&gt; send_image(image),
+        Err(message) =&gt; -(write_response(&amp;message) as i32),
+    }
+}
+
+#[no_mangle]
+pub extern &quot;C&quot; fn image_download(index: usize) -&gt; i32 {
+    match lookup(index) {
+        Ok(Object::Picture(image)) =&gt; send_image(image),
+        Ok(_) =&gt; -(write_response(&amp;&quot;expected SDK Picture&quot;) as i32),
+        Err(message) =&gt; -(write_response(&amp;message) as i32),
+    }
+}
+
+// One RGBA palette followed by byte-aligned rows. The caller receives
+// expanded sprite bytes without using a slot in the image handle table.
+#[no_mangle]
+pub extern &quot;C&quot; fn sprite_indexed(w: u32, h: u32, bits: u32, low: u32, entries: u32) -&gt; i32 {
+    let result = REQUEST.with_borrow(|bytes| {
+        if !(1..=256).contains(&amp;entries) || bytes.len() &lt; entries as usize * 4 {
+            return Err(&quot;expected a palette of 1 to 256 RGBA colors&quot;.into());
+        }
+        let spec = crate::sdl::IndexSpec {
+            p_bits: bits.into(),
+            p_order: match low {
+                0 =&gt; &quot;msb&quot;.into(),
+                1 =&gt; &quot;lsb&quot;.into(),
+                _ =&gt; return Err(&quot;invalid bit order&quot;.into()),
+            },
+        };
+        let (colors, data) = bytes.split_at(entries as usize * 4);
+        crate::sdl::index::rgba(data, w.into(), h.into(), &amp;spec, colors)
+    });
+    match result {
+        Ok(pixels) =&gt; {
+            let count = pixels.len() as i32;
+            RESPONSE.with_borrow_mut(|out| *out = pixels);
+            count
+        }
+        Err(message) =&gt; -(write_response(&amp;message) as i32),
+    }
+}
+
+// Sprites made with lantern.freeze can be as large as the canvas.
+const CANVAS_PIXELS: usize = 524288;
+
+fn canvas_size(w: u64, h: u64) -&gt; bool {
+    (1..=1024).contains(&amp;w) &amp;&amp; (1..=1024).contains(&amp;h) &amp;&amp; w * h &lt;= CANVAS_PIXELS as u64
+}
+
+#[no_mangle]
+pub extern &quot;C&quot; fn mesh_request(size: usize) -&gt; *mut u8 {
+    // Largest canvas, texture, vertex stream and index stream together.
+    if size &gt; 8 * CANVAS_PIXELS + 4096 * 24 + 12288 * 8 {
+        return std::ptr::null_mut();
+    }
+    OCTETS.with_borrow_mut(Vec::clear);
+    request_buffer(size)
+}
+
+#[no_mangle]
+pub extern &quot;C&quot; fn sprite_mesh(
+    w: usize, h: usize, sw: usize, sh: usize, vertices: usize, indices: usize,
+) -&gt; i32 {
+    let result = REQUEST.with_borrow_mut(|wire| -&gt; Result&lt;usize, String&gt; {
+        if !canvas_size(w as u64, h as u64) || !canvas_size(sw as u64, sh as u64)
+            || vertices &gt; 4096 || indices &gt; 12288
+            || wire.len() != vertices * 24 + indices * 8 + 4 * (w * h + sw * sh) {
+            return Err(&quot;invalid mesh dimensions&quot;.into());
+        }
+        let (v, rest) = wire.split_at_mut(vertices * 24);
+        let (i, rest) = rest.split_at_mut(indices * 8);
+        let (sprite, frame) = rest.split_at_mut(sw * sh * 4);
+        crate::sdl::mesh::rgba(v, i, (sprite, sw, sh), (frame, w, h))
+    });
+    match result {
+        Ok(work) =&gt; work as i32,
+        Err(message) =&gt; -(write_response(&amp;message) as i32),
+    }
+}
+
+#[no_mangle]
+pub extern &quot;C&quot; fn sprite_rotate(w: usize, h: usize, degrees: f32, smooth: u32) -&gt; usize {
+    // Sprites live in the interpreter. Reuse the wire buffers for their
+    // pixels so a rotating sprite consumes no persistent image handles.
+    let filter = if smooth == 0 { &quot;nearest&quot; } else { &quot;linear&quot; };
+    let result = REQUEST.with_borrow(|input| {
+        crate::sdl::rotate_checked(input, w, h, degrees, filter, canvas_size)
+    });
+    match result {
+        Ok((width, height, pixels)) =&gt; {
+            RESPONSE.with_borrow_mut(|out| *out = pixels);
+            (width &lt;&lt; 16) | height
+        }
+        Err(_) =&gt; 0,
+    }
+}
+
+#[no_mangle]
+pub extern &quot;C&quot; fn replay_decode(width: u32, height: u32) -&gt; usize {
+    let tape = REQUEST
+        .with_borrow(|input| crate::replay_format::Tape::read(input, width.into(), height.into()));
+    write_response(&amp;tape)
+}
+
+fn write_response&lt;T: serde::Serialize&gt;(answer: &amp;T) -&gt; usize {
+    RESPONSE.with_borrow_mut(|out| {
+        *out = serde_json::to_vec(answer).unwrap_or_default();
+        if out.len() &gt; MAX_WIRE {
+            *out = br#&quot;{&quot;Err&quot;:&quot;SDK result exceeds playground memory limit&quot;}&quot;#.to_vec();
+        }
+        out.len()
+    })
+}
+
+#[no_mangle]
+pub extern &quot;C&quot; fn sdk_response() -&gt; *const u8 {
+    RESPONSE.with_borrow(|out| out.as_ptr())
+}
+
+// A span is three little-endian u16 values (x, row, length). The largest
+// permitted canvas needs at most 1024 rows × 64 spans × 6 bytes. Reuse the
+// response buffer and send JSON only for error messages.
+fn polygon_spans(width: u32, height: u32, points: &amp;[crate::polygons::Point]) -&gt; i32 {
+    let result = RESPONSE.with_borrow_mut(|bytes| -&gt; Result&lt;i32, String&gt; {
+        if !(1..=1024).contains(&amp;width) || !(1..=1024).contains(&amp;height) || width * height &gt; 524288 {
+            return Err(&quot;invalid playground canvas&quot;.into());
+        }
+        bytes.clear();
+        crate::polygons::fill(points, width as i32, height as i32, |x, y, length| {
+            for value in [x, y, length] {
+                bytes.extend_from_slice(&amp;(value as u16).to_le_bytes());
+            }
+        })?;
+        Ok(bytes.len() as i32)
+    });
+    result.unwrap_or_else(|message| -(write_response(&amp;message) as i32))
+}
+
+#[no_mangle]
+pub extern &quot;C&quot; fn radial_spans(
+    width: u32, height: u32, x: f32, y: f32, count: u32, radius: f32, angle: f32, star: u32,
+) -&gt; i32 {
+    match crate::polygons::radial([x, y], count.into(), radius, angle, star != 0) {
+        Ok(points) =&gt; polygon_spans(width, height, &amp;points),
+        Err(message) =&gt; -(write_response(&amp;message) as i32),
+    }
+}
+
+#[no_mangle]
+pub extern &quot;C&quot; fn outline_spans(width: u32, height: u32) -&gt; i32 {
+    REQUEST.with_borrow(|wire| {
+        if wire.len() % 8 != 0 || wire.len() &gt; 128 * 8 {
+            return -(write_response(&amp;&quot;a filled outline needs 3 to 128 vertices&quot;) as i32);
+        }
+        let mut points = [[0.0; 2]; 128];
+        for (point, pair) in points.iter_mut().zip(wire.chunks_exact(8)) {
+            point[0] = f32::from_le_bytes(pair[..4].try_into().unwrap());
+            point[1] = f32::from_le_bytes(pair[4..].try_into().unwrap());
+        }
+        polygon_spans(width, height, &amp;points[..wire.len() / 8])
+    })
+}
+
+// Sample all particles in a single call to the compiled RustV routine.
+// The wire format is five little-endian floats per spark, independent
+// of record layout or alignment. No handles survive to the next frame.
+#[no_mangle]
+pub extern &quot;C&quot; fn spark_points(
+    x: f32,
+    y: f32,
+    seed: u64,
+    count: u64,
+    duration: f32,
+    speed: f32,
+    gravity: f32,
+    direction: f32,
+    spread: f32,
+    radius: f32,
+    age: f32,
+) -&gt; i32 {
+    let effect = crate::art::rv_Burst {
+        p_origin: crate::art::rv_Vec2 { p_x: x, p_y: y },
+        p_color: 0, // The caller chooses the paint when it draws each point.
+        p_seed: seed,
+        p_count: count,
+        p_duration: duration,
+        p_speed: speed,
+        p_gravity: gravity,
+        p_direction: direction,
+        p_spread: spread,
+        p_radius: radius,
+    };
+    let points = match ready(crate::art::rv_sparks(effect, age)) {
+        Ok(points) =&gt; points,
+        Err(reason) =&gt; return -(write_response(&amp;reason) as i32),
+    };
+    RESPONSE.with_borrow_mut(|out| {
+        out.clear();
+        out.reserve(points.len() * 20);
+        for point in points.as_slice() {
+            let (pos, tail) = (point.p_position, point.p_tail);
+            for value in [pos.p_x, pos.p_y, tail.p_x, tail.p_y, point.p_radius] {
+                out.extend_from_slice(&amp;value.to_le_bytes());
+            }
+        }
+        out.len() as i32
+    })
+}
+
+// Both the neighbor count and the route search consume a row-major mask.
+// Any user callback has finished before we borrow the shared request.
+fn grid_mask(width: u32) -&gt; Option&lt;crate::grid::rv_Grid&lt;bool&gt;&gt; {
+    let w = width as usize;
+    REQUEST.with_borrow(|mask| {
+        if w == 0 || mask.is_empty() || mask.len() &gt; MAX_ITEMS || mask.len() % w != 0 {
+            return None;
+        }
+        Some(crate::grid::rv_Grid {
+            p_width: w as u64,
+            p_height: (mask.len() / w) as u64,
+            p_cells: RvList::from_vec(mask.iter().map(|&amp;b| b != 0).collect()),
+        })
+    })
+}
+
+#[no_mangle]
+pub extern &quot;C&quot; fn grid_neighbor_counts(width: u32) -&gt; i32 {
+    let Some(board) = grid_mask(width) else {
+        return -1;
+    };
+    let Ok(counts) = ready(crate::grid::rv_neighbor_counts(board, true)) else {
+        return -1;
+    };
+    RESPONSE.with_borrow_mut(|out| {
+        out.clear();
+        out.extend(counts.p_cells.as_slice().iter().map(|&amp;n| n as u8));
+        out.len() as i32
+    })
+}
+
+// Under MAX_ITEMS all reachable distances fit below u16::MAX. Reserve
+// that value for cells that have no route and return 0 for a blocked goal.
+#[no_mangle]
+pub extern &quot;C&quot; fn grid_routes_to(width: u32, x: u32, y: u32) -&gt; i32 {
+    let Some(board) = grid_mask(width) else { return -1; };
+    let goal = crate::grid::rv_Cell { p_x: x as u64, p_y: y as u64 };
+    let Ok(field) = ready(async { Ok(crate::grid::rv_routes_to(board, goal).await) }) else {
+        return -1;
+    };
+    let Some(routes) = field else { return 0; };
+    RESPONSE.with_borrow_mut(|out| {
+        out.clear();
+        for &amp;cost in routes.p_distances.p_cells.as_slice() {
+            out.extend_from_slice(&amp;(cost as u16).to_le_bytes());
+        }
+        out.len() as i32
+    })
+}
+
+// Each cell carries a local equality class. Run the same RustV breadth-first
+// search as native games. A seed of -1 requests the whole partition. Both
+// class IDs and returned row-major indices fit in u16 under MAX_ITEMS.
+#[no_mangle]
+pub extern &quot;C&quot; fn grid_regions(width: u32, seed: i32) -&gt; i32 {
+    let width = width as usize;
+    let Some(board) = REQUEST.with_borrow(|input| {
+        let count = input.len() / 2;
+        if width == 0 || count == 0 || count &gt; MAX_ITEMS || input.len() % 2 != 0
+            || count % width != 0 || seed &lt; -1 || seed &gt;= count as i32
+        {
+            return None;
+        }
+        let cells = input.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+        Some(crate::grid::rv_Grid {
+            p_width: width as u64,
+            p_height: (count / width) as u64,
+            p_cells: RvList::from_vec(cells),
+        })
+    }) else {
+        return -1;
+    };
+    let w = board.p_width;
+    let Ok(groups) = ready(async {
+        if seed == -1 {
+            Ok(crate::grid::rv_regions(board).await)
+        } else {
+            let i = seed as u64;
+            let group = crate::grid::rv_region(board, i % w, i / w).await;
+            Ok(RvList::from_vec(vec![group]))
+        }
+    }) else {
+        return -1;
+    };
+    RESPONSE.with_borrow_mut(|out| {
+        out.clear();
+        for group in groups.as_slice() {
+            out.extend_from_slice(&amp;(group.len() as u16).to_le_bytes());
+            for cell in group.as_slice() {
+                out.extend_from_slice(&amp;((cell.p_y * w + cell.p_x) as u16).to_le_bytes());
+            }
+        }
+        out.len() as i32
+    })
+}
+
+// Keep high-frequency scalar sampling off the JSON path. The WebAssembly
+// i64 boundary carries all seed and index bits without conversion to Number.
+#[no_mangle]
+pub extern &quot;C&quot; fn random_bits(seed: u64, index: u64) -&gt; u64 {
+    seeded::bits(seed, index)
+}
+
+#[no_mangle]
+pub extern &quot;C&quot; fn random_unit(seed: u64, index: u64) -&gt; f32 {
+    seeded::unit(seeded::bits(seed, index))
+}
+
+#[no_mangle]
+pub extern &quot;C&quot; fn random_below(seed: u64, index: u64, limit: u64) -&gt; u64 {
+    seeded::below(seed, index, limit).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern &quot;C&quot; fn random_noise(seed: u64, x: f32, y: f32) -&gt; f32 {
+    seeded::noise(seed, x, y)
+}
+
+async fn dispatch(op: &amp;str, v: &amp;Value) -&gt; Reply {
+    let a = &amp;v[1];
+    let b = &amp;v[2];
+    let c = &amp;v[3];
+    let base64 = base64::engine::general_purpose::STANDARD;
+    match op {
+        _ if op.starts_with(&quot;bytes.&quot;) =&gt; buffers::dispatch(op, v).await,
+        &quot;random.order&quot; =&gt; {
+            let size = number(a)?;
+            if size &gt; 16384 {
+                return Err(&quot;the playground supports up to 16384 items&quot;.into());
+            }
+            Ok(json!(seeded::order(size as usize, number(b)?, number(c)?)))
+        }
+        &quot;random.weighted_index&quot; =&gt; Ok(json!(
+            seeded::rv_weighted_index(integers(a)?, number(b)?, number(c)?).await?
+        )),
+        &quot;random.tile_noise&quot; =&gt; Ok(json!(seeded::rv_tile_noise(
+            number(a)?, real(b)? as f32, real(c)? as f32, number(&amp;v[4])?, number(&amp;v[5])?
+        ).await?)),
+        &quot;random.fractal_noise&quot; =&gt; Ok(json!(seeded::rv_fractal_noise(
+            number(a)?, real(b)? as f32, real(c)? as f32, number(&amp;v[4])?
+        ).await?)),
+        &quot;encoding.sha1&quot; =&gt; Ok(json!(hex::encode(sha1::Sha1::digest(bytes(a)?)))),
+        &quot;encoding.sha256&quot; =&gt; Ok(json!(hex::encode(sha2::Sha256::digest(bytes(a)?)))),
+        &quot;encoding.base64&quot; =&gt; Ok(json!(base64.encode(bytes(a)?))),
+        &quot;encoding.decode64&quot; =&gt; Ok(json!(hex::encode(
+            base64.decode(string(a)?).map_err(|e| e.to_string())?
+        ))),
+        &quot;hash.adler32&quot; =&gt; Ok(json!(hash::rv_adler32(bytes(a)?).await)),
+        &quot;hash.crc32&quot; =&gt; Ok(json!(hash::rv_crc32(bytes(a)?).await)),
+        &quot;hash.adler32_append&quot; =&gt; Ok(json!(hash::rv_adler32_append(number(a)?, bytes(b)?).await)),
+        &quot;hash.crc32_append&quot; =&gt; Ok(json!(hash::rv_crc32_append(number(a)?, bytes(b)?).await)),
+        &quot;hash.blake3&quot; =&gt; save(Object::Hasher(hash::rv_blake3().await)),
+        &quot;hash.keyed&quot; =&gt; save(Object::Hasher(hash::rv_keyed(bytes(a)?).await?)),
+        &quot;hash.derive_key&quot; =&gt; save(Object::Hasher(hash::rv_derive_key(text(a)?).await)),
+        &quot;hash.update&quot; =&gt; save(Object::Hasher(
+            hash::rv_update(handle!(a, Hasher), bytes(b)?).await,
+        )),
+        &quot;hash.digest&quot; =&gt; Ok(json!(hex::encode(
+            hash::rv_digest(handle!(a, Hasher)).await
+        ))),
+        &quot;hash.output&quot; =&gt; {
+            let size = number(c)?;
+            if size &gt; MAX_TEXT as u64 {
+                return Err(&quot;playground hash output exceeds 128 KiB&quot;.into());
+            }
+            Ok(json!(hex::encode(
+                hash::rv_output(handle!(a, Hasher), number(b)?, size).await?
+            )))
+        }
+        &quot;hash.equal&quot; =&gt; Ok(json!(hash::rv_equal(bytes(a)?, bytes(b)?).await)),
+        &quot;json.f32&quot; =&gt; Ok(json!(serde_json::to_string(
+            &amp;string(a)?.parse::&lt;f32&gt;().map_err(|e| e.to_string())?
+        )
+        .map_err(|e| e.to_string())?)),
+        &quot;json.f64&quot; =&gt; Ok(json!(serde_json::to_string(
+            &amp;string(a)?.parse::&lt;f64&gt;().map_err(|e| e.to_string())?
+        )
+        .map_err(|e| e.to_string())?)),
+        &quot;toml.document&quot; =&gt; save(Object::Document(settings::rv_document(text(a)?).await?)),
+        &quot;toml.query&quot; =&gt; save(Object::Query(settings::rv_query(text(a)?).await?)),
+        &quot;toml.key&quot; =&gt; save(Object::Query(
+            settings::rv_key(handle!(a, Query), text(b)?).await?,
+        )),
+        &quot;toml.index&quot; =&gt; save(Object::Query(
+            settings::rv_index(handle!(a, Query), number(b)?).await?,
+        )),
+        &quot;toml.render&quot; =&gt; Ok(json!(settings::rv_render(handle!(a, Document)).await)),
+        &quot;toml.get_text&quot; =&gt; Ok(json!(
+            settings::rv_get_text(handle!(a, Document), handle!(b, Query)).await
+        )),
+        &quot;toml.get_json&quot; =&gt; Ok(json!(
+            settings::rv_get_json(handle!(a, Document), handle!(b, Query)).await?
+        )),
+        &quot;toml.fragment&quot; =&gt; Ok(json!(
+            settings::rv_fragment(handle!(a, Document), handle!(b, Query)).await
+        )),
+        &quot;toml.remove&quot; =&gt; save(Object::Document(
+            settings::rv_remove(handle!(a, Document), handle!(b, Query)).await?,
+        )),
+        &quot;toml.set_json&quot; =&gt; save(Object::Document(
+            settings::rv_set_json(
+                handle!(a, Document),
+                handle!(b, Query),
+                (*handle!(c, Json)).clone(),
+            )
+            .await?,
+        )),
+        &quot;toml.set_text&quot; =&gt; save(Object::Document(
+            settings::rv_set_text(handle!(a, Document), handle!(b, Query), text(c)?).await?,
+        )),
+        &quot;toml.parse&quot; =&gt; save(Object::Json(Arc::new(settings::rv_parse(text(a)?).await?))),
+        &quot;url.ip&quot; =&gt; Ok(json!(crate::ip::rv_ip(text(a)?).await.map(|ip| {
+            (ip.p_text, ip.p_version, hex::encode(ip.p_octets))
+        }))),
+        &quot;math.fixed64&quot; =&gt; Ok(json!(crate::math::rv_fixed64(real(a)?, number(b)?).await)),
+        _ if op.starts_with(&quot;text.&quot;) =&gt; text_calls::dispatch(op, v).await,
+        _ if op.starts_with(&quot;stats.&quot;)
+            || op.starts_with(&quot;docopt.&quot;)
+            || op.starts_with(&quot;csv.&quot;) &amp;&amp; op != &quot;csv.parse&quot;
+            || matches!(op, &quot;regex.compile_bytes&quot; | &quot;regex.matches_bytes&quot;) =&gt;
+        {
+            extended::dispatch(op, v).await
+        }
+        _ if op.starts_with(&quot;cli.&quot;) =&gt; command(op, v).await,
+        _ if op.starts_with(&quot;sdl.&quot;) =&gt; sdl_calls::dispatch(op, v).await,
+        &quot;lantern.sound&quot; | &quot;lantern.pcm&quot; | &quot;lantern.pitch&quot; | &quot;lantern.note&quot; | &quot;lantern.melody&quot;
+        | &quot;lantern.sound_info&quot; | &quot;lantern.waveform&quot; | &quot;lantern.sound_slice&quot; | &quot;lantern.sound_wav&quot;
+        | &quot;mix-voices&quot; | &quot;preview-melody&quot; =&gt; sounds::dispatch(op, v).await,
+        _ if op.starts_with(&quot;color.&quot;) =&gt; colors(op, v).await,
+        _ if op.starts_with(&quot;uuid.&quot;) =&gt; identifiers(op, v).await,
+        _ if op.starts_with(&quot;qr.&quot;)
+            || op.starts_with(&quot;raster.&quot;)
+            || op.starts_with(&quot;image&quot;)
+            || op == &quot;lantern.pixel_art&quot; =&gt;
+        {
+            pictures(op, v).await
+        }
+        _ =&gt; data(op, v),
+    }
+}
+
+async fn identifiers(op: &amp;str, v: &amp;Value) -&gt; Reply {
+    let a = &amp;v[1];
+    let save_id = |value| save(Object::Identifier(value));
+    let value = match op {
+        &quot;uuid.parse&quot; =&gt; return save_id(uuid::rv_parse(text(a)?).await?),
+        &quot;uuid.namespace&quot; =&gt; return save_id(uuid::rv_namespace(text(a)?).await?),
+        &quot;uuid.from_bytes&quot; =&gt; return save_id(uuid::rv_from_bytes(bytes(a)?).await?),
+        &quot;uuid.nil&quot; =&gt; return save_id(uuid::rv_nil().await),
+        &quot;uuid.max&quot; =&gt; return save_id(uuid::rv_max().await),
+        _ =&gt; handle!(a, Identifier),
+    };
+    match op {
+        &quot;uuid.v3&quot; =&gt; save_id(uuid::rv_v3(value, bytes(&amp;v[2])?).await),
+        &quot;uuid.v5&quot; =&gt; save_id(uuid::rv_v5(value, bytes(&amp;v[2])?).await),
+        &quot;uuid.bytes&quot; =&gt; Ok(json!(hex::encode(uuid::rv_bytes(value).await))),
+        &quot;uuid.hyphenated&quot; =&gt; Ok(json!(uuid::rv_hyphenated(value).await)),
+        &quot;uuid.simple&quot; =&gt; Ok(json!(uuid::rv_simple(value).await)),
+        &quot;uuid.urn&quot; =&gt; Ok(json!(uuid::rv_urn(value).await)),
+        &quot;uuid.braced&quot; =&gt; Ok(json!(uuid::rv_braced(value).await)),
+        &quot;uuid.version&quot; =&gt; Ok(json!(uuid::rv_version(value).await)),
+        &quot;uuid.version_name&quot; =&gt; Ok(json!(uuid::rv_version_name(value).await)),
+        &quot;uuid.variant&quot; =&gt; Ok(json!(uuid::rv_variant(value).await)),
+        &quot;uuid.node&quot; =&gt; Ok(json!(uuid::rv_node(value).await.map(hex::encode))),
+        &quot;uuid.unix_ms&quot; =&gt; Ok(json!(uuid::rv_unix_ms(value).await.map(|n| n.to_string()))),
+        &quot;uuid.timestamp&quot; =&gt; Ok(json!(uuid::rv_timestamp(value)
+            .await
+            .map(|ts| [ts.p_seconds, ts.p_nanos]))),
+        &quot;uuid.equal&quot; =&gt; Ok(json!(value == handle!(&amp;v[2], Identifier))),
+        _ =&gt; Err(&quot;unknown UUID call&quot;.into()),
+    }
+}
+
+async fn command(op: &amp;str, v: &amp;Value) -&gt; Reply {
+    let a = &amp;v[1];
+    let b = &amp;v[2];
+    let c = &amp;v[3];
+    let d = &amp;v[4];
+    macro_rules! arg {
+        () =&gt; {
+            handle!(a, Arg)
+        };
+    }
+    macro_rules! spec {
+        () =&gt; {
+            handle!(a, Command)
+        };
+    }
+    macro_rules! found {
+        () =&gt; {
+            handle!(a, Matches)
+        };
+    }
+    macro_rules! list {
+        () =&gt; {
+            RvList::from_vec(strings(b)?)
+        };
+    }
+    match op {
+        &quot;cli.command&quot; =&gt; {
+            let mut args = Vec::new();
+            for item in d.as_array().ok_or(&quot;expected CLI argument list&quot;)? {
+                args.push(handle!(item, Arg));
+            }
+            save(Object::Command(
+                cli::rv_command(text(a)?, text(b)?, text(c)?, RvList::from_vec(args)).await,
+            ))
+        }
+        &quot;cli.subcommand&quot; =&gt; save(Object::Command(
+            cli::rv_subcommand(spec!(), handle!(b, Command)).await,
+        )),
+        &quot;cli.require_command&quot; =&gt; save(Object::Command(cli::rv_require_command(spec!()).await)),
+        &quot;cli.hidden_command&quot; =&gt; save(Object::Command(cli::rv_hidden_command(spec!()).await)),
+        &quot;cli.alphabetical&quot; =&gt; save(Object::Command(cli::rv_alphabetical(spec!()).await)),
+        &quot;cli.command_alias&quot; =&gt; save(Object::Command(
+            cli::rv_command_alias(spec!(), text(b)?).await,
+        )),
+        &quot;cli.long_about&quot; =&gt; save(Object::Command(cli::rv_long_about(spec!(), text(b)?).await)),
+        &quot;cli.author&quot; =&gt; save(Object::Command(cli::rv_author(spec!(), text(b)?).await)),
+        &quot;cli.after_help&quot; =&gt; save(Object::Command(cli::rv_after_help(spec!(), text(b)?).await)),
+        &quot;cli.display_name&quot; =&gt; save(Object::Command(
+            cli::rv_display_name(spec!(), text(b)?).await,
+        )),
+        &quot;cli.help_template&quot; =&gt; save(Object::Command(
+            cli::rv_help_template(spec!(), text(b)?).await,
+        )),
+        &quot;cli.help_width&quot; =&gt; save(Object::Command(
+            cli::rv_help_width(spec!(), number(b)?).await,
+        )),
+        &quot;cli.fixed_width&quot; =&gt; save(Object::Command(
+            cli::rv_fixed_width(spec!(), number(b)?).await,
+        )),
+        &quot;cli.completion&quot; =&gt; Ok(json!(cli::rv_completion(spec!(), text(b)?).await?)),
+        &quot;cli.parse&quot; =&gt; {
+            let argv = RvList::from_vec(strings(b)?.into_iter().map(PathBuf::from).collect());
+            match cli::rv_parse(spec!(), argv).await {
+                Ok(matches) =&gt; save(Object::Matches(matches)),
+                Err(err) =&gt; Ok(
+                    json!({&quot;stderr&quot;:err.p_stderr, &quot;message&quot;:err.p_message, &quot;status&quot;:err.p_status}),
+                ),
+            }
+        }
+        &quot;cli.has&quot; =&gt; Ok(json!(cli::rv_has(found!(), text(b)?).await)),
+        &quot;cli.get&quot; =&gt; Ok(json!(cli::rv_get(found!(), text(b)?).await)),
+        &quot;cli.get_path&quot; =&gt; Ok(json!(cli::rv_get_path(found!(), text(b)?).await)),
+        &quot;cli.get_int&quot; =&gt; Ok(json!(cli::rv_get_int(found!(), text(b)?)
+            .await
+            .map(|n| n.to_string()))),
+        &quot;cli.occurrences&quot; =&gt; Ok(json!(cli::rv_occurrences(found!(), text(b)?).await)),
+        &quot;cli.values&quot; =&gt; Ok(json!(cli::rv_values(found!(), text(b)?)
+            .await
+            .elements()
+            .collect::&lt;Vec&lt;_&gt;&gt;())),
+        &quot;cli.numbers&quot; =&gt; Ok(json!(cli::rv_numbers(found!(), text(b)?)
+            .await
+            .elements()
+            .map(|n| n.to_string())
+            .collect::&lt;Vec&lt;_&gt;&gt;())),
+        &quot;cli.paths&quot; =&gt; Ok(json!(cli::rv_paths(found!(), text(b)?)
+            .await
+            .elements()
+            .collect::&lt;Vec&lt;_&gt;&gt;())),
+        &quot;cli.selected&quot; =&gt; Ok(json!(cli::rv_selected(found!()).await)),
+        &quot;cli.child&quot; =&gt; match cli::rv_child(found!(), text(b)?).await {
+            Some(child) =&gt; save(Object::Matches(child)),
+            None =&gt; Ok(Value::Null),
+        },
+        _ =&gt; save(Object::Arg(match op {
+            &quot;cli.positional&quot; =&gt; cli::rv_positional(text(a)?, text(b)?, text(c)?).await,
+            &quot;cli.operand&quot; =&gt; cli::rv_operand(text(a)?, text(b)?, text(c)?).await,
+            &quot;cli.flag&quot; =&gt; cli::rv_flag(text(a)?, text(b)?, text(c)?).await,
+            &quot;cli.count&quot; =&gt; cli::rv_count(text(a)?, text(b)?, text(c)?).await,
+            &quot;cli.value&quot; =&gt; cli::rv_value(text(a)?, text(b)?, text(c)?, text(d)?).await,
+            &quot;cli.number&quot; =&gt; cli::rv_number(text(a)?, text(b)?, text(c)?, text(d)?).await,
+            &quot;cli.file&quot; =&gt; cli::rv_file(text(a)?, text(b)?, text(c)?, text(d)?).await,
+            &quot;cli.required&quot; =&gt; cli::rv_required(arg!()).await,
+            &quot;cli.nonzero&quot; =&gt; cli::rv_nonzero(arg!()).await,
+            &quot;cli.range&quot; =&gt; cli::rv_range(arg!(), number(b)?, number(c)?).await,
+            &quot;cli.repeat&quot; =&gt; cli::rv_repeat(arg!()).await,
+            &quot;cli.allow_hyphen&quot; =&gt; cli::rv_allow_hyphen(arg!()).await,
+            &quot;cli.hidden&quot; =&gt; cli::rv_hidden(arg!()).await,
+            &quot;cli.hide_choices&quot; =&gt; cli::rv_hide_choices(arg!()).await,
+            &quot;cli.hide_default&quot; =&gt; cli::rv_hide_default(arg!()).await,
+            &quot;cli.short_only&quot; =&gt; cli::rv_short_only(arg!()).await,
+            &quot;cli.path_hint&quot; =&gt; cli::rv_path_hint(arg!()).await,
+            &quot;cli.ignore_case&quot; =&gt; cli::rv_ignore_case(arg!()).await,
+            &quot;cli.default_value&quot; =&gt; cli::rv_default_value(arg!(), text(b)?).await,
+            &quot;cli.summary&quot; =&gt; cli::rv_summary(arg!(), text(b)?).await,
+            &quot;cli.overrides&quot; =&gt; cli::rv_overrides(arg!(), text(b)?).await,
+            &quot;cli.requires&quot; =&gt; cli::rv_requires(arg!(), text(b)?).await,
+            &quot;cli.choices&quot; =&gt; cli::rv_choices(arg!(), list!()).await,
+            &quot;cli.describe_choices&quot; =&gt; cli::rv_describe_choices(arg!(), list!()).await,
+            &quot;cli.required_unless&quot; =&gt; cli::rv_required_unless(arg!(), list!()).await,
+            &quot;cli.conflicts&quot; =&gt; cli::rv_conflicts(arg!(), list!()).await,
+            &quot;cli.alias&quot; =&gt; cli::rv_alias(arg!(), text(b)?, text(c)?).await,
+            &quot;cli.choice_alias&quot; =&gt; cli::rv_choice_alias(arg!(), text(b)?, text(c)?).await,
+            &quot;cli.visible_alias&quot; =&gt; cli::rv_visible_alias(arg!(), text(b)?, text(c)?).await,
+            _ =&gt; return Err(&quot;unknown command declaration&quot;.into()),
+        })),
+    }
+}
+
+async fn pictures(op: &amp;str, v: &amp;Value) -&gt; Reply {
+    let a = &amp;v[1];
+    let b = &amp;v[2];
+    let c = &amp;v[3];
+    let d = &amp;v[4];
+    macro_rules! code {
+        () =&gt; {
+            handle!(a, Code)
+        };
+    }
+    macro_rules! image {
+        () =&gt; {
+            handle!(a, Picture)
+        };
+    }
+    match op {
+        &quot;qr.encode&quot; =&gt; save(Object::Code(qr::rv_encode(bytes(a)?, text(b)?).await?)),
+        &quot;qr.size&quot; =&gt; Ok(json!(qr::rv_size(code!()).await)),
+        &quot;qr.version&quot; =&gt; Ok(json!(qr::rv_version(code!()).await)),
+        &quot;qr.level&quot; =&gt; Ok(json!(qr::rv_level(code!()).await)),
+        &quot;qr.dark&quot; =&gt; Ok(json!(qr::rv_dark(code!(), number(b)?, number(c)?).await)),
+        &quot;qr.image&quot; =&gt; save(Object::Picture(
+            qr::rv_image(code!(), number(b)?, number(c)?, flag(d)?).await?,
+        )),
+        &quot;qr.svg&quot; =&gt; Ok(json!(qr::rv_svg(code!(), number(b)?, flag(c)?).await?)),
+        &quot;qr.unicode&quot; =&gt; Ok(json!(qr::rv_unicode(code!(), number(b)?, flag(c)?).await?)),
+        &quot;qr.read&quot; =&gt; Ok(json!(qr::rv_read(image!())
+            .await?
+            .elements()
+            .collect::&lt;Vec&lt;_&gt;&gt;())),
+        &quot;qr.read_bytes&quot; =&gt; Ok(json!(qr::rv_read_bytes(image!())
+            .await?
+            .elements()
+            .map(hex::encode)
+            .collect::&lt;Vec&lt;_&gt;&gt;())),
+        &quot;image_from_pixels&quot; =&gt; {
+            let (w, h) = raster::size(number(a)?, number(b)?)?;
+            save(Object::Picture(
+                crate::rv_image_from_pixels(w.into(), h.into(), integers(c)?).await?,
+            ))
+        }
+        &quot;lantern.pixel_art&quot; =&gt; save(Object::Picture(
+            crate::art::rv_pixel_art(RvList::from_vec(strings(a)?), integers(b)?).await?,
+        )),
+        &quot;image_width&quot; =&gt; Ok(json!(crate::rv_image_width(image!()).await)),
+        &quot;image_height&quot; =&gt; Ok(json!(crate::rv_image_height(image!()).await)),
+        &quot;image_pixel&quot; =&gt; {
+            let source = image!();
+            let (x, y) = (number(b)?, number(c)?);
+            if x &gt;= crate::rv_image_width(source.clone()).await
+                || y &gt;= crate::rv_image_height(source.clone()).await
+            {
+                return Err(&quot;pixel outside image&quot;.into());
+            }
+            Ok(json!(crate::rv_image_pixel(source, x, y).await))
+        }
+        &quot;raster.decode&quot; =&gt; save(Object::Picture(raster::rv_decode(bytes(a)?).await?)),
+        &quot;raster.decode_as&quot; =&gt; save(Object::Picture(
+            raster::rv_decode_as(bytes(a)?, text(b)?).await?,
+        )),
+        &quot;raster.encode&quot; =&gt; byte_reply(raster::rv_encode(image!(), text(b)?).await?),
+        &quot;raster.invert&quot; =&gt; save(Object::Picture(raster::rv_invert(image!()).await?)),
+        &quot;raster.flip&quot; =&gt; save(Object::Picture(raster::rv_flip(image!(), flag(b)?).await?)),
+        &quot;raster.rotate&quot; =&gt; save(Object::Picture(
+            raster::rv_rotate(image!(), number(b)?).await?,
+        )),
+        &quot;raster.thumbnail&quot; =&gt; save(Object::Picture(
+            raster::rv_thumbnail(image!(), number(b)?, number(c)?).await?,
+        )),
+        &quot;raster.resize&quot; =&gt; save(Object::Picture(
+            raster::rv_resize(image!(), number(b)?, number(c)?, text(d)?).await?,
+        )),
+        &quot;raster.crop&quot; =&gt; save(Object::Picture(
+            raster::rv_crop(image!(), number(b)?, number(c)?, number(d)?, number(&amp;v[5])?).await?,
+        )),
+        _ =&gt; Err(&quot;unknown image operation&quot;.into()),
+    }
+}
+
+fn json_item(item: Option&lt;&amp;Value&gt;) -&gt; Reply {
+    match item {
+        Some(value) =&gt; save(Object::Json(Arc::new(value.clone()))),
+        None =&gt; Ok(Value::Null),
+    }
+}
+
+fn data(op: &amp;str, v: &amp;Value) -&gt; Reply {
+    let a = &amp;v[1];
+    let b = &amp;v[2];
+    let c = &amp;v[3];
+    macro_rules! value {
+        () =&gt; {
+            handle!(a, Json)
+        };
+    }
+    macro_rules! pattern {
+        () =&gt; {
+            handle!(a, Pattern)
+        };
+    }
+    match op {
+        &quot;json.parse&quot; =&gt; save(Object::Json(Arc::new(
+            serde_json::from_str(string(a)?).map_err(|e| e.to_string())?,
+        ))),
+        &quot;json.parse_bytes&quot; =&gt; save(Object::Json(Arc::new(
+            serde_json::from_slice(&amp;bytes(a)?).map_err(|e| e.to_string())?,
+        ))),
+        &quot;json.encode&quot; =&gt; Ok(json!(value!().to_string())),
+        &quot;json.encode_pretty&quot; =&gt; Ok(json!(
+            serde_json::to_string_pretty(value!().as_ref()).map_err(|e| e.to_string())?
+        )),
+        &quot;json.get&quot; =&gt; json_item(value!().get(string(b)?)),
+        &quot;json.at&quot; =&gt; {
+            let input = value!();
+            json_item(usize::try_from(number(b)?).ok().and_then(|i| input.get(i)))
+        }
+        &quot;json.pointer&quot; =&gt; json_item(value!().pointer(string(b)?)),
+        &quot;json.text&quot; =&gt; Ok(json!(value!().as_str())),
+        &quot;json.bool&quot; =&gt; Ok(json!(value!().as_bool())),
+        &quot;json.int&quot; =&gt; Ok(json!(value!().as_u64().map(|n| n.to_string()))),
+        &quot;json.is_null&quot; =&gt; Ok(json!(value!().is_null())),
+        &quot;json.keys&quot; =&gt; Ok(json!(value!()
+            .as_object()
+            .map(|m| m.keys().collect::&lt;Vec&lt;_&gt;&gt;()))),
+        &quot;json.with_field&quot; =&gt; {
+            let mut input = value!();
+            Arc::make_mut(&amp;mut input)
+                .as_object_mut()
+                .ok_or(&quot;expected a JSON object&quot;)?
+                .insert(text(b)?, (*handle!(c, Json)).clone());
+            save(Object::Json(input))
+        }
+        &quot;json.array&quot; =&gt; {
+            let input = value!();
+            let array = input.as_array().ok_or(&quot;expected a JSON array&quot;)?;
+            Ok(Value::Array(
+                array
+                    .iter()
+                    .map(|v| json_item(Some(v)))
+                    .collect::&lt;Result&lt;_, _&gt;&gt;()?,
+            ))
+        }
+        &quot;regex.escape&quot; =&gt; Ok(json!(regex::escape(string(a)?))),
+        &quot;regex.compile&quot; =&gt; save(Object::Pattern(
+            regex::RegexBuilder::new(string(a)?)
+                .size_limit(2 &lt;&lt; 20)
+                .dfa_size_limit(512 &lt;&lt; 10)
+                .build()
+                .map_err(|e| e.to_string())?,
+        )),
+        &quot;regex.is_match&quot; =&gt; Ok(json!(pattern!().is_match(string(b)?))),
+        &quot;regex.find&quot; =&gt; Ok(json!(pattern!().find(string(b)?).map(|m| m.as_str()))),
+        &quot;regex.find_all&quot; =&gt; {
+            let mut matches = Vec::new();
+            for m in pattern!().find_iter(string(b)?) {
+                if matches.len() == 16384 {
+                    return Err(&quot;too many regex matches for the playground&quot;.into());
+                }
+                matches.push(json!([m.as_str(), m.start(), m.end()]));
+            }
+            Ok(Value::Array(matches))
+        }
+        &quot;regex.captures&quot; =&gt; Ok(json!(pattern!().captures(string(b)?).map(|cap| {
+            cap.iter()
+                .map(|m| m.map(|m| m.as_str()))
+                .collect::&lt;Vec&lt;_&gt;&gt;()
+        }))),
+        &quot;regex.replace&quot; =&gt; {
+            let (input, replacement) = (string(b)?, string(c)?);
+            let count = number(&amp;v[4])?;
+            let literal = flag(&amp;v[5])?;
+            let mut output = String::new();
+            let mut end = 0;
+            for (index, cap) in pattern!().captures_iter(input).enumerate() {
+                if count != 0 &amp;&amp; index as u64 &gt;= count {
+                    break;
+                }
+                let m = cap.get(0).ok_or(&quot;missing complete match&quot;)?;
+                output.push_str(&amp;input[end..m.start()]);
+                if literal {
+                    output.push_str(replacement);
+                } else {
+                    cap.expand(replacement, &amp;mut output);
+                }
+                if output.len() &gt; MAX_TEXT {
+                    return Err(&quot;regex output exceeds the playground limit&quot;.into());
+                }
+                end = m.end();
+            }
+            output.push_str(&amp;input[end..]);
+            Ok(json!(output))
+        }
+        &quot;csv.parse&quot; =&gt; {
+            let mut rows = Vec::new();
+            let mut fields = 0;
+            for row in csv::ReaderBuilder::new()
+                .has_headers(false)
+                .from_reader(string(a)?.as_bytes())
+                .records()
+            {
+                let row = row.map_err(|e| e.to_string())?;
+                fields += row.len();
+                if fields &gt; 16384 {
+                    return Err(&quot;CSV input exceeds the playground limit&quot;.into());
+                }
+                rows.push(json!(row.iter().collect::&lt;Vec&lt;_&gt;&gt;()));
+            }
+            Ok(Value::Array(rows))
+        }
+        _ =&gt; Err(&quot;unknown SDK call&quot;.into()),
+    }
+}
+
+fn save_named(items: RvList&lt;color::Named&gt;) -&gt; Reply {
+    let mut names = Vec::with_capacity(items.len());
+    for item in items.elements() {
+        let id = save(Object::Color(item.p_value))?;
+        names.push(json!([item.p_name, id]));
+    }
+    Ok(Value::Array(names))
+}
+
+fn optional_color(input: &amp;Value) -&gt; Result&lt;Option&lt;color::Value&gt;, String&gt; {
+    if input.is_null() {
+        return Ok(None);
+    }
+    Ok(Some(handle!(input, Color)))
+}
+
+async fn colors(op: &amp;str, v: &amp;Value) -&gt; Reply {
+    let a = &amp;v[1];
+    let b = &amp;v[2];
+    let c = &amp;v[3];
+    let save_color = |value| save(Object::Color(value));
+    match op {
+        &quot;color.parse&quot; =&gt; return save_color(color::rv_parse(text(a)?).await?),
+        &quot;color.rgb&quot; =&gt; return save_color(color::rv_rgb(number(a)?, number(b)?, number(c)?).await),
+        &quot;color.gray&quot; =&gt; return save_color(color::rv_gray(real(a)?).await),
+        &quot;color.from_rgb&quot; =&gt; return save_color(color::rv_from_rgb(number(a)?).await),
+        &quot;color.from_rgba&quot; =&gt; return save_color(color::rv_from_rgba(number(a)?).await),
+        &quot;color.make&quot; =&gt; {
+            return save_color(
+                color::rv_make(text(a)?, real(b)?, real(c)?, real(&amp;v[4])?, real(&amp;v[5])?).await?,
+            )
+        }
+        &quot;color.named&quot; =&gt; return save_named(color::rv_named().await),
+        &quot;color.gradient&quot; =&gt; {
+            let colors = a.as_array().ok_or(&quot;expected color stops&quot;)?;
+            if colors.len() &gt; MAX_HANDLES {
+                return Err(&quot;too many gradient stops&quot;.into());
+            }
+            let mut stops = Vec::with_capacity(colors.len());
+            for item in colors {
+                stops.push(handle!(item, Color));
+            }
+            return save(Object::Gradient(
+                color::rv_gradient(RvList::new(stops), text(b)?).await?,
+            ));
+        }
+        &quot;color.sample&quot; =&gt; {
+            return save_color(color::rv_sample(handle!(a, Gradient), real(b)?).await?)
+        }
+        &quot;color.paint&quot; =&gt; {
+            return Ok(json!(
+                color::rv_paint(
+                    text(a)?,
+                    optional_color(b)?,
+                    optional_color(c)?,
+                    text(&amp;v[4])?,
+                    flag(&amp;v[5])?,
+                    flag(&amp;v[6])?,
+                    flag(&amp;v[7])?
+                )
+                .await?
+            ))
+        }
+        _ =&gt; {}
+    }
+    let value = handle!(a, Color);
+    match op {
+        &quot;color.packed&quot; =&gt; Ok(json!(color::rv_packed(value).await)),
+        &quot;color.packed_rgba&quot; =&gt; Ok(json!(color::rv_packed_rgba(value).await)),
+        &quot;color.components&quot; =&gt; {
+            let p = color::rv_components(value, text(b)?).await?;
+            Ok(json!([p.p_first, p.p_second, p.p_third, p.p_alpha]))
+        }
+        &quot;color.hex&quot; =&gt; Ok(json!(color::rv_hex(value).await)),
+        &quot;color.format&quot; =&gt; Ok(json!(color::rv_format(value, text(b)?, flag(c)?).await?)),
+        &quot;color.luminance&quot; =&gt; Ok(json!(color::rv_luminance(value).await)),
+        &quot;color.brightness&quot; =&gt; Ok(json!(color::rv_brightness(value).await)),
+        &quot;color.contrast&quot; =&gt; Ok(json!(color::rv_contrast(value, handle!(b, Color)).await)),
+        &quot;color.distance&quot; =&gt; Ok(json!(
+            color::rv_distance(value, handle!(b, Color), text(c)?).await?
+        )),
+        &quot;color.text_color&quot; =&gt; save_color(color::rv_text_color(value).await),
+        &quot;color.complement&quot; =&gt; save_color(color::rv_complement(value).await),
+        &quot;color.grayscale&quot; =&gt; save_color(color::rv_grayscale(value).await),
+        &quot;color.composite&quot; =&gt; save_color(color::rv_composite(value, handle!(b, Color)).await),
+        &quot;color.rotate&quot; =&gt; save_color(color::rv_rotate(value, real(b)?).await),
+        &quot;color.lighten&quot; =&gt; save_color(color::rv_lighten(value, real(b)?).await),
+        &quot;color.darken&quot; =&gt; save_color(color::rv_darken(value, real(b)?).await),
+        &quot;color.saturate&quot; =&gt; save_color(color::rv_saturate(value, real(b)?).await),
+        &quot;color.desaturate&quot; =&gt; save_color(color::rv_desaturate(value, real(b)?).await),
+        &quot;color.simulate&quot; =&gt; save_color(color::rv_simulate(value, text(b)?).await?),
+        &quot;color.nearest&quot; =&gt; save_named(color::rv_nearest(value, number(b)?).await),
+        &quot;color.mix&quot; =&gt; {
+            save_color(color::rv_mix(value, handle!(b, Color), real(c)?, text(&amp;v[4])?).await?)
+        }
+        &quot;color.ansi_index&quot; =&gt; Ok(json!(color::rv_ansi_index(value).await)),
+        &quot;color.ansi&quot; =&gt; Ok(json!(color::rv_ansi(value, flag(b)?).await)),
+        &quot;color.equal&quot; =&gt; Ok(json!(value == handle!(b, Color))),
+        _ =&gt; Err(&quot;unsupported color function&quot;.into()),
+    }
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/checksum.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/examples/checksum.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../cli.html#read-files-or-standard-input">← Command-line tools</a></div><h1 class="read-file">examples/checksum.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// Print one BLAKE3 digest per file. A dash means the standard input stream.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> cli;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> hash;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> encoding;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">checksum</span>(<span class="tok-type">path</span> file) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">text</span>&gt; {
+    <span class="tok-keyword">let</span> reader = <span class="tok-keyword">if</span> file == <a class="code-ref" href="../../module-core.html#path" title="Convert text to a native path without accessing the filesystem."><span class="tok-type">path</span></a>(<span class="tok-string">&quot;-&quot;</span>) { io.<a class="code-ref" href="../../module-io.html#io.stdin" title="Get a reader for the process-wide standard input buffer."><span class="tok-method">stdin</span></a>() } <span class="tok-keyword">else</span> { io.<a class="code-ref" href="../../module-io.html#io.open" title="Open a buffered file reader positioned at the start."><span class="tok-method">open</span></a>(file)? };
+    <span class="tok-keyword">let</span> state = hash.<a class="code-ref" href="../../module-hash.html#hash.read" title="Consume a binary reader from its current position to EOF and return the updated hash state."><span class="tok-method">read</span></a>(hash.<a class="code-ref" href="../../module-hash.html#hash.blake3" title="Initialize a fresh unkeyed BLAKE3 state."><span class="tok-method">blake3</span></a>(), reader)?;
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(encoding.<a class="code-ref" href="../../module-encoding.html#encoding.hex" title="Encode each byte as two lowercase hexadecimal digits."><span class="tok-method">hex</span></a>(hash.<a class="code-ref" href="../../module-hash.html#hash.digest" title="Finalize a state as a 32-byte BLAKE3 digest."><span class="tok-method">digest</span></a>(state)));
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">run</span>(cli.<span class="tok-type">Matches</span> flags) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> files = cli.<a class="code-ref" href="../../module-cli.html#cli.paths" title="Collect native paths in input order."><span class="tok-method">paths</span></a>(flags, <span class="tok-string">&quot;file&quot;</span>);
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(files) == <span class="tok-number">0</span> { <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(files, <a class="code-ref" href="../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<span class="tok-string">&quot;-&quot;</span>)); }
+    <span class="tok-keyword">for</span> file <span class="tok-keyword">in</span> files {
+        <span class="tok-keyword">let</span> value = <span class="tok-method">checksum</span>(file)?;
+        <span class="tok-keyword">if</span> cli.<a class="code-ref" href="../../module-cli.html#cli.has" title="Test whether the caller explicitly supplied the named argument."><span class="tok-method">has</span></a>(flags, <span class="tok-string">&quot;bare&quot;</span>) { <a class="code-ref" href="../../module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(value); }
+        <span class="tok-keyword">else</span> { <a class="code-ref" href="../../module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<a class="code-ref" href="../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values."><span class="tok-method">text_join</span></a>([value, fs.<a class="code-ref" href="../../module-fs.html#fs.display" title="Format a path for display, replacing invalid Unicode where necessary."><span class="tok-method">display</span></a>(file)], <span class="tok-string">&quot;  &quot;</span>)); }
+    }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-number">0</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">let</span> app = cli.<a class="code-ref" href="../../module-cli.html#cli.command" title="Combine a command name, version, description and argument list into a reusable specification."><span class="tok-method">command</span></a>(<span class="tok-string">&quot;checksum&quot;</span>, <span class="tok-string">&quot;&quot;</span>, <span class="tok-string">&quot;Print BLAKE3 checksums&quot;</span>, [
+        cli.<a class="code-ref" href="../../module-cli.html#cli.flag" title="Declare a boolean switch with a long name and an optional short spelling."><span class="tok-method">flag</span></a>(<span class="tok-string">&quot;bare&quot;</span>, <span class="tok-string">&quot;b&quot;</span>, <span class="tok-string">&quot;Hide filenames&quot;</span>),
+        cli.<a class="code-ref" href="../../module-cli.html#cli.repeat" title="Collect multiple values for a value-taking argument."><span class="tok-method">repeat</span></a>(cli.<a class="code-ref" href="../../module-cli.html#cli.operand" title="Declare a native path supplied by position."><span class="tok-method">operand</span></a>(<span class="tok-string">&quot;file&quot;</span>, <span class="tok-string">&quot;FILE&quot;</span>, <span class="tok-string">&quot;Read files or - for stdin&quot;</span>))
+    ]);
+    <span class="tok-keyword">match</span> cli.<a class="code-ref" href="../../module-cli.html#cli.parse_args" title="Parse the current program’s arguments without printing or exiting."><span class="tok-method">parse_args</span></a>(app) {
+        <a class="code-ref" href="../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(flags) { <span class="tok-keyword">return</span> <span class="tok-method">run</span>(flags); }
+        <a class="code-ref" href="../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(issue) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(cli.<a class="code-ref" href="../../module-cli.html#cli.report" title="Write the diagnostic message to its chosen stream, flush and return its status."><span class="tok-method">report</span></a>(issue)); }
+    }
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

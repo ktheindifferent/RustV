@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>core/mesh.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/core/mesh.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../lantern.html#bend-a-sprite">← LanternEngine</a></div><h1 class="read-file">core/mesh.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Lantern uses straight alpha on transparent frames. Reuse RustV-SDL&#39;s</span>
+<span class="tok-comment">// coverage, texture coordinates and vertex weights with that compositing rule.</span>
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">MeshPlan</span>(<span class="tok-type">SdlRect</span> bounds, <span class="tok-type">int</span> faces, <span class="tok-type">int</span> work, <span class="tok-type">int</span> error);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">mesh_index</span>(native.<span class="tok-type">View</span> indices, <span class="tok-type">int</span> i) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(indices) == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> i; }
+    <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../module-native.html#native.u64" title="Load eight bytes as an unsigned int using host order."><span class="tok-method">u64</span></a>(indices, i * <span class="tok-number">8</span>);
+}
+
+<span class="tok-comment">// Each vertex holds x, y, u and v as f32 followed by the packed RGBA value.</span>
+<span class="tok-comment">// Keep the full RustV int until validation so an oversized tint can&#39;t wrap.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">mesh_vertex</span>(native.<span class="tok-type">View</span> vertices, <span class="tok-type">int</span> index, <span class="tok-type">int</span> width, <span class="tok-type">int</span> height) -&gt; <span class="tok-type">SdlCorner</span> {
+    <span class="tok-keyword">let</span> at = index * <span class="tok-number">24</span>;
+    <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../module-math.html#math.saturating_i64" title="Convert f32 to i64 by truncating toward zero."><span class="tok-method">saturating_i64</span></a>(math.<a class="code-ref" href="../../module-math.html#math.round" title="Return the nearest integer as an f32, breaking exact ties away from zero."><span class="tok-method">round</span></a>(native.<a class="code-ref" href="../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order."><span class="tok-type">f32</span></a>(vertices, at))) * <span class="tok-number">2i64</span>;
+    <span class="tok-keyword">let</span> y = math.<a class="code-ref" href="../../module-math.html#math.saturating_i64" title="Convert f32 to i64 by truncating toward zero." tabindex="-1"><span class="tok-method">saturating_i64</span></a>(math.<a class="code-ref" href="../../module-math.html#math.round" title="Return the nearest integer as an f32, breaking exact ties away from zero." tabindex="-1"><span class="tok-method">round</span></a>(native.<a class="code-ref" href="../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(vertices, at + <span class="tok-number">4</span>))) * <span class="tok-number">2i64</span>;
+    <span class="tok-keyword">let</span> u = math.<a class="code-ref" href="../../module-math.html#math.saturating_i64" title="Convert f32 to i64 by truncating toward zero." tabindex="-1"><span class="tok-method">saturating_i64</span></a>(native.<a class="code-ref" href="../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(vertices, at + <span class="tok-number">8</span>) * math.<a class="code-ref" href="../../module-math.html#math.from_int" title="Convert an unsigned integer to f32."><span class="tok-method">from_int</span></a>(width));
+    <span class="tok-keyword">let</span> v = math.<a class="code-ref" href="../../module-math.html#math.saturating_i64" title="Convert f32 to i64 by truncating toward zero." tabindex="-1"><span class="tok-method">saturating_i64</span></a>(native.<a class="code-ref" href="../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(vertices, at + <span class="tok-number">12</span>) * math.<a class="code-ref" href="../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(height));
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlCorner</span>(x, y, u, v, native.<a class="code-ref" href="../../module-native.html#native.u64" title="Load eight bytes as an unsigned int using host order." tabindex="-1"><span class="tok-method">u64</span></a>(vertices, at + <span class="tok-number">16</span>));
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">mesh_face</span>(native.<span class="tok-type">View</span> vertices, native.<span class="tok-type">View</span> indices, <span class="tok-type">int</span> i, <span class="tok-type">int</span> width, <span class="tok-type">int</span> height) -&gt; <span class="tok-type">SdlFace</span> {
+    <span class="tok-keyword">let</span> a = <span class="tok-method">mesh_vertex</span>(vertices, <span class="tok-method">mesh_index</span>(indices, i * <span class="tok-number">3</span>), width, height);
+    <span class="tok-keyword">let</span> b = <span class="tok-method">mesh_vertex</span>(vertices, <span class="tok-method">mesh_index</span>(indices, i * <span class="tok-number">3</span> + <span class="tok-number">1</span>), width, height);
+    <span class="tok-keyword">let</span> c = <span class="tok-method">mesh_vertex</span>(vertices, <span class="tok-method">mesh_index</span>(indices, i * <span class="tok-number">3</span> + <span class="tok-number">2</span>), width, height);
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlFace</span>(a, b, c);
+}
+
+<span class="tok-comment">// Decide the touched region before copying pixels or painting. Invalid late</span>
+<span class="tok-comment">// vertices, indices or oversized batches leave the destination unchanged.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">mesh_plan</span>(native.<span class="tok-type">View</span> vertices, native.<span class="tok-type">View</span> indices, <span class="tok-type">int</span> width, <span class="tok-type">int</span> height, <span class="tok-type">int</span> limit) -&gt; <span class="tok-type">MeshPlan</span> {
+    <span class="tok-keyword">let</span> empty = <span class="tok-type">SdlRect</span>(<span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>);
+    <span class="tok-keyword">let</span> count = native.<a class="code-ref" href="../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(vertices) / <span class="tok-number">24</span>;
+    <span class="tok-keyword">let</span> n = <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(indices) == <span class="tok-number">0</span> { count } <span class="tok-keyword">else</span> { native.<a class="code-ref" href="../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(indices) / <span class="tok-number">8</span> };
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(vertices) % <span class="tok-number">24</span> != <span class="tok-number">0</span> || native.<a class="code-ref" href="../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(indices) % <span class="tok-number">8</span> != <span class="tok-number">0</span> ||
+       count &lt; <span class="tok-number">3</span> || count &gt; <span class="tok-number">4096</span> || n &lt; <span class="tok-number">3</span> || n &gt; <span class="tok-number">12288</span> || n % <span class="tok-number">3</span> != <span class="tok-number">0</span> ||
+       width == <span class="tok-number">0</span> || width &gt; <span class="tok-number">16384</span> || height == <span class="tok-number">0</span> || height &gt; <span class="tok-number">16384</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">MeshPlan</span>(empty, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">1</span>);
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+        <span class="tok-keyword">let</span> at = i * <span class="tok-number">24</span>;
+        <span class="tok-keyword">let</span> x = native.<a class="code-ref" href="../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(vertices, at);
+        <span class="tok-keyword">let</span> y = native.<a class="code-ref" href="../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(vertices, at + <span class="tok-number">4</span>);
+        <span class="tok-keyword">let</span> u = native.<a class="code-ref" href="../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(vertices, at + <span class="tok-number">8</span>);
+        <span class="tok-keyword">let</span> v = native.<a class="code-ref" href="../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(vertices, at + <span class="tok-number">12</span>);
+        <span class="tok-keyword">if</span> !(math.<a class="code-ref" href="../../module-math.html#math.abs" title="Return the magnitude of a single-precision number, clearing the sign bit."><span class="tok-method">abs</span></a>(x) &lt;= <span class="tok-number">16384.0</span> &amp;&amp; math.<a class="code-ref" href="../../module-math.html#math.abs" title="Return the magnitude of a single-precision number, clearing the sign bit." tabindex="-1"><span class="tok-method">abs</span></a>(y) &lt;= <span class="tok-number">16384.0</span>) { <span class="tok-keyword">return</span> <span class="tok-type">MeshPlan</span>(empty, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">2</span>); }
+        <span class="tok-keyword">if</span> !(u &gt;= <span class="tok-number">0.0</span> &amp;&amp; u &lt;= <span class="tok-number">1.0</span> &amp;&amp; v &gt;= <span class="tok-number">0.0</span> &amp;&amp; v &lt;= <span class="tok-number">1.0</span>) { <span class="tok-keyword">return</span> <span class="tok-type">MeshPlan</span>(empty, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">3</span>); }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../module-native.html#native.u64" title="Load eight bytes as an unsigned int using host order." tabindex="-1"><span class="tok-method">u64</span></a>(vertices, at + <span class="tok-number">16</span>) &gt; <span class="tok-number">0xffffffff</span> { <span class="tok-keyword">return</span> <span class="tok-type">MeshPlan</span>(empty, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">4</span>); }
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..n {
+        <span class="tok-keyword">if</span> <span class="tok-method">mesh_index</span>(indices, i) &gt;= count { <span class="tok-keyword">return</span> <span class="tok-type">MeshPlan</span>(empty, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">5</span>); }
+    }
+    <span class="tok-keyword">let</span> page = <span class="tok-type">SdlRect</span>(<span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>, math.<a class="code-ref" href="../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64."><span class="tok-method">i64_from_bits</span></a>(width), math.<a class="code-ref" href="../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(height));
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> bounds = empty;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> work = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..n / <span class="tok-number">3</span> {
+        <span class="tok-keyword">let</span> face = <span class="tok-method">sdl_triangle_bounds</span>(<span class="tok-method">mesh_face</span>(vertices, indices, i, <span class="tok-number">1</span>, <span class="tok-number">1</span>));
+        <span class="tok-keyword">if</span> face.area == <span class="tok-number">0i64</span> { <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">let</span> hit = <span class="tok-method">sdl_rect_intersection</span>(page, face.box);
+        <span class="tok-keyword">if</span> !hit.found { <span class="tok-keyword">continue</span>; }
+        work = work + math.<a class="code-ref" href="../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int."><span class="tok-method">i64_bits</span></a>(hit.value.w * hit.value.h);
+        <span class="tok-keyword">if</span> work &gt; limit { <span class="tok-keyword">return</span> <span class="tok-type">MeshPlan</span>(empty, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">6</span>); }
+        bounds = <span class="tok-method">sdl_rect_union</span>(bounds, hit.value);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">MeshPlan</span>(bounds, n / <span class="tok-number">3</span>, work, <span class="tok-number">0</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">mesh_channel</span>(<span class="tok-type">int</span> front, <span class="tok-type">int</span> back, <span class="tok-type">int</span> opacity, <span class="tok-type">int</span> prior, <span class="tok-type">int</span> numerator) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> a = front &amp; <span class="tok-number">255</span>;
+    <span class="tok-keyword">let</span> b = back &amp; <span class="tok-number">255</span>;
+    <span class="tok-keyword">if</span> prior == <span class="tok-number">255</span> {
+        <span class="tok-comment">// Lantern truncates after the f32 lerp on an opaque destination.</span>
+        <span class="tok-keyword">let</span> amount = math.<a class="code-ref" href="../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(opacity) / <span class="tok-number">255.0</span>;
+        <span class="tok-keyword">let</span> value = math.<a class="code-ref" href="../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(b) + (math.<a class="code-ref" href="../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(a) - math.<a class="code-ref" href="../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(b)) * amount;
+        <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../module-math.html#math.saturating_int" title="Convert f32 to unsigned int by truncating toward zero and clamping to the range."><span class="tok-method">saturating_int</span></a>(<a class="code-ref" href="../../module-core.html#clamp" title="Restrict a single-precision number to the inclusive interval between lower and upper."><span class="tok-method">clamp</span></a>(value, <span class="tok-number">0.0</span>, <span class="tok-number">255.0</span>));
+    }
+    <span class="tok-keyword">return</span> (a * opacity * <span class="tok-number">255</span> + b * prior * (<span class="tok-number">255</span> - opacity) + numerator / <span class="tok-number">2</span>) / numerator;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">mesh_over</span>(<span class="tok-type">int</span> front, <span class="tok-type">int</span> back) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> opacity = front &amp; <span class="tok-number">255</span>;
+    <span class="tok-keyword">if</span> opacity == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> back; }
+    <span class="tok-keyword">let</span> prior = back &amp; <span class="tok-number">255</span>;
+    <span class="tok-keyword">if</span> opacity == <span class="tok-number">255</span> || prior == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> front; }
+    <span class="tok-keyword">let</span> total = opacity * <span class="tok-number">255</span> + prior * (<span class="tok-number">255</span> - opacity);
+    <span class="tok-keyword">let</span> r = <span class="tok-method">mesh_channel</span>(front &gt;&gt; <span class="tok-number">24</span>, back &gt;&gt; <span class="tok-number">24</span>, opacity, prior, total);
+    <span class="tok-keyword">let</span> g = <span class="tok-method">mesh_channel</span>(front &gt;&gt; <span class="tok-number">16</span>, back &gt;&gt; <span class="tok-number">16</span>, opacity, prior, total);
+    <span class="tok-keyword">let</span> b = <span class="tok-method">mesh_channel</span>(front &gt;&gt; <span class="tok-number">8</span>, back &gt;&gt; <span class="tok-number">8</span>, opacity, prior, total);
+    <span class="tok-keyword">return</span> (r &lt;&lt; <span class="tok-number">24</span>) | (g &lt;&lt; <span class="tok-number">16</span>) | (b &lt;&lt; <span class="tok-number">8</span>) | ((total + <span class="tok-number">127</span>) / <span class="tok-number">255</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">mesh_word</span>(<span class="tok-type">int</span> word) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../module-native.html#native.little_endian" title="Test whether the target stores the least significant byte first."><span class="tok-method">little_endian</span></a>() { math.<a class="code-ref" href="../../module-math.html#math.swap_bytes32" title="Reverse the four bytes of the low 32 bits."><span class="tok-method">swap_bytes32</span></a>(word) } <span class="tok-keyword">else</span> { word };
+}
+
+<span class="tok-comment">// out covers a rectangle of the original canvas starting at (left, top).</span>
+<span class="tok-comment">// This lets a game copy back only the affected part of its engine frame.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">mesh_paint</span>(native.<span class="tok-type">View</span> vertices, native.<span class="tok-type">View</span> indices, native.<span class="tok-type">View</span> pixels, <span class="tok-type">SdlPlane</span> from,
+                     native.<span class="tok-type">Buffer</span> out, <span class="tok-type">SdlPlane</span> to, <span class="tok-type">int</span> left, <span class="tok-type">int</span> top, <span class="tok-type">int</span> limit) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> !<span class="tok-method">valid_plane</span>(from, <span class="tok-number">4</span>, native.<a class="code-ref" href="../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(pixels)) || !<span class="tok-method">valid_plane</span>(to, <span class="tok-number">4</span>, native.<a class="code-ref" href="../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(out)) ||
+       left &gt; <span class="tok-number">16384</span> || top &gt; <span class="tok-number">16384</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> plan = <span class="tok-method">mesh_plan</span>(vertices, indices, left + to.width, top + to.height, limit);
+    <span class="tok-keyword">if</span> plan.error != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> frame = native.<a class="code-ref" href="../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(out);
+    <span class="tok-keyword">let</span> clip = <span class="tok-type">SdlRect</span>(math.<a class="code-ref" href="../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(left), math.<a class="code-ref" href="../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(top),
+                       math.<a class="code-ref" href="../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(to.width), math.<a class="code-ref" href="../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(to.height));
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..plan.faces {
+        <span class="tok-keyword">let</span> t = <span class="tok-method">mesh_face</span>(vertices, indices, i, from.width, from.height);
+        <span class="tok-keyword">let</span> shape = <span class="tok-method">sdl_triangle_bounds</span>(t);
+        <span class="tok-keyword">if</span> shape.area == <span class="tok-number">0i64</span> { <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">let</span> hit = <span class="tok-method">sdl_rect_intersection</span>(clip, shape.box);
+        <span class="tok-keyword">if</span> !hit.found { <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">let</span> r = hit.value;
+        <span class="tok-keyword">let</span> e = <span class="tok-method">sdl_triangle_edges</span>(t, shape.area, r.x, r.y);
+        <span class="tok-keyword">let</span> uniform = t.a.rgba == t.b.rgba &amp;&amp; t.a.rgba == t.c.rgba;
+        <span class="tok-keyword">let</span> offset = math.<a class="code-ref" href="../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(r.y - clip.y) * to.pitch + math.<a class="code-ref" href="../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(r.x - clip.x) * <span class="tok-number">4</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> row = e.row;
+        <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..math.<span class="tok-method">i64_bits</span>(r.h) {
+            <span class="tok-keyword">let</span> span = <span class="tok-method">face_span</span>(row, e, math.<a class="code-ref" href="../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(r.w));
+            <span class="tok-keyword">if</span> span.first &lt; span.end {
+                <span class="tok-keyword">let</span> start = offset + y * to.pitch + math.<a class="code-ref" href="../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(span.first) * <span class="tok-number">4</span>;
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> w = <span class="tok-method">advance_weights</span>(row, e.right, span.first);
+                <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">0</span>..math.<span class="tok-method">i64_bits</span>(span.end - span.first) {
+                    <span class="tok-keyword">let</span> u = (w.a * t.a.u + w.b * t.b.u + w.c * t.c.u) / e.area;
+                    <span class="tok-keyword">let</span> v = (w.a * t.a.v + w.b * t.b.v + w.c * t.c.v) / e.area;
+                    <span class="tok-keyword">let</span> src = <span class="tok-method">texel</span>(v, from.height, <span class="tok-number">false</span>) * from.pitch + <span class="tok-method">texel</span>(u, from.width, <span class="tok-number">false</span>) * <span class="tok-number">4</span>;
+                    <span class="tok-keyword">let</span> rgba = <span class="tok-method">mesh_word</span>(native.<a class="code-ref" href="../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int."><span class="tok-method">u32</span></a>(pixels, src));
+                    <span class="tok-keyword">let</span> tint = <span class="tok-keyword">if</span> uniform { t.a.rgba } <span class="tok-keyword">else</span> { <span class="tok-method">face_color</span>(t, w, math.<a class="code-ref" href="../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(e.area)) };
+                    <span class="tok-keyword">let</span> color = <span class="tok-keyword">if</span> tint == <span class="tok-number">0xffffffff</span> { rgba } <span class="tok-keyword">else</span> { <span class="tok-method">face_blend</span>(rgba, <span class="tok-number">0</span>, tint, <span class="tok-number">0</span>) };
+                    <span class="tok-keyword">let</span> at = start + x * <span class="tok-number">4</span>;
+                    <span class="tok-keyword">let</span> prior = <span class="tok-method">mesh_word</span>(native.<a class="code-ref" href="../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(frame, at));
+                    native.<a class="code-ref" href="../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order."><span class="tok-method">put_u32</span></a>(out, at, <span class="tok-method">mesh_word</span>(<span class="tok-method">mesh_over</span>(color, prior)));
+                    w = <span class="tok-method">advance_weights</span>(w, e.right, <span class="tok-number">1i64</span>);
+                }
+            }
+            row = <span class="tok-method">advance_weights</span>(row, e.down, <span class="tok-number">1i64</span>);
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

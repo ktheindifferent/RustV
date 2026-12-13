@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>bootstrap/literals.rs · RustV 0.0.2</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/bootstrap/literals.rs" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../toolchain.html#where-diagnostics-come-from">← Native toolchain</a></div><h1 class="read-file">bootstrap/literals.rs</h1><pre><code tabindex="0">//! Literal decoding shared by the seed scanner and the RustV scanner.
+use super::Result;
+
+// The scanner consumed the opening quote. Return one escaped Rust string
+// token, including the quotes. Equivalent spellings then compare equally in
+// patterns and cannot introduce line breaks in the browser token stream.
+pub(super) fn quoted(chars: &amp;mut impl Iterator&lt;Item = char&gt;) -&gt; Result&lt;String&gt; {
+    let mut value = String::new();
+    loop {
+        match chars.next() {
+            Some(&#x27;&quot;&#x27;) =&gt; return Ok(format!(&quot;{value:?}&quot;)),
+            Some(&#x27;\\&#x27;) =&gt; value.push(escape(chars)?),
+            None | Some(&#x27;\n&#x27;) =&gt; return Err(&quot;unterminated string&quot;.into()),
+            Some(ch) =&gt; value.push(ch),
+        }
+    }
+}
+
+pub(super) fn escape(chars: &amp;mut impl Iterator&lt;Item = char&gt;) -&gt; Result&lt;char&gt; {
+    Ok(match chars.next() {
+        Some(&#x27;n&#x27;) =&gt; &#x27;\n&#x27;,
+        Some(&#x27;r&#x27;) =&gt; &#x27;\r&#x27;,
+        Some(&#x27;t&#x27;) =&gt; &#x27;\t&#x27;,
+        Some(&#x27;0&#x27;) =&gt; &#x27;\0&#x27;,
+        Some(ch @ (&#x27;&quot;&#x27; | &#x27;\\&#x27; | &#x27;\&#x27;&#x27;)) =&gt; ch,
+        Some(&#x27;x&#x27;) =&gt; {
+            let mut digit = || {
+                chars
+                    .next()
+                    .and_then(|ch| ch.to_digit(16))
+                    .ok_or(&quot;expected two hex digits after \\x&quot;)
+            };
+            let code = digit()? * 16 + digit()?;
+            if code &gt; 127 {
+                return Err(
+                    &quot;\\x escapes are ASCII only. Use \\u{...} for text or hex\&quot;...\&quot; for bytes&quot;
+                        .into(),
+                );
+            }
+            code as u8 as char
+        }
+        Some(&#x27;u&#x27;) =&gt; unicode_escape(chars)?,
+        _ =&gt; return Err(&quot;invalid escape&quot;.into()),
+    })
+}
+
+fn unicode_escape(chars: &amp;mut impl Iterator&lt;Item = char&gt;) -&gt; Result&lt;char&gt; {
+    if chars.next() != Some(&#x27;{&#x27;) {
+        return Err(&quot;expected \\u{...} with a Unicode scalar value&quot;.into());
+    }
+    let mut code = 0;
+    let mut digits = 0;
+    let mut separator = false;
+    for ch in chars {
+        if ch == &#x27;}&#x27; &amp;&amp; digits &gt; 0 &amp;&amp; !separator {
+            return char::from_u32(code).ok_or_else(|| &quot;invalid Unicode scalar value&quot;.into());
+        }
+        if ch == &#x27;_&#x27; &amp;&amp; digits &gt; 0 &amp;&amp; !separator {
+            separator = true;
+        } else if let Some(digit) = ch.to_digit(16).filter(|_| digits &lt; 6) {
+            separator = false;
+            digits += 1;
+            code = code * 16 + digit;
+        } else {
+            return Err(&quot;expected one to six hex digits in \\u{...}&quot;.into());
+        }
+    }
+    Err(&quot;unterminated Unicode escape&quot;.into())
+}
+
+// The e in a hex integer is a digit. Likewise, 0xff32 and 0xff64 are
+// integers even though they end with what looks like a float suffix.
+pub(super) fn is_float(token: &amp;str) -&gt; bool {
+    !token.starts_with(&quot;0x&quot;)
+        &amp;&amp; !token.starts_with(&quot;0b&quot;)
+        &amp;&amp; !token.starts_with(&quot;0o&quot;)
+        &amp;&amp; (token.contains([&#x27;.&#x27;, &#x27;e&#x27;, &#x27;E&#x27;]) || token.ends_with(&quot;f32&quot;) || token.ends_with(&quot;f64&quot;))
+}
+
+// Keep integer magnitudes as written until the parser has seen their sign.
+// Round decimal floats to their declared precision once, before either the
+// native backend or the browser sees the value.
+pub(super) fn float(token: &amp;str) -&gt; Result&lt;String&gt; {
+    if token.ends_with(&#x27;_&#x27;)
+        || token
+            .as_bytes()
+            .windows(3)
+            .any(|w| w[1] == b&#x27;_&#x27; &amp;&amp; !(w[0].is_ascii_digit() &amp;&amp; w[2].is_ascii_digit()))
+    {
+        return Err(&quot;invalid separator in floating-point literal&quot;.into());
+    }
+    let digits = token
+        .strip_suffix(&quot;f32&quot;)
+        .or_else(|| token.strip_suffix(&quot;f64&quot;))
+        .unwrap_or(token)
+        .replace(&#x27;_&#x27;, &quot;&quot;);
+    if digits.ends_with([&#x27;e&#x27;, &#x27;E&#x27;, &#x27;+&#x27;, &#x27;-&#x27;]) {
+        return Err(&quot;missing exponent digits&quot;.into());
+    }
+    if token.ends_with(&quot;f64&quot;) {
+        let value: f64 = digits
+            .parse()
+            .map_err(|_| &quot;invalid floating-point literal&quot;)?;
+        if !value.is_finite() {
+            return Err(&quot;f64 exceeds native range&quot;.into());
+        }
+        Ok(format!(&quot;{value:?}f64&quot;))
+    } else {
+        let value: f32 = digits
+            .parse()
+            .map_err(|_| &quot;invalid floating-point literal&quot;)?;
+        if !value.is_finite() {
+            return Err(&quot;f32 exceeds native range&quot;.into());
+        }
+        Ok(format!(&quot;{value:?}f32&quot;))
+    }
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

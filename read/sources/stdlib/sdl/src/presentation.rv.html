@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/presentation.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/presentation.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/presentation.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlPoint2</span>(<span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlPresentation</span>(<span class="tok-type">SdlFRect</span> bounds, <span class="tok-type">SdlPoint2</span> ratio, <span class="tok-type">SdlPoint2</span> scale);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlWindowMap</span>(<span class="tok-type">SdlFRect</span> source, <span class="tok-type">SdlFRect</span> target, <span class="tok-type">SdlPoint2</span> dpi,
+                        <span class="tok-type">SdlPoint2</span> scale, <span class="tok-type">SdlPoint2</span> origin, <span class="tok-type">bool</span> logical);
+
+<span class="tok-comment">// Match SDL_RendererLogicalPresentation. The output&#39;s pixel size and the</span>
+<span class="tok-comment">// game&#39;s logical coordinate system can have different aspect ratios.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">presentation_box</span>(<span class="tok-type">int</span> mode, <span class="tok-type">f32</span> w, <span class="tok-type">f32</span> h, <span class="tok-type">f32</span> out_w, <span class="tok-type">f32</span> out_h) -&gt; <span class="tok-type">SdlFRect</span> {
+    <span class="tok-keyword">let</span> full = <span class="tok-type">SdlFRect</span>(<span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>, out_w, out_h);
+    <span class="tok-keyword">if</span> mode == <span class="tok-number">0</span> || mode == <span class="tok-number">1</span> || w &lt; <span class="tok-number">1.0</span> || h &lt; <span class="tok-number">1.0</span> { <span class="tok-keyword">return</span> full; }
+    <span class="tok-keyword">let</span> want = w / h;
+    <span class="tok-keyword">let</span> have = out_w / out_h;
+    <span class="tok-keyword">if</span> mode == <span class="tok-number">4</span> {
+        <span class="tok-comment">// Integer scaling uses whole steps and never shrinks below 1x.</span>
+        <span class="tok-keyword">let</span> steps = <span class="tok-keyword">if</span> want &gt; have {
+            math.<a class="code-ref" href="../../../../module-math.html#math.saturating_int" title="Convert f32 to unsigned int by truncating toward zero and clamping to the range."><span class="tok-method">saturating_int</span></a>(out_w) / math.<a class="code-ref" href="../../../../module-math.html#math.saturating_int" title="Convert f32 to unsigned int by truncating toward zero and clamping to the range." tabindex="-1"><span class="tok-method">saturating_int</span></a>(w)
+        } <span class="tok-keyword">else</span> {
+            math.<a class="code-ref" href="../../../../module-math.html#math.saturating_int" title="Convert f32 to unsigned int by truncating toward zero and clamping to the range." tabindex="-1"><span class="tok-method">saturating_int</span></a>(out_h) / math.<a class="code-ref" href="../../../../module-math.html#math.saturating_int" title="Convert f32 to unsigned int by truncating toward zero and clamping to the range." tabindex="-1"><span class="tok-method">saturating_int</span></a>(h)
+        };
+        <span class="tok-keyword">let</span> factor = math.<a class="code-ref" href="../../../../module-math.html#math.max" title="Select the larger of two f32 values."><span class="tok-method">max</span></a>(<span class="tok-number">1.0</span>, math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32."><span class="tok-method">from_int</span></a>(steps));
+        <span class="tok-keyword">let</span> width = math.<a class="code-ref" href="../../../../module-math.html#math.floor" title="Return the greatest integral f32 less than or equal to the input."><span class="tok-method">floor</span></a>(w * factor);
+        <span class="tok-keyword">let</span> height = math.<a class="code-ref" href="../../../../module-math.html#math.floor" title="Return the greatest integral f32 less than or equal to the input." tabindex="-1"><span class="tok-method">floor</span></a>(h * factor);
+        <span class="tok-keyword">return</span> <span class="tok-type">SdlFRect</span>((out_w - width) / <span class="tok-number">2.0</span>, (out_h - height) / <span class="tok-number">2.0</span>, width, height);
+    }
+    <span class="tok-keyword">if</span> math.<a class="code-ref" href="../../../../module-math.html#math.abs" title="Return the magnitude of a single-precision number, clearing the sign bit."><span class="tok-method">abs</span></a>(want - have) &lt; <span class="tok-number">0.0001</span> { <span class="tok-keyword">return</span> full; }
+
+    <span class="tok-comment">// Letterbox fits the limiting dimension. Overscan fills both axes</span>
+    <span class="tok-comment">// and discards excess content, so it matches the other dimension.</span>
+    <span class="tok-keyword">if</span> (want &gt; have) == (mode == <span class="tok-number">2</span>) {
+        <span class="tok-keyword">let</span> height = math.<a class="code-ref" href="../../../../module-math.html#math.floor" title="Return the greatest integral f32 less than or equal to the input." tabindex="-1"><span class="tok-method">floor</span></a>(h * (out_w / w));
+        <span class="tok-keyword">return</span> <span class="tok-type">SdlFRect</span>(<span class="tok-number">0.0</span>, (out_h - height) / <span class="tok-number">2.0</span>, out_w, height);
+    }
+    <span class="tok-keyword">let</span> width = math.<a class="code-ref" href="../../../../module-math.html#math.floor" title="Return the greatest integral f32 less than or equal to the input." tabindex="-1"><span class="tok-method">floor</span></a>(w * (out_h / h));
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlFRect</span>((out_w - width) / <span class="tok-number">2.0</span>, <span class="tok-number">0.0</span>, width, out_h);
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_presentation</span>(<span class="tok-type">int</span> mode, <span class="tok-type">f32</span> w, <span class="tok-type">f32</span> h, <span class="tok-type">f32</span> out_w, <span class="tok-type">f32</span> out_h,
+                           <span class="tok-type">SdlPoint2</span> scale) -&gt; <span class="tok-type">SdlPresentation</span> {
+    <span class="tok-keyword">let</span> bounds = <span class="tok-method">presentation_box</span>(mode, w, h, out_w, out_h);
+    <span class="tok-keyword">if</span> mode == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlPresentation</span>(bounds, <span class="tok-type">SdlPoint2</span>(<span class="tok-number">1.0</span>, <span class="tok-number">1.0</span>), scale); }
+    <span class="tok-keyword">let</span> rx = <span class="tok-keyword">if</span> w &gt; <span class="tok-number">0.0</span> { bounds.w / w } <span class="tok-keyword">else</span> { <span class="tok-number">0.0</span> };
+    <span class="tok-keyword">let</span> ry = <span class="tok-keyword">if</span> h &gt; <span class="tok-number">0.0</span> { bounds.h / h } <span class="tok-keyword">else</span> { <span class="tok-number">0.0</span> };
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlPresentation</span>(bounds, <span class="tok-type">SdlPoint2</span>(rx, ry), <span class="tok-type">SdlPoint2</span>(scale.x * rx, scale.y * ry));
+}
+
+<span class="tok-comment">// A mouse delta changes with scale but has no origin. Both absolute and</span>
+<span class="tok-comment">// relative events refer to the main window, even while rendering to a texture.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_from_window</span>(<span class="tok-type">SdlWindowMap</span> view, <span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y, <span class="tok-type">bool</span> delta) -&gt; <span class="tok-type">SdlPoint2</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> px = x * view.dpi.x;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> py = y * view.dpi.y;
+    <span class="tok-keyword">if</span> view.logical {
+        <span class="tok-keyword">if</span> !delta {
+            px -= view.target.x;
+            py -= view.target.y;
+        }
+        px = (px * view.source.w) / view.target.w;
+        py = (py * view.source.h) / view.target.h;
+    }
+    px /= view.scale.x;
+    py /= view.scale.y;
+    <span class="tok-keyword">if</span> !delta {
+        px -= view.origin.x;
+        py -= view.origin.y;
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlPoint2</span>(px, py);
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_to_window</span>(<span class="tok-type">SdlWindowMap</span> view, <span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y) -&gt; <span class="tok-type">SdlPoint2</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> px = (view.origin.x + x) * view.scale.x;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> py = (view.origin.y + y) * view.scale.y;
+    <span class="tok-keyword">if</span> view.logical {
+        px = view.target.x + ((px * view.target.w) / view.source.w);
+        py = view.target.y + ((py * view.target.h) / view.source.h);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlPoint2</span>(px / view.dpi.x, py / view.dpi.y);
+}
+
+<span class="tok-comment">// Position rounds down and size rounds up. Only a viewport accepts -1</span>
+<span class="tok-comment">// for a dimension, indicating the entire available pixel extent.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_pixel_rect</span>(<span class="tok-type">SdlFRect</span> box, <span class="tok-type">SdlPoint2</span> scale, <span class="tok-type">SdlPoint2</span> offset,
+                         <span class="tok-type">SdlPoint2</span> extent, <span class="tok-type">bool</span> viewport) -&gt; <span class="tok-type">SdlFRect</span> {
+    <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../../module-math.html#math.floor" title="Return the greatest integral f32 less than or equal to the input." tabindex="-1"><span class="tok-method">floor</span></a>(box.x * scale.x + offset.x);
+    <span class="tok-keyword">let</span> y = math.<a class="code-ref" href="../../../../module-math.html#math.floor" title="Return the greatest integral f32 less than or equal to the input." tabindex="-1"><span class="tok-method">floor</span></a>(box.y * scale.y + offset.y);
+    <span class="tok-keyword">let</span> w = <span class="tok-keyword">if</span> viewport &amp;&amp; box.w &lt; <span class="tok-number">0.0</span> { extent.x } <span class="tok-keyword">else</span> { math.<a class="code-ref" href="../../../../module-math.html#math.ceil" title="Return the least integral f32 greater than or equal to the input."><span class="tok-method">ceil</span></a>(box.w * scale.x) };
+    <span class="tok-keyword">let</span> h = <span class="tok-keyword">if</span> viewport &amp;&amp; box.h &lt; <span class="tok-number">0.0</span> { extent.y } <span class="tok-keyword">else</span> { math.<a class="code-ref" href="../../../../module-math.html#math.ceil" title="Return the least integral f32 greater than or equal to the input." tabindex="-1"><span class="tok-method">ceil</span></a>(box.h * scale.y) };
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlFRect</span>(x, y, w, h);
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

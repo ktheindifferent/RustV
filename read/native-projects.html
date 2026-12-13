@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Porting a Cargo project · RustV 0.0.2</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/native-projects" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Porting a Cargo project</div><h1 id="porting-a-cargo-project">Porting a Cargo project</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#import-and-verify" class="depth-2">Import and verify</a><a href="#local-dependencies-and-stable-build-paths" class="depth-2">Local dependencies and stable build paths</a><a href="#show-editor-locations" class="depth-2">Show editor locations</a><a href="#replace-a-module" class="depth-2">Replace a module</a><a href="#work-with-borrowed-bytes" class="depth-2">Work with borrowed bytes</a><a href="#combine-borrowed-input-with-text-and-callbacks" class="depth-3">Combine borrowed input with text and callbacks</a><a href="#native-profile" class="depth-2">Native profile</a></nav></details>
+<p>Use <code>rustv1 project</code> to migrate a Cargo tree incrementally. Each module can
+use ordinary synchronous RustV or the explicit native profile. This workflow
+keeps Cargo dependencies, platform bindings, build scripts and the existing
+test suite available while you move algorithms into portable RustV.</p>
+<h2 id="import-and-verify">Import and verify</h2>
+<p>The SDK's <code>rustv1</code> and <code>rustv-import</code> executables belong together. The
+following commands assume both are installed and <code>rustv1</code> is on your path.
+Choose an input containing the whole workspace. For local dependencies in
+neighboring folders, import each one separately and list it in <code>RustV.toml</code>.</p>
+<pre><code tabindex="0" class="language-sh">rustv1 project import original -o port
+rustv1 project verify port
+rustv1 project emit port -o generated
+rustv1 project test port -- --offline --locked
+</code></pre>
+<p>Import translates UTF-8 <code>.rs</code> files to editable <code>.rv</code> sources. It parses the
+syntax before changing a type, parameter, pattern or call. Each imported
+module must lower back to its input bytes, including comments and line
+endings. A syntax error or ambiguous rewrite stops the import.</p>
+<p>Both import and emit require a new output directory. They copy supporting
+files, preserve executable permissions and skip <code>.git</code>, <code>.rustv</code>, <code>target</code>,
+<code>node_modules</code> and <code>__pycache__</code>. A symlink or a collision between paired
+source names is an error. Check the input for private data before sharing
+an output tree. Use <code>project emit port -o generated --modules-only</code> to
+generate just the source modules without copying assets.</p>
+<p><code>verify</code> exercises lowering without running Cargo. It checks source syntax
+and conversion, while <code>check</code>, <code>test</code>, <code>build</code> and <code>run</code> invoke real Cargo
+commands. As with Cargo itself, use these commands with trusted projects.
+Arguments after the first <code>--</code> go to Cargo. The cache is in <code>port/.rustv/target</code>.
+To choose a different cache, pass Cargo an absolute <code>--target-dir</code>. The
+driver scopes this option to the outer build, so a test that builds another
+project can use that project's own cache.
+The executable launched by <code>run</code> sees the original port directory as its
+working directory. By default the emitted sources live in a temporary tree.</p>
+<h2 id="local-dependencies-and-stable-build-paths">Local dependencies and stable build paths</h2>
+<p>Suppose <code>Game/Cargo.toml</code> imports an adjacent <code>Renderer</code> through
+<code>path = &quot;../Renderer&quot;</code>. Add this file to <code>Game/RustV.toml</code>.</p>
+<pre><code tabindex="0" class="language-toml">[workspace]
+siblings = [&quot;Renderer&quot;]
+</code></pre>
+<p>If the manifest instead uses <code>path = &quot;renderer_api&quot;</code>, place the adjacent
+project inside the generated game directory with this mapping.</p>
+<pre><code tabindex="0" class="language-toml">[workspace.mounts]
+renderer_api = &quot;Renderer&quot;
+</code></pre>
+<p>Each name identifies one directory. Use immediate neighbors containing
+<code>Cargo.toml</code> and RustV sources. List every required neighbor explicitly.
+The driver does not recursively load their <code>RustV.toml</code> files. A mount
+cannot replace a directory already in the project. Symlinks and paths
+containing separators are rejected.</p>
+<pre><code tabindex="0" class="language-sh">rustv1 project stage Game
+rustv1 project check Game -- --offline
+rustv1 project test Game -- --offline --locked
+</code></pre>
+<p><code>stage</code> prints the path to the generated Cargo package. It works without
+configuration too. With <code>RustV.toml</code>, each check, test, build or run refreshes
+<code>Game/.rustv/generated/Game</code> before starting Cargo. A file containing just
+<code>[workspace]</code> enables stable paths for a standalone project. This also lets
+programs use <code>CARGO_MANIFEST_DIR</code> to find assets after a build. The generated
+top-level packages each have an explicit Cargo workspace boundary.</p>
+<p>Keep <code>.rustv/</code> out of version control. Edit source files and assets only in
+the original directories. A successful refresh replaces the generated tree,
+removes stale outputs and preserves timestamps for unchanged files. A failed
+translation leaves the previous snapshot available. A simultaneous build of
+the same project reports a busy workspace. A source <code>Cargo.lock</code> always wins.
+If Cargo created a lockfile in the generated tree, the driver keeps it while
+the generated manifest stays unchanged. Copy that lockfile to the source
+project to pin those versions permanently.</p>
+<p>For a dependency still written in Rust, leave its path out of the sibling
+and mount lists. A relative dependency outside the staged packages in a
+top-level <code>Cargo.toml</code> is resolved against its original directory. This also
+works for target dependencies and workspace dependency tables. Source
+manifests stay unchanged. Cargo runs from the original project so relative
+paths in its <code>.cargo/config.toml</code> still refer to local files.</p>
+<h2 id="show-editor-locations">Show editor locations</h2>
+<p>Use Cargo's short format for one-based file, line and column locations.</p>
+<pre><code tabindex="0" class="language-sh">rustv1 project check Game -- --offline --message-format=short
+</code></pre>
+<p>For a diagnosed module in the current project, the driver regenerates its
+source map on demand. Native profile positions follow the declarations and
+calls through translation. For an ordinary RustV module, the driver reports
+the innermost matching expression or identifier. If the file has changed
+since the build, the reported location may still refer to the generated
+<code>.rs</code> file. The same applies to dependencies outside the current project
+and code without a source location. Set <code>RUSTV_RAW_ERRORS=1</code> to see the
+original compiler output. Cargo's human and JSON formats are unchanged.</p>
+<h2 id="replace-a-module">Replace a module</h2>
+<p>Suppose the imported binary is a small game. Replace <code>src/score.rv</code> with
+ordinary RustV. The compiler processes each such file independently with
+<a href="embedded.html"><code>emit-sync</code></a>, including its own runtime and types.</p>
+<pre><code tabindex="0" class="language-rustv"><span class="tok-keyword">fn</span> <span class="tok-method">score</span>(<span class="tok-type">int</span> points) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> turns = [points; <span class="tok-number">2</span>];
+    turns[<span class="tok-number">1</span>] += turns[<span class="tok-number">0</span>];
+    <span class="tok-keyword">return</span> turns[<span class="tok-number">1</span>];
+}
+</code></pre>
+<p>Keep the Cargo entry point in <code>src/main.rv</code>. This file uses the native
+profile, selected by the exact first line <code>use rust native;</code>. The
+declaration <code>mod score;</code> loads the ordinary module generated above.</p>
+<pre><code tabindex="0" class="language-text">use rust native;
+mod score;
+
+fn read(list&lt;int&gt; values) -&gt; option&lt;int&gt; {
+    values.into_iter().next()
+}
+
+fn main() {
+    let points = unwrap_or(read(list![7]), 0);
+    println!(&quot;{}&quot;, score::rustv::rv_score(points));
+}
+</code></pre>
+<p>Run <code>rustv1 project run port -- --offline --quiet</code> to print <code>14</code>.
+Ordinary functions and records appear under <code>rustv</code> with an <code>rv_</code> prefix.
+Fields have a <code>p_</code> prefix. Use <code>rustv1 project lower port/src/score.rv</code>
+to inspect an interface. For a single Rust file, run
+<code>rustv1 project translate original/src/main.rs</code> to preview its translation.</p>
+<h2 id="work-with-borrowed-bytes">Work with borrowed bytes</h2>
+<p>A synchronous RustV file with a <code>use native;</code> import and an explicit
+<code>export fn</code> selects the slice backend in a Cargo project. This lets the caller lend a file
+buffer or image to a function without copying it into a RustV collection.
+For example, save this as <code>src/scan.rv</code>.</p>
+<pre><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> native;
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">count_zeros</span>(native.<span class="tok-type">View</span> data) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> count = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..native.<span class="tok-method">length</span>(data) {
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(data, i) == <span class="tok-number">0</span> { count += <span class="tok-number">1</span>; }
+    }
+    <span class="tok-keyword">return</span> count;
+}
+</code></pre>
+<p>Add <code>mod scan;</code> to the native-profile entry point and call
+<code>scan::rustv::rv_count_zeros(&amp;bytes)</code>. The generated wrapper accepts a
+<code>&amp;[u8]</code> and returns a <code>u64</code>. To change a caller's bytes, declare a
+<a href="api-types.html#nativebuffer"><code>native.Buffer</code></a> argument and pass a mutable slice. Only exported functions
+cross this boundary. You can also generate an individual module with
+<code>rustv1 emit-sync --slices src/scan.rv -o scan.rs</code>.</p>
+<p>The zero counter also works in a <code>#![no_std]</code> crate. The slice backend
+automatically leaves out unused hosted math routines. See the
+<a href="native.html#call-from-a-safe-rust-host">native interface</a> for the limits.</p>
+<h3 id="combine-borrowed-input-with-text-and-callbacks">Combine borrowed input with text and callbacks</h3>
+<p>For a Rust caller that needs strings, collections, callbacks or other
+RustV values, use ordinary functions throughout the file. The generated
+module exposes the safe window types under <code>rustv::native</code>. This example
+reads one scalar from a borrowed byte slice and returns an owned label.</p>
+<pre><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">initial</span>(native.<span class="tok-type">View</span> <span class="tok-type">bytes</span>, <span class="tok-keyword">fn</span>(<span class="tok-type">int</span>) -&gt; <span class="tok-type">bool</span> accept) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">text</span>&gt; {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(code) = native.<a class="code-ref" href="module-native.html#native.utf8_codepoint" title="Read one Unicode scalar as an optional integer."><span class="tok-method">utf8_codepoint</span></a>(<span class="tok-type">bytes</span>, <span class="tok-number">0</span>) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>(); };
+    <span class="tok-keyword">if</span> !<span class="tok-method">accept</span>(code) { <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> out = <span class="tok-string">&quot;&quot;</span>;
+    <a class="code-ref" href="module-core.html#text_push_codepoint" title="Append one Unicode scalar to a mutable text buffer."><span class="tok-method">text_push_codepoint</span></a>(out, code);
+    <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-type">text</span>.<a class="code-ref" href="module-text.html#text.upper" title="Apply Unicode uppercase mappings to the whole string."><span class="tok-method">upper</span></a>(out));
+}
+</code></pre>
+<p>With the source in <code>src/label.rv</code>, the native caller can write
+<code>let input = label::rustv::native::View::Read(name.as_bytes());</code> and then
+<code>let key = label::rustv::rv_initial(input, |c| c != 32);</code>. Wrap mutable
+bytes with <code>native::Buffer::new(&amp;mut bytes)</code> inside the generated
+namespace. Numeric windows use the corresponding <code>F32View</code>, <code>F64View</code>
+or <code>U32View</code> and buffer types. Rust checks the lifetime of the original
+slice. A returned window cannot outlive its input.</p>
+<p>You can also generate this version with plain <code>rustv1 emit-sync</code>.
+Keep functions for C or <code>--slices</code> in a separate module with exportable
+signatures. The C interface still accepts its fixed set of value types.</p>
+<h2 id="native-profile">Native profile</h2>
+<p>Native functions use type-first parameters and fields wherever supported.
+Type aliases include <code>int</code> for <code>u64</code>, <code>text</code> for <code>String</code>, <code>list&lt;T&gt;</code> for
+<code>Vec&lt;T&gt;</code>, <code>map&lt;K,V&gt;</code> for <code>BTreeMap&lt;K,V&gt;</code>, <code>set&lt;T&gt;</code> for <code>BTreeSet&lt;T&gt;</code>,
+<code>option&lt;T&gt;</code> for <code>Option&lt;T&gt;</code> and <code>result&lt;T,E&gt;</code> for <code>Result&lt;T,E&gt;</code>.
+Calls include <code>len(items)</code>, <a href="module-core.html#push"><code>push(items, value)</code></a>, <a href="module-core.html#some"><code>some(value)</code></a>, <a href="module-core.html#none"><code>none()</code></a>,
+<a href="module-core.html#ok"><code>ok(value)</code></a>, <a href="module-core.html#err"><code>err(error)</code></a> and <a href="module-core.html#await_rust"><code>await_rust(future)</code></a>. Macro tokens keep
+their original syntax. Raw identifiers protect names such as <code>r#len</code>
+that refer to user functions.</p>
+<p>The native profile preserves Rust ownership, borrowing, trait dispatch,
+unsafe blocks, platform conditions and procedural macros. It depends on
+Rust and Cargo. Native modules may require target-specific tools and are
+outside the portable interpreter and Web SDK. Ordinary RustV files use
+their usual value semantics. Move a module at a time, keep its boundary
+small, and compare observable behavior with the original tests. For
+standalone functions in the portable subset, use the
+<a href="rust-import.html#porting-functions-from-a-larger-module">function importer</a>.</p>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="rust-import.html">← Rust interoperability</a><a rel="next" href="ports.html">Command-line recipes →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

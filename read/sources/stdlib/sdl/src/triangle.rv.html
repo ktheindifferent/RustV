@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/triangle.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/triangle.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#draw-textured-triangles">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/triangle.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-comment">// SDL software geometry carries one fractional bit on the destination.</span>
+<span class="tok-comment">// Source coordinates are whole texels. Color is always 0xRRGGBBAA here.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlCorner</span>(<span class="tok-type">i64</span> x, <span class="tok-type">i64</span> y, <span class="tok-type">i64</span> u, <span class="tok-type">i64</span> v, <span class="tok-type">int</span> rgba);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlFace</span>(<span class="tok-type">SdlCorner</span> a, <span class="tok-type">SdlCorner</span> b, <span class="tok-type">SdlCorner</span> c);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlFaceBounds</span>(<span class="tok-type">SdlRect</span> box, <span class="tok-type">i64</span> area);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlWeights</span>(<span class="tok-type">i64</span> a, <span class="tok-type">i64</span> b, <span class="tok-type">i64</span> c);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlEdges</span>(<span class="tok-type">SdlWeights</span> row, <span class="tok-type">SdlWeights</span> right, <span class="tok-type">SdlWeights</span> down,
+                     <span class="tok-type">SdlWeights</span> threshold, <span class="tok-type">i64</span> area);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlSpan</span>(<span class="tok-type">i64</span> first, <span class="tok-type">i64</span> end);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">face_cross</span>(<span class="tok-type">SdlCorner</span> a, <span class="tok-type">SdlCorner</span> b, <span class="tok-type">i64</span> x, <span class="tok-type">i64</span> y) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">return</span> (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">fixed_floor</span>(<span class="tok-type">i64</span> value) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> value &lt; <span class="tok-number">0i64</span> { (value - <span class="tok-number">1i64</span>) / <span class="tok-number">2i64</span> } <span class="tok-keyword">else</span> { value / <span class="tok-number">2i64</span> };
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_triangle_bounds</span>(<span class="tok-type">SdlFace</span> t) -&gt; <span class="tok-type">SdlFaceBounds</span> {
+    <span class="tok-keyword">let</span> left = <span class="tok-method">low_i</span>(t.a.x, <span class="tok-method">low_i</span>(t.b.x, t.c.x));
+    <span class="tok-keyword">let</span> top = <span class="tok-method">low_i</span>(t.a.y, <span class="tok-method">low_i</span>(t.b.y, t.c.y));
+    <span class="tok-keyword">let</span> right = <span class="tok-method">high_i</span>(t.a.x, <span class="tok-method">high_i</span>(t.b.x, t.c.x));
+    <span class="tok-keyword">let</span> bottom = <span class="tok-method">high_i</span>(t.a.y, <span class="tok-method">high_i</span>(t.b.y, t.c.y));
+    <span class="tok-comment">// SDL stores differences between fixed-point endpoints in signed ints.</span>
+    <span class="tok-keyword">if</span> left &lt; -<span class="tok-number">2147483648i64</span> || right &gt; <span class="tok-number">2147483647i64</span> || top &lt; -<span class="tok-number">2147483648i64</span> || bottom &gt; <span class="tok-number">2147483647i64</span> ||
+       right - left &gt; <span class="tok-number">2147483647i64</span> || bottom - top &gt; <span class="tok-number">2147483647i64</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">SdlFaceBounds</span>(<span class="tok-type">SdlRect</span>(<span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>), <span class="tok-number">0i64</span>);
+    }
+    <span class="tok-keyword">let</span> bounds = <span class="tok-type">SdlRect</span>(<span class="tok-method">fixed_floor</span>(left), <span class="tok-method">fixed_floor</span>(top), (right - left) / <span class="tok-number">2i64</span>, (bottom - top) / <span class="tok-number">2i64</span>);
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlFaceBounds</span>(bounds, <span class="tok-method">face_cross</span>(t.a, t.b, t.c.x, t.c.y));
+}
+
+<span class="tok-comment">// Include the top and left edges, exclude the other two orientations.</span>
+<span class="tok-comment">// Adjacent triangles cover their shared edge exactly once.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">face_threshold</span>(<span class="tok-type">SdlCorner</span> a, <span class="tok-type">SdlCorner</span> b, <span class="tok-type">i64</span> sign) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">let</span> top_left = <span class="tok-keyword">if</span> a.y == b.y { a.x &lt; b.x } <span class="tok-keyword">else</span> { b.y &lt; a.y };
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> top_left == (sign &gt; <span class="tok-number">0i64</span>) { <span class="tok-number">0i64</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1i64</span> };
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_triangle_edges</span>(<span class="tok-type">SdlFace</span> t, <span class="tok-type">i64</span> area, <span class="tok-type">i64</span> x, <span class="tok-type">i64</span> y) -&gt; <span class="tok-type">SdlEdges</span> {
+    <span class="tok-keyword">let</span> sx = x * <span class="tok-number">2i64</span> + <span class="tok-number">1i64</span>;
+    <span class="tok-keyword">let</span> sy = y * <span class="tok-number">2i64</span> + <span class="tok-number">1i64</span>;
+    <span class="tok-keyword">let</span> k = <span class="tok-keyword">if</span> area &lt; <span class="tok-number">0i64</span> { -<span class="tok-number">1i64</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1i64</span> };
+    <span class="tok-keyword">let</span> row = <span class="tok-type">SdlWeights</span>(k * <span class="tok-method">face_cross</span>(t.b, t.c, sx, sy),
+                         k * <span class="tok-method">face_cross</span>(t.c, t.a, sx, sy),
+                         k * <span class="tok-method">face_cross</span>(t.a, t.b, sx, sy));
+    <span class="tok-keyword">let</span> right = <span class="tok-type">SdlWeights</span>(<span class="tok-number">2i64</span> * k * (t.b.y - t.c.y), <span class="tok-number">2i64</span> * k * (t.c.y - t.a.y),
+                           <span class="tok-number">2i64</span> * k * (t.a.y - t.b.y));
+    <span class="tok-keyword">let</span> down = <span class="tok-type">SdlWeights</span>(<span class="tok-number">2i64</span> * k * (t.c.x - t.b.x), <span class="tok-number">2i64</span> * k * (t.a.x - t.c.x),
+                          <span class="tok-number">2i64</span> * k * (t.b.x - t.a.x));
+    <span class="tok-keyword">let</span> threshold = <span class="tok-type">SdlWeights</span>(<span class="tok-method">face_threshold</span>(t.b, t.c, k), <span class="tok-method">face_threshold</span>(t.c, t.a, k),
+                               <span class="tok-method">face_threshold</span>(t.a, t.b, k));
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlEdges</span>(row, right, down, threshold, k * area);
+}
+
+<span class="tok-comment">// Intersect a horizontal run with each half plane. The integer inequalities</span>
+<span class="tok-comment">// match SDL&#39;s per-pixel test even on a vertex or a shared diagonal.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">span_limit</span>(<span class="tok-type">SdlSpan</span> line, <span class="tok-type">i64</span> w, <span class="tok-type">i64</span> dx, <span class="tok-type">i64</span> threshold) -&gt; <span class="tok-type">SdlSpan</span> {
+    <span class="tok-keyword">if</span> w &lt; threshold {
+        <span class="tok-keyword">if</span> dx &lt;= <span class="tok-number">0i64</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlSpan</span>(<span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>); }
+        <span class="tok-keyword">let</span> first = (threshold - <span class="tok-number">1i64</span> - w) / dx + <span class="tok-number">1i64</span>;
+        <span class="tok-keyword">return</span> <span class="tok-type">SdlSpan</span>(<span class="tok-method">high_i</span>(line.first, first), line.end);
+    }
+    <span class="tok-keyword">if</span> dx &lt; <span class="tok-number">0i64</span> {
+        <span class="tok-keyword">let</span> end = (w - threshold) / -dx + <span class="tok-number">1i64</span>;
+        <span class="tok-keyword">return</span> <span class="tok-type">SdlSpan</span>(line.first, <span class="tok-method">low_i</span>(line.end, end));
+    }
+    <span class="tok-keyword">return</span> line;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">face_span</span>(<span class="tok-type">SdlWeights</span> w, <span class="tok-type">SdlEdges</span> e, <span class="tok-type">int</span> width) -&gt; <span class="tok-type">SdlSpan</span> {
+    <span class="tok-keyword">let</span> full = <span class="tok-type">SdlSpan</span>(<span class="tok-number">0i64</span>, math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64."><span class="tok-method">i64_from_bits</span></a>(width));
+    <span class="tok-keyword">let</span> first = <span class="tok-method">span_limit</span>(full, w.a, e.right.a, e.threshold.a);
+    <span class="tok-keyword">let</span> second = <span class="tok-method">span_limit</span>(first, w.b, e.right.b, e.threshold.b);
+    <span class="tok-keyword">return</span> <span class="tok-method">span_limit</span>(second, w.c, e.right.c, e.threshold.c);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">advance_weights</span>(<span class="tok-type">SdlWeights</span> w, <span class="tok-type">SdlWeights</span> step, <span class="tok-type">i64</span> n) -&gt; <span class="tok-type">SdlWeights</span> {
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlWeights</span>(w.a + step.a * n, w.b + step.b * n, w.c + step.c * n);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">face_channel</span>(<span class="tok-type">SdlFace</span> t, <span class="tok-type">SdlWeights</span> w, <span class="tok-type">int</span> area, <span class="tok-type">int</span> shift) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> a = (t.a.rgba &gt;&gt; shift) &amp; <span class="tok-number">255</span>;
+    <span class="tok-keyword">let</span> b = (t.b.rgba &gt;&gt; shift) &amp; <span class="tok-number">255</span>;
+    <span class="tok-keyword">let</span> c = (t.c.rgba &gt;&gt; shift) &amp; <span class="tok-number">255</span>;
+    <span class="tok-keyword">if</span> a == b &amp;&amp; b == c { <span class="tok-keyword">return</span> a; }
+    <span class="tok-keyword">return</span> (math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int."><span class="tok-method">i64_bits</span></a>(w.a) * a + math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(w.b) * b + math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(w.c) * c) / area;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">face_color</span>(<span class="tok-type">SdlFace</span> t, <span class="tok-type">SdlWeights</span> w, <span class="tok-type">int</span> area) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">return</span> (<span class="tok-method">face_channel</span>(t, w, area, <span class="tok-number">24</span>) &lt;&lt; <span class="tok-number">24</span>) | (<span class="tok-method">face_channel</span>(t, w, area, <span class="tok-number">16</span>) &lt;&lt; <span class="tok-number">16</span>) |
+           (<span class="tok-method">face_channel</span>(t, w, area, <span class="tok-number">8</span>) &lt;&lt; <span class="tok-number">8</span>) | <span class="tok-method">face_channel</span>(t, w, area, <span class="tok-number">0</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">face_plane</span>(<span class="tok-type">SdlPlane</span> plane, <span class="tok-type">int</span> <span class="tok-type">bytes</span>, <span class="tok-type">int</span> size) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> <span class="tok-type">bytes</span> &lt; <span class="tok-number">1</span> || <span class="tok-type">bytes</span> &gt; <span class="tok-number">4</span> || plane.width == <span class="tok-number">0</span> || plane.height == <span class="tok-number">0</span> ||
+       plane.width &gt; <span class="tok-number">2147483647</span> || plane.height &gt; <span class="tok-number">2147483647</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> row = plane.width * <span class="tok-type">bytes</span>;
+    <span class="tok-keyword">return</span> plane.pitch &gt;= row &amp;&amp; size &gt;= row &amp;&amp; plane.height - <span class="tok-number">1</span> &lt;= (size - row) / plane.pitch;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">face_pixel</span>(native.<span class="tok-type">View</span> fmt, <span class="tok-type">int</span> id, native.<span class="tok-type">View</span> palette, <span class="tok-type">int</span> color) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(palette) != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-method">sdl_find_color</span>(palette, color); }
+    <span class="tok-keyword">return</span> <span class="tok-method">blit_pack</span>(fmt, id, color, <span class="tok-number">false</span>);
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_fill_triangle</span>(native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlPlane</span> to, native.<span class="tok-type">View</span> fmt, native.<span class="tok-type">View</span> palette,
+                            <span class="tok-type">SdlFace</span> t, <span class="tok-type">SdlEdges</span> e) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> <span class="tok-type">bytes</span> = native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(fmt, <span class="tok-number">5</span>);
+    <span class="tok-keyword">if</span> e.area &lt;= <span class="tok-number">0i64</span> || !<span class="tok-method">face_plane</span>(to, <span class="tok-type">bytes</span>, native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(dst)) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> area = math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(e.area);
+    <span class="tok-keyword">let</span> uniform = t.a.rgba == t.b.rgba &amp;&amp; t.a.rgba == t.c.rgba;
+    <span class="tok-keyword">let</span> id = native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int."><span class="tok-method">u32</span></a>(fmt, <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> solid = <span class="tok-method">face_pixel</span>(fmt, id, palette, t.a.rgba);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> row = e.row;
+    <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..to.height {
+        <span class="tok-keyword">let</span> span = <span class="tok-method">face_span</span>(row, e, to.width);
+        <span class="tok-keyword">if</span> span.first &lt; span.end {
+            <span class="tok-keyword">let</span> start = y * to.pitch + math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(span.first) * <span class="tok-type">bytes</span>;
+            <span class="tok-keyword">let</span> length = math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(span.end - span.first);
+            <span class="tok-keyword">if</span> uniform {
+                <span class="tok-keyword">if</span> !<span class="tok-method">paint_line</span>(dst, start, length, <span class="tok-type">bytes</span>, solid) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+            } <span class="tok-keyword">else</span> {
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> w = <span class="tok-method">advance_weights</span>(row, e.right, span.first);
+                <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..length {
+                    <span class="tok-keyword">let</span> rgba = <span class="tok-method">face_color</span>(t, w, area);
+                    <span class="tok-method">blit_put</span>(dst, start + i * <span class="tok-type">bytes</span>, <span class="tok-type">bytes</span>, <span class="tok-method">face_pixel</span>(fmt, id, palette, rgba));
+                    w = <span class="tok-method">advance_weights</span>(w, e.right, <span class="tok-number">1i64</span>);
+                }
+            }
+        }
+        row = <span class="tok-method">advance_weights</span>(row, e.down, <span class="tok-number">1i64</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+}
+
+<span class="tok-comment">// The software blitter uses SDL_COPY_* flags from SDL_blit.h. Premultiplied</span>
+<span class="tok-comment">// flags do not participate in this version&#39;s slow triangle blend mask.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlTexture</span>(<span class="tok-type">bool</span> direct, <span class="tok-type">bool</span> wrap_u, <span class="tok-type">bool</span> wrap_v, <span class="tok-type">bool</span> src_2101010,
+                       <span class="tok-type">bool</span> dst_2101010, <span class="tok-type">int</span> flags, <span class="tok-type">int</span> key);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">texel</span>(<span class="tok-type">i64</span> value, <span class="tok-type">int</span> count, <span class="tok-type">bool</span> wrap) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> n = math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(count);
+    <span class="tok-keyword">if</span> !wrap {
+        <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(<span class="tok-method">high_i</span>(<span class="tok-number">0i64</span>, <span class="tok-method">low_i</span>(value, n - <span class="tok-number">1i64</span>)));
+    }
+    <span class="tok-keyword">let</span> part = value % n;
+    <span class="tok-comment">// Preserve SDL 3.4.14&#39;s adjustment for negative remainders.</span>
+    <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(<span class="tok-keyword">if</span> part &lt; <span class="tok-number">0i64</span> { part + n - <span class="tok-number">1i64</span> } <span class="tok-keyword">else</span> { part });
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">face_blend</span>(<span class="tok-type">int</span> src, <span class="tok-type">int</span> dst, <span class="tok-type">int</span> modulate, <span class="tok-type">int</span> flags) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">return</span> <span class="tok-method">blit_rgba</span>(src, dst, modulate, flags &amp; <span class="tok-number">0x350</span>);
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_blit_triangle</span>(native.<span class="tok-type">View</span> src, <span class="tok-type">SdlPlane</span> from, native.<span class="tok-type">View</span> sf, native.<span class="tok-type">View</span> palette,
+                            native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlPlane</span> to, native.<span class="tok-type">View</span> df, <span class="tok-type">SdlTexture</span> texture,
+                            <span class="tok-type">SdlFace</span> t, <span class="tok-type">SdlEdges</span> e) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> sb = native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(sf, <span class="tok-number">5</span>);
+    <span class="tok-keyword">let</span> db = native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(df, <span class="tok-number">5</span>);
+    <span class="tok-keyword">if</span> e.area &lt;= <span class="tok-number">0i64</span> || !<span class="tok-method">face_plane</span>(from, sb, native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(src)) ||
+       !<span class="tok-method">face_plane</span>(to, db, native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(dst)) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> area = math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(e.area);
+    <span class="tok-keyword">let</span> uniform = t.a.rgba == t.b.rgba &amp;&amp; t.a.rgba == t.c.rgba;
+    <span class="tok-keyword">let</span> src_id = native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(sf, <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> dst_id = native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(df, <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> key_mask = <span class="tok-number">0xffffffff</span> ^ native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(sf, <span class="tok-number">20</span>);
+    <span class="tok-keyword">let</span> key = texture.key &amp; key_mask;
+    <span class="tok-keyword">let</span> keyed = texture.flags &amp; <span class="tok-number">0x400</span> != <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> blend = texture.flags &amp; <span class="tok-number">0x350</span> != <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> indexed = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(palette) &gt; <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> target = native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(dst);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> row = e.row;
+    <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..to.height {
+        <span class="tok-keyword">let</span> span = <span class="tok-method">face_span</span>(row, e, to.width);
+        <span class="tok-keyword">if</span> span.first &lt; span.end {
+            <span class="tok-keyword">let</span> start = y * to.pitch + math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(span.first) * db;
+            <span class="tok-keyword">let</span> length = math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(span.end - span.first);
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> w = <span class="tok-method">advance_weights</span>(row, e.right, span.first);
+            <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..length {
+                <span class="tok-keyword">let</span> u = (w.a * t.a.u + w.b * t.b.u + w.c * t.c.u) / e.area;
+                <span class="tok-keyword">let</span> v = (w.a * t.a.v + w.b * t.b.v + w.c * t.c.v) / e.area;
+                <span class="tok-keyword">let</span> x = <span class="tok-method">texel</span>(u, from.width, texture.wrap_u);
+                <span class="tok-keyword">let</span> line = <span class="tok-method">texel</span>(v, from.height, texture.wrap_v);
+                <span class="tok-keyword">let</span> word = <span class="tok-method">blit_get</span>(src, line * from.pitch + x * sb, sb);
+                <span class="tok-keyword">let</span> at = start + i * db;
+                <span class="tok-keyword">if</span> texture.direct {
+                    <span class="tok-method">blit_put</span>(dst, at, db, word);
+                } <span class="tok-keyword">else</span> {
+                    <span class="tok-comment">// A key skips the edge increments in SDL&#39;s macro loop.</span>
+                    <span class="tok-comment">// Every remaining x in this run then samples the same key.</span>
+                    <span class="tok-keyword">if</span> keyed &amp;&amp; (word &amp; key_mask) == key { <span class="tok-keyword">break</span>; }
+                    <span class="tok-keyword">let</span> color = <span class="tok-keyword">if</span> indexed { <span class="tok-method">sdl_palette_color</span>(palette, word) }
+                                <span class="tok-keyword">else</span> { <span class="tok-method">blit_unpack</span>(sf, src_id, word, texture.src_2101010) };
+                    <span class="tok-keyword">let</span> previous = <span class="tok-keyword">if</span> blend { <span class="tok-method">blit_unpack</span>(df, dst_id, <span class="tok-method">blit_get</span>(target, at, db), texture.dst_2101010) }
+                                   <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+                    <span class="tok-keyword">let</span> tint = <span class="tok-keyword">if</span> uniform { t.a.rgba } <span class="tok-keyword">else</span> { <span class="tok-method">face_color</span>(t, w, area) };
+                    <span class="tok-keyword">let</span> out = <span class="tok-method">face_blend</span>(color, previous, tint, texture.flags);
+                    <span class="tok-method">blit_put</span>(dst, at, db, <span class="tok-method">blit_pack</span>(df, dst_id, out, texture.dst_2101010));
+                }
+                w = <span class="tok-method">advance_weights</span>(w, e.right, <span class="tok-number">1i64</span>);
+            }
+        }
+        row = <span class="tok-method">advance_weights</span>(row, e.down, <span class="tok-number">1i64</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

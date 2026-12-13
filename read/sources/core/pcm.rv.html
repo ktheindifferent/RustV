@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>core/pcm.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/core/pcm.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Source file</div><h1 class="read-file">core/pcm.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Interleaved, floating point PCM. All durations are in complete frames.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">frames</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples, <span class="tok-type">int</span> channels) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">if</span> channels == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;PCM needs at least one channel&quot;</span>); }
+    <span class="tok-keyword">let</span> count = <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(samples);
+    <span class="tok-keyword">if</span> count % channels != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;incomplete interleaved PCM frame&quot;</span>); }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(count / channels);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">mono</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples, <span class="tok-type">int</span> channels) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> count = <span class="tok-method">frames</span>(samples, channels)?;
+    <span class="tok-keyword">if</span> channels == <span class="tok-number">1</span> || count == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(samples); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">f32</span>&gt;();
+    <span class="tok-keyword">let</span> divisor = math.<a class="code-ref" href="../../module-math.html#math.real" title="Convert an unsigned integer to f64."><span class="tok-method">real</span></a>(channels);
+    <span class="tok-keyword">for</span> frame <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+        <span class="tok-keyword">let</span> base = frame * channels;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> sum = <span class="tok-number">0f64</span>;
+        <span class="tok-keyword">for</span> channel <span class="tok-keyword">in</span> <span class="tok-number">0</span>..channels { sum += math.<a class="code-ref" href="../../module-math.html#math.widen" title="Convert an f32 to f64."><span class="tok-method">widen</span></a>(samples[base + channel]); }
+        <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(output, math.<a class="code-ref" href="../../module-math.html#math.narrow" title="Convert a double to single precision."><span class="tok-method">narrow</span></a>(sum / divisor));
+    }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(output);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">peak</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> level = <span class="tok-number">0.0</span>;
+    <span class="tok-keyword">for</span> sample <span class="tok-keyword">in</span> samples {
+        <span class="tok-keyword">let</span> magnitude = math.<a class="code-ref" href="../../module-math.html#math.abs" title="Return the magnitude of a single-precision number, clearing the sign bit."><span class="tok-method">abs</span></a>(sample);
+        <span class="tok-keyword">if</span> magnitude &gt; level { level = magnitude; }
+    }
+    <span class="tok-keyword">return</span> level;
+}
+
+<span class="tok-comment">// Use one peak for all channels so stereo balance stays unchanged. Direct</span>
+<span class="tok-comment">// division avoids overflowing a reciprocal on subnormal inputs.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">normalize</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples) -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; {
+    <span class="tok-keyword">let</span> level = <span class="tok-method">peak</span>(samples);
+    <span class="tok-keyword">if</span> level == <span class="tok-number">0.0</span> || level == <span class="tok-number">1.0</span> || !math.<a class="code-ref" href="../../module-math.html#math.finite" title="Test whether an f32 is a finite number."><span class="tok-method">finite</span></a>(level) { <span class="tok-keyword">return</span> samples; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">f32</span>&gt;();
+    <span class="tok-keyword">for</span> sample <span class="tok-keyword">in</span> samples { <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(output, sample / level); }
+    <span class="tok-keyword">return</span> output;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">remove_dc</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples, <span class="tok-type">int</span> channels) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> count = <span class="tok-method">frames</span>(samples, channels)?;
+    <span class="tok-keyword">if</span> count == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(samples); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> means = [<span class="tok-number">0f64</span>; channels];
+    <span class="tok-keyword">for</span> i, sample <span class="tok-keyword">in</span> samples { means[i % channels] += math.<a class="code-ref" href="../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(sample); }
+    <span class="tok-keyword">let</span> divisor = math.<a class="code-ref" href="../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(count);
+    <span class="tok-keyword">for</span> c <span class="tok-keyword">in</span> <span class="tok-number">0</span>..channels { means[c] /= divisor; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">f32</span>&gt;();
+    <span class="tok-keyword">for</span> i, value <span class="tok-keyword">in</span> samples {
+        <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(output, math.<a class="code-ref" href="../../module-math.html#math.narrow" title="Convert a double to single precision." tabindex="-1"><span class="tok-method">narrow</span></a>(math.<a class="code-ref" href="../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(value) - means[i % channels]));
+    }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(output);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">fade</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples, <span class="tok-type">int</span> channels, <span class="tok-type">int</span> attack, <span class="tok-type">int</span> release) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> count = <span class="tok-method">frames</span>(samples, channels)?;
+    <span class="tok-keyword">if</span> count == <span class="tok-number">0</span> || (attack == <span class="tok-number">0</span> &amp;&amp; release == <span class="tok-number">0</span>) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(samples); }
+    <span class="tok-keyword">let</span> start = <span class="tok-keyword">if</span> attack &gt; count { count } <span class="tok-keyword">else</span> { attack };
+    <span class="tok-keyword">let</span> end = <span class="tok-keyword">if</span> release &gt; count { count } <span class="tok-keyword">else</span> { release };
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = samples;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> i = <span class="tok-number">0</span>;
+    <span class="tok-comment">// The first and last frames reach silence when their fade is enabled.</span>
+    <span class="tok-comment">// Overlapping envelopes multiply, including for clips shorter than either fade.</span>
+    <span class="tok-keyword">while</span> i &lt; start || i &lt; end {
+        <span class="tok-keyword">if</span> i &lt; start {
+            <span class="tok-keyword">let</span> gain = math.<a class="code-ref" href="../../module-math.html#math.from_int" title="Convert an unsigned integer to f32."><span class="tok-method">from_int</span></a>(i) / math.<a class="code-ref" href="../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(start);
+            <span class="tok-keyword">for</span> c <span class="tok-keyword">in</span> <span class="tok-number">0</span>..channels { output[i * channels + c] *= gain; }
+        }
+        <span class="tok-keyword">if</span> i &lt; end {
+            <span class="tok-keyword">let</span> gain = math.<a class="code-ref" href="../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i) / math.<a class="code-ref" href="../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(end);
+            <span class="tok-keyword">let</span> last = (count - i - <span class="tok-number">1</span>) * channels;
+            <span class="tok-keyword">for</span> c <span class="tok-keyword">in</span> <span class="tok-number">0</span>..channels { output[last + c] *= gain; }
+        }
+        i += <span class="tok-number">1</span>;
+    }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(output);
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

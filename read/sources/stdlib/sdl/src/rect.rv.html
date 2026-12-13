@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/rect.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/rect.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/rect.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-comment">// SDL integer rectangles have exclusive right and bottom edges. Widen all</span>
+<span class="tok-comment">// intermediate arithmetic beyond the signed 32-bit SDL storage.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlRect</span>(<span class="tok-type">i64</span> x, <span class="tok-type">i64</span> y, <span class="tok-type">i64</span> w, <span class="tok-type">i64</span> h);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlBounds</span>(<span class="tok-type">bool</span> found, <span class="tok-type">SdlRect</span> value);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlLine</span>(<span class="tok-type">bool</span> hit, <span class="tok-type">i64</span> x1, <span class="tok-type">i64</span> y1, <span class="tok-type">i64</span> x2, <span class="tok-type">i64</span> y2);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">low_i</span>(<span class="tok-type">i64</span> a, <span class="tok-type">i64</span> b) -&gt; <span class="tok-type">i64</span> { <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> b &lt; a { b } <span class="tok-keyword">else</span> { a }; }
+<span class="tok-keyword">fn</span> <span class="tok-method">high_i</span>(<span class="tok-type">i64</span> a, <span class="tok-type">i64</span> b) -&gt; <span class="tok-type">i64</span> { <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> b &gt; a { b } <span class="tok-keyword">else</span> { a }; }
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_rect_safe</span>(<span class="tok-type">SdlRect</span> r) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> r.x &gt; -<span class="tok-number">1073741824i64</span> &amp;&amp; r.x &lt; <span class="tok-number">1073741823i64</span> &amp;&amp;
+           r.y &gt; -<span class="tok-number">1073741824i64</span> &amp;&amp; r.y &lt; <span class="tok-number">1073741823i64</span> &amp;&amp;
+           r.w &lt; <span class="tok-number">1073741823i64</span> &amp;&amp; r.h &lt; <span class="tok-number">1073741823i64</span>;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">empty_i</span>(<span class="tok-type">SdlRect</span> r) -&gt; <span class="tok-type">bool</span> { <span class="tok-keyword">return</span> r.w &lt;= <span class="tok-number">0i64</span> || r.h &lt;= <span class="tok-number">0i64</span>; }
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_rect_intersection</span>(<span class="tok-type">SdlRect</span> a, <span class="tok-type">SdlRect</span> b) -&gt; <span class="tok-type">SdlBounds</span> {
+    <span class="tok-keyword">let</span> x = <span class="tok-method">high_i</span>(a.x, b.x);
+    <span class="tok-keyword">let</span> y = <span class="tok-method">high_i</span>(a.y, b.y);
+    <span class="tok-keyword">let</span> w = <span class="tok-method">low_i</span>(a.x + a.w, b.x + b.w) - x;
+    <span class="tok-keyword">let</span> h = <span class="tok-method">low_i</span>(a.y + a.h, b.y + b.h) - y;
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlBounds</span>(w &gt; <span class="tok-number">0i64</span> &amp;&amp; h &gt; <span class="tok-number">0i64</span>, <span class="tok-type">SdlRect</span>(x, y, w, h));
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_rect_overlaps</span>(<span class="tok-type">SdlRect</span> a, <span class="tok-type">SdlRect</span> b) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> <span class="tok-method">sdl_rect_intersection</span>(a, b).found;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_rect_union</span>(<span class="tok-type">SdlRect</span> a, <span class="tok-type">SdlRect</span> b) -&gt; <span class="tok-type">SdlRect</span> {
+    <span class="tok-keyword">if</span> <span class="tok-method">empty_i</span>(a) {
+        <span class="tok-keyword">if</span> <span class="tok-method">empty_i</span>(b) { <span class="tok-keyword">return</span> <span class="tok-type">SdlRect</span>(<span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>); }
+        <span class="tok-keyword">return</span> b;
+    }
+    <span class="tok-keyword">if</span> <span class="tok-method">empty_i</span>(b) { <span class="tok-keyword">return</span> a; }
+    <span class="tok-keyword">let</span> x = <span class="tok-method">low_i</span>(a.x, b.x);
+    <span class="tok-keyword">let</span> y = <span class="tok-method">low_i</span>(a.y, b.y);
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlRect</span>(x, y, <span class="tok-method">high_i</span>(a.x + a.w, b.x + b.w) - x,
+                         <span class="tok-method">high_i</span>(a.y + a.h, b.y + b.h) - y);
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_rect_points</span>(native.<span class="tok-type">View</span> points, <span class="tok-type">bool</span> clipped, <span class="tok-type">SdlRect</span> clip, <span class="tok-type">bool</span> measure) -&gt; <span class="tok-type">SdlBounds</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> found = <span class="tok-number">false</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> left = <span class="tok-number">0i64</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> top = <span class="tok-number">0i64</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> right = <span class="tok-number">0i64</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> bottom = <span class="tok-number">0i64</span>;
+    <span class="tok-keyword">let</span> blank = <span class="tok-type">SdlRect</span>(<span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>);
+    <span class="tok-keyword">if</span> clipped &amp;&amp; <span class="tok-method">empty_i</span>(clip) { <span class="tok-keyword">return</span> <span class="tok-type">SdlBounds</span>(<span class="tok-number">false</span>, blank); }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..native.<span class="tok-method">length</span>(points) / <span class="tok-number">8</span> {
+        <span class="tok-keyword">let</span> x = native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64."><span class="tok-method">i32</span></a>(points, i * <span class="tok-number">8</span>);
+        <span class="tok-keyword">let</span> y = native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(points, i * <span class="tok-number">8</span> + <span class="tok-number">4</span>);
+        <span class="tok-keyword">if</span> clipped &amp;&amp; (x &lt; clip.x || x &gt;= clip.x + clip.w ||
+                       y &lt; clip.y || y &gt;= clip.y + clip.h) { <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">if</span> !measure { <span class="tok-keyword">return</span> <span class="tok-type">SdlBounds</span>(<span class="tok-number">true</span>, blank); }
+        <span class="tok-keyword">if</span> !found {
+            left = x;
+            right = x;
+            top = y;
+            bottom = y;
+            found = <span class="tok-number">true</span>;
+        } <span class="tok-keyword">else</span> {
+            left = <span class="tok-method">low_i</span>(left, x);
+            right = <span class="tok-method">high_i</span>(right, x);
+            top = <span class="tok-method">low_i</span>(top, y);
+            bottom = <span class="tok-method">high_i</span>(bottom, y);
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlBounds</span>(found, <span class="tok-type">SdlRect</span>(left, top, right - left + <span class="tok-number">1i64</span>, bottom - top + <span class="tok-number">1i64</span>));
+}
+
+<span class="tok-comment">// Software display updates can consolidate a set of dirty rectangles into</span>
+<span class="tok-comment">// one horizontal strip. Read only the y and height components of each row.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_span</span>(native.<span class="tok-type">View</span> rects, <span class="tok-type">i64</span> width, <span class="tok-type">i64</span> height) -&gt; <span class="tok-type">SdlBounds</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> first = height;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> end = <span class="tok-number">0i64</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..native.<span class="tok-method">length</span>(rects) / <span class="tok-number">16</span> {
+        <span class="tok-keyword">let</span> y = native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(rects, i * <span class="tok-number">16</span> + <span class="tok-number">4</span>);
+        <span class="tok-keyword">let</span> h = native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(rects, i * <span class="tok-number">16</span> + <span class="tok-number">12</span>);
+        first = <span class="tok-method">low_i</span>(first, <span class="tok-method">high_i</span>(<span class="tok-number">0i64</span>, y));
+        end = <span class="tok-method">high_i</span>(end, <span class="tok-method">low_i</span>(height, y + h));
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlBounds</span>(end &gt; first, <span class="tok-type">SdlRect</span>(<span class="tok-number">0i64</span>, first, width, end - first));
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">sides_i</span>(<span class="tok-type">SdlRect</span> r, <span class="tok-type">i64</span> x, <span class="tok-type">i64</span> y) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> vert = <span class="tok-keyword">if</span> y &lt; r.y { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-keyword">if</span> y &gt;= r.y + r.h { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> } };
+    <span class="tok-keyword">let</span> horiz = <span class="tok-keyword">if</span> x &lt; r.x { <span class="tok-number">4</span> } <span class="tok-keyword">else</span> { <span class="tok-keyword">if</span> x &gt;= r.x + r.w { <span class="tok-number">8</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> } };
+    <span class="tok-keyword">return</span> vert | horiz;
+}
+
+<span class="tok-comment">// A signed 32-bit endpoint difference can be as large as 2^32 - 1.</span>
+<span class="tok-comment">// The unsigned product fits in 64 bits. Divide before restoring the sign</span>
+<span class="tok-comment">// to retain truncation toward zero without overflowing a signed product.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">step_i</span>(<span class="tok-type">i64</span> delta, <span class="tok-type">i64</span> part, <span class="tok-type">i64</span> distance) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">let</span> product = math.<a class="code-ref" href="../../../../module-math.html#math.magnitude" title="Return the absolute size of a signed integer as an unsigned int."><span class="tok-method">magnitude</span></a>(delta) * math.<a class="code-ref" href="../../../../module-math.html#math.magnitude" title="Return the absolute size of a signed integer as an unsigned int." tabindex="-1"><span class="tok-method">magnitude</span></a>(part);
+    <span class="tok-keyword">let</span> extent = <a class="code-ref" href="../../../../module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence."><span class="tok-method">option_unwrap_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_i64" title="Convert an unsigned int to a signed integer if it fits."><span class="tok-method">to_i64</span></a>(product / math.<a class="code-ref" href="../../../../module-math.html#math.magnitude" title="Return the absolute size of a signed integer as an unsigned int." tabindex="-1"><span class="tok-method">magnitude</span></a>(distance)), <span class="tok-number">0i64</span>);
+    <span class="tok-keyword">let</span> minus = (delta &lt; <span class="tok-number">0i64</span>) != (part &lt; <span class="tok-number">0i64</span>);
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> minus != (distance &lt; <span class="tok-number">0i64</span>) { -extent } <span class="tok-keyword">else</span> { extent };
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_rect_line</span>(<span class="tok-type">SdlRect</span> r, <span class="tok-type">i64</span> ax, <span class="tok-type">i64</span> ay, <span class="tok-type">i64</span> bx, <span class="tok-type">i64</span> by) -&gt; <span class="tok-type">SdlLine</span> {
+    <span class="tok-keyword">let</span> miss = <span class="tok-type">SdlLine</span>(<span class="tok-number">false</span>, ax, ay, bx, by);
+    <span class="tok-keyword">if</span> <span class="tok-method">empty_i</span>(r) { <span class="tok-keyword">return</span> miss; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> x1 = ax;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> y1 = ay;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> x2 = bx;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> y2 = by;
+    <span class="tok-comment">// Cohen-Sutherland. Each step removes at least one outside edge.</span>
+    <span class="tok-keyword">for</span> pass <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">9</span> {
+        <span class="tok-keyword">let</span> a = <span class="tok-method">sides_i</span>(r, x1, y1);
+        <span class="tok-keyword">let</span> b = <span class="tok-method">sides_i</span>(r, x2, y2);
+        <span class="tok-keyword">if</span> (a | b) == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlLine</span>(<span class="tok-number">true</span>, x1, y1, x2, y2); }
+        <span class="tok-keyword">if</span> (a &amp; b) != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> miss; }
+        <span class="tok-keyword">let</span> side = <span class="tok-keyword">if</span> a != <span class="tok-number">0</span> { a } <span class="tok-keyword">else</span> { b };
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> x = <span class="tok-number">0i64</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> y = <span class="tok-number">0i64</span>;
+        <span class="tok-keyword">if</span> (side &amp; <span class="tok-number">3</span>) != <span class="tok-number">0</span> {
+            <span class="tok-keyword">if</span> y1 == y2 { <span class="tok-keyword">return</span> miss; }
+            y = <span class="tok-keyword">if</span> (side &amp; <span class="tok-number">2</span>) != <span class="tok-number">0</span> { r.y } <span class="tok-keyword">else</span> { r.y + r.h - <span class="tok-number">1i64</span> };
+            x = x1 + <span class="tok-method">step_i</span>(x2 - x1, y - y1, y2 - y1);
+        } <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">if</span> x1 == x2 { <span class="tok-keyword">return</span> miss; }
+            x = <span class="tok-keyword">if</span> (side &amp; <span class="tok-number">4</span>) != <span class="tok-number">0</span> { r.x } <span class="tok-keyword">else</span> { r.x + r.w - <span class="tok-number">1i64</span> };
+            y = y1 + <span class="tok-method">step_i</span>(y2 - y1, x - x1, x2 - x1);
+        }
+        <span class="tok-keyword">if</span> a != <span class="tok-number">0</span> {
+            x1 = x;
+            y1 = y;
+        } <span class="tok-keyword">else</span> {
+            x2 = x;
+            y2 = y;
+        }
+    }
+    <span class="tok-keyword">return</span> miss;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

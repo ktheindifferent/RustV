@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/io_file.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/io_file.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/io_file.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-comment">// Whole-stream transfers are driven by the SDL callbacks. Operation 0 means</span>
+<span class="tok-comment">// finished, 1 requests another block, 2 waits for a nonblocking stream and</span>
+<span class="tok-comment">// 3 rejects an invalid size, short write without progress or callback error.</span>
+<span class="tok-comment">// capacity excludes the extra zero byte on the end of a loaded file.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlIoFlow</span>(<span class="tok-type">int</span> total, <span class="tok-type">int</span> capacity, <span class="tok-type">int</span> request, <span class="tok-type">int</span> limit,
+                      <span class="tok-type">bool</span> writing, <span class="tok-type">bool</span> streaming, <span class="tok-type">int</span> operation);
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_io_load</span>(<span class="tok-type">i64</span> length, <span class="tok-type">int</span> limit) -&gt; <span class="tok-type">SdlIoFlow</span> {
+    <span class="tok-keyword">let</span> unknown = length &lt; <span class="tok-number">0i64</span>;
+    <span class="tok-keyword">let</span> block = <span class="tok-keyword">if</span> limit &lt; <span class="tok-number">1024</span> { limit } <span class="tok-keyword">else</span> { <span class="tok-number">1024</span> };
+    <span class="tok-keyword">let</span> size = <span class="tok-keyword">if</span> unknown { block } <span class="tok-keyword">else</span> { math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int."><span class="tok-method">i64_bits</span></a>(length) };
+    <span class="tok-keyword">if</span> size &gt; limit || (unknown &amp;&amp; size == <span class="tok-number">0</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-type">SdlIoFlow</span>(<span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>, limit, <span class="tok-number">false</span>, unknown, <span class="tok-number">3</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlIoFlow</span>(<span class="tok-number">0</span>, size, size, limit, <span class="tok-number">false</span>, unknown, <span class="tok-keyword">if</span> size == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> });
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_io_save</span>(<span class="tok-type">int</span> length) -&gt; <span class="tok-type">SdlIoFlow</span> {
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlIoFlow</span>(<span class="tok-number">0</span>, length, length, length, <span class="tok-number">true</span>, <span class="tok-number">false</span>, <span class="tok-keyword">if</span> length == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> });
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">io_finish</span>(<span class="tok-keyword">mut</span> <span class="tok-type">SdlIoFlow</span> state, <span class="tok-type">int</span> operation) -&gt; <span class="tok-type">SdlIoFlow</span> {
+    state.operation = operation;
+    state.request = <span class="tok-number">0</span>;
+    <span class="tok-keyword">return</span> state;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_io_step</span>(<span class="tok-keyword">mut</span> <span class="tok-type">SdlIoFlow</span> state, <span class="tok-type">int</span> count, <span class="tok-type">int</span> status) -&gt; <span class="tok-type">SdlIoFlow</span> {
+    <span class="tok-keyword">if</span> (state.operation != <span class="tok-number">1</span> &amp;&amp; state.operation != <span class="tok-number">2</span>) || state.total &gt; state.capacity ||
+       state.capacity &gt; state.limit || state.request == <span class="tok-number">0</span> ||
+       state.request &gt; state.capacity - state.total || count &gt; state.request ||
+       (state.writing &amp;&amp; state.streaming) { <span class="tok-keyword">return</span> <span class="tok-method">io_finish</span>(state, <span class="tok-number">3</span>); }
+
+    <span class="tok-keyword">if</span> count == <span class="tok-number">0</span> {
+        <span class="tok-keyword">if</span> status == <span class="tok-number">3</span> {
+            state.operation = <span class="tok-number">2</span>;
+            <span class="tok-keyword">return</span> state;
+        }
+        <span class="tok-keyword">if</span> state.writing || (status != <span class="tok-number">0</span> &amp;&amp; status != <span class="tok-number">2</span>) { <span class="tok-keyword">return</span> <span class="tok-method">io_finish</span>(state, <span class="tok-number">3</span>); }
+        <span class="tok-keyword">return</span> <span class="tok-method">io_finish</span>(state, <span class="tok-number">0</span>);
+    }
+
+    <span class="tok-comment">// Advance by this callback&#39;s count, retaining the cumulative offset</span>
+    <span class="tok-comment">// through any number of short writes and &quot;try again&quot; responses.</span>
+    state.total = state.total + count;
+    <span class="tok-keyword">if</span> status == <span class="tok-number">1</span> || status &gt;= <span class="tok-number">4</span> { <span class="tok-keyword">return</span> <span class="tok-method">io_finish</span>(state, <span class="tok-number">3</span>); }
+    state.operation = <span class="tok-number">1</span>;
+    <span class="tok-keyword">if</span> !state.streaming {
+        state.request = state.capacity - state.total;
+        <span class="tok-keyword">if</span> state.request == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-method">io_finish</span>(state, <span class="tok-number">0</span>); }
+        <span class="tok-keyword">return</span> state;
+    }
+
+    <span class="tok-comment">// Keep SDL&#39;s 1024-byte callback requests. Reserve room geometrically</span>
+    <span class="tok-comment">// so a one-byte reader doesn&#39;t resize the allocation after every byte.</span>
+    <span class="tok-keyword">let</span> remaining = state.limit - state.total;
+    <span class="tok-keyword">if</span> remaining == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-method">io_finish</span>(state, <span class="tok-number">3</span>); }
+    state.request = <span class="tok-keyword">if</span> remaining &lt; <span class="tok-number">1024</span> { remaining } <span class="tok-keyword">else</span> { <span class="tok-number">1024</span> };
+    <span class="tok-keyword">if</span> state.request &gt; state.capacity - state.total {
+        <span class="tok-keyword">let</span> need = state.total + state.request;
+        <span class="tok-keyword">let</span> room = state.limit - state.capacity;
+        <span class="tok-keyword">let</span> doubled = <span class="tok-keyword">if</span> state.capacity &lt;= room { state.capacity * <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { state.limit };
+        state.capacity = <span class="tok-keyword">if</span> doubled &lt; need { need } <span class="tok-keyword">else</span> { doubled };
+    }
+    <span class="tok-keyword">return</span> state;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Working with collections · RustV 0.0.2</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/collections" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Learn / Working with collections</div><h1 id="working-with-collections">Working with collections</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#track-each-station-once" class="depth-2">Track each station once</a><a href="#inspect-optional-data" class="depth-2">Inspect optional data</a><a href="#count-valid-reports" class="depth-2">Count valid reports</a><a href="#choosing-a-collection" class="depth-2">Choosing a collection</a></nav></details>
+<p>Three weather stations send humidity readings. Some readings are missing,
+one lies outside the range of a percentage, and one station reports twice
+with different capitalization. We want one count per station and a list
+of stations without a usable reading.</p>
+<p>Follow the three programs in order or <a href="lessons/station-report.html">run the finished report</a>.
+These examples use the development compiler and its matching standard library.</p>
+<h2 id="track-each-station-once">Track each station once</h2>
+<p>A list records every visit in arrival order. An <a href="language.html#ordered-sets">ordered set</a>
+records whether a station has already reported. Start with an empty set and
+use the return value of <a href="module-core.html#set_insert"><code>set_insert</code></a> to print only a station's first visit.</p>
+<pre><code tabindex="0" class="language-rustv"><span class="tok-keyword">fn</span> <span class="tok-method">main</span>() {
+    <span class="tok-keyword">let</span> expected = <a class="code-ref" href="module-core.html#set_from" title="Build an ordered set from a list."><span class="tok-method">set_from</span></a>([<span class="tok-string">&quot;pine&quot;</span>, <span class="tok-string">&quot;lake&quot;</span>, <span class="tok-string">&quot;hill&quot;</span>]);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> seen = <a class="code-ref" href="module-core.html#set" title="Construct an empty ordered set with set&lt;T&gt;()."><span class="tok-type">set</span></a>&lt;<span class="tok-type">text</span>&gt;();
+    <span class="tok-keyword">for</span> name <span class="tok-keyword">in</span> [<span class="tok-string">&quot;pine&quot;</span>, <span class="tok-string">&quot;lake&quot;</span>, <span class="tok-string">&quot;pine&quot;</span>] {
+        <span class="tok-keyword">if</span> <a class="code-ref" href="module-core.html#set_insert" title="Insert an element into a mutable set."><span class="tok-method">set_insert</span></a>(seen, name) { <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(name); }
+    }
+    <span class="tok-keyword">let</span> missing = <a class="code-ref" href="module-core.html#set_difference" title="Return elements of left absent from right."><span class="tok-method">set_difference</span></a>(expected, seen);
+    <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<a class="code-ref" href="module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values."><span class="tok-method">text_join</span></a>([<span class="tok-string">&quot;missing&quot;</span>, <a class="code-ref" href="module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(<a class="code-ref" href="module-core.html#set_len" title="Return the number of distinct elements in a set."><span class="tok-method">set_len</span></a>(missing))], <span class="tok-string">&quot; &quot;</span>));
+    <span class="tok-keyword">for</span> name <span class="tok-keyword">in</span> missing { <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(name); }
+}
+</code></pre>
+<p class="read-run"><a href="programs/ordered-sets.rv" download="main.rv">Download source (.rv)</a><span><a href="../index.html#play/ordered-sets">Try in the playground ↗</a> (requires JavaScript)</span></p><p>The output begins with <code>pine</code> and <code>lake</code> because that is the order of the
+first visits. The second visit to <code>pine</code> adds nothing. The difference
+between the expected and observed sets contains one name, <code>hill</code>.</p>
+<p><a href="lessons/ordered-sets.html">Add a visit to hill</a>. Try reversing the
+arguments of <a href="module-core.html#set_difference"><code>set_difference</code></a> to find unexpected visitors instead.</p>
+<h2 id="inspect-optional-data">Inspect optional data</h2>
+<p>A humidity of zero is a real measurement. Store the reading as an
+<code>option&lt;int&gt;</code> so <a href="module-core.html#none"><code>none()</code></a> can distinguish a gap from <a href="module-core.html#some"><code>some(0)</code></a>.
+Use <a href="language.html#record-updates-and-unpacking">a record update</a> to reuse
+the station name when the next measurement arrives.</p>
+<pre><code tabindex="0" class="language-rustv"><span class="tok-keyword">struct</span> <span class="tok-type">Reading</span>(<span class="tok-type">text</span> station, <span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt; humidity);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">describe</span>(<span class="tok-type">Reading</span> reading) -&gt; <span class="tok-type">text</span> {
+    <span class="tok-keyword">return</span> <span class="tok-keyword">match</span> reading {
+        <span class="tok-type">Reading</span>::{humidity: <a class="code-ref" href="module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>(), ..} { <span class="tok-string">&quot;no reading&quot;</span> }
+        <span class="tok-type">Reading</span>::{station, humidity: <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-number">0</span>..=<span class="tok-number">100</span>)} { station }
+        _ { <span class="tok-string">&quot;out of range&quot;</span> }
+    };
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() {
+    <span class="tok-keyword">let</span> station = <span class="tok-string">&quot;hill&quot;</span>;
+    <span class="tok-keyword">let</span> first = <span class="tok-type">Reading</span>::{station, humidity: <a class="code-ref" href="module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>()};
+    <span class="tok-keyword">let</span> next = <span class="tok-type">Reading</span>::{humidity: <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">101</span>), ..first};
+    <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<span class="tok-method">describe</span>(first));
+    <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<span class="tok-method">describe</span>(next));
+}
+</code></pre>
+<p class="read-run"><a href="programs/readings.rv" download="main.rv">Download source (.rv)</a><span><a href="../index.html#play/readings">Try in the playground ↗</a> (requires JavaScript)</span></p><p>The first pattern handles absence. The second binds the station name only
+if the humidity is present and between 0 and 100 inclusive. The wildcard
+catches the remaining readings. <a href="lessons/readings.html">Change 101 to 100</a>
+and watch the second line change from <code>out of range</code> to <code>hill</code>.</p>
+<h2 id="count-valid-reports">Count valid reports</h2>
+<p>The report needs only the station name from a valid reading. Return it
+inside <code>some</code>, then pass the function name <code>accepted</code> to <a href="module-seq.html#seq.filter_map"><code>seq.filter_map</code></a>.
+The resulting list is <code>[&quot;Pine&quot;, &quot;lake&quot;, &quot;pine&quot;]</code>.</p>
+<p>The next call, <a href="module-seq.html#seq.count_by"><code>seq.count_by(names, text.lower)</code></a>, computes a lowercase
+key for each name. The two spellings of pine now contribute to the same
+count. A loop over the map prints those counts in key order. Finally,
+subtract its keys from the expected stations.</p>
+<pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> seq;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+
+<span class="tok-keyword">struct</span> <span class="tok-type">Reading</span>(<span class="tok-type">text</span> station, <span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt; humidity);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">accepted</span>(<span class="tok-type">Reading</span> reading) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">text</span>&gt; {
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Reading</span>::{station, humidity: <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-number">0</span>..=<span class="tok-number">100</span>)} = reading {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(station);
+    }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>();
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() {
+    <span class="tok-keyword">let</span> expected = <a class="code-ref" href="module-core.html#set_from" title="Build an ordered set from a list."><span class="tok-method">set_from</span></a>([<span class="tok-string">&quot;hill&quot;</span>, <span class="tok-string">&quot;lake&quot;</span>, <span class="tok-string">&quot;pine&quot;</span>]);
+    <span class="tok-keyword">let</span> readings = [
+        <span class="tok-type">Reading</span>(<span class="tok-string">&quot;Pine&quot;</span>, <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">64</span>)),
+        <span class="tok-type">Reading</span>(<span class="tok-string">&quot;lake&quot;</span>, <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">72</span>)),
+        <span class="tok-type">Reading</span>(<span class="tok-string">&quot;pine&quot;</span>, <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">67</span>)),
+        <span class="tok-type">Reading</span>(<span class="tok-string">&quot;hill&quot;</span>, <a class="code-ref" href="module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>()),
+        <span class="tok-type">Reading</span>(<span class="tok-string">&quot;hill&quot;</span>, <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">101</span>)),
+    ];
+    <span class="tok-keyword">let</span> names = seq.<a class="code-ref" href="module-seq.html#seq.filter_map" title="Call a function returning an option, collect the values inside some and skip none."><span class="tok-method">filter_map</span></a>(readings, accepted);
+    <span class="tok-keyword">let</span> counts = seq.<a class="code-ref" href="module-seq.html#seq.count_by" title="Build an ordered map from callback keys to occurrence counts."><span class="tok-method">count_by</span></a>(names, <span class="tok-type">text</span>.<a class="code-ref" href="module-text.html#text.lower" title="Apply Unicode lowercase mappings to every character.">lower</a>);
+    <span class="tok-keyword">for</span> name, count <span class="tok-keyword">in</span> counts {
+        <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<a class="code-ref" href="module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values."><span class="tok-method">text_join</span></a>([name, <a class="code-ref" href="module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(count)], <span class="tok-string">&quot; &quot;</span>));
+    }
+    <span class="tok-keyword">let</span> missing = <a class="code-ref" href="module-core.html#set_difference" title="Return elements of left absent from right."><span class="tok-method">set_difference</span></a>(expected, <a class="code-ref" href="module-core.html#set_from" title="Build an ordered set from a list." tabindex="-1"><span class="tok-method">set_from</span></a>(<a class="code-ref" href="module-core.html#map_keys" title="Collect all keys in ascending order as a list."><span class="tok-method">map_keys</span></a>(counts)));
+    <span class="tok-keyword">for</span> name <span class="tok-keyword">in</span> missing { <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<a class="code-ref" href="module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values." tabindex="-1"><span class="tok-method">text_join</span></a>([name, <span class="tok-string">&quot;missing&quot;</span>], <span class="tok-string">&quot; &quot;</span>)); }
+}
+</code></pre>
+<p class="read-run"><a href="programs/station-report.rv" download="main.rv">Download source (.rv)</a><span><a href="../index.html#play/station-report">Try in the playground ↗</a> (requires JavaScript)</span></p><pre><code tabindex="0" class="language-text">lake 1
+pine 2
+hill missing
+</code></pre>
+<p><a href="lessons/station-report.html">Try the report</a>. Replace the missing
+reading with <a href="module-core.html#some"><code>some(70)</code></a>. The entry for hill moves to the first line,
+and there are no missing stations left to print.</p>
+<p>To run the <a href="sources/examples/station_report.rv.html">same source</a> in a checkout,
+build the development compiler and compile the example.</p>
+<pre><code tabindex="0" class="language-sh">make compiler
+build/rustv1 build examples/station_report.rv -o build/station-report
+build/station-report
+</code></pre>
+<h2 id="choosing-a-collection">Choosing a collection</h2>
+<p>For the input <code>[&quot;pine&quot;, &quot;pine&quot;, &quot;lake&quot;, &quot;pine&quot;]</code>, the result depends
+on which information you need to keep.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Goal</th>
+<th>Operation</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Preserve every visit</td>
+<td>Keep the original list</td>
+<td><code>[&quot;pine&quot;, &quot;pine&quot;, &quot;lake&quot;, &quot;pine&quot;]</code></td>
+</tr>
+<tr>
+<td>Collapse adjacent repeats</td>
+<td><a href="module-core.html#list_dedup"><code>list_dedup(visits)</code></a> on a mutable list</td>
+<td><code>[&quot;pine&quot;, &quot;lake&quot;, &quot;pine&quot;]</code></td>
+</tr>
+<tr>
+<td>Keep the first visit to each station</td>
+<td><a href="module-seq.html#seq.unique"><code>seq.unique(visits)</code></a></td>
+<td><code>[&quot;pine&quot;, &quot;lake&quot;]</code></td>
+</tr>
+<tr>
+<td>Check membership and iterate in order</td>
+<td><a href="module-core.html#set_values"><code>set_values(set_from(visits))</code></a></td>
+<td><code>[&quot;lake&quot;, &quot;pine&quot;]</code></td>
+</tr>
+<tr>
+<td>Count visits per lowercase name</td>
+<td><a href="module-seq.html#seq.count_by"><code>seq.count_by(visits, text.lower)</code></a></td>
+<td>One visit to lake and three to pine</td>
+</tr>
+</tbody>
+</table></div>
+<p>For a list of records, use <a href="module-seq.html#seq.unique_by"><code>seq.unique_by</code></a> to keep the first record for
+each key, or <a href="module-seq.html#seq.group_by"><code>seq.group_by</code></a> to retain every record within each group.
+The <a href="standard.html#working-with-sequences">sequence reference</a> also covers
+fallible transformations, searches and reductions.</p>
+<p>Next, <a href="sequences.html">read a station log</a> to keep consecutive reports
+together and measure the time between readings.</p>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="language.html">← Language guide</a><a rel="next" href="sequences.html">Read a station log →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

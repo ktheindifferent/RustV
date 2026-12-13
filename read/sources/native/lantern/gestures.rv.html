@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>native/lantern/gestures.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/native/lantern/gestures.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../lantern.html#pan-pinch-and-twist">← LanternEngine</a></div><h1 class="read-file">native/lantern/gestures.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> lantern;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-comment">// The center is in frame pixels. Translation, scale and clockwise radians</span>
+<span class="tok-comment">// describe the change since the last tick, not the entire stroke.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Gesture</span>(<span class="tok-type">int</span> count, <span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y, <span class="tok-type">f32</span> dx, <span class="tok-type">f32</span> dy, <span class="tok-type">f32</span> zoom, <span class="tok-type">f32</span> rotation);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">gesture</span>(lantern.<span class="tok-type">Input</span> event) -&gt; <span class="tok-type">Gesture</span> {
+    <span class="tok-keyword">let</span> contacts = lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.contacts" title="Read the contacts in this update, including taps and canceled strokes."><span class="tok-method">contacts</span></a>(event);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> count = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> total = <span class="tok-number">0.0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> x = <span class="tok-number">0.0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> y = <span class="tok-number">0.0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> dx = <span class="tok-number">0.0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> dy = <span class="tok-number">0.0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> changed = <span class="tok-number">false</span>;
+    <span class="tok-keyword">for</span> point <span class="tok-keyword">in</span> contacts {
+        <span class="tok-keyword">if</span> point.pressed || point.released { changed = <span class="tok-number">true</span>; }
+        <span class="tok-keyword">if</span> point.down {
+            count = count + <span class="tok-number">1</span>;
+            total = total + <span class="tok-number">1.0</span>;
+            x = x + point.x;
+            y = y + point.y;
+            dx = dx + point.dx;
+            dy = dy + point.dy;
+        }
+    }
+    <span class="tok-keyword">if</span> count == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-type">Gesture</span>(<span class="tok-number">0</span>, <span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>, <span class="tok-number">1.0</span>, <span class="tok-number">0.0</span>); }
+    x = x / total;
+    y = y / total;
+    <span class="tok-keyword">if</span> changed { <span class="tok-keyword">return</span> <span class="tok-type">Gesture</span>(count, x, y, <span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>, <span class="tok-number">1.0</span>, <span class="tok-number">0.0</span>); }
+    dx = dx / total;
+    dy = dy / total;
+    <span class="tok-keyword">if</span> count == <span class="tok-number">1</span> { <span class="tok-keyword">return</span> <span class="tok-type">Gesture</span>(count, x, y, dx, dy, <span class="tok-number">1.0</span>, <span class="tok-number">0.0</span>); }
+
+    <span class="tok-comment">// Fit one rotation and uniform scale to every held point. Centering</span>
+    <span class="tok-comment">// both sets first keeps panning independent of pinch and rotation.</span>
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> dot = <span class="tok-number">0.0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> cross = <span class="tok-number">0.0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> radius = <span class="tok-number">0.0</span>;
+    <span class="tok-keyword">for</span> point <span class="tok-keyword">in</span> contacts {
+        <span class="tok-keyword">let</span> u = point.x - x;
+        <span class="tok-keyword">let</span> v = point.y - y;
+        <span class="tok-keyword">let</span> a = u - (point.dx - dx);
+        <span class="tok-keyword">let</span> b = v - (point.dy - dy);
+        dot = dot + (a * u + b * v);
+        cross = cross + (a * v - b * u);
+        radius = radius + (a * a + b * b);
+    }
+    <span class="tok-keyword">let</span> span = <a class="code-ref" href="../../../module-core.html#sqrt" title="Return the square root of a single-precision value."><span class="tok-method">sqrt</span></a>(dot * dot + cross * cross);
+    <span class="tok-keyword">if</span> radius &lt; <span class="tok-number">0.0001</span> || span &lt; <span class="tok-number">0.0001</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Gesture</span>(count, x, y, dx, dy, <span class="tok-number">1.0</span>, <span class="tok-number">0.0</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">Gesture</span>(count, x, y, dx, dy, span / radius, math.<a class="code-ref" href="../../../module-math.html#math.atan2" title="Compute the signed angle of the vector (x, y) in radians using both signs to select a quadrant."><span class="tok-method">atan2</span></a>(cross, dot));
+}
+
+<span class="tok-comment">// A gesture&#39;s center is the new contact position. Pan first so the world</span>
+<span class="tok-comment">// point at the old center lands under the new one before zooming or turning.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">gesture_camera</span>(lantern.<span class="tok-type">Camera2</span> view, <span class="tok-type">Gesture</span> motion, <span class="tok-type">f32</span> min_zoom, <span class="tok-type">f32</span> max_zoom) -&gt; lantern.<span class="tok-type">Camera2</span> {
+    <span class="tok-keyword">if</span> motion.count == <span class="tok-number">0</span> || !lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.camera_valid" title="Check that the zoom is positive and every component is finite."><span class="tok-method">camera_valid</span></a>(view) ||
+       !math.<a class="code-ref" href="../../../module-math.html#math.finite" title="Test whether an f32 is a finite number."><span class="tok-method">finite</span></a>(min_zoom) || !math.<a class="code-ref" href="../../../module-math.html#math.finite" title="Test whether an f32 is a finite number." tabindex="-1"><span class="tok-method">finite</span></a>(max_zoom) || min_zoom &lt;= <span class="tok-number">0.0</span> || max_zoom &lt; min_zoom ||
+       !math.<a class="code-ref" href="../../../module-math.html#math.finite" title="Test whether an f32 is a finite number." tabindex="-1"><span class="tok-method">finite</span></a>(motion.zoom) || motion.zoom &lt;= <span class="tok-number">0.0</span> || !math.<a class="code-ref" href="../../../module-math.html#math.finite" title="Test whether an f32 is a finite number." tabindex="-1"><span class="tok-method">finite</span></a>(motion.rotation) ||
+       !math.<a class="code-ref" href="../../../module-math.html#math.finite" title="Test whether an f32 is a finite number." tabindex="-1"><span class="tok-method">finite</span></a>(motion.dx) || !math.<a class="code-ref" href="../../../module-math.html#math.finite" title="Test whether an f32 is a finite number." tabindex="-1"><span class="tok-method">finite</span></a>(motion.dy) ||
+       !math.<a class="code-ref" href="../../../module-math.html#math.finite" title="Test whether an f32 is a finite number." tabindex="-1"><span class="tok-method">finite</span></a>(motion.x) || !math.<a class="code-ref" href="../../../module-math.html#math.finite" title="Test whether an f32 is a finite number." tabindex="-1"><span class="tok-method">finite</span></a>(motion.y) { <span class="tok-keyword">return</span> view; }
+    <span class="tok-keyword">let</span> moved = lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.pan_camera" title="Drag the image by a displacement in frame pixels."><span class="tok-method">pan_camera</span></a>(view, lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.Vec2" title="Construct a two-component vector or point from f32 coordinates."><span class="tok-type">Vec2</span></a>(motion.dx, motion.dy));
+    <span class="tok-keyword">let</span> zoom = <a class="code-ref" href="../../../module-core.html#clamp" title="Restrict a single-precision number to the inclusive interval between lower and upper."><span class="tok-method">clamp</span></a>(view.zoom * motion.zoom, min_zoom, max_zoom);
+    <span class="tok-keyword">return</span> lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.focus_camera" title="Set the zoom and angle together while keeping a chosen screen pointpinned to the same world position."><span class="tok-method">focus_camera</span></a>(moved, lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.Vec2" title="Construct a two-component vector or point from f32 coordinates." tabindex="-1"><span class="tok-type">Vec2</span></a>(motion.x, motion.y), zoom, view.angle + motion.rotation);
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

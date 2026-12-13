@@ -1,0 +1,40 @@
+use std math;
+use std music;
+use lantern as art;
+
+const SONG = "C4+G4 ~ E4 G4 | D4+A4 ~ B4 .";
+const TEMPO = 200;
+
+fn main() -> result<unit> {
+    let notes = music.parse(SONG)?;
+    let count = option_ok_or(music.beats(notes), "Check the rhythm")?;
+    let mut tune = art.melody("bell", SONG, TEMPO)?;
+    tune.looping = true;
+    let mut room = art.window("Wind Chimes", 216, 112);
+    room.audio = true;
+    let colors = [0xff9678, 0xffcb78, 0xaedb94, 0x6ae0c5, 0x82baff, 0xc9a9fc];
+    art.run(room, art.metronome(TEMPO)?, |page, e, clock| {
+        if art.pressed(e, "Escape") { return ok(none()); }
+        if e.frame == 0 && e.audio { art.play(e, tune)?; }
+        let now = if e.frame == 0 { clock } else { art.advance_beats(clock, e.dt)? };
+        let beat = now.beat % count;
+        let keys = option_ok_or(music.keys_at(notes, beat), "Missing beat")?;
+        art.backdrop(page, 0x191e40, 0x423363)?;
+        art.text(page, 14.0, 9.0, 1, "WIND CHIMES", 0xffefce)?;
+        art.text(page, 142.0, 9.0, 1, f"BEAT {beat + 1}", 0xffefce)?;
+        art.rounded_rect(page, 10.0, 21.0, 196, 5, 2, 0xffc180)?;
+        for i in 0..12 {
+            let mut lit = false;
+            for key in keys if key % 12 == i { lit = true; }
+            let x = 20.0 + math.from_int(i * 16);
+            let h = 57 - i * 3;
+            let y = if lit { 30.0 + 4.0 * math.narrow(now.phase) } else { 36.0 };
+            art.line(page, x, 26.0, x, y, 0xbea3c2)?;
+            let color = if lit { 0xfff9c5 } else { colors[i / 2] };
+            art.rounded_rect(page, x - 5.0, y, 11, h, 5, color)?;
+            art.rect(page, x - 3.0, y + 6.0, 2, h - 11, 0xffefda)?;
+            if lit { art.circle(page, x, y + math.from_int(h + 6), 2.0, color)?; }
+        }
+        ok(some(now))
+    })
+}

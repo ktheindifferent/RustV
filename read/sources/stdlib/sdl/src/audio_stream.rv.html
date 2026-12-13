@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/audio_stream.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/audio_stream.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#convert-a-recording-in-blocks">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/audio_stream.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-comment">// The caller keeps the final &#39;keep&#39; bytes of this input and prepends</span>
+<span class="tok-comment">// them to its next block. &#39;next&#39; is a 32.32 sample position measured</span>
+<span class="tok-comment">// from that suffix. Both start at zero, and a flush resets both.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlAudioBatch</span>(<span class="tok-type">SdlAudioPlan</span> output, <span class="tok-type">int</span> keep, <span class="tok-type">int</span> next);
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_audio_batch</span>(<span class="tok-type">int</span> size, <span class="tok-type">SdlAudioSpec</span> from, <span class="tok-type">SdlAudioSpec</span> to,
+                          <span class="tok-type">int</span> origin, <span class="tok-type">bool</span> finish) -&gt; <span class="tok-type">SdlAudioBatch</span> {
+    <span class="tok-keyword">let</span> invalid = <span class="tok-type">SdlAudioBatch</span>(<span class="tok-type">SdlAudioPlan</span>(<span class="tok-number">false</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>), <span class="tok-number">0</span>, <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> stride = <span class="tok-method">clip_stride</span>(from);
+    <span class="tok-keyword">if</span> stride == <span class="tok-number">0</span> || <span class="tok-method">clip_stride</span>(to) == <span class="tok-number">0</span> || size % stride != <span class="tok-number">0</span> ||
+       size / stride &gt; <span class="tok-number">2147483647</span> { <span class="tok-keyword">return</span> invalid; }
+    <span class="tok-keyword">let</span> count = size / stride;
+    <span class="tok-keyword">if</span> from.rate == to.rate {
+        <span class="tok-keyword">if</span> origin != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> invalid; }
+        <span class="tok-keyword">return</span> <span class="tok-type">SdlAudioBatch</span>(<span class="tok-method">clip_output</span>(count, from, to), <span class="tok-number">0</span>, <span class="tok-number">0</span>);
+    }
+
+    <span class="tok-keyword">let</span> rate = <span class="tok-method">sdl_resample_rate</span>(from.rate, to.rate);
+    <span class="tok-keyword">let</span> step = math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int."><span class="tok-method">i64_bits</span></a>(rate);
+    <span class="tok-keyword">let</span> past = <span class="tok-number">6</span>;
+    <span class="tok-keyword">if</span> origin &gt;= (past &lt;&lt; <span class="tok-number">32</span>) + step { <span class="tok-keyword">return</span> invalid; }
+    <span class="tok-keyword">let</span> <span class="tok-type">result</span> = <span class="tok-method">sdl_queue_output</span>(<span class="tok-method">clip_format</span>(from), size, finish, rate,
+                                  math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64."><span class="tok-method">i64_from_bits</span></a>(origin), <span class="tok-number">7</span>);
+    <span class="tok-keyword">let</span> frames = math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(<span class="tok-type">result</span>.frames);
+    <span class="tok-keyword">let</span> output = <span class="tok-method">clip_output</span>(frames, from, to);
+    <span class="tok-keyword">if</span> finish { <span class="tok-keyword">return</span> <span class="tok-type">SdlAudioBatch</span>(output, <span class="tok-number">0</span>, <span class="tok-number">0</span>); }
+
+    <span class="tok-comment">// Keep up to six frames to the left of the next position. SDL holds</span>
+    <span class="tok-comment">// seven frames on the right until a flush. Even when downsampling</span>
+    <span class="tok-comment">// skips an entire chunk the saved tail never exceeds 13 frames.</span>
+    <span class="tok-keyword">let</span> next = origin + frames * step;
+    <span class="tok-keyword">let</span> index = next &gt;&gt; <span class="tok-number">32</span>;
+    <span class="tok-keyword">let</span> drop = <span class="tok-keyword">if</span> index &gt; past { <span class="tok-method">smaller</span>(index - past, count) } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlAudioBatch</span>(output, (count - drop) * stride, next - (drop &lt;&lt; <span class="tok-number">32</span>));
+}
+
+<span class="tok-comment">// Supply the six-lobe table from sdl_resample_filter to reuse it across</span>
+<span class="tok-comment">// calls, or pass an empty view to build it in work. Commit the new suffix</span>
+<span class="tok-comment">// and phase only after this succeeds. All buffers must be disjoint.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_push_audio</span>(native.<span class="tok-type">Buffer</span> dst, native.<span class="tok-type">View</span> src, native.<span class="tok-type">Buffer</span> work,
+                         <span class="tok-type">SdlAudioSpec</span> from, <span class="tok-type">SdlAudioSpec</span> to, <span class="tok-type">int</span> origin,
+                         <span class="tok-type">bool</span> finish, native.<span class="tok-type">View</span> filter) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(filter) != <span class="tok-number">0</span> &amp;&amp; native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(filter) != <span class="tok-number">1536</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> batch = <span class="tok-method">sdl_audio_batch</span>(native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(src), from, to, origin, finish);
+    <span class="tok-keyword">return</span> <span class="tok-method">clip_range</span>(dst, src, work, from, to, batch.output, origin, filter);
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

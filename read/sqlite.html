@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>SQLite snapshots · RustV 0.0.2</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/sqlite" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / SQLite snapshots</div><h1 id="sqlite-snapshots">SQLite snapshots</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#api" class="depth-2">API</a></nav></details>
+<p>Use <code>use sdk sqlite;</code> to read an existing SQLite file without compiling
+a database driver in the application. The SDK compiles rusqlite and its
+bundled SQLite engine once. The full workspace includes this package.
+For SDK builders with package selection, request <code>--package sqlite</code>.
+The compiler resolves it from <code>packages/libsqlite.rlib</code>.</p>
+<pre><code tabindex="0" class="language-rust"><span class="tok-keyword">use</span> sdk sqlite;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> json;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">prices</span>(<span class="tok-type">path</span> store, <span class="tok-type">text</span> label) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;json.<span class="tok-type">Value</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> query = <span class="tok-string">&quot;SELECT label,price FROM products WHERE label=?1&quot;</span>;
+    <span class="tok-keyword">let</span> lookup = <a class="code-ref" href="module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value."><span class="tok-method">await_rust</span></a>(sqlite.<a class="code-ref" href="module-sqlite.html#sqlite.read_snapshot" title="Read the file header and the rows of one parameterized query in a single transaction."><span class="tok-method">read_snapshot</span></a>(store, query, [json.<a class="code-ref" href="module-json.html#json.value" title="Convert a serializable RustV value to its dynamic JSON representation."><span class="tok-method">value</span></a>(label)?], <span class="tok-number">20</span>, <span class="tok-number">65536</span>))?;
+    <span class="tok-keyword">if</span> lookup.user_version != <span class="tok-number">1</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unknown catalogue format&quot;</span>); }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(lookup.rows);
+}
+</code></pre>
+<h2 id="api">API</h2>
+<p>Pass an existing regular database path, one read-only SQL statement, a
+list of positional JSON scalar parameters, a maximum row count and a
+maximum byte count. With no parameters use <code>list&lt;json.Value&gt;()</code>.
+Use placeholders for data and supply SQL from the application.</p>
+<p>The returned snapshot contains <code>application_id</code> and <code>user_version</code> as
+unsigned 32-bit header values and <code>rows</code> as a list of JSON objects. The
+worker opens a read-only connection with a two-second busy timeout and
+reads the header and result within one transaction. Parent directory
+aliases work on Unix. A symlink in place of the database is rejected.
+SQLite may use its usual shared memory files in WAL mode. Keep database
+sidecars together when preparing a consistent copy.</p>
+<ul>
+<li>Bind JSON null, text, booleans, signed 64-bit integers and real numbers.
+Booleans bind as 0 or 1. Objects, arrays and oversized integers fail.</li>
+<li>Use unique result column names. SQL NULL maps to JSON null. Return UTF-8
+text, integers and finite real numbers. Use <code>hex(column)</code> to read a
+BLOB as text.</li>
+<li>Exceeding either limit fails the whole request. The byte budget covers
+the compact JSON array, including brackets, commas and string escapes.
+The empty array takes two bytes. The limits govern returned data.
+Keep queries and their working sets bounded in the application.</li>
+<li>Writes, multiple statements, attachment of another database and
+schema changes fail. This package exposes no write or migration API.</li>
+</ul>
+<p>Run <code>python3 tests/sqlite_snapshot.py build/rustv0 build/rustv1</code> on a
+native development SDK. The test creates its own database and checks both
+successful and rejected reads, including an uncommitted WAL update.</p>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="data.html">← Data processing</a><a rel="next" href="local-http.html">Loopback HTTP →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

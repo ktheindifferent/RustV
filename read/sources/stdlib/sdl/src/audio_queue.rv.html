@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/audio_queue.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/audio_queue.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/audio_queue.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-comment">// A queue groups chunks with one layout and sample rate until a flush.</span>
+<span class="tok-comment">// The host supplies the linked storage. No operation allocates while</span>
+<span class="tok-comment">// peeking, consuming bytes, or preserving the next resampler window.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_queue_count</span>(<span class="tok-type">int</span> total, <span class="tok-type">int</span> head, <span class="tok-type">int</span> tail, <span class="tok-type">int</span> limit) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> total &gt;= limit || head &gt; tail || tail - head &gt;= limit - total { <span class="tok-keyword">return</span> limit; }
+    <span class="tok-keyword">return</span> total + (tail - head);
+}
+
+<span class="tok-comment">// Check the whole request before consuming a chain. A flush pads only</span>
+<span class="tok-comment">// lookahead. It can never supply the missing part of the present.</span>
+<span class="tok-comment">// 0 ready, 1 more chunks, 2 incomplete, 3 flushed early, 4 missing lookahead.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_queue_ready</span>(<span class="tok-type">int</span> available, <span class="tok-type">int</span> present, <span class="tok-type">int</span> future, <span class="tok-type">bool</span> flushed, <span class="tok-type">bool</span> more) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> available &gt;= present &amp;&amp; (available - present &gt;= future || flushed) { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">if</span> flushed { <span class="tok-keyword">return</span> <span class="tok-number">3</span>; }
+    <span class="tok-keyword">if</span> more { <span class="tok-keyword">return</span> <span class="tok-number">1</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> available &lt; present { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">4</span> };
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_queue_append</span>(native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">int</span> used, <span class="tok-type">bool</span> flushed, native.<span class="tok-type">View</span> input) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> size = native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(dst);
+    <span class="tok-keyword">if</span> flushed || used &gt;= size { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">let</span> room = size - used;
+    <span class="tok-keyword">let</span> count = <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(input) &gt; room { room } <span class="tok-keyword">else</span> { native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(input) };
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges."><span class="tok-keyword">copy</span></a>(dst, used, input, <span class="tok-number">0</span>, count) { count } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">queue_stride</span>(<span class="tok-type">SdlChannels</span> spec) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> spec.count == <span class="tok-number">0</span> || spec.count &gt; <span class="tok-number">8</span> { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-method">sample_bytes</span>(spec.format) * spec.count;
+}
+
+<span class="tok-comment">// SDL scales the nominal rate in single precision and truncates before</span>
+<span class="tok-comment">// computing a 32.32 step. An exact 1:1 step can bypass the filter only</span>
+<span class="tok-comment">// on a frame boundary, including after changing the playback speed.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_queue_rate</span>(<span class="tok-type">int</span> from, <span class="tok-type">int</span> to, <span class="tok-type">f32</span> speed, <span class="tok-type">i64</span> phase) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">let</span> frequency = math.<a class="code-ref" href="../../../../module-math.html#math.trunc_i64" title="Drop the fractional part toward zero and return a signed integer."><span class="tok-method">trunc_i64</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.widen" title="Convert an f32 to f64."><span class="tok-method">widen</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32."><span class="tok-method">from_int</span></a>(from) * speed));
+    <span class="tok-keyword">let</span> rate = <span class="tok-method">sdl_resample_rate</span>(math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int."><span class="tok-method">i64_bits</span></a>(frequency), to);
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> rate == <span class="tok-number">4294967296i64</span> &amp;&amp; phase == <span class="tok-number">0i64</span> { <span class="tok-number">0i64</span> } <span class="tok-keyword">else</span> { rate };
+}
+
+<span class="tok-comment">// Predict complete output frames without consuming input. Unfinished</span>
+<span class="tok-comment">// tracks keep enough real samples for the right side of the filter. A</span>
+<span class="tok-comment">// flush permits padding with silence and starts the next track at zero.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_queue_output</span>(<span class="tok-type">SdlChannels</span> spec, <span class="tok-type">int</span> size, <span class="tok-type">bool</span> flushed, <span class="tok-type">i64</span> rate,
+                           <span class="tok-type">i64</span> phase, <span class="tok-type">int</span> padding) -&gt; <span class="tok-type">SdlResampled</span> {
+    <span class="tok-keyword">if</span> size == <span class="tok-number">0xffffffffffffffff</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlResampled</span>(<span class="tok-number">2147483647i64</span>, <span class="tok-number">0i64</span>); }
+    <span class="tok-keyword">let</span> stride = <span class="tok-method">queue_stride</span>(spec);
+    <span class="tok-keyword">if</span> stride == <span class="tok-number">0</span> || size / stride &gt; <span class="tok-number">0x7fffffffffffffff</span> || padding &gt; <span class="tok-number">0x7fffffff</span> ||
+       rate &lt; <span class="tok-number">0i64</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlResampled</span>(<span class="tok-number">0i64</span>, phase); }
+    <span class="tok-keyword">let</span> frames = math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64."><span class="tok-method">i64_from_bits</span></a>(size / stride);
+    <span class="tok-keyword">if</span> rate == <span class="tok-number">0i64</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlResampled</span>(frames, <span class="tok-keyword">if</span> flushed { <span class="tok-number">0i64</span> } <span class="tok-keyword">else</span> { phase }); }
+    <span class="tok-keyword">let</span> hold = <span class="tok-keyword">if</span> flushed { <span class="tok-number">0i64</span> } <span class="tok-keyword">else</span> { math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(padding) };
+    <span class="tok-keyword">let</span> next = <span class="tok-method">sdl_resample_output</span>(frames - hold, rate, phase);
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> flushed { <span class="tok-type">SdlResampled</span>(next.frames, <span class="tok-number">0i64</span>) } <span class="tok-keyword">else</span> { next };
+}
+
+<span class="tok-comment">// SDL passes a signed frame count to the converter. Reject a negative</span>
+<span class="tok-comment">// count (cast to an unsigned word), invalid layout or unaddressable span.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_queue_history_size</span>(<span class="tok-type">SdlChannels</span> layout, <span class="tok-type">int</span> frames, <span class="tok-type">int</span> limit) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> stride = <span class="tok-method">queue_stride</span>(layout);
+    <span class="tok-keyword">if</span> stride == <span class="tok-number">0</span> || frames &gt; <span class="tok-number">0x7fffffff</span> || frames &gt; limit / stride {
+        <span class="tok-keyword">return</span> <span class="tok-number">0xffffffffffffffff</span>;
+    }
+    <span class="tok-keyword">return</span> frames * stride;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">queue_silence</span>(<span class="tok-type">int</span> format) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> format == <span class="tok-number">0x0008</span> { <span class="tok-number">128</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_queue_reset</span>(native.<span class="tok-type">Buffer</span> history, <span class="tok-type">int</span> format) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> <span class="tok-method">sample_bytes</span>(format) != <span class="tok-number">0</span> &amp;&amp;
+        native.<a class="code-ref" href="../../../../module-native.html#native.fill_u8" title="Repeat the low byte of value for count bytes starting at offset."><span class="tok-method">fill_u8</span></a>(history, <span class="tok-number">0</span>, native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(history), <span class="tok-method">queue_silence</span>(format));
+}
+
+<span class="tok-comment">// Retain the last history.length bytes, including a suffix of the old</span>
+<span class="tok-comment">// history when the chunk is shorter than the interpolation radius.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_queue_remember</span>(native.<span class="tok-type">Buffer</span> history, native.<span class="tok-type">View</span> chunk) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> width = native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(history);
+    <span class="tok-keyword">let</span> length = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(chunk);
+    <span class="tok-keyword">if</span> width == <span class="tok-number">0</span> || length == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-number">true</span>; }
+    <span class="tok-keyword">if</span> length &gt;= width { <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(history, <span class="tok-number">0</span>, chunk, length - width, width); }
+    <span class="tok-keyword">let</span> keep = width - length;
+    <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(history, <span class="tok-number">0</span>, native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(history), length, keep) &amp;&amp;
+           native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(history, keep, chunk, <span class="tok-number">0</span>, length);
+}
+
+<span class="tok-comment">// Build the past from the previous chunks and the beginning of this one.</span>
+<span class="tok-comment">// The peek never advances the playback position.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_queue_past</span>(native.<span class="tok-type">Buffer</span> dst, native.<span class="tok-type">View</span> history, native.<span class="tok-type">View</span> chunk,
+                         <span class="tok-type">int</span> head) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> length = native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(dst);
+    <span class="tok-keyword">if</span> head &gt; native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(chunk) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">if</span> head &gt;= length { <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(dst, <span class="tok-number">0</span>, chunk, head - length, length); }
+    <span class="tok-keyword">let</span> missing = length - head;
+    <span class="tok-keyword">let</span> width = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(history);
+    <span class="tok-keyword">if</span> missing &gt; width { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(dst, <span class="tok-number">0</span>, history, width - missing, missing) &amp;&amp;
+           native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(dst, missing, chunk, <span class="tok-number">0</span>, head);
+}
+
+<span class="tok-comment">// operation 0 returns a direct view, 1 a completed copy, 2 requests</span>
+<span class="tok-comment">// the next chunk and 3 rejects the request. The last lookahead after a</span>
+<span class="tok-comment">// flush uses silence, even when a new format is already queued.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlQueuePart</span>(<span class="tok-type">int</span> head, <span class="tok-type">int</span> count, <span class="tok-type">int</span> operation);
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_queue_part</span>(native.<span class="tok-type">Buffer</span> dst, native.<span class="tok-type">View</span> chunk, <span class="tok-type">int</span> head, <span class="tok-type">int</span> format,
+                         <span class="tok-type">bool</span> flushed, <span class="tok-type">bool</span> peek, <span class="tok-type">bool</span> direct) -&gt; <span class="tok-type">SdlQueuePart</span> {
+    <span class="tok-keyword">let</span> length = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(chunk);
+    <span class="tok-keyword">let</span> need = native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(dst);
+    <span class="tok-keyword">if</span> head &gt; length || <span class="tok-method">sample_bytes</span>(format) == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlQueuePart</span>(head, <span class="tok-number">0</span>, <span class="tok-number">3</span>); }
+    <span class="tok-keyword">let</span> available = length - head;
+    <span class="tok-keyword">let</span> count = <span class="tok-keyword">if</span> need &lt; available { need } <span class="tok-keyword">else</span> { available };
+    <span class="tok-keyword">let</span> next = <span class="tok-keyword">if</span> peek { head } <span class="tok-keyword">else</span> { head + count };
+    <span class="tok-keyword">if</span> direct &amp;&amp; count == need { <span class="tok-keyword">return</span> <span class="tok-type">SdlQueuePart</span>(next, count, <span class="tok-number">0</span>); }
+    <span class="tok-keyword">if</span> count &lt; need &amp;&amp; flushed &amp;&amp; !peek { <span class="tok-keyword">return</span> <span class="tok-type">SdlQueuePart</span>(head, <span class="tok-number">0</span>, <span class="tok-number">3</span>); }
+    <span class="tok-keyword">if</span> !native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(dst, <span class="tok-number">0</span>, chunk, head, count) { <span class="tok-keyword">return</span> <span class="tok-type">SdlQueuePart</span>(head, <span class="tok-number">0</span>, <span class="tok-number">3</span>); }
+    <span class="tok-keyword">if</span> count == need { <span class="tok-keyword">return</span> <span class="tok-type">SdlQueuePart</span>(next, count, <span class="tok-number">1</span>); }
+    <span class="tok-keyword">if</span> !flushed { <span class="tok-keyword">return</span> <span class="tok-type">SdlQueuePart</span>(next, count, <span class="tok-number">2</span>); }
+    <span class="tok-keyword">if</span> !native.<a class="code-ref" href="../../../../module-native.html#native.fill_u8" title="Repeat the low byte of value for count bytes starting at offset." tabindex="-1"><span class="tok-method">fill_u8</span></a>(dst, count, need - count, <span class="tok-method">queue_silence</span>(format)) {
+        <span class="tok-keyword">return</span> <span class="tok-type">SdlQueuePart</span>(head, <span class="tok-number">0</span>, <span class="tok-number">3</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlQueuePart</span>(head, need, <span class="tok-number">1</span>);
+}
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlQueueFrames</span>(<span class="tok-type">int</span> past, <span class="tok-type">int</span> present, <span class="tok-type">int</span> future);
+
+<span class="tok-comment">// past, present and future are input byte counts. left and right are the</span>
+<span class="tok-comment">// output offsets of the present and future. Only present is consumed.</span>
+<span class="tok-comment">// A zero frame count marks an invalid request.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlQueueWindow</span>(<span class="tok-type">int</span> frames, <span class="tok-type">int</span> past, <span class="tok-type">int</span> present, <span class="tok-type">int</span> future, <span class="tok-type">int</span> left, <span class="tok-type">int</span> right,
+                           <span class="tok-type">int</span> start, <span class="tok-type">bool</span> direct, <span class="tok-type">bool</span> convert);
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_queue_window</span>(<span class="tok-type">SdlChannels</span> from, <span class="tok-type">SdlChannels</span> to, native.<span class="tok-type">View</span> input_map,
+                           native.<span class="tok-type">View</span> output_map, <span class="tok-type">SdlQueueFrames</span> n, <span class="tok-type">int</span> head, <span class="tok-type">int</span> tail,
+                           <span class="tok-type">f32</span> gain, <span class="tok-type">int</span> limit) -&gt; <span class="tok-type">SdlQueueWindow</span> {
+    <span class="tok-keyword">let</span> bad = <span class="tok-type">SdlQueueWindow</span>(<span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> src = <span class="tok-method">queue_stride</span>(from);
+    <span class="tok-keyword">let</span> dst = <span class="tok-method">queue_stride</span>(to);
+    <span class="tok-keyword">if</span> src == <span class="tok-number">0</span> || dst == <span class="tok-number">0</span> || head &gt; tail || tail &gt; limit ||
+       n.past &gt; <span class="tok-number">0x7fffffff</span> || n.present &gt; <span class="tok-number">0x7fffffff</span> || n.future &gt; <span class="tok-number">0x7fffffff</span> { <span class="tok-keyword">return</span> bad; }
+    <span class="tok-keyword">let</span> frames = n.past + n.present + n.future;
+    <span class="tok-keyword">let</span> width = <span class="tok-keyword">if</span> from.count &gt; to.count { from.count } <span class="tok-keyword">else</span> { to.count };
+    <span class="tok-keyword">if</span> frames == <span class="tok-number">0</span> || frames &gt; <span class="tok-number">0x7fffffff</span> || frames &gt; limit / (<span class="tok-number">4</span> * width) { <span class="tok-keyword">return</span> bad; }
+
+    <span class="tok-keyword">let</span> input = <span class="tok-method">sdl_channel_map</span>(input_map, from.count);
+    <span class="tok-keyword">let</span> output = <span class="tok-method">sdl_channel_map</span>(output_map, to.count);
+    <span class="tok-keyword">if</span> input == <span class="tok-number">0xffffffff</span> || output == <span class="tok-number">0xffffffff</span> { <span class="tok-keyword">return</span> bad; }
+    <span class="tok-comment">// A contiguous float buffer still needs its input channel map. Bypassing</span>
+    <span class="tok-comment">// that swap would change the sound with the size of a playback request.</span>
+    <span class="tok-keyword">let</span> convert = from.format != to.format || from.count != to.count ||
+                  input != output || gain != <span class="tok-number">1.0</span>;
+    <span class="tok-keyword">let</span> past = n.past * src;
+    <span class="tok-keyword">let</span> present = n.present * src;
+    <span class="tok-keyword">let</span> future = n.future * src;
+    <span class="tok-keyword">let</span> direct = head &gt;= past &amp;&amp; tail - head &gt;= present + future;
+    <span class="tok-keyword">let</span> start = <span class="tok-keyword">if</span> direct { head - past } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlQueueWindow</span>(frames, past, present, future, n.past * dst,
+                          (n.past + n.present) * dst, start, direct, convert);
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

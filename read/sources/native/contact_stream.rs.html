@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>native/contact_stream.rs · RustV 0.0.2</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/native/contact_stream.rs" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../lantern.html#build-with-the-rustv-engine-modules">← LanternEngine</a></div><h1 class="read-file">native/contact_stream.rs</h1><pre><code tabindex="0">// SPDX-License-Identifier: GPL-3.0-only
+//! Linux-only extension compiled into the staged engine by build_lantern.py.
+//! Observe the events the game actually polled, after logical presentation.
+//! An SDL event watch would run before conversion, sometimes on another thread.
+use sdl3_sys::{
+    events::*,
+    pen::*,
+    touch::SDL_MOUSE_TOUCHID,
+    video::{SDL_GetWindowID, SDL_Window, SDL_WindowID},
+};
+use std::cell::RefCell;
+
+// Do not expose hardware or operating system identifiers in saved input.
+const MAX: usize = 16;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Sample {
+    pub id: u32,
+    pub pen: bool,
+    pub x: f32,
+    pub y: f32,
+    pub dx: f32,
+    pub dy: f32,
+    pub pressure: f32,
+    pub tilt_x: f32,
+    pub tilt_y: f32,
+    pub eraser: bool,
+    pub barrel: bool,
+    pub pressed: bool,
+    pub released: bool,
+    pub canceled: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Device {
+    Pen(SDL_PenID),
+    Finger(u64, u64),
+}
+
+#[derive(Default)]
+struct Stream {
+    serial: u32,
+    unfocused: bool,
+    lost_focus: bool,
+    gained_focus: bool,
+    active: Vec&lt;(Device, Sample)&gt;,
+    // Some tablets report pressure and tilt before the tip touches.
+    axes: Vec&lt;(SDL_PenID, [f32; 3])&gt;,
+}
+
+impl Stream {
+    fn point(&amp;mut self, device: Device) -&gt; Option&lt;&amp;mut Sample&gt; {
+        self.active
+            .iter_mut()
+            .rev()
+            .find(|(key, s)| *key == device &amp;&amp; !s.released)
+            .map(|(_, s)| s)
+    }
+
+    fn begin(&amp;mut self, device: Device, x: f32, y: f32) {
+        if let Some(old) = self.point(device) {
+            old.canceled = true;
+            old.released = true;
+        }
+        if self.active.len() &gt;= MAX {
+            return;
+        }
+        loop {
+            self.serial = self.serial.wrapping_add(1).max(1);
+            if !self.active.iter().any(|(_, s)| s.id == self.serial) {
+                break;
+            }
+        }
+        self.active.push((
+            device,
+            Sample {
+                id: self.serial,
+                pen: matches!(device, Device::Pen(_)),
+                pressed: true,
+                x,
+                y,
+                ..Sample::default()
+            },
+        ));
+    }
+
+    fn cancel(&amp;mut self, device: Option&lt;Device&gt;) {
+        for (key, sample) in &amp;mut self.active {
+            if !sample.released &amp;&amp; device.is_none_or(|d| d == *key) {
+                sample.canceled = true;
+                sample.released = true;
+                sample.pressure = 0.0;
+            }
+        }
+    }
+
+    fn read(&amp;mut self) -&gt; Vec&lt;Sample&gt; {
+        let result = self.active.iter().map(|(_, s)| *s).collect();
+        self.active.retain_mut(|(_, sample)| {
+            sample.pressed = false;
+            sample.dx = 0.0;
+            sample.dy = 0.0;
+            !sample.released
+        });
+        result
+    }
+
+    fn pen(
+        &amp;mut self,
+        which: SDL_PenID,
+        x: f32,
+        y: f32,
+        state: SDL_PenInputFlags,
+        axis: Option&lt;(SDL_PenAxis, f32)&gt;,
+        kind: SDL_EventType,
+    ) {
+        let id = Device::Pen(which);
+        if kind == SDL_EVENT_PEN_DOWN {
+            self.begin(id, x, y);
+        }
+        let slot = self.axes.iter().position(|(pen, _)| *pen == which);
+        let mut axes = slot.map(|i| self.axes[i].1).unwrap_or_default();
+        if let Some((axis, value)) = axis {
+            if !value.is_finite() {
+                return;
+            }
+            match axis {
+                SDL_PEN_AXIS_PRESSURE =&gt; axes[0] = value.clamp(0.0, 1.0),
+                SDL_PEN_AXIS_XTILT =&gt; axes[1] = value.clamp(-90.0, 90.0),
+                SDL_PEN_AXIS_YTILT =&gt; axes[2] = value.clamp(-90.0, 90.0),
+                _ =&gt; return,
+            }
+            if let Some(i) = slot {
+                self.axes.remove(i);
+            }
+            if self.axes.len() == MAX {
+                self.axes.remove(0);
+            }
+            self.axes.push((which, axes));
+        }
+        if let Some(s) = self.point(id) {
+            s.move_to(x, y);
+            [s.pressure, s.tilt_x, s.tilt_y] = axes;
+            s.eraser = state.0 &amp; SDL_PEN_INPUT_ERASER_TIP.0 != 0;
+            s.barrel = state.0 &amp; SDL_PEN_INPUT_BUTTON_1.0 != 0;
+            s.released = kind == SDL_EVENT_PEN_UP;
+        }
+    }
+
+    // SAFETY: a polled SDL event&#x27;s type determines its initialized union member.
+    // No pointers or borrowed event data escape this call.
+    unsafe fn event(&amp;mut self, event: &amp;SDL_Event, kind: SDL_EventType, window: SDL_WindowID) {
+        match kind {
+            SDL_EVENT_FINGER_DOWN
+            | SDL_EVENT_FINGER_UP
+            | SDL_EVENT_FINGER_CANCELED
+            | SDL_EVENT_FINGER_MOTION =&gt; {
+                let e = unsafe { event.tfinger };
+                if e.windowID != window || matches!(e.touchID, SDL_MOUSE_TOUCHID | SDL_PEN_TOUCHID)
+                {
+                    return;
+                }
+                let device = Device::Finger(e.touchID.0, e.fingerID.0);
+                if kind == SDL_EVENT_FINGER_DOWN {
+                    self.begin(device, e.x, e.y);
+                }
+                if let Some(s) = self.point(device) {
+                    s.move_to(e.x, e.y);
+                    s.pressure = e.pressure.clamp(0.0, 1.0);
+                    s.canceled = kind == SDL_EVENT_FINGER_CANCELED;
+                    s.released = s.canceled || kind == SDL_EVENT_FINGER_UP;
+                }
+            }
+            SDL_EVENT_PEN_DOWN | SDL_EVENT_PEN_UP =&gt; {
+                let e = unsafe { event.ptouch };
+                if e.windowID == window {
+                    self.pen(e.which, e.x, e.y, e.pen_state, None, kind);
+                    if let Some((_, s)) = self
+                        .active
+                        .iter_mut()
+                        .rev()
+                        .find(|(d, _)| *d == Device::Pen(e.which))
+                    {
+                        s.eraser = e.eraser;
+                    }
+                }
+            }
+            SDL_EVENT_PEN_MOTION =&gt; {
+                let e = unsafe { event.pmotion };
+                if e.windowID == window {
+                    self.pen(e.which, e.x, e.y, e.pen_state, None, kind);
+                }
+            }
+            SDL_EVENT_PEN_BUTTON_DOWN | SDL_EVENT_PEN_BUTTON_UP =&gt; {
+                let e = unsafe { event.pbutton };
+                if e.windowID == window {
+                    self.pen(e.which, e.x, e.y, e.pen_state, None, kind);
+                }
+            }
+            SDL_EVENT_PEN_AXIS =&gt; {
+                let e = unsafe { event.paxis };
+                if e.windowID == window {
+                    self.pen(
+                        e.which,
+                        e.x,
+                        e.y,
+                        e.pen_state,
+                        Some((e.axis, e.value)),
+                        kind,
+                    );
+                }
+            }
+            SDL_EVENT_PEN_PROXIMITY_OUT =&gt; {
+                let e = unsafe { event.pproximity };
+                if e.windowID == window || e.windowID.0 == 0 {
+                    self.cancel(Some(Device::Pen(e.which)));
+                    self.axes.retain(|(pen, _)| *pen != e.which);
+                }
+            }
+            SDL_EVENT_WINDOW_FOCUS_LOST if unsafe { event.window.windowID } == window =&gt; {
+                self.lost_focus |= !self.unfocused;
+                self.unfocused = true;
+                self.cancel(None);
+                self.axes.clear();
+            }
+            SDL_EVENT_WINDOW_FOCUS_GAINED if unsafe { event.window.windowID } == window =&gt; {
+                self.gained_focus |= self.unfocused;
+                self.unfocused = false;
+            }
+            _ =&gt; {}
+        }
+    }
+}
+
+impl Sample {
+    fn move_to(&amp;mut self, x: f32, y: f32) {
+        self.dx += x - self.x;
+        self.dy += y - self.y;
+        self.x = x;
+        self.y = y;
+    }
+}
+
+thread_local! {
+    static CONTACTS: RefCell&lt;Stream&gt; = RefCell::new(Stream::default());
+}
+
+/// Start each new window with an empty contact history.
+pub fn reset() {
+    CONTACTS.with_borrow_mut(|s| *s = Stream::default());
+}
+
+pub fn read() -&gt; Vec&lt;Sample&gt; {
+    CONTACTS.with_borrow_mut(Stream::read)
+}
+
+/// Retain both transitions when focus leaves and returns between updates.
+/// A headless window starts focused until SDL reports otherwise.
+pub fn read_focus() -&gt; (bool, bool, bool) {
+    CONTACTS.with_borrow_mut(|s| {
+        (
+            !s.unfocused,
+            std::mem::take(&amp;mut s.lost_focus),
+            std::mem::take(&amp;mut s.gained_focus),
+        )
+    })
+}
+
+/// Called exclusively inside the staged engine&#x27;s SDL_PollEvent loop.
+/// SAFETY: window belongs to this loop and event is a valid SDL event.
+pub(crate) unsafe fn capture(window: *mut SDL_Window, event: &amp;SDL_Event) {
+    let kind = SDL_EventType(unsafe { event.r#type });
+    if matches!(
+        kind,
+        SDL_EVENT_FINGER_DOWN
+            | SDL_EVENT_FINGER_UP
+            | SDL_EVENT_FINGER_MOTION
+            | SDL_EVENT_FINGER_CANCELED
+            | SDL_EVENT_PEN_DOWN
+            | SDL_EVENT_PEN_UP
+            | SDL_EVENT_PEN_MOTION
+            | SDL_EVENT_PEN_BUTTON_DOWN
+            | SDL_EVENT_PEN_BUTTON_UP
+            | SDL_EVENT_PEN_AXIS
+            | SDL_EVENT_PEN_PROXIMITY_OUT
+            | SDL_EVENT_WINDOW_FOCUS_LOST
+            | SDL_EVENT_WINDOW_FOCUS_GAINED
+    ) {
+        let id = unsafe { SDL_GetWindowID(window) };
+        if id.0 != 0 {
+            CONTACTS.with_borrow_mut(|s| unsafe { s.event(event, kind, id) });
+        }
+    }
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

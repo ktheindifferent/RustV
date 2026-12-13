@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/gamepad.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/gamepad.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/gamepad.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-comment">// SDL_GamepadBinding, decoded from fixed 32-byte rows. The C adapter</span>
+<span class="tok-comment">// verifies each field offset and holds the joystick lock during a read.</span>
+<span class="tok-comment">// Source kinds are button (1), axis (2) and hat (3). A hat uses low for</span>
+<span class="tok-comment">// its bit mask. The output is either a button (1) or an axis (2).</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlPadBinding</span>(<span class="tok-type">i64</span> kind, <span class="tok-type">i64</span> index, <span class="tok-type">i64</span> low, <span class="tok-type">i64</span> high,
+                          <span class="tok-type">i64</span> target, <span class="tok-type">i64</span> control, <span class="tok-type">i64</span> first, <span class="tok-type">i64</span> last);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlPadEntry</span>(<span class="tok-type">int</span> next, <span class="tok-type">int</span> issue);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">pad_signed</span>(native.<span class="tok-type">View</span> name) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> initial = native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(name, <span class="tok-number">0</span>);
+    <span class="tok-keyword">return</span> initial == <span class="tok-number">43</span> || initial == <span class="tok-number">45</span>;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">pad_unsigned</span>(native.<span class="tok-type">View</span> name) -&gt; native.<span class="tok-type">View</span> {
+    <span class="tok-keyword">if</span> !<span class="tok-method">pad_signed</span>(name) { <span class="tok-keyword">return</span> name; }
+    <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size."><span class="tok-method">slice</span></a>(name, <span class="tok-number">1</span>, native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(name) - <span class="tok-number">1</span>);
+}
+
+<span class="tok-comment">// Groups 0, 1 and 2 are the SDL type, axis and button name tables.</span>
+<span class="tok-comment">// ASCII is the mapping file alphabet. The C API also handles Unicode</span>
+<span class="tok-comment">// spellings through SDL&#39;s case folding table on an ASCII miss.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_pad_name</span>(native.<span class="tok-type">View</span> name, <span class="tok-type">int</span> group) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">let</span> key = <span class="tok-keyword">if</span> group == <span class="tok-number">2</span> { name } <span class="tok-keyword">else</span> { <span class="tok-method">pad_unsigned</span>(name) };
+    <span class="tok-keyword">if</span> group == <span class="tok-number">0</span> {
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z."><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;unknown&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">0i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;standard&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">1i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;xbox360&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">2i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;xboxone&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">3i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;ps3&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">4i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;ps4&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">5i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;ps5&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">6i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;switchpro&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">7i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;joyconleft&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">8i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;joyconright&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">9i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;joyconpair&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">10i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;gamecube&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">11i64</span>; }
+    }
+    <span class="tok-keyword">if</span> group == <span class="tok-number">1</span> {
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;leftx&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">0i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;lefty&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">1i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;rightx&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">2i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;righty&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">3i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;lefttrigger&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">4i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;righttrigger&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">5i64</span>; }
+    }
+    <span class="tok-keyword">if</span> group == <span class="tok-number">2</span> {
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;a&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">0i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;b&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">1i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;x&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">2i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;y&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">3i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;back&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">4i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;guide&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">5i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;start&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">6i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;leftstick&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">7i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;rightstick&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">8i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;leftshoulder&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">9i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;rightshoulder&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">10i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;dpup&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">11i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;dpdown&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">12i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;dpleft&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">13i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;dpright&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">14i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;misc1&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">15i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;paddle1&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">16i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;paddle2&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">17i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;paddle3&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">18i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;paddle4&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">19i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;touchpad&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">20i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;misc2&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">21i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;misc3&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">22i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;misc4&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">23i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;misc5&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">24i64</span>; }
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z." tabindex="-1"><span class="tok-method">equal_ascii_case</span></a>(key, b<span class="tok-string">&quot;misc6&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">25i64</span>; }
+    }
+    <span class="tok-keyword">return</span> -<span class="tok-number">1i64</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_pad_face</span>(native.<span class="tok-type">View</span> name) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents."><span class="tok-method">equal</span></a>(name, b<span class="tok-string">&quot;abxy&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">1i64</span>; }
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(name, b<span class="tok-string">&quot;axby&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">2i64</span>; }
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(name, b<span class="tok-string">&quot;bayx&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">3i64</span>; }
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(name, b<span class="tok-string">&quot;sony&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">4i64</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-number">0i64</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_pad_style</span>(<span class="tok-type">i64</span> model) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">if</span> model &gt;= <span class="tok-number">4i64</span> &amp;&amp; model &lt;= <span class="tok-number">6i64</span> { <span class="tok-keyword">return</span> <span class="tok-number">4i64</span>; }
+    <span class="tok-keyword">if</span> model &gt;= <span class="tok-number">7i64</span> &amp;&amp; model &lt;= <span class="tok-number">10i64</span> { <span class="tok-keyword">return</span> <span class="tok-number">3i64</span>; }
+    <span class="tok-keyword">if</span> model == <span class="tok-number">11i64</span> { <span class="tok-keyword">return</span> <span class="tok-number">2i64</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-number">1i64</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_pad_remap</span>(<span class="tok-type">i64</span> button, <span class="tok-type">bool</span> axby, <span class="tok-type">bool</span> bayx) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">if</span> button &lt; <span class="tok-number">0i64</span> || button &gt;= <span class="tok-number">4i64</span> { <span class="tok-keyword">return</span> button; }
+    <span class="tok-keyword">if</span> axby {
+        <span class="tok-keyword">if</span> button == <span class="tok-number">1i64</span> || button == <span class="tok-number">2i64</span> { <span class="tok-keyword">return</span> <span class="tok-number">3i64</span> - button; }
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> bayx {
+        <span class="tok-keyword">return</span> button ^ <span class="tok-number">1i64</span>;
+    }
+    <span class="tok-keyword">return</span> button;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_pad_label</span>(<span class="tok-type">i64</span> style, <span class="tok-type">i64</span> button) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">if</span> button &lt; <span class="tok-number">0i64</span> || button &gt;= <span class="tok-number">4i64</span> || style &lt; <span class="tok-number">1i64</span> || style &gt; <span class="tok-number">4i64</span> { <span class="tok-keyword">return</span> <span class="tok-number">0i64</span>; }
+    <span class="tok-keyword">if</span> style == <span class="tok-number">4i64</span> { <span class="tok-keyword">return</span> <span class="tok-number">5i64</span> + button; }
+    <span class="tok-keyword">return</span> <span class="tok-number">1i64</span> + <span class="tok-method">sdl_pad_remap</span>(button, style == <span class="tok-number">2i64</span>, style == <span class="tok-number">3i64</span>);
+}
+
+<span class="tok-comment">// Scan one entry. Preserve space stripping, empty entries and embedded</span>
+<span class="tok-comment">// colons in hints. Reserve an extra byte for the C string terminator even</span>
+<span class="tok-comment">// at the exact legacy limits (20 and 128 characters).</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_pad_entry</span>(native.<span class="tok-type">View</span> mapping, <span class="tok-type">int</span> offset, native.<span class="tok-type">Buffer</span> control, native.<span class="tok-type">Buffer</span> source) -&gt; <span class="tok-type">SdlPadEntry</span> {
+    <span class="tok-keyword">let</span> size = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(mapping);
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(control) &lt; <span class="tok-number">21</span> || native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(source) &lt; <span class="tok-number">129</span> || offset &gt; size {
+        <span class="tok-keyword">return</span> <span class="tok-type">SdlPadEntry</span>(size, <span class="tok-number">3</span>);
+    }
+    native.<a class="code-ref" href="../../../../module-native.html#native.fill_u8" title="Repeat the low byte of value for count bytes starting at offset."><span class="tok-method">fill_u8</span></a>(control, <span class="tok-number">0</span>, <span class="tok-number">21</span>, <span class="tok-number">0</span>);
+    native.<a class="code-ref" href="../../../../module-native.html#native.fill_u8" title="Repeat the low byte of value for count bytes starting at offset." tabindex="-1"><span class="tok-method">fill_u8</span></a>(source, <span class="tok-number">0</span>, <span class="tok-number">129</span>, <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> index = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> reading = <span class="tok-number">false</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> offset..size {
+        <span class="tok-keyword">let</span> byte = native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(mapping, i);
+        <span class="tok-keyword">if</span> byte == <span class="tok-number">44</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlPadEntry</span>(i + <span class="tok-number">1</span>, <span class="tok-number">0</span>); }
+        <span class="tok-keyword">if</span> byte == <span class="tok-number">58</span> {
+            index = <span class="tok-number">0</span>;
+            reading = <span class="tok-number">true</span>;
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> byte != <span class="tok-number">32</span> {
+            <span class="tok-keyword">if</span> reading {
+                <span class="tok-keyword">if</span> index &gt;= <span class="tok-number">128</span> {
+                    native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte."><span class="tok-method">put_u8</span></a>(source, <span class="tok-number">127</span>, <span class="tok-number">0</span>);
+                    <span class="tok-keyword">return</span> <span class="tok-type">SdlPadEntry</span>(size, <span class="tok-number">2</span>);
+                }
+                native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(source, index, byte);
+            } <span class="tok-keyword">else</span> {
+                <span class="tok-keyword">if</span> index &gt;= <span class="tok-number">20</span> {
+                    native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(control, <span class="tok-number">19</span>, <span class="tok-number">0</span>);
+                    <span class="tok-keyword">return</span> <span class="tok-type">SdlPadEntry</span>(size, <span class="tok-number">1</span>);
+                }
+                native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(control, index, byte);
+            }
+            index += <span class="tok-number">1</span>;
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlPadEntry</span>(size, <span class="tok-number">0</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">pad_decimal</span>(native.<span class="tok-type">View</span> word, <span class="tok-type">int</span> start) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> number = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> start..native.<span class="tok-method">length</span>(word) {
+        <span class="tok-keyword">let</span> digit = native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(word, i);
+        <span class="tok-keyword">if</span> digit &lt; <span class="tok-number">48</span> || digit &gt; <span class="tok-number">57</span> { <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> i == start { -<span class="tok-number">1i64</span> } <span class="tok-keyword">else</span> { math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64."><span class="tok-method">i64_from_bits</span></a>(number) }; }
+        number = number * <span class="tok-number">10</span> + (digit - <span class="tok-number">48</span>);
+        <span class="tok-keyword">if</span> number &gt; <span class="tok-number">2147483647</span> { <span class="tok-keyword">return</span> -<span class="tok-number">1i64</span>; }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> start &gt;= native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(word) { -<span class="tok-number">1i64</span> } <span class="tok-keyword">else</span> { math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(number) };
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">pad_empty</span>() -&gt; <span class="tok-type">SdlPadBinding</span> {
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlPadBinding</span>(<span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>);
+}
+
+<span class="tok-comment">// raw contains one physical joystick element, e.g. +a4~, b0 or h0.8.</span>
+<span class="tok-comment">// Out-of-range decimal indexes cannot be represented by SDL&#39;s C int.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_pad_binding</span>(<span class="tok-type">i64</span> axis, <span class="tok-type">i64</span> button, <span class="tok-type">int</span> prefix, native.<span class="tok-type">View</span> raw) -&gt; <span class="tok-type">SdlPadBinding</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> target = <span class="tok-number">1i64</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> control = button;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> first = <span class="tok-number">0i64</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> last = <span class="tok-number">0i64</span>;
+    <span class="tok-keyword">if</span> axis &gt;= <span class="tok-number">0i64</span> &amp;&amp; axis &lt; <span class="tok-number">6i64</span> {
+        target = <span class="tok-number">2i64</span>;
+        control = axis;
+        last = <span class="tok-number">32767i64</span>;
+        <span class="tok-keyword">if</span> axis &lt; <span class="tok-number">4i64</span> {
+            <span class="tok-keyword">if</span> prefix == <span class="tok-number">45</span> { last = -<span class="tok-number">32768i64</span>; }
+            <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> prefix != <span class="tok-number">43</span> { first = -<span class="tok-number">32768i64</span>; }
+        }
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> button &lt; <span class="tok-number">0i64</span> || button &gt;= <span class="tok-number">26i64</span> { <span class="tok-keyword">return</span> <span class="tok-method">pad_empty</span>(); }
+    <span class="tok-keyword">let</span> word = <span class="tok-method">pad_unsigned</span>(raw);
+    <span class="tok-keyword">let</span> index = <span class="tok-method">pad_decimal</span>(word, <span class="tok-number">1</span>);
+    <span class="tok-keyword">if</span> index &lt; <span class="tok-number">0i64</span> { <span class="tok-keyword">return</span> <span class="tok-method">pad_empty</span>(); }
+    <span class="tok-keyword">let</span> kind = native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(word, <span class="tok-number">0</span>);
+    <span class="tok-keyword">if</span> kind == <span class="tok-number">97</span> {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> low = <span class="tok-keyword">if</span> <span class="tok-method">pad_signed</span>(raw) { <span class="tok-number">0i64</span> } <span class="tok-keyword">else</span> { -<span class="tok-number">32768i64</span> };
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> high = <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(raw, <span class="tok-number">0</span>) == <span class="tok-number">45</span> { -<span class="tok-number">32768i64</span> } <span class="tok-keyword">else</span> { <span class="tok-number">32767i64</span> };
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(word, native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(word) - <span class="tok-number">1</span>) == <span class="tok-number">126</span> {
+            <span class="tok-keyword">let</span> old = low;
+            low = high;
+            high = old;
+        }
+        <span class="tok-keyword">return</span> <span class="tok-type">SdlPadBinding</span>(<span class="tok-number">2i64</span>, index, low, high, target, control, first, last);
+    }
+    <span class="tok-keyword">if</span> kind == <span class="tok-number">98</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">SdlPadBinding</span>(<span class="tok-number">1i64</span>, index, <span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>, target, control, first, last);
+    }
+    <span class="tok-keyword">if</span> kind == <span class="tok-number">104</span> &amp;&amp; native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(word, <span class="tok-number">2</span>) == <span class="tok-number">46</span> {
+        <span class="tok-keyword">let</span> mask = <span class="tok-method">pad_decimal</span>(word, <span class="tok-number">3</span>);
+        <span class="tok-keyword">if</span> mask &gt;= <span class="tok-number">0i64</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlPadBinding</span>(<span class="tok-number">3i64</span>, index, mask, <span class="tok-number">0i64</span>, target, control, first, last); }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-method">pad_empty</span>();
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">pad_contains</span>(<span class="tok-type">i64</span> value, <span class="tok-type">i64</span> a, <span class="tok-type">i64</span> b) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> (value &gt;= a &amp;&amp; value &lt;= b) || (value &gt;= b &amp;&amp; value &lt;= a);
+}
+
+<span class="tok-comment">// Event search follows physical controls. Polling searches by logical</span>
+<span class="tok-comment">// output and may need to try another binding if the first one is idle.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_pad_find</span>(native.<span class="tok-type">View</span> rows, <span class="tok-type">int</span> start, <span class="tok-type">bool</span> event, <span class="tok-type">i64</span> kind, <span class="tok-type">i64</span> index, <span class="tok-type">i64</span> value, <span class="tok-type">i64</span> previous) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> count = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(rows) / <span class="tok-number">32</span>;
+    <span class="tok-keyword">let</span> field = <span class="tok-keyword">if</span> event { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">16</span> };
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> start..count {
+        <span class="tok-keyword">let</span> at = i * <span class="tok-number">32</span> + field;
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64."><span class="tok-method">i32</span></a>(rows, at) == kind &amp;&amp; native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(rows, at + <span class="tok-number">4</span>) == index {
+            <span class="tok-keyword">if</span> !event || kind == <span class="tok-number">1i64</span> { <span class="tok-keyword">return</span> i; }
+            <span class="tok-keyword">let</span> low = native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(rows, at + <span class="tok-number">8</span>);
+            <span class="tok-keyword">if</span> kind == <span class="tok-number">2i64</span> &amp;&amp; <span class="tok-method">pad_contains</span>(value, low, native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(rows, at + <span class="tok-number">12</span>)) { <span class="tok-keyword">return</span> i; }
+            <span class="tok-keyword">if</span> kind == <span class="tok-number">3i64</span> &amp;&amp; ((previous ^ value) &amp; low) != <span class="tok-number">0i64</span> { <span class="tok-keyword">return</span> i; }
+        }
+    }
+    <span class="tok-keyword">return</span> count;
+}
+
+<span class="tok-comment">// The floating point division and truncation before the add are observable</span>
+<span class="tok-comment">// for reversed ranges and half axes. The integer midpoint rounds toward zero.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_pad_value</span>(<span class="tok-type">SdlPadBinding</span> bind, <span class="tok-type">i64</span> value, <span class="tok-type">bool</span> event) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">if</span> bind.kind &lt; <span class="tok-number">1i64</span> || bind.kind &gt; <span class="tok-number">3i64</span> || bind.target &lt; <span class="tok-number">1i64</span> || bind.target &gt; <span class="tok-number">2i64</span> { <span class="tok-keyword">return</span> <span class="tok-number">0i64</span>; }
+    <span class="tok-keyword">if</span> bind.target == <span class="tok-number">2i64</span> &amp;&amp; (bind.first &lt; -<span class="tok-number">32768i64</span> || bind.first &gt; <span class="tok-number">32767i64</span> ||
+        bind.last &lt; -<span class="tok-number">32768i64</span> || bind.last &gt; <span class="tok-number">32767i64</span>) { <span class="tok-keyword">return</span> <span class="tok-number">0i64</span>; }
+    <span class="tok-keyword">if</span> bind.kind == <span class="tok-number">2i64</span> {
+        <span class="tok-keyword">if</span> bind.low &lt; -<span class="tok-number">32768i64</span> || bind.low &gt; <span class="tok-number">32767i64</span> || bind.high &lt; -<span class="tok-number">32768i64</span> || bind.high &gt; <span class="tok-number">32767i64</span> { <span class="tok-keyword">return</span> <span class="tok-number">0i64</span>; }
+        <span class="tok-keyword">if</span> !<span class="tok-method">pad_contains</span>(value, bind.low, bind.high) || bind.low == bind.high { <span class="tok-keyword">return</span> <span class="tok-number">0i64</span>; }
+        <span class="tok-keyword">if</span> bind.target == <span class="tok-number">2i64</span> {
+            <span class="tok-keyword">if</span> bind.low == bind.first &amp;&amp; bind.high == bind.last { <span class="tok-keyword">return</span> value; }
+            <span class="tok-keyword">let</span> t = math.<a class="code-ref" href="../../../../module-math.html#math.from_i64" title="Convert a signed integer to f32, preserving its sign and rounding as needed."><span class="tok-method">from_i64</span></a>(value - bind.low) / math.<a class="code-ref" href="../../../../module-math.html#math.from_i64" title="Convert a signed integer to f32, preserving its sign and rounding as needed." tabindex="-1"><span class="tok-method">from_i64</span></a>(bind.high - bind.low);
+            <span class="tok-keyword">let</span> scaled = bind.first + math.<a class="code-ref" href="../../../../module-math.html#math.saturating_i64" title="Convert f32 to i64 by truncating toward zero."><span class="tok-method">saturating_i64</span></a>(t * math.<a class="code-ref" href="../../../../module-math.html#math.from_i64" title="Convert a signed integer to f32, preserving its sign and rounding as needed." tabindex="-1"><span class="tok-method">from_i64</span></a>(bind.last - bind.first));
+            <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> <span class="tok-method">pad_contains</span>(scaled, bind.first, bind.last) { scaled } <span class="tok-keyword">else</span> { <span class="tok-number">0i64</span> };
+        }
+        <span class="tok-keyword">let</span> threshold = bind.low + (bind.high - bind.low) / <span class="tok-number">2i64</span>;
+        <span class="tok-keyword">let</span> down = <span class="tok-keyword">if</span> bind.high &lt; bind.low { value &lt;= threshold } <span class="tok-keyword">else</span> { value &gt;= threshold };
+        <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> down { <span class="tok-number">1i64</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0i64</span> };
+    }
+    <span class="tok-keyword">let</span> down = (bind.kind == <span class="tok-number">1i64</span> &amp;&amp; value != <span class="tok-number">0i64</span>) || (bind.kind == <span class="tok-number">3i64</span> &amp;&amp; (value &amp; bind.low) != <span class="tok-number">0i64</span>);
+    <span class="tok-keyword">if</span> down { <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> bind.target == <span class="tok-number">2i64</span> { bind.last } <span class="tok-keyword">else</span> { <span class="tok-number">1i64</span> }; }
+    <span class="tok-keyword">if</span> event &amp;&amp; bind.kind == <span class="tok-number">1i64</span> &amp;&amp; bind.target == <span class="tok-number">2i64</span> { <span class="tok-keyword">return</span> bind.first; }
+    <span class="tok-keyword">return</span> <span class="tok-number">0i64</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_pad_sample</span>(native.<span class="tok-type">View</span> rows, <span class="tok-type">int</span> row, <span class="tok-type">i64</span> value, <span class="tok-type">bool</span> event) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">if</span> row &gt;= native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(rows) / <span class="tok-number">32</span> { <span class="tok-keyword">return</span> <span class="tok-number">0i64</span>; }
+    <span class="tok-keyword">let</span> at = row * <span class="tok-number">32</span>;
+    <span class="tok-keyword">let</span> bind = <span class="tok-type">SdlPadBinding</span>(native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(rows, at), native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(rows, at + <span class="tok-number">4</span>),
+        native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(rows, at + <span class="tok-number">8</span>), native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(rows, at + <span class="tok-number">12</span>),
+        native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(rows, at + <span class="tok-number">16</span>), native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(rows, at + <span class="tok-number">20</span>),
+        native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(rows, at + <span class="tok-number">24</span>), native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(rows, at + <span class="tok-number">28</span>));
+    <span class="tok-keyword">return</span> <span class="tok-method">sdl_pad_value</span>(bind, value, event);
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

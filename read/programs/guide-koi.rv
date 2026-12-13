@@ -1,0 +1,69 @@
+use lantern as art;
+use std grid;
+use std history;
+use std math;
+
+fn press(grid.Grid<int> paper, grid.Grid<int> fish, i64 x, i64 y) -> result<grid.Grid<int>> {
+    let half = option_ok_or(to_i64(fish.width / 2), "Too wide")?;
+    let mid = option_ok_or(to_i64(fish.height / 2), "Too tall")?;
+    grid.overlay(paper, x - half, y - mid, fish, |ink| (ink & 255) != 0)
+}
+
+fn main() -> result<unit> {
+    let koi = art.pixel_art([
+        "...............",
+        ".......33......",
+        ".32..222222....",
+        ".132223322233..",
+        "..122333222203.",
+        ".1322332222221.",
+        ".31..11121111..",
+        "........331....",
+        "..............."
+    ], [0x142c42, 0xffb363, 0xfff4c9, 0xff6245])?;
+    let pixels = art.pixel_grid(koi)?;
+    let some(east) = grid.trim(pixels, |ink| (ink & 255) != 0) else { return err("Draw a fish"); };
+    let west = grid.flipped(east, true, false)?;
+    let paper = grid.generate(60, 30, |x, y| {
+        if (x + y * y * 7) % 43 < 3 { 0x61c8bcff }
+        else if (x / 3 + y * y) % 13 == 0 { 0x349e9fff }
+        else if x + y * 4 < 70 { 0x167988ff } else { 0x15677dff }
+    })?;
+    let start = press(press(paper, east, 12i64, 8i64)?, west, 43i64, 19i64)?;
+    let mut book = history.start(start, 20);
+    let mut picture = art.grid_sprite(book.current)?;
+    let lake = art.tiles_for(paper, art.Vec2(8.0, 8.0), 4, 4)?;
+    let tools = art.TileGrid(art.Vec2(104.0, 132.0), 3, 1, 48, 24);
+    art.sketch("Koi Prints", 256, 160, |page, e| {
+        let p = art.pointer(e);
+        let tap = if e.left_pressed { art.tile_at(tools, p) } else { none() };
+        let button = if let some(cell) = tap { cell.x } else { 3 };
+        let undo = button == 0 || art.pressed(e, "Z");
+        let redo = button == 1 || art.pressed(e, "Y");
+        let clear = button == 2 || art.pressed(e, "C");
+        if undo || redo || clear || e.left_pressed {
+            let before = book.current;
+            if undo { book = history.undo(book); }
+            else if redo { book = history.redo(book); }
+            else if clear { book = history.record_if_changed(book, paper); }
+            else if let some(at) = art.tile_at(lake, p)
+                && let some(x) = to_i64(at.x) && let some(y) = to_i64(at.y) {
+                let fish = if at.x < 30 { east } else { west };
+                book = history.record_if_changed(book, press(before, fish, x, y)?);
+            }
+            if before != book.current { picture = art.grid_sprite(book.current)?; }
+        }
+        art.clear(page, 0xffecc0);
+        art.stamp(page, picture, 8.0, 8.0, 4)?;
+        art.text(page, 12.0, 137.0, 1, "KOI PRINTS", 0x212f4b)?;
+        art.text(page, 12.0, 148.0, 1, "TAP THE WATER", 0xba432a)?;
+        let ready = [history.can_undo(book), history.can_redo(book), true];
+        for i, label in ["UNDO", "REDO", "CLEAR"] {
+            let x = 105.0 + math.from_int(i * 48);
+            let fill = if ready[i] { 0x212f4b } else { 0x786f72 };
+            art.rounded_rect(page, x, 133.0, 46, 22, 5, fill)?;
+            art.text(page, x + 9.0, 141.0, 1, label, 0xffecc0)?;
+        }
+        ok(())
+    })
+}

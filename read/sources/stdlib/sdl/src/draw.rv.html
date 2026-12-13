@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/draw.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/draw.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/draw.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-comment">// A packed ink is already a destination pixel. A blended ink holds</span>
+<span class="tok-comment">// 0xRRGGBBAA and one SDL_BlendMode. Resolve the format once per batch.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlInk</span>(<span class="tok-type">int</span> color, <span class="tok-type">int</span> mode, <span class="tok-type">bool</span> packed);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlBrush</span>(<span class="tok-type">int</span> <span class="tok-type">bytes</span>, <span class="tok-type">int</span> format, <span class="tok-type">int</span> color, <span class="tok-type">int</span> mode, <span class="tok-type">int</span> layout,
+                     <span class="tok-type">bool</span> supported, <span class="tok-type">bool</span> wide, <span class="tok-type">int</span> keep);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">draw_pack</span>(native.<span class="tok-type">View</span> fmt, <span class="tok-type">int</span> id, <span class="tok-type">int</span> layout, <span class="tok-type">int</span> color) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-comment">// The line renderer treats two-byte targets as RGB even if the format</span>
+    <span class="tok-comment">// has an alpha lane. The RGB555 specialization writes just 15 bits.</span>
+    <span class="tok-keyword">if</span> layout == <span class="tok-number">1</span> { <span class="tok-keyword">return</span> <span class="tok-method">sdl_pack</span>(fmt, color, <span class="tok-number">false</span>); }
+    <span class="tok-keyword">if</span> layout == <span class="tok-number">555</span> { <span class="tok-keyword">return</span> <span class="tok-method">sdl_pack</span>(fmt, color, <span class="tok-number">true</span>) &amp; <span class="tok-number">0x7fff</span>; }
+    <span class="tok-keyword">if</span> layout == <span class="tok-number">565</span> { <span class="tok-keyword">return</span> <span class="tok-method">blit_pack565</span>(color); }
+    <span class="tok-keyword">return</span> <span class="tok-method">blit_pack</span>(fmt, id, color, <span class="tok-number">false</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">draw_unpack</span>(native.<span class="tok-type">View</span> fmt, <span class="tok-type">SdlBrush</span> brush, <span class="tok-type">int</span> pixel) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> brush.layout == <span class="tok-number">565</span> { <span class="tok-keyword">return</span> <span class="tok-method">blit_unpack565</span>(pixel); }
+    <span class="tok-keyword">return</span> <span class="tok-method">blit_unpack</span>(fmt, brush.format, pixel, <span class="tok-number">false</span>);
+}
+
+<span class="tok-comment">// Four 8-bit channels in separate 16-bit lanes. A product is at most</span>
+<span class="tok-comment">// 65025 and a sum at most 510, so no carry reaches an adjacent lane.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">draw_lanes</span>(<span class="tok-type">int</span> word) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">return</span> (word &amp; <span class="tok-number">0x00ff00ff</span>) | ((word &amp; <span class="tok-number">0xff00ff00</span>) &lt;&lt; <span class="tok-number">24</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">draw_wide</span>(<span class="tok-type">int</span> pixel, <span class="tok-type">int</span> source, <span class="tok-type">int</span> keep) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> mask = <span class="tok-number">0x00ff00ff00ff00ff</span>;
+    <span class="tok-keyword">let</span> ones = <span class="tok-number">0x0001000100010001</span>;
+    <span class="tok-keyword">let</span> product = <span class="tok-method">draw_lanes</span>(pixel) * (keep &amp; <span class="tok-number">255</span>);
+    <span class="tok-comment">// floor(n / 255) = (n + 1 + floor(n / 256)) &gt;&gt; 8 on 0..65025.</span>
+    <span class="tok-keyword">let</span> scaled = ((product + ones + ((product &gt;&gt; <span class="tok-number">8</span>) &amp; mask)) &gt;&gt; <span class="tok-number">8</span>) &amp; mask;
+    <span class="tok-keyword">let</span> sum = scaled + (source &amp; mask);
+    <span class="tok-keyword">let</span> full = ((sum &gt;&gt; <span class="tok-number">8</span>) &amp; ones) * <span class="tok-number">255</span>;
+    <span class="tok-keyword">let</span> value = (sum &amp; mask) | full;
+    <span class="tok-keyword">return</span> (value &amp; <span class="tok-number">0x00ff00ff</span>) | ((value &gt;&gt; <span class="tok-number">24</span>) &amp; <span class="tok-number">0xff00ff00</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">draw_brush</span>(native.<span class="tok-type">View</span> fmt, <span class="tok-type">SdlInk</span> ink, <span class="tok-type">bool</span> line) -&gt; <span class="tok-type">SdlBrush</span> {
+    <span class="tok-keyword">let</span> id = native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int."><span class="tok-method">u32</span></a>(fmt, <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> <span class="tok-type">bytes</span> = native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(fmt, <span class="tok-number">5</span>);
+    <span class="tok-keyword">if</span> ink.packed {
+        <span class="tok-keyword">return</span> <span class="tok-type">SdlBrush</span>(<span class="tok-type">bytes</span>, id, ink.color, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-type">bytes</span> == <span class="tok-number">1</span> || <span class="tok-type">bytes</span> == <span class="tok-number">2</span> || <span class="tok-type">bytes</span> == <span class="tok-number">4</span>, <span class="tok-number">false</span>, <span class="tok-number">0</span>);
+    }
+    <span class="tok-keyword">let</span> has_alpha = native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(fmt, <span class="tok-number">20</span>) != <span class="tok-number">0</span>;
+    <span class="tok-comment">// SDL picks RGB565 by the red mask alone. This also selects its</span>
+    <span class="tok-comment">// 5/6/5 channel math on RGBA5551, including for individual points.</span>
+    <span class="tok-keyword">let</span> rgb565 = <span class="tok-type">bytes</span> == <span class="tok-number">2</span> &amp;&amp; native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(fmt, <span class="tok-number">8</span>) == <span class="tok-number">0xf800</span>;
+    <span class="tok-keyword">let</span> supported = <span class="tok-type">bytes</span> == <span class="tok-number">4</span> || (<span class="tok-type">bytes</span> == <span class="tok-number">2</span> &amp;&amp; (line || rgb565 || !has_alpha));
+    <span class="tok-keyword">let</span> layout = <span class="tok-keyword">if</span> rgb565 { <span class="tok-number">565</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> <span class="tok-type">bytes</span> != <span class="tok-number">2</span> || !line { <span class="tok-number">0</span> }
+                 <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(fmt, <span class="tok-number">8</span>) == <span class="tok-number">0x7c00</span> { <span class="tok-number">555</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> };
+    <span class="tok-keyword">let</span> kind = <span class="tok-keyword">match</span> ink.mode {
+        <span class="tok-number">1</span> | <span class="tok-number">16</span> { <span class="tok-number">1</span> }
+        <span class="tok-number">2</span> | <span class="tok-number">32</span> { <span class="tok-number">2</span> }
+        <span class="tok-number">4</span> { <span class="tok-number">4</span> }
+        <span class="tok-number">8</span> { <span class="tok-number">8</span> }
+        _ { <span class="tok-number">0</span> }
+    };
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> color = ink.color &amp; <span class="tok-number">0xffffffff</span>;
+    <span class="tok-keyword">if</span> kind == <span class="tok-number">0</span> {
+        color = <span class="tok-method">draw_pack</span>(fmt, id, layout, color);
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> ink.mode == <span class="tok-number">1</span> || ink.mode == <span class="tok-number">2</span> {
+        <span class="tok-keyword">let</span> a = color &amp; <span class="tok-number">255</span>;
+        color = (((color &gt;&gt; <span class="tok-number">24</span>) * a / <span class="tok-number">255</span>) &lt;&lt; <span class="tok-number">24</span>) |
+                ((((color &gt;&gt; <span class="tok-number">16</span>) &amp; <span class="tok-number">255</span>) * a / <span class="tok-number">255</span>) &lt;&lt; <span class="tok-number">16</span>) |
+                ((((color &gt;&gt; <span class="tok-number">8</span>) &amp; <span class="tok-number">255</span>) * a / <span class="tok-number">255</span>) &lt;&lt; <span class="tok-number">8</span>) | a;
+    }
+    <span class="tok-comment">// Blend in destination byte order for RGBA8 in any layout. Additive</span>
+    <span class="tok-comment">// mode leaves the destination alpha intact, so add zero to that lane.</span>
+    <span class="tok-keyword">if</span> (kind == <span class="tok-number">1</span> || kind == <span class="tok-number">2</span>) &amp;&amp; <span class="tok-type">bytes</span> == <span class="tok-number">4</span> &amp;&amp; native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(fmt, <span class="tok-number">24</span>) == <span class="tok-number">0x08080808</span> {
+        <span class="tok-keyword">let</span> keep = <span class="tok-keyword">if</span> kind == <span class="tok-number">1</span> { <span class="tok-number">255</span> - (color &amp; <span class="tok-number">255</span>) } <span class="tok-keyword">else</span> { <span class="tok-number">255</span> };
+        <span class="tok-keyword">let</span> rgba = <span class="tok-keyword">if</span> kind == <span class="tok-number">1</span> { color } <span class="tok-keyword">else</span> { color &amp; <span class="tok-number">0xffffff00</span> };
+        <span class="tok-keyword">let</span> packed = <span class="tok-method">blit_pack</span>(fmt, id, rgba, <span class="tok-number">false</span>);
+        <span class="tok-keyword">if</span> keep == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlBrush</span>(<span class="tok-type">bytes</span>, id, packed, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">true</span>, <span class="tok-number">false</span>, <span class="tok-number">0</span>); }
+        <span class="tok-keyword">return</span> <span class="tok-type">SdlBrush</span>(<span class="tok-type">bytes</span>, id, <span class="tok-method">draw_lanes</span>(packed), kind, <span class="tok-number">0</span>, <span class="tok-number">true</span>, <span class="tok-number">true</span>, keep);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlBrush</span>(<span class="tok-type">bytes</span>, id, color, kind, layout, supported, <span class="tok-number">false</span>, <span class="tok-number">0</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">draw_channel</span>(<span class="tok-type">int</span> s, <span class="tok-type">int</span> d, <span class="tok-type">int</span> inv, <span class="tok-type">int</span> mode) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> a = s &amp; <span class="tok-number">255</span>;
+    <span class="tok-keyword">let</span> b = d &amp; <span class="tok-number">255</span>;
+    <span class="tok-comment">// Each product truncates separately. Combining the terms before</span>
+    <span class="tok-comment">// division changes the low bit of translucent strokes.</span>
+    <span class="tok-keyword">let</span> value = <span class="tok-keyword">match</span> mode {
+        <span class="tok-number">1</span> { a + inv * b / <span class="tok-number">255</span> }
+        <span class="tok-number">2</span> { a + b }
+        <span class="tok-number">4</span> { a * b / <span class="tok-number">255</span> }
+        _ { a * b / <span class="tok-number">255</span> + inv * b / <span class="tok-number">255</span> }
+    };
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> value &gt; <span class="tok-number">255</span> { <span class="tok-number">255</span> } <span class="tok-keyword">else</span> { value };
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">draw_converted</span>(native.<span class="tok-type">Buffer</span> dst, native.<span class="tok-type">View</span> fmt, <span class="tok-type">int</span> pos, <span class="tok-type">SdlBrush</span> brush) {
+    <span class="tok-keyword">let</span> src = brush.color;
+    <span class="tok-keyword">if</span> brush.mode == <span class="tok-number">0</span> {
+        <span class="tok-method">blit_put</span>(dst, pos, brush.<span class="tok-type">bytes</span>, src);
+        <span class="tok-keyword">return</span>;
+    }
+    <span class="tok-keyword">let</span> pixel = <span class="tok-method">blit_get</span>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(dst), pos, brush.<span class="tok-type">bytes</span>);
+    <span class="tok-keyword">let</span> d = <span class="tok-method">draw_unpack</span>(fmt, brush, pixel);
+    <span class="tok-keyword">let</span> inv = <span class="tok-number">255</span> - (src &amp; <span class="tok-number">255</span>);
+    <span class="tok-keyword">let</span> r = <span class="tok-method">draw_channel</span>(src &gt;&gt; <span class="tok-number">24</span>, d &gt;&gt; <span class="tok-number">24</span>, inv, brush.mode);
+    <span class="tok-keyword">let</span> g = <span class="tok-method">draw_channel</span>(src &gt;&gt; <span class="tok-number">16</span>, d &gt;&gt; <span class="tok-number">16</span>, inv, brush.mode);
+    <span class="tok-keyword">let</span> b = <span class="tok-method">draw_channel</span>(src &gt;&gt; <span class="tok-number">8</span>, d &gt;&gt; <span class="tok-number">8</span>, inv, brush.mode);
+    <span class="tok-keyword">let</span> a = <span class="tok-keyword">if</span> brush.mode == <span class="tok-number">1</span> { (src &amp; <span class="tok-number">255</span>) + inv * (d &amp; <span class="tok-number">255</span>) / <span class="tok-number">255</span> } <span class="tok-keyword">else</span> { d &amp; <span class="tok-number">255</span> };
+    <span class="tok-keyword">let</span> rgba = (r &lt;&lt; <span class="tok-number">24</span>) | (g &lt;&lt; <span class="tok-number">16</span>) | (b &lt;&lt; <span class="tok-number">8</span>) | a;
+    <span class="tok-method">blit_put</span>(dst, pos, brush.<span class="tok-type">bytes</span>, <span class="tok-method">draw_pack</span>(fmt, brush.format, brush.layout, rgba));
+}
+
+<span class="tok-comment">// Keep the two common 32-bit paths small enough to inline into each loop.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">draw_mark</span>(native.<span class="tok-type">Buffer</span> dst, native.<span class="tok-type">View</span> fmt, <span class="tok-type">int</span> pos, <span class="tok-type">SdlBrush</span> brush) {
+    <span class="tok-keyword">if</span> brush.mode == <span class="tok-number">0</span> &amp;&amp; brush.<span class="tok-type">bytes</span> == <span class="tok-number">4</span> {
+        native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order."><span class="tok-method">put_u32</span></a>(dst, pos, brush.color);
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> brush.wide {
+        <span class="tok-keyword">let</span> d = native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(dst), pos);
+        native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(dst, pos, <span class="tok-method">draw_wide</span>(d, brush.color, brush.keep));
+    } <span class="tok-keyword">else</span> {
+        <span class="tok-method">draw_converted</span>(dst, fmt, pos, brush);
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">draw_span</span>(native.<span class="tok-type">Buffer</span> dst, native.<span class="tok-type">View</span> fmt, <span class="tok-type">int</span> start, <span class="tok-type">int</span> count, <span class="tok-type">SdlBrush</span> brush) {
+    <span class="tok-keyword">if</span> brush.mode == <span class="tok-number">0</span> {
+        <span class="tok-method">paint_line</span>(dst, start, count, brush.<span class="tok-type">bytes</span>, brush.color);
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> brush.wide {
+        <span class="tok-keyword">let</span> row = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer."><span class="tok-method">region</span></a>(dst, start, count * <span class="tok-number">4</span>);
+        <span class="tok-keyword">let</span> old = native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(row);
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..native.<span class="tok-method">capacity</span>(row) / <span class="tok-number">4</span> {
+            <span class="tok-keyword">let</span> color = <span class="tok-method">draw_wide</span>(native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(old, i * <span class="tok-number">4</span>), brush.color, brush.keep);
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(row, i * <span class="tok-number">4</span>, color);
+        }
+    } <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+            <span class="tok-method">draw_converted</span>(dst, fmt, start + x * brush.<span class="tok-type">bytes</span>, brush);
+        }
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">draw_target</span>(native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlPlane</span> to, native.<span class="tok-type">View</span> fmt, <span class="tok-type">SdlRect</span> clip) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(fmt) &lt; <span class="tok-number">32</span> || !<span class="tok-method">sdl_rect_safe</span>(clip) || clip.x &lt; <span class="tok-number">0i64</span> || clip.y &lt; <span class="tok-number">0i64</span> ||
+       clip.w &lt; <span class="tok-number">0i64</span> || clip.h &lt; <span class="tok-number">0i64</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> <span class="tok-type">bytes</span> = native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(fmt, <span class="tok-number">5</span>);
+    <span class="tok-keyword">if</span> <span class="tok-type">bytes</span> &lt; <span class="tok-number">1</span> || <span class="tok-type">bytes</span> &gt; <span class="tok-number">16</span> || to.width &gt; <span class="tok-number">2147483647</span> || to.height &gt; <span class="tok-number">2147483647</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> row = to.width * <span class="tok-type">bytes</span>;
+    <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int."><span class="tok-method">i64_bits</span></a>(clip.x + clip.w) &lt;= to.width &amp;&amp; math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(clip.y + clip.h) &lt;= to.height &amp;&amp;
+           row &lt;= to.pitch &amp;&amp; <span class="tok-method">holds_rows</span>(native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(dst), to.pitch, row, to.height);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">draw_at</span>(<span class="tok-type">SdlPlane</span> to, <span class="tok-type">int</span> <span class="tok-type">bytes</span>, <span class="tok-type">i64</span> x, <span class="tok-type">i64</span> y) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(y) * to.pitch + math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(x) * <span class="tok-type">bytes</span>;
+}
+
+<span class="tok-comment">// Status 1 means a visible pixel uses an unsupported format. Status 2</span>
+<span class="tok-comment">// means the storage or list is invalid. Empty clips are successful no-ops.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_draw_points</span>(native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlPlane</span> to, native.<span class="tok-type">View</span> fmt, <span class="tok-type">SdlRect</span> clip,
+                          native.<span class="tok-type">View</span> points, <span class="tok-type">SdlInk</span> ink) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(points) % <span class="tok-number">8</span> != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-number">2</span>; }
+    <span class="tok-keyword">if</span> <span class="tok-method">empty_i</span>(clip) || native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(points) == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">if</span> !<span class="tok-method">draw_target</span>(dst, to, fmt, clip) { <span class="tok-keyword">return</span> <span class="tok-number">2</span>; }
+    <span class="tok-keyword">let</span> brush = <span class="tok-method">draw_brush</span>(fmt, ink, <span class="tok-number">false</span>);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..native.<span class="tok-method">length</span>(points) / <span class="tok-number">8</span> {
+        <span class="tok-keyword">let</span> x = native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64."><span class="tok-method">i32</span></a>(points, i * <span class="tok-number">8</span>);
+        <span class="tok-keyword">let</span> y = native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(points, i * <span class="tok-number">8</span> + <span class="tok-number">4</span>);
+        <span class="tok-keyword">if</span> <span class="tok-method">sides_i</span>(clip, x, y) != <span class="tok-number">0</span> { <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">if</span> !brush.supported { <span class="tok-keyword">return</span> <span class="tok-number">1</span>; }
+        <span class="tok-method">draw_mark</span>(dst, fmt, <span class="tok-method">draw_at</span>(to, brush.<span class="tok-type">bytes</span>, x, y), brush);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_blend_rects</span>(native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlPlane</span> to, native.<span class="tok-type">View</span> fmt, <span class="tok-type">SdlRect</span> clip,
+                          native.<span class="tok-type">View</span> rects, <span class="tok-type">SdlInk</span> ink) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(rects) % <span class="tok-number">16</span> != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-number">2</span>; }
+    <span class="tok-keyword">if</span> <span class="tok-method">empty_i</span>(clip) || native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(rects) == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">if</span> !<span class="tok-method">draw_target</span>(dst, to, fmt, clip) { <span class="tok-keyword">return</span> <span class="tok-number">2</span>; }
+    <span class="tok-keyword">let</span> brush = <span class="tok-method">draw_brush</span>(fmt, ink, <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> status = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..native.<span class="tok-method">length</span>(rects) / <span class="tok-number">16</span> {
+        <span class="tok-keyword">let</span> at = i * <span class="tok-number">16</span>;
+        <span class="tok-keyword">let</span> r = <span class="tok-type">SdlRect</span>(native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(rects, at), native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(rects, at + <span class="tok-number">4</span>),
+                        native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(rects, at + <span class="tok-number">8</span>), native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(rects, at + <span class="tok-number">12</span>));
+        <span class="tok-keyword">if</span> !<span class="tok-method">sdl_rect_safe</span>(r) {
+            status = <span class="tok-number">4</span>;
+            <span class="tok-keyword">continue</span>;
+        }
+        <span class="tok-keyword">let</span> hit = <span class="tok-method">sdl_rect_intersection</span>(clip, r);
+        <span class="tok-keyword">if</span> !hit.found { <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">if</span> !brush.supported { <span class="tok-keyword">return</span> <span class="tok-number">1</span>; }
+        <span class="tok-keyword">let</span> p = hit.value;
+        <span class="tok-keyword">let</span> offset = <span class="tok-method">draw_at</span>(to, brush.<span class="tok-type">bytes</span>, p.x, p.y);
+        <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..math.<span class="tok-method">i64_bits</span>(p.h) {
+            <span class="tok-method">draw_span</span>(dst, fmt, offset + y * to.pitch, math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(p.w), brush);
+        }
+    }
+    <span class="tok-keyword">return</span> status;
+}
+
+<span class="tok-comment">// The default SDL software renderer uses integer Bresenham steps. When</span>
+<span class="tok-comment">// a sample falls exactly halfway both coordinates advance. This</span>
+<span class="tok-comment">// matters for half-way pixels in lines drawn in the reverse direction.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">draw_segment</span>(native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlPlane</span> to, native.<span class="tok-type">View</span> fmt, <span class="tok-type">SdlLine</span> line,
+                <span class="tok-type">SdlBrush</span> brush, <span class="tok-type">bool</span> last) {
+    <span class="tok-keyword">let</span> dx = math.<a class="code-ref" href="../../../../module-math.html#math.magnitude" title="Return the absolute size of a signed integer as an unsigned int."><span class="tok-method">magnitude</span></a>(line.x2 - line.x1);
+    <span class="tok-keyword">let</span> dy = math.<a class="code-ref" href="../../../../module-math.html#math.magnitude" title="Return the absolute size of a signed integer as an unsigned int." tabindex="-1"><span class="tok-method">magnitude</span></a>(line.y2 - line.y1);
+    <span class="tok-keyword">let</span> major = <span class="tok-keyword">if</span> dx &gt;= dy { dx } <span class="tok-keyword">else</span> { dy };
+    <span class="tok-keyword">let</span> minor = <span class="tok-keyword">if</span> dx &gt;= dy { dy } <span class="tok-keyword">else</span> { dx };
+    <span class="tok-keyword">let</span> count = <span class="tok-keyword">if</span> last { major + <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { major };
+    <span class="tok-keyword">if</span> count == <span class="tok-number">0</span> { <span class="tok-keyword">return</span>; }
+    <span class="tok-keyword">if</span> dy == <span class="tok-number">0</span> {
+        <span class="tok-keyword">let</span> first = <span class="tok-keyword">if</span> line.x1 &lt;= line.x2 { line.x1 } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> last { line.x2 } <span class="tok-keyword">else</span> { line.x2 + <span class="tok-number">1i64</span> };
+        <span class="tok-method">draw_span</span>(dst, fmt, <span class="tok-method">draw_at</span>(to, brush.<span class="tok-type">bytes</span>, first, line.y1), count, brush);
+        <span class="tok-keyword">return</span>;
+    }
+    <span class="tok-comment">// Step in bytes, with negative strides represented modulo 2^64.</span>
+    <span class="tok-comment">// Clipping keeps every sampled offset within the checked plane.</span>
+    <span class="tok-keyword">let</span> sx = <span class="tok-keyword">if</span> line.x2 &lt; line.x1 { math.<a class="code-ref" href="../../../../module-math.html#math.wrapping_sub" title="Compute unsigned subtraction modulo 2⁶⁴, wrapping through the maximum value on underflow."><span class="tok-method">wrapping_sub</span></a>(<span class="tok-number">0</span>, brush.<span class="tok-type">bytes</span>) } <span class="tok-keyword">else</span> { brush.<span class="tok-type">bytes</span> };
+    <span class="tok-keyword">let</span> sy = <span class="tok-keyword">if</span> line.y2 &lt; line.y1 { math.<a class="code-ref" href="../../../../module-math.html#math.wrapping_sub" title="Compute unsigned subtraction modulo 2⁶⁴, wrapping through the maximum value on underflow." tabindex="-1"><span class="tok-method">wrapping_sub</span></a>(<span class="tok-number">0</span>, to.pitch) } <span class="tok-keyword">else</span> { to.pitch };
+    <span class="tok-keyword">let</span> straight = <span class="tok-keyword">if</span> dx &gt;= dy { sx } <span class="tok-keyword">else</span> { sy };
+    <span class="tok-keyword">let</span> diagonal = math.<a class="code-ref" href="../../../../module-math.html#math.wrapping_add" title="Compute unsigned addition modulo 2⁶⁴."><span class="tok-method">wrapping_add</span></a>(sx, sy);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> offset = <span class="tok-method">draw_at</span>(to, brush.<span class="tok-type">bytes</span>, line.x1, line.y1);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> error = major / <span class="tok-number">2</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+        <span class="tok-method">draw_mark</span>(dst, fmt, offset, brush);
+        <span class="tok-comment">// error stays below major, which fits a positive SDL int.</span>
+        <span class="tok-keyword">let</span> next = error + minor;
+        <span class="tok-keyword">let</span> both = next &gt;= major;
+        offset = math.<a class="code-ref" href="../../../../module-math.html#math.wrapping_add" title="Compute unsigned addition modulo 2⁶⁴." tabindex="-1"><span class="tok-method">wrapping_add</span></a>(offset, <span class="tok-keyword">if</span> both { diagonal } <span class="tok-keyword">else</span> { straight });
+        error = <span class="tok-keyword">if</span> both { next - major } <span class="tok-keyword">else</span> { next };
+    }
+}
+
+<span class="tok-comment">// A single line always includes the last sample. In a strip the next</span>
+<span class="tok-comment">// segment owns the joint, except at the edge of the clip rectangle. Only</span>
+<span class="tok-comment">// an open strip needs a final point. Match SDL&#39;s distinct zero-length</span>
+<span class="tok-comment">// behavior for packed and blended draws.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_draw_lines</span>(native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlPlane</span> to, native.<span class="tok-type">View</span> fmt, <span class="tok-type">SdlRect</span> clip,
+                         native.<span class="tok-type">View</span> points, <span class="tok-type">SdlInk</span> ink, <span class="tok-type">bool</span> strip) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> n = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(points) / <span class="tok-number">8</span>;
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(points) % <span class="tok-number">8</span> != <span class="tok-number">0</span> || (!strip &amp;&amp; n != <span class="tok-number">2</span>) { <span class="tok-keyword">return</span> <span class="tok-number">2</span>; }
+    <span class="tok-keyword">if</span> <span class="tok-method">empty_i</span>(clip) || n &lt; <span class="tok-number">2</span> { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">if</span> !<span class="tok-method">draw_target</span>(dst, to, fmt, clip) { <span class="tok-keyword">return</span> <span class="tok-number">2</span>; }
+    <span class="tok-keyword">let</span> brush = <span class="tok-method">draw_brush</span>(fmt, ink, <span class="tok-number">true</span>);
+    <span class="tok-keyword">if</span> !brush.supported { <span class="tok-keyword">return</span> <span class="tok-number">1</span>; }
+    <span class="tok-keyword">let</span> first_x = native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(points, <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> first_y = native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(points, <span class="tok-number">4</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> x = first_x;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> y = first_y;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">1</span>..n {
+        <span class="tok-keyword">let</span> next_x = native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(points, i * <span class="tok-number">8</span>);
+        <span class="tok-keyword">let</span> next_y = native.<a class="code-ref" href="../../../../module-native.html#native.i32" title="Load a signed host-order 32-bit field as i64." tabindex="-1"><span class="tok-method">i32</span></a>(points, i * <span class="tok-number">8</span> + <span class="tok-number">4</span>);
+        <span class="tok-keyword">let</span> line = <span class="tok-method">sdl_rect_line</span>(clip, x, y, next_x, next_y);
+        <span class="tok-keyword">if</span> line.hit {
+            <span class="tok-keyword">let</span> singleton = ink.packed &amp;&amp; line.x1 == line.x2 &amp;&amp; line.y1 == line.y2;
+            <span class="tok-keyword">let</span> last = !strip || singleton || line.x2 != next_x || line.y2 != next_y;
+            <span class="tok-method">draw_segment</span>(dst, to, fmt, line, brush, last);
+        }
+        x = next_x;
+        y = next_y;
+    }
+    <span class="tok-keyword">if</span> strip &amp;&amp; (x != first_x || y != first_y) &amp;&amp; <span class="tok-method">sides_i</span>(clip, x, y) == <span class="tok-number">0</span> {
+        <span class="tok-keyword">let</span> end = <span class="tok-method">draw_brush</span>(fmt, ink, <span class="tok-number">false</span>);
+        <span class="tok-comment">// SDL_BlendLines ignores the return value of SDL_BlendPoint but</span>
+        <span class="tok-comment">// its unsupported-format error is still observable by the caller.</span>
+        <span class="tok-keyword">if</span> !end.supported { <span class="tok-keyword">return</span> <span class="tok-number">3</span>; }
+        <span class="tok-method">draw_mark</span>(dst, fmt, <span class="tok-method">draw_at</span>(to, end.<span class="tok-type">bytes</span>, x, y), end);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

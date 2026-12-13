@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/iostream.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/iostream.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/iostream.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-comment">// SDL&#39;s fixed and growable memory streams share this byte cursor. Use integers</span>
+<span class="tok-comment">// even for empty streams. A seek must never create an out-of-range pointer.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_io_seek</span>(<span class="tok-type">int</span> length, <span class="tok-type">int</span> position, <span class="tok-type">i64</span> offset, <span class="tok-type">int</span> origin) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">if</span> length &gt; <span class="tok-number">0x7fffffffffffffff</span> || position &gt; length || origin &gt; <span class="tok-number">2</span> { <span class="tok-keyword">return</span> -<span class="tok-number">1i64</span>; }
+    <span class="tok-keyword">let</span> start = <span class="tok-keyword">if</span> origin == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> origin == <span class="tok-number">1</span> { position } <span class="tok-keyword">else</span> { length };
+    <span class="tok-keyword">let</span> step = math.<a class="code-ref" href="../../../../module-math.html#math.magnitude" title="Return the absolute size of a signed integer as an unsigned int."><span class="tok-method">magnitude</span></a>(offset);
+    <span class="tok-keyword">if</span> offset &lt; <span class="tok-number">0i64</span> {
+        <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> step &gt;= start { <span class="tok-number">0i64</span> } <span class="tok-keyword">else</span> { math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64."><span class="tok-method">i64_from_bits</span></a>(start - step) };
+    }
+    <span class="tok-keyword">if</span> step &gt;= length - start { <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(length); }
+    <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(start + step);
+}
+
+<span class="tok-comment">// Return the size of the backing allocation, not the file length. Grow in</span>
+<span class="tok-comment">// whole chunks and leave room for a terminator even for an exact multiple.</span>
+<span class="tok-comment">// The caller supplies its allocation ceiling so this also works on wasm32.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_io_capacity</span>(<span class="tok-type">int</span> capacity, <span class="tok-type">int</span> position, <span class="tok-type">int</span> size, <span class="tok-type">int</span> chunk, <span class="tok-type">int</span> limit) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> position &gt; capacity || capacity &gt; limit || size &gt; limit - position { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">if</span> size &lt;= capacity - position { <span class="tok-keyword">return</span> capacity; }
+    <span class="tok-keyword">let</span> block = <span class="tok-keyword">if</span> chunk == <span class="tok-number">0</span> { <span class="tok-number">1024</span> } <span class="tok-keyword">else</span> { chunk };
+    <span class="tok-keyword">let</span> target = position + size;
+    <span class="tok-comment">// Appending a byte at a time still takes a linear amount of copying.</span>
+    <span class="tok-comment">// Fall back to the smallest usable multiple near the allocation limit.</span>
+    <span class="tok-keyword">if</span> capacity / <span class="tok-number">2</span> &lt;= limit - capacity {
+        <span class="tok-keyword">let</span> preferred = capacity + capacity / <span class="tok-number">2</span>;
+        <span class="tok-keyword">if</span> preferred &gt; target {
+            <span class="tok-keyword">let</span> padding = block - preferred % block;
+            <span class="tok-keyword">if</span> padding &lt;= limit - preferred { <span class="tok-keyword">return</span> preferred + padding; }
+        }
+    }
+    <span class="tok-keyword">let</span> extra = block - target % block;
+    <span class="tok-keyword">if</span> extra &gt; limit - target { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">return</span> target + extra;
+}
+
+<span class="tok-comment">// Status uses SDL_IOStatus values READY, ERROR, EOF. A short read returns</span>
+<span class="tok-comment">// all available bytes with EOF. A short fixed write still commits its prefix.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlIoResult</span>(<span class="tok-type">int</span> position, <span class="tok-type">int</span> length, <span class="tok-type">int</span> count, <span class="tok-type">int</span> status);
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_io_read</span>(native.<span class="tok-type">Buffer</span> dst, native.<span class="tok-type">View</span> source, <span class="tok-type">int</span> position) -&gt; <span class="tok-type">SdlIoResult</span> {
+    <span class="tok-keyword">let</span> length = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(source);
+    <span class="tok-keyword">if</span> position &gt; length { <span class="tok-keyword">return</span> <span class="tok-type">SdlIoResult</span>(position, length, <span class="tok-number">0</span>, <span class="tok-number">1</span>); }
+    <span class="tok-keyword">let</span> available = length - position;
+    <span class="tok-keyword">let</span> requested = native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(dst);
+    <span class="tok-keyword">let</span> count = <span class="tok-keyword">if</span> requested &gt; available { available } <span class="tok-keyword">else</span> { requested };
+    <span class="tok-keyword">if</span> !native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges."><span class="tok-keyword">copy</span></a>(dst, <span class="tok-number">0</span>, source, position, count) { <span class="tok-keyword">return</span> <span class="tok-type">SdlIoResult</span>(position, length, <span class="tok-number">0</span>, <span class="tok-number">1</span>); }
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlIoResult</span>(position + count, length, count, <span class="tok-keyword">if</span> count == requested { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2</span> });
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_io_write</span>(native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">int</span> length, <span class="tok-type">int</span> position, native.<span class="tok-type">View</span> source,
+                       <span class="tok-type">bool</span> dynamic) -&gt; <span class="tok-type">SdlIoResult</span> {
+    <span class="tok-keyword">let</span> capacity = native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(dst);
+    <span class="tok-keyword">if</span> position &gt; length || length &gt; capacity { <span class="tok-keyword">return</span> <span class="tok-type">SdlIoResult</span>(position, length, <span class="tok-number">0</span>, <span class="tok-number">1</span>); }
+    <span class="tok-keyword">let</span> available = (<span class="tok-keyword">if</span> dynamic { capacity } <span class="tok-keyword">else</span> { length }) - position;
+    <span class="tok-keyword">let</span> requested = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(source);
+    <span class="tok-keyword">if</span> dynamic &amp;&amp; requested &gt; available { <span class="tok-keyword">return</span> <span class="tok-type">SdlIoResult</span>(position, length, <span class="tok-number">0</span>, <span class="tok-number">1</span>); }
+    <span class="tok-keyword">let</span> count = <span class="tok-keyword">if</span> requested &gt; available { available } <span class="tok-keyword">else</span> { requested };
+    <span class="tok-keyword">if</span> !native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(dst, position, source, <span class="tok-number">0</span>, count) { <span class="tok-keyword">return</span> <span class="tok-type">SdlIoResult</span>(position, length, <span class="tok-number">0</span>, <span class="tok-number">1</span>); }
+    <span class="tok-keyword">let</span> next = position + count;
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlIoResult</span>(next, <span class="tok-keyword">if</span> next &gt; length { next } <span class="tok-keyword">else</span> { length }, count,
+                       <span class="tok-keyword">if</span> count == requested { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> });
+}
+
+<span class="tok-comment">// Signed and unsigned streams carry the same bits. The adapter zeroes its</span>
+<span class="tok-comment">// scalar buffer before a read so a partial word keeps any bytes received.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_io_integer</span>(native.<span class="tok-type">View</span> <span class="tok-type">bytes</span>, <span class="tok-type">bool</span> big) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> swap = big == native.<a class="code-ref" href="../../../../module-native.html#native.little_endian" title="Test whether the target stores the least significant byte first."><span class="tok-method">little_endian</span></a>();
+    <span class="tok-keyword">match</span> native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(<span class="tok-type">bytes</span>) {
+        <span class="tok-number">1</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(<span class="tok-type">bytes</span>, <span class="tok-number">0</span>); }
+        <span class="tok-number">2</span> {
+            <span class="tok-keyword">let</span> value = native.<a class="code-ref" href="../../../../module-native.html#native.u16" title="Read an unsigned 16-bit value in host order and widen it to int."><span class="tok-method">u16</span></a>(<span class="tok-type">bytes</span>, <span class="tok-number">0</span>);
+            <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> swap { math.<a class="code-ref" href="../../../../module-math.html#math.swap_bytes16" title="Reverse the two bytes of the low 16 bits, returning an unsigned value with all higher bits clear."><span class="tok-method">swap_bytes16</span></a>(value) } <span class="tok-keyword">else</span> { value };
+        }
+        <span class="tok-number">4</span> {
+            <span class="tok-keyword">let</span> value = native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int."><span class="tok-method">u32</span></a>(<span class="tok-type">bytes</span>, <span class="tok-number">0</span>);
+            <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> swap { math.<a class="code-ref" href="../../../../module-math.html#math.swap_bytes32" title="Reverse the four bytes of the low 32 bits."><span class="tok-method">swap_bytes32</span></a>(value) } <span class="tok-keyword">else</span> { value };
+        }
+        <span class="tok-number">8</span> {
+            <span class="tok-keyword">let</span> value = native.<a class="code-ref" href="../../../../module-native.html#native.u64" title="Load eight bytes as an unsigned int using host order."><span class="tok-method">u64</span></a>(<span class="tok-type">bytes</span>, <span class="tok-number">0</span>);
+            <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> swap { math.<a class="code-ref" href="../../../../module-math.html#math.swap_bytes64" title="Reverse all eight bytes of a 64-bit integer."><span class="tok-method">swap_bytes64</span></a>(value) } <span class="tok-keyword">else</span> { value };
+        }
+        _ { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    }
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_io_put</span>(native.<span class="tok-type">Buffer</span> <span class="tok-type">bytes</span>, <span class="tok-type">int</span> value, <span class="tok-type">bool</span> big) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> swap = big == native.<a class="code-ref" href="../../../../module-native.html#native.little_endian" title="Test whether the target stores the least significant byte first." tabindex="-1"><span class="tok-method">little_endian</span></a>();
+    <span class="tok-keyword">match</span> native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(<span class="tok-type">bytes</span>) {
+        <span class="tok-number">1</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte."><span class="tok-method">put_u8</span></a>(<span class="tok-type">bytes</span>, <span class="tok-number">0</span>, value); }
+        <span class="tok-number">2</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../../module-native.html#native.put_u16" title="Store the low 16 bits of an integer in two bytes in host order."><span class="tok-method">put_u16</span></a>(<span class="tok-type">bytes</span>, <span class="tok-number">0</span>, <span class="tok-keyword">if</span> swap { math.<a class="code-ref" href="../../../../module-math.html#math.swap_bytes16" title="Reverse the two bytes of the low 16 bits, returning an unsigned value with all higher bits clear." tabindex="-1"><span class="tok-method">swap_bytes16</span></a>(value) } <span class="tok-keyword">else</span> { value }); }
+        <span class="tok-number">4</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order."><span class="tok-method">put_u32</span></a>(<span class="tok-type">bytes</span>, <span class="tok-number">0</span>, <span class="tok-keyword">if</span> swap { math.<a class="code-ref" href="../../../../module-math.html#math.swap_bytes32" title="Reverse the four bytes of the low 32 bits." tabindex="-1"><span class="tok-method">swap_bytes32</span></a>(value) } <span class="tok-keyword">else</span> { value }); }
+        <span class="tok-number">8</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../../module-native.html#native.put_u64" title="Write all 64 bits of an int to eight consecutive bytes in host order."><span class="tok-method">put_u64</span></a>(<span class="tok-type">bytes</span>, <span class="tok-number">0</span>, <span class="tok-keyword">if</span> swap { math.<a class="code-ref" href="../../../../module-math.html#math.swap_bytes64" title="Reverse all eight bytes of a 64-bit integer." tabindex="-1"><span class="tok-method">swap_bytes64</span></a>(value) } <span class="tok-keyword">else</span> { value }); }
+        _ { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    }
+}
+
+<span class="tok-comment">// The SDK accepts explicit byte orders on all targets. Keep a zero width for</span>
+<span class="tok-comment">// unknown names and for a signed format used with an unsigned operation.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlIoWord</span>(<span class="tok-type">int</span> width, <span class="tok-type">bool</span> big);
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_io_word</span>(native.<span class="tok-type">View</span> name, <span class="tok-type">bool</span> signed) -&gt; <span class="tok-type">SdlIoWord</span> {
+    <span class="tok-keyword">let</span> size = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(name);
+    <span class="tok-keyword">if</span> size != <span class="tok-number">2</span> &amp;&amp; size != <span class="tok-number">5</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlIoWord</span>(<span class="tok-number">0</span>, <span class="tok-number">false</span>); }
+    <span class="tok-keyword">let</span> prefix = <span class="tok-keyword">if</span> signed { <span class="tok-number">105</span> } <span class="tok-keyword">else</span> { <span class="tok-number">117</span> };
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(name, <span class="tok-number">0</span>) != prefix { <span class="tok-keyword">return</span> <span class="tok-type">SdlIoWord</span>(<span class="tok-number">0</span>, <span class="tok-number">false</span>); }
+    <span class="tok-keyword">if</span> size == <span class="tok-number">2</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlIoWord</span>(<span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(name, <span class="tok-number">1</span>) == <span class="tok-number">56</span> { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> }, <span class="tok-number">false</span>); }
+    <span class="tok-keyword">let</span> order = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size."><span class="tok-method">slice</span></a>(name, <span class="tok-number">3</span>, <span class="tok-number">2</span>);
+    <span class="tok-keyword">let</span> big = native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents."><span class="tok-method">equal</span></a>(order, b<span class="tok-string">&quot;be&quot;</span>);
+    <span class="tok-keyword">if</span> !big &amp;&amp; !native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(order, b<span class="tok-string">&quot;le&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-type">SdlIoWord</span>(<span class="tok-number">0</span>, <span class="tok-number">false</span>); }
+    <span class="tok-keyword">let</span> width = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(name, <span class="tok-number">1</span>, <span class="tok-number">2</span>);
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(width, b<span class="tok-string">&quot;16&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-type">SdlIoWord</span>(<span class="tok-number">2</span>, big); }
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(width, b<span class="tok-string">&quot;32&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-type">SdlIoWord</span>(<span class="tok-number">4</span>, big); }
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(width, b<span class="tok-string">&quot;64&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-type">SdlIoWord</span>(<span class="tok-number">8</span>, big); }
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlIoWord</span>(<span class="tok-number">0</span>, <span class="tok-number">false</span>);
+}
+
+<span class="tok-comment">// A value fits when this operation reproduces its original 64 bits. This</span>
+<span class="tok-comment">// also turns a signed short word read from a file into a full RustV i64.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_io_extend</span>(<span class="tok-type">int</span> value, <span class="tok-type">int</span> width, <span class="tok-type">bool</span> signed) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> width == <span class="tok-number">8</span> { <span class="tok-keyword">return</span> value; }
+    <span class="tok-keyword">if</span> width != <span class="tok-number">1</span> &amp;&amp; width != <span class="tok-number">2</span> &amp;&amp; width != <span class="tok-number">4</span> { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">let</span> mask = <span class="tok-number">0xffffffffffffffff</span> &gt;&gt; (<span class="tok-number">64</span> - width * <span class="tok-number">8</span>);
+    <span class="tok-keyword">let</span> low = value &amp; mask;
+    <span class="tok-keyword">if</span> signed &amp;&amp; low &gt; mask &gt;&gt; <span class="tok-number">1</span> { <span class="tok-keyword">return</span> low | (<span class="tok-number">0xffffffffffffffff</span> ^ mask); }
+    <span class="tok-keyword">return</span> low;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

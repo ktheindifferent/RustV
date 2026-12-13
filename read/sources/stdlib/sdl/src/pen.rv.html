@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/pen.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/pen.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/pen.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+
+<span class="tok-comment">// SDL stylus input. Operation codes are shared with RV_PenKind in the</span>
+<span class="tok-comment">// adapter. Positions are window pixels. A pressure update may produce</span>
+<span class="tok-comment">// touch motion even if the tip itself has not moved.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlPenCommand</span>(<span class="tok-type">int</span> kind, <span class="tok-type">int</span> index, <span class="tok-type">SdlPoint2</span> position, <span class="tok-type">f32</span> value,
+                          <span class="tok-type">bool</span> down, <span class="tok-type">bool</span> eraser, <span class="tok-type">bool</span> immediate);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlPenChange</span>(<span class="tok-type">int</span> flags, <span class="tok-type">SdlPoint2</span> position, <span class="tok-type">f32</span> value, <span class="tok-type">bool</span> send,
+                         <span class="tok-type">bool</span> pending, <span class="tok-type">bool</span> enter);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlPenRoute</span>(<span class="tok-type">SdlPoint2</span> normalized, <span class="tok-type">int</span> mouse_button, <span class="tok-type">bool</span> move_pointer,
+                        <span class="tok-type">bool</span> touch, <span class="tok-type">bool</span> touch_motion);
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_pen_capability</span>(<span class="tok-type">int</span> axis) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-comment">// SDL 3.4 only maps pressure through slider to capabilities here.</span>
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> axis &lt;= <span class="tok-number">5</span> { <span class="tok-number">1</span> &lt;&lt; axis } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">pen_flag</span>(<span class="tok-type">int</span> flags, <span class="tok-type">int</span> mask, <span class="tok-type">bool</span> enabled) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> enabled { flags | mask } <span class="tok-keyword">else</span> { flags &amp; ~mask };
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_pen_change</span>(<span class="tok-type">int</span> flags, <span class="tok-type">SdlPoint2</span> position, <span class="tok-type">f32</span> before, <span class="tok-type">bool</span> pending,
+                         <span class="tok-type">SdlPenCommand</span> input) -&gt; <span class="tok-type">SdlPenChange</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> next = <span class="tok-type">SdlPenChange</span>(flags, position, before, <span class="tok-number">false</span>, pending, <span class="tok-number">false</span>);
+    <span class="tok-comment">// 0 tip, 1 axis, 2 motion, 3 barrel button, 4 tablet proximity.</span>
+    <span class="tok-keyword">if</span> input.kind == <span class="tok-number">0</span> {
+        <span class="tok-keyword">let</span> contact = <span class="tok-method">pen_flag</span>(flags, <span class="tok-number">1</span>, input.down);
+        next.flags = <span class="tok-method">pen_flag</span>(contact, <span class="tok-number">0x40000000</span>, input.eraser);
+        next.send = next.flags != flags;
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> input.kind == <span class="tok-number">1</span> {
+        next.send = input.index &lt; <span class="tok-number">7</span> &amp;&amp; before != input.value;
+        <span class="tok-keyword">if</span> next.send { next.value = input.value; }
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> input.kind == <span class="tok-number">2</span> || input.kind == <span class="tok-number">3</span> {
+        <span class="tok-keyword">if</span> input.kind == <span class="tok-number">3</span> &amp;&amp; (input.index == <span class="tok-number">0</span> || input.index &gt; <span class="tok-number">5</span>) { <span class="tok-keyword">return</span> next; }
+        <span class="tok-comment">// Motion or a button cancels a pending departure. Synthesize a</span>
+        <span class="tok-comment">// proximity event before reporting input from a newly seen pen.</span>
+        next.pending = <span class="tok-number">false</span>;
+        <span class="tok-keyword">if</span> !pending &amp;&amp; (flags &amp; <span class="tok-number">0x80000000</span>) == <span class="tok-number">0</span> {
+            next.flags = flags | <span class="tok-number">0x80000000</span>;
+            next.enter = <span class="tok-number">true</span>;
+        }
+        <span class="tok-keyword">if</span> input.kind == <span class="tok-number">2</span> {
+            next.send = position.x != input.position.x || position.y != input.position.y;
+            <span class="tok-keyword">if</span> next.send { next.position = input.position; }
+        } <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">let</span> updated = <span class="tok-method">pen_flag</span>(next.flags, <span class="tok-number">1</span> &lt;&lt; input.index, input.down);
+            next.send = updated != next.flags;
+            next.flags = updated;
+        }
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> input.kind == <span class="tok-number">4</span> {
+        next.pending = !input.down &amp;&amp; !input.immediate;
+        <span class="tok-keyword">if</span> !next.pending {
+            next.flags = <span class="tok-method">pen_flag</span>(flags, <span class="tok-number">0x80000000</span>, input.down);
+            next.send = next.flags != flags;
+        }
+    }
+    <span class="tok-keyword">return</span> next;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_pen_owner</span>(<span class="tok-type">int</span> owner, <span class="tok-type">int</span> pen, <span class="tok-type">bool</span> down) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> down &amp;&amp; owner == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> pen; }
+    <span class="tok-keyword">if</span> !down &amp;&amp; owner == pen { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">return</span> owner;
+}
+
+<span class="tok-comment">// Only the active pen emits touch input. Hovering can still drive the</span>
+<span class="tok-comment">// mouse when no pen is touching. SDL buttons 1 and 2 map to right and</span>
+<span class="tok-comment">// middle, followed by the two auxiliary mouse buttons.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_pen_route</span>(<span class="tok-type">int</span> owner, <span class="tok-type">int</span> pen, <span class="tok-type">SdlPenCommand</span> input, <span class="tok-type">SdlPoint2</span> position,
+                        <span class="tok-type">SdlPoint2</span> size, <span class="tok-type">bool</span> mouse_events, <span class="tok-type">bool</span> touch_events) -&gt; <span class="tok-type">SdlPenRoute</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> route = <span class="tok-type">SdlPenRoute</span>(<span class="tok-type">SdlPoint2</span>(<span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>), <span class="tok-number">0</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>);
+    <span class="tok-keyword">if</span> owner != <span class="tok-number">0</span> &amp;&amp; owner != pen { <span class="tok-keyword">return</span> route; }
+    <span class="tok-keyword">if</span> input.kind == <span class="tok-number">0</span> {
+        route.move_pointer = mouse_events &amp;&amp; input.down &amp;&amp; owner == <span class="tok-number">0</span>;
+        <span class="tok-keyword">if</span> route.move_pointer || (mouse_events &amp;&amp; !input.down &amp;&amp; owner == pen) {
+            route.mouse_button = <span class="tok-number">1</span>;
+        }
+        route.touch = touch_events;
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> input.kind == <span class="tok-number">1</span> {
+        route.touch_motion = touch_events &amp;&amp; owner == pen &amp;&amp; input.index == <span class="tok-number">0</span>;
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> input.kind == <span class="tok-number">2</span> {
+        route.move_pointer = mouse_events;
+        route.touch_motion = touch_events &amp;&amp; owner == pen;
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> input.kind == <span class="tok-number">3</span> &amp;&amp; mouse_events {
+        <span class="tok-keyword">if</span> input.index == <span class="tok-number">1</span> { route.mouse_button = <span class="tok-number">3</span>; }
+        <span class="tok-keyword">if</span> input.index == <span class="tok-number">2</span> { route.mouse_button = <span class="tok-number">2</span>; }
+        <span class="tok-keyword">if</span> input.index == <span class="tok-number">3</span> || input.index == <span class="tok-number">4</span> { route.mouse_button = input.index + <span class="tok-number">1</span>; }
+    }
+    <span class="tok-keyword">if</span> route.touch || route.touch_motion {
+        route.normalized = <span class="tok-type">SdlPoint2</span>(position.x / size.x, position.y / size.y);
+    }
+    <span class="tok-keyword">return</span> route;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

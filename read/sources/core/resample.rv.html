@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>core/resample.rv · RustV 0.0.2</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/core/resample.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Source file</div><h1 class="read-file">core/resample.rv</h1><pre><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Pixel centers are integers. A filter window describes one output pixel</span>
+<span class="tok-comment">// along one axis. Keep weights unnormalized for two-dimensional products.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">enum</span> <span class="tok-type">Filter</span> { <span class="tok-type">Nearest</span>, <span class="tok-type">Linear</span>, <span class="tok-type">Cubic</span>, <span class="tok-type">Lanczos3</span> }
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Window</span>(<span class="tok-type">int</span> extent, <span class="tok-type">int</span> count, <span class="tok-type">f64</span> center, <span class="tok-type">f64</span> first, <span class="tok-type">f64</span> step, <span class="tok-type">Filter</span> filter);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Tap</span>(<span class="tok-type">int</span> index, <span class="tok-type">f64</span> weight);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">kernel</span>(<span class="tok-type">Filter</span> filter, <span class="tok-type">f64</span> distance) -&gt; <span class="tok-type">f64</span> {
+    <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../module-math.html#math.abs64" title="Return the absolute value of a double."><span class="tok-method">abs64</span></a>(distance);
+    <span class="tok-keyword">if</span> !math.<a class="code-ref" href="../../module-math.html#math.finite64" title="Test whether a double-precision number is finite."><span class="tok-method">finite64</span></a>(x) { <span class="tok-keyword">return</span> <span class="tok-number">0f64</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-keyword">match</span> filter {
+        <span class="tok-type">Filter</span>::<span class="tok-type">Nearest</span> {
+            <span class="tok-keyword">if</span> distance &gt;= -<span class="tok-number">0.5f64</span> &amp;&amp; distance &lt; <span class="tok-number">0.5f64</span> { <span class="tok-number">1f64</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0f64</span> }
+        }
+        <span class="tok-type">Filter</span>::<span class="tok-type">Linear</span> { math.<a class="code-ref" href="../../module-math.html#math.max64" title="Return the larger double."><span class="tok-method">max64</span></a>(<span class="tok-number">0f64</span>, <span class="tok-number">1f64</span> - x) }
+        <span class="tok-type">Filter</span>::<span class="tok-type">Cubic</span> {
+            <span class="tok-comment">// Catmull-Rom, with a = -1/2.</span>
+            <span class="tok-keyword">if</span> x &lt; <span class="tok-number">1f64</span> {
+                (<span class="tok-number">1.5f64</span> * x * x * x) - (<span class="tok-number">2.5f64</span> * x * x) + <span class="tok-number">1f64</span>
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> x &lt; <span class="tok-number">2f64</span> {
+                (-<span class="tok-number">0.5f64</span> * x * x * x) + (<span class="tok-number">2.5f64</span> * x * x) - (<span class="tok-number">4f64</span> * x) + <span class="tok-number">2f64</span>
+            } <span class="tok-keyword">else</span> { <span class="tok-number">0f64</span> }
+        }
+        <span class="tok-type">Filter</span>::<span class="tok-type">Lanczos3</span> {
+            <span class="tok-keyword">if</span> x &lt; <span class="tok-number">0.00000001f64</span> { <span class="tok-number">1f64</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> x &gt;= <span class="tok-number">3f64</span> { <span class="tok-number">0f64</span> } <span class="tok-keyword">else</span> {
+                <span class="tok-keyword">let</span> p = math.<a class="code-ref" href="../../module-math.html#math.pi64" title="Return the closest f64 to π."><span class="tok-method">pi64</span></a>() * distance;
+                <span class="tok-keyword">let</span> q = p / <span class="tok-number">3f64</span>;
+                (math.<a class="code-ref" href="../../module-math.html#math.sin64" title="Compute the sine of an angle in radians."><span class="tok-method">sin64</span></a>(p) / p) * (math.<a class="code-ref" href="../../module-math.html#math.sin64" title="Compute the sine of an angle in radians." tabindex="-1"><span class="tok-method">sin64</span></a>(q) / q)
+            }
+        }
+    };
+}
+
+<span class="tok-comment">// The product used to break nearest-neighbor ties fits in 64 bits for</span>
+<span class="tok-comment">// all 32-bit dimensions. Use exact integer centers for the nearest case.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">window</span>(<span class="tok-type">int</span> input, <span class="tok-type">int</span> output, <span class="tok-type">int</span> index, <span class="tok-type">Filter</span> filter) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">Window</span>&gt; {
+    <span class="tok-keyword">if</span> input == <span class="tok-number">0</span> || input &gt; <span class="tok-number">0xffffffff</span> || output &gt; <span class="tok-number">0xffffffff</span> || index &gt;= output {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>();
+    }
+    <span class="tok-keyword">let</span> zoom = math.<a class="code-ref" href="../../module-math.html#math.real" title="Convert an unsigned integer to f64."><span class="tok-method">real</span></a>(output) / math.<a class="code-ref" href="../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(input);
+    <span class="tok-keyword">let</span> center = (math.<a class="code-ref" href="../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(index) + <span class="tok-number">0.5f64</span>) / zoom - <span class="tok-number">0.5f64</span>;
+    <span class="tok-keyword">let</span> radius = <span class="tok-keyword">match</span> filter {
+        <span class="tok-type">Filter</span>::<span class="tok-type">Nearest</span> { <span class="tok-number">0f64</span> }
+        <span class="tok-type">Filter</span>::<span class="tok-type">Linear</span> { <span class="tok-number">1f64</span> }
+        <span class="tok-type">Filter</span>::<span class="tok-type">Cubic</span> { <span class="tok-number">2f64</span> }
+        <span class="tok-type">Filter</span>::<span class="tok-type">Lanczos3</span> { <span class="tok-number">3f64</span> }
+    };
+    <span class="tok-keyword">if</span> radius == <span class="tok-number">0f64</span> {
+        <span class="tok-keyword">let</span> nearest = (index * input + input / <span class="tok-number">2</span>) / output;
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-type">Window</span>(input, <span class="tok-number">1</span>, center, math.<a class="code-ref" href="../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(nearest), <span class="tok-number">1f64</span>, filter));
+    }
+    <span class="tok-comment">// Stretch the kernel for minification to include every covered sample.</span>
+    <span class="tok-keyword">let</span> step = math.<a class="code-ref" href="../../module-math.html#math.min64" title="Return the smaller double."><span class="tok-method">min64</span></a>(<span class="tok-number">1f64</span>, zoom);
+    <span class="tok-keyword">let</span> half = math.<a class="code-ref" href="../../module-math.html#math.ceil64" title="Round a finite value up to an integral f64."><span class="tok-method">ceil64</span></a>(radius / step);
+    <span class="tok-keyword">let</span> first = math.<a class="code-ref" href="../../module-math.html#math.floor64" title="Round a finite value down to an integral f64."><span class="tok-method">floor64</span></a>(center) - half + <span class="tok-number">1f64</span>;
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-type">Window</span>(input, <span class="tok-number">2</span> * math.<a class="code-ref" href="../../module-math.html#math.saturating_int64" title="Convert an f64 directly to an unsigned int."><span class="tok-method">saturating_int64</span></a>(half), center, first, step, filter));
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">tap</span>(<span class="tok-type">Window</span> span, <span class="tok-type">int</span> offset) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">Tap</span>&gt; {
+    <span class="tok-keyword">if</span> offset &gt;= span.count || span.extent == <span class="tok-number">0</span> || span.extent &gt; <span class="tok-number">0xffffffff</span> ||
+       !math.<a class="code-ref" href="../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(span.first) || !math.<a class="code-ref" href="../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(span.center) ||
+       !math.<a class="code-ref" href="../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(span.step) || span.step &lt;= <span class="tok-number">0f64</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); }
+    <span class="tok-keyword">let</span> position = span.first + math.<a class="code-ref" href="../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(offset);
+    <span class="tok-keyword">let</span> raw = math.<a class="code-ref" href="../../module-math.html#math.saturating_int64" title="Convert an f64 directly to an unsigned int." tabindex="-1"><span class="tok-method">saturating_int64</span></a>(position);
+    <span class="tok-keyword">let</span> index = <span class="tok-keyword">if</span> raw &lt; span.extent { raw } <span class="tok-keyword">else</span> { span.extent - <span class="tok-number">1</span> };
+    <span class="tok-comment">// Compute the distance before clamping so a border pixel can receive</span>
+    <span class="tok-comment">// several distinct contributions from the out-of-range samples.</span>
+    <span class="tok-keyword">let</span> weight = <span class="tok-keyword">if</span> span.filter == <span class="tok-type">Filter</span>::<span class="tok-type">Nearest</span> { <span class="tok-number">1f64</span> }
+        <span class="tok-keyword">else</span> { <span class="tok-method">kernel</span>(span.filter, (span.center - position) * span.step) };
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-type">Tap</span>(index, weight));
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">sample</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f64</span>&gt; values, <span class="tok-type">int</span> output, <span class="tok-type">int</span> index, <span class="tok-type">Filter</span> filter) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">f64</span>&gt; {
+    <span class="tok-keyword">let</span> span = <span class="tok-method">window</span>(<a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(values), output, index, filter)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> sum = <span class="tok-number">0f64</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> weights = <span class="tok-number">0f64</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..span.count {
+        <span class="tok-keyword">let</span> item = <span class="tok-method">tap</span>(span, i)?;
+        sum += values[item.index] * item.weight;
+        weights += item.weight;
+    }
+    <span class="tok-keyword">if</span> weights == <span class="tok-number">0f64</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(sum / weights);
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

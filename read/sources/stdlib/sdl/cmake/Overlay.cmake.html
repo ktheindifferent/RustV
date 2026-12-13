@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/cmake/Overlay.cmake · RustV 0.0.2</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.2</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/cmake/Overlay.cmake" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#build-from-source">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/cmake/Overlay.cmake</h1><pre><code tabindex="0"># Keep platform state and backend dispatch in C, replacing only the
+# selected ranges in the build directory.
+# Refuse a changed source even when all the marker strings still match.
+function(rustv_source_begin relative sha256)
+    set(input &quot;${SDL3_SOURCE_DIR}/src/${relative}&quot;)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS &quot;${input}&quot;)
+    file(SHA256 &quot;${input}&quot; actual)
+    if(NOT actual STREQUAL sha256)
+        message(FATAL_ERROR &quot;Unexpected SDL source ${relative} (${actual}). Review the RustV port before updating SDL.&quot;)
+    endif()
+    file(READ &quot;${input}&quot; original)
+    set(rv_source &quot;${original}&quot; PARENT_SCOPE)
+    set(rv_input &quot;${input}&quot; PARENT_SCOPE)
+endfunction()
+
+function(rustv_replace first next adapter)
+    string(FIND &quot;${rv_source}&quot; &quot;${first}&quot; pos)
+    if(pos EQUAL -1)
+        message(FATAL_ERROR &quot;Missing SDL start marker ${first}&quot;)
+    endif()
+    string(SUBSTRING &quot;${rv_source}&quot; 0 ${pos} before)
+    string(SUBSTRING &quot;${rv_source}&quot; ${pos} -1 remaining)
+    if(next STREQUAL &quot;&quot;)
+        set(after &quot;&quot;)
+    else()
+        string(FIND &quot;${remaining}&quot; &quot;${next}&quot; end)
+        if(end LESS 1)
+            message(FATAL_ERROR &quot;Missing SDL end marker ${next}&quot;)
+        endif()
+        string(SUBSTRING &quot;${remaining}&quot; ${end} -1 after)
+    endif()
+    if(adapter)
+        set(replacement &quot;#include \&quot;${adapter}\&quot;\n\n&quot;)
+    else()
+        set(replacement &quot;&quot;)
+    endif()
+    set(rv_source &quot;${before}${replacement}${after}&quot; PARENT_SCOPE)
+endfunction()
+
+function(rustv_source_end name)
+    set(output &quot;${rustv_gen}/${name}.c&quot;)
+    set(filtered &quot;/* Altered for the independent RustV-SDL port. */\n${rv_source}&quot;)
+    if(EXISTS &quot;${output}&quot;)
+        file(READ &quot;${output}&quot; previous)
+    endif()
+    if(NOT previous STREQUAL filtered)
+        file(WRITE &quot;${output}&quot; &quot;${filtered}&quot;)
+    endif()
+    get_filename_component(dir &quot;${rv_input}&quot; DIRECTORY)
+    set_source_files_properties(&quot;${rv_input}&quot; PROPERTIES HEADER_FILE_ONLY TRUE)
+    set_source_files_properties(&quot;${output}&quot; PROPERTIES INCLUDE_DIRECTORIES &quot;${dir};${rustv_port}/adapter&quot;)
+    set(rustv_overlays ${rustv_overlays} &quot;${output}&quot; PARENT_SCOPE)
+endfunction()
+
+file(MAKE_DIRECTORY &quot;${rustv_gen}&quot;)
+rustv_source_begin(time/unix/SDL_systime.c a461ed2d54ce3d395e356c7ab8c75168f5410252eb9366ef9007f920bd43b680)
+rustv_replace(&quot;bool SDL_TimeToDateTime(&quot; &quot;#endif // SDL_TIME_UNIX&quot; rv_systime.h)
+rustv_source_end(RustV_systime)
+
+rustv_source_begin(timer/SDL_timer.c c7092989829f2470a582e1fde9bcc65db72446b8be0da45969da98aaecf4e197)
+rustv_replace(&quot;#ifdef USE_128BIT_MATH&quot; &quot;#if defined(SDL_TIMER_WINDOWS)&quot; rv_tick_state.h)
+rustv_replace(&quot;void SDL_InitTicks(void)&quot; &quot;&quot; rv_ticks.h)
+rustv_source_end(RustV_timer)
+
+rustv_source_begin(render/SDL_render.c 6338807b452872ed180b60454d4e0dd5ab645469be6545b3944b22ffdb9fc312)
+rustv_replace(&quot;static void UpdatePixelViewport(&quot; &quot;static bool QueueCmdSetViewport(&quot; rv_viewport.h)
+rustv_replace(&quot;static void UpdatePixelClipRect(&quot; &quot;static bool QueueCmdSetClipRect(&quot; &quot;&quot;)
+rustv_replace(&quot;static void UpdateLogicalPresentation(SDL_Renderer *renderer)\n{&quot;
+              &quot;bool SDL_SetRenderLogicalPresentation(&quot; rv_presentation.h)
+rustv_replace(&quot;static bool SDL_RenderVectorFromWindow(&quot; &quot;bool SDL_ConvertEventToRenderCoordinates(&quot; rv_coordinates.h)
+rustv_replace(&quot;// Predefined blend modes&quot; &quot;#ifndef SDL_RENDER_DISABLED&quot; &quot;&quot;)
+rustv_replace(&quot;static SDL_BlendMode SDL_GetShortBlendMode(&quot; &quot;bool SDL_SetRenderVSync(&quot; rv_blend.h)
+rustv_source_end(RustV_render)
+
+# Keep SDL&#x27;s allocation, caches, fixed coefficient tables and surface maps.
+rustv_source_begin(video/SDL_pixels.c 50cd87d019dc1c1f4f405a9b1b188199f59c6250d10765f92a3034131d5f44e7)
+rustv_replace(&quot;bool SDL_GetMasksForPixelFormat(&quot; &quot;static SDL_InitState SDL_format_details_init&quot; rv_formats.h)
+rustv_replace(&quot;static bool SDL_InitPixelFormatDetails(&quot; &quot;const SDL_PixelFormatDetails *SDL_GetPixelFormatDetails(&quot; &quot;&quot;)
+rustv_replace(&quot;void SDL_Get8888AlphaMaskAndShift(&quot; &quot;SDL_Palette *SDL_CreatePalette(&quot; rv_color.h)
+rustv_replace(&quot;void SDL_DitherPalette(&quot; &quot;Uint8 SDL_LookupRGBAColor(&quot; rv_palette.h)
+rustv_replace(&quot;// Tell whether palette is opaque&quot; &quot;bool SDL_ValidateMap(&quot; &quot;&quot;)
+rustv_source_end(RustV_pixels)
+
+rustv_source_begin(video/SDL_surface.c 3f452f71f4c8e208a37dbbafd51f4d11508d1e899510cdba96add3e547930d9a)
+rustv_replace(&quot;static bool SDL_FlipSurfaceHorizontal(&quot; &quot;bool SDL_FlipSurface(&quot; rv_surface.h)
+rustv_replace(&quot;static void SDL_PremultiplyAlpha_AXYZ8888(&quot; &quot;static bool SDL_PremultiplyAlphaPixelsAndColorspace(&quot; &quot;&quot;)
+rustv_source_end(RustV_surface)
+
+# Keep the SDL_gfx notice, guard rows, surface ownership and blend modes.
+rustv_source_begin(video/SDL_rotate.c 5cfd02459d7bbc384564331dc2883a3ee67525c58a55c7eccd340440e283d10d)
+rustv_replace(&quot;// rotate (sx, sy)&quot; &quot;SDL_Surface *SDLgfx_rotateSurface(&quot; rv_rotate.h)
+rustv_replace(&quot;    double sangleinv, cangleinv;&quot; &quot;    // Sanity check&quot; &quot;&quot;)
+rustv_replace(&quot;    // Calculate target factors&quot; &quot;    // Alloc space&quot; &quot;&quot;)
+rustv_replace(&quot;    /* check if the rotation&quot; &quot;    // Unlock source surface&quot; rv_rotate_copy.h)
+rustv_source_end(RustV_rotate)
+
+# SDL keeps device state. Frame conversion and channel mapping run in
+# RustV. Release both channel map copies after queue callbacks have run.
+rustv_source_begin(audio/SDL_audiocvt.c 4bfcf6cdab1af144dee9733770b1116a1859ba5d62294bbc4669278c468de9a4)
+rustv_replace(&quot;#ifdef SDL_SSE3_INTRINSICS&quot; &quot;static bool SDL_IsSupportedAudioFormat(&quot; &quot;&quot;)
+rustv_replace(&quot;bool SDL_ChannelMapIsBogus(&quot; &quot;// Calculate the largest frame size&quot; &quot;&quot;)
+rustv_replace(&quot;static Sint64 GetAudioStreamResampleRate(&quot; &quot;static bool UpdateAudioStreamInputSpec(&quot; rv_audio_time.h)
+rustv_replace(&quot;static Sint64 NextAudioStreamIter(&quot; &quot;static Sint64 GetAudioStreamAvailableFrames(&quot; &quot;&quot;)
+rustv_replace(&quot;    SDL_DestroyAudioQueue(stream-&gt;queue);&quot; &quot;    SDL_DestroyMutex(stream-&gt;lock);&quot; rv_audio_release.h)
+rustv_source_end(RustV_audiocvt)
+
+# Keep linked chunks, pooled allocations and buffer release callbacks in SDL.
+rustv_source_begin(audio/SDL_audioqueue.c 600812aa72c3ae3d5af01227d5291ef47958066f743d81999457a7d4906df4f6)
+rustv_replace(&quot;static size_t WriteToAudioTrack(&quot; &quot;void *SDL_BeginAudioQueueIter(&quot; rv_audio_queue.h)
+rustv_replace(&quot;size_t SDL_NextAudioQueueIter(&quot; &quot;&quot; &quot;&quot;)
+rustv_source_end(RustV_audioqueue)
+
+# Keep device I/O, storage, locking, Unicode fallback and event delivery in
+# SDL. Decode, match, scale, label and sample controller mappings in RustV.
+rustv_source_begin(joystick/SDL_gamepad.c 4f88ce1abfc0f556a2d92e024eaafd765b9843a7c7c9a0c66882350e72d06335)
+rustv_replace(&quot;static bool HasSameOutput(&quot; &quot;/* The joystick layer will _also_ send events&quot; rv_gamepad.h)
+rustv_replace(&quot;SDL_GamepadType SDL_GetGamepadTypeFromString(&quot; &quot;const char *SDL_GetGamepadStringForType(&quot; &quot;&quot;)
+rustv_replace(&quot;SDL_GamepadAxis SDL_GetGamepadAxisFromString(&quot; &quot;const char *SDL_GetGamepadStringForAxis(&quot; &quot;&quot;)
+rustv_replace(&quot;static SDL_GamepadButton SDL_PrivateGetGamepadButtonFromString(&quot; &quot;const char *SDL_GetGamepadStringForButton(&quot; rv_mapping.h)
+rustv_replace(&quot;static bool SDL_PrivateParseGamepadElement(&quot; &quot;static void SDL_UpdateGamepadType(&quot; &quot;&quot;)
+rustv_replace(&quot;static SDL_GamepadFaceStyle SDL_GetGamepadFaceStyleFromString(&quot; &quot;static void SDL_UpdateGamepadFaceStyle(&quot; &quot;&quot;)
+rustv_replace(&quot;bool SDL_GamepadHasAxis(&quot; &quot;SDL_GamepadButtonLabel SDL_GetGamepadButtonLabelForType(&quot; &quot;&quot;)
+rustv_source_end(RustV_gamepad)
+
+# Keep queue links, locking, wakeups, callbacks and atomic stores in SDL.
+rustv_source_begin(events/SDL_events.c 072576aed2027797079a92dfe1d2610f67afeb70dab90262866158576a7630b8)
+rustv_replace(&quot;static int SDL_PeepEventsInternal(&quot; &quot;int SDL_PeepEvents(&quot; rv_event_read.h)
+rustv_replace(&quot;void SDL_SetEventEnabled(&quot; &quot;void SDL_SendAppEvent(&quot; rv_event_enable.h)
+rustv_source_end(RustV_events)
+
+# Translate the state updates before the event is queued. SDL still
+# owns the window, runs watchers and checks its lifetime after dispatch.
+rustv_source_begin(events/SDL_windowevents.c b615e1681e9407c48dee3e86b7f9af6dc5c1a234eaf555c610aa6a67424137c3)
+rustv_replace(&quot;static bool SDLCALL RemoveSupersededWindowEvents(&quot; &quot;    // Ensure that the window is still valid,&quot; rv_window_event.h)
+rustv_source_end(RustV_windowevents)
+
+# SDL owns custom layout tables, string lifetimes and the platform queue.
+rustv_source_begin(events/SDL_keymap.c f951ea707dedbb57d59d57548c3ed62e6bb0d4917fb7caa8a74b52d07efa8c4e)
+rustv_replace(&quot;static SDL_Keymod NormalizeModifierStateForKeymap(&quot; &quot;void SDL_SetKeymapEntry(&quot; rv_keymap.h)
+rustv_replace(&quot;SDL_Keycode SDL_GetKeymapKeycode(&quot; &quot;SDL_Scancode SDL_GetKeymapScancode(&quot; &quot;&quot;)
+rustv_replace(&quot;static const SDL_Keycode normal_default_symbols&quot; &quot;static const char *SDL_scancode_names&quot; &quot;&quot;)
+rustv_replace(&quot;SDL_Keycode SDL_GetKeyFromName(&quot; &quot;&quot; rv_keyname.h)
+rustv_source_end(RustV_keymap)
+
+rustv_source_begin(events/SDL_keyboard.c 4086cf93f5b4019e90b674450d889b585ea8bbd9b596716288034770b45af0dd)
+rustv_replace(&quot;static SDL_Keycode SDL_ConvertNumpadKeycode(&quot; &quot;SDL_Scancode SDL_GetScancodeFromKey(&quot; rv_keyboard.h)
+rustv_replace(&quot;        // Drop events that don&#x27;t change state&quot; &quot;        keycode = SDL_GetKeyFromScancode(scancode, keyboard-&gt;modstate, true);&quot; rv_key_event.h)
+rustv_replace(&quot;    // Update modifiers state if applicable&quot; &quot;    // Post the event, if desired&quot; rv_key_modifiers.h)
+rustv_source_end(RustV_keyboard)
+
+# OS cursor hooks, focus, event filters and delivery stay on the SDL side.
+rustv_source_begin(events/SDL_mouse.c 29b8bc37daf766170aeef707116d752aa0edcd2bc9c3f687e66389c74c333f25)
+rustv_replace(&quot;bool SDL_MousePositionInWindow(&quot; &quot;static bool SDL_UpdateMouseFocus(&quot; rv_pointer.h)
+rustv_replace(&quot;static void ConstrainMousePosition(&quot; &quot;static void SDL_PrivateSendMouseMotion(&quot; &quot;&quot;)
+rustv_replace(&quot;    if (relative) {\n        if (mouse-&gt;relative_mode)&quot; &quot;    // Move the mouse cursor, if needed&quot; rv_motion.h)
+rustv_replace(&quot;    if (clicks &lt; 0) {&quot; &quot;    // Post the event, if desired&quot; rv_click.h)
+rustv_replace(&quot;        float integer_x, integer_y;&quot; &quot;        if (!mouse-&gt;relative_mode || mouse-&gt;warp_emulation_active)&quot; &quot;&quot;)
+rustv_replace(&quot;        mouse-&gt;residual_scroll_x = SDL_modff&quot; &quot;        SDL_PushEvent(&amp;event);&quot; rv_wheel.h)
+rustv_source_end(RustV_mouse)
+
+# Keep ownership of SDL&#x27;s locked device list and the event queue in C.
+rustv_source_begin(events/SDL_touch.c 6ade404131b37a944b103ac327fea673f0b9ef098b1f33e9b1a6abff8236c2dc)
+rustv_replace(&quot;// for mapping touch events to mice&quot; &quot;// Public functions&quot; &quot;&quot;)
+rustv_replace(&quot;void SDL_SendTouch(&quot; &quot;void SDL_DelTouch(&quot; rv_touch.h)
+rustv_source_end(RustV_touch)
+
+rustv_source_begin(events/SDL_pen.c 59ee4f3c7c39ec19c7f27df65694ca51404ee9aacf5e223193de3896f99a767e)
+rustv_replace(&quot;SDL_PenCapabilityFlags SDL_GetPenCapabilityFromAxis(&quot; &quot;SDL_PenID SDL_AddPenDevice(&quot; rv_pen.h)
+rustv_replace(&quot;void SDL_SendPenTouch(&quot; &quot;void SDL_SendPendingPenProximity(&quot; &quot;&quot;)
+rustv_source_end(RustV_pen)
+
+# Preserve SDL&#x27;s platform backends and ownership of custom stream callbacks.
+rustv_source_begin(io/SDL_iostream.c b9c4e6d5af4dc93855af42a418a64bc5bd0bc66afee2aa4e8762bd8269b1a0c4)
+rustv_replace(&quot;typedef struct IOStreamMemData&quot; &quot;// Functions to create SDL_IOStream structures&quot; &quot;&quot;)
+rustv_replace(&quot;SDL_IOStream *SDL_IOFromMem(&quot; &quot;SDL_IOStatus SDL_GetIOStatus(&quot; rv_memory_io.h)
+rustv_replace(&quot;void *SDL_LoadFile_IO(&quot; &quot;void *SDL_LoadFile(&quot; rv_file_io.h)
+rustv_replace(&quot;bool SDL_SaveFile_IO(&quot; &quot;bool SDL_SaveFile(&quot; &quot;&quot;)
+rustv_replace(&quot;bool SDL_ReadU8(&quot; &quot;&quot; rv_endian_io.h)
+rustv_source_end(RustV_iostream)
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>
