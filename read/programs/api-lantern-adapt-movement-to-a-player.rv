@@ -1,0 +1,25 @@
+use lantern;
+
+struct Pilot(lantern.MoveBindings controls, f32 x, f32 y, bool boosting);
+
+fn steer(lantern.Frame page, lantern.Input event, Pilot p) -> result<option<Pilot>> {
+    if lantern.pressed(event, "Escape") { return ok(none()); }
+    let direction = lantern.bound_movement(event, p.controls)?;
+    let boost = lantern.trigger(event, "RightTrigger", p.boosting, 0.7, 0.3)?;
+    let speed = if boost.down { 130.0 } else { 65.0 };
+    let x = clamp(p.x + direction.x * speed * event.dt, 8.0, 184.0);
+    let y = clamp(p.y + direction.y * speed * event.dt, 8.0, 100.0);
+    lantern.clear(page, 0x173246);
+    lantern.circle(page, x, y, 7.0, if boost.down { 0xffcd72 } else { 0x94ede4 })?;
+    return ok(some(Pilot(p.controls, x, y, boost.down)));
+}
+
+fn main() -> result<unit> {
+    let keys = lantern.move_bindings();
+    let left = lantern.rebind(keys.left, "J")?;
+    let right = lantern.rebind(keys.right, "L")?;
+    let pad = lantern.MoveBindings(left, right, keys.up, keys.down, "right", 0.2);
+    print(lantern.action_prompt(pad.left, "standard")?);
+    let pilot = Pilot(pad, 96.0, 54.0, false);
+    return lantern.run(lantern.window("Glide", 192, 108), pilot, steer);
+}

@@ -181,9 +181,10 @@ function playground(id, shared, openTool) {
         (example ? '<h1 class="instruction">' + html(example.title) + '</h1>' :
             '<p class="instruction">' + html(lesson.description) + '</p>') +
         '<div class="workbench' + (playFirst ? " play-first" : "") + '"><div class="source-panel"><div class="tools">' +
-        '<span class="filename">' + icon("code") + 'main.rv</span>' + tool("reset", "reset", "Reset") +
+        '<span class="filename">' + icon("code") + '<span id="source-label">main.rv</span></span>' + tool("reset", "reset", "Reset") +
         tool("share", "share", "Share") + tool("download", "download", "Download") +
         '<button class="button primary run" id="run" title="Run (Ctrl or Command + Enter)">' + icon("play") + 'Run</button></div>' +
+        '<div id="source-tabs" role="group" aria-label="Source files" hidden></div>' +
         '<div class="editor-stack"><pre class="gutter" id="lines" aria-hidden="true"></pre>' +
         '<div class="typing"><pre id="mirror" aria-hidden="true"></pre>' +
         '<textarea id="editor" aria-label="RustV source" wrap="off" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea></div></div>' +
@@ -192,19 +193,21 @@ function playground(id, shared, openTool) {
         icon("book") + 'Calls</button>' +
         '<button id="open-tune" hidden aria-haspopup="dialog" title="Edit constant values">' + icon("tune") + 'Tune</button>' +
         '<button id="open-sprites" aria-haspopup="dialog" title="Edit pixel art">' + icon("art") + 'Sprites</button>' +
+        '<button id="open-tiles" hidden aria-haspopup="dialog" title="Paint a tile map">' + icon("tiles") + 'Tiles</button>' +
         '<button id="open-melody" hidden aria-haspopup="dialog" title="Edit and listen to a melody">' + icon("music") + 'Melody</button>' +
         '<button id="open-files" aria-haspopup="dialog">' + icon("folder") + '<span>Files</span></button>' +
         '<span class="editor-shortcut">Ctrl / ⌘ + Enter to run</span></div></div>' +
         '<div class="result-panel"><div class="tools tabs" aria-label="Program results">' +
         '<button data-view="console">Console</button><button data-view="canvas">Canvas</button>' +
         '<button data-view="rust" title="Generated Rust module">Rust</button>' +
+        '<button data-view="trace" title="Trace program execution">Trace</button>' +
         '<button id="open-replays" hidden aria-label="Game replays" title="Game replays">' + icon("record") + '<span>Replays</span></button>' +
         '<button id="export-game" hidden aria-label="Export HTML game" title="Export HTML game">' + icon("download") + '<span>HTML</span></button>' +
         '<button id="copy-output" class="icon-button" title="Copy output" aria-label="Copy output">' + icon("copy") + '</button></div>' +
         '<div class="result-body"><pre id="console" role="log" aria-live="polite"></pre>' +
         '<div id="canvas" hidden><canvas id="picture" width="256" height="144" aria-label="Lantern drawing"></canvas>' +
         gameTools() + '</div>' +
-        '<pre id="rust" hidden></pre></div><div class="result-footer">' +
+        '<pre id="rust" hidden></pre>' + tracePanel() + '</div><div class="result-footer">' +
         '<div class="result-status" id="status" role="status">Ready to run</div>' +
         (playFirst ? '<button id="edit-game">' + icon("code") + 'Edit code</button>' : '') + '</div>' +
         '<button id="save-file" class="button outline" hidden></button>' +
@@ -215,9 +218,11 @@ function playground(id, shared, openTool) {
         '<div class="inputs"><label for="args">Command arguments</label>' +
         '<input id="args" autocomplete="off" placeholder="e.g. &quot;pear apple pear&quot;" spellcheck="false">' +
         '<label for="stdin">Standard input</label><textarea id="stdin" placeholder="Optional input lines" rows="3" spellcheck="false"></textarea></div></details></div></div>' +
+        projectTestPanel() + targetPanel() +
         (example?.intro || example?.after ? '<article class="example-notes"><h2>About this example</h2>' +
             (example.intro || "") + (example.after || "") + '</article>' : '') +
-        (example ? '' : '<div class="exercise"><div><h2>Try it yourself</h2><p>' + html(lesson.challenge) + '</p><p id="feedback" role="status"></p></div>' +
+        (example ? '' : '<div class="exercise"><div><h2>Try it yourself</h2><p>' + html(lesson.challenge) +
+        '</p><p id="feedback" role="status"></p>' + challengePanel(lesson.checks) + '</div>' +
         (next ? '<a class="button outline" href="#play/' + next.id + '">Next lesson' + icon("arrow") + '</a>' :
             '<a class="button outline" href="#guide/lantern">Open the Lantern guide' + icon("arrow") + '</a>') +
         '</div>') +
@@ -233,7 +238,8 @@ function playground(id, shared, openTool) {
             '</p></article></details>' : '') +
         '<p class="local-note">Runs locally in a worker with the RustV WebAssembly front end and a teaching interpreter. ' +
         '<a href="#guide/playground/understand-the-browser-target">Supported features and limits</a></p></section>' +
-        '<dialog id="enlarged" aria-label="Lantern game"></dialog>' + replayPanel() + filesPanel() + spritePanel() + tunePanel() + melodyPanel() +
+        '<dialog id="enlarged" aria-label="Lantern game"></dialog>' + replayPanel() + filesPanel() +
+        spritePanel() + tilePanel() + tunePanel() + melodyPanel() +
         '<dialog id="web-save" aria-labelledby="web-heading"><div class="replay-title">' +
         '<h2 id="web-heading">Save a playable game</h2>' +
         '<button class="icon-button" id="close-export" aria-label="Close export">' + icon("close") + '</button></div>' +
@@ -267,10 +273,16 @@ function playground(id, shared, openTool) {
     }, held => running?.player?.setVisible(!held && currentView === "canvas"));
     let supportsReplay = !!lesson.live;
     let exportKind;
-    const attachments = projectPanel(editor, changed,
+    let activeFile = "main.rv", entrySource = "";
+    const cursors = new Map();
+    const attachments = projectPanel(editor, () => {
+        if (activeFile !== "main.rv") showSource("main.rv", false);
+        renderSources();
+        changed();
+    },
         active => running?.player?.setVisible(active && currentView === "canvas"),
         project => {
-            const previous = read();
+            const previous = snapshot();
             load(project);
             changed();
             undoReset = previous;
@@ -278,12 +290,91 @@ function playground(id, shared, openTool) {
             view("console");
             log.textContent = "Project opened. Review the source and press Run when ready.";
             message("Project opened", "");
-        });
-    const read = () => ({source: editor.value, args: command.value, stdin: stdin.value, assets: attachments.read()});
+        }, showSource);
+    const read = () => ({source: entrySource, args: command.value, stdin: stdin.value, assets: attachments.read()});
+    function selectSource({file, start, end, line, column}) {
+        showSource(file);
+        const offset = start ?? rustvCalls.offset(editor.value, line, column);
+        editor.setSelectionRange(offset, end ?? offset);
+        editor.scrollTop = Math.max(0, line - 3) * parseFloat(getComputedStyle(editor).lineHeight);
+        editor.scrollLeft = 0;
+        position();
+        $(".source-panel").scrollIntoView({block: "start"});
+    }
+    const samples = projectFiles(lesson.starterTests || []);
+    function addSamples() {
+        const previous = snapshot();
+        const assets = [...previous.assets, ...samples];
+        // Validate the entire batch before modifying the draft. The download,
+        // editor and preview must never replace a reader's existing files.
+        try { validateFiles(assets); }
+        catch (error) { notify(error.message); return; }
+        attachments.load(assets);
+        renderSources();
+        projectTests.clear();
+        refreshTargets(true);
+        drafts.set(id, read());
+        undoReset = previous;
+        $("#reset span").textContent = "Undo";
+        notify("Sample tests added. Choose Run tests to check your game.");
+    }
+    const projectTests = projectTestControls(selectSource, testName => {
+        if (running?.testing) { stop("Tests stopped"); return; }
+        stop();
+        executeProgram(true, {type: "tests", testName, trace: testName !== undefined});
+    }, samples.length, addSamples);
+    const refreshTargets = targetControls(read, selectSource, !!lesson.checks, projectTests.discover);
+    const challenge = challengeControls(lesson, traceCase => {
+        stop();
+        executeProgram(true, {trace: traceCase !== undefined, traceCase});
+    }, read);
+    // Undo returns to the edited file and selection, even after importing
+    // another project. Do not send editor positions to the runner or ZIP.
+    const snapshot = () => ({...read(), file: activeFile, selection: [editor.selectionStart, editor.selectionEnd],
+        top: editor.scrollTop, left: editor.scrollLeft});
+    function sourceText(file) {
+        if (file === "main.rv") return entrySource;
+        const item = attachments.read().find(([name]) => name === file);
+        return item && new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(item[1]);
+    }
+    function renderSources() {
+        const bar = $("#source-tabs");
+        const names = ["main.rv", ...attachments.read().map(([name]) => name).filter(name => name.endsWith(".rv"))];
+        $("#source-label").textContent = activeFile;
+        $(".filename").title = activeFile;
+        bar.hidden = names.length === 1;
+        bar.replaceChildren();
+        if (bar.hidden) return;
+        for (const file of names) {
+            const button = document.createElement("button");
+            button.textContent = button.title = file;
+            button.setAttribute("aria-pressed", String(activeFile === file));
+            button.onclick = () => showSource(file);
+            bar.append(button);
+            if (activeFile === file) bar.scrollLeft = Math.max(0, button.offsetLeft - 20);
+        }
+    }
+    function showSource(file, focus = true) {
+        const text = sourceText(file);
+        if (text === undefined) return;
+        if (activeFile !== file) {
+            cursors.set(activeFile, [editor.selectionStart, editor.selectionEnd, editor.scrollTop, editor.scrollLeft]);
+            activeFile = file;
+            hints.hide();
+            editor.value = text;
+            const [from, to, top, left] = cursors.get(file) || [0, 0, 0, 0];
+            editor.setSelectionRange(from, to);
+            editor.scrollTop = top;
+            editor.scrollLeft = left;
+            redraw();
+            renderSources();
+        }
+        if (focus) editor.focus({preventScroll: true});
+    }
     const panelVisibility = active => running?.player?.setVisible(active && currentView === "canvas");
     function applySource(text, play, selection) {
         if (text !== editor.value) {
-            const previous = read();
+            const previous = snapshot();
             hints.hide();
             editor.value = text;
             if (selection) {
@@ -300,9 +391,29 @@ function playground(id, shared, openTool) {
         else editor.focus({preventScroll: true});
     }
     const closeSprites = paintSprites(editor, panelVisibility,
-        (text, play, which) => applySource(text, play, spriteSource.read(text).entries[which]));
-    tuneProgram(editor, panelVisibility, applySource);
-    const closeMelody = editMelodies(editor, panelVisibility, applySource);
+        (text, play, which) => applySource(text, play, spriteSource.read(text).entries[which]), () => activeFile);
+    tuneProgram(editor, panelVisibility, applySource, () => activeFile);
+    const closeTiles = editTiles(editor, panelVisibility, applySource, () => activeFile);
+    const closeMelody = editMelodies(editor, panelVisibility, applySource, () => activeFile);
+    const inspection = traceInspector({
+        editor, current: () => activeFile, text: sourceText, show: showSource, position,
+        start: startTrace, advance: traceFrame
+    });
+    let traceTarget;
+    function startTrace() {
+        stop();
+        view("trace");
+        executeProgram(false, {trace: true, ...traceTarget});
+    }
+    function traceFrame() {
+        if (!running?.player || running.collecting) return;
+        inspection.loading();
+        running.collecting = true;
+        // A normal tick may still be in flight. Wait for its reply before
+        // requesting exactly one traced frame on the same running game.
+        const job = running;
+        job.waitTrace = !job.player.inspect();
+    }
     function progress() {
         if (example) return;
         $("#progress").textContent = lessons.filter(complete).length + " / " + lessons.length + " solved";
@@ -312,8 +423,14 @@ function playground(id, shared, openTool) {
     function scroll() {
         mirror.scrollTop = gutter.scrollTop = editor.scrollTop;
         mirror.scrollLeft = editor.scrollLeft;
+        inspection.sync();
     }
     function position() {
+        const selected = inspection.location();
+        if (selected && document.activeElement !== editor) {
+            $("#position").textContent = "Ln " + selected.line + ", Col " + selected.column;
+            return;
+        }
         const rows = editor.value.slice(0, editor.selectionStart).split("\n");
         $("#position").textContent = "Ln " + rows.length + ", Col " + ([...rows.at(-1)].length + 1);
     }
@@ -321,7 +438,8 @@ function playground(id, shared, openTool) {
     function redraw() {
         painted = editor.value;
         $("#open-tune").hidden = !tuneSource.read(painted).length;
-        $("#open-melody").hidden = $("#open-sprites").hidden = !/\buse\s+lantern\b/.test(painted);
+        $("#open-tiles").hidden = $("#open-melody").hidden = $("#open-sprites").hidden =
+            !/\buse\s+lantern\b/.test(painted);
         mirror.innerHTML = highlight(painted) + "\n";
         const count = painted.split("\n").length;
         gutter.textContent = Array.from({length: count}, (_, i) => i + 1).join("\n") + "\n";
@@ -330,13 +448,23 @@ function playground(id, shared, openTool) {
     }
     function load(data) {
         hints.hide();
-        editor.value = data.source;
-        editor.setSelectionRange(0, 0);
+        cursors.clear();
+        entrySource = data.source;
         command.value = data.args;
         stdin.value = data.stdin;
         attachments.load(data.assets);
-        editor.scrollTop = editor.scrollLeft = 0;
+        activeFile = data.file || "main.rv";
+        editor.value = sourceText(activeFile);
+        renderSources();
         redraw();
+        projectTests.clear();
+        refreshTargets(true);
+        if (data.selection) editor.focus({preventScroll: true});
+        editor.setSelectionRange(...(data.selection || [0, 0]));
+        editor.scrollTop = data.top || 0;
+        editor.scrollLeft = data.left || 0;
+        scroll();
+        position();
     }
     function view(name) {
         currentView = name;
@@ -346,7 +474,9 @@ function playground(id, shared, openTool) {
             btn.setAttribute("aria-pressed", String(active));
             document.getElementById(btn.dataset.view).hidden = !active;
         }
-        $("#copy-output").hidden = name === "canvas";
+        $("#copy-output").hidden = name === "canvas" || name === "trace";
+        inspection.sync();
+        position();
         $("#open-replays").hidden = name !== "canvas" || !supportsReplay;
         const html = $("#export-game");
         html.hidden = name !== "canvas" || !exportKind;
@@ -366,6 +496,8 @@ function playground(id, shared, openTool) {
         job?.player?.close();
         job?.cancel?.(Boolean(reason));
         if (job?.player) runner({type: "dispose"}, job.binary, () => {});
+        if (job?.testing) projectTests.busy(false);
+        if (job) inspection.clear();
         run.innerHTML = icon("play") + "Run";
         if (reason) message(reason, "warn");
     }
@@ -389,12 +521,14 @@ function playground(id, shared, openTool) {
     }
     function evaluateGoal(result) {
         if (example) return;
-        if (result.status === 0 && !result.stderr && result.stdout === lesson.goal) {
-            feedback.textContent = "Expected output matched. Exercise complete.";
+        const solved = challenge ? challenge.report(result.checks) :
+            result.status === 0 && !result.stderr && result.stdout === lesson.goal;
+        if (solved) {
+            if (!challenge) feedback.textContent = "Expected output matched. Exercise complete.";
             feedback.className = "success";
             stored.put("solved." + id, "1");
             progress();
-        } else if (!result.game && !result.error && !result.status && result.stdout !== lesson.output) {
+        } else if (!challenge && !result.game && !result.error && !result.status && result.stdout !== lesson.output) {
             feedback.textContent = "The exercise expects " + JSON.stringify(lesson.goal.trimEnd()) + ".";
             feedback.className = "";
         }
@@ -409,6 +543,12 @@ function playground(id, shared, openTool) {
         if (!result.game) {
             if (job.player && !result.rust) result.rust = rust;
             finish(result, performance.now() - job.start);
+            if (result.trace?.steps.length) {
+                traceTarget = job.testing ? {type: "tests", testName: job.testName} : {traceCase: job.traceCase};
+                view("trace");
+                inspection.update(result);
+                if (job.testing || job.traceCase !== undefined) $("#trace").scrollIntoView({block: "center"});
+            }
             return;
         }
         frame = result.frame;
@@ -424,9 +564,10 @@ function playground(id, shared, openTool) {
             exportKind = "game";
             $("#rust").innerHTML = highlight(rust);
             view("canvas");
-            const request = devices => {
+            const request = (devices, trace) => {
                 if (job !== running) return;
-                job.cancel = runner({type: "step", devices}, job.binary, reply => receive(job, reply));
+                if (!trace && inspection.haveSteps()) inspection.clear();
+                job.cancel = runner({type: "step", devices, trace}, job.binary, reply => receive(job, reply));
             };
             job.player = liveGame(result.game, lesson.controls, request, () => {
                 stop();
@@ -444,11 +585,23 @@ function playground(id, shared, openTool) {
                 }
             }
         }
+        if (result.trace) {
+            job.collecting = false;
+            job.player.pause();
+            view("trace");
+            inspection.update(result);
+        }
         job.player.show(result);
+        if (job.waitTrace) {
+            job.waitTrace = false;
+            job.player.inspect();
+        }
     }
     function finish(result, elapsed) {
-        const showDiagnostic = running?.focus && playFirst && narrow.matches;
+        const testing = running?.testing;
+        const showDiagnostic = running?.focus && (testing || playFirst) && narrow.matches;
         stop();
+        if (testing) projectTests.report(result);
         frame = result.frame;
         if (result.error || result.status) offerOutput($("#save-file"));
         if (result.still) supportsReplay = false;
@@ -462,31 +615,34 @@ function playground(id, shared, openTool) {
             log.textContent = currentOutput;
             log.classList.add("error");
             message("Could not run", "warn");
-            const match = currentOutput.match(/main\.rv:(\d+):(\d+)/);
+            const match = currentOutput.match(/^(.+?\.rv):(\d+):(\d+)/);
             if (match) {
+                const [, file, row, col] = match;
                 const jump = document.createElement("button");
                 jump.className = "jump";
-                jump.textContent = "Go to line " + match[1];
+                jump.textContent = "Go to " + (file === "main.rv" ? "" : file + " ") + "line " + row;
                 jump.onclick = () => {
-                    const line = Number(match[1]) - 1;
-                    const offset = rustvCalls.offset(editor.value, line + 1, Number(match[2]));
+                    showSource(file);
+                    const line = Number(row) - 1;
+                    const offset = rustvCalls.offset(editor.value, line + 1, Number(col));
                     editor.focus();
                     editor.setSelectionRange(offset, offset);
                     editor.scrollTop = Math.max(0, (line - 3) * parseFloat(getComputedStyle(editor).lineHeight));
                     position();
                 };
                 log.append(document.createTextNode("\n\n"), jump);
-                const source = editor.value;
-                const repair = rustvCalls.repair(source, result.error);
+                const source = sourceText(file);
+                const repair = source && rustvCalls.repair(source, "main.rv" + result.error.slice(file.length));
                 if (repair) {
                     const fix = document.createElement("button");
                     fix.className = "jump";
                     fix.id = "apply-fix";
                     fix.textContent = repair.label;
                     fix.onclick = () => {
-                        if (editor.value !== source) return;
+                        if (sourceText(file) !== source) return;
+                        showSource(file);
                         hints.apply(repair);
-                        editor.scrollTop = Math.max(0, (Number(match[1]) - 3) * parseFloat(getComputedStyle(editor).lineHeight));
+                        editor.scrollTop = Math.max(0, (Number(row) - 3) * parseFloat(getComputedStyle(editor).lineHeight));
                         position();
                     };
                     log.append(document.createTextNode("   "), fix);
@@ -499,37 +655,53 @@ function playground(id, shared, openTool) {
         consoleOutput(result);
         if (frame) draw(frame);
         view(frame && !result.status ? "canvas" : "console");
-        message("Exit " + result.status + "  ·  " + Math.round(elapsed) + " ms", result.status ? "warn" : "success");
-        evaluateGoal(result);
+        const label = testing ? result.status ? "Tests failed" : "Tests passed" : "Exit " + result.status;
+        message(label + "  ·  " + Math.round(elapsed) + " ms", result.status ? "warn" : "success");
+        if (!testing) evaluateGoal(result);
     }
     async function executeProgram(focus = false, options = {}) {
         if (running) { stop("Run stopped"); return; }
         clearExports();
+        challenge?.clear();
+        if (options.trace) inspection.loading();
         const start = performance.now();
-        const job = running = {start, focus};
+        const testing = options.type === "tests";
+        const job = running = {start, focus, testing, testName: options.testName,
+            collecting: options.trace, traceCase: options.traceCase};
+        if (testing) projectTests.busy(true);
         try {
-            const args = parseArgs(command.value);
+            const input = read();
+            input.args = testing ? [] : parseArgs(command.value);
+            if (testing) input.stdin = "";
+            else input.assets = applicationFiles(input.assets);
             run.innerHTML = icon("stop") + "Stop";
-            message("Running…", "busy");
+            message(testing ? "Running tests…" : "Running…", "busy");
             const binary = await prepareCompiler();
             if (job !== running) return;
             job.binary = binary;
-            job.cancel = runner({source: editor.value, args, stdin: stdin.value, assets: attachments.read(), ...options}, binary,
+            job.cancel = runner({...input, checks: lesson.checks, ...options}, binary,
                 result => receive(job, result));
         } catch (error) {
             if (running === job) finish({error: error.message});
         }
     }
     function clearExports() {
+        inspection.clear();
+        traceTarget = undefined;
         offerOutput($("#save-file"));
         exportKind = null;
         $("#export-game").hidden = true;
         $("#save-frame").hidden = true;
     }
     function changed() {
+        if (activeFile === "main.rv") entrySource = editor.value;
+        else attachments.update(activeFile, editor.value);
+        refreshTargets();
         if (running) stop();
-        log.querySelector("#apply-fix")?.remove();
+        for (const button of log.querySelectorAll(".jump")) button.remove();
         clearExports();
+        projectTests.clear();
+        challenge?.clear();
         if (feedback) feedback.textContent = "";
         undoReset = null;
         $("#reset span").textContent = "Reset";
@@ -546,7 +718,10 @@ function playground(id, shared, openTool) {
     progress();
     view("console");
     if (!example) $("#lesson").onchange = event => { location.hash = "#play/" + event.target.value; };
-    $("#download").onclick = () => saveProject(editor.value, attachments.read());
+    $("#download").onclick = () => {
+        try { saveProject(entrySource, attachments.read()); }
+        catch (error) { notify(error.message); }
+    };
     const save = $("#web-save");
     let recording;
     $("#game-hint").value = lesson.controls || "";
@@ -614,8 +789,9 @@ function playground(id, shared, openTool) {
     };
     $("#reset").onclick = () => {
         stop();
-        const previous = read(), restoring = !!undoReset;
+        const previous = snapshot(), restoring = !!undoReset;
         clearExports();
+        challenge?.clear();
         load(undoReset || initial);
         undoReset = restoring ? null : previous;
         $("#reset span").textContent = restoring ? "Reset" : "Undo";
@@ -624,7 +800,12 @@ function playground(id, shared, openTool) {
         else executeProgram();
     };
     $("#copy-output").onclick = () => copy(currentView === "rust" ? rust : currentOutput);
-    for (const tab of $$("[data-view]")) tab.onclick = () => view(tab.dataset.view);
+    for (const tab of $$("[data-view]")) tab.onclick = () => {
+        view(tab.dataset.view);
+        if (currentView !== "trace" || inspection.haveSteps() || running?.collecting) return;
+        if (running?.player) traceFrame();
+        else startTrace();
+    };
     // A single multiline insertion can produce hundreds of input events
     // with the same final text. Repaint, look up calls and save the draft
     // just once, while keeping ordinary keystrokes synchronous.
@@ -636,7 +817,7 @@ function playground(id, shared, openTool) {
     };
     command.oninput = stdin.oninput = changed;
     editor.onscroll = scroll;
-    editor.onselect = editor.onkeyup = editor.onclick = position;
+    editor.onfocus = editor.onselect = editor.onkeyup = editor.onclick = position;
     editor.onkeydown = event => {
         hints.key(event);
         if (event.defaultPrevented) return;
@@ -655,6 +836,7 @@ function playground(id, shared, openTool) {
     disposePage = () => {
         stop();
         closeSprites();
+        closeTiles();
         closeMelody();
         document.removeEventListener("keydown", key);
         narrow.removeEventListener("change", progress);
@@ -663,7 +845,7 @@ function playground(id, shared, openTool) {
     else log.textContent = "Press Run to execute this draft locally.";
     // Shared source always opens for review. Let Escape take the reader
     // back to the tool button even when the gallery opened the dialog.
-    if (!shared && ["sprites", "melody", "tune"].includes(openTool)) {
+    if (!shared && ["sprites", "tiles", "melody", "tune"].includes(openTool)) {
         const button = $("#open-" + openTool);
         if (!button.hidden) {
             button.focus({preventScroll: true});

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Find local volumes · RustV 0.0.3</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.3</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#api/volume_metrics" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="reference.html#module-volume_metrics">API / volume_metrics</a></div><h1>Find local volumes</h1><p><code>use sdk volume_metrics;</code></p><p>Use <code>use sdk volume_metrics;</code> to list local volume roots without running
+a command. When assembling a <a href="portable-sdk.html">portable kit</a>, select
+<code>--package volume_metrics</code> or the release packages.</p>
+<nav class="chapter-menu" aria-label="On this page"><a href="#topic-check-available-space">Check available space</a></nav><h2 id="topic-check-available-space">Check available space</h2><p>List candidates once. Query capacity separately so a slow or missing
+volume can be skipped without losing the rest. This example prints the
+available block count and byte size of a block for each successful query.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> sdk volume_metrics;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> listing = <a class="code-ref" href="module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value."><span class="tok-method">await_rust</span></a>(volume_metrics.<a class="code-ref" href="module-volume_metrics.html#volume_metrics.local" title="Return a listing with a nativeroot path and an optional filesystem name per candidate."><span class="tok-keyword">local</span></a>())?;
+    <span class="tok-keyword">if</span> listing.filtered { <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<span class="tok-string">&quot;Some entries were excluded&quot;</span>); }
+    <span class="tok-keyword">for</span> volume <span class="tok-keyword">in</span> listing.volumes {
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(stats) = <a class="code-ref" href="module-core.html#space_with_timeout" title="Request the same filesystem statistics with a millisecond deadline."><span class="tok-method">space_with_timeout</span></a>(volume.root, <span class="tok-number">500</span>) {
+            <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<a class="code-ref" href="module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(stats.available));
+            <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<a class="code-ref" href="module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(stats.<span class="tok-type">unit</span>));
+        }
+    }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(());
+}
+</code></pre><p class="read-run"><a href="programs/api-volume_metrics-check-available-space.rv" download="main.rv">Download source (.rv)</a><a href="api.html#build-a-native-program">Build instructions</a></p><dl class="read-calls details"><dt id="volume_metrics.local"><a href="#volume_metrics.local">volume_metrics.local</a>() → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#volume_metricslisting">volume_metrics.Listing</a>&gt;</dt><dd><p>Return a <a href="api-types.html#volume_metricslisting">listing</a> with a native
+<code>root</code> path and an optional <code>filesystem</code> name per candidate. No directory
+walk or capacity probe runs during enumeration. Mounts can change between
+enumeration and a <a href="system.html">space query</a>. Check the result each time.</p>
+<ul>
+<li>On Linux, the package filters the process's <a href="https://man7.org/linux/man-pages/man5/proc_pid_mountinfo.5.html">mount table</a>.
+It includes common local formats, tmpfs, devtmpfs and overlay.
+It skips stacked paths, network filesystems, autofs and unknown formats.</li>
+<li>On macOS it reads <a href="https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/getfsstat.2.html">cached mount entries</a>
+marked local, excluding autofs and devfs.</li>
+<li>On Windows it selects <a href="https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getdrivetypew">fixed and RAM drive letters</a>.
+Directory-only mounts are outside this list. The filesystem name is absent.</li>
+</ul>
+<p><code>filtered</code> is true if any table entry or drive letter was skipped, including
+virtual mounts. A listing error is distinct from an empty list. Do not use
+a missing row as evidence that the underlying device was removed.</p>
+<p>Use <code>await_rust</code> to obtain the result shown above.</p><a href="#topic-check-available-space">See example ↑</a></dd></dl></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.3 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

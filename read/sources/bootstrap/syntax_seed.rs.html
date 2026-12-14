@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>bootstrap/syntax_seed.rs · RustV 0.0.3</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.3</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/bootstrap/syntax_seed.rs" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../toolchain.html#bootstrap">← Native toolchain</a></div><h1 class="read-file">bootstrap/syntax_seed.rs</h1><pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">//! Seed-only counterpart of compiler/syntax.rv. Mirror the generated enum</span>
+<span class="tok-comment">//! shapes so lowering and source mapping can be shared with the RustV parser.</span>
+#![<span class="tok-method">allow</span>(non_camel_case_types)]
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::sync::<span class="tok-type">Arc</span>;
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">enum</span> rv_Statement {
+    v_For,
+    <span class="tok-method">v_Return</span>(<span class="tok-type">bool</span>),
+    v_While,
+    <span class="tok-method">v_Exit</span>(<span class="tok-type">String</span>),
+    v_Bind {
+        p_name: <span class="tok-type">String</span>,
+        p_mutable: <span class="tok-type">bool</span>,
+        p_pattern: <span class="tok-type">bool</span>,
+    },
+    v_Assignment,
+    v_Spawn,
+    <span class="tok-method">v_Branch</span>(<span class="tok-type">bool</span>),
+    v_Evaluate,
+    <span class="tok-method">v_Failure</span>(<span class="tok-type">String</span>),
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">enum</span> rv_Primary {
+    <span class="tok-method">v_Code</span>(<span class="tok-type">String</span>),
+    v_Interpolation,
+    v_Group,
+    v_Conditional,
+    v_Match,
+    v_List,
+    <span class="tok-method">v_Number</span>(<span class="tok-type">String</span>),
+    <span class="tok-method">v_Negative</span>(<span class="tok-type">String</span>),
+    v_Bytes {
+        p_value: <span class="tok-type">String</span>,
+        p_hex: <span class="tok-type">bool</span>,
+    },
+    <span class="tok-method">v_Collection</span>(<span class="tok-type">String</span>),
+    v_Embedded {
+        p_path: <span class="tok-type">String</span>,
+        p_string: <span class="tok-type">bool</span>,
+    },
+    v_Wrap {
+        p_left: <span class="tok-type">String</span>,
+        p_right: <span class="tok-type">String</span>,
+        p_prefix: <span class="tok-type">bool</span>,
+    },
+    <span class="tok-method">v_Name</span>(<span class="tok-type">String</span>),
+    <span class="tok-method">v_Failure</span>(<span class="tok-type">String</span>),
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">assignment</span>(words: &amp;[<span class="tok-type">String</span>]) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> next = <span class="tok-number">1</span>;
+    loop {
+        <span class="tok-keyword">match</span> words.<span class="tok-method">get</span>(next).<span class="tok-type">map</span>(<span class="tok-type">String</span>::as_str) {
+            <span class="tok-type">Some</span>(<span class="tok-string">&quot;.&quot;</span>) =&gt; next += <span class="tok-number">2</span>,
+            <span class="tok-type">Some</span>(<span class="tok-string">&quot;[&quot;</span>) =&gt; {
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> depth = <span class="tok-number">1</span>;
+                next += <span class="tok-number">1</span>;
+                <span class="tok-keyword">while</span> depth &gt; <span class="tok-number">0</span> {
+                    <span class="tok-keyword">match</span> words.<span class="tok-method">get</span>(next).<span class="tok-type">map</span>(<span class="tok-type">String</span>::as_str) {
+                        <span class="tok-type">Some</span>(<span class="tok-string">&quot;[&quot;</span>) =&gt; depth += <span class="tok-number">1</span>,
+                        <span class="tok-type">Some</span>(<span class="tok-string">&quot;]&quot;</span>) =&gt; depth -= <span class="tok-number">1</span>,
+                        <span class="tok-type">None</span> =&gt; <span class="tok-keyword">return</span> <span class="tok-number">false</span>,
+                        _ =&gt; {}
+                    }
+                    next += <span class="tok-number">1</span>;
+                }
+            }
+            _ =&gt; <span class="tok-keyword">break</span>,
+        }
+    }
+    words
+        .<span class="tok-method">get</span>(next)
+        .<span class="tok-method">is_some_and</span>(|word| matches!(word.<span class="tok-method">as_str</span>(), <span class="tok-string">&quot;=&quot;</span> | <span class="tok-string">&quot;+=&quot;</span> | <span class="tok-string">&quot;-=&quot;</span> | <span class="tok-string">&quot;*=&quot;</span> | <span class="tok-string">&quot;/=&quot;</span> | <span class="tok-string">&quot;%=&quot;</span>))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">expected</span>(word: &amp;str, target: &amp;str) -&gt; <span class="tok-type">String</span> {
+    <span class="tok-keyword">match</span> word {
+        <span class="tok-string">&quot;&quot;</span> =&gt; <span class="tok-string">&quot;unexpected end of file&quot;</span>.<span class="tok-method">into</span>(),
+        <span class="tok-string">&quot;@}&quot;</span> =&gt; format!(<span class="tok-string">&quot;expected {target} before the end of the interpolation field&quot;</span>),
+        _ =&gt; format!(<span class="tok-string">&quot;expected {target}, got {word}&quot;</span>),
+    }
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">statement</span>(
+    words: <span class="tok-type">Arc</span>&lt;<span class="tok-type">Vec</span>&lt;<span class="tok-type">String</span>&gt;&gt;,
+    pos: usize,
+    in_loop: <span class="tok-type">bool</span>,
+) -&gt; (rv_Statement, usize) {
+    <span class="tok-keyword">use</span> rv_Statement::*;
+    <span class="tok-keyword">let</span> at = |i| words.<span class="tok-method">get</span>(i).<span class="tok-type">map</span>(<span class="tok-type">String</span>::as_str).<span class="tok-method">unwrap_or</span>(<span class="tok-string">&quot;&quot;</span>);
+    <span class="tok-keyword">let</span> word = <span class="tok-method">at</span>(pos);
+    <span class="tok-keyword">let</span> next = pos + <span class="tok-number">1</span>;
+    <span class="tok-keyword">match</span> word {
+        <span class="tok-string">&quot;for&quot;</span> =&gt; (v_For, pos),
+        <span class="tok-string">&quot;return&quot;</span> <span class="tok-keyword">if</span> <span class="tok-method">at</span>(next) == <span class="tok-string">&quot;;&quot;</span> =&gt; (<span class="tok-method">v_Return</span>(<span class="tok-number">false</span>), next + <span class="tok-number">1</span>),
+        <span class="tok-string">&quot;return&quot;</span> =&gt; (<span class="tok-method">v_Return</span>(<span class="tok-number">true</span>), next),
+        <span class="tok-string">&quot;while&quot;</span> =&gt; (v_While, next),
+        <span class="tok-string">&quot;break&quot;</span> | <span class="tok-string">&quot;continue&quot;</span> <span class="tok-keyword">if</span> !in_loop =&gt; (<span class="tok-method">v_Failure</span>(format!(<span class="tok-string">&quot;{word} outside a loop&quot;</span>)), next),
+        <span class="tok-string">&quot;break&quot;</span> | <span class="tok-string">&quot;continue&quot;</span> <span class="tok-keyword">if</span> <span class="tok-method">at</span>(next) != <span class="tok-string">&quot;;&quot;</span> =&gt; (
+            <span class="tok-method">v_Failure</span>(<span class="tok-method">expected</span>(<span class="tok-method">at</span>(next), <span class="tok-string">&quot;;&quot;</span>)),
+            (next + <span class="tok-number">1</span>).<span class="tok-method">min</span>(words.<span class="tok-method">len</span>()),
+        ),
+        <span class="tok-string">&quot;break&quot;</span> | <span class="tok-string">&quot;continue&quot;</span> =&gt; (<span class="tok-method">v_Exit</span>(word.<span class="tok-method">into</span>()), next + <span class="tok-number">1</span>),
+        <span class="tok-string">&quot;let&quot;</span> =&gt; {
+            <span class="tok-keyword">let</span> mutable = <span class="tok-method">at</span>(next) == <span class="tok-string">&quot;mut&quot;</span>;
+            <span class="tok-keyword">let</span> i = next + usize::<span class="tok-method">from</span>(mutable);
+            <span class="tok-keyword">let</span> name = <span class="tok-method">at</span>(i);
+            <span class="tok-keyword">if</span> name.<span class="tok-method">is_empty</span>() {
+                <span class="tok-keyword">return</span> (<span class="tok-method">v_Failure</span>(<span class="tok-string">&quot;unexpected end of file&quot;</span>.<span class="tok-method">into</span>()), i);
+            }
+            <span class="tok-keyword">let</span> pattern = matches!(name, <span class="tok-string">&quot;true&quot;</span> | <span class="tok-string">&quot;false&quot;</span> | <span class="tok-string">&quot;-&quot;</span> | <span class="tok-string">&quot;[&quot;</span>)
+                || name.<span class="tok-method">starts_with</span>(|c: char| c.<span class="tok-method">is_ascii_digit</span>() || c == &#39;<span class="tok-string">&quot;&#39;)</span>
+                || name == <span class="tok-string">&quot;_&quot;</span> &amp;&amp; matches!(<span class="tok-method">at</span>(i + <span class="tok-number">1</span>), <span class="tok-string">&quot;=&quot;</span> | <span class="tok-string">&quot;as&quot;</span>)
+                || <span class="tok-method">at</span>(i + <span class="tok-number">1</span>) == <span class="tok-string">&quot;(&quot;</span>
+                || <span class="tok-method">at</span>(i + <span class="tok-number">1</span>) == <span class="tok-string">&quot;:&quot;</span> &amp;&amp; <span class="tok-method">at</span>(i + <span class="tok-number">2</span>) == <span class="tok-string">&quot;:&quot;</span>;
+            <span class="tok-keyword">if</span> !pattern &amp;&amp; !name.<span class="tok-method">starts_with</span>(|c: char| c.<span class="tok-method">is_ascii_alphabetic</span>() || c == &#39;_&#39;) {
+                <span class="tok-keyword">return</span> (<span class="tok-method">v_Failure</span>(format!(<span class="tok-string">&quot;expected identifier, got {name}&quot;</span>)), i + <span class="tok-number">1</span>);
+            }
+            (
+                v_Bind {
+                    p_name: name.<span class="tok-method">into</span>(),
+                    p_mutable: mutable,
+                    p_pattern: pattern,
+                },
+                i + <span class="tok-number">1</span>,
+            )
+        }
+        _ <span class="tok-keyword">if</span> <span class="tok-method">assignment</span>(&amp;words[pos..]) =&gt; (v_Assignment, pos),
+        <span class="tok-string">&quot;spawn&quot;</span> =&gt; (v_Spawn, pos),
+        <span class="tok-string">&quot;if&quot;</span> | <span class="tok-string">&quot;match&quot;</span> =&gt; (<span class="tok-method">v_Branch</span>(word == <span class="tok-string">&quot;if&quot;</span>), next),
+        _ =&gt; (v_Evaluate, pos),
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">collection</span>(words: &amp;[<span class="tok-type">String</span>], bound: <span class="tok-type">bool</span>) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> words.<span class="tok-method">first</span>().<span class="tok-method">is_none_or</span>(|s| s != <span class="tok-string">&quot;&lt;&quot;</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-number">false</span>;
+    }
+    <span class="tok-keyword">if</span> !bound {
+        <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> depth = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> (i, word) <span class="tok-keyword">in</span> words.<span class="tok-method">iter</span>().<span class="tok-method">enumerate</span>() {
+        <span class="tok-keyword">match</span> word.<span class="tok-method">as_str</span>() {
+            <span class="tok-string">&quot;&lt;&quot;</span> =&gt; depth += <span class="tok-number">1</span>,
+            <span class="tok-string">&quot;&gt;&quot;</span> =&gt; {
+                depth -= <span class="tok-number">1</span>;
+                <span class="tok-keyword">if</span> depth == <span class="tok-number">0</span> {
+                    <span class="tok-keyword">return</span> matches!(&amp;words[i+<span class="tok-number">1</span>..],[a,b,..] <span class="tok-keyword">if</span> a==<span class="tok-string">&quot;(&quot;</span> &amp;&amp; b==<span class="tok-string">&quot;)&quot;</span>);
+                }
+            }
+            <span class="tok-string">&quot;,&quot;</span> | <span class="tok-string">&quot;.&quot;</span> =&gt; (),
+            _ <span class="tok-keyword">if</span> word.<span class="tok-method">starts_with</span>(|c: char| c.<span class="tok-method">is_ascii_alphabetic</span>() || c == &#39;_&#39;) =&gt; (),
+            _ =&gt; <span class="tok-keyword">return</span> <span class="tok-number">false</span>,
+        }
+    }
+    <span class="tok-number">false</span>
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">primary</span>(
+    words: <span class="tok-type">Arc</span>&lt;<span class="tok-type">Vec</span>&lt;<span class="tok-type">String</span>&gt;&gt;,
+    pos: usize,
+    bound: <span class="tok-type">bool</span>,
+    external: <span class="tok-type">bool</span>,
+    synchronous: <span class="tok-type">bool</span>,
+) -&gt; (rv_Primary, usize) {
+    <span class="tok-keyword">use</span> rv_Primary::*;
+    <span class="tok-keyword">let</span> at = |i| words.<span class="tok-method">get</span>(i).<span class="tok-type">map</span>(<span class="tok-type">String</span>::as_str).<span class="tok-method">unwrap_or</span>(<span class="tok-string">&quot;&quot;</span>);
+    <span class="tok-keyword">let</span> word = <span class="tok-method">at</span>(pos);
+    <span class="tok-keyword">let</span> next = pos + <span class="tok-number">1</span>;
+    <span class="tok-keyword">let</span> after = <span class="tok-method">at</span>(next);
+    <span class="tok-keyword">let</span> wrap = |left: &amp;str, right: &amp;str, prefix: <span class="tok-type">bool</span>| {
+        (
+            v_Wrap {
+                p_left: left.<span class="tok-method">into</span>(),
+                p_right: right.<span class="tok-method">into</span>(),
+                p_prefix: prefix,
+            },
+            next + usize::<span class="tok-method">from</span>(!prefix),
+        )
+    };
+    <span class="tok-keyword">match</span> word {
+        <span class="tok-string">&quot;&quot;</span> =&gt; (<span class="tok-method">v_Failure</span>(<span class="tok-string">&quot;unexpected end of file&quot;</span>.<span class="tok-method">into</span>()), pos),
+        <span class="tok-string">&quot;@text&quot;</span> =&gt; (v_Interpolation, next),
+        <span class="tok-string">&quot;@}&quot;</span> =&gt; (
+            <span class="tok-method">v_Failure</span>(<span class="tok-string">&quot;expected an expression before the end of the interpolation field&quot;</span>.<span class="tok-method">into</span>()),
+            next,
+        ),
+        <span class="tok-string">&quot;,&quot;</span> | <span class="tok-string">&quot;;&quot;</span> | <span class="tok-string">&quot;)&quot;</span> | <span class="tok-string">&quot;]&quot;</span> | <span class="tok-string">&quot;}&quot;</span> =&gt; (
+            <span class="tok-method">v_Failure</span>(format!(<span class="tok-string">&quot;expected an expression before {word}&quot;</span>)),
+            next,
+        ),
+        <span class="tok-string">&quot;true&quot;</span> | <span class="tok-string">&quot;false&quot;</span> =&gt; (<span class="tok-method">v_Code</span>(word.<span class="tok-method">into</span>()), next),
+        <span class="tok-string">&quot;if&quot;</span> =&gt; (v_Conditional, next),
+        <span class="tok-string">&quot;match&quot;</span> =&gt; (v_Match, next),
+        <span class="tok-string">&quot;[&quot;</span> =&gt; (v_List, next),
+        <span class="tok-string">&quot;(&quot;</span> <span class="tok-keyword">if</span> after == <span class="tok-string">&quot;)&quot;</span> =&gt; (<span class="tok-method">v_Code</span>(<span class="tok-string">&quot;()&quot;</span>.<span class="tok-method">into</span>()), next + <span class="tok-number">1</span>),
+        <span class="tok-string">&quot;(&quot;</span> =&gt; (v_Group, next),
+        <span class="tok-string">&quot;!&quot;</span> =&gt; <span class="tok-method">wrap</span>(<span class="tok-string">&quot;(!{ let operand: bool = &quot;</span>, <span class="tok-string">&quot;; operand })&quot;</span>, <span class="tok-number">true</span>),
+        <span class="tok-string">&quot;~&quot;</span> =&gt; <span class="tok-method">wrap</span>(<span class="tok-string">&quot;(!RvInteger::bits(&quot;</span>, <span class="tok-string">&quot;))&quot;</span>, <span class="tok-number">true</span>),
+        <span class="tok-string">&quot;-&quot;</span> <span class="tok-keyword">if</span> after.<span class="tok-method">starts_with</span>(|c: char| c.<span class="tok-method">is_ascii_digit</span>()) &amp;&amp; after.<span class="tok-method">ends_with</span>(<span class="tok-string">&quot;i64&quot;</span>) =&gt; {
+            (<span class="tok-method">v_Negative</span>(after.<span class="tok-method">into</span>()), next + <span class="tok-number">1</span>)
+        }
+        <span class="tok-string">&quot;-&quot;</span> =&gt; <span class="tok-method">wrap</span>(<span class="tok-string">&quot;(-&quot;</span>, <span class="tok-string">&quot;)&quot;</span>, <span class="tok-number">true</span>),
+        _ <span class="tok-keyword">if</span> word.<span class="tok-method">starts_with</span>(&#39;<span class="tok-string">&quot;&#39;) =&gt; {</span>
+            <span class="tok-keyword">let</span> before = pos.<span class="tok-method">checked_sub</span>(<span class="tok-number">1</span>).<span class="tok-type">map</span>(at).<span class="tok-method">unwrap_or</span>(<span class="tok-string">&quot;&quot;</span>);
+            <span class="tok-keyword">let</span> left = matches!(after, <span class="tok-string">&quot;==&quot;</span> | <span class="tok-string">&quot;!=&quot;</span>)
+                &amp;&amp; matches!(
+                    before,
+                    <span class="tok-string">&quot;(&quot;</span> | <span class="tok-string">&quot;{&quot;</span> | <span class="tok-string">&quot;if&quot;</span> | <span class="tok-string">&quot;while&quot;</span> | <span class="tok-string">&quot;return&quot;</span> | <span class="tok-string">&quot;=&quot;</span> | <span class="tok-string">&quot;&amp;&amp;&quot;</span> | <span class="tok-string">&quot;||&quot;</span> | <span class="tok-string">&quot;,&quot;</span>
+                );
+            <span class="tok-keyword">let</span> right = matches!(before, <span class="tok-string">&quot;==&quot;</span> | <span class="tok-string">&quot;!=&quot;</span>)
+                &amp;&amp; matches!(after, <span class="tok-string">&quot;;&quot;</span> | <span class="tok-string">&quot;,&quot;</span> | <span class="tok-string">&quot;)&quot;</span> | <span class="tok-string">&quot;]&quot;</span> | <span class="tok-string">&quot;{&quot;</span> | <span class="tok-string">&quot;}&quot;</span> | <span class="tok-string">&quot;&amp;&amp;&quot;</span> | <span class="tok-string">&quot;||&quot;</span>);
+            <span class="tok-keyword">let</span> value = <span class="tok-keyword">if</span> !external &amp;&amp; (left || right) {
+                word.<span class="tok-method">into</span>()
+            } <span class="tok-keyword">else</span> {
+                format!(<span class="tok-string">&quot;String::from({word})&quot;</span>)
+            };
+            (<span class="tok-method">v_Code</span>(value), next)
+        }
+        _ <span class="tok-keyword">if</span> word.<span class="tok-method">starts_with</span>(|c: char| c.<span class="tok-method">is_ascii_digit</span>()) =&gt; (<span class="tok-method">v_Number</span>(word.<span class="tok-method">into</span>()), next),
+        <span class="tok-string">&quot;b&quot;</span> | <span class="tok-string">&quot;hex&quot;</span> <span class="tok-keyword">if</span> after.<span class="tok-method">starts_with</span>(&#39;<span class="tok-string">&quot;&#39;) =&gt; (</span>
+            v_Bytes {
+                p_value: after.<span class="tok-method">into</span>(),
+                p_hex: word == <span class="tok-string">&quot;hex&quot;</span>,
+            },
+            next + <span class="tok-number">1</span>,
+        ),
+        <span class="tok-string">&quot;list&quot;</span> | <span class="tok-string">&quot;map&quot;</span> | <span class="tok-string">&quot;set&quot;</span> <span class="tok-keyword">if</span> <span class="tok-method">collection</span>(&amp;words[next..], bound) =&gt; {
+            (<span class="tok-method">v_Collection</span>(word.<span class="tok-method">into</span>()), next)
+        }
+        _ <span class="tok-keyword">if</span> after == <span class="tok-string">&quot;(&quot;</span> =&gt; <span class="tok-keyword">match</span> word {
+            <span class="tok-string">&quot;borrow&quot;</span> =&gt; <span class="tok-method">wrap</span>(<span class="tok-string">&quot;&amp;(&quot;</span>, <span class="tok-string">&quot;)&quot;</span>, <span class="tok-number">false</span>),
+            <span class="tok-string">&quot;owned&quot;</span> =&gt; <span class="tok-method">wrap</span>(<span class="tok-string">&quot;(&quot;</span>, <span class="tok-string">&quot;).to_owned()&quot;</span>, <span class="tok-number">false</span>),
+            <span class="tok-string">&quot;rust_result&quot;</span> =&gt; <span class="tok-method">wrap</span>(<span class="tok-string">&quot;(&quot;</span>, <span class="tok-string">&quot;).map_err(|error| error.to_string())&quot;</span>, <span class="tok-number">false</span>),
+            <span class="tok-string">&quot;await_rust&quot;</span> <span class="tok-keyword">if</span> synchronous =&gt; {
+                (<span class="tok-method">v_Failure</span>(<span class="tok-string">&quot;await_rust needs the async runtime&quot;</span>.<span class="tok-method">into</span>()), next)
+            }
+            <span class="tok-string">&quot;await_rust&quot;</span> =&gt; <span class="tok-method">wrap</span>(<span class="tok-string">&quot;(&quot;</span>, <span class="tok-string">&quot;).await&quot;</span>, <span class="tok-number">false</span>),
+            <span class="tok-string">&quot;some&quot;</span> =&gt; <span class="tok-method">wrap</span>(<span class="tok-string">&quot;Option::Some(&quot;</span>, <span class="tok-string">&quot;)&quot;</span>, <span class="tok-number">false</span>),
+            <span class="tok-string">&quot;ok&quot;</span> =&gt; <span class="tok-method">wrap</span>(<span class="tok-string">&quot;Result::Ok(&quot;</span>, <span class="tok-string">&quot;)&quot;</span>, <span class="tok-number">false</span>),
+            <span class="tok-string">&quot;err&quot;</span> =&gt; <span class="tok-method">wrap</span>(<span class="tok-string">&quot;Result::Err(&quot;</span>, <span class="tok-string">&quot;)&quot;</span>, <span class="tok-number">false</span>),
+            <span class="tok-string">&quot;none&quot;</span> | <span class="tok-string">&quot;embed_bytes&quot;</span> | <span class="tok-string">&quot;embed_text&quot;</span> <span class="tok-keyword">if</span> <span class="tok-method">at</span>(next + <span class="tok-number">1</span>).<span class="tok-method">is_empty</span>() =&gt; {
+                (<span class="tok-method">v_Failure</span>(<span class="tok-string">&quot;unexpected end of file&quot;</span>.<span class="tok-method">into</span>()), next + <span class="tok-number">1</span>)
+            }
+            <span class="tok-string">&quot;none&quot;</span> <span class="tok-keyword">if</span> <span class="tok-method">at</span>(next + <span class="tok-number">1</span>) != <span class="tok-string">&quot;)&quot;</span> =&gt; (<span class="tok-method">v_Failure</span>(<span class="tok-method">expected</span>(<span class="tok-method">at</span>(next + <span class="tok-number">1</span>), <span class="tok-string">&quot;)&quot;</span>)), next + <span class="tok-number">2</span>),
+            <span class="tok-string">&quot;none&quot;</span> =&gt; (<span class="tok-method">v_Code</span>(<span class="tok-string">&quot;Option::None&quot;</span>.<span class="tok-method">into</span>()), next + <span class="tok-number">2</span>),
+            <span class="tok-string">&quot;embed_bytes&quot;</span> | <span class="tok-string">&quot;embed_text&quot;</span> =&gt; (
+                v_Embedded {
+                    p_path: <span class="tok-method">at</span>(next + <span class="tok-number">1</span>).<span class="tok-method">into</span>(),
+                    p_string: word == <span class="tok-string">&quot;embed_text&quot;</span>,
+                },
+                next + <span class="tok-number">2</span>,
+            ),
+            _ =&gt; (<span class="tok-method">v_Name</span>(word.<span class="tok-method">into</span>()), next),
+        },
+        _ =&gt; (<span class="tok-method">v_Name</span>(word.<span class="tok-method">into</span>()), next),
+    }
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.3 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

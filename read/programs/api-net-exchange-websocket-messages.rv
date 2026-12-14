@@ -1,0 +1,26 @@
+use std encoding;
+use std net;
+use std task;
+
+fn reply(net.Listener room) -> result<unit> {
+    let some(peer) = net.ws_accept(room, 5000)? else { return err("No connection"); };
+    let some(request) = net.ws_receive(peer, 5000)? else { return err("No request"); };
+    if request.kind != "text" { return err("Expected a greeting"); }
+    net.ws_binary(peer, encoding.bytes(f"Hello, {request.text}"), 5000)?;
+    let goodbye = net.ws_receive(peer, 5000)?;
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let jobs = task.group();
+    task.submit(jobs, room, reply);
+    let client = net.ws_connect(f"ws://{room.address}/hello", 5000)?;
+    net.ws_text(client, "Ari", 5000)?;
+    let some(answer) = net.ws_receive(client, 5000)? else { return err("No reply"); };
+    print(encoding.text(answer.data)?);
+    net.ws_close(client, 5000)?;
+    if let some(result) = task.next(jobs)? { result?; }
+    net.listener_close(room);
+    return ok(());
+}

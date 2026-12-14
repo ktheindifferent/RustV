@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Visit a directory in batches · RustV 0.0.3</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.3</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#api/directory_reader" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="reference.html#module-directory_reader">API / directory_reader</a></div><h1>Visit a directory in batches</h1><p><code>use sdk directory_reader;</code></p><p>Use <code>directory_reader</code> to process large directories a few entries at a
+time. Select <code>--package directory_reader</code> when preparing a
+<a href="portable-sdk.html">portable SDK</a>, or extend a compatible kit offline.</p>
+<nav class="chapter-menu" aria-label="On this page"><a href="#topic-inspect-the-first-few-files">Inspect the first few files</a><a href="#topic-list-names-in-an-optional-directory">List names in an optional directory</a></nav><h2 id="topic-inspect-the-first-few-files">Inspect the first few files</h2><p>Save this program as <code>visit.rv</code> and run <code>rustv run visit.rv -- notes</code>.
+It prints the paths and sizes of up to three regular files, skipping
+files larger than 4096 bytes. For example, a file named <code>note</code> containing
+five bytes might appear as <code>notes/note 5 bytes</code>. Directory and file I/O
+runs on workers.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> sdk directory_reader;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span>;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> folder = <a class="code-ref" href="module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence."><span class="tok-method">option_unwrap_or</span></a>(<a class="code-ref" href="module-core.html#list_get" title="Read an element at a zero-based index."><span class="tok-method">list_get</span></a>(<a class="code-ref" href="module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>(), <span class="tok-number">0</span>), <a class="code-ref" href="module-core.html#path" title="Convert text to a native path without accessing the filesystem."><span class="tok-type">path</span></a>(<span class="tok-string">&quot;.&quot;</span>));
+    <span class="tok-keyword">let</span> reader = <a class="code-ref" href="module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value."><span class="tok-method">await_rust</span></a>(directory_reader.<a class="code-ref" href="module-directory_reader.html#directory_reader.open" title="Pass a native directory path."><span class="tok-method">open</span></a>(folder))?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> seen = <span class="tok-number">0</span>;
+    <span class="tok-keyword">while</span> seen &lt; <span class="tok-number">3</span> {
+        <span class="tok-keyword">let</span> batch = <a class="code-ref" href="module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(directory_reader.<a class="code-ref" href="module-directory_reader.html#directory_reader.next" title="Pass the reader and a limit from 1 to 4096."><span class="tok-method">next</span></a>(reader, <span class="tok-number">16</span>))?;
+        <span class="tok-keyword">if</span> batch.skipped &gt; <span class="tok-number">0</span> { <a class="code-ref" href="module-core.html#stderr" title="Write one message and a newline to standard error, keeping it separate from normal program output."><span class="tok-method">stderr</span></a>(<span class="tok-string">&quot;Some entries could not be inspected&quot;</span>); }
+        <span class="tok-keyword">for</span> entry <span class="tok-keyword">in</span> batch.entries {
+            <span class="tok-keyword">if</span> entry.kind == <span class="tok-string">&quot;file&quot;</span> &amp;&amp; entry.size &lt;= <span class="tok-number">4096</span> {
+                <span class="tok-keyword">let</span> sample = <a class="code-ref" href="module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(directory_reader.<a class="code-ref" href="module-directory_reader.html#directory_reader.read_regular" title="Pass a path and an inclusive byte limit."><span class="tok-method">read_regular</span></a>(entry.<span class="tok-type">path</span>, <span class="tok-number">4096</span>))?;
+                <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(fs.<a class="code-ref" href="module-fs.html#fs.display" title="Format a path for display, replacing invalid Unicode where necessary."><span class="tok-method">display</span></a>(entry.<span class="tok-type">path</span>) + <span class="tok-string">&quot; &quot;</span> + <a class="code-ref" href="module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(<span class="tok-type">bytes</span>.<a class="code-ref" href="module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>(sample.data)) + <span class="tok-string">&quot; bytes&quot;</span>);
+                seen = seen + <span class="tok-number">1</span>;
+                <span class="tok-keyword">if</span> seen == <span class="tok-number">3</span> { <span class="tok-keyword">break</span>; }
+            }
+        }
+        <span class="tok-keyword">if</span> batch.finished { <span class="tok-keyword">break</span>; }
+    }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(());
+}
+</code></pre><p class="read-run"><a href="programs/api-directory_reader-inspect-the-first-few-files.rv" download="main.rv">Download source (.rv)</a><a href="api.html#build-a-native-program">Build instructions</a></p><dl class="read-calls details"><dt id="directory_reader.open"><a href="#directory_reader.open">directory_reader.open</a>(<a class="read-type" href="api-types.html#path">path</a> path) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#directory_readerreader">directory_reader.Reader</a>&gt;</dt><dd><p>Pass a native directory path. The result holds a <a href="api-types.html#directory_readerreader">reader</a>.
+Copies share one position, even when several workers read from them.
+Open a second reader to start again. Releasing all copies closes the
+directory. The operating system supplies the order, which can differ
+between visits.
+The reader does not take a snapshot or descend into subdirectories.</p>
+<p>Use <code>await_rust</code> to obtain the result shown above.</p><a href="#topic-inspect-the-first-few-files">See example ↑</a></dd><dt id="directory_reader.next"><a href="#directory_reader.next">directory_reader.next</a>(<a class="read-type" href="api-types.html#directory_readerreader">directory_reader.Reader</a> reader, <a class="read-type" href="api-types.html#int">int</a> limit) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#directory_readerbatch">directory_reader.Batch</a>&gt;</dt><dd><p>Pass the reader and a limit from 1 to 4096. A <a href="api-types.html#directory_readerbatch">batch</a>
+counts both returned entries and failed observations against the limit.
+Check <code>finished</code> even if <code>entries</code> is empty. When the last entry falls
+exactly on a batch boundary, one more call observes the end. Later calls
+return empty, finished batches. A failed open returns an error. An
+unreadable entry or failed metadata query increments <code>skipped</code>.
+Pass <code>entry.path</code> directly to <code>read_regular</code> so filenames that cannot be
+represented as UTF-8 still work. Use <code>fs.display</code> for printing.</p>
+<p>Use <code>await_rust</code> to obtain the result shown above.</p><a href="#topic-inspect-the-first-few-files">See example ↑</a></dd><dt id="directory_reader.read_regular"><a href="#directory_reader.read_regular">directory_reader.read_regular</a>(<a class="read-type" href="api-types.html#path">path</a> path, <a class="read-type" href="api-types.html#int">int</a> maximum) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#directory_readersample">directory_reader.Sample</a>&gt;</dt><dd><p>Pass a path and an inclusive byte limit. A successful
+<a href="api-types.html#directory_readersample">sample</a> reports bytes and age
+from the same open file. The call rejects a final symlink, a non-regular
+file, a size over the limit or a byte count different from the observed
+size. Earlier path components follow ordinary platform resolution. A file
+may change between listing and reading or during a read. For a read tied
+to an earlier observation use <a href="module-fs.html">file stamps</a>.</p>
+<p>Use <code>await_rust</code> to obtain the result shown above.</p><a href="#topic-inspect-the-first-few-files">See example ↑</a></dd></dl><h2 id="topic-list-names-in-an-optional-directory">List names in an optional directory</h2><p>Save this example as <code>optional.rv</code>. Run <code>rustv run optional.rv -- notes</code>
+to print up to eight paths if the directory exists. A missing directory
+produces no output. Try passing a regular file to see an open error.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> sdk directory_reader;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> folder = <a class="code-ref" href="module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence."><span class="tok-method">option_unwrap_or</span></a>(<a class="code-ref" href="module-core.html#list_get" title="Read an element at a zero-based index."><span class="tok-method">list_get</span></a>(<a class="code-ref" href="module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>(), <span class="tok-number">0</span>), <a class="code-ref" href="module-core.html#path" title="Convert text to a native path without accessing the filesystem."><span class="tok-type">path</span></a>(<span class="tok-string">&quot;.&quot;</span>));
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(reader) = <a class="code-ref" href="module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value."><span class="tok-method">await_rust</span></a>(directory_reader.<a class="code-ref" href="module-directory_reader.html#directory_reader.open_if_present" title="Use this variant for an optional input directory."><span class="tok-method">open_if_present</span></a>(folder))? {
+        <span class="tok-keyword">let</span> batch = <a class="code-ref" href="module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(directory_reader.<a class="code-ref" href="module-directory_reader.html#directory_reader.next_paths" title="Pass a reader and a limit from 1 to 4096."><span class="tok-method">next_paths</span></a>(reader, <span class="tok-number">8</span>))?;
+        <span class="tok-keyword">for</span> name <span class="tok-keyword">in</span> batch.paths { <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(fs.<a class="code-ref" href="module-fs.html#fs.display" title="Format a path for display, replacing invalid Unicode where necessary."><span class="tok-method">display</span></a>(name)); }
+        <span class="tok-keyword">if</span> batch.skipped &gt; <span class="tok-number">0</span> { <a class="code-ref" href="module-core.html#stderr" title="Write one message and a newline to standard error, keeping it separate from normal program output."><span class="tok-method">stderr</span></a>(<span class="tok-string">&quot;Some names could not be read&quot;</span>); }
+    }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(());
+}
+</code></pre><p class="read-run"><a href="programs/api-directory_reader-list-names-in-an-optional-directory.rv" download="main.rv">Download source (.rv)</a><a href="api.html#build-a-native-program">Build instructions</a></p><dl class="read-calls details"><dt id="directory_reader.open_if_present"><a href="#directory_reader.open_if_present">directory_reader.open_if_present</a>(<a class="read-type" href="api-types.html#path">path</a> path) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#option">option</a>&lt;<a class="read-type" href="api-types.html#directory_readerreader">directory_reader.Reader</a>&gt;&gt;</dt><dd><p>Use this variant for an optional input directory. A missing directory
+returns <code>ok(none())</code>. A regular file in place of the directory or a
+permission failure returns an error.</p>
+<p>Use <code>await_rust</code> to obtain the result shown above.</p><a href="#topic-list-names-in-an-optional-directory">See example ↑</a></dd><dt id="directory_reader.next_paths"><a href="#directory_reader.next_paths">directory_reader.next_paths</a>(<a class="read-type" href="api-types.html#directory_readerreader">directory_reader.Reader</a> reader, <a class="read-type" href="api-types.html#int">int</a> limit) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#directory_readerpaths">directory_reader.Paths</a>&gt;</dt><dd><p>Pass a reader and a limit from 1 to 4096. This call returns a
+<a href="api-types.html#directory_readerpaths">path batch</a> without a metadata
+query for each child. Use it to filter by name before inspecting a few
+matches. Both batch calls advance the same cursor and use the same
+end-of-directory rules.</p>
+<p>Use <code>await_rust</code> to obtain the result shown above.</p><a href="#topic-list-names-in-an-optional-directory">See example ↑</a></dd></dl></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.3 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -99,12 +99,13 @@ function decorateCode() {
         const language = code.className.slice(9);
         const top = document.createElement("div");
         top.className = "code-tools";
-        const isRv = language === "rust" || language === "rustv";
-        top.innerHTML = '<span>' + html(isRv ? "RustV" : (language || "text")) + '</span>';
-        if (isRv) {
-            code.innerHTML = highlight(codeText, null, apiIndex().links);
-            const id = code.dataset.example;
-            if (id) top.innerHTML += '<a href="#play/' + id + '">' + icon("play") + 'Run</a>';
+        const isRv = language === "rustv";
+        const isRust = language === "rust" || language === "rs";
+        const label = isRv ? "RustV" : isRust ? "Rust" : language || "text";
+        top.innerHTML = '<span>' + html(label) + '</span>';
+        if (isRv || isRust) code.innerHTML = highlight(codeText, null, isRv ? apiIndex().links : null);
+        if (isRv && code.dataset.example) {
+            top.innerHTML += '<a href="#play/' + code.dataset.example + '">' + icon("play") + 'Run</a>';
         }
         top.innerHTML += '<button type="button" title="Copy code" aria-label="Copy code">' + icon("copy") + '</button>';
         top.querySelector("button").onclick = () => copy(codeText, "Code copied");
@@ -336,6 +337,7 @@ function route() {
             '<nav class="gallery-tools" aria-label="Start with a creative tool">' +
             '<a href="#play/guide-koi?tool=sprites">' + icon("art") + 'Paint a koi</a>' +
             '<a href="#play/guide-wind-chimes?tool=melody">' + icon("music") + 'Write a tune</a>' +
+            '<a href="#play/api-lantern-paint-a-tile-map?tool=tiles">' + icon("tiles") + 'Map a cove</a>' +
             '<a href="#play/stars?tool=tune">' + icon("tune") + 'Spin stars</a></nav>');
         $(".gallery-filters").onchange = event => {
             const value = event.target.value;

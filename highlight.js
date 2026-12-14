@@ -4,15 +4,30 @@
 const html = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 
+// Ignore strings and comments in declarations. Leave offsets in UTF-16 so
+// an import or call can be selected directly in the source textarea.
+function sourceDeclarations(source) {
+    const program = source.replace(/\/\/[^\n]*|"(?:\\.|[^"\\\n])*"?/g, raw => " ".repeat(raw.length));
+    const local = new Set(Array.from(program.matchAll(/\b(?:fn|struct|enum|const)\s+(\w+)/g), m => m[1]));
+    const imports = [];
+    const pattern = /\buse\s+(?:(std|sdk|rust|local|lantern)\s+)?(\w+)(?:\s+as\s+(\w+))?\s*;/g;
+    for (const match of program.matchAll(pattern)) {
+        const [, kind, name, alias] = match;
+        imports.push({kind: kind || name, name, alias, start: match.index, end: match.index + match[0].length});
+    }
+    return {program, local, imports};
+}
+
 // Resolve qualified calls in documentation, including renamed imports.
 // Keep the editor's plain highlighting path free of links and tab stops.
-function callResolver(source, entries) {
-    // Mask comments and strings without shifting token offsets.
-    const program = source.replace(/\/\/[^\n]*|"(?:\\.|[^"\\\n])*"?/g, raw => " ".repeat(raw.length));
-    const local = new Set(Array.from(program.matchAll(/\b(?:fn|struct|enum)\s+(\w+)/g), m => m[1]));
+function callResolver(source, entries, declarations = sourceDeclarations(source)) {
+    const {program, local, imports} = declarations;
     const aliases = new Map();
-    for (const match of program.matchAll(/\buse\s+(?:(?:std|sdk|lantern)\s+)?(\w+)\s+as\s+(\w+)\s*;/g))
-        aliases.set(match[2], match[1]);
+    for (const {kind, name, alias} of imports) {
+        const prefix = kind === "local" || kind === "rust" ? "@" + kind : name;
+        aliases.set(name, prefix);
+        if (alias) aliases.set(alias, prefix);
+    }
     const qualified = (prefix, name) => (aliases.get(prefix) || prefix) + "." + name;
     // In seq.map(values, text.lower) the callback has no parentheses of
     // its own. Count arguments in its enclosing call, skipping nested lists
@@ -39,12 +54,11 @@ function callResolver(source, entries) {
         const word = token[0], end = token.index + word.length;
         if (!/^[A-Za-z_]/.test(word)) return;
         let name = word, start = token.index;
-        if (source[token.index - 1] === ".") {
-            if (!previous || previous.index + previous[0].length !== token.index - 1 ||
-                source[previous.index - 1] === ".") return;
+        if (previous && source.slice(previous.index + previous[0].length, token.index).trim() === ".") {
+            if (source[previous.index - 1] === ".") return;
             name = qualified(previous[0], word);
             start = previous.index;
-        } else if (local.has(word)) return;
+        } else if (source[token.index - 1] === "." || local.has(word)) return;
         // Named record construction, updates and patterns use Type::{...}.
         if (/^\s*(?:\(|::\s*\{)/.test(source.slice(end)) || (/^(list|map|set)$/.test(word) &&
             /^\s*<[^();\n]+>\s*\(/.test(source.slice(end)))) return name;
@@ -138,16 +152,22 @@ function lanternSource(source) {
     return {tokens, names, prefix};
 }
 
-// Build the reverse index with the same name resolution as the code links.
-function usedCalls(source, names) {
-    const resolve = callResolver(source, names), seen = new Set();
+// Keep the reverse index, project target hints and code links in agreement.
+function* callSites(source, names, declarations) {
+    const resolve = callResolver(source, names, declarations);
     let previous;
     for (const token of sourceTokens(source)) {
         const name = resolve(token, previous);
-        if (names.has(name)) seen.add(name);
+        if (names.has(name)) {
+            const start = name.includes(".") ? previous.index : token.index;
+            yield {name, start, end: token.index + token[0].length};
+        }
         previous = token;
     }
-    return Array.from(seen);
+}
+
+function usedCalls(source, names) {
+    return Array.from(new Set(Array.from(callSites(source, names), site => site.name)));
 }
 
 function highlight(source, selected, links) {
@@ -162,7 +182,7 @@ function highlight(source, selected, links) {
         else if (text.startsWith("//")) css = "comment";
         else if (text.startsWith('"')) css = "string";
         else if (/^\d/.test(text) || /^(true|false)$/.test(text)) css = "number";
-        else if (/^(fn|return|let|const|mut|if|else|match|copy|eq|struct|use|as|std|for|in|break|continue|spawn|while|enum|pub|async|await)$/.test(text)) css = "keyword";
+        else if (/^(fn|return|let|const|mut|if|else|match|copy|eq|struct|module|use|local|as|std|for|in|break|continue|spawn|while|enum|pub|async|await)$/.test(text)) css = "keyword";
         else if (/^(int|i64|f32|f64|path|bytes|unit|bool|list|set|map|map_key_view|map_value_view|text|option|result|image)$/.test(text) || /^[A-Z]/.test(text)) css = "type";
         else if (source[end] === "(") css = "method";
         const name = resolve && resolve(token, previous);
@@ -186,4 +206,4 @@ function highlight(source, selected, links) {
     return result + html(source.slice(i));
 }
 
-if (typeof module !== "undefined") module.exports = {highlight, usedCalls, sourceTokens, lanternSource};
+if (typeof module !== "undefined") module.exports = {highlight, usedCalls, sourceTokens, lanternSource, callSites, sourceDeclarations};

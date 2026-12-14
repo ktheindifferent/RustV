@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
-<title>stdlib/modules/seq.rs · RustV 0.0.2</title>
+<title>stdlib/modules/seq.rs · RustV 0.0.3</title>
 <link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../../../../site.css">
 <link rel="stylesheet" href="../../../../reading.css">
@@ -15,671 +15,671 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="mast"><div class="bar frame">
 <a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
-<span class="version">0.0.2</span>
+<span class="version">0.0.3</span>
 <nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
 <a href="../../../../index.html#source/stdlib/modules/seq.rs" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
 </div></header>
-<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../toolchain.html#where-diagnostics-come-from">← Native toolchain</a></div><h1 class="read-file">stdlib/modules/seq.rs</h1><pre><code tabindex="0">// SPDX-License-Identifier: GPL-3.0-only
-//! Sequential operations on a list snapshot. Each call finishes before
-//! the next one starts, including callbacks that suspend or fail.
-use rustv_std::{RvList, RvMap};
-use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../toolchain.html#where-diagnostics-come-from">← Native toolchain</a></div><h1 class="read-file">stdlib/modules/seq.rs</h1><pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">//! Sequential operations on a list snapshot. Each call finishes before</span>
+<span class="tok-comment">//! the next one starts, including callbacks that suspend or fail.</span>
+<span class="tok-keyword">use</span> rustv_std::{<span class="tok-type">RvList</span>, <span class="tok-type">RvMap</span>};
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::cmp::<span class="tok-type">Ordering</span>;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::collections::{<span class="tok-type">BTreeMap</span>, <span class="tok-type">BTreeSet</span>};
 
-/// Make one value per index. Reserve before calling the user&#x27;s function so
-/// an impossible length cannot leave a partially observed sequence.
-pub async fn rv_generate&lt;T&gt;(
+<span class="tok-comment">/// Make one value per index. Reserve before calling the user&#39;s function so</span>
+<span class="tok-comment">/// an impossible length cannot leave a partially observed sequence.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_generate&lt;<span class="tok-type">T</span>&gt;(
     count: u64,
-    make: impl AsyncFn(u64) -&gt; T,
-) -&gt; Result&lt;RvList&lt;T&gt;, String&gt; {
-    let size_error = || &quot;seq.generate cannot allocate the requested list&quot;.to_owned();
-    let n = usize::try_from(count).map_err(|_| size_error())?;
-    if n &gt; isize::MAX as usize {
-        return Err(size_error());
+    make: impl <span class="tok-type">AsyncFn</span>(u64) -&gt; <span class="tok-type">T</span>,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> size_error = || <span class="tok-string">&quot;seq.generate cannot allocate the requested list&quot;</span>.<span class="tok-method">to_owned</span>();
+    <span class="tok-keyword">let</span> n = usize::<span class="tok-method">try_from</span>(count).<span class="tok-method">map_err</span>(|_| <span class="tok-method">size_error</span>())?;
+    <span class="tok-keyword">if</span> n &gt; isize::<span class="tok-type">MAX</span> <span class="tok-keyword">as</span> usize {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-method">size_error</span>());
     }
-    let mut items = Vec::new();
-    items.try_reserve_exact(n).map_err(|_| size_error())?;
-    for i in 0..count {
-        items.push(make(i).await);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> items = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+    items.<span class="tok-method">try_reserve_exact</span>(n).<span class="tok-method">map_err</span>(|_| <span class="tok-method">size_error</span>())?;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+        items.<span class="tok-method">push</span>(<span class="tok-method">make</span>(i).<span class="tok-keyword">await</span>);
     }
-    Ok(RvList::from_vec(items))
+    <span class="tok-type">Ok</span>(<span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(items))
 }
 
-/// Read a repeating pattern without expanding it. Reduce large counters
-/// before converting to a platform index, including on 32-bit WebAssembly.
-pub async fn rv_cycle_at&lt;T: Clone&gt;(items: RvList&lt;T&gt;, index: u64) -&gt; Option&lt;T&gt; {
-    let len = items.len() as u64;
-    index.checked_rem(len).map(|i| items.element(i))
+<span class="tok-comment">/// Read a repeating pattern without expanding it. Reduce large counters</span>
+<span class="tok-comment">/// before converting to a platform index, including on 32-bit WebAssembly.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_cycle_at&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>&gt;(items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, index: u64) -&gt; <span class="tok-type">Option</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-keyword">let</span> len = items.<span class="tok-method">len</span>() <span class="tok-keyword">as</span> u64;
+    index.<span class="tok-method">checked_rem</span>(len).<span class="tok-type">map</span>(|i| items.<span class="tok-method">element</span>(i))
 }
 
-/// First position at which value can be inserted into an ascending list.
-pub async fn rv_lower_bound&lt;T: Ord&gt;(items: RvList&lt;T&gt;, value: T) -&gt; u64 {
-    items.as_slice().partition_point(|item| item &lt; &amp;value) as u64
+<span class="tok-comment">/// First position at which value can be inserted into an ascending list.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_lower_bound&lt;<span class="tok-type">T</span>: <span class="tok-type">Ord</span>&gt;(items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, value: <span class="tok-type">T</span>) -&gt; u64 {
+    items.<span class="tok-method">as_slice</span>().<span class="tok-method">partition_point</span>(|item| item &lt; &amp;value) <span class="tok-keyword">as</span> u64
 }
 
-/// Position just beyond all existing occurrences in an ascending list.
-pub async fn rv_upper_bound&lt;T: Ord&gt;(items: RvList&lt;T&gt;, value: T) -&gt; u64 {
-    items.as_slice().partition_point(|item| item &lt;= &amp;value) as u64
+<span class="tok-comment">/// Position just beyond all existing occurrences in an ascending list.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_upper_bound&lt;<span class="tok-type">T</span>: <span class="tok-type">Ord</span>&gt;(items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, value: <span class="tok-type">T</span>) -&gt; u64 {
+    items.<span class="tok-method">as_slice</span>().<span class="tok-method">partition_point</span>(|item| item &lt;= &amp;value) <span class="tok-keyword">as</span> u64
 }
 
-/// Consistently choose the first occurrence, including in a run of ties.
-pub async fn rv_binary_search&lt;T: Ord&gt;(items: RvList&lt;T&gt;, value: T) -&gt; Option&lt;u64&gt; {
-    let items = items.as_slice();
-    let index = items.partition_point(|item| item &lt; &amp;value);
-    (items.get(index) == Some(&amp;value)).then_some(index as u64)
+<span class="tok-comment">/// Consistently choose the first occurrence, including in a run of ties.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_binary_search&lt;<span class="tok-type">T</span>: <span class="tok-type">Ord</span>&gt;(items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, value: <span class="tok-type">T</span>) -&gt; <span class="tok-type">Option</span>&lt;u64&gt; {
+    <span class="tok-keyword">let</span> items = items.<span class="tok-method">as_slice</span>();
+    <span class="tok-keyword">let</span> index = items.<span class="tok-method">partition_point</span>(|item| item &lt; &amp;value);
+    (items.<span class="tok-method">get</span>(index) == <span class="tok-type">Some</span>(&amp;value)).<span class="tok-method">then_some</span>(index <span class="tok-keyword">as</span> u64)
 }
 
-/// Find the boundary between a true prefix and a false suffix. Each probe
-/// visits a different midpoint. This also works with a descending order.
-pub async fn rv_partition_point&lt;T: Clone&gt;(
-    items: RvList&lt;T&gt;,
-    test: impl AsyncFn(T) -&gt; bool,
+<span class="tok-comment">/// Find the boundary between a true prefix and a false suffix. Each probe</span>
+<span class="tok-comment">/// visits a different midpoint. This also works with a descending order.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_partition_point&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    test: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">bool</span>,
 ) -&gt; u64 {
-    let (mut lo, mut hi) = (0, items.len());
-    while lo &lt; hi {
-        let mid = lo + (hi - lo) / 2;
-        if test(items.element(mid as u64)).await {
-            lo = mid + 1;
-        } else {
+    <span class="tok-keyword">let</span> (<span class="tok-keyword">mut</span> lo, <span class="tok-keyword">mut</span> hi) = (<span class="tok-number">0</span>, items.<span class="tok-method">len</span>());
+    <span class="tok-keyword">while</span> lo &lt; hi {
+        <span class="tok-keyword">let</span> mid = lo + (hi - lo) / <span class="tok-number">2</span>;
+        <span class="tok-keyword">if</span> <span class="tok-method">test</span>(items.<span class="tok-method">element</span>(mid <span class="tok-keyword">as</span> u64)).<span class="tok-keyword">await</span> {
+            lo = mid + <span class="tok-number">1</span>;
+        } <span class="tok-keyword">else</span> {
             hi = mid;
         }
     }
-    lo as u64
+    lo <span class="tok-keyword">as</span> u64
 }
 
-fn merge_sorted&lt;T: Clone, K: Ord&gt;(
-    left: &amp;RvList&lt;T&gt;,
-    right: &amp;RvList&lt;T&gt;,
-    left_keys: &amp;[K],
-    right_keys: &amp;[K],
-) -&gt; RvList&lt;T&gt; {
-    if left.len() == 0 {
-        return right.clone();
+<span class="tok-keyword">fn</span> merge_sorted&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">K</span>: <span class="tok-type">Ord</span>&gt;(
+    left: &amp;<span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    right: &amp;<span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    left_keys: &amp;[<span class="tok-type">K</span>],
+    right_keys: &amp;[<span class="tok-type">K</span>],
+) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-keyword">if</span> left.<span class="tok-method">len</span>() == <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> right.<span class="tok-method">clone</span>();
     }
-    if right.len() == 0 {
-        return left.clone();
+    <span class="tok-keyword">if</span> right.<span class="tok-method">len</span>() == <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> left.<span class="tok-method">clone</span>();
     }
-    let (a, b) = (left.as_slice(), right.as_slice());
-    let mut merged = Vec::with_capacity(a.len() + b.len());
-    let (mut i, mut j) = (0, 0);
-    while i &lt; a.len() &amp;&amp; j &lt; b.len() {
-        if left_keys[i] &lt;= right_keys[j] {
-            merged.push(a[i].clone());
-            i += 1;
-        } else {
-            merged.push(b[j].clone());
-            j += 1;
+    <span class="tok-keyword">let</span> (a, b) = (left.<span class="tok-method">as_slice</span>(), right.<span class="tok-method">as_slice</span>());
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> merged = <span class="tok-type">Vec</span>::<span class="tok-method">with_capacity</span>(a.<span class="tok-method">len</span>() + b.<span class="tok-method">len</span>());
+    <span class="tok-keyword">let</span> (<span class="tok-keyword">mut</span> i, <span class="tok-keyword">mut</span> j) = (<span class="tok-number">0</span>, <span class="tok-number">0</span>);
+    <span class="tok-keyword">while</span> i &lt; a.<span class="tok-method">len</span>() &amp;&amp; j &lt; b.<span class="tok-method">len</span>() {
+        <span class="tok-keyword">if</span> left_keys[i] &lt;= right_keys[j] {
+            merged.<span class="tok-method">push</span>(a[i].<span class="tok-method">clone</span>());
+            i += <span class="tok-number">1</span>;
+        } <span class="tok-keyword">else</span> {
+            merged.<span class="tok-method">push</span>(b[j].<span class="tok-method">clone</span>());
+            j += <span class="tok-number">1</span>;
         }
     }
-    merged.extend_from_slice(&amp;a[i..]);
-    merged.extend_from_slice(&amp;b[j..]);
-    RvList::from_vec(merged)
+    merged.<span class="tok-method">extend_from_slice</span>(&amp;a[i..]);
+    merged.<span class="tok-method">extend_from_slice</span>(&amp;b[j..]);
+    <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(merged)
 }
 
-/// Merge ascending lists in linear time, retaining all duplicates.
-pub async fn rv_merge&lt;T: Clone + Ord&gt;(left: RvList&lt;T&gt;, right: RvList&lt;T&gt;) -&gt; RvList&lt;T&gt; {
-    merge_sorted(&amp;left, &amp;right, left.as_slice(), right.as_slice())
+<span class="tok-comment">/// Merge ascending lists in linear time, retaining all duplicates.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_merge&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span> + <span class="tok-type">Ord</span>&gt;(left: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, right: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-method">merge_sorted</span>(&amp;left, &amp;right, left.<span class="tok-method">as_slice</span>(), right.<span class="tok-method">as_slice</span>())
 }
 
-/// Compute keys once, left list first. On ties take the left item first.
-pub async fn rv_merge_by&lt;T: Clone, K: Ord&gt;(
-    left: RvList&lt;T&gt;,
-    right: RvList&lt;T&gt;,
-    key: impl AsyncFn(T) -&gt; K,
-) -&gt; RvList&lt;T&gt; {
-    let first = rv_map(left.clone(), &amp;key).await;
-    let second = rv_map(right.clone(), key).await;
-    merge_sorted(&amp;left, &amp;right, first.as_slice(), second.as_slice())
+<span class="tok-comment">/// Compute keys once, left list first. On ties take the left item first.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_merge_by&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">K</span>: <span class="tok-type">Ord</span>&gt;(
+    left: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    right: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    key: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">K</span>,
+) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-keyword">let</span> first = <span class="tok-method">rv_map</span>(left.<span class="tok-method">clone</span>(), &amp;key).<span class="tok-keyword">await</span>;
+    <span class="tok-keyword">let</span> second = <span class="tok-method">rv_map</span>(right.<span class="tok-method">clone</span>(), key).<span class="tok-keyword">await</span>;
+    <span class="tok-method">merge_sorted</span>(&amp;left, &amp;right, first.<span class="tok-method">as_slice</span>(), second.<span class="tok-method">as_slice</span>())
 }
 
-/// Move the start of a pattern forward or backward. Negative distances
-/// include i64::MIN, so avoid negating or taking the absolute value.
-pub async fn rv_rotated&lt;T: Clone&gt;(items: RvList&lt;T&gt;, distance: i64) -&gt; RvList&lt;T&gt; {
-    if items.len() &lt; 2 {
-        return items;
+<span class="tok-comment">/// Move the start of a pattern forward or backward. Negative distances</span>
+<span class="tok-comment">/// include i64::MIN, so avoid negating or taking the absolute value.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_rotated&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>&gt;(items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, distance: <span class="tok-type">i64</span>) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-keyword">if</span> items.<span class="tok-method">len</span>() &lt; <span class="tok-number">2</span> {
+        <span class="tok-keyword">return</span> items;
     }
-    let shift = i128::from(distance).rem_euclid(items.len() as i128) as usize;
-    if shift == 0 {
-        return items;
+    <span class="tok-keyword">let</span> shift = i128::<span class="tok-method">from</span>(distance).<span class="tok-method">rem_euclid</span>(items.<span class="tok-method">len</span>() <span class="tok-keyword">as</span> i128) <span class="tok-keyword">as</span> usize;
+    <span class="tok-keyword">if</span> shift == <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> items;
     }
-    let mut values = items.into_vec();
-    values.rotate_left(shift);
-    RvList::from_vec(values)
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> values = items.<span class="tok-method">into_vec</span>();
+    values.<span class="tok-method">rotate_left</span>(shift);
+    <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(values)
 }
 
-/// Keep the first item and every step-th item after it.
-pub async fn rv_step_by&lt;T: Clone&gt;(items: RvList&lt;T&gt;, step: u64) -&gt; Result&lt;RvList&lt;T&gt;, String&gt; {
-    if step == 0 {
-        return Err(&quot;seq.step_by needs a positive step&quot;.into());
+<span class="tok-comment">/// Keep the first item and every step-th item after it.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_step_by&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>&gt;(items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, step: u64) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">if</span> step == <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;seq.step_by needs a positive step&quot;</span>.<span class="tok-method">into</span>());
     }
-    if step == 1 || items.len() &lt; 2 {
-        return Ok(items);
+    <span class="tok-keyword">if</span> step == <span class="tok-number">1</span> || items.<span class="tok-method">len</span>() &lt; <span class="tok-number">2</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Ok</span>(items);
     }
-    let stride = usize::try_from(step).unwrap_or(usize::MAX);
-    Ok(RvList::from_vec(items.elements().step_by(stride).collect()))
+    <span class="tok-keyword">let</span> stride = usize::<span class="tok-method">try_from</span>(step).<span class="tok-method">unwrap_or</span>(usize::<span class="tok-type">MAX</span>);
+    <span class="tok-type">Ok</span>(<span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(items.<span class="tok-method">elements</span>().<span class="tok-method">step_by</span>(stride).<span class="tok-method">collect</span>()))
 }
 
-/// Alternate two lists starting on the left and keep the longer list&#x27;s tail.
-pub async fn rv_interleave&lt;T: Clone&gt;(left: RvList&lt;T&gt;, right: RvList&lt;T&gt;) -&gt; RvList&lt;T&gt; {
-    if left.len() == 0 {
-        return right;
+<span class="tok-comment">/// Alternate two lists starting on the left and keep the longer list&#39;s tail.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_interleave&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>&gt;(left: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, right: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-keyword">if</span> left.<span class="tok-method">len</span>() == <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> right;
     }
-    if right.len() == 0 {
-        return left;
+    <span class="tok-keyword">if</span> right.<span class="tok-method">len</span>() == <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> left;
     }
-    let mut values = Vec::with_capacity(left.len() + right.len());
-    let mut other = right.elements();
-    for item in left.elements() {
-        values.push(item);
-        if let Some(next) = other.next() {
-            values.push(next);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> values = <span class="tok-type">Vec</span>::<span class="tok-method">with_capacity</span>(left.<span class="tok-method">len</span>() + right.<span class="tok-method">len</span>());
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> other = right.<span class="tok-method">elements</span>();
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> left.<span class="tok-method">elements</span>() {
+        values.<span class="tok-method">push</span>(item);
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(next) = other.<span class="tok-method">next</span>() {
+            values.<span class="tok-method">push</span>(next);
         }
     }
-    values.extend(other);
-    RvList::from_vec(values)
+    values.<span class="tok-method">extend</span>(other);
+    <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(values)
 }
 
-/// Put one separator between neighbors, including repeated values.
-pub async fn rv_intersperse&lt;T: Clone&gt;(items: RvList&lt;T&gt;, separator: T) -&gt; RvList&lt;T&gt; {
-    if items.len() &lt; 2 {
-        return items;
+<span class="tok-comment">/// Put one separator between neighbors, including repeated values.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_intersperse&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>&gt;(items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, separator: <span class="tok-type">T</span>) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-keyword">if</span> items.<span class="tok-method">len</span>() &lt; <span class="tok-number">2</span> {
+        <span class="tok-keyword">return</span> items;
     }
-    let mut values = Vec::with_capacity(items.len() * 2 - 1);
-    for item in items.elements() {
-        if !values.is_empty() {
-            values.push(separator.clone());
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> values = <span class="tok-type">Vec</span>::<span class="tok-method">with_capacity</span>(items.<span class="tok-method">len</span>() * <span class="tok-number">2</span> - <span class="tok-number">1</span>);
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        <span class="tok-keyword">if</span> !values.<span class="tok-method">is_empty</span>() {
+            values.<span class="tok-method">push</span>(separator.<span class="tok-method">clone</span>());
         }
-        values.push(item);
+        values.<span class="tok-method">push</span>(item);
     }
-    RvList::from_vec(values)
+    <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(values)
 }
 
-/// Transform each item in input order.
-pub async fn rv_map&lt;T: Clone, U&gt;(items: RvList&lt;T&gt;, transform: impl AsyncFn(T) -&gt; U) -&gt; RvList&lt;U&gt; {
-    let mut output = Vec::with_capacity(items.len());
-    for item in items.elements() {
-        output.push(transform(item).await);
+<span class="tok-comment">/// Transform each item in input order.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_map&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">U</span>&gt;(items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, transform: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">U</span>) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">U</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <span class="tok-type">Vec</span>::<span class="tok-method">with_capacity</span>(items.<span class="tok-method">len</span>());
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        output.<span class="tok-method">push</span>(<span class="tok-method">transform</span>(item).<span class="tok-keyword">await</span>);
     }
-    RvList::from_vec(output)
+    <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(output)
 }
 
-/// Pass the zero-based index first, as in a two-name RustV for loop.
-pub async fn rv_map_indexed&lt;T: Clone, U&gt;(
-    items: RvList&lt;T&gt;,
-    transform: impl AsyncFn(u64, T) -&gt; U,
-) -&gt; RvList&lt;U&gt; {
-    let mut output = Vec::with_capacity(items.len());
-    for (index, item) in items.elements().enumerate() {
-        output.push(transform(index as u64, item).await);
+<span class="tok-comment">/// Pass the zero-based index first, as in a two-name RustV for loop.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_map_indexed&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">U</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    transform: impl <span class="tok-type">AsyncFn</span>(u64, <span class="tok-type">T</span>) -&gt; <span class="tok-type">U</span>,
+) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">U</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <span class="tok-type">Vec</span>::<span class="tok-method">with_capacity</span>(items.<span class="tok-method">len</span>());
+    <span class="tok-keyword">for</span> (index, item) <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>().<span class="tok-method">enumerate</span>() {
+        output.<span class="tok-method">push</span>(<span class="tok-method">transform</span>(index <span class="tok-keyword">as</span> u64, item).<span class="tok-keyword">await</span>);
     }
-    RvList::from_vec(output)
+    <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(output)
 }
 
-/// Filter while retaining each item&#x27;s original position in the callback.
-pub async fn rv_filter_map_indexed&lt;T: Clone, U&gt;(
-    items: RvList&lt;T&gt;,
-    choose: impl AsyncFn(u64, T) -&gt; Option&lt;U&gt;,
-) -&gt; RvList&lt;U&gt; {
-    let mut output = Vec::new();
-    for (index, item) in items.elements().enumerate() {
-        if let Some(value) = choose(index as u64, item).await {
-            output.push(value);
-        }
-    }
-    RvList::from_vec(output)
-}
-
-/// Transform until the first error. Preserve the callback&#x27;s error type.
-pub async fn rv_try_map&lt;T: Clone, U, E&gt;(
-    items: RvList&lt;T&gt;,
-    transform: impl AsyncFn(T) -&gt; Result&lt;U, E&gt;,
-) -&gt; Result&lt;RvList&lt;U&gt;, E&gt; {
-    let mut output = Vec::with_capacity(items.len());
-    for item in items.elements() {
-        output.push(transform(item).await?);
-    }
-    Ok(RvList::from_vec(output))
-}
-
-/// Attach a row number or other context to an error in the callback.
-pub async fn rv_try_map_indexed&lt;T: Clone, U, E&gt;(
-    items: RvList&lt;T&gt;,
-    transform: impl AsyncFn(u64, T) -&gt; Result&lt;U, E&gt;,
-) -&gt; Result&lt;RvList&lt;U&gt;, E&gt; {
-    let mut output = Vec::with_capacity(items.len());
-    for (index, item) in items.elements().enumerate() {
-        output.push(transform(index as u64, item).await?);
-    }
-    Ok(RvList::from_vec(output))
-}
-
-/// Run effects in order without allocating a list of unit values.
-pub async fn rv_try_for_each&lt;T: Clone, E&gt;(
-    items: RvList&lt;T&gt;,
-    visit: impl AsyncFn(T) -&gt; Result&lt;(), E&gt;,
-) -&gt; Result&lt;(), E&gt; {
-    for item in items.elements() {
-        visit(item).await?;
-    }
-    Ok(())
-}
-
-/// Keep the original items until a predicate fails with an error.
-pub async fn rv_try_filter&lt;T: Clone, E&gt;(
-    items: RvList&lt;T&gt;,
-    keep: impl AsyncFn(T) -&gt; Result&lt;bool, E&gt;,
-) -&gt; Result&lt;RvList&lt;T&gt;, E&gt; {
-    let mut output = Vec::new();
-    for item in items.elements() {
-        if keep(item.clone()).await? {
-            output.push(item);
+<span class="tok-comment">/// Filter while retaining each item&#39;s original position in the callback.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_filter_map_indexed&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">U</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    choose: impl <span class="tok-type">AsyncFn</span>(u64, <span class="tok-type">T</span>) -&gt; <span class="tok-type">Option</span>&lt;<span class="tok-type">U</span>&gt;,
+) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">U</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+    <span class="tok-keyword">for</span> (index, item) <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>().<span class="tok-method">enumerate</span>() {
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(value) = <span class="tok-method">choose</span>(index <span class="tok-keyword">as</span> u64, item).<span class="tok-keyword">await</span> {
+            output.<span class="tok-method">push</span>(value);
         }
     }
-    Ok(RvList::from_vec(output))
+    <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(output)
 }
 
-/// A missing value skips one item. An error stops the entire operation.
-pub async fn rv_try_filter_map&lt;T: Clone, U, E&gt;(
-    items: RvList&lt;T&gt;,
-    choose: impl AsyncFn(T) -&gt; Result&lt;Option&lt;U&gt;, E&gt;,
-) -&gt; Result&lt;RvList&lt;U&gt;, E&gt; {
-    let mut output = Vec::new();
-    for item in items.elements() {
-        if let Some(value) = choose(item).await? {
-            output.push(value);
+<span class="tok-comment">/// Transform until the first error. Preserve the callback&#39;s error type.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_try_map&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">U</span>, <span class="tok-type">E</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    transform: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">U</span>, <span class="tok-type">E</span>&gt;,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">RvList</span>&lt;<span class="tok-type">U</span>&gt;, <span class="tok-type">E</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <span class="tok-type">Vec</span>::<span class="tok-method">with_capacity</span>(items.<span class="tok-method">len</span>());
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        output.<span class="tok-method">push</span>(<span class="tok-method">transform</span>(item).<span class="tok-keyword">await</span>?);
+    }
+    <span class="tok-type">Ok</span>(<span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(output))
+}
+
+<span class="tok-comment">/// Attach a row number or other context to an error in the callback.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_try_map_indexed&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">U</span>, <span class="tok-type">E</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    transform: impl <span class="tok-type">AsyncFn</span>(u64, <span class="tok-type">T</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">U</span>, <span class="tok-type">E</span>&gt;,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">RvList</span>&lt;<span class="tok-type">U</span>&gt;, <span class="tok-type">E</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <span class="tok-type">Vec</span>::<span class="tok-method">with_capacity</span>(items.<span class="tok-method">len</span>());
+    <span class="tok-keyword">for</span> (index, item) <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>().<span class="tok-method">enumerate</span>() {
+        output.<span class="tok-method">push</span>(<span class="tok-method">transform</span>(index <span class="tok-keyword">as</span> u64, item).<span class="tok-keyword">await</span>?);
+    }
+    <span class="tok-type">Ok</span>(<span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(output))
+}
+
+<span class="tok-comment">/// Run effects in order without allocating a list of unit values.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_try_for_each&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">E</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    visit: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">E</span>&gt;,
+) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">E</span>&gt; {
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        <span class="tok-method">visit</span>(item).<span class="tok-keyword">await</span>?;
+    }
+    <span class="tok-type">Ok</span>(())
+}
+
+<span class="tok-comment">/// Keep the original items until a predicate fails with an error.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_try_filter&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">E</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    keep: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">bool</span>, <span class="tok-type">E</span>&gt;,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, <span class="tok-type">E</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        <span class="tok-keyword">if</span> <span class="tok-method">keep</span>(item.<span class="tok-method">clone</span>()).<span class="tok-keyword">await</span>? {
+            output.<span class="tok-method">push</span>(item);
         }
     }
-    Ok(RvList::from_vec(output))
+    <span class="tok-type">Ok</span>(<span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(output))
 }
 
-/// Skipping an item never renumbers the remaining input.
-pub async fn rv_try_filter_map_indexed&lt;T: Clone, U, E&gt;(
-    items: RvList&lt;T&gt;,
-    choose: impl AsyncFn(u64, T) -&gt; Result&lt;Option&lt;U&gt;, E&gt;,
-) -&gt; Result&lt;RvList&lt;U&gt;, E&gt; {
-    let mut output = Vec::new();
-    for (index, item) in items.elements().enumerate() {
-        if let Some(value) = choose(index as u64, item).await? {
-            output.push(value);
+<span class="tok-comment">/// A missing value skips one item. An error stops the entire operation.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_try_filter_map&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">U</span>, <span class="tok-type">E</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    choose: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Option</span>&lt;<span class="tok-type">U</span>&gt;, <span class="tok-type">E</span>&gt;,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">RvList</span>&lt;<span class="tok-type">U</span>&gt;, <span class="tok-type">E</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(value) = <span class="tok-method">choose</span>(item).<span class="tok-keyword">await</span>? {
+            output.<span class="tok-method">push</span>(value);
         }
     }
-    Ok(RvList::from_vec(output))
+    <span class="tok-type">Ok</span>(<span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(output))
 }
 
-/// Retain items for which the predicate returns true.
-pub async fn rv_filter&lt;T: Clone&gt;(items: RvList&lt;T&gt;, keep: impl AsyncFn(T) -&gt; bool) -&gt; RvList&lt;T&gt; {
-    let mut output = Vec::new();
-    for item in items.elements() {
-        if keep(item.clone()).await {
-            output.push(item);
+<span class="tok-comment">/// Skipping an item never renumbers the remaining input.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_try_filter_map_indexed&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">U</span>, <span class="tok-type">E</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    choose: impl <span class="tok-type">AsyncFn</span>(u64, <span class="tok-type">T</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Option</span>&lt;<span class="tok-type">U</span>&gt;, <span class="tok-type">E</span>&gt;,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">RvList</span>&lt;<span class="tok-type">U</span>&gt;, <span class="tok-type">E</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+    <span class="tok-keyword">for</span> (index, item) <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>().<span class="tok-method">enumerate</span>() {
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(value) = <span class="tok-method">choose</span>(index <span class="tok-keyword">as</span> u64, item).<span class="tok-keyword">await</span>? {
+            output.<span class="tok-method">push</span>(value);
         }
     }
-    RvList::from_vec(output)
+    <span class="tok-type">Ok</span>(<span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(output))
 }
 
-/// Collect present results and skip missing ones.
-pub async fn rv_filter_map&lt;T: Clone, U&gt;(
-    items: RvList&lt;T&gt;,
-    choose: impl AsyncFn(T) -&gt; Option&lt;U&gt;,
-) -&gt; RvList&lt;U&gt; {
-    let mut output = Vec::new();
-    for item in items.elements() {
-        if let Some(value) = choose(item).await {
-            output.push(value);
+<span class="tok-comment">/// Retain items for which the predicate returns true.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_filter&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>&gt;(items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, keep: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">bool</span>) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        <span class="tok-keyword">if</span> <span class="tok-method">keep</span>(item.<span class="tok-method">clone</span>()).<span class="tok-keyword">await</span> {
+            output.<span class="tok-method">push</span>(item);
         }
     }
-    RvList::from_vec(output)
+    <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(output)
 }
 
-/// Concatenate a list of lists, preserving both levels of order.
-pub async fn rv_flatten&lt;T: Clone&gt;(groups: RvList&lt;RvList&lt;T&gt;&gt;) -&gt; RvList&lt;T&gt; {
-    let mut output = RvList::new(Vec::new());
-    for group in groups.elements() {
-        output.extend_list(group);
+<span class="tok-comment">/// Collect present results and skip missing ones.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_filter_map&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">U</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    choose: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">Option</span>&lt;<span class="tok-type">U</span>&gt;,
+) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">U</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(value) = <span class="tok-method">choose</span>(item).<span class="tok-keyword">await</span> {
+            output.<span class="tok-method">push</span>(value);
+        }
+    }
+    <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(output)
+}
+
+<span class="tok-comment">/// Concatenate a list of lists, preserving both levels of order.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_flatten&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>&gt;(groups: <span class="tok-type">RvList</span>&lt;<span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;&gt;) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <span class="tok-type">RvList</span>::<span class="tok-method">new</span>(<span class="tok-type">Vec</span>::<span class="tok-method">new</span>());
+    <span class="tok-keyword">for</span> group <span class="tok-keyword">in</span> groups.<span class="tok-method">elements</span>() {
+        output.<span class="tok-method">extend_list</span>(group);
     }
     output
 }
 
-/// Divide a snapshot into consecutive rows. A final row may be shorter.
-pub async fn rv_chunks&lt;T: Clone&gt;(
-    items: RvList&lt;T&gt;,
+<span class="tok-comment">/// Divide a snapshot into consecutive rows. A final row may be shorter.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_chunks&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
     width: u64,
-) -&gt; Result&lt;RvList&lt;RvList&lt;T&gt;&gt;, String&gt; {
-    if width == 0 {
-        return Err(&quot;seq.chunks needs a positive width&quot;.into());
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">RvList</span>&lt;<span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">if</span> width == <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;seq.chunks needs a positive width&quot;</span>.<span class="tok-method">into</span>());
     }
-    let length = items.len();
-    if length == 0 {
-        return Ok(RvList::from_vec(Vec::new()));
+    <span class="tok-keyword">let</span> length = items.<span class="tok-method">len</span>();
+    <span class="tok-keyword">if</span> length == <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Ok</span>(<span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(<span class="tok-type">Vec</span>::<span class="tok-method">new</span>()));
     }
-    if width &gt;= length as u64 {
-        return Ok(RvList::from_vec(vec![items]));
+    <span class="tok-keyword">if</span> width &gt;= length <span class="tok-keyword">as</span> u64 {
+        <span class="tok-keyword">return</span> <span class="tok-type">Ok</span>(<span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(vec![items]));
     }
-    // The length comparison also makes the conversion safe on 32-bit targets.
-    let width = width as usize;
-    let mut rows = Vec::with_capacity(length.div_ceil(width));
-    let mut values = items.elements();
-    for _ in (0..length).step_by(width) {
-        rows.push(RvList::from_vec(values.by_ref().take(width).collect()));
+    <span class="tok-comment">// The length comparison also makes the conversion safe on 32-bit targets.</span>
+    <span class="tok-keyword">let</span> width = width <span class="tok-keyword">as</span> usize;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> rows = <span class="tok-type">Vec</span>::<span class="tok-method">with_capacity</span>(length.<span class="tok-method">div_ceil</span>(width));
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> values = items.<span class="tok-method">elements</span>();
+    <span class="tok-keyword">for</span> _ <span class="tok-keyword">in</span> (<span class="tok-number">0</span>..length).<span class="tok-method">step_by</span>(width) {
+        rows.<span class="tok-method">push</span>(<span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(values.<span class="tok-method">by_ref</span>().<span class="tok-method">take</span>(width).<span class="tok-method">collect</span>()));
     }
-    Ok(RvList::from_vec(rows))
+    <span class="tok-type">Ok</span>(<span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(rows))
 }
 
-/// Full overlapping windows in source order. Each returned list is a
-/// separate snapshot. A width larger than the input yields no windows.
-pub async fn rv_windows&lt;T: Clone&gt;(
-    items: RvList&lt;T&gt;,
+<span class="tok-comment">/// Full overlapping windows in source order. Each returned list is a</span>
+<span class="tok-comment">/// separate snapshot. A width larger than the input yields no windows.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_windows&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
     width: u64,
-) -&gt; Result&lt;RvList&lt;RvList&lt;T&gt;&gt;, String&gt; {
-    if width == 0 {
-        return Err(&quot;seq.windows needs a positive width&quot;.into());
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">RvList</span>&lt;<span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">if</span> width == <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;seq.windows needs a positive width&quot;</span>.<span class="tok-method">into</span>());
     }
-    let len = items.len() as u64;
-    if width &gt; len {
-        return Ok(RvList::from_vec(Vec::new()));
+    <span class="tok-keyword">let</span> len = items.<span class="tok-method">len</span>() <span class="tok-keyword">as</span> u64;
+    <span class="tok-keyword">if</span> width &gt; len {
+        <span class="tok-keyword">return</span> <span class="tok-type">Ok</span>(<span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(<span class="tok-type">Vec</span>::<span class="tok-method">new</span>()));
     }
-    let mut windows = Vec::with_capacity((len - width + 1) as usize);
-    for i in 0..=len - width {
-        let slice = items.clone().get_range(i, Some(i + width), false);
-        windows.push(slice.expect(&quot;window ends within the input&quot;));
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> windows = <span class="tok-type">Vec</span>::<span class="tok-method">with_capacity</span>((len - width + <span class="tok-number">1</span>) <span class="tok-keyword">as</span> usize);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..=len - width {
+        <span class="tok-keyword">let</span> slice = items.<span class="tok-method">clone</span>().<span class="tok-method">get_range</span>(i, <span class="tok-type">Some</span>(i + width), <span class="tok-number">false</span>);
+        windows.<span class="tok-method">push</span>(slice.<span class="tok-method">expect</span>(<span class="tok-string">&quot;window ends within the input&quot;</span>));
     }
-    Ok(RvList::from_vec(windows))
+    <span class="tok-type">Ok</span>(<span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(windows))
 }
 
-/// Group adjacent equal keys without sorting or merging separated runs.
-pub async fn rv_chunk_by&lt;T: Clone, K: PartialEq&gt;(
-    items: RvList&lt;T&gt;,
-    key: impl AsyncFn(T) -&gt; K,
-) -&gt; RvList&lt;RvList&lt;T&gt;&gt; {
-    let mut output = Vec::new();
-    let mut run = Vec::new();
-    let mut previous = None;
-    for item in items.elements() {
-        let next = key(item.clone()).await;
-        if !run.is_empty() &amp;&amp; previous.as_ref() != Some(&amp;next) {
-            output.push(RvList::from_vec(std::mem::take(&amp;mut run)));
+<span class="tok-comment">/// Group adjacent equal keys without sorting or merging separated runs.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_chunk_by&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">K</span>: <span class="tok-type">PartialEq</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    key: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">K</span>,
+) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> run = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> previous = <span class="tok-type">None</span>;
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        <span class="tok-keyword">let</span> next = <span class="tok-method">key</span>(item.<span class="tok-method">clone</span>()).<span class="tok-keyword">await</span>;
+        <span class="tok-keyword">if</span> !run.<span class="tok-method">is_empty</span>() &amp;&amp; previous.<span class="tok-method">as_ref</span>() != <span class="tok-type">Some</span>(&amp;next) {
+            output.<span class="tok-method">push</span>(<span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(<span class="tok-keyword">std</span>::mem::<span class="tok-method">take</span>(&amp;<span class="tok-keyword">mut</span> run)));
         }
-        previous = Some(next);
-        run.push(item);
+        previous = <span class="tok-type">Some</span>(next);
+        run.<span class="tok-method">push</span>(item);
     }
-    if !run.is_empty() {
-        output.push(RvList::from_vec(run));
+    <span class="tok-keyword">if</span> !run.<span class="tok-method">is_empty</span>() {
+        output.<span class="tok-method">push</span>(<span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(run));
     }
-    RvList::from_vec(output)
+    <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(output)
 }
 
-/// Concatenate the lists produced by a callback in input order.
-pub async fn rv_flat_map&lt;T: Clone, U: Clone&gt;(
-    items: RvList&lt;T&gt;,
-    expand: impl AsyncFn(T) -&gt; RvList&lt;U&gt;,
-) -&gt; RvList&lt;U&gt; {
-    let mut output = RvList::new(Vec::new());
-    for item in items.elements() {
-        output.extend_list(expand(item).await);
+<span class="tok-comment">/// Concatenate the lists produced by a callback in input order.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_flat_map&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">U</span>: <span class="tok-type">Clone</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    expand: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">U</span>&gt;,
+) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">U</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <span class="tok-type">RvList</span>::<span class="tok-method">new</span>(<span class="tok-type">Vec</span>::<span class="tok-method">new</span>());
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        output.<span class="tok-method">extend_list</span>(<span class="tok-method">expand</span>(item).<span class="tok-keyword">await</span>);
     }
     output
 }
 
-/// Combine neighboring values without constructing shifted copies of the list.
-pub async fn rv_pairwise&lt;T: Clone, U&gt;(
-    items: RvList&lt;T&gt;,
-    combine: impl AsyncFn(T, T) -&gt; U,
-) -&gt; RvList&lt;U&gt; {
-    let mut output = Vec::with_capacity(items.len().saturating_sub(1));
-    let mut values = items.elements();
-    if let Some(mut previous) = values.next() {
-        for item in values {
-            output.push(combine(previous, item.clone()).await);
+<span class="tok-comment">/// Combine neighboring values without constructing shifted copies of the list.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_pairwise&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">U</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    combine: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>, <span class="tok-type">T</span>) -&gt; <span class="tok-type">U</span>,
+) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">U</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <span class="tok-type">Vec</span>::<span class="tok-method">with_capacity</span>(items.<span class="tok-method">len</span>().<span class="tok-method">saturating_sub</span>(<span class="tok-number">1</span>));
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> values = items.<span class="tok-method">elements</span>();
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(<span class="tok-keyword">mut</span> previous) = values.<span class="tok-method">next</span>() {
+        <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> values {
+            output.<span class="tok-method">push</span>(<span class="tok-method">combine</span>(previous, item.<span class="tok-method">clone</span>()).<span class="tok-keyword">await</span>);
             previous = item;
         }
     }
-    RvList::from_vec(output)
+    <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(output)
 }
 
-/// Combine corresponding items until either list ends.
-pub async fn rv_zip_with&lt;T: Clone, U: Clone, V&gt;(
-    left: RvList&lt;T&gt;,
-    right: RvList&lt;U&gt;,
-    combine: impl AsyncFn(T, U) -&gt; V,
-) -&gt; RvList&lt;V&gt; {
-    let mut output = Vec::with_capacity(left.len().min(right.len()));
-    for (a, b) in left.elements().zip(right.elements()) {
-        output.push(combine(a, b).await);
+<span class="tok-comment">/// Combine corresponding items until either list ends.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_zip_with&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">U</span>: <span class="tok-type">Clone</span>, <span class="tok-type">V</span>&gt;(
+    left: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    right: <span class="tok-type">RvList</span>&lt;<span class="tok-type">U</span>&gt;,
+    combine: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>, <span class="tok-type">U</span>) -&gt; <span class="tok-type">V</span>,
+) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">V</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <span class="tok-type">Vec</span>::<span class="tok-method">with_capacity</span>(left.<span class="tok-method">len</span>().<span class="tok-method">min</span>(right.<span class="tok-method">len</span>()));
+    <span class="tok-keyword">for</span> (a, b) <span class="tok-keyword">in</span> left.<span class="tok-method">elements</span>().<span class="tok-method">zip</span>(right.<span class="tok-method">elements</span>()) {
+        output.<span class="tok-method">push</span>(<span class="tok-method">combine</span>(a, b).<span class="tok-keyword">await</span>);
     }
-    RvList::from_vec(output)
+    <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(output)
 }
 
-/// Accumulate from left to right. An empty input returns the initial value.
-pub async fn rv_fold&lt;T: Clone, A&gt;(
-    items: RvList&lt;T&gt;,
-    initial: A,
-    step: impl AsyncFn(A, T) -&gt; A,
-) -&gt; A {
-    let mut state = initial;
-    for item in items.elements() {
-        state = step(state, item).await;
+<span class="tok-comment">/// Accumulate from left to right. An empty input returns the initial value.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_fold&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">A</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    initial: <span class="tok-type">A</span>,
+    step: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">A</span>, <span class="tok-type">T</span>) -&gt; <span class="tok-type">A</span>,
+) -&gt; <span class="tok-type">A</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> state = initial;
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        state = <span class="tok-method">step</span>(state, item).<span class="tok-keyword">await</span>;
     }
     state
 }
 
-/// Left fold using the first item as the initial value.
-pub async fn rv_reduce&lt;T: Clone&gt;(
-    items: RvList&lt;T&gt;,
-    step: impl AsyncFn(T, T) -&gt; T,
-) -&gt; Option&lt;T&gt; {
-    let mut values = items.elements();
-    let mut state = values.next()?;
-    for item in values {
-        state = step(state, item).await;
+<span class="tok-comment">/// Left fold using the first item as the initial value.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_reduce&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    step: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>, <span class="tok-type">T</span>) -&gt; <span class="tok-type">T</span>,
+) -&gt; <span class="tok-type">Option</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> values = items.<span class="tok-method">elements</span>();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> state = values.<span class="tok-method">next</span>()?;
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> values {
+        state = <span class="tok-method">step</span>(state, item).<span class="tok-keyword">await</span>;
     }
-    Some(state)
+    <span class="tok-type">Some</span>(state)
 }
 
-async fn extreme&lt;T: Clone, K: Ord&gt;(
-    items: RvList&lt;T&gt;,
-    key: impl AsyncFn(T) -&gt; K,
-    order: Ordering,
-) -&gt; Option&lt;T&gt; {
-    let mut values = items.elements();
-    let mut best = values.next()?;
-    let mut best_key = key(best.clone()).await;
-    for item in values {
-        let candidate = key(item.clone()).await;
-        if candidate.cmp(&amp;best_key) == order {
+<span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> extreme&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">K</span>: <span class="tok-type">Ord</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    key: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">K</span>,
+    order: <span class="tok-type">Ordering</span>,
+) -&gt; <span class="tok-type">Option</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> values = items.<span class="tok-method">elements</span>();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> best = values.<span class="tok-method">next</span>()?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> best_key = <span class="tok-method">key</span>(best.<span class="tok-method">clone</span>()).<span class="tok-keyword">await</span>;
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> values {
+        <span class="tok-keyword">let</span> candidate = <span class="tok-method">key</span>(item.<span class="tok-method">clone</span>()).<span class="tok-keyword">await</span>;
+        <span class="tok-keyword">if</span> candidate.<span class="tok-method">cmp</span>(&amp;best_key) == order {
             best = item;
             best_key = candidate;
         }
     }
-    Some(best)
+    <span class="tok-type">Some</span>(best)
 }
 
-/// Select the first item with the smallest key. Evaluate each key once.
-pub async fn rv_min_by&lt;T: Clone, K: Ord&gt;(items: RvList&lt;T&gt;, key: impl AsyncFn(T) -&gt; K) -&gt; Option&lt;T&gt; {
-    extreme(items, key, Ordering::Less).await
+<span class="tok-comment">/// Select the first item with the smallest key. Evaluate each key once.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_min_by&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">K</span>: <span class="tok-type">Ord</span>&gt;(items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, key: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">K</span>) -&gt; <span class="tok-type">Option</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-method">extreme</span>(items, key, <span class="tok-type">Ordering</span>::<span class="tok-type">Less</span>).<span class="tok-keyword">await</span>
 }
 
-/// Select the first item with the largest key. Evaluate each key once.
-pub async fn rv_max_by&lt;T: Clone, K: Ord&gt;(items: RvList&lt;T&gt;, key: impl AsyncFn(T) -&gt; K) -&gt; Option&lt;T&gt; {
-    extreme(items, key, Ordering::Greater).await
+<span class="tok-comment">/// Select the first item with the largest key. Evaluate each key once.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_max_by&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">K</span>: <span class="tok-type">Ord</span>&gt;(items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, key: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">K</span>) -&gt; <span class="tok-type">Option</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-method">extreme</span>(items, key, <span class="tok-type">Ordering</span>::<span class="tok-type">Greater</span>).<span class="tok-keyword">await</span>
 }
 
-/// Save the accumulator after each item. The initial value is not an output.
-pub async fn rv_scan&lt;T: Clone, A: Clone&gt;(
-    items: RvList&lt;T&gt;,
-    initial: A,
-    step: impl AsyncFn(A, T) -&gt; A,
-) -&gt; RvList&lt;A&gt; {
-    let mut output = Vec::with_capacity(items.len());
-    let mut state = initial;
-    for item in items.elements() {
-        state = step(state, item).await;
-        output.push(state.clone());
+<span class="tok-comment">/// Save the accumulator after each item. The initial value is not an output.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_scan&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">A</span>: <span class="tok-type">Clone</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    initial: <span class="tok-type">A</span>,
+    step: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">A</span>, <span class="tok-type">T</span>) -&gt; <span class="tok-type">A</span>,
+) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">A</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <span class="tok-type">Vec</span>::<span class="tok-method">with_capacity</span>(items.<span class="tok-method">len</span>());
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> state = initial;
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        state = <span class="tok-method">step</span>(state, item).<span class="tok-keyword">await</span>;
+        output.<span class="tok-method">push</span>(state.<span class="tok-method">clone</span>());
     }
-    RvList::from_vec(output)
+    <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(output)
 }
 
-/// Accumulate until the first error, then return it without visiting later items.
-pub async fn rv_try_fold&lt;T: Clone, A, E&gt;(
-    items: RvList&lt;T&gt;,
-    initial: A,
-    step: impl AsyncFn(A, T) -&gt; Result&lt;A, E&gt;,
-) -&gt; Result&lt;A, E&gt; {
-    let mut state = initial;
-    for item in items.elements() {
-        state = step(state, item).await?;
+<span class="tok-comment">/// Accumulate until the first error, then return it without visiting later items.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_try_fold&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">A</span>, <span class="tok-type">E</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    initial: <span class="tok-type">A</span>,
+    step: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">A</span>, <span class="tok-type">T</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">A</span>, <span class="tok-type">E</span>&gt;,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">A</span>, <span class="tok-type">E</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> state = initial;
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        state = <span class="tok-method">step</span>(state, item).<span class="tok-keyword">await</span>?;
     }
-    Ok(state)
+    <span class="tok-type">Ok</span>(state)
 }
 
-/// Return the first matching item, or none for no match.
-pub async fn rv_find&lt;T: Clone&gt;(items: RvList&lt;T&gt;, test: impl AsyncFn(T) -&gt; bool) -&gt; Option&lt;T&gt; {
-    for item in items.elements() {
-        if test(item.clone()).await {
-            return Some(item);
+<span class="tok-comment">/// Return the first matching item, or none for no match.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_find&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>&gt;(items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, test: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">bool</span>) -&gt; <span class="tok-type">Option</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        <span class="tok-keyword">if</span> <span class="tok-method">test</span>(item.<span class="tok-method">clone</span>()).<span class="tok-keyword">await</span> {
+            <span class="tok-keyword">return</span> <span class="tok-type">Some</span>(item);
         }
     }
-    None
+    <span class="tok-type">None</span>
 }
 
-/// Return the first match or error, whichever occurs first.
-pub async fn rv_try_find&lt;T: Clone, E&gt;(
-    items: RvList&lt;T&gt;,
-    test: impl AsyncFn(T) -&gt; Result&lt;bool, E&gt;,
-) -&gt; Result&lt;Option&lt;T&gt;, E&gt; {
-    for item in items.elements() {
-        if test(item.clone()).await? {
-            return Ok(Some(item));
+<span class="tok-comment">/// Return the first match or error, whichever occurs first.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_try_find&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">E</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    test: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">bool</span>, <span class="tok-type">E</span>&gt;,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Option</span>&lt;<span class="tok-type">T</span>&gt;, <span class="tok-type">E</span>&gt; {
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        <span class="tok-keyword">if</span> <span class="tok-method">test</span>(item.<span class="tok-method">clone</span>()).<span class="tok-keyword">await</span>? {
+            <span class="tok-keyword">return</span> <span class="tok-type">Ok</span>(<span class="tok-type">Some</span>(item));
         }
     }
-    Ok(None)
+    <span class="tok-type">Ok</span>(<span class="tok-type">None</span>)
 }
 
-/// Search and transform without looking past the first value or error.
-pub async fn rv_try_find_map&lt;T: Clone, U, E&gt;(
-    items: RvList&lt;T&gt;,
-    choose: impl AsyncFn(T) -&gt; Result&lt;Option&lt;U&gt;, E&gt;,
-) -&gt; Result&lt;Option&lt;U&gt;, E&gt; {
-    for item in items.elements() {
-        if let Some(value) = choose(item).await? {
-            return Ok(Some(value));
+<span class="tok-comment">/// Search and transform without looking past the first value or error.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_try_find_map&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">U</span>, <span class="tok-type">E</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    choose: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Option</span>&lt;<span class="tok-type">U</span>&gt;, <span class="tok-type">E</span>&gt;,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Option</span>&lt;<span class="tok-type">U</span>&gt;, <span class="tok-type">E</span>&gt; {
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(value) = <span class="tok-method">choose</span>(item).<span class="tok-keyword">await</span>? {
+            <span class="tok-keyword">return</span> <span class="tok-type">Ok</span>(<span class="tok-type">Some</span>(value));
         }
     }
-    Ok(None)
+    <span class="tok-type">Ok</span>(<span class="tok-type">None</span>)
 }
 
-/// Stop at the first successful transformation.
-pub async fn rv_find_map&lt;T: Clone, U&gt;(
-    items: RvList&lt;T&gt;,
-    choose: impl AsyncFn(T) -&gt; Option&lt;U&gt;,
-) -&gt; Option&lt;U&gt; {
-    for item in items.elements() {
-        if let Some(value) = choose(item).await {
-            return Some(value);
+<span class="tok-comment">/// Stop at the first successful transformation.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_find_map&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">U</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    choose: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">Option</span>&lt;<span class="tok-type">U</span>&gt;,
+) -&gt; <span class="tok-type">Option</span>&lt;<span class="tok-type">U</span>&gt; {
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(value) = <span class="tok-method">choose</span>(item).<span class="tok-keyword">await</span> {
+            <span class="tok-keyword">return</span> <span class="tok-type">Some</span>(value);
         }
     }
-    None
+    <span class="tok-type">None</span>
 }
 
-async fn prefix_length&lt;T: Clone&gt;(items: &amp;RvList&lt;T&gt;, test: impl AsyncFn(T) -&gt; bool) -&gt; u64 {
-    for (index, item) in items.elements().enumerate() {
-        if !test(item).await {
-            return index as u64;
+<span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> prefix_length&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>&gt;(items: &amp;<span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, test: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">bool</span>) -&gt; u64 {
+    <span class="tok-keyword">for</span> (index, item) <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>().<span class="tok-method">enumerate</span>() {
+        <span class="tok-keyword">if</span> !<span class="tok-method">test</span>(item).<span class="tok-keyword">await</span> {
+            <span class="tok-keyword">return</span> index <span class="tok-keyword">as</span> u64;
         }
     }
-    items.len() as u64
+    items.<span class="tok-method">len</span>() <span class="tok-keyword">as</span> u64
 }
 
-/// Copy the longest matching prefix. Stop testing at the first failure.
-pub async fn rv_take_while&lt;T: Clone&gt;(items: RvList&lt;T&gt;, test: impl AsyncFn(T) -&gt; bool) -&gt; RvList&lt;T&gt; {
-    let end = prefix_length(&amp;items, test).await;
-    items.get_range(0, Some(end), false).unwrap()
+<span class="tok-comment">/// Copy the longest matching prefix. Stop testing at the first failure.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_take_while&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>&gt;(items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, test: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">bool</span>) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-keyword">let</span> end = <span class="tok-method">prefix_length</span>(&amp;items, test).<span class="tok-keyword">await</span>;
+    items.<span class="tok-method">get_range</span>(<span class="tok-number">0</span>, <span class="tok-type">Some</span>(end), <span class="tok-number">false</span>).<span class="tok-method">unwrap</span>()
 }
 
-/// Include the first failed item and every later item without further tests.
-pub async fn rv_drop_while&lt;T: Clone&gt;(items: RvList&lt;T&gt;, test: impl AsyncFn(T) -&gt; bool) -&gt; RvList&lt;T&gt; {
-    let start = prefix_length(&amp;items, test).await;
-    items.get_range(start, None, false).unwrap()
+<span class="tok-comment">/// Include the first failed item and every later item without further tests.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_drop_while&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>&gt;(items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, test: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">bool</span>) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-keyword">let</span> start = <span class="tok-method">prefix_length</span>(&amp;items, test).<span class="tok-keyword">await</span>;
+    items.<span class="tok-method">get_range</span>(start, <span class="tok-type">None</span>, <span class="tok-number">false</span>).<span class="tok-method">unwrap</span>()
 }
 
-/// Return the zero-based index of the first match.
-pub async fn rv_position&lt;T: Clone&gt;(items: RvList&lt;T&gt;, test: impl AsyncFn(T) -&gt; bool) -&gt; Option&lt;u64&gt; {
-    for (index, item) in items.elements().enumerate() {
-        if test(item).await {
-            return Some(index as u64);
+<span class="tok-comment">/// Return the zero-based index of the first match.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_position&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>&gt;(items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, test: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">bool</span>) -&gt; <span class="tok-type">Option</span>&lt;u64&gt; {
+    <span class="tok-keyword">for</span> (index, item) <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>().<span class="tok-method">enumerate</span>() {
+        <span class="tok-keyword">if</span> <span class="tok-method">test</span>(item).<span class="tok-keyword">await</span> {
+            <span class="tok-keyword">return</span> <span class="tok-type">Some</span>(index <span class="tok-keyword">as</span> u64);
         }
     }
-    None
+    <span class="tok-type">None</span>
 }
 
-/// Stop at the first match. An empty list returns false.
-pub async fn rv_any&lt;T: Clone&gt;(items: RvList&lt;T&gt;, test: impl AsyncFn(T) -&gt; bool) -&gt; bool {
-    rv_position(items, test).await.is_some()
+<span class="tok-comment">/// Stop at the first match. An empty list returns false.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_any&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>&gt;(items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, test: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">bool</span>) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-method">rv_position</span>(items, test).<span class="tok-keyword">await</span>.<span class="tok-method">is_some</span>()
 }
 
-/// Stop at the first failed test. An empty list returns true.
-pub async fn rv_all&lt;T: Clone&gt;(items: RvList&lt;T&gt;, test: impl AsyncFn(T) -&gt; bool) -&gt; bool {
-    for item in items.elements() {
-        if !test(item).await {
-            return false;
+<span class="tok-comment">/// Stop at the first failed test. An empty list returns true.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_all&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>&gt;(items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;, test: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">bool</span>) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        <span class="tok-keyword">if</span> !<span class="tok-method">test</span>(item).<span class="tok-keyword">await</span> {
+            <span class="tok-keyword">return</span> <span class="tok-number">false</span>;
         }
     }
-    true
+    <span class="tok-number">true</span>
 }
 
-/// Keep the first occurrence of each distinct item in the original order.
-pub async fn rv_unique&lt;T: Clone + Ord&gt;(items: RvList&lt;T&gt;) -&gt; RvList&lt;T&gt; {
-    let mut seen = BTreeSet::new();
-    RvList::from_vec(
+<span class="tok-comment">/// Keep the first occurrence of each distinct item in the original order.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_unique&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span> + <span class="tok-type">Ord</span>&gt;(items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> seen = <span class="tok-type">BTreeSet</span>::<span class="tok-method">new</span>();
+    <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(
         items
-            .elements()
-            .filter(|item| seen.insert(item.clone()))
-            .collect(),
+            .<span class="tok-method">elements</span>()
+            .<span class="tok-method">filter</span>(|item| seen.<span class="tok-method">insert</span>(item.<span class="tok-method">clone</span>()))
+            .<span class="tok-method">collect</span>(),
     )
 }
 
-/// Keep the first item for each distinct key in the original order.
-pub async fn rv_unique_by&lt;T: Clone, K: Ord&gt;(
-    items: RvList&lt;T&gt;,
-    key: impl AsyncFn(T) -&gt; K,
-) -&gt; RvList&lt;T&gt; {
-    let mut seen = BTreeSet::new();
-    let mut output = Vec::new();
-    for item in items.elements() {
-        if seen.insert(key(item.clone()).await) {
-            output.push(item);
+<span class="tok-comment">/// Keep the first item for each distinct key in the original order.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_unique_by&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">K</span>: <span class="tok-type">Ord</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    key: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">K</span>,
+) -&gt; <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> seen = <span class="tok-type">BTreeSet</span>::<span class="tok-method">new</span>();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        <span class="tok-keyword">if</span> seen.<span class="tok-method">insert</span>(<span class="tok-method">key</span>(item.<span class="tok-method">clone</span>()).<span class="tok-keyword">await</span>) {
+            output.<span class="tok-method">push</span>(item);
         }
     }
-    RvList::from_vec(output)
+    <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(output)
 }
 
-/// Group items by key. Each group preserves the order of its input items.
-pub async fn rv_group_by&lt;T: Clone, K: Ord&gt;(
-    items: RvList&lt;T&gt;,
-    key: impl AsyncFn(T) -&gt; K,
-) -&gt; RvMap&lt;K, RvList&lt;T&gt;&gt; {
-    let mut groups = BTreeMap::new();
-    for item in items.elements() {
+<span class="tok-comment">/// Group items by key. Each group preserves the order of its input items.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_group_by&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">K</span>: <span class="tok-type">Ord</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    key: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">K</span>,
+) -&gt; <span class="tok-type">RvMap</span>&lt;<span class="tok-type">K</span>, <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> groups = <span class="tok-type">BTreeMap</span>::<span class="tok-method">new</span>();
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
         groups
-            .entry(key(item.clone()).await)
-            .or_insert_with(|| RvList::new(Vec::new()))
-            .append(item);
+            .<span class="tok-method">entry</span>(<span class="tok-method">key</span>(item.<span class="tok-method">clone</span>()).<span class="tok-keyword">await</span>)
+            .<span class="tok-method">or_insert_with</span>(|| <span class="tok-type">RvList</span>::<span class="tok-method">new</span>(<span class="tok-type">Vec</span>::<span class="tok-method">new</span>()))
+            .<span class="tok-method">append</span>(item);
     }
-    groups.into()
+    groups.<span class="tok-method">into</span>()
 }
 
-/// Count items for each distinct key without retaining the groups.
-pub async fn rv_count_by&lt;T: Clone, K: Ord&gt;(
-    items: RvList&lt;T&gt;,
-    key: impl AsyncFn(T) -&gt; K,
-) -&gt; RvMap&lt;K, u64&gt; {
-    let mut counts = BTreeMap::new();
-    for item in items.elements() {
-        *counts.entry(key(item).await).or_insert(0) += 1;
+<span class="tok-comment">/// Count items for each distinct key without retaining the groups.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_count_by&lt;<span class="tok-type">T</span>: <span class="tok-type">Clone</span>, <span class="tok-type">K</span>: <span class="tok-type">Ord</span>&gt;(
+    items: <span class="tok-type">RvList</span>&lt;<span class="tok-type">T</span>&gt;,
+    key: impl <span class="tok-type">AsyncFn</span>(<span class="tok-type">T</span>) -&gt; <span class="tok-type">K</span>,
+) -&gt; <span class="tok-type">RvMap</span>&lt;<span class="tok-type">K</span>, u64&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> counts = <span class="tok-type">BTreeMap</span>::<span class="tok-method">new</span>();
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        *counts.<span class="tok-method">entry</span>(<span class="tok-method">key</span>(item).<span class="tok-keyword">await</span>).<span class="tok-method">or_insert</span>(<span class="tok-number">0</span>) += <span class="tok-number">1</span>;
     }
-    counts.into()
+    counts.<span class="tok-method">into</span>()
 }
 </code></pre></article></main>
-<footer class="frame site-footer"><span>RustV 0.0.2 · Reading view</span>
+<footer class="frame site-footer"><span>RustV 0.0.3 · Reading view</span>
 <a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
 <a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
 </body></html>

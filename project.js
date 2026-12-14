@@ -44,10 +44,30 @@ function projectFiles(assets) {
     return assets.map(([name, content]) => [decoder.decode(bytes(name)), bytes(content)]);
 }
 
+// Match Project::tests in bootstrap/workspace.rs. Only siblings of main
+// and direct children of tests/ are automatically discovered by rustv test.
+function isTestSource(name) {
+    if (!name.endsWith(".rv")) return false;
+    if (name.startsWith("tests/")) return !name.startsWith("tests/.") && !name.includes("/", 6);
+    return !name.startsWith(".") && !name.includes("/") && /[._]test\.rv$/.test(name);
+}
+
+function applicationFiles(assets) {
+    return assets.filter(([name]) => !isTestSource(name));
+}
+
+function sourceManifest(assets, explicit) {
+    const sources = assets.map(([name]) => name).filter(name => name.endsWith(".rv"));
+    if (!sources.length) return null;
+    const helpers = explicit ? sources : sources.filter(name => !isTestSource(name));
+    return "[package]\nsources = " + JSON.stringify(helpers) + "\n";
+}
+
 // The editor and offline gallery use exactly the same standalone page. Keep
 // user text (including closing script tags) out of the HTML and JS syntax.
 function projectPage(template, compiler, {source, args = [], stdin = "", assets = [], hint = "", replay, title}) {
     validateFiles(assets);
+    assets = applicationFiles(assets);
     const encode = text => projectBase64(new TextEncoder().encode(text));
     const options = {source: encode(source), args: args.map(encode), stdin: encode(stdin), hint: encode(hint)};
     if (replay) options.replay = encode(replay);
@@ -77,6 +97,11 @@ function validateFiles(files) {
         }
         names.add(key);
         if (!(data instanceof Uint8Array) || data.length > 131072) throw Error(name + " exceeds 128 KiB.");
+        if (name.endsWith(".rv")) {
+            if (data.length > 32768) throw Error(name + " exceeds 32 KiB of RustV source.");
+            try { new TextDecoder("utf-8", {fatal: true}).decode(data); }
+            catch { throw Error(name + " needs UTF-8 RustV source."); }
+        }
         total += data.length;
     }
     if (total > 1048576) throw Error("Keep all attached files together under 1 MiB.");
@@ -140,10 +165,17 @@ async function lanternPng({width, height, data}) {
         {type: "image/png"});
 }
 
-function projectArchive(source, assets) {
+function projectArchive(source, assets, explicit = false) {
     validateFiles(assets);
     const encode = text => new TextEncoder().encode(text);
     const entries = [["main.rv", encode(source)], ...assets];
+    if (entries[0][1].length > 32768) throw Error("main.rv exceeds 32 KiB of RustV source.");
+    // A project with nested helpers must also compile after extraction.
+    // Only derive an explicit list. Never generate local dependency paths.
+    const manifest = sourceManifest(assets, explicit);
+    if (manifest && !assets.some(([name]) => /^RustV\.toml(?:\/|$)/i.test(name))) {
+        entries.push(["RustV.toml", encode(manifest)]);
+    }
     const parts = [], index = [];
     let offset = 0, directorySize = 0;
     for (const [name, data] of entries) {
@@ -177,9 +209,9 @@ function projectArchive(source, assets) {
     return new Blob([...parts, ...index, footer], {type: "application/zip"});
 }
 
-function saveProject(source, assets) {
-    if (assets.length) download("rustv-project.zip", projectArchive(source, assets), "application/zip");
+function saveProject(source, assets, explicit = false) {
+    if (assets.length) download("rustv-project.zip", projectArchive(source, assets, explicit), "application/zip");
     else download("main.rv", source);
 }
 
-if (typeof module !== "undefined") module.exports = {projectArchive, projectFiles, projectPage};
+if (typeof module !== "undefined") module.exports = {projectArchive, projectFiles, projectPage, isTestSource, applicationFiles};
