@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
-<title>compiler/types.rv · RustV 0.0.3</title>
+<title>compiler/types.rv · RustV 0.0.4</title>
 <link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../../../site.css">
 <link rel="stylesheet" href="../../../reading.css">
@@ -15,7 +15,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="mast"><div class="bar frame">
 <a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
-<span class="version">0.0.3</span>
+<span class="version">0.0.4</span>
 <nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
 <a href="../../../index.html#source/compiler/types.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
 </div></header>
@@ -59,12 +59,12 @@
 <span class="tok-comment">// Parse the arguments after a user type or an SDK type. This runs only in</span>
 <span class="tok-comment">// type position, so an expression like value &lt; limit stays a comparison.</span>
 <span class="tok-keyword">fn</span> <span class="tok-method">named_type</span>(<span class="tok-type">text</span> base, <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; tokens, <span class="tok-type">int</span> start, <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; standard,
-              <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; external, <span class="tok-type">map</span>&lt;<span class="tok-type">text</span>, <span class="tok-type">text</span>&gt; aliases) -&gt; <span class="tok-type">ParsedType</span> {
+              <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; external, <span class="tok-type">map</span>&lt;<span class="tok-type">text</span>, <span class="tok-type">text</span>&gt; aliases, <span class="tok-type">bool</span> infer, <span class="tok-type">int</span> depth) -&gt; <span class="tok-type">ParsedType</span> {
     <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, start) != <span class="tok-string">&quot;&lt;&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedType</span>(base, start, <span class="tok-string">&quot;&quot;</span>); }
     <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = start + <span class="tok-number">1</span>;
     <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> args = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">text</span>&gt;();
-    <span class="tok-keyword">while</span> <span class="tok-number">true</span> {
-        <span class="tok-keyword">let</span> arg = <span class="tok-method">parse_type</span>(tokens, pos, standard, external, aliases);
+    <span class="tok-keyword">loop</span> {
+        <span class="tok-keyword">let</span> arg = <span class="tok-method">parse_type</span>(tokens, pos, standard, external, aliases, infer, depth + <span class="tok-number">1</span>);
         <span class="tok-keyword">if</span> arg.error != <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> arg; }
         <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(args, arg.code);
         pos = arg.next;
@@ -77,7 +77,34 @@
 }
 
 <span class="tok-keyword">fn</span> <span class="tok-method">parse_type</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; tokens, <span class="tok-type">int</span> start, <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; standard, <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; external,
-              <span class="tok-type">map</span>&lt;<span class="tok-type">text</span>, <span class="tok-type">text</span>&gt; aliases) -&gt; <span class="tok-type">ParsedType</span> {
+              <span class="tok-type">map</span>&lt;<span class="tok-type">text</span>, <span class="tok-type">text</span>&gt; aliases, <span class="tok-type">bool</span> infer, <span class="tok-type">int</span> depth) -&gt; <span class="tok-type">ParsedType</span> {
+    <span class="tok-keyword">if</span> depth &gt; <span class="tok-number">96</span> {
+        <span class="tok-keyword">let</span> next = <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, start) == <span class="tok-string">&quot;&quot;</span> { start } <span class="tok-keyword">else</span> { start + <span class="tok-number">1</span> };
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedType</span>(<span class="tok-string">&quot;&quot;</span>, next, <span class="tok-string">&quot;type nesting exceeds 96 levels&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, start) == <span class="tok-string">&quot;_&quot;</span> {
+        <span class="tok-keyword">if</span> infer { <span class="tok-keyword">return</span> <span class="tok-type">ParsedType</span>(<span class="tok-string">&quot;_&quot;</span>, start + <span class="tok-number">1</span>, <span class="tok-string">&quot;&quot;</span>); }
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedType</span>(<span class="tok-string">&quot;&quot;</span>, start + <span class="tok-number">1</span>, <span class="tok-string">&quot;a declaration needs a concrete type or a type parameter instead of _&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, start) == <span class="tok-string">&quot;(&quot;</span> {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> cursor = start + <span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> fields = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">text</span>&gt;();
+        <span class="tok-keyword">while</span> <span class="tok-method">type_token</span>(tokens, cursor) != <span class="tok-string">&quot;)&quot;</span> {
+            <span class="tok-keyword">let</span> field = <span class="tok-method">parse_type</span>(tokens, cursor, standard, external, aliases, infer, depth + <span class="tok-number">1</span>);
+            <span class="tok-keyword">if</span> field.error != <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> field; }
+            cursor = field.next;
+            <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, cursor) != <span class="tok-string">&quot;,&quot;</span> {
+                <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, cursor) != <span class="tok-string">&quot;)&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">expected_type_token</span>(tokens, cursor, <span class="tok-string">&quot;)&quot;</span>); }
+                <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(fields) == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedType</span>(field.code, cursor + <span class="tok-number">1</span>, <span class="tok-string">&quot;&quot;</span>); }
+                <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(fields, field.code);
+                <span class="tok-keyword">break</span>;
+            }
+            <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(fields, field.code);
+            cursor += <span class="tok-number">1</span>;
+        }
+        <span class="tok-keyword">let</span> tuple = <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(fields) == <span class="tok-number">0</span> { <span class="tok-string">&quot;()&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;(&quot;</span> + <a class="code-ref" href="../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values." tabindex="-1"><span class="tok-method">text_join</span></a>(fields, <span class="tok-string">&quot;,&quot;</span>) + <span class="tok-string">&quot;,)&quot;</span> };
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedType</span>(tuple, cursor + <span class="tok-number">1</span>, <span class="tok-string">&quot;&quot;</span>);
+    }
     <span class="tok-keyword">let</span> first = <span class="tok-method">type_name_at</span>(tokens, start);
     <span class="tok-keyword">if</span> first.error != <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> first; }
     <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = first.next;
@@ -87,13 +114,13 @@
     } <span class="tok-keyword">else</span> { first.code };
     <span class="tok-keyword">let</span> map_type = name == <span class="tok-string">&quot;map&quot;</span> || name == <span class="tok-string">&quot;map_key_view&quot;</span> || name == <span class="tok-string">&quot;map_value_view&quot;</span>;
     <span class="tok-keyword">if</span> following == <span class="tok-string">&quot;&lt;&quot;</span> &amp;&amp; (name == <span class="tok-string">&quot;list&quot;</span> || name == <span class="tok-string">&quot;set&quot;</span> || map_type || name == <span class="tok-string">&quot;option&quot;</span> || name == <span class="tok-string">&quot;result&quot;</span>) {
-        <span class="tok-keyword">let</span> value = <span class="tok-method">parse_type</span>(tokens, pos + <span class="tok-number">1</span>, standard, external, aliases);
+        <span class="tok-keyword">let</span> value = <span class="tok-method">parse_type</span>(tokens, pos + <span class="tok-number">1</span>, standard, external, aliases, infer, depth + <span class="tok-number">1</span>);
         <span class="tok-keyword">if</span> value.error != <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> value; }
         pos = value.next;
         <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> second = <span class="tok-string">&quot;String&quot;</span>;
         <span class="tok-keyword">if</span> map_type || (name == <span class="tok-string">&quot;result&quot;</span> &amp;&amp; <span class="tok-method">type_token</span>(tokens, pos) == <span class="tok-string">&quot;,&quot;</span>) {
             <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, pos) != <span class="tok-string">&quot;,&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">expected_type_token</span>(tokens, pos, <span class="tok-string">&quot;,&quot;</span>); }
-            <span class="tok-keyword">let</span> other = <span class="tok-method">parse_type</span>(tokens, pos + <span class="tok-number">1</span>, standard, external, aliases);
+            <span class="tok-keyword">let</span> other = <span class="tok-method">parse_type</span>(tokens, pos + <span class="tok-number">1</span>, standard, external, aliases, infer, depth + <span class="tok-number">1</span>);
             <span class="tok-keyword">if</span> other.error != <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> other; }
             second = other.code;
             pos = other.next;
@@ -116,14 +143,14 @@
         <span class="tok-keyword">if</span> item.error != <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> item; }
         <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;task&quot;</span> &amp;&amp; (item.code == <span class="tok-string">&quot;Group&quot;</span> || item.code == <span class="tok-string">&quot;Cache&quot;</span> || item.code == <span class="tok-string">&quot;Slot&quot;</span> || item.code == <span class="tok-string">&quot;ReadSlot&quot;</span>) {
             <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, item.next) != <span class="tok-string">&quot;&lt;&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">expected_type_token</span>(tokens, item.next, <span class="tok-string">&quot;&lt;&quot;</span>); }
-            <span class="tok-keyword">let</span> output = <span class="tok-method">parse_type</span>(tokens, item.next + <span class="tok-number">1</span>, standard, external, aliases);
+            <span class="tok-keyword">let</span> output = <span class="tok-method">parse_type</span>(tokens, item.next + <span class="tok-number">1</span>, standard, external, aliases, infer, depth + <span class="tok-number">1</span>);
             <span class="tok-keyword">if</span> output.error != <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> output; }
             <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, output.next) != <span class="tok-string">&quot;&gt;&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">expected_type_token</span>(tokens, output.next, <span class="tok-string">&quot;&gt;&quot;</span>); }
             <span class="tok-keyword">return</span> <span class="tok-type">ParsedType</span>(<a class="code-ref" href="../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values." tabindex="-1"><span class="tok-method">text_join</span></a>([<span class="tok-string">&quot;rustv_modules::task::&quot;</span>, item.code, <span class="tok-string">&quot;&lt;&quot;</span>, output.code, <span class="tok-string">&quot;&gt;&quot;</span>], <span class="tok-string">&quot;&quot;</span>), output.next + <span class="tok-number">1</span>, <span class="tok-string">&quot;&quot;</span>);
         }
         <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;parquet&quot;</span> {<span class="tok-keyword">return</span> <span class="tok-type">ParsedType</span>(<a class="code-ref" href="../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values." tabindex="-1"><span class="tok-method">text_join</span></a>([<span class="tok-string">&quot;rustv_parquet::&quot;</span>, item.code], <span class="tok-string">&quot;&quot;</span>), item.next, <span class="tok-string">&quot;&quot;</span>);}
         <span class="tok-keyword">let</span> base = <a class="code-ref" href="../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values." tabindex="-1"><span class="tok-method">text_join</span></a>([<span class="tok-string">&quot;rustv_modules::&quot;</span>, name, <span class="tok-string">&quot;::&quot;</span>, item.code], <span class="tok-string">&quot;&quot;</span>);
-        <span class="tok-keyword">return</span> <span class="tok-method">named_type</span>(base, tokens, item.next, standard, external, aliases);
+        <span class="tok-keyword">return</span> <span class="tok-method">named_type</span>(base, tokens, item.next, standard, external, aliases, infer, depth);
     }
     <span class="tok-keyword">let</span> builtin = <span class="tok-method">builtin_type</span>(name);
     <span class="tok-keyword">if</span> builtin != <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedType</span>(builtin, pos, <span class="tok-string">&quot;&quot;</span>); }
@@ -140,9 +167,9 @@
     <span class="tok-keyword">if</span> following == <span class="tok-string">&quot;.&quot;</span> &amp;&amp; name == <span class="tok-string">&quot;lantern&quot;</span> {
         <span class="tok-keyword">let</span> item = <span class="tok-method">type_name_at</span>(tokens, pos + <span class="tok-number">1</span>);
         <span class="tok-keyword">if</span> item.error != <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> item; }
-        <span class="tok-keyword">return</span> <span class="tok-method">named_type</span>(<a class="code-ref" href="../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values." tabindex="-1"><span class="tok-method">text_join</span></a>([<span class="tok-string">&quot;lantern::rv_&quot;</span>, item.code], <span class="tok-string">&quot;&quot;</span>), tokens, item.next, standard, external, aliases);
+        <span class="tok-keyword">return</span> <span class="tok-method">named_type</span>(<a class="code-ref" href="../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values." tabindex="-1"><span class="tok-method">text_join</span></a>([<span class="tok-string">&quot;lantern::rv_&quot;</span>, item.code], <span class="tok-string">&quot;&quot;</span>), tokens, item.next, standard, external, aliases, infer, depth);
     }
-    <span class="tok-keyword">return</span> <span class="tok-method">named_type</span>(<a class="code-ref" href="../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values." tabindex="-1"><span class="tok-method">text_join</span></a>([<span class="tok-string">&quot;rv_&quot;</span>, name], <span class="tok-string">&quot;&quot;</span>), tokens, pos, standard, external, aliases);
+    <span class="tok-keyword">return</span> <span class="tok-method">named_type</span>(<a class="code-ref" href="../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values." tabindex="-1"><span class="tok-method">text_join</span></a>([<span class="tok-string">&quot;rv_&quot;</span>, name], <span class="tok-string">&quot;&quot;</span>), tokens, pos, standard, external, aliases, infer, depth);
 }
 
 <span class="tok-comment">// Bounds follow the colon of a type parameter. Keep each requirement on the</span>
@@ -151,7 +178,7 @@
     <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> seen = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">text</span>&gt;();
     <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> code = <span class="tok-string">&quot;&quot;</span>;
     <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = start;
-    <span class="tok-keyword">while</span> <span class="tok-number">true</span> {
+    <span class="tok-keyword">loop</span> {
         <span class="tok-keyword">let</span> item = <span class="tok-method">type_name_at</span>(tokens, pos);
         <span class="tok-keyword">if</span> item.error != <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> item; }
         <span class="tok-keyword">let</span> name = item.code;
@@ -167,14 +194,104 @@
             <span class="tok-keyword">if</span> freestanding { <span class="tok-keyword">return</span> <span class="tok-type">ParsedType</span>(<span class="tok-string">&quot;&quot;</span>, item.next, <span class="tok-string">&quot;show requires the text runtime&quot;</span>); }
             code += <span class="tok-string">&quot; + RvTextPart&quot;</span>;
         }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;json&quot;</span> {
+            code += <span class="tok-string">&quot; + rustv_modules::serde::Serialize + rustv_modules::serde::de::DeserializeOwned&quot;</span>;
+        }
         <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;send&quot;</span> { code += <span class="tok-string">&quot; + Send + Sync + &#39;static&quot;</span>; }
         <span class="tok-keyword">else</span> {
             <span class="tok-keyword">return</span> <span class="tok-type">ParsedType</span>(<span class="tok-string">&quot;&quot;</span>, item.next,
-                <span class="tok-string">&quot;unknown bound &quot;</span> + name + <span class="tok-string">&quot; for &quot;</span> + parameter + <span class="tok-string">&quot;, expected eq, ord, add, number, show or send&quot;</span>);
+                <span class="tok-string">&quot;unknown bound &quot;</span> + name + <span class="tok-string">&quot; for &quot;</span> + parameter + <span class="tok-string">&quot;, expected eq, ord, add, number, show, json or send&quot;</span>);
         }
-        <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, item.next) != <span class="tok-string">&quot;+&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedType</span>(code, item.next, <span class="tok-string">&quot;&quot;</span>); }
+        <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, item.next) != <span class="tok-string">&quot;+&quot;</span> { <span class="tok-keyword">break</span> <span class="tok-type">ParsedType</span>(code, item.next, <span class="tok-string">&quot;&quot;</span>); }
         pos = item.next + <span class="tok-number">1</span>;
     }
+}
+
+<span class="tok-comment">// The driver keeps the declaration key. A call supplies concrete types,</span>
+<span class="tok-comment">// inferred slots or a combination. Parse the entire list in one visit.</span>
+<span class="tok-keyword">struct</span> <span class="tok-type">ParsedArguments</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; types, <span class="tok-type">int</span> next, <span class="tok-type">text</span> error);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">parse_type_arguments</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; tokens, <span class="tok-type">int</span> start, <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; standard,
+                        <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; external, <span class="tok-type">map</span>&lt;<span class="tok-type">text</span>, <span class="tok-type">text</span>&gt; aliases) -&gt; <span class="tok-type">ParsedArguments</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> types = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">text</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = start;
+    <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, start) == <span class="tok-string">&quot;&gt;&quot;</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedArguments</span>(types, pos, <span class="tok-string">&quot;expected at least one type argument&quot;</span>);
+    }
+    <span class="tok-keyword">while</span> <span class="tok-method">type_token</span>(tokens, pos) != <span class="tok-string">&quot;&gt;&quot;</span> {
+        <span class="tok-keyword">let</span> item = <span class="tok-method">parse_type</span>(tokens, pos, standard, external, aliases, <span class="tok-number">true</span>, <span class="tok-number">0</span>);
+        <span class="tok-keyword">if</span> item.error != <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedArguments</span>(types, item.next, item.error); }
+        <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(types, item.code);
+        pos = item.next;
+        <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, pos) != <span class="tok-string">&quot;,&quot;</span> { <span class="tok-keyword">break</span>; }
+        pos += <span class="tok-number">1</span>;
+    }
+    <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, pos) != <span class="tok-string">&quot;&gt;&quot;</span> {
+        <span class="tok-keyword">let</span> error = <span class="tok-method">expected_type_token</span>(tokens, pos, <span class="tok-string">&quot;&gt;&quot;</span>);
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedArguments</span>(types, error.next, error.error);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">ParsedArguments</span>(types, pos + <span class="tok-number">1</span>, <span class="tok-string">&quot;&quot;</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">reserved_type</span>(<span class="tok-type">text</span> name) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> <span class="tok-method">builtin_type</span>(name) != <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-number">true</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-keyword">match</span> name {
+        <span class="tok-string">&quot;_&quot;</span> | <span class="tok-string">&quot;lantern&quot;</span> | <span class="tok-string">&quot;as&quot;</span> | <span class="tok-string">&quot;use&quot;</span> | <span class="tok-string">&quot;fn&quot;</span> | <span class="tok-string">&quot;mut&quot;</span> | <span class="tok-string">&quot;let&quot;</span> | <span class="tok-string">&quot;const&quot;</span> |
+        <span class="tok-string">&quot;struct&quot;</span> | <span class="tok-string">&quot;enum&quot;</span> | <span class="tok-string">&quot;copy&quot;</span> | <span class="tok-string">&quot;return&quot;</span> | <span class="tok-string">&quot;spawn&quot;</span> | <span class="tok-string">&quot;if&quot;</span> | <span class="tok-string">&quot;else&quot;</span> | <span class="tok-string">&quot;match&quot;</span> |
+        <span class="tok-string">&quot;for&quot;</span> | <span class="tok-string">&quot;in&quot;</span> | <span class="tok-string">&quot;while&quot;</span> | <span class="tok-string">&quot;break&quot;</span> | <span class="tok-string">&quot;continue&quot;</span> | <span class="tok-string">&quot;true&quot;</span> | <span class="tok-string">&quot;false&quot;</span> |
+        <span class="tok-string">&quot;option&quot;</span> | <span class="tok-string">&quot;result&quot;</span> | <span class="tok-string">&quot;list&quot;</span> | <span class="tok-string">&quot;set&quot;</span> | <span class="tok-string">&quot;map&quot;</span> | <span class="tok-string">&quot;map_key_view&quot;</span> | <span class="tok-string">&quot;map_value_view&quot;</span> { <span class="tok-number">true</span> }
+        _ { <span class="tok-number">false</span> }
+    };
+}
+
+<span class="tok-keyword">struct</span> <span class="tok-type">ParsedParameters</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; names, <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; bounds, <span class="tok-type">int</span> next, <span class="tok-type">text</span> error);
+
+<span class="tok-comment">// Called just after the opening angle bracket. Check names before bounds,</span>
+<span class="tok-comment">// preserving the position of the first invalid token in a partial header.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">parse_type_parameters</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; tokens, <span class="tok-type">int</span> start, <span class="tok-type">text</span> owner,
+                         <span class="tok-type">bool</span> freestanding, <span class="tok-type">bool</span> has_json) -&gt; <span class="tok-type">ParsedParameters</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> names = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">text</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> bounds = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">text</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = start;
+    <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, pos) == <span class="tok-string">&quot;&gt;&quot;</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedParameters</span>(names, bounds, pos, <span class="tok-string">&quot;expected a type parameter&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> seen = <a class="code-ref" href="../../module-core.html#set" title="Construct an empty ordered set with set&lt;T&gt;()."><span class="tok-type">set</span></a>&lt;<span class="tok-type">text</span>&gt;();
+    <span class="tok-keyword">while</span> <span class="tok-method">type_token</span>(tokens, pos) != <span class="tok-string">&quot;&gt;&quot;</span> {
+        <span class="tok-keyword">let</span> item = <span class="tok-method">type_name_at</span>(tokens, pos);
+        <span class="tok-keyword">if</span> item.error != <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedParameters</span>(names, bounds, item.next, item.error); }
+        <span class="tok-keyword">let</span> name = item.code;
+        pos = item.next;
+        <span class="tok-keyword">if</span> name == owner {
+            <span class="tok-keyword">return</span> <span class="tok-type">ParsedParameters</span>(names, bounds, pos, <span class="tok-string">&quot;type parameter &quot;</span> + name + <span class="tok-string">&quot; hides the enclosing type&quot;</span>);
+        }
+        <span class="tok-keyword">if</span> <span class="tok-method">reserved_type</span>(name) {
+            <span class="tok-keyword">return</span> <span class="tok-type">ParsedParameters</span>(names, bounds, pos, <span class="tok-string">&quot;reserved type parameter &quot;</span> + name);
+        }
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#set_contains" title="Test membership using the set&#39;s ordering."><span class="tok-method">set_contains</span></a>(seen, name) {
+            <span class="tok-keyword">return</span> <span class="tok-type">ParsedParameters</span>(names, bounds, pos, <span class="tok-string">&quot;duplicate type parameter &quot;</span> + name);
+        }
+        <a class="code-ref" href="../../module-core.html#set_insert" title="Insert an element into a mutable set."><span class="tok-method">set_insert</span></a>(seen, name);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> bound = <span class="tok-string">&quot;&quot;</span>;
+        <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, pos) == <span class="tok-string">&quot;:&quot;</span> {
+            <span class="tok-keyword">let</span> parsed = <span class="tok-method">parse_bounds</span>(tokens, pos + <span class="tok-number">1</span>, name, freestanding);
+            <span class="tok-keyword">if</span> parsed.error != <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedParameters</span>(names, bounds, parsed.next, parsed.error); }
+            bound = parsed.code;
+            pos = parsed.next;
+            <span class="tok-keyword">if</span> !has_json &amp;&amp; <a class="code-ref" href="../../module-core.html#text_contains" title="Test for an exact, case-sensitive substring."><span class="tok-method">text_contains</span></a>(bound, <span class="tok-string">&quot;::DeserializeOwned&quot;</span>) {
+                <span class="tok-keyword">return</span> <span class="tok-type">ParsedParameters</span>(names, bounds, pos, <span class="tok-string">&quot;the json bound requires use std json;&quot;</span>);
+            }
+        }
+        <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(names, <span class="tok-string">&quot;rv_&quot;</span> + name);
+        <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(bounds, <span class="tok-string">&quot;rv_&quot;</span> + name + <span class="tok-string">&quot;: Clone&quot;</span> + bound);
+        <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, pos) != <span class="tok-string">&quot;,&quot;</span> { <span class="tok-keyword">break</span>; }
+        pos += <span class="tok-number">1</span>;
+    }
+    <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, pos) != <span class="tok-string">&quot;&gt;&quot;</span> {
+        <span class="tok-keyword">let</span> error = <span class="tok-method">expected_type_token</span>(tokens, pos, <span class="tok-string">&quot;&gt;&quot;</span>);
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedParameters</span>(names, bounds, error.next, error.error);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">ParsedParameters</span>(names, bounds, pos + <span class="tok-number">1</span>, <span class="tok-string">&quot;&quot;</span>);
 }
 
 <span class="tok-comment">// A partial signature retains the parameters preceding a syntax error.</span>
@@ -206,7 +323,7 @@
             }
             pos += <span class="tok-number">1</span>;
             <span class="tok-keyword">while</span> <span class="tok-method">type_token</span>(tokens, pos) != <span class="tok-string">&quot;)&quot;</span> {
-                <span class="tok-keyword">let</span> item = <span class="tok-method">parse_type</span>(tokens, pos, standard, external, aliases);
+                <span class="tok-keyword">let</span> item = <span class="tok-method">parse_type</span>(tokens, pos, standard, external, aliases, <span class="tok-number">false</span>, <span class="tok-number">0</span>);
                 <span class="tok-keyword">if</span> item.error != <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedSignature</span>(params, item); }
                 <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(inputs, item.code);
                 pos = item.next;
@@ -226,7 +343,7 @@
             }
             pos += <span class="tok-number">1</span>;
         }
-        <span class="tok-keyword">let</span> item = <span class="tok-method">parse_type</span>(tokens, pos, standard, external, aliases);
+        <span class="tok-keyword">let</span> item = <span class="tok-method">parse_type</span>(tokens, pos, standard, external, aliases, <span class="tok-number">false</span>, <span class="tok-number">0</span>);
         <span class="tok-keyword">if</span> item.error != <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedSignature</span>(params, item); }
         <span class="tok-keyword">let</span> name = <span class="tok-method">type_name_at</span>(tokens, item.next);
         <span class="tok-keyword">if</span> name.error != <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedSignature</span>(params, name); }
@@ -237,7 +354,7 @@
             code = <a class="code-ref" href="../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values." tabindex="-1"><span class="tok-method">text_join</span></a>([<span class="tok-string">&quot;impl &quot;</span>, trait_name, suffix, <span class="tok-string">&quot;(&quot;</span>, <a class="code-ref" href="../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values." tabindex="-1"><span class="tok-method">text_join</span></a>(inputs, <span class="tok-string">&quot;,&quot;</span>), <span class="tok-string">&quot;) -&gt; &quot;</span>, code], <span class="tok-string">&quot;&quot;</span>);
         }
         pos = name.next;
-        <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(params, <span class="tok-type">SignatureParameter</span>(name.code, code, writable, callback, <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(inputs), pos));
+        <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(params, <span class="tok-type">SignatureParameter</span>(name.code, code, writable, callback, <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(inputs), pos));
         <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, pos) != <span class="tok-string">&quot;,&quot;</span> { <span class="tok-keyword">break</span>; }
         pos += <span class="tok-number">1</span>;
     }
@@ -251,20 +368,21 @@
     <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, pos + <span class="tok-number">1</span>) != <span class="tok-string">&quot;&gt;&quot;</span> {
         <span class="tok-keyword">return</span> <span class="tok-type">ParsedSignature</span>(params, <span class="tok-method">expected_type_token</span>(tokens, pos + <span class="tok-number">1</span>, <span class="tok-string">&quot;&gt;&quot;</span>));
     }
-    <span class="tok-keyword">return</span> <span class="tok-type">ParsedSignature</span>(params, <span class="tok-method">parse_type</span>(tokens, pos + <span class="tok-number">2</span>, standard, external, aliases));
+    <span class="tok-keyword">return</span> <span class="tok-type">ParsedSignature</span>(params, <span class="tok-method">parse_type</span>(tokens, pos + <span class="tok-number">2</span>, standard, external, aliases, <span class="tok-number">false</span>, <span class="tok-number">0</span>));
 }
 
 <span class="tok-comment">// Calls may precede declarations or live in another source file. Discover</span>
-<span class="tok-comment">// the callback slots, arities and capture permissions before resolving imports or values.</span>
+<span class="tok-comment">// parameter names, callback slots, arities and capture permissions before resolving values.</span>
 <span class="tok-comment">// The full signature parser owns all diagnostics, including missing tokens.</span>
 <span class="tok-keyword">struct</span> <span class="tok-type">CallbackSlot</span>(<span class="tok-type">int</span> position, <span class="tok-type">int</span> arity, <span class="tok-type">bool</span> writable);
-<span class="tok-keyword">struct</span> <span class="tok-type">SignatureLayout</span>(<span class="tok-type">int</span> count, <span class="tok-type">list</span>&lt;<span class="tok-type">CallbackSlot</span>&gt; slots);
+<span class="tok-keyword">struct</span> <span class="tok-type">SignatureLayout</span>(<span class="tok-type">int</span> count, <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; names, <span class="tok-type">list</span>&lt;<span class="tok-type">CallbackSlot</span>&gt; slots);
 
 <span class="tok-keyword">fn</span> <span class="tok-method">signature_layout</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; tokens) -&gt; <span class="tok-type">SignatureLayout</span> {
     <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> slots = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">CallbackSlot</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> names = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">text</span>&gt;();
     <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> count = <span class="tok-number">0</span>;
     <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> inputs = <span class="tok-number">0</span>;
-    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> angle = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> nested = <span class="tok-number">0</span>;
     <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> inside = <span class="tok-number">false</span>;
     <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> writable = <span class="tok-number">false</span>;
     <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> first = <span class="tok-number">true</span>;
@@ -273,9 +391,17 @@
         <span class="tok-keyword">let</span> t = tokens[pos];
         pos += <span class="tok-number">1</span>;
         <span class="tok-keyword">if</span> t == <span class="tok-string">&quot;{&quot;</span> || t == <span class="tok-string">&quot;}&quot;</span> || t == <span class="tok-string">&quot;;&quot;</span> { <span class="tok-keyword">break</span>; }
-        <span class="tok-keyword">if</span> t == <span class="tok-string">&quot;&lt;&quot;</span> { angle += <span class="tok-number">1</span>; <span class="tok-keyword">continue</span>; }
-        <span class="tok-keyword">if</span> t == <span class="tok-string">&quot;&gt;&quot;</span> &amp;&amp; angle != <span class="tok-number">0</span> { angle -= <span class="tok-number">1</span>; <span class="tok-keyword">continue</span>; }
-        <span class="tok-keyword">if</span> angle != <span class="tok-number">0</span> { <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">if</span> t == <span class="tok-string">&quot;&lt;&quot;</span> { nested += <span class="tok-number">1</span>; <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">if</span> (t == <span class="tok-string">&quot;&gt;&quot;</span> || t == <span class="tok-string">&quot;)&quot;</span>) &amp;&amp; nested != <span class="tok-number">0</span> { nested -= <span class="tok-number">1</span>; <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">if</span> t == <span class="tok-string">&quot;(&quot;</span> {
+            nested += <span class="tok-number">1</span>;
+            <span class="tok-keyword">if</span> nested &gt; <span class="tok-number">1</span> || !first { <span class="tok-keyword">continue</span>; }
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> nested != <span class="tok-number">0</span> { <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">if</span> !inside &amp;&amp; !first &amp;&amp; (t == <span class="tok-string">&quot;)&quot;</span> || t == <span class="tok-string">&quot;,&quot;</span>) {
+            <span class="tok-comment">// Each complete parameter ends with its name, even when its</span>
+            <span class="tok-comment">// callback signature or tuple type contains commas of its own.</span>
+            <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(names, tokens[pos - <span class="tok-number">2</span>]);
+        }
         <span class="tok-keyword">if</span> t == <span class="tok-string">&quot;)&quot;</span> {
             <span class="tok-keyword">if</span> !inside { <span class="tok-keyword">break</span>; }
             <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(slots, <span class="tok-type">CallbackSlot</span>(count - <span class="tok-number">1</span>, inputs, writable));
@@ -301,10 +427,10 @@
             }
         }
     }
-    <span class="tok-keyword">return</span> <span class="tok-type">SignatureLayout</span>(count, slots);
+    <span class="tok-keyword">return</span> <span class="tok-type">SignatureLayout</span>(count, names, slots);
 }
 </code></pre></article></main>
-<footer class="frame site-footer"><span>RustV 0.0.3 · Reading view</span>
+<footer class="frame site-footer"><span>RustV 0.0.4 · Reading view</span>
 <a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
 <a href="../../../compiled/third-party.txt">SDK notices</a></footer>
 </body></html>

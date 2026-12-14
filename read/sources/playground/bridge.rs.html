@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
-<title>playground/bridge.rs · RustV 0.0.3</title>
+<title>playground/bridge.rs · RustV 0.0.4</title>
 <link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../../../site.css">
 <link rel="stylesheet" href="../../../reading.css">
@@ -15,13 +15,15 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="mast"><div class="bar frame">
 <a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
-<span class="version">0.0.3</span>
+<span class="version">0.0.4</span>
 <nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
 <a href="../../../index.html#source/playground/bridge.rs" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
 </div></header>
 <main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../README.html#maintain-the-guides">← Documentation build</a></div><h1 class="read-file">playground/bridge.rs</h1><pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
 <span class="tok-comment">//! Typed in-memory calls from the playground worker. Object IDs are local to</span>
 <span class="tok-comment">//! one program. They never refer to paths, files, sockets or OS resources.</span>
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;json_input.rs&quot;</span>]
+mod json_input;
 <span class="tok-keyword">use</span> crate::identifiers <span class="tok-keyword">as</span> uuid;
 <span class="tok-keyword">use</span> crate::{cli, color, hash, qr, raster, seeded, settings, <span class="tok-type">Image</span>, <span class="tok-type">RvList</span>};
 <span class="tok-keyword">use</span> base64::<span class="tok-type">Engine</span>;
@@ -35,7 +37,7 @@
     task::{<span class="tok-type">Context</span>, <span class="tok-type">Poll</span>, <span class="tok-type">Waker</span>},
 };
 
-type <span class="tok-type">Reply</span> = <span class="tok-type">Result</span>&lt;<span class="tok-type">Value</span>, <span class="tok-type">String</span>&gt;;
+<span class="tok-keyword">type</span> <span class="tok-type">Reply</span> = <span class="tok-type">Result</span>&lt;<span class="tok-type">Value</span>, <span class="tok-type">String</span>&gt;;
 <span class="tok-keyword">const</span> <span class="tok-type">MAX_WIRE</span>: usize = <span class="tok-number">3</span> * <span class="tok-number">1024</span> * <span class="tok-number">1024</span>;
 <span class="tok-keyword">const</span> <span class="tok-type">MAX_HANDLES</span>: usize = <span class="tok-number">4096</span>;
 <span class="tok-keyword">const</span> <span class="tok-type">MAX_ITEMS</span>: usize = <span class="tok-number">16_384</span>;
@@ -700,6 +702,15 @@ mod text_calls;
         <span class="tok-string">&quot;take-saves&quot;</span> =&gt; <span class="tok-type">Ok</span>(json!(crate::storage::<span class="tok-method">take_changes</span>())),
         <span class="tok-string">&quot;storage.persistent&quot;</span> =&gt; <span class="tok-type">Ok</span>(json!(crate::storage::<span class="tok-method">rv_persistent</span>().<span class="tok-keyword">await</span>)),
         <span class="tok-string">&quot;storage.load&quot;</span> =&gt; <span class="tok-type">Ok</span>(json!(crate::storage::<span class="tok-method">rv_load</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>?)),
+        <span class="tok-string">&quot;storage.load_versioned&quot;</span> =&gt; <span class="tok-type">Ok</span>(json!(
+            crate::storage::<span class="tok-method">rv_load_versioned</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">text</span>(b)?, <span class="tok-method">number</span>(c)?)
+                .<span class="tok-keyword">await</span>?
+                .<span class="tok-type">map</span>(|save| (save.p_version.<span class="tok-method">to_string</span>(), save.p_data))
+        )),
+        <span class="tok-string">&quot;storage.save_versioned&quot;</span> =&gt; {
+            crate::storage::<span class="tok-method">rv_save_versioned</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">text</span>(b)?, <span class="tok-method">number</span>(c)?, <span class="tok-type">text</span>(&amp;v[<span class="tok-number">4</span>])?).<span class="tok-keyword">await</span>?;
+            <span class="tok-type">Ok</span>(<span class="tok-type">Value</span>::<span class="tok-type">Null</span>)
+        }
         <span class="tok-string">&quot;storage.keys&quot;</span> =&gt; <span class="tok-type">Ok</span>(json!(crate::storage::<span class="tok-method">rv_keys</span>(<span class="tok-type">text</span>(a)?)
             .<span class="tok-keyword">await</span>?
             .<span class="tok-method">elements</span>()
@@ -1102,6 +1113,15 @@ mod text_calls;
         };
     }
     <span class="tok-keyword">match</span> op {
+        <span class="tok-string">&quot;json.decode&quot;</span> =&gt; serde_json::from_str::&lt;json_input::<span class="tok-type">Input</span>&gt;(<span class="tok-method">string</span>(a)?)
+            .<span class="tok-type">map</span>(|input| input.<span class="tok-number">0</span>)
+            .<span class="tok-method">map_err</span>(|e| e.<span class="tok-method">to_string</span>()),
+        <span class="tok-string">&quot;json.from_value&quot;</span> =&gt; {
+            <span class="tok-keyword">use</span> serde::<span class="tok-type">Deserialize</span>;
+            json_input::<span class="tok-type">Input</span>::<span class="tok-method">deserialize</span>(&amp;*value!())
+                .<span class="tok-type">map</span>(|input| input.<span class="tok-number">0</span>)
+                .<span class="tok-method">map_err</span>(|e| e.<span class="tok-method">to_string</span>())
+        }
         <span class="tok-string">&quot;json.parse&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Json</span>(<span class="tok-type">Arc</span>::<span class="tok-method">new</span>(
             serde_json::<span class="tok-method">from_str</span>(<span class="tok-method">string</span>(a)?).<span class="tok-method">map_err</span>(|e| e.<span class="tok-method">to_string</span>())?,
         ))),
@@ -1316,7 +1336,7 @@ mod text_calls;
     }
 }
 </code></pre></article></main>
-<footer class="frame site-footer"><span>RustV 0.0.3 · Reading view</span>
+<footer class="frame site-footer"><span>RustV 0.0.4 · Reading view</span>
 <a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
 <a href="../../../compiled/third-party.txt">SDK notices</a></footer>
 </body></html>

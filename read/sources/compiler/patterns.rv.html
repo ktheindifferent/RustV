@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>compiler/patterns.rv · RustV 0.0.4</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.4</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/compiler/patterns.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../toolchain.html#bootstrap">← Native toolchain</a></div><h1 class="read-file">compiler/patterns.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// The RustV parser consumes the head, payload opener and suffix of each</span>
+<span class="tok-comment">// pattern. The driver owns the declaration table, scope and coverage checks.</span>
+<span class="tok-comment">// Positions use the same absolute cursors as statements and expressions.</span>
+<span class="tok-keyword">enum</span> <span class="tok-type">PatternHead</span> {
+    <span class="tok-type">Any</span>,
+    <span class="tok-type">List</span>,
+    <span class="tok-type">Tuple</span>,
+    <span class="tok-type">Constant</span>,
+    <span class="tok-type">Boolean</span>(<span class="tok-type">bool</span>),
+    <span class="tok-type">Literal</span>,
+    <span class="tok-type">Integer</span>,
+    <span class="tok-type">Local</span>,
+    <span class="tok-type">Imported</span>,
+    <span class="tok-type">Named</span>,
+    <span class="tok-type">Empty</span>,
+    <span class="tok-type">Wrapped</span>(<span class="tok-type">text</span>),
+    <span class="tok-type">Failure</span>(<span class="tok-type">text</span>),
+}
+<span class="tok-keyword">struct</span> <span class="tok-type">ParsedPattern</span>(<span class="tok-type">PatternHead</span> form, <span class="tok-type">int</span> next);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">parse_pattern_head</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; tokens, <span class="tok-type">int</span> start, <span class="tok-type">int</span> depth, <span class="tok-type">bool</span> constant, <span class="tok-type">bool</span> imported, <span class="tok-type">bool</span> library) -&gt; <span class="tok-type">ParsedPattern</span> {
+    <span class="tok-keyword">let</span> word = <span class="tok-method">type_token</span>(tokens, start);
+    <span class="tok-keyword">let</span> pos = start + <span class="tok-number">1</span>;
+    <span class="tok-keyword">if</span> depth &gt; <span class="tok-number">96</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedPattern</span>(<span class="tok-type">PatternHead</span>::<span class="tok-type">Failure</span>(<span class="tok-string">&quot;pattern nesting exceeds 96 levels&quot;</span>), pos);
+    }
+    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;_&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPattern</span>(<span class="tok-type">PatternHead</span>::<span class="tok-type">Any</span>, pos); }
+    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;[&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPattern</span>(<span class="tok-type">PatternHead</span>::<span class="tok-type">List</span>, pos); }
+    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;(&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPattern</span>(<span class="tok-type">PatternHead</span>::<span class="tok-type">Tuple</span>, pos); }
+    <span class="tok-keyword">let</span> next = <span class="tok-method">type_token</span>(tokens, pos);
+    <span class="tok-keyword">let</span> qualified = next == <span class="tok-string">&quot;:&quot;</span> &amp;&amp; <span class="tok-method">type_token</span>(tokens, pos + <span class="tok-number">1</span>) == <span class="tok-string">&quot;:&quot;</span>;
+    <span class="tok-keyword">if</span> constant &amp;&amp; !qualified &amp;&amp; next != <span class="tok-string">&quot;(&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPattern</span>(<span class="tok-type">PatternHead</span>::<span class="tok-type">Constant</span>, pos); }
+    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;true&quot;</span> || word == <span class="tok-string">&quot;false&quot;</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedPattern</span>(<span class="tok-type">PatternHead</span>::<span class="tok-type">Boolean</span>(word == <span class="tok-string">&quot;true&quot;</span>), pos);
+    }
+    <span class="tok-keyword">let</span> first = <span class="tok-method">token_first_byte</span>(word);
+    <span class="tok-keyword">if</span> first == <span class="tok-number">34</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPattern</span>(<span class="tok-type">PatternHead</span>::<span class="tok-type">Literal</span>, pos); }
+    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;-&quot;</span> || <span class="tok-method">digit</span>(first) { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPattern</span>(<span class="tok-type">PatternHead</span>::<span class="tok-type">Integer</span>, pos); }
+    <span class="tok-keyword">if</span> !<span class="tok-method">letter</span>(first) {
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedPattern</span>(<span class="tok-type">PatternHead</span>::<span class="tok-type">Failure</span>(<span class="tok-string">&quot;expected a pattern, got &quot;</span> + word), pos);
+    }
+    <span class="tok-keyword">if</span> imported { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPattern</span>(<span class="tok-type">PatternHead</span>::<span class="tok-type">Imported</span>, pos); }
+    <span class="tok-keyword">if</span> qualified || library { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPattern</span>(<span class="tok-type">PatternHead</span>::<span class="tok-type">Named</span>, pos); }
+    <span class="tok-keyword">if</span> depth &gt; <span class="tok-number">0</span> &amp;&amp; next != <span class="tok-string">&quot;(&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPattern</span>(<span class="tok-type">PatternHead</span>::<span class="tok-type">Local</span>, pos); }
+    <span class="tok-keyword">if</span> word != <span class="tok-string">&quot;none&quot;</span> &amp;&amp; word != <span class="tok-string">&quot;some&quot;</span> &amp;&amp; word != <span class="tok-string">&quot;ok&quot;</span> &amp;&amp; word != <span class="tok-string">&quot;err&quot;</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedPattern</span>(<span class="tok-type">PatternHead</span>::<span class="tok-type">Failure</span>(<span class="tok-string">&quot;unknown variant pattern &quot;</span> + word), pos);
+    }
+    <span class="tok-keyword">if</span> next != <span class="tok-string">&quot;(&quot;</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedPattern</span>(<span class="tok-type">PatternHead</span>::<span class="tok-type">Failure</span>(<span class="tok-method">required_token</span>(next, <span class="tok-string">&quot;(&quot;</span>)), pos + <span class="tok-method">int_from_flag</span>(next != <span class="tok-string">&quot;&quot;</span>));
+    }
+    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;none&quot;</span> {
+        <span class="tok-keyword">let</span> end = <span class="tok-method">type_token</span>(tokens, pos + <span class="tok-number">1</span>);
+        <span class="tok-keyword">if</span> end != <span class="tok-string">&quot;)&quot;</span> {
+            <span class="tok-keyword">return</span> <span class="tok-type">ParsedPattern</span>(<span class="tok-type">PatternHead</span>::<span class="tok-type">Failure</span>(<span class="tok-method">required_token</span>(end, <span class="tok-string">&quot;)&quot;</span>)), pos + <span class="tok-number">1</span> + <span class="tok-method">int_from_flag</span>(end != <span class="tok-string">&quot;&quot;</span>));
+        }
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedPattern</span>(<span class="tok-type">PatternHead</span>::<span class="tok-type">Empty</span>, pos + <span class="tok-number">2</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">ParsedPattern</span>(<span class="tok-type">PatternHead</span>::<span class="tok-type">Wrapped</span>(word), pos + <span class="tok-number">1</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">int_from_flag</span>(<span class="tok-type">bool</span> present) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> present { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> }
+}
+
+<span class="tok-comment">// A doubled colon introduces a payload, a single colon annotates the</span>
+<span class="tok-comment">// subject. Leave the latter for a typed let or conditional binding.</span>
+<span class="tok-keyword">enum</span> <span class="tok-type">PatternPath</span> {
+    <span class="tok-type">Record</span>,
+    <span class="tok-type">Unit</span>(<span class="tok-type">text</span>),
+    <span class="tok-type">Tuple</span>(<span class="tok-type">text</span>),
+    <span class="tok-type">Fields</span>(<span class="tok-type">text</span>),
+    <span class="tok-type">Failure</span>(<span class="tok-type">text</span>),
+}
+<span class="tok-keyword">struct</span> <span class="tok-type">ParsedPath</span>(<span class="tok-type">PatternPath</span> form, <span class="tok-type">int</span> next);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">parse_pattern_path</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; tokens, <span class="tok-type">int</span> start) -&gt; <span class="tok-type">ParsedPath</span> {
+    <span class="tok-keyword">let</span> first = <span class="tok-method">type_token</span>(tokens, start);
+    <span class="tok-keyword">if</span> first == <span class="tok-string">&quot;{&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPath</span>(<span class="tok-type">PatternPath</span>::<span class="tok-type">Record</span>, start + <span class="tok-number">1</span>); }
+    <span class="tok-keyword">let</span> name = <span class="tok-method">type_name_at</span>(tokens, start);
+    <span class="tok-keyword">if</span> name.error != <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPath</span>(<span class="tok-type">PatternPath</span>::<span class="tok-type">Failure</span>(name.error), name.next); }
+    <span class="tok-keyword">let</span> next = <span class="tok-method">type_token</span>(tokens, name.next);
+    <span class="tok-keyword">if</span> next == <span class="tok-string">&quot;(&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPath</span>(<span class="tok-type">PatternPath</span>::<span class="tok-type">Tuple</span>(name.code), name.next + <span class="tok-number">1</span>); }
+    <span class="tok-keyword">if</span> next == <span class="tok-string">&quot;:&quot;</span> &amp;&amp; <span class="tok-method">type_token</span>(tokens, name.next + <span class="tok-number">1</span>) == <span class="tok-string">&quot;:&quot;</span> {
+        <span class="tok-keyword">let</span> pos = name.next + <span class="tok-number">2</span>;
+        <span class="tok-keyword">let</span> brace = <span class="tok-method">type_token</span>(tokens, pos);
+        <span class="tok-keyword">if</span> brace != <span class="tok-string">&quot;{&quot;</span> {
+            <span class="tok-keyword">return</span> <span class="tok-type">ParsedPath</span>(<span class="tok-type">PatternPath</span>::<span class="tok-type">Failure</span>(<span class="tok-method">required_token</span>(brace, <span class="tok-string">&quot;{&quot;</span>)), pos + <span class="tok-method">int_from_flag</span>(brace != <span class="tok-string">&quot;&quot;</span>));
+        }
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedPath</span>(<span class="tok-type">PatternPath</span>::<span class="tok-type">Fields</span>(name.code), pos + <span class="tok-number">1</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">ParsedPath</span>(<span class="tok-type">PatternPath</span>::<span class="tok-type">Unit</span>(name.code), name.next);
+}
+
+<span class="tok-keyword">enum</span> <span class="tok-type">PatternField</span> {
+    <span class="tok-type">Rest</span>,
+    <span class="tok-type">Named</span>(<span class="tok-type">text</span>),
+    <span class="tok-type">Short</span>(<span class="tok-type">text</span>),
+    <span class="tok-type">Failure</span>(<span class="tok-type">text</span>),
+}
+<span class="tok-keyword">struct</span> <span class="tok-type">ParsedField</span>(<span class="tok-type">PatternField</span> form, <span class="tok-type">int</span> next);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">parse_pattern_field</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; tokens, <span class="tok-type">int</span> start) -&gt; <span class="tok-type">ParsedField</span> {
+    <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, start) == <span class="tok-string">&quot;..&quot;</span> {
+        <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, start + <span class="tok-number">1</span>) != <span class="tok-string">&quot;}&quot;</span> {
+            <span class="tok-keyword">return</span> <span class="tok-type">ParsedField</span>(<span class="tok-type">PatternField</span>::<span class="tok-type">Failure</span>(<span class="tok-string">&quot;.. must be last in a field pattern&quot;</span>), start + <span class="tok-number">1</span>);
+        }
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedField</span>(<span class="tok-type">PatternField</span>::<span class="tok-type">Rest</span>, start + <span class="tok-number">1</span>);
+    }
+    <span class="tok-keyword">let</span> field = <span class="tok-method">type_name_at</span>(tokens, start);
+    <span class="tok-keyword">if</span> field.error != <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedField</span>(<span class="tok-type">PatternField</span>::<span class="tok-type">Failure</span>(field.error), field.next); }
+    <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, field.next) == <span class="tok-string">&quot;:&quot;</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedField</span>(<span class="tok-type">PatternField</span>::<span class="tok-type">Named</span>(field.code), field.next + <span class="tok-number">1</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">ParsedField</span>(<span class="tok-type">PatternField</span>::<span class="tok-type">Short</span>(field.code), field.next);
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.4 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>
