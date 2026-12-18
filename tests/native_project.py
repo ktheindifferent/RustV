@@ -29,6 +29,9 @@ def main(compiler):
         workspace(root, project)
         lockfile(root, project)
         lockfile_paths(root, project)
+        lockfile_standalone(root, project)
+        if os.name == "posix":
+            lockfile_non_utf8(root, project)
         diagnostics(root, project)
         original = root / "original"
         (original / "src").mkdir(parents=True)
@@ -299,6 +302,67 @@ def lockfile_paths(root, project):
     (app / "RustV.toml").write_text("[workspace]\n")
     assert project("run", app, "--", "--offline", "--locked", "--quiet") == b"42\n"
     assert manifest.read_text() == original
+
+
+def lockfile_standalone(root, project):
+    base = root / "standalone-config"
+    app = base / "app"
+    inner = app / "inner"
+    dev = inner / "dev"
+    patched = base / "patched"
+    for folder, name, version in [
+        (app, "standalone_app", "0.1.0"),
+        (inner, "inner_local", "0.1.0"),
+        (dev, "inner_dev", "0.1.0"),
+        (patched, "patched_local", "1.0.0"),
+    ]:
+        (folder / "src").mkdir(parents=True)
+        (folder / "Cargo.toml").write_text(
+            f'[package]\nname="{name}"\nversion="{version}"\nedition="2021"\n'
+        )
+    (base / ".cargo").mkdir()
+    (base / ".cargo/config.toml").write_text(
+        '[patch.crates-io]\npatched_local={path="patched"}\n'
+    )
+    (app / "Cargo.toml").write_text(
+        (app / "Cargo.toml").read_text()
+        + '[dependencies]\ninner_local={path="inner"}\npatched_local="1.0.0"\n'
+    )
+    (inner / "Cargo.toml").write_text(
+        (inner / "Cargo.toml").read_text() + '[dev-dependencies]\ninner_dev={path="dev"}\n'
+    )
+    for folder in (inner, dev, patched):
+        (folder / "src/lib.rs").write_text("pub fn value() -> u32 { 1 }\n")
+    (app / "src/main.rv").write_text("use rust native;\nfn main() {}\n")
+    project("generate-lockfile", app, "--", "--offline")
+    lock = (app / "Cargo.lock").read_text()
+    assert 'name = "inner_dev"' in lock
+    assert 'name = "patched_local"' in lock
+    for action in ("check", "build", "test", "run"):
+        project(action, app, "--", "--offline", "--locked")
+
+
+def lockfile_non_utf8(root, project):
+    app = root / os.fsdecode(b"non-utf8-\xff")
+    (app / "src").mkdir(parents=True)
+    (app / "Cargo.toml").write_text(
+        '[package]\nname="non_utf8"\nversion="0.1.0"\nedition="2021"\n'
+    )
+    (app / "src/main.rv").write_text("use rust native;\nfn main() {}\n")
+    project("generate-lockfile", app, "--", "--offline")
+    assert b'name = "non_utf8"' in (app / "Cargo.lock").read_bytes()
+    project("check", app, "--", "--offline", "--locked", "--target-dir", root / "utf8-target")
+    sibling = root / "utf8-sibling"
+    (sibling / "src").mkdir(parents=True)
+    (sibling / "Cargo.toml").write_text(
+        '[package]\nname="utf8_sibling"\nversion="0.1.0"\nedition="2021"\n'
+    )
+    (sibling / "src/lib.rs").write_text("pub fn value() -> u32 { 1 }\n")
+    with (app / "Cargo.toml").open("a") as manifest:
+        manifest.write('[dependencies]\nutf8_sibling={path="../utf8-sibling"}\n')
+    project("generate-lockfile", app, "--", "--offline")
+    assert b'name = "utf8_sibling"' in (app / "Cargo.lock").read_bytes()
+    project("check", app, "--", "--offline", "--locked", "--target-dir", root / "utf8-target")
 
 
 def workspace(root, project):

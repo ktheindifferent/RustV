@@ -362,7 +362,13 @@ fn generate_lockfile(root: &Path, offline: bool) -> Result<(), String> {
         .current_dir(&project)
         .arg("generate-lockfile")
         .arg("--manifest-path")
-        .arg(stage.root.join("Cargo.toml"));
+        .arg(
+            stage
+                .root
+                .strip_prefix(&project)
+                .unwrap_or(&stage.root)
+                .join("Cargo.toml"),
+        );
     if offline {
         cargo.arg("--offline");
     }
@@ -572,17 +578,12 @@ fn cargo(action: &str, project: &Path, args: &[OsString]) -> Result<(), String> 
     };
     let mut cargo = Command::new("cargo");
     cargo.arg(action);
-    if action == "run" || stage.is_some() {
-        // Preserve the application's working directory. Staged projects also
-        // resolve local Cargo settings (e.g. relative CMake toolchain paths)
-        // from the same directory for all four actions.
-        cargo
-            .current_dir(&project)
-            .arg("--manifest-path")
-            .arg(work.join("Cargo.toml"));
-    } else {
-        cargo.current_dir(&work);
-    }
+    // Preserve the application's working directory and Cargo settings.
+    cargo.current_dir(&project).arg("--manifest-path").arg(
+        work.strip_prefix(&project)
+            .unwrap_or(&work)
+            .join("Cargo.toml"),
+    );
     // A test or app can build a separate Cargo project. Passing our cache
     // through the environment changes the child project's artifact paths
     // and can make nested invocations wait for the parent's build lock.

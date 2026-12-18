@@ -34,11 +34,8 @@ fn local_name(name: &str) -> Result<&str, String> {
 }
 
 fn projects(project: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
-    let basename = project
-        .file_name()
-        .and_then(|s| s.to_str())
-        .ok_or("invalid workspace root")?;
-    let name = if local_name(basename).is_ok() {
+    let basename = project.file_name().ok_or("invalid workspace root")?;
+    let name = if let Some(basename) = basename.to_str().filter(|s| local_name(s).is_ok()) {
         PathBuf::from(basename)
     } else {
         (0..)
@@ -124,6 +121,7 @@ fn projects(project: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
 fn dependency_path(
     path: &Path,
     source: &Path,
+    output: &Path,
     relative: &Path,
     layout: &[(PathBuf, PathBuf)],
 ) -> Option<PathBuf> {
@@ -164,12 +162,33 @@ fn dependency_path(
             return (staged != path).then_some(staged);
         }
     }
-    Some(source.join(path))
+    let absolute = source.join(path);
+    if absolute.to_str().is_some() {
+        return Some(absolute);
+    }
+    if let Ok(canonical) = absolute.canonicalize() {
+        if canonical.to_str().is_some() {
+            return Some(canonical);
+        }
+    }
+    let from: Vec<_> = output.components().collect();
+    let to: Vec<_> = source.components().collect();
+    let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let mut rebased = PathBuf::new();
+    for _ in common..from.len() {
+        rebased.push("..");
+    }
+    for part in &to[common..] {
+        rebased.push(part.as_os_str());
+    }
+    rebased.push(path);
+    Some(rebased)
 }
 
 fn rebase_dependencies(
     data: &mut toml::Table,
     source: &Path,
+    output: &Path,
     relative: &Path,
     layout: &[(PathBuf, PathBuf)],
 ) -> Result<bool, String> {
@@ -186,10 +205,10 @@ fn rebase_dependencies(
             "patch" => groups.extend(table.iter_mut().filter_map(|(_, v)| v.as_table_mut())),
             "target" | "workspace" => {
                 if key == "workspace" {
-                    changed |= rebase_dependencies(table, source, relative, layout)?;
+                    changed |= rebase_dependencies(table, source, output, relative, layout)?;
                 } else {
                     for target in table.iter_mut().filter_map(|(_, v)| v.as_table_mut()) {
-                        changed |= rebase_dependencies(target, source, relative, layout)?;
+                        changed |= rebase_dependencies(target, source, output, relative, layout)?;
                     }
                 }
             }
@@ -201,7 +220,9 @@ fn rebase_dependencies(
             let Some(toml::Value::String(value)) = spec.get_mut("path") else {
                 continue;
             };
-            if let Some(rebased) = dependency_path(Path::new(value), source, relative, layout) {
+            if let Some(rebased) =
+                dependency_path(Path::new(value), source, output, relative, layout)
+            {
                 *value = rebased
                     .into_os_string()
                     .into_string()
@@ -216,7 +237,7 @@ fn rebase_dependencies(
 pub(super) fn rebase_temporary(project: &Path, work: &Path) -> Result<(), String> {
     let relative = PathBuf::from("root");
     let layout = [(project.to_owned(), relative.clone())];
-    adjust_manifest(work, project, &relative, &layout, None, false)
+    adjust_manifest(work, project, &relative, &layout, None, true)
 }
 
 fn adjust_manifest(
@@ -232,7 +253,7 @@ fn adjust_manifest(
     let mut table = data
         .parse::<toml::Table>()
         .map_err(|e| format!("Cargo.toml: {e}"))?;
-    let rebased = rebase_dependencies(&mut table, source, relative, layout)?;
+    let rebased = rebase_dependencies(&mut table, source, output, relative, layout)?;
     let needs_boundary = workspace_boundary && !table.contains_key("workspace");
     if rebased || needs_boundary {
         let mut adjusted = if rebased {
