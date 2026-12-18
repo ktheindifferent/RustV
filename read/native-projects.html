@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
-<title>Porting a Cargo project · RustV 0.0.7</title>
+<title>Porting a Cargo project · RustV 0.0.8</title>
 <link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../site.css">
 <link rel="stylesheet" href="../reading.css">
@@ -15,11 +15,11 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="mast"><div class="bar frame">
 <a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
-<span class="version">0.0.7</span>
+<span class="version">0.0.8</span>
 <nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
 <a href="../index.html#guide/native-projects" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
 </div></header>
-<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Porting a Cargo project</div><h1 id="porting-a-cargo-project">Porting a Cargo project</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#import-and-verify" class="depth-2">Import and verify</a><a href="#local-dependencies-and-stable-build-paths" class="depth-2">Local dependencies and stable build paths</a><a href="#show-editor-locations" class="depth-2">Show editor locations</a><a href="#replace-a-module" class="depth-2">Replace a module</a><a href="#work-with-borrowed-bytes" class="depth-2">Work with borrowed bytes</a><a href="#combine-borrowed-input-with-text-and-callbacks" class="depth-3">Combine borrowed input with text and callbacks</a><a href="#native-profile" class="depth-2">Native profile</a></nav></details>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Porting a Cargo project</div><h1 id="porting-a-cargo-project">Porting a Cargo project</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#import-and-verify" class="depth-2">Import and verify</a><a href="#local-dependencies-and-stable-build-paths" class="depth-2">Local dependencies and stable build paths</a><a href="#reuse-compiled-dependencies" class="depth-2">Reuse compiled dependencies</a><a href="#show-editor-locations" class="depth-2">Show editor locations</a><a href="#replace-a-module" class="depth-2">Replace a module</a><a href="#work-with-borrowed-bytes" class="depth-2">Work with borrowed bytes</a><a href="#combine-borrowed-input-with-text-and-callbacks" class="depth-3">Combine borrowed input with text and callbacks</a><a href="#native-profile" class="depth-2">Native profile</a></nav></details>
 <p>Use <code>rustv1 project</code> to migrate a Cargo tree incrementally. Each module can
 use ordinary synchronous RustV or the explicit native profile. This workflow
 keeps Cargo dependencies, platform bindings, build scripts and the existing
@@ -41,7 +41,15 @@ rustv1 project test port -- --offline --locked
 <p>Import translates UTF-8 <code>.rs</code> files to editable <code>.rv</code> sources. It parses the
 syntax before changing a type, parameter, pattern or call. Each imported
 module must lower back to its input bytes, including comments and line
-endings. A syntax error or ambiguous rewrite stops the import.</p>
+endings. An import reuses the syntax tree when a conversion step restores
+the same text. A syntax error or ambiguous rewrite stops the import.</p>
+<p>Multi-file conversions use up to four workers by default, limited by
+available CPUs and the number of modules. Set <code>RUSTV_PROJECT_JOBS</code> to an
+integer from 1 to 32 to choose the worker limit. Use 1 for serial
+conversion on memory-constrained machines. This setting controls import,
+verification, emission and project staging, independently of Cargo's
+<code>--jobs</code>. Diagnostics stay in sorted path order. A translation error
+leaves the previous staged project in place.</p>
 <p>Both import and emit require a new output directory. They copy supporting
 files, preserve executable permissions and skip <code>.git</code>, <code>.rustv</code>, <code>target</code>,
 <code>node_modules</code> and <code>__pycache__</code>. A symlink or a collision between paired
@@ -97,6 +105,98 @@ top-level <code>Cargo.toml</code> is resolved against its original directory. Th
 works for target dependencies and workspace dependency tables. Source
 manifests stay unchanged. Cargo runs from the original project so relative
 paths in its <code>.cargo/config.toml</code> still refer to local files.</p>
+<h2 id="reuse-compiled-dependencies">Reuse compiled dependencies</h2>
+<p>The optional <code>--pack</code> workflow separates external dependency compilation
+from editing a native project. Both project commands use the installed
+<code>native_pack.py</code> and <code>native_pack.rv</code> helpers. Use Python 3.11 or later and a
+trusted SDK, project and pack. Build scripts and procedural macros run on
+the host. A checksum detects changed files but does not establish the
+identity of the publisher.</p>
+<p>Use one Cargo workspace with a lockfile. Fetch locked sources on the
+preparation machine if needed. The commands run Cargo offline. Keep the
+library and output directories outside the project. These paths are
+relative to the directory where you run the commands.</p>
+<pre><code tabindex="0" class="language-sh">rustv1 project prepare port --pack ./libs --package example
+rustv1 project build port --pack ./libs --package example --target-dir ./local
+</code></pre>
+<p>Both commands stage the current project and hold its workspace lock for
+the operation. After editing a source file, repeat just the build command.
+A missing helper or incompatible pack stops the command. Plain
+<code>project build port -- CARGO_ARGS</code> retains the usual Cargo behavior.</p>
+<p>For build drivers that already stage the sources, use the same options
+on the helper directly. For example, in a kit with Python 3.11 available,
+these commands produce and consume a separate pack.</p>
+<pre><code tabindex="0" class="language-sh">kit=/absolute/path/to/sdk
+staged=$(&quot;$kit/rustv1&quot; project stage port)
+python3 &quot;$kit/native_pack.py&quot; prepare &quot;$staged&quot; --pack ./other-libs --package example
+python3 &quot;$kit/native_pack.py&quot; build &quot;$staged&quot; --pack ./other-libs --package example --target-dir ./other-output
+</code></pre>
+<p>Pass <code>--bundled</code> to both steps to select a kit's embedded Rust compiler
+and Cargo. On macOS, the helper also locates the kit's LLVM library for
+the compiler's linker and symbol tools. The setting is local to the build.
+Without <code>--bundled</code> both tools come from the environment. Add <code>--target TRIPLE</code>
+for one installed backend target. Supply its normal linker, SDK and native
+tools. Repeat <code>--package</code> for multiple packages. Use the same package order,
+<code>--features</code>, <code>--target</code> and <code>--release</code> selections in both commands.
+<code>--jobs</code> can change independently.</p>
+<p>To prepare several packs from the same staged workspace, pass an
+optional <code>--target-dir ./prepare-cache</code> to each <code>prepare</code> command.
+Start with an empty directory. Keep it separate from the application
+output directory and from the packs. Cargo can then reuse unchanged
+dependencies when selecting another package. The preparation cache
+is local to the build machine. Keep the native toolchain and its inputs
+stable and use a fresh cache after changing platform libraries.
+Omit this flag on <code>prepare</code> to discard intermediate files automatically.</p>
+<p>Preparation substitutes inert targets for the application's sources and
+build scripts. It collects the external libraries Cargo selected, including
+transitive dependencies, host macros and native archives. The pack contains
+compiled code, a binding table and input hashes. Keep any redistribution
+of compiled dependencies consistent with your project's licensing and
+privacy requirements. Debug builds may embed local paths.</p>
+<p>Move the complete pack to another directory or a machine with the same
+host, compiler, Cargo, target and build settings. If calling the helper
+directly, refresh the stage after editing. The build keeps its own Cargo
+home, manifest copies and output cache. The example produces
+<code>local/debug/example</code> on a Unix host. Keep this local cache private to
+one trusted project. On POSIX systems with precise change times, the
+adapter can reuse verification of unchanged files. It rechecks directory
+entries on every build. A fresh output directory always verifies every
+library. An explicit target adds its triple before the profile.
+A changed lockfile, manifest, vendor tree, compiler,
+profile or feature selection requires a fresh pack and output directory.</p>
+<p>This workflow covers normal application builds. Use regular project
+commands to run tests. Keep local external path dependencies under a
+workspace-level <code>vendor</code> directory, outside the workspace membership.
+All member projects must live inside the staged root. The pack handles
+Rust libraries and native archives in Cargo's output tree. It also
+supports target import libraries that ship inside a dependency, such
+as the Windows GNU archives. Only <code>.a</code> and <code>.lib</code> files in a directory
+that the dependency declared to Cargo and the application selected
+are copied from package sources.</p>
+<p>During a packed build, local build scripts can read <code>RUSTV_PACK_LIBS</code>.
+It points to the verified library directory of the selected pack.
+For example, a Windows program may need to copy a runtime DLL from
+an output directory under <code>$RUSTV_PACK_LIBS/native/</code> next to its executable.
+Look up the expected filename and target architecture each time.
+The numbered subdirectories can change between packs.</p>
+<p>For platform libraries outside the build tree, set the target's absolute
+pkg-config sysroot for both commands. For example, export
+<code>PKG_CONFIG_SYSROOT_DIR_x86_64_unknown_linux_gnu=/opt/linux-sdk</code>.
+The pack records library search directories relative to that root.
+Supply the matching platform SDK on the build host, at its local path.
+The pack includes no system libraries. A different root requires a new
+output directory. Other external search directories are rejected.</p>
+<p>If an external package declares Cargo <code>links</code>, each local build script
+receives its own dependency metadata through <code>DEP_*</code> variables. The pack
+can carry simple values, individual files and JSON arrays of absolute
+file paths. File inputs must be inside the declaring package's source
+or output directory, or in a native provider's selected Cargo output.
+An external package can forward a native library directory and an
+<code>include</code> or <code>headers</code> tree containing header files. RustV copies the
+selected libraries and declared headers without copying intermediate
+objects. Review third-party files before sharing a pack.
+Use the normal Cargo build for other native search paths, directory
+trees, compound paths or metadata that needs the original source tree.</p>
 <h2 id="show-editor-locations">Show editor locations</h2>
 <p>Use Cargo's short format for one-based file, line and column locations.</p>
 <pre><code tabindex="0" class="language-sh">rustv1 project check Game -- --offline --message-format=short
@@ -207,7 +307,7 @@ small, and compare observable behavior with the original tests. For
 standalone functions in the portable subset, use the
 <a href="rust-import.html#porting-functions-from-a-larger-module">function importer</a>.</p>
 <nav class="pager" aria-label="Chapters"><a rel="prev" href="rust-import.html">← Rust interoperability</a><a rel="next" href="ports.html">Command-line recipes →</a></nav></article></main>
-<footer class="frame site-footer"><span>RustV 0.0.7 · Reading view</span>
+<footer class="frame site-footer"><span>RustV 0.0.8 · Reading view</span>
 <a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
 <a href="../compiled/third-party.txt">SDK notices</a></footer>
 </body></html>
