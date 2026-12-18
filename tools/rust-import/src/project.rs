@@ -514,35 +514,6 @@ fn lock_contents(path: &Path) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
-#[cfg(test)]
-mod lockfile_tests {
-    use super::*;
-
-    #[test]
-    fn publication_checks_changes_and_skips_stale_pending() {
-        let project = env::temp_dir().join(format!("rustv-lockfile-test-{}", std::process::id()));
-        fs::create_dir(&project).unwrap();
-        let source = project.join("Cargo.lock");
-        let stale = project.join(format!("{LOCK_PENDING}{}-0", std::process::id()));
-        fs::write(&stale, b"stale").unwrap();
-        publish_lockfile(&project, &source, None, b"first").unwrap();
-        assert_eq!(fs::read(&source).unwrap(), b"first");
-        assert_eq!(fs::read(&stale).unwrap(), b"stale");
-
-        let pending = project.join("pending");
-        fs::write(&pending, b"new").unwrap();
-        assert!(rename_new(&pending, &source).is_err());
-        assert_eq!(fs::read(&source).unwrap(), b"first");
-        assert_eq!(fs::read(&pending).unwrap(), b"new");
-        assert!(finish_lockfile(&pending, &source, None).is_err());
-        assert!(finish_lockfile(&pending, &source, Some(b"old")).is_err());
-        assert_eq!(fs::read(&source).unwrap(), b"first");
-        finish_lockfile(&pending, &source, Some(b"first")).unwrap();
-        assert_eq!(fs::read(&source).unwrap(), b"new");
-        fs::remove_dir_all(project).unwrap();
-    }
-}
-
 fn packed(action: &str, project: &Path, options: &[OsString]) -> Result<(), String> {
     let helper = env::current_exe()
         .map_err(|e| format!("cannot locate the native SDK: {e}"))?
@@ -635,5 +606,34 @@ fn cargo(action: &str, project: &Path, args: &[OsString]) -> Result<(), String> 
             "Cargo exited with {status}, generated modules in {}",
             work.display()
         ))
+    }
+}
+
+#[cfg(test)]
+mod lockfile_tests {
+    use super::*;
+
+    #[test]
+    fn publication_checks_changes_and_skips_stale_pending() {
+        let project = env::temp_dir().join(format!("rustv-lockfile-test-{}", std::process::id()));
+        fs::create_dir(&project).unwrap();
+        let source = project.join("Cargo.lock");
+        let stale = project.join(format!("{LOCK_PENDING}{}-0", std::process::id()));
+        fs::write(&stale, b"stale").unwrap();
+        publish_lockfile(&project, &source, None, b"first").unwrap();
+        assert_eq!(fs::read(&source).unwrap(), b"first");
+        assert_eq!(fs::read(&stale).unwrap(), b"stale");
+
+        let pending = project.join("pending");
+        fs::write(&pending, b"new").unwrap();
+        assert!(rename_new(&pending, &source).is_err());
+        assert_eq!(fs::read(&source).unwrap(), b"first");
+        assert_eq!(fs::read(&pending).unwrap(), b"new");
+        assert!(finish_lockfile(&pending, &source, None).is_err());
+        assert!(finish_lockfile(&pending, &source, Some(b"old")).is_err());
+        assert_eq!(fs::read(&source).unwrap(), b"first");
+        finish_lockfile(&pending, &source, Some(b"first")).unwrap();
+        assert_eq!(fs::read(&source).unwrap(), b"new");
+        fs::remove_dir_all(project).unwrap();
     }
 }
