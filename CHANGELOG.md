@@ -8,7 +8,8 @@
 
 ### Fixed
 
-- Lockfile generation supports hidden project directories and cache mounts on another filesystem, avoids stale pending-file collisions, and checks for concurrent source lockfile changes before publication.
+- Lockfile generation supports hidden project directories and cache mounts on another filesystem, avoids stale pending-file collisions, and checks for concurrent source lockfile changes before publication. New lockfiles can also be published on filesystems that support exclusive rename but not hard links.
+- Temporary Cargo builds resolve external and source-local dependency paths consistently with lockfile generation, including when a hidden project directory is staged under a different name.
 
 ## [0.0.7](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.7) — 2026-12-18
 

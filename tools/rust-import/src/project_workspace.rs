@@ -143,9 +143,13 @@ fn dependency_path(
             _ => return None,
         }
     }
-    if resolved.starts_with(source) {
-        // This covers source-local dependency paths and mount points.
-        return None;
+    if let Ok(local) = resolved.strip_prefix(source) {
+        let local = if local.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            local
+        };
+        return (local != path).then(|| local.to_owned());
     }
     for (input, output) in layout {
         if let Ok(suffix) = resolved.strip_prefix(input) {
@@ -207,6 +211,48 @@ fn rebase_dependencies(
         }
     }
     Ok(changed)
+}
+
+pub(super) fn rebase_temporary(project: &Path, work: &Path) -> Result<(), String> {
+    let relative = PathBuf::from("root");
+    let layout = [(project.to_owned(), relative.clone())];
+    adjust_manifest(work, project, &relative, &layout, None, false)
+}
+
+fn adjust_manifest(
+    output: &Path,
+    source: &Path,
+    relative: &Path,
+    layout: &[(PathBuf, PathBuf)],
+    previous: Option<&Path>,
+    workspace_boundary: bool,
+) -> Result<(), String> {
+    let manifest = output.join("Cargo.toml");
+    let data = read(&manifest)?;
+    let mut table = data
+        .parse::<toml::Table>()
+        .map_err(|e| format!("Cargo.toml: {e}"))?;
+    let rebased = rebase_dependencies(&mut table, source, relative, layout)?;
+    let needs_boundary = workspace_boundary && !table.contains_key("workspace");
+    if rebased || needs_boundary {
+        let mut adjusted = if rebased {
+            toml::to_string(&table).map_err(|e| e.to_string())?
+        } else {
+            data
+        };
+        if needs_boundary {
+            adjusted.push_str("\n[workspace]\n");
+        }
+        fs::remove_file(&manifest).map_err(|e| e.to_string())?;
+        if !previous.is_some_and(|last| {
+            same_source(&last.join("Cargo.toml"), adjusted.as_bytes(), &manifest)
+        }) {
+            File::create_new(&manifest)
+                .and_then(|mut f| f.write_all(adjusted.as_bytes()))
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 fn regular(path: &Path) -> bool {
@@ -326,28 +372,8 @@ impl Stage {
                 // Stop Cargo before it tries to parse the .rv-only ancestor
                 // package as a Rust workspace. Never modify the input manifest.
                 if relative.components().count() == 1 {
+                    adjust_manifest(&output, source, relative, &layout, Some(&last), true)?;
                     let manifest = output.join("Cargo.toml");
-                    let data = read(&manifest)?;
-                    let mut table = data
-                        .parse::<toml::Table>()
-                        .map_err(|e| format!("Cargo.toml: {e}"))?;
-                    let rebased = rebase_dependencies(&mut table, source, relative, &layout)?;
-                    if rebased || !table.contains_key("workspace") {
-                        let mut adjusted = if rebased {
-                            toml::to_string(&table).map_err(|e| e.to_string())?
-                        } else {
-                            data
-                        };
-                        if !table.contains_key("workspace") {
-                            adjusted.push_str("\n[workspace]\n");
-                        }
-                        fs::remove_file(&manifest).map_err(|e| e.to_string())?;
-                        if !same_source(&last.join("Cargo.toml"), adjusted.as_bytes(), &manifest) {
-                            File::create_new(&manifest)
-                                .and_then(|mut f| f.write_all(adjusted.as_bytes()))
-                                .map_err(|e| e.to_string())?;
-                        }
-                    }
                     // Cargo may have resolved an initially unlocked project.
                     // Keep its selections across edits to .rv files. A lock
                     // supplied by the project itself always takes precedence.

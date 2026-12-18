@@ -23,6 +23,7 @@ def main(compiler):
         root = Path(tree)
         workspace(root, project)
         lockfile(root, project)
+        lockfile_paths(root, project)
         diagnostics(root, project)
         original = root / "original"
         (original / "src").mkdir(parents=True)
@@ -215,6 +216,35 @@ def lockfile(root, project):
         lock.symlink_to(original)
         assert b"regular lockfile" in project(*command, fail=True)
         assert lock.is_symlink() and b'version = "0.2.0"' in original.read_bytes()
+
+
+def lockfile_paths(root, project):
+    app = root / ".path-app"
+    sibling = root / "native-sibling"
+    inner = app / "inner"
+    for folder, name in [(app, "path_app"), (sibling, "native_sibling"), (inner, "inner")]:
+        (folder / "src").mkdir(parents=True)
+        (folder / "Cargo.toml").write_text(
+            f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2021"\n'
+        )
+    (sibling / "src/lib.rs").write_text("pub const VALUE: u64 = 20;")
+    (inner / "src/lib.rs").write_text("pub const VALUE: u64 = 22;")
+    manifest = app / "Cargo.toml"
+    original = manifest.read_text() + (
+        '[dependencies]\nnative_sibling={path="../native-sibling"}\n'
+        'inner={path="../.path-app/inner"}\n'
+    )
+    manifest.write_text(original)
+    (app / "src/main.rv").write_text(
+        'use rust native;\nfn main() { println!("{}", native_sibling::VALUE + inner::VALUE); }\n'
+    )
+    project("generate-lockfile", app, "--", "--offline")
+    for action in ("check", "build", "test"):
+        project(action, app, "--", "--offline", "--locked")
+    assert project("run", app, "--", "--offline", "--locked", "--quiet") == b"42\n"
+    (app / "RustV.toml").write_text("[workspace]\n")
+    assert project("run", app, "--", "--offline", "--locked", "--quiet") == b"42\n"
+    assert manifest.read_text() == original
 
 
 def workspace(root, project):

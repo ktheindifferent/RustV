@@ -117,10 +117,11 @@ project to pin those exact versions instead of refreshing the resolution.
 
 For a dependency still written in Rust, leave its path out of the sibling
 and mount lists. A relative dependency outside the staged packages in a
-top-level `Cargo.toml` is resolved against its original directory. This also
-works for target dependencies and workspace dependency tables. Source
-manifests stay unchanged. Cargo runs from the original project so relative
-paths in its `.cargo/config.toml` still refer to local files.
+top-level `Cargo.toml` is resolved against its original directory, including
+in temporary builds without `RustV.toml`. This also works for target
+dependencies and workspace dependency tables. Source manifests stay
+unchanged. For staged projects, Cargo runs from the original project so
+relative paths in its `.cargo/config.toml` still refer to local files.
 
 ## Show editor locations
 

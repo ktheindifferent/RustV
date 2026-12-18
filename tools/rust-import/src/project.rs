@@ -398,9 +398,85 @@ fn finish_lockfile(pending: &Path, source: &Path, before: Option<&[u8]>) -> Resu
     if before.is_some() {
         fs::rename(pending, source)
     } else {
-        fs::hard_link(pending, source)
+        rename_new(pending, source)
     }
     .map_err(|e| format!("{}: {e}", source.display()))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn rename_new(pending: &Path, source: &Path) -> std::io::Result<()> {
+    use std::{
+        ffi::{c_char, CString},
+        os::unix::ffi::OsStrExt,
+    };
+    let path = |p: &Path| {
+        CString::new(p.as_os_str().as_bytes())
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL in path"))
+    };
+    let old = path(pending)?;
+    let new = path(source)?;
+    #[cfg(target_os = "linux")]
+    unsafe extern "C" {
+        fn renameat2(
+            olddir: i32,
+            old: *const c_char,
+            newdir: i32,
+            new: *const c_char,
+            flags: u32,
+        ) -> i32;
+    }
+    #[cfg(target_os = "macos")]
+    unsafe extern "C" {
+        fn renamex_np(old: *const c_char, new: *const c_char, flags: u32) -> i32;
+    }
+    // Both paths are NUL-terminated and remain alive for the system call.
+    #[cfg(target_os = "linux")]
+    let result = unsafe { renameat2(-100, old.as_ptr(), -100, new.as_ptr(), 1) };
+    #[cfg(target_os = "macos")]
+    let result = unsafe { renamex_np(old.as_ptr(), new.as_ptr(), 4) };
+    if result == 0 {
+        Ok(())
+    } else {
+        let error = std::io::Error::last_os_error();
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            Err(error)
+        } else {
+            fs::hard_link(pending, source)
+        }
+    }
+}
+
+#[cfg(windows)]
+fn rename_new(pending: &Path, source: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn MoveFileW(old: *const u16, new: *const u16) -> i32;
+    }
+    let path = |p: &Path| -> std::io::Result<Vec<u16>> {
+        let mut wide: Vec<_> = p.as_os_str().encode_wide().collect();
+        if wide.contains(&0) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "NUL in path",
+            ));
+        }
+        wide.push(0);
+        Ok(wide)
+    };
+    let old = path(pending)?;
+    let new = path(source)?;
+    // MoveFileW does not replace an existing destination.
+    if unsafe { MoveFileW(old.as_ptr(), new.as_ptr()) } != 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn rename_new(pending: &Path, source: &Path) -> std::io::Result<()> {
+    fs::hard_link(pending, source)
 }
 
 fn lock_contents(path: &Path) -> Result<Option<Vec<u8>>, String> {
@@ -431,6 +507,9 @@ mod lockfile_tests {
 
         let pending = project.join("pending");
         fs::write(&pending, b"new").unwrap();
+        assert!(rename_new(&pending, &source).is_err());
+        assert_eq!(fs::read(&source).unwrap(), b"first");
+        assert_eq!(fs::read(&pending).unwrap(), b"new");
         assert!(finish_lockfile(&pending, &source, None).is_err());
         assert!(finish_lockfile(&pending, &source, Some(b"old")).is_err());
         assert_eq!(fs::read(&source).unwrap(), b"first");
@@ -464,6 +543,7 @@ fn cargo(action: &str, project: &Path, args: &[OsString]) -> Result<(), String> 
     } else {
         let work = env::temp_dir().join(format!("rustv-cargo-{}", std::process::id()));
         convert(&project, Some(&work), Conversion::Stage(None), false)?;
+        workspace::rebase_temporary(&project, &work)?;
         work
     };
     let mut cargo = Command::new("cargo");
