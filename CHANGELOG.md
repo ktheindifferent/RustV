@@ -1,5 +1,19 @@
 # RustV changelog
 
+## Unreleased — 0.0.10-dev
+
+### Added
+
+- [`rustv1 project generate-lockfile`](docs/native-projects.md#pin-dependencies-before-building) writes a Cargo-backed project's dependency resolution to its source `Cargo.lock` without compiling packages. Pass `-- --offline` to resolve from the local Cargo cache.
+
+### Fixed
+
+- Lockfile generation supports hidden project directories and cache mounts on another filesystem, avoids stale pending-file collisions, and checks for concurrent source lockfile changes before publication. New lockfiles can also be published on filesystems that support exclusive rename but not hard links.
+- Temporary Cargo builds resolve external and source-local dependency paths consistently with lockfile generation, including when a hidden project directory is staged under a different name.
+- Lockfile generation supports non-UTF-8 project directory names on Unix. Standalone temporary builds use the original Cargo configuration and workspace boundary, matching generated lockfiles.
+- Native project builds accept a relative `TMPDIR`, and lockfile publication links on musl without requiring a libc `renameat2` symbol.
+- Standalone Cargo projects retain their original path-dependency membership and lockfile resolution when using generated workspaces.
+
 ## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-18
 
 ### Security

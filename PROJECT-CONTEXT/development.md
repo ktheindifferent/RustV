@@ -2,6 +2,8 @@
 
 RustV [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) is the release for Linux, macOS and Windows on x86-64 and ARM64. The [changelog](../CHANGELOG.md) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
 
+The 0.0.10-dev line adds native project lockfile generation after the 0.0.9 release; keep installer defaults on the released SDK until the next release.
+
 ## 0.0.9 release
 
 The Unix installer and documented download command put `curl -q` first to ignore user curl configuration that could weaken transport verification. The installer also removes `TAR_OPTIONS` in its extraction subprocess. `python3 tests/installer_download.py` checks both without network access.
