@@ -18,6 +18,7 @@ const HELP: &str = "rustv1 project import SOURCE -o NEW_DIRECTORY
 rustv1 project emit PROJECT -o NEW_DIRECTORY [--modules-only]
 rustv1 project verify PROJECT
 rustv1 project stage PROJECT
+rustv1 project generate-lockfile PROJECT [-- --offline]
 rustv1 project build|check|test|run PROJECT [-- CARGO_ARGS...]
 rustv1 project translate FILE.rs
 rustv1 project lower FILE.rv";
@@ -62,6 +63,9 @@ pub fn run(args: Vec<OsString>) -> Result<(), String> {
             let staged = workspace::Stage::prepare(&project)?;
             println!("{}", staged.root.display());
             Ok(())
+        }
+        "generate-lockfile" if args.len() == 2 || args[2..] == ["--", "--offline"] => {
+            generate_lockfile(root, args.len() == 4)
         }
         "build" | "test" | "run" | "check" if args.len() == 2 || args[2] == "--" => {
             cargo(action, root, args.get(3..).unwrap_or_default())
@@ -309,6 +313,72 @@ fn convert(
         translated - portable
     );
     Ok(())
+}
+
+// Pin the graph that Cargo sees after lowering and rebasing path dependencies.
+// Keep the workspace guard until publication, even without a RustV.toml file.
+fn generate_lockfile(root: &Path, offline: bool) -> Result<(), String> {
+    let project = root
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", root.display()))?;
+    let source = project.join("Cargo.lock");
+    let before = lock_contents(&source)?;
+    let stage = workspace::Stage::prepare(&project)?;
+    let mut cargo = Command::new("cargo");
+    cargo
+        .current_dir(&project)
+        .arg("generate-lockfile")
+        .arg("--manifest-path")
+        .arg(stage.root.join("Cargo.toml"));
+    if offline {
+        cargo.arg("--offline");
+    }
+    let status = cargo
+        .status()
+        .map_err(|e| format!("cannot run Cargo: {e}"))?;
+    if !status.success() {
+        return Err(format!("Cargo exited with {status}"));
+    }
+    let resolved = lock_contents(&stage.root.join("Cargo.lock"))?
+        .filter(|data| !data.is_empty())
+        .ok_or("Cargo did not produce a lockfile")?;
+    if lock_contents(&source)? != before {
+        return Err("Cargo.lock changed during resolution. Try again.".into());
+    }
+    if before.as_deref() == Some(resolved.as_slice()) {
+        return Ok(());
+    }
+    // Never truncate a checked-in lockfile, even on a short write or disk error.
+    let pending = project
+        .join(".rustv")
+        .join(format!("Cargo.lock-{}", std::process::id()));
+    let mut file =
+        fs::File::create_new(&pending).map_err(|e| format!("{}: {e}", pending.display()))?;
+    let result = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        if before.is_some() {
+            file.set_permissions(source.metadata()?.permissions())?;
+        }
+        file.write_all(&resolved)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&pending, &source)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(pending);
+    }
+    result.map_err(|e| format!("{}: {e}", source.display()))
+}
+
+fn lock_contents(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() => fs::read(path)
+            .map(Some)
+            .map_err(|e| format!("{}: {e}", path.display())),
+        Ok(_) => Err(format!("{}: expected a regular lockfile", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
 }
 
 fn cargo(action: &str, project: &Path, args: &[OsString]) -> Result<(), String> {

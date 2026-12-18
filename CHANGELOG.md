@@ -1,5 +1,11 @@
 # RustV changelog
 
+## Unreleased — 0.0.8-dev
+
+### Added
+
+- [`rustv1 project generate-lockfile`](docs/native-projects.md#pin-dependencies-before-building) writes a Cargo-backed project's dependency resolution to its source `Cargo.lock` without compiling packages. Pass `-- --offline` to resolve from the local Cargo cache.
+
 ## [0.0.7](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.7) — 2026-12-18
 
 This release includes the 0.0.5 and 0.0.6 development snapshots documented below. When upgrading from 0.0.4, review the language changes in all three sections and install a matching Lantern component if you use native windows or compiled WebAssembly.

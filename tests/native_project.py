@@ -22,6 +22,7 @@ def main(compiler):
     with tempfile.TemporaryDirectory(prefix="rustv mixed ") as tree:
         root = Path(tree)
         workspace(root, project)
+        lockfile(root, project)
         diagnostics(root, project)
         original = root / "original"
         (original / "src").mkdir(parents=True)
@@ -174,6 +175,43 @@ def diagnostics(root, project):
     assert b"lib.rv:3:21: error[" in mapped and b"Missing" in mapped, mapped
 
 
+def lockfile(root, project):
+    app = root / "portable app"
+    (app / "src").mkdir(parents=True)
+    manifest = app / "Cargo.toml"
+    package = '[package]\nname="portable"\nversion="0.1.0"\nedition="2021"\n'
+    manifest.write_text(package)
+    # Cargo should only resolve dependencies. A compile would fail immediately.
+    source = app / "src/lib.rv"
+    source.write_text('use rust native;\ncompile_error!("unexpected compilation");\n')
+    lock = app / "Cargo.lock"
+    command = ("generate-lockfile", app, "--", "--offline")
+    project(*command)
+    before = lock.read_bytes()
+    assert b'name = "portable"' in before
+    stamp = lock.stat().st_mtime_ns
+    project(*command)
+    assert lock.stat().st_mtime_ns == stamp
+    project("generate-lockfile", app, "--", "--manifest-path", manifest, fail=True)
+    assert lock.read_bytes() == before
+    # A resolver failure must not replace the source lockfile.
+    manifest.write_text(package + '[dependencies]\nmissing={path="../absent"}\n')
+    project(*command, fail=True)
+    assert lock.read_bytes() == before
+    manifest.write_text(package.replace("0.1.0", "0.2.0"))
+    source.write_text("use rust native;\npub fn count() -> int { 1 }\n")
+    project("generate-lockfile", app)
+    assert b'version = "0.2.0"' in lock.read_bytes()
+    shutil.rmtree(app / ".rustv")
+    project("check", app, "--", "--offline", "--locked")
+    if os.name != "nt":
+        original = root / "actual lockfile"
+        lock.rename(original)
+        lock.symlink_to(original)
+        assert b"regular lockfile" in project(*command, fail=True)
+        assert lock.is_symlink() and b'version = "0.2.0"' in original.read_bytes()
+
+
 def workspace(root, project):
     app = root / "app with spaces"
     library = root / "score"
@@ -208,6 +246,13 @@ def workspace(root, project):
     # A dependency resolution in the generated tree survives new stages.
     assert (first / "Cargo.lock").is_file()
     assert not (app / "Cargo.lock").exists()
+    project("generate-lockfile", app, "--", "--offline")
+    assert b'name = "score"' in (app / "Cargo.lock").read_bytes()
+    assert (app / "Cargo.lock").read_bytes() == (first / "Cargo.lock").read_bytes()
+    assert not (library / "Cargo.lock").exists()
+    assert manifest.read_text() == sibling
+    assert not (app / "src/main.rs").exists()
+    (app / "Cargo.lock").unlink()
     project("check", app, "--", "--offline", "--locked")
     lock_contents = (first / "Cargo.lock").read_bytes()
     (app / "Cargo.lock").write_bytes(b"# supplied by the project\n" + lock_contents)

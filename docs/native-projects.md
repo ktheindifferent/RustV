@@ -83,6 +83,25 @@ configuration too. With `RustV.toml`, each check, test, build or run refreshes
 programs use `CARGO_MANIFEST_DIR` to find assets after a build. The generated
 top-level packages each have an explicit Cargo workspace boundary.
 
+## Pin dependencies before building
+
+To share a dependency resolution between machines or targets, generate the
+source project's `Cargo.lock` before your first locked build.
+
+```sh
+rustv1 project generate-lockfile Game
+rustv1 project build Game -- --locked
+```
+
+With a populated Cargo cache, use
+`rustv1 project generate-lockfile Game -- --offline`. The command stages
+the same modules and local dependencies as `project stage`, runs Cargo's
+dependency resolver and writes the lockfile to `Game/Cargo.lock`. It works
+with or without `RustV.toml`. It does not compile packages. Run it again
+when you want Cargo to refresh the entire resolution, including dependencies
+that were already pinned. Inspect the diff before committing the lockfile.
+A failed resolution leaves the source lockfile intact.
+
 Keep `.rustv/` out of version control. Edit source files and assets only in
 the original directories. A successful refresh replaces the generated tree,
 removes stale outputs and preserves timestamps for unchanged files. A failed
@@ -90,7 +109,7 @@ translation leaves the previous snapshot available. A simultaneous build of
 the same project reports a busy workspace. A source `Cargo.lock` always wins.
 If Cargo created a lockfile in the generated tree, the driver keeps it while
 the generated manifest stays unchanged. Copy that lockfile to the source
-project to pin those versions permanently.
+project to pin those exact versions instead of refreshing the resolution.
 
 For a dependency still written in Rust, leave its path out of the sibling
 and mount lists. A relative dependency outside the staged packages in a
