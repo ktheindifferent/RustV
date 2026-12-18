@@ -31,6 +31,7 @@ def main(compiler):
         lockfile(root, project)
         lockfile_paths(root, project)
         lockfile_standalone(root, project)
+        lockfile_standalone_membership(root, project)
         if os.name == "posix":
             lockfile_non_utf8(root, project)
         diagnostics(root, project)
@@ -327,7 +328,7 @@ def lockfile_standalone(root, project):
     )
     (app / "Cargo.toml").write_text(
         (app / "Cargo.toml").read_text()
-        + '[dependencies]\ninner_local={path="inner"}\npatched_local="1.0.0"\n'
+        + '[dependencies]\ninner_local={path="inner"}\npatched_local="1.0.0"\n[workspace]\n'
     )
     (inner / "Cargo.toml").write_text(
         (inner / "Cargo.toml").read_text() + '[dev-dependencies]\ninner_dev={path="dev"}\n'
@@ -345,6 +346,41 @@ def lockfile_standalone(root, project):
         (root / "relative-temp").mkdir()
         for action in ("check", "build", "test", "run"):
             project(action, app, "--", "--offline", "--locked", temp="relative-temp", cwd=root)
+
+
+def lockfile_standalone_membership(root, project):
+    app = root / "standalone-membership"
+    for folder, name, version in [
+        (app, "membership_app", "0.1.0"),
+        (app / "vendor/one", "duplicate", "1.0.0"),
+        (app / "vendor/two", "duplicate", "2.0.0"),
+        (app / "vendor/dev", "only_dev", "0.1.0"),
+    ]:
+        (folder / "src").mkdir(parents=True)
+        (folder / "Cargo.toml").write_text(
+            f'[package]\nname="{name}"\nversion="{version}"\nedition="2021"\n'
+        )
+        (folder / "src/lib.rs").write_text("pub fn value() -> u32 { 1 }\n")
+    manifest = app / "Cargo.toml"
+    manifest.write_text(
+        manifest.read_text() + '[dependencies]\n'
+        'one={package="duplicate",path="vendor/one"}\n'
+        'two={package="duplicate",path="vendor/two"}\n'
+    )
+    with (app / "vendor/one/Cargo.toml").open("a") as source:
+        source.write('[dev-dependencies]\nonly_dev={path="../dev"}\n')
+    (app / "src/lib.rs").unlink()
+    (app / "src/main.rs").write_text("fn main() {}\n")
+    subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=app, check=True)
+    original = (app / "Cargo.lock").read_text()
+    assert 'name = "only_dev"' not in original
+    (app / "src/main.rs").unlink()
+    (app / "src/main.rv").write_text("use rust native;\nfn main() {}\n")
+    for action in ("check", "build", "test", "run"):
+        project(action, app, "--", "--offline", "--locked")
+    project("generate-lockfile", app, "--", "--offline")
+    assert (app / "Cargo.lock").read_text() == original
+    project("check", app, "--", "--offline", "--locked")
 
 
 def lockfile_non_utf8(root, project):

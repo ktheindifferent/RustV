@@ -12,6 +12,7 @@
 - Temporary Cargo builds resolve external and source-local dependency paths consistently with lockfile generation, including when a hidden project directory is staged under a different name.
 - Lockfile generation supports non-UTF-8 project directory names on Unix. Standalone temporary builds use the original Cargo configuration and workspace boundary, matching generated lockfiles.
 - Native project builds accept a relative `TMPDIR`, and lockfile publication links on musl without requiring a libc `renameat2` symbol.
+- Standalone Cargo projects retain their original path-dependency membership and lockfile resolution when using generated workspaces.
 
 ## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-18
 

@@ -132,8 +132,11 @@ dependencies and workspace dependency tables. Source manifests stay
 unchanged. Cargo runs from the original project for both staged and temporary
 builds, so relative paths in its `.cargo/config.toml` still refer to local files.
 Temporary builds also use an explicit workspace boundary, matching lockfile
-generation. On Unix, a project with a non-UTF-8 directory name can generate
-a lockfile. A temporary build needs a UTF-8 `--target-dir` and UTF-8 paths to
+generation. For a standalone package without a Cargo workspace, that boundary
+excludes in-tree path dependencies so they retain standalone membership and
+their dev-dependencies do not change the root lockfile. An existing Cargo
+workspace retains its own membership. On Unix, a project with a non-UTF-8
+directory name can generate a lockfile. A temporary build needs a UTF-8 `--target-dir` and UTF-8 paths to
 external dependencies, since Cargo and Rust require UTF-8 paths for compiler
 arguments and manifest entries.
 

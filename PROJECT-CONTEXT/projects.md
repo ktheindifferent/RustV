@@ -117,6 +117,13 @@ architectures use the no-replace hard-link fallback. Run `cargo test --locked
 --manifest-path tools/rust-import/Cargo.toml --target x86_64-unknown-linux-musl
 project::lockfile_tests` on an x86-64 host with that Rust target installed.
 
+For standalone packages without `RustV.toml` or a Cargo `[workspace]`, the
+generated boundary excludes local path dependencies. This preserves Cargo's
+implicit single-package membership, including duplicate package names and
+dependency dev-dependency resolution. Explicit Cargo and RustV workspaces
+retain their existing membership. `tests/native_project.py` compares a
+native-generated lockfile with standalone generation and locked builds.
+
 ### Mixed Cargo diagnostics
 
 Native project import, emission, verification and staging use

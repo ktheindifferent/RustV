@@ -191,6 +191,7 @@ fn rebase_dependencies(
     output: &Path,
     relative: &Path,
     layout: &[(PathBuf, PathBuf)],
+    excludes: &mut BTreeSet<String>,
 ) -> Result<bool, String> {
     let mut changed = false;
     let mut groups = Vec::new();
@@ -205,10 +206,13 @@ fn rebase_dependencies(
             "patch" => groups.extend(table.iter_mut().filter_map(|(_, v)| v.as_table_mut())),
             "target" | "workspace" => {
                 if key == "workspace" {
-                    changed |= rebase_dependencies(table, source, output, relative, layout)?;
+                    changed |=
+                        rebase_dependencies(table, source, output, relative, layout, excludes)?;
                 } else {
                     for target in table.iter_mut().filter_map(|(_, v)| v.as_table_mut()) {
-                        changed |= rebase_dependencies(target, source, output, relative, layout)?;
+                        changed |= rebase_dependencies(
+                            target, source, output, relative, layout, excludes,
+                        )?;
                     }
                 }
             }
@@ -229,6 +233,27 @@ fn rebase_dependencies(
                     .map_err(|_| format!("non-UTF-8 Cargo dependency from {}", source.display()))?;
                 changed = true;
             }
+            let mut resolved = output.to_owned();
+            for part in Path::new(value).components() {
+                match part {
+                    Component::Normal(piece) => resolved.push(piece),
+                    Component::CurDir => {}
+                    Component::ParentDir => {
+                        resolved.pop();
+                    }
+                    _ => {
+                        resolved.clear();
+                        break;
+                    }
+                }
+            }
+            if let Ok(local) = resolved.strip_prefix(output) {
+                if !local.as_os_str().is_empty() {
+                    if let Some(local) = local.to_str() {
+                        excludes.insert(local.to_owned());
+                    }
+                }
+            }
         }
     }
     Ok(changed)
@@ -237,7 +262,7 @@ fn rebase_dependencies(
 pub(super) fn rebase_temporary(project: &Path, work: &Path) -> Result<(), String> {
     let relative = PathBuf::from("root");
     let layout = [(project.to_owned(), relative.clone())];
-    adjust_manifest(work, project, &relative, &layout, None, true)
+    adjust_manifest(work, project, &relative, &layout, None, true, true)
 }
 
 fn adjust_manifest(
@@ -247,21 +272,32 @@ fn adjust_manifest(
     layout: &[(PathBuf, PathBuf)],
     previous: Option<&Path>,
     workspace_boundary: bool,
+    standalone: bool,
 ) -> Result<(), String> {
     let manifest = output.join("Cargo.toml");
     let data = read(&manifest)?;
     let mut table = data
         .parse::<toml::Table>()
         .map_err(|e| format!("Cargo.toml: {e}"))?;
-    let rebased = rebase_dependencies(&mut table, source, output, relative, layout)?;
+    let mut excludes = BTreeSet::new();
+    let rebased = rebase_dependencies(&mut table, source, output, relative, layout, &mut excludes)?;
     let needs_boundary = workspace_boundary && !table.contains_key("workspace");
     if rebased || needs_boundary {
-        let mut adjusted = if rebased {
+        let adjusted = if needs_boundary && standalone && !excludes.is_empty() {
+            let mut workspace = toml::Table::new();
+            workspace.insert(
+                "exclude".into(),
+                toml::Value::Array(excludes.into_iter().map(toml::Value::String).collect()),
+            );
+            table.insert("workspace".into(), toml::Value::Table(workspace));
+            toml::to_string(&table).map_err(|e| e.to_string())?
+        } else if rebased {
             toml::to_string(&table).map_err(|e| e.to_string())?
         } else {
             data
         };
-        if needs_boundary {
+        let mut adjusted = adjusted;
+        if needs_boundary && !(standalone && table.contains_key("workspace")) {
             adjusted.push_str("\n[workspace]\n");
         }
         fs::remove_file(&manifest).map_err(|e| e.to_string())?;
@@ -393,7 +429,15 @@ impl Stage {
                 // Stop Cargo before it tries to parse the .rv-only ancestor
                 // package as a Rust workspace. Never modify the input manifest.
                 if relative.components().count() == 1 {
-                    adjust_manifest(&output, source, relative, &layout, Some(&last), true)?;
+                    adjust_manifest(
+                        &output,
+                        source,
+                        relative,
+                        &layout,
+                        Some(&last),
+                        true,
+                        !project.join("RustV.toml").exists(),
+                    )?;
                     let manifest = output.join("Cargo.toml");
                     // Cargo may have resolved an initially unlocked project.
                     // Keep its selections across edits to .rv files. A lock
