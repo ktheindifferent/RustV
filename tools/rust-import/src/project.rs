@@ -4,6 +4,8 @@
 use crate::project_syntax as syntax;
 #[path = "project_diagnostics.rs"]
 mod diagnostics;
+#[path = "project_workers.rs"]
+mod workers;
 #[path = "project_workspace.rs"]
 mod workspace;
 use std::{
@@ -19,6 +21,8 @@ rustv1 project emit PROJECT -o NEW_DIRECTORY [--modules-only]
 rustv1 project verify PROJECT
 rustv1 project stage PROJECT
 rustv1 project generate-lockfile PROJECT [-- --offline]
+rustv1 project prepare PROJECT --pack DIR [PACK_OPTIONS]
+rustv1 project build PROJECT --pack DIR --target-dir OUTPUT [PACK_OPTIONS]
 rustv1 project build|check|test|run PROJECT [-- CARGO_ARGS...]
 rustv1 project translate FILE.rs
 rustv1 project lower FILE.rv";
@@ -67,6 +71,15 @@ pub fn run(args: Vec<OsString>) -> Result<(), String> {
         }
         "generate-lockfile" if args.len() == 2 || args[2..] == ["--", "--offline"] => {
             generate_lockfile(root, args.len() == 4)
+        }
+        "prepare" | "build"
+            if args.len() > 2
+                && args[2] != "--"
+                && args[2..]
+                    .iter()
+                    .any(|arg| arg == "--pack" || arg.to_string_lossy().starts_with("--pack=")) =>
+        {
+            packed(action, root, &args[2..])
         }
         "build" | "test" | "run" | "check" if args.len() == 2 || args[2] == "--" => {
             cargo(action, root, args.get(3..).unwrap_or_default())
@@ -133,7 +146,10 @@ fn synchronous(
             .map_err(|e| e.to_string())?
             .with_file_name(format!("rustv1{}", env::consts::EXE_SUFFIX)),
     };
-    let scratch = env::temp_dir().join(format!("rustv-module-{}", std::process::id()));
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT_MODULE: AtomicUsize = AtomicUsize::new(0);
+    let id = NEXT_MODULE.fetch_add(1, Ordering::Relaxed);
+    let scratch = env::temp_dir().join(format!("rustv-module-{}-{id}", std::process::id()));
     private_dir(&scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
     let output = scratch.join("module.rs");
     let mut command = Command::new(&compiler);
@@ -231,6 +247,7 @@ fn convert(
     let mut failures = Vec::new();
     let extension = if importing { "rs" } else { "rv" };
     let format = if importing { "rv" } else { "rs" };
+    let mut modules = Vec::new();
     for path in &paths {
         if !path.extension().is_some_and(|s| s == extension) {
             continue;
@@ -243,19 +260,26 @@ fn convert(
                 other.display()
             ));
         }
-        let input = root.join(path);
+        modules.push(path);
+    }
+    let converted = workers::translate(modules.len(), |index| {
+        let input = root.join(modules[index]);
         let source = read(&input)?;
         let result = if importing {
             syntax::import(&source)
         } else {
-            if !source.starts_with(syntax::HEADER) {
-                portable += 1;
-            }
             lower(&input, &source, for_cargo)
         };
+        let synchronous = !importing && !source.starts_with(syntax::HEADER);
+        // Verification does not need to retain the generated source text.
+        Ok::<_, String>((synchronous, result.map(|code| destination.map(|_| code))))
+    })?;
+    for (path, conversion) in modules.into_iter().zip(converted) {
+        let (synchronous, result) = conversion?;
+        portable += usize::from(synchronous);
         match result {
             Ok(code) => {
-                if destination.is_some() {
+                if let Some(code) = code {
                     pending.push((path, code));
                 }
                 translated += 1;
@@ -517,6 +541,35 @@ mod lockfile_tests {
         assert_eq!(fs::read(&source).unwrap(), b"new");
         fs::remove_dir_all(project).unwrap();
     }
+}
+
+fn packed(action: &str, project: &Path, options: &[OsString]) -> Result<(), String> {
+    let helper = env::current_exe()
+        .map_err(|e| format!("cannot locate the native SDK: {e}"))?
+        .with_file_name("native_pack.py");
+    if !helper.is_file() || !helper.with_extension("rv").is_file() {
+        return Err(
+            "native packs require native_pack.py and native_pack.rv beside rustv-import".into(),
+        );
+    }
+    let project = project
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", project.display()))?;
+    // Keep the stage guard alive until the pack tool has finished reading
+    // the workspace. Resolve the caller's relative options from the same cwd.
+    let stage = workspace::Stage::prepare(&project)?;
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let status = Command::new(python)
+        .arg(helper)
+        .arg(action)
+        .arg(&stage.root)
+        .args(options)
+        .status()
+        .map_err(|e| format!("native packs require Python 3.11 or later: {e}"))?;
+    if !status.success() {
+        return Err(format!("native pack {action} failed ({status})"));
+    }
+    Ok(())
 }
 
 fn cargo(action: &str, project: &Path, args: &[OsString]) -> Result<(), String> {
