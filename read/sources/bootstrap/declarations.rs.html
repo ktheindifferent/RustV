@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
-<title>bootstrap/declarations.rs · RustV 0.0.4</title>
+<title>bootstrap/declarations.rs · RustV 0.0.7</title>
 <link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../../../site.css">
 <link rel="stylesheet" href="../../../reading.css">
@@ -15,13 +15,13 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="mast"><div class="bar frame">
 <a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
-<span class="version">0.0.4</span>
+<span class="version">0.0.7</span>
 <nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
 <a href="../../../index.html#source/bootstrap/declarations.rs" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
 </div></header>
 <main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../toolchain.html#where-diagnostics-come-from">← Native toolchain</a></div><h1 class="read-file">bootstrap/declarations.rs</h1><pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
 <span class="tok-comment">//! Check references to RustV declarations after parsing all source files.</span>
-<span class="tok-comment">//! Keep checks for imported types and built-ins in their respective backends.</span>
+<span class="tok-comment">//! Only trusted library metadata participates in checks on imported types.</span>
 <span class="tok-keyword">use</span> super::signatures::{<span class="tok-type">CallbackSlot</span>, <span class="tok-type">Layout</span>};
 <span class="tok-keyword">use</span> super::<span class="tok-type">Result</span>;
 <span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::collections::{<span class="tok-type">BTreeMap</span>, <span class="tok-type">BTreeSet</span>, <span class="tok-type">HashMap</span>};
@@ -29,6 +29,7 @@
 #[<span class="tok-type">path</span> = <span class="tok-string">&quot;type_aliases.rs&quot;</span>]
 mod type_aliases;
 
+#[<span class="tok-method">derive</span>(<span class="tok-type">Clone</span>)]
 <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">enum</span> <span class="tok-type">Fields</span>&lt;<span class="tok-type">F</span> = <span class="tok-type">BTreeSet</span>&lt;<span class="tok-type">String</span>&gt;&gt; {
     <span class="tok-type">Unit</span>,
     <span class="tok-type">Positional</span>(usize),
@@ -54,12 +55,24 @@ mod type_aliases;
     },
     <span class="tok-type">Callback</span>(<span class="tok-type">String</span>, usize),
     <span class="tok-type">Match</span>(<span class="tok-type">String</span>, <span class="tok-type">BTreeSet</span>&lt;<span class="tok-type">String</span>&gt;),
+    <span class="tok-type">Product</span>(super::parser::<span class="tok-type">Product</span>),
+}
+
+<span class="tok-keyword">struct</span> <span class="tok-type">Signature</span> {
+    layout: <span class="tok-keyword">std</span>::rc::<span class="tok-type">Rc</span>&lt;<span class="tok-type">Layout</span>&gt;,
+    body: <span class="tok-type">Option</span>&lt;(usize, usize)&gt;,
+    direct: <span class="tok-type">bool</span>,
+    scalar: <span class="tok-type">bool</span>,
 }
 
 #[<span class="tok-method">derive</span>(<span class="tok-type">Default</span>)]
 <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">struct</span> <span class="tok-type">Declarations</span> {
     <span class="tok-keyword">pub</span>(super) constants: super::constants::<span class="tok-type">Values</span>,
     <span class="tok-keyword">pub</span>(super) complete_types: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span>(super) namespace: <span class="tok-type">String</span>,
+    <span class="tok-keyword">pub</span>(super) methods: super::methods::<span class="tok-type">Methods</span>,
+    <span class="tok-keyword">pub</span>(super) contracts: super::constraints::<span class="tok-type">Contracts</span>,
+    <span class="tok-keyword">pub</span>(super) typing: super::semantic_types::<span class="tok-type">Types</span>,
     aliases: type_aliases::<span class="tok-type">Aliases</span>,
     types: <span class="tok-type">HashMap</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">Declaration</span>&gt;,
     type_arities: <span class="tok-type">HashMap</span>&lt;<span class="tok-type">String</span>, usize&gt;,
@@ -68,19 +81,16 @@ mod type_aliases;
     arities: <span class="tok-type">HashMap</span>&lt;<span class="tok-type">String</span>, usize&gt;,
     <span class="tok-comment">// Include functions without callbacks. A user function can shadow a</span>
     <span class="tok-comment">// runtime helper and recurse even when its definition follows the call.</span>
-    signatures: <span class="tok-type">HashMap</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">Layout</span>&gt;,
-    <span class="tok-comment">// Field declaration order matters for positional calls. The normal</span>
-    <span class="tok-comment">// record parser still checks every type, name and duplicate.</span>
-    constructors: <span class="tok-type">BTreeMap</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">Vec</span>&lt;<span class="tok-type">String</span>&gt;&gt;,
+    signatures: <span class="tok-type">HashMap</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">Signature</span>&gt;,
     pending: <span class="tok-type">Vec</span>&lt;(usize, <span class="tok-type">Usage</span>)&gt;,
 }
 
 <span class="tok-keyword">const</span> <span class="tok-type">SIMPLE_TYPES</span>: &amp;[&amp;str] = &amp;[
-    <span class="tok-string">&quot;int&quot;</span>, <span class="tok-string">&quot;i64&quot;</span>, <span class="tok-string">&quot;f32&quot;</span>, <span class="tok-string">&quot;f64&quot;</span>, <span class="tok-string">&quot;bool&quot;</span>, <span class="tok-string">&quot;unit&quot;</span>, <span class="tok-string">&quot;text&quot;</span>, <span class="tok-string">&quot;path&quot;</span>, <span class="tok-string">&quot;bytes&quot;</span>, <span class="tok-string">&quot;Mount&quot;</span>, <span class="tok-string">&quot;Space&quot;</span>,
+    <span class="tok-string">&quot;int&quot;</span>, <span class="tok-string">&quot;i64&quot;</span>, <span class="tok-string">&quot;i8&quot;</span>, <span class="tok-string">&quot;u8&quot;</span>, <span class="tok-string">&quot;i16&quot;</span>, <span class="tok-string">&quot;u16&quot;</span>, <span class="tok-string">&quot;i32&quot;</span>, <span class="tok-string">&quot;u32&quot;</span>, <span class="tok-string">&quot;f32&quot;</span>, <span class="tok-string">&quot;f64&quot;</span>, <span class="tok-string">&quot;bool&quot;</span>, <span class="tok-string">&quot;unit&quot;</span>, <span class="tok-string">&quot;text&quot;</span>, <span class="tok-string">&quot;path&quot;</span>, <span class="tok-string">&quot;bytes&quot;</span>, <span class="tok-string">&quot;Mount&quot;</span>, <span class="tok-string">&quot;Space&quot;</span>,
     <span class="tok-string">&quot;image&quot;</span>, <span class="tok-string">&quot;model&quot;</span>,
 ];
 <span class="tok-keyword">const</span> <span class="tok-type">CONTAINERS</span>: &amp;[&amp;str] = &amp;[
-    <span class="tok-string">&quot;list&quot;</span>, <span class="tok-string">&quot;option&quot;</span>, <span class="tok-string">&quot;result&quot;</span>, <span class="tok-string">&quot;map&quot;</span>, <span class="tok-string">&quot;set&quot;</span>, <span class="tok-string">&quot;map_key_view&quot;</span>, <span class="tok-string">&quot;map_value_view&quot;</span>,
+    <span class="tok-string">&quot;array&quot;</span>, <span class="tok-string">&quot;list&quot;</span>, <span class="tok-string">&quot;option&quot;</span>, <span class="tok-string">&quot;result&quot;</span>, <span class="tok-string">&quot;box&quot;</span>, <span class="tok-string">&quot;map&quot;</span>, <span class="tok-string">&quot;set&quot;</span>, <span class="tok-string">&quot;map_key_view&quot;</span>, <span class="tok-string">&quot;map_value_view&quot;</span>,
 ];
 
 <span class="tok-comment">// The type parser already checked the syntax. Count top-level arguments</span>
@@ -91,6 +101,7 @@ mod type_aliases;
     <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> n = <span class="tok-number">1</span>;
     <span class="tok-keyword">for</span> (i, word) <span class="tok-keyword">in</span> words.<span class="tok-method">iter</span>().<span class="tok-method">enumerate</span>().<span class="tok-method">skip</span>(<span class="tok-number">1</span>) {
         <span class="tok-keyword">match</span> word.<span class="tok-method">as_str</span>() {
+            <span class="tok-string">&quot;&gt;&quot;</span> <span class="tok-keyword">if</span> words[i - <span class="tok-number">1</span>] == <span class="tok-string">&quot;-&quot;</span> =&gt; (),
             <span class="tok-string">&quot;&gt;&quot;</span> <span class="tok-keyword">if</span> depth == <span class="tok-number">0</span> =&gt; <span class="tok-keyword">break</span>,
             <span class="tok-string">&quot;(&quot;</span> | <span class="tok-string">&quot;&lt;&quot;</span> =&gt; depth += <span class="tok-number">1</span>,
             <span class="tok-string">&quot;)&quot;</span> | <span class="tok-string">&quot;&gt;&quot;</span> =&gt; depth -= <span class="tok-number">1</span>,
@@ -111,98 +122,307 @@ mod type_aliases;
 <span class="tok-comment">// the corresponding declaration is in a different file.</span>
 <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">struct</span> <span class="tok-type">Checks</span>(<span class="tok-type">Vec</span>&lt;(usize, <span class="tok-type">Usage</span>)&gt;);
 
-impl <span class="tok-type">Declarations</span> {
-    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">begin_item</span>(&amp;<span class="tok-keyword">mut</span> self) {
-        self.parameters.<span class="tok-method">clear</span>();
+<span class="tok-keyword">impl</span> <span class="tok-type">Declarations</span> {
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">begin_item</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>) {
+        <span class="tok-keyword">self</span>.parameters.<span class="tok-method">clear</span>();
+        <span class="tok-keyword">self</span>.typing.<span class="tok-method">clear_parameters</span>();
+        <span class="tok-keyword">self</span>.contracts.<span class="tok-method">clear</span>();
     }
 
-    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">bind_parameters</span>(&amp;<span class="tok-keyword">mut</span> self, owner: <span class="tok-type">Option</span>&lt;&amp;str&gt;, names: &amp;[<span class="tok-type">String</span>]) {
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">annotation</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, words: &amp;[<span class="tok-type">String</span>]) -&gt; super::inference::<span class="tok-type">Id</span> {
+        <span class="tok-keyword">self</span>.typing.<span class="tok-method">annotation</span>(words, &amp;<span class="tok-keyword">self</span>.parameters)
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">field_bound</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, site: usize, words: &amp;[<span class="tok-type">String</span>], bound: &amp;str) {
+        <span class="tok-keyword">self</span>.typing.<span class="tok-method">field_bound</span>(site, words, &amp;<span class="tok-keyword">self</span>.parameters, bound);
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">is_parameter</span>(&amp;<span class="tok-keyword">self</span>, name: &amp;str) -&gt; <span class="tok-type">bool</span> {
+        <span class="tok-keyword">self</span>.parameters.<span class="tok-method">contains</span>(name)
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">bind_parameters</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, owner: <span class="tok-type">Option</span>&lt;&amp;str&gt;, names: &amp;[<span class="tok-type">String</span>]) {
         <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(name) = owner {
-            <span class="tok-keyword">if</span> !names.<span class="tok-method">is_empty</span>() { self.type_arities.<span class="tok-method">insert</span>(name.<span class="tok-method">to_owned</span>(), names.<span class="tok-method">len</span>()); }
+            <span class="tok-keyword">if</span> !names.<span class="tok-method">is_empty</span>() { <span class="tok-keyword">self</span>.type_arities.<span class="tok-method">insert</span>(name.<span class="tok-method">to_owned</span>(), names.<span class="tok-method">len</span>()); }
         }
-        self.parameters.<span class="tok-method">extend</span>(names.<span class="tok-method">iter</span>().<span class="tok-type">map</span>(|s| s.<span class="tok-method">strip_prefix</span>(<span class="tok-string">&quot;rv_&quot;</span>).<span class="tok-method">unwrap_or</span>(s).<span class="tok-method">to_owned</span>()));
+        <span class="tok-keyword">self</span>.parameters.<span class="tok-method">extend</span>(names.<span class="tok-method">iter</span>().<span class="tok-type">map</span>(|s| s.<span class="tok-method">strip_prefix</span>(<span class="tok-string">&quot;rv_&quot;</span>).<span class="tok-method">unwrap_or</span>(s).<span class="tok-method">to_owned</span>()));
     }
 
     <span class="tok-comment">// Register only the type portions of a signature or expression.</span>
-    <span class="tok-comment">// A dotted SDK path belongs to its backend. Local module paths have</span>
-    <span class="tok-comment">// already been resolved to one symbol by modules::bind.</span>
-    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">reference_types</span>(&amp;<span class="tok-keyword">mut</span> self, words: &amp;[<span class="tok-type">String</span>], range: <span class="tok-keyword">std</span>::ops::<span class="tok-type">Range</span>&lt;usize&gt;) {
+    <span class="tok-comment">// Local module paths are already resolved to one symbol. Check SDK</span>
+    <span class="tok-comment">// paths against this file&#39;s imports, including any module aliases.</span>
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">trait_use</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, name: &amp;str, pos: usize, tail: &amp;[<span class="tok-type">String</span>], count: usize) {
+        <span class="tok-keyword">self</span>.typing.<span class="tok-method">type_use</span>(pos, <span class="tok-type">None</span>, name, tail, count, &amp;<span class="tok-keyword">self</span>.parameters);
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">reference_types</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, words: &amp;[<span class="tok-type">String</span>], range: <span class="tok-keyword">std</span>::ops::<span class="tok-type">Range</span>&lt;usize&gt;) {
         <span class="tok-keyword">let</span> end = range.end;
         <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> range {
             <span class="tok-keyword">let</span> name = words[i].<span class="tok-method">as_str</span>();
-            <span class="tok-keyword">if</span> !super::modules::<span class="tok-method">ident</span>(name) || matches!(name, <span class="tok-string">&quot;_&quot;</span> | <span class="tok-string">&quot;mut&quot;</span> | <span class="tok-string">&quot;fn&quot;</span>)
+            <span class="tok-keyword">if</span> i &gt;= <span class="tok-number">3</span> &amp;&amp; words[i-<span class="tok-number">1</span>] == <span class="tok-string">&quot;:&quot;</span> &amp;&amp; words[i-<span class="tok-number">2</span>] == <span class="tok-string">&quot;:&quot;</span> {
+                <span class="tok-keyword">self</span>.typing.<span class="tok-method">check_projection</span>(i, &amp;words[i-<span class="tok-number">3</span>], name);
+                <span class="tok-keyword">continue</span>;
+            }
+            <span class="tok-keyword">if</span> i + <span class="tok-number">2</span> &lt; end &amp;&amp; words[i + <span class="tok-number">1</span>] == <span class="tok-string">&quot;.&quot;</span> &amp;&amp; (i == <span class="tok-number">0</span> || words[i - <span class="tok-number">1</span>] != <span class="tok-string">&quot;.&quot;</span>) {
+                <span class="tok-keyword">let</span> tail = &amp;words[i + <span class="tok-number">3</span>..end];
+                <span class="tok-keyword">self</span>.typing.<span class="tok-method">type_use</span>(i + <span class="tok-number">2</span>, <span class="tok-type">Some</span>(name), &amp;words[i + <span class="tok-number">2</span>], tail, <span class="tok-method">arity</span>(tail), &amp;<span class="tok-keyword">self</span>.parameters);
+                <span class="tok-keyword">continue</span>;
+            }
+            <span class="tok-keyword">if</span> !super::modules::<span class="tok-method">ident</span>(name) || matches!(name, <span class="tok-string">&quot;_&quot;</span> | <span class="tok-string">&quot;fn&quot;</span>)
                 || i &gt; <span class="tok-number">0</span> &amp;&amp; words[i - <span class="tok-number">1</span>] == <span class="tok-string">&quot;.&quot;</span>
                 || words.<span class="tok-method">get</span>(i + <span class="tok-number">1</span>).<span class="tok-method">is_some_and</span>(|next| next == <span class="tok-string">&quot;.&quot;</span>)
-                || <span class="tok-type">SIMPLE_TYPES</span>.<span class="tok-method">contains</span>(&amp;name) || self.parameters.<span class="tok-method">contains</span>(name)
+                || <span class="tok-type">SIMPLE_TYPES</span>.<span class="tok-method">contains</span>(&amp;name) || <span class="tok-keyword">self</span>.parameters.<span class="tok-method">contains</span>(name)
             {
                 <span class="tok-keyword">continue</span>;
             }
             <span class="tok-keyword">let</span> tail = &amp;words[i + <span class="tok-number">1</span>..end];
             <span class="tok-keyword">if</span> <span class="tok-type">CONTAINERS</span>.<span class="tok-method">contains</span>(&amp;name) &amp;&amp; tail.<span class="tok-method">first</span>().<span class="tok-method">is_some_and</span>(|word| word == <span class="tok-string">&quot;&lt;&quot;</span>) {
-                <span class="tok-comment">// Built-in collection arities were checked during parsing.</span>
+                <span class="tok-comment">// The parser checked collection arity. Only the key of</span>
+                <span class="tok-comment">// a map, view or set carries a declaration constraint.</span>
+                <span class="tok-keyword">if</span> super::semantic_types::<span class="tok-method">ordered_key</span>(name) {
+                    <span class="tok-keyword">self</span>.typing.<span class="tok-method">type_use</span>(i, <span class="tok-type">None</span>, name, tail, <span class="tok-number">1</span>, &amp;<span class="tok-keyword">self</span>.parameters);
+                }
                 <span class="tok-keyword">continue</span>;
             }
-            self.pending.<span class="tok-method">push</span>((i, <span class="tok-type">Usage</span>::<span class="tok-type">TypeName</span>(name.<span class="tok-method">to_owned</span>(), <span class="tok-method">arity</span>(tail))));
+            <span class="tok-keyword">let</span> count = <span class="tok-method">arity</span>(tail);
+            <span class="tok-keyword">if</span> count != <span class="tok-number">0</span> {
+                <span class="tok-keyword">self</span>.typing.<span class="tok-method">type_use</span>(i, <span class="tok-type">None</span>, name, tail, count, &amp;<span class="tok-keyword">self</span>.parameters);
+            }
+            <span class="tok-keyword">self</span>.pending.<span class="tok-method">push</span>((i, <span class="tok-type">Usage</span>::<span class="tok-type">TypeName</span>(name.<span class="tok-method">to_owned</span>(), count)));
         }
     }
 
-    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">has_main</span>(&amp;self) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">has_main</span>(&amp;<span class="tok-keyword">self</span>) -&gt; <span class="tok-type">bool</span> {
         <span class="tok-comment">// Record constructors share the function namespace. An enum of</span>
         <span class="tok-comment">// the same name lives only in the type namespace.</span>
-        self.functions.<span class="tok-method">contains_key</span>(<span class="tok-string">&quot;main&quot;</span>)
-            &amp;&amp; !matches!(self.types.<span class="tok-method">get</span>(<span class="tok-string">&quot;main&quot;</span>), <span class="tok-type">Some</span>(<span class="tok-type">Declaration</span>::<span class="tok-type">Record</span>(_)))
+        <span class="tok-keyword">self</span>.functions.<span class="tok-method">contains_key</span>(<span class="tok-string">&quot;main&quot;</span>)
+            &amp;&amp; !matches!(<span class="tok-keyword">self</span>.types.<span class="tok-method">get</span>(<span class="tok-string">&quot;main&quot;</span>), <span class="tok-type">Some</span>(<span class="tok-type">Declaration</span>::<span class="tok-type">Record</span>(_)))
     }
 
     <span class="tok-comment">// A caller may precede the function or live in another source file. Scan</span>
     <span class="tok-comment">// for the position, arity and capture permissions of each callback.</span>
     <span class="tok-comment">// The regular parser checks types and reports malformed signatures.</span>
-    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">discover_calls</span>(&amp;<span class="tok-keyword">mut</span> self, words: &amp;[<span class="tok-type">String</span>]) {
-        super::signatures::<span class="tok-method">discover</span>(words, |name, signature| {
-            self.signatures.<span class="tok-method">insert</span>(name, signature);
-        });
-        <span class="tok-keyword">for</span> statement <span class="tok-keyword">in</span> words.<span class="tok-method">split_inclusive</span>(|token| token == <span class="tok-string">&quot;;&quot;</span>) {
-            self.aliases.<span class="tok-method">discover</span>(statement);
-            <span class="tok-comment">// The preceding function can end in a tail expression. A field</span>
-            <span class="tok-comment">// or parameter named `struct` there is not a record header.</span>
-            <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(index) = statement.<span class="tok-method">windows</span>(<span class="tok-number">3</span>).<span class="tok-method">position</span>(|header| {
-                header[<span class="tok-number">0</span>] == <span class="tok-string">&quot;struct&quot;</span> &amp;&amp; super::modules::<span class="tok-method">ident</span>(&amp;header[<span class="tok-number">1</span>])
-                    &amp;&amp; matches!(header[<span class="tok-number">2</span>].<span class="tok-method">as_str</span>(), <span class="tok-string">&quot;(&quot;</span> | <span class="tok-string">&quot;&lt;&quot;</span>)
-            }) <span class="tok-keyword">else</span> { <span class="tok-keyword">continue</span> };
-            <span class="tok-keyword">let</span> record = &amp;statement[index..];
-            <span class="tok-keyword">let</span> name = &amp;record[<span class="tok-number">1</span>];
-            <span class="tok-keyword">let</span> fields = super::signatures::<span class="tok-method">record_names</span>(record);
-            self.constructors.<span class="tok-method">entry</span>(format!(<span class="tok-string">&quot;rv_{name}&quot;</span>)).<span class="tok-method">or_insert</span>(fields);
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">discover_calls</span>(
+        &amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, storage: &amp;<span class="tok-keyword">mut</span> <span class="tok-type">Vec</span>&lt;<span class="tok-type">String</span>&gt;, namespace: &amp;str, methods: <span class="tok-type">bool</span>, file: usize, starts: &amp;[usize], imported: <span class="tok-type">bool</span>,
+    ) {
+        <span class="tok-comment">// Each header is a bounded view into the same token list. Return</span>
+        <span class="tok-comment">// ownership to the source before folding constants.</span>
+        <span class="tok-keyword">let</span> symbols = super::symbols::<span class="tok-method">source_symbols</span>(storage);
+        <span class="tok-keyword">let</span> words = <span class="tok-keyword">std</span>::sync::<span class="tok-type">Arc</span>::<span class="tok-method">new</span>(<span class="tok-keyword">std</span>::mem::<span class="tok-method">take</span>(storage));
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> enclosing: (&amp;[<span class="tok-type">String</span>], &amp;[<span class="tok-type">String</span>]) = (&amp;[], &amp;[]);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> previous: <span class="tok-type">Option</span>&lt;(&amp;[<span class="tok-type">String</span>], <span class="tok-type">String</span>)&gt; = <span class="tok-type">None</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> public_contract = <span class="tok-number">false</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> contract = <span class="tok-type">None</span>;
+        <span class="tok-keyword">for</span> symbol <span class="tok-keyword">in</span> symbols {
+            <span class="tok-keyword">let</span> item = &amp;words[symbol.first..symbol.end];
+            <span class="tok-keyword">let</span> last = previous.<span class="tok-method">take</span>();
+            <span class="tok-keyword">let</span> name = &amp;item[<span class="tok-number">1</span>];
+            <span class="tok-keyword">if</span> symbol.owner != <span class="tok-number">0</span> &amp;&amp; item[<span class="tok-number">0</span>] == <span class="tok-string">&quot;type&quot;</span> {
+                <span class="tok-keyword">let</span> owner = &amp;words[symbol.owner];
+                <span class="tok-keyword">if</span> words[symbol.owner-<span class="tok-number">1</span>] == <span class="tok-string">&quot;trait&quot;</span> {
+                    <span class="tok-keyword">self</span>.typing.<span class="tok-method">associated_declaration</span>(owner, item);
+                } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(contract) = contract {
+                    <span class="tok-keyword">self</span>.typing.<span class="tok-method">associated_definition</span>(owner, contract, enclosing.<span class="tok-number">0</span>, item);
+                }
+                <span class="tok-keyword">continue</span>;
+            }
+            <span class="tok-keyword">if</span> matches!(item[<span class="tok-number">0</span>].<span class="tok-method">as_str</span>(), <span class="tok-string">&quot;struct&quot;</span> | <span class="tok-string">&quot;enum&quot;</span> | <span class="tok-string">&quot;type&quot;</span>) {
+                <span class="tok-keyword">self</span>.typing.<span class="tok-method">layout_site</span>(item, file, starts[symbol.first + <span class="tok-number">1</span>],
+                    symbol.variants.<span class="tok-method">iter</span>().<span class="tok-type">map</span>(|span| words[span.name].<span class="tok-method">clone</span>()));
+            }
+            <span class="tok-keyword">if</span> matches!(item[<span class="tok-number">0</span>].<span class="tok-method">as_str</span>(), <span class="tok-string">&quot;struct&quot;</span> | <span class="tok-string">&quot;enum&quot;</span>) {
+                <span class="tok-keyword">let</span> modifier = <span class="tok-keyword">match</span> &amp;words[..symbol.first] {
+                    [.., format, sparse] <span class="tok-keyword">if</span> format == <span class="tok-string">&quot;json&quot;</span> &amp;&amp; sparse == <span class="tok-string">&quot;sparse&quot;</span> =&gt; <span class="tok-string">&quot;json&quot;</span>,
+                    [.., word] =&gt; word.<span class="tok-method">as_str</span>(),
+                    [] =&gt; <span class="tok-string">&quot;&quot;</span>,
+                };
+                <span class="tok-keyword">self</span>.typing.rules.<span class="tok-method">declare</span>(name, modifier);
+                <span class="tok-keyword">if</span> matches!(modifier, <span class="tok-string">&quot;copy&quot;</span> | <span class="tok-string">&quot;ord&quot;</span> | <span class="tok-string">&quot;hash&quot;</span>) {
+                    <span class="tok-keyword">for</span> word <span class="tok-keyword">in</span> words[..symbol.first - <span class="tok-number">1</span>].<span class="tok-method">iter</span>().<span class="tok-method">rev</span>().<span class="tok-method">take</span>(<span class="tok-number">2</span>) {
+                        <span class="tok-keyword">if</span> !matches!(word.<span class="tok-method">as_str</span>(), <span class="tok-string">&quot;copy&quot;</span> | <span class="tok-string">&quot;ord&quot;</span> | <span class="tok-string">&quot;hash&quot;</span>) { <span class="tok-keyword">break</span>; }
+                        <span class="tok-keyword">self</span>.typing.rules.<span class="tok-method">declare</span>(name, word);
+                    }
+                }
+                <span class="tok-keyword">self</span>.typing.<span class="tok-method">type_requirements</span>(item, file, starts[symbol.first + <span class="tok-number">1</span>]);
+            }
+            <span class="tok-keyword">match</span> item[<span class="tok-number">0</span>].<span class="tok-method">as_str</span>() {
+                <span class="tok-string">&quot;impl&quot;</span> =&gt; {
+                    <span class="tok-keyword">let</span> implemented = symbol.owner &gt;= symbol.first + <span class="tok-number">3</span> &amp;&amp; words[symbol.owner - <span class="tok-number">1</span>] == <span class="tok-string">&quot;for&quot;</span>;
+                    <span class="tok-keyword">let</span> limit = <span class="tok-keyword">if</span> implemented {
+                        super::generics::<span class="tok-method">after</span>(&amp;words[..symbol.owner], symbol.first + <span class="tok-number">1</span>)
+                    } <span class="tok-keyword">else</span> { symbol.owner };
+                    contract = implemented.<span class="tok-method">then</span>(|| words[limit].<span class="tok-method">as_str</span>());
+                    public_contract = implemented &amp;&amp; <span class="tok-keyword">self</span>.contracts.exported.<span class="tok-method">contains</span>(&amp;words[limit]);
+                    enclosing = (&amp;words[symbol.first + <span class="tok-number">1</span>..limit], &amp;words[symbol.owner..symbol.end]);
+                    <span class="tok-keyword">if</span> implemented {
+                        <span class="tok-keyword">self</span>.typing.rules.<span class="tok-method">implement</span>(enclosing.<span class="tok-number">0</span>, enclosing.<span class="tok-number">1</span>, &amp;words[limit]);
+                        <span class="tok-keyword">self</span>.methods.<span class="tok-method">implements</span>(&amp;words[symbol.owner], &amp;words[limit]);
+                        <span class="tok-keyword">self</span>.typing.<span class="tok-method">implementation</span>(enclosing.<span class="tok-number">0</span>, enclosing.<span class="tok-number">1</span>, &amp;words[limit..symbol.owner-<span class="tok-number">1</span>]);
+                    }
+                }
+                <span class="tok-string">&quot;fn&quot;</span> =&gt; {
+                    <span class="tok-keyword">let</span> open = super::generics::<span class="tok-method">after</span>(item, <span class="tok-number">2</span>);
+                    <span class="tok-keyword">if</span> item.<span class="tok-method">get</span>(open).<span class="tok-method">is_none_or</span>(|t| t != <span class="tok-string">&quot;(&quot;</span>) { <span class="tok-keyword">continue</span>; }
+                    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> header = &amp;item[open + <span class="tok-number">1</span>..];
+                    <span class="tok-keyword">let</span> target = <span class="tok-keyword">if</span> methods {
+                        <span class="tok-keyword">let</span> owner = (symbol.owner != <span class="tok-number">0</span>).<span class="tok-method">then</span>(|| words[symbol.owner].<span class="tok-method">as_str</span>());
+                        <span class="tok-keyword">let</span> receiver = super::signatures::<span class="tok-method">receiver_width</span>(header);
+                        <span class="tok-keyword">if</span> owner.<span class="tok-method">is_some</span>() &amp;&amp; receiver &gt; <span class="tok-number">0</span> {
+                            header = &amp;header[receiver..];
+                            <span class="tok-keyword">if</span> header.<span class="tok-method">first</span>().<span class="tok-method">is_some_and</span>(|t| t == <span class="tok-string">&quot;,&quot;</span>) { header = &amp;header[<span class="tok-number">1</span>..]; }
+                        }
+                        <span class="tok-keyword">let</span> public = symbol.first &gt; <span class="tok-number">0</span> &amp;&amp; words[symbol.first - <span class="tok-number">1</span>] == <span class="tok-string">&quot;pub&quot;</span>
+                            || symbol.owner &gt; <span class="tok-number">0</span> &amp;&amp; public_contract;
+                        <span class="tok-keyword">self</span>.methods.<span class="tok-method">function</span>(item, owner, public, receiver == <span class="tok-number">0</span>)
+                    } <span class="tok-keyword">else</span> {
+                        format!(<span class="tok-string">&quot;rv_{name}&quot;</span>)
+                    };
+                    <span class="tok-comment">// Share adjacent free-function declarations only after</span>
+                    <span class="tok-comment">// comparing every token except the function name. Do</span>
+                    <span class="tok-comment">// not share receivers, body positions or inference IDs.</span>
+                    <span class="tok-keyword">let</span> shared = last.<span class="tok-method">as_ref</span>().<span class="tok-method">filter</span>(|(tokens, _)| symbol.owner == <span class="tok-number">0</span> &amp;&amp; *tokens == &amp;item[<span class="tok-number">2</span>..])
+                        .<span class="tok-method">and_then</span>(|(_, key)| {
+                            <span class="tok-keyword">let</span> layout = <span class="tok-keyword">self</span>.signatures.<span class="tok-method">get</span>(key)?.layout.<span class="tok-method">clone</span>();
+                            <span class="tok-keyword">self</span>.typing.<span class="tok-method">repeat</span>(key, &amp;target, file, starts[symbol.first]).<span class="tok-method">then_some</span>(layout)
+                        });
+                    <span class="tok-keyword">if</span> symbol.owner == <span class="tok-number">0</span> {
+                        previous = <span class="tok-type">Some</span>((&amp;item[<span class="tok-number">2</span>..], target.<span class="tok-method">clone</span>()));
+                    }
+                    <span class="tok-keyword">let</span> shape = shared.<span class="tok-method">unwrap_or_else</span>(|| {
+                        <span class="tok-keyword">self</span>.typing.<span class="tok-method">declare</span>(&amp;target, item, open, (symbol.owner != <span class="tok-number">0</span>).<span class="tok-method">then_some</span>(enclosing),
+                            (file, starts[symbol.first]));
+                        <span class="tok-keyword">std</span>::rc::<span class="tok-type">Rc</span>::<span class="tok-method">new</span>(super::signatures::<span class="tok-method">signature</span>(&amp;words, symbol.end - header.<span class="tok-method">len</span>()..symbol.end))
+                    });
+                    <span class="tok-keyword">if</span> symbol.owner &gt; <span class="tok-number">0</span> &amp;&amp; words[symbol.owner - <span class="tok-number">1</span>] == <span class="tok-string">&quot;trait&quot;</span> {
+                        <span class="tok-keyword">let</span> owner = &amp;words[symbol.owner];
+                        <span class="tok-keyword">self</span>.contracts.members.<span class="tok-method">entry</span>(owner.<span class="tok-method">clone</span>()).<span class="tok-method">or_default</span>().<span class="tok-method">push</span>(
+                            super::constraints::<span class="tok-type">Requirement</span> {
+                                name: name.<span class="tok-method">clone</span>(), labels: shape.names.<span class="tok-method">clone</span>(),
+                                defaulted: words.<span class="tok-method">get</span>(symbol.end).<span class="tok-method">is_some_and</span>(|word| word == <span class="tok-string">&quot;{&quot;</span>),
+                            }
+                        );
+                    }
+                    <span class="tok-comment">// A precompiled interface has no body in this unit. Index</span>
+                    <span class="tok-comment">// its calls for arity checks without planning local inlining.</span>
+                    <span class="tok-keyword">if</span> imported &amp;&amp; symbol.owner == <span class="tok-number">0</span> {
+                        <span class="tok-keyword">self</span>.functions.<span class="tok-method">insert</span>(name.<span class="tok-method">clone</span>(), shape.names.<span class="tok-method">len</span>());
+                        <span class="tok-keyword">self</span>.<span class="tok-method">type_parameters</span>(name, <span class="tok-method">arity</span>(&amp;item[<span class="tok-number">2</span>..]));
+                    }
+                    <span class="tok-keyword">let</span> body = (!imported &amp;&amp; symbol.owner == <span class="tok-number">0</span> &amp;&amp; shape.defaults.<span class="tok-method">is_empty</span>() &amp;&amp; shape.slots.<span class="tok-method">is_empty</span>())
+                        .<span class="tok-method">then_some</span>((file, symbol.end));
+                    <span class="tok-keyword">self</span>.signatures.<span class="tok-method">insert</span>(target, <span class="tok-type">Signature</span> { layout: shape, body, direct: <span class="tok-number">false</span>, scalar: <span class="tok-number">false</span> });
+                }
+                <span class="tok-string">&quot;trait&quot;</span> =&gt; {
+                    public_contract = <span class="tok-number">false</span>;
+                    contract = <span class="tok-type">None</span>;
+                    <span class="tok-keyword">let</span> stop = super::generics::<span class="tok-method">after</span>(item, <span class="tok-number">2</span>);
+                    <span class="tok-keyword">let</span> params = &amp;item[<span class="tok-number">2</span>..stop];
+                    enclosing = (params, &amp;[]);
+                    <span class="tok-keyword">if</span> !params.<span class="tok-method">is_empty</span>() {
+                        <span class="tok-keyword">let</span> count = super::generics::<span class="tok-method">names</span>(params).<span class="tok-method">len</span>();
+                        <span class="tok-keyword">self</span>.contracts.arity.<span class="tok-method">insert</span>(name.<span class="tok-method">clone</span>(), count);
+                        <span class="tok-keyword">self</span>.typing.<span class="tok-method">type_requirements</span>(&amp;item[..stop], file, starts[symbol.first + <span class="tok-number">1</span>]);
+                    }
+                    <span class="tok-keyword">self</span>.contracts.members.<span class="tok-method">entry</span>(name.<span class="tok-method">clone</span>()).<span class="tok-method">or_default</span>();
+                    <span class="tok-keyword">self</span>.contracts.parents.<span class="tok-method">discover</span>(item, file, starts[symbol.first + <span class="tok-number">1</span>]);
+                    <span class="tok-keyword">self</span>.methods.<span class="tok-method">trait_name</span>(name);
+                }
+                <span class="tok-string">&quot;type&quot;</span> =&gt; {
+                    <span class="tok-keyword">if</span> methods { <span class="tok-keyword">self</span>.methods.<span class="tok-method">alias</span>(item); }
+                    <span class="tok-keyword">self</span>.aliases.<span class="tok-method">discover</span>(item, &amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>.typing);
+                }
+                <span class="tok-string">&quot;enum&quot;</span> =&gt; {
+                    <span class="tok-keyword">if</span> methods { <span class="tok-keyword">self</span>.methods.<span class="tok-method">record</span>(item, namespace); }
+                    <span class="tok-keyword">self</span>.typing.<span class="tok-method">enumeration</span>(item, &amp;symbol.variants, &amp;words, file, starts);
+                }
+                <span class="tok-string">&quot;struct&quot;</span> <span class="tok-keyword">if</span> symbol.end &lt; words.<span class="tok-method">len</span>() =&gt; {
+                    <span class="tok-keyword">if</span> methods { <span class="tok-keyword">self</span>.methods.<span class="tok-method">record</span>(item, namespace); }
+                    <span class="tok-keyword">let</span> fields = super::signatures::<span class="tok-method">record_names</span>(&amp;words[symbol.first..=symbol.end]);
+                    <span class="tok-keyword">if</span> imported {
+                        <span class="tok-keyword">let</span> count = <span class="tok-method">arity</span>(&amp;item[<span class="tok-number">2</span>..]);
+                        <span class="tok-keyword">self</span>.<span class="tok-method">type_parameters</span>(name, count);
+                        <span class="tok-keyword">self</span>.type_arities.<span class="tok-method">insert</span>(name.<span class="tok-method">clone</span>(), count);
+                        <span class="tok-keyword">let</span> names = fields.<span class="tok-method">iter</span>().<span class="tok-type">map</span>(|field| field.<span class="tok-method">strip_prefix</span>(<span class="tok-string">&quot;p_&quot;</span>).<span class="tok-method">unwrap_or</span>(field).<span class="tok-method">to_owned</span>()).<span class="tok-method">collect</span>();
+                        <span class="tok-keyword">self</span>.types.<span class="tok-method">insert</span>(name.<span class="tok-method">clone</span>(), <span class="tok-type">Declaration</span>::<span class="tok-type">Record</span>(names));
+                        <span class="tok-keyword">self</span>.functions.<span class="tok-method">insert</span>(name.<span class="tok-method">clone</span>(), fields.<span class="tok-method">len</span>());
+                    }
+                    <span class="tok-keyword">self</span>.typing.<span class="tok-method">record</span>(item, fields, (file, starts[symbol.first]));
+                }
+                _ =&gt; (),
+            }
+        }
+        *storage = <span class="tok-keyword">std</span>::sync::<span class="tok-type">Arc</span>::<span class="tok-method">unwrap_or_clone</span>(words);
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">has_field</span>(&amp;<span class="tok-keyword">self</span>, field: &amp;str) -&gt; <span class="tok-type">bool</span> {
+        <span class="tok-keyword">self</span>.typing.<span class="tok-method">has_field</span>(field)
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">constructor_fields</span>(&amp;<span class="tok-keyword">self</span>, target: &amp;str) -&gt; <span class="tok-type">Option</span>&lt;&amp;[<span class="tok-type">String</span>]&gt; {
+        <span class="tok-keyword">self</span>.typing.<span class="tok-method">constructor_fields</span>(target)
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">optional_field</span>(&amp;<span class="tok-keyword">self</span>, words: &amp;[<span class="tok-type">String</span>], parameters: &amp;[<span class="tok-type">String</span>]) -&gt; <span class="tok-type">bool</span> {
+        <span class="tok-keyword">self</span>.aliases.<span class="tok-method">optional</span>(words, parameters)
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">is_function</span>(&amp;<span class="tok-keyword">self</span>, target: &amp;str) -&gt; <span class="tok-type">bool</span> {
+        <span class="tok-keyword">self</span>.signatures.<span class="tok-method">contains_key</span>(target)
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">plan_calls</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, files: &amp;[super::constants::<span class="tok-type">Source</span>]) {
+        <span class="tok-keyword">let</span> items = <span class="tok-keyword">self</span>.signatures.<span class="tok-method">iter_mut</span>().collect::&lt;<span class="tok-type">Vec</span>&lt;_&gt;&gt;();
+        <span class="tok-keyword">let</span> names = items.<span class="tok-method">iter</span>().<span class="tok-method">enumerate</span>().<span class="tok-type">map</span>(|(index, (name, _))| (name.<span class="tok-method">as_str</span>(), index <span class="tok-keyword">as</span> u64))
+            .<span class="tok-method">collect</span>();
+        <span class="tok-keyword">let</span> bodies = items.<span class="tok-method">iter</span>().<span class="tok-type">map</span>(|(name, item)| {
+            super::calls::<span class="tok-method">body</span>(files, item.body, &amp;names, <span class="tok-keyword">self</span>.typing.<span class="tok-method">scalar_signature</span>(name))
+        }).<span class="tok-method">collect</span>();
+        <span class="tok-keyword">for</span> ((_, item), (cost, scalar)) <span class="tok-keyword">in</span> items.<span class="tok-method">into_iter</span>().<span class="tok-method">zip</span>(super::calls::<span class="tok-method">direct_calls</span>(bodies)) {
+            item.direct = cost != <span class="tok-number">0</span>;
+            item.scalar = scalar;
         }
     }
 
-    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">constructor_fields</span>(&amp;self, target: &amp;str) -&gt; <span class="tok-type">Option</span>&lt;&amp;[<span class="tok-type">String</span>]&gt; {
-        self.constructors.<span class="tok-method">get</span>(target).<span class="tok-type">map</span>(<span class="tok-type">Vec</span>::as_slice)
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">scalar_call</span>(&amp;<span class="tok-keyword">self</span>, target: &amp;str) -&gt; <span class="tok-type">bool</span> {
+        <span class="tok-keyword">self</span>.signatures.<span class="tok-method">get</span>(target).<span class="tok-method">is_some_and</span>(|signature| signature.scalar)
     }
 
-    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">optional_field</span>(&amp;self, words: &amp;[<span class="tok-type">String</span>], parameters: &amp;[<span class="tok-type">String</span>]) -&gt; <span class="tok-type">bool</span> {
-        self.aliases.<span class="tok-method">optional</span>(words, parameters)
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">direct_call</span>(&amp;<span class="tok-keyword">self</span>, target: &amp;str) -&gt; <span class="tok-type">Option</span>&lt;<span class="tok-type">bool</span>&gt; {
+        <span class="tok-keyword">self</span>.signatures.<span class="tok-method">get</span>(target).<span class="tok-type">map</span>(|signature| signature.direct)
     }
 
-    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">is_function</span>(&amp;self, target: &amp;str) -&gt; <span class="tok-type">bool</span> {
-        self.signatures.<span class="tok-method">contains_key</span>(target)
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">callback_slot</span>(&amp;<span class="tok-keyword">self</span>, target: &amp;str, position: usize) -&gt; <span class="tok-type">Option</span>&lt;<span class="tok-type">CallbackSlot</span>&gt; {
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(item) = <span class="tok-keyword">self</span>.signatures.<span class="tok-method">get</span>(target) {
+            <span class="tok-keyword">return</span> item.layout.slots.<span class="tok-method">iter</span>().<span class="tok-method">find</span>(|slot| slot.position == position).<span class="tok-method">copied</span>();
+        }
+        <span class="tok-keyword">let</span> arity = super::semantic_types::<span class="tok-method">action_arity</span>(target, position)?;
+        <span class="tok-type">Some</span>(<span class="tok-type">CallbackSlot</span> { position, arity, writable: <span class="tok-number">true</span> })
     }
 
-    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">callback_slot</span>(&amp;self, target: &amp;str, position: usize) -&gt; <span class="tok-type">Option</span>&lt;<span class="tok-type">CallbackSlot</span>&gt; {
-        self.signatures.<span class="tok-method">get</span>(target)?.slots.<span class="tok-method">iter</span>().<span class="tok-method">find</span>(|slot| slot.position == position).<span class="tok-method">copied</span>()
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">same_parameters</span>(&amp;<span class="tok-keyword">self</span>, left: &amp;str, right: &amp;str) -&gt; <span class="tok-type">bool</span> {
+        <span class="tok-keyword">self</span>.signatures.<span class="tok-method">get</span>(left).<span class="tok-type">map</span>(|s| &amp;s.layout) == <span class="tok-keyword">self</span>.signatures.<span class="tok-method">get</span>(right).<span class="tok-type">map</span>(|s| &amp;s.layout)
     }
 
-    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">parameter_names</span>(&amp;self, target: &amp;str) -&gt; <span class="tok-type">Option</span>&lt;&amp;[<span class="tok-type">String</span>]&gt; {
-        self.signatures.<span class="tok-method">get</span>(target).<span class="tok-type">map</span>(|shape| shape.names.<span class="tok-method">as_slice</span>())
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">defaults</span>(&amp;<span class="tok-keyword">self</span>, target: &amp;str) -&gt; &amp;[usize] {
+        <span class="tok-keyword">self</span>.signatures.<span class="tok-method">get</span>(target).<span class="tok-method">map_or</span>(&amp;[], |s| &amp;s.layout.defaults)
     }
 
-    <span class="tok-keyword">fn</span> <span class="tok-method">declare</span>(&amp;<span class="tok-keyword">mut</span> self, name: &amp;str, decl: <span class="tok-type">Declaration</span>) -&gt; <span class="tok-type">Result</span>&lt;()&gt; {
-        <span class="tok-keyword">if</span> self.types.<span class="tok-method">insert</span>(name.<span class="tok-method">to_owned</span>(), decl).<span class="tok-method">is_some</span>() {
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">parameter_names</span>(&amp;<span class="tok-keyword">self</span>, target: &amp;str) -&gt; <span class="tok-type">Option</span>&lt;&amp;[<span class="tok-type">String</span>]&gt; {
+        <span class="tok-keyword">self</span>.signatures.<span class="tok-method">get</span>(target).<span class="tok-type">map</span>(|s| s.layout.names.<span class="tok-method">as_slice</span>())
+            .<span class="tok-method">or_else</span>(|| <span class="tok-keyword">self</span>.typing.<span class="tok-method">operation_labels</span>(target))
+    }
+
+    <span class="tok-keyword">fn</span> <span class="tok-method">declare</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, name: &amp;str, decl: <span class="tok-type">Declaration</span>) -&gt; <span class="tok-type">Result</span>&lt;()&gt; {
+        <span class="tok-keyword">if</span> <span class="tok-type">SIMPLE_TYPES</span>.<span class="tok-method">contains</span>(&amp;name) || <span class="tok-type">CONTAINERS</span>.<span class="tok-method">contains</span>(&amp;name) {
+            <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;reserved type name {name}&quot;</span>));
+        }
+        <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.contracts.members.<span class="tok-method">contains_key</span>(name) || <span class="tok-keyword">self</span>.types.<span class="tok-method">insert</span>(name.<span class="tok-method">to_owned</span>(), decl).<span class="tok-method">is_some</span>() {
             <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;duplicate type {name}&quot;</span>));
         }
         <span class="tok-type">Ok</span>(())
     }
 
-    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">type_alias</span>(&amp;<span class="tok-keyword">mut</span> self, name: &amp;str, dependencies: <span class="tok-type">BTreeSet</span>&lt;<span class="tok-type">String</span>&gt;) -&gt; <span class="tok-type">Result</span>&lt;()&gt; {
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">type_alias</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, name: &amp;str, dependencies: <span class="tok-type">BTreeSet</span>&lt;<span class="tok-type">String</span>&gt;) -&gt; <span class="tok-type">Result</span>&lt;()&gt; {
         <span class="tok-comment">// Each cycle closes when its last declaration is parsed, even across</span>
         <span class="tok-comment">// files. Follow only other aliases. A record is a real type boundary.</span>
         <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pending: <span class="tok-type">Vec</span>&lt;_&gt; = dependencies.<span class="tok-method">iter</span>().<span class="tok-method">collect</span>();
@@ -210,48 +430,48 @@ impl <span class="tok-type">Declarations</span> {
         <span class="tok-keyword">while</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(item) = pending.<span class="tok-method">pop</span>() {
             <span class="tok-keyword">if</span> item == name { <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;recursive type alias {name}&quot;</span>)); }
             <span class="tok-keyword">if</span> seen.<span class="tok-method">insert</span>(item) {
-                <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(<span class="tok-type">Declaration</span>::<span class="tok-type">Alias</span>(next)) = self.types.<span class="tok-method">get</span>(item) {
+                <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(<span class="tok-type">Declaration</span>::<span class="tok-type">Alias</span>(next)) = <span class="tok-keyword">self</span>.types.<span class="tok-method">get</span>(item) {
                     pending.<span class="tok-method">extend</span>(next);
                 }
             }
         }
-        self.<span class="tok-method">declare</span>(name, <span class="tok-type">Declaration</span>::<span class="tok-type">Alias</span>(dependencies))
+        <span class="tok-keyword">self</span>.<span class="tok-method">declare</span>(name, <span class="tok-type">Declaration</span>::<span class="tok-type">Alias</span>(dependencies))
     }
 
-    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">record</span>(&amp;<span class="tok-keyword">mut</span> self, name: &amp;str, fields: <span class="tok-type">BTreeSet</span>&lt;<span class="tok-type">String</span>&gt;) -&gt; <span class="tok-type">Result</span>&lt;()&gt; {
-        self.<span class="tok-method">function</span>(name, fields.<span class="tok-method">len</span>())?;
-        self.<span class="tok-method">declare</span>(name, <span class="tok-type">Declaration</span>::<span class="tok-type">Record</span>(fields))
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">record</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, name: &amp;str, fields: <span class="tok-type">BTreeSet</span>&lt;<span class="tok-type">String</span>&gt;) -&gt; <span class="tok-type">Result</span>&lt;()&gt; {
+        <span class="tok-keyword">self</span>.<span class="tok-method">function</span>(name, fields.<span class="tok-method">len</span>())?;
+        <span class="tok-keyword">self</span>.<span class="tok-method">declare</span>(name, <span class="tok-type">Declaration</span>::<span class="tok-type">Record</span>(fields))
     }
 
     <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">enumeration</span>(
-        &amp;<span class="tok-keyword">mut</span> self,
+        &amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>,
         name: &amp;str,
         variants: <span class="tok-type">BTreeMap</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">Fields</span>&gt;,
     ) -&gt; <span class="tok-type">Result</span>&lt;()&gt; {
-        self.<span class="tok-method">declare</span>(name, <span class="tok-type">Declaration</span>::<span class="tok-type">Enum</span>(variants))
+        <span class="tok-keyword">self</span>.<span class="tok-method">declare</span>(name, <span class="tok-type">Declaration</span>::<span class="tok-type">Enum</span>(variants))
     }
 
-    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">function</span>(&amp;<span class="tok-keyword">mut</span> self, name: &amp;str, count: usize) -&gt; <span class="tok-type">Result</span>&lt;()&gt; {
-        <span class="tok-keyword">if</span> self.constants.<span class="tok-method">contains_key</span>(name) {
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">function</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, name: &amp;str, count: usize) -&gt; <span class="tok-type">Result</span>&lt;()&gt; {
+        <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.constants.<span class="tok-method">contains_key</span>(name) {
             <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;function or constructor {name} conflicts with a constant&quot;</span>));
         }
-        <span class="tok-keyword">if</span> self.functions.<span class="tok-method">insert</span>(name.<span class="tok-method">to_owned</span>(), count).<span class="tok-method">is_some</span>() {
+        <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.functions.<span class="tok-method">insert</span>(name.<span class="tok-method">to_owned</span>(), count).<span class="tok-method">is_some</span>() {
             <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;duplicate function or constructor {name}&quot;</span>));
         }
         <span class="tok-type">Ok</span>(())
     }
 
-    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">type_parameters</span>(&amp;<span class="tok-keyword">mut</span> self, name: &amp;str, count: usize) {
-        <span class="tok-keyword">if</span> count != <span class="tok-number">0</span> { self.arities.<span class="tok-method">insert</span>(name.<span class="tok-method">to_owned</span>(), count); }
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">type_parameters</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, name: &amp;str, count: usize) {
+        <span class="tok-keyword">if</span> count != <span class="tok-number">0</span> { <span class="tok-keyword">self</span>.arities.<span class="tok-method">insert</span>(name.<span class="tok-method">to_owned</span>(), count); }
     }
 
-    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">type_arguments</span>(&amp;<span class="tok-keyword">mut</span> self, pos: usize, name: &amp;str, count: usize) {
-        self.pending.<span class="tok-method">push</span>((pos, <span class="tok-type">Usage</span>::<span class="tok-type">TypeArguments</span>(name.<span class="tok-method">to_owned</span>(), count)));
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">type_arguments</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, pos: usize, name: &amp;str, count: usize) {
+        <span class="tok-keyword">self</span>.pending.<span class="tok-method">push</span>((pos, <span class="tok-type">Usage</span>::<span class="tok-type">TypeArguments</span>(name.<span class="tok-method">to_owned</span>(), count)));
     }
 
-    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">value</span>(&amp;<span class="tok-keyword">mut</span> self, pos: usize, target: &amp;str, fields: <span class="tok-type">Supplied</span>, rest: <span class="tok-type">bool</span>) {
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">value</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, pos: usize, target: &amp;str, fields: <span class="tok-type">Supplied</span>, rest: <span class="tok-type">bool</span>) {
         <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(target) = target.<span class="tok-method">strip_prefix</span>(<span class="tok-string">&quot;rv_&quot;</span>) {
-            self.pending.<span class="tok-method">push</span>((
+            <span class="tok-keyword">self</span>.pending.<span class="tok-method">push</span>((
                 pos,
                 <span class="tok-type">Usage</span>::<span class="tok-type">Value</span> {
                     target: target.<span class="tok-method">to_owned</span>(),
@@ -262,20 +482,34 @@ impl <span class="tok-type">Declarations</span> {
         }
     }
 
-    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">callback</span>(&amp;<span class="tok-keyword">mut</span> self, pos: usize, target: &amp;str, expected: usize) {
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">callback</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, pos: usize, target: &amp;str, expected: usize) {
         <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(name) = target.<span class="tok-method">strip_prefix</span>(<span class="tok-string">&quot;rv_&quot;</span>) {
-            self.pending
+            <span class="tok-keyword">self</span>.pending
                 .<span class="tok-method">push</span>((pos, <span class="tok-type">Usage</span>::<span class="tok-type">Callback</span>(name.<span class="tok-method">to_owned</span>(), expected)));
         }
     }
 
-    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">exhaustive</span>(&amp;<span class="tok-keyword">mut</span> self, pos: usize, name: &amp;str, covered: <span class="tok-type">BTreeSet</span>&lt;<span class="tok-type">String</span>&gt;) {
-        self.pending
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">exhaustive</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, pos: usize, name: &amp;str, covered: <span class="tok-type">BTreeSet</span>&lt;<span class="tok-type">String</span>&gt;) {
+        <span class="tok-keyword">self</span>.pending
             .<span class="tok-method">push</span>((pos, <span class="tok-type">Usage</span>::<span class="tok-type">Match</span>(name.<span class="tok-method">to_owned</span>(), covered)));
     }
 
-    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">finish_file</span>(&amp;<span class="tok-keyword">mut</span> self, offsets: &amp;[usize]) -&gt; <span class="tok-type">Checks</span> {
-        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> checks = <span class="tok-keyword">std</span>::mem::<span class="tok-method">take</span>(&amp;<span class="tok-keyword">mut</span> self.pending);
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">product</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, pos: usize, cases: super::parser::<span class="tok-type">Product</span>) {
+        <span class="tok-keyword">self</span>.pending.<span class="tok-method">push</span>((pos, <span class="tok-type">Usage</span>::<span class="tok-type">Product</span>(cases)));
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">pattern_tags</span>(&amp;<span class="tok-keyword">self</span>, owner: &amp;str) -&gt; <span class="tok-type">Option</span>&lt;<span class="tok-type">Vec</span>&lt;(<span class="tok-type">String</span>, <span class="tok-type">Fields</span>)&gt;&gt; {
+        <span class="tok-keyword">match</span> <span class="tok-keyword">self</span>.types.<span class="tok-method">get</span>(owner)? {
+            <span class="tok-type">Declaration</span>::<span class="tok-type">Record</span>(fields) =&gt; <span class="tok-type">Some</span>(vec![(format!(<span class="tok-string">&quot;rv_{owner}&quot;</span>), <span class="tok-type">Fields</span>::<span class="tok-type">Named</span>(fields.<span class="tok-method">clone</span>()))]),
+            <span class="tok-type">Declaration</span>::<span class="tok-type">Enum</span>(variants) <span class="tok-keyword">if</span> variants.<span class="tok-method">len</span>() &lt;= <span class="tok-number">256</span> =&gt; <span class="tok-type">Some</span>(variants.<span class="tok-method">iter</span>().<span class="tok-type">map</span>(|(v, fields)| {
+                (format!(<span class="tok-string">&quot;rv_{owner}::v_{v}&quot;</span>), fields.<span class="tok-method">clone</span>())
+            }).<span class="tok-method">collect</span>()),
+            _ =&gt; <span class="tok-type">None</span>,
+        }
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">finish_file</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, offsets: &amp;[usize]) -&gt; <span class="tok-type">Checks</span> {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> checks = <span class="tok-keyword">std</span>::mem::<span class="tok-method">take</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>.pending);
         <span class="tok-keyword">for</span> (pos, usage) <span class="tok-keyword">in</span> &amp;<span class="tok-keyword">mut</span> checks {
             *pos = offsets[*pos];
             <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Usage</span>::<span class="tok-type">Value</span> { fields: <span class="tok-type">Fields</span>::<span class="tok-type">Named</span>(fields), .. } = usage {
@@ -288,10 +522,10 @@ impl <span class="tok-type">Declarations</span> {
     }
 
     <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">validate</span>(
-        &amp;self,
+        &amp;<span class="tok-keyword">self</span>,
         checks: <span class="tok-type">Checks</span>,
         native_core: <span class="tok-type">Option</span>&lt;&amp;<span class="tok-keyword">std</span>::collections::<span class="tok-type">HashSet</span>&lt;<span class="tok-type">String</span>&gt;&gt;,
-        <span class="tok-keyword">mut</span> report: impl <span class="tok-type">FnMut</span>(usize, <span class="tok-type">String</span>) -&gt; <span class="tok-type">bool</span>,
+        <span class="tok-keyword">mut</span> report: <span class="tok-keyword">impl</span> <span class="tok-type">FnMut</span>(usize, <span class="tok-type">String</span>) -&gt; <span class="tok-type">bool</span>,
     ) {
         <span class="tok-keyword">for</span> (<span class="tok-keyword">mut</span> offset, usage) <span class="tok-keyword">in</span> checks.<span class="tok-number">0</span> {
             <span class="tok-comment">// A local definition, including one later in the file, can</span>
@@ -300,7 +534,7 @@ impl <span class="tok-type">Declarations</span> {
                 <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Usage</span>::<span class="tok-type">Value</span> { target, fields: <span class="tok-type">Fields</span>::<span class="tok-type">Positional</span>(_), .. }
                     | <span class="tok-type">Usage</span>::<span class="tok-type">Callback</span>(target, _) = &amp;usage
                 {
-                    <span class="tok-keyword">if</span> !self.functions.<span class="tok-method">contains_key</span>(target) &amp;&amp; native.<span class="tok-method">contains</span>(target) {
+                    <span class="tok-keyword">if</span> !<span class="tok-keyword">self</span>.functions.<span class="tok-method">contains_key</span>(target) &amp;&amp; native.<span class="tok-method">contains</span>(target) {
                         <span class="tok-keyword">let</span> reason = <span class="tok-keyword">if</span> target == <span class="tok-string">&quot;sleep&quot;</span> {
                             <span class="tok-string">&quot;sleep requires the native scheduler&quot;</span>.<span class="tok-method">to_owned</span>()
                         } <span class="tok-keyword">else</span> {
@@ -314,29 +548,34 @@ impl <span class="tok-type">Declarations</span> {
             <span class="tok-comment">// Type references are independent after declaration collection.</span>
             <span class="tok-comment">// Stop on structural errors that could cause cascading messages.</span>
             <span class="tok-keyword">let</span> independent = matches!(usage, <span class="tok-type">Usage</span>::<span class="tok-type">TypeName</span>(..));
-            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Err</span>(message) = self.<span class="tok-method">check</span>(usage, &amp;<span class="tok-keyword">mut</span> offset) {
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Err</span>(message) = <span class="tok-keyword">self</span>.<span class="tok-method">check</span>(usage, &amp;<span class="tok-keyword">mut</span> offset) {
                 <span class="tok-keyword">if</span> !<span class="tok-method">report</span>(offset, message) || !independent { <span class="tok-keyword">return</span>; }
             }
         }
     }
 
-    <span class="tok-keyword">fn</span> <span class="tok-method">check</span>(&amp;self, usage: <span class="tok-type">Usage</span>, at: &amp;<span class="tok-keyword">mut</span> usize) -&gt; <span class="tok-type">Result</span>&lt;()&gt; {
+    <span class="tok-keyword">fn</span> <span class="tok-method">check</span>(&amp;<span class="tok-keyword">self</span>, usage: <span class="tok-type">Usage</span>, at: &amp;<span class="tok-keyword">mut</span> usize) -&gt; <span class="tok-type">Result</span>&lt;()&gt; {
         <span class="tok-keyword">match</span> usage {
             <span class="tok-type">Usage</span>::<span class="tok-type">TypeName</span>(name, actual) =&gt; {
-                <span class="tok-keyword">if</span> self.types.<span class="tok-method">contains_key</span>(&amp;name) {
-                    <span class="tok-method">check_arity</span>(&amp;name, self.type_arities.<span class="tok-method">get</span>(&amp;name).<span class="tok-method">copied</span>().<span class="tok-method">unwrap_or</span>(<span class="tok-number">0</span>), actual)?;
+                <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.types.<span class="tok-method">contains_key</span>(&amp;name) {
+                    <span class="tok-method">check_arity</span>(&amp;name, <span class="tok-keyword">self</span>.type_arities.<span class="tok-method">get</span>(&amp;name).<span class="tok-method">copied</span>().<span class="tok-method">unwrap_or</span>(<span class="tok-number">0</span>), actual)?;
                 } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> <span class="tok-type">CONTAINERS</span>.<span class="tok-method">contains</span>(&amp;name.<span class="tok-method">as_str</span>()) {
                     <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;result&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;result expects 1 or 2 type arguments, got 0&quot;</span>.<span class="tok-method">into</span>()); }
                     <span class="tok-method">check_arity</span>(&amp;name, <span class="tok-keyword">if</span> name.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;map&quot;</span>) { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> }, actual)?;
-                } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> self.complete_types {
-                    <span class="tok-keyword">let</span> visible = self.types.<span class="tok-method">keys</span>().<span class="tok-type">map</span>(<span class="tok-type">String</span>::as_str)
+                } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.complete_types {
+                    <span class="tok-keyword">let</span> visible = <span class="tok-keyword">self</span>.types.<span class="tok-method">keys</span>().<span class="tok-type">map</span>(<span class="tok-type">String</span>::as_str)
                         .<span class="tok-method">filter</span>(|s| !s.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;__rv_local_&quot;</span>));
                     <span class="tok-keyword">let</span> choices = <span class="tok-type">SIMPLE_TYPES</span>.<span class="tok-method">iter</span>().<span class="tok-method">chain</span>(<span class="tok-type">CONTAINERS</span>).<span class="tok-method">copied</span>().<span class="tok-method">chain</span>(visible);
                     <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(super::spelling::<span class="tok-method">unknown</span>(<span class="tok-string">&quot;type&quot;</span>, &amp;name, choices));
                 }
             }
             <span class="tok-type">Usage</span>::<span class="tok-type">TypeArguments</span>(name, actual) =&gt; {
-                <span class="tok-keyword">let</span> expected = self.arities.<span class="tok-method">get</span>(&amp;name).<span class="tok-method">copied</span>().<span class="tok-method">unwrap_or</span>(<span class="tok-number">0</span>);
+                <span class="tok-keyword">let</span> expected = <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.functions.<span class="tok-method">contains_key</span>(&amp;name) || <span class="tok-keyword">self</span>.types.<span class="tok-method">contains_key</span>(&amp;name) {
+                    <span class="tok-keyword">self</span>.arities.<span class="tok-method">get</span>(&amp;name).<span class="tok-method">copied</span>().<span class="tok-method">unwrap_or</span>(<span class="tok-number">0</span>)
+                } <span class="tok-keyword">else</span> {
+                    super::semantic_types::<span class="tok-method">explicit_parameters</span>(&amp;format!(<span class="tok-string">&quot;rv_{name}&quot;</span>))
+                        .<span class="tok-method">map_or</span>(<span class="tok-number">0</span>, |(_, _, count)| count)
+                };
                 <span class="tok-method">check_arity</span>(&amp;name, expected, actual)?;
             }
             <span class="tok-type">Usage</span>::<span class="tok-type">Value</span> {
@@ -345,11 +584,11 @@ impl <span class="tok-type">Declarations</span> {
                 rest,
             } =&gt; {
                 <span class="tok-keyword">let</span> owner = target.<span class="tok-method">split_once</span>(<span class="tok-string">&quot;::v_&quot;</span>).<span class="tok-method">map_or</span>(target.<span class="tok-method">as_str</span>(), |(name, _)| name);
-                <span class="tok-keyword">if</span> matches!(self.types.<span class="tok-method">get</span>(owner), <span class="tok-type">Some</span>(<span class="tok-type">Declaration</span>::<span class="tok-type">Alias</span>(_))) &amp;&amp; !self.functions.<span class="tok-method">contains_key</span>(owner) {
+                <span class="tok-keyword">if</span> matches!(<span class="tok-keyword">self</span>.types.<span class="tok-method">get</span>(owner), <span class="tok-type">Some</span>(<span class="tok-type">Declaration</span>::<span class="tok-type">Alias</span>(_))) &amp;&amp; !<span class="tok-keyword">self</span>.functions.<span class="tok-method">contains_key</span>(owner) {
                     <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;{owner} is a type alias. Use the original constructor&quot;</span>));
                 }
                 <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>((name, variant)) = target.<span class="tok-method">split_once</span>(<span class="tok-string">&quot;::v_&quot;</span>) {
-                    <span class="tok-keyword">match</span> self.types.<span class="tok-method">get</span>(name) {
+                    <span class="tok-keyword">match</span> <span class="tok-keyword">self</span>.types.<span class="tok-method">get</span>(name) {
                         <span class="tok-type">Some</span>(<span class="tok-type">Declaration</span>::<span class="tok-type">Enum</span>(variants)) =&gt; {
                             <span class="tok-keyword">let</span> label = format!(<span class="tok-string">&quot;{name}::{variant}&quot;</span>);
                             <span class="tok-keyword">let</span> shape = variants
@@ -363,11 +602,11 @@ impl <span class="tok-type">Declarations</span> {
                         <span class="tok-type">Some</span>(<span class="tok-type">Declaration</span>::<span class="tok-type">Alias</span>(_)) | <span class="tok-type">None</span> =&gt; {}
                     }
                 } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Fields</span>::<span class="tok-type">Positional</span>(actual) = fields {
-                    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(&amp;expected) = self.functions.<span class="tok-method">get</span>(&amp;target) {
+                    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(&amp;expected) = <span class="tok-keyword">self</span>.functions.<span class="tok-method">get</span>(&amp;target) {
                         <span class="tok-method">count</span>(&amp;target, expected, actual)?;
                     }
                 } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Fields</span>::<span class="tok-type">Named</span>(actual) = fields {
-                    <span class="tok-keyword">match</span> self.types.<span class="tok-method">get</span>(&amp;target) {
+                    <span class="tok-keyword">match</span> <span class="tok-keyword">self</span>.types.<span class="tok-method">get</span>(&amp;target) {
                         <span class="tok-type">Some</span>(<span class="tok-type">Declaration</span>::<span class="tok-type">Record</span>(expected)) =&gt; {
                             <span class="tok-method">named</span>(&amp;target, expected, &amp;actual, rest, at)?
                         }
@@ -379,7 +618,7 @@ impl <span class="tok-type">Declarations</span> {
                 }
             }
             <span class="tok-type">Usage</span>::<span class="tok-type">Callback</span>(name, expected) =&gt; {
-                <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(&amp;actual) = self.functions.<span class="tok-method">get</span>(&amp;name) {
+                <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(&amp;actual) = <span class="tok-keyword">self</span>.functions.<span class="tok-method">get</span>(&amp;name) {
                     <span class="tok-keyword">if</span> actual != expected {
                         <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(format!(
                             <span class="tok-string">&quot;callback {name} must take {}, got {actual}&quot;</span>,
@@ -388,8 +627,9 @@ impl <span class="tok-type">Declarations</span> {
                     }
                 }
             }
+            <span class="tok-type">Usage</span>::<span class="tok-type">Product</span>(cases) =&gt; cases.<span class="tok-method">check</span>(<span class="tok-keyword">self</span>)?,
             <span class="tok-type">Usage</span>::<span class="tok-type">Match</span>(name, covered) =&gt; {
-                <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(<span class="tok-type">Declaration</span>::<span class="tok-type">Enum</span>(variants)) = self.types.<span class="tok-method">get</span>(&amp;name) {
+                <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(<span class="tok-type">Declaration</span>::<span class="tok-type">Enum</span>(variants)) = <span class="tok-keyword">self</span>.types.<span class="tok-method">get</span>(&amp;name) {
                     <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(missing) = variants.<span class="tok-method">keys</span>().<span class="tok-method">find</span>(|v| !covered.<span class="tok-method">contains</span>(*v)) {
                         <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;match needs an unconditional arm for {name}::{missing} or a final _ arm&quot;</span>));
                     }
@@ -400,19 +640,19 @@ impl <span class="tok-type">Declarations</span> {
     }
 }
 
-impl <span class="tok-type">Fields</span> {
-    <span class="tok-keyword">fn</span> <span class="tok-method">check</span>(&amp;self, label: &amp;str, supplied: <span class="tok-type">Supplied</span>, rest: <span class="tok-type">bool</span>, at: &amp;<span class="tok-keyword">mut</span> usize) -&gt; <span class="tok-type">Result</span>&lt;()&gt; {
-        <span class="tok-keyword">match</span> (self, supplied) {
-            (<span class="tok-type">Self</span>::<span class="tok-type">Unit</span>, <span class="tok-type">Fields</span>::<span class="tok-type">Unit</span>) =&gt; <span class="tok-type">Ok</span>(()),
-            (<span class="tok-type">Self</span>::<span class="tok-type">Positional</span>(expected), <span class="tok-type">Fields</span>::<span class="tok-type">Positional</span>(actual)) =&gt; {
+<span class="tok-keyword">impl</span> <span class="tok-type">Fields</span> {
+    <span class="tok-keyword">fn</span> <span class="tok-method">check</span>(&amp;<span class="tok-keyword">self</span>, label: &amp;str, supplied: <span class="tok-type">Supplied</span>, rest: <span class="tok-type">bool</span>, at: &amp;<span class="tok-keyword">mut</span> usize) -&gt; <span class="tok-type">Result</span>&lt;()&gt; {
+        <span class="tok-keyword">match</span> (<span class="tok-keyword">self</span>, supplied) {
+            (<span class="tok-keyword">Self</span>::<span class="tok-type">Unit</span>, <span class="tok-type">Fields</span>::<span class="tok-type">Unit</span>) =&gt; <span class="tok-type">Ok</span>(()),
+            (<span class="tok-keyword">Self</span>::<span class="tok-type">Positional</span>(expected), <span class="tok-type">Fields</span>::<span class="tok-type">Positional</span>(actual)) =&gt; {
                 <span class="tok-method">count</span>(label, *expected, actual)
             }
-            (<span class="tok-type">Self</span>::<span class="tok-type">Named</span>(expected), <span class="tok-type">Fields</span>::<span class="tok-type">Named</span>(actual)) =&gt; <span class="tok-method">named</span>(label, expected, &amp;actual, rest, at),
-            (<span class="tok-type">Self</span>::<span class="tok-type">Unit</span>, _) =&gt; <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;{label} has no payload&quot;</span>)),
-            (<span class="tok-type">Self</span>::<span class="tok-type">Positional</span>(n), _) =&gt; {
+            (<span class="tok-keyword">Self</span>::<span class="tok-type">Named</span>(expected), <span class="tok-type">Fields</span>::<span class="tok-type">Named</span>(actual)) =&gt; <span class="tok-method">named</span>(label, expected, &amp;actual, rest, at),
+            (<span class="tok-keyword">Self</span>::<span class="tok-type">Unit</span>, _) =&gt; <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;{label} has no payload&quot;</span>)),
+            (<span class="tok-keyword">Self</span>::<span class="tok-type">Positional</span>(n), _) =&gt; {
                 <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;{label} expects {} in parentheses&quot;</span>, <span class="tok-method">arguments</span>(*n)))
             }
-            (<span class="tok-type">Self</span>::<span class="tok-type">Named</span>(_), _) =&gt; <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;{label} expects named fields&quot;</span>)),
+            (<span class="tok-keyword">Self</span>::<span class="tok-type">Named</span>(_), _) =&gt; <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;{label} expects named fields&quot;</span>)),
         }
     }
 }
@@ -458,7 +698,7 @@ impl <span class="tok-type">Fields</span> {
     <span class="tok-type">Ok</span>(())
 }
 </code></pre></article></main>
-<footer class="frame site-footer"><span>RustV 0.0.4 · Reading view</span>
+<footer class="frame site-footer"><span>RustV 0.0.7 · Reading view</span>
 <a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
 <a href="../../../compiled/third-party.txt">SDK notices</a></footer>
 </body></html>

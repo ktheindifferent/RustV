@@ -1,0 +1,21 @@
+use std io;
+use std json;
+
+json struct Order(text name, int units);
+
+fn main() -> result<unit> {
+    let file = path("orders.jsonl");
+    io.with_writer(file, |out| {
+        io.write_json_line(out, Order("tea", 3))?;
+        io.write_json_line(out, Order("coffee", 2))
+    })?;
+    let total = io.with_reader(file, |input| {
+        io.fold_json_lines::<Order, int>(input, 128, 0, |sum, row, order| ok(sum + order.units))
+    })?;
+    print(f"{total} units");
+    let input = io.open(file)?;
+    let some(order) = io.next_json_line::<Order>(input, 128)? else { return err("empty"); };
+    print(order.name);
+    io.for_each_json_line::<Order>(input, 128, |row, next| { print(next.name); ok(()) })?;
+    io.close(input)
+}

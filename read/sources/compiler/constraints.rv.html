@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>compiler/constraints.rv · RustV 0.0.7</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.7</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/compiler/constraints.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../toolchain.html#bootstrap">← Native toolchain</a></div><h1 class="read-file">compiler/constraints.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Before lowering a trait implementation, verify the callable interface</span>
+<span class="tok-comment">// used by both direct and generic calls. Labels are part of this interface.</span>
+<span class="tok-keyword">struct</span> <span class="tok-type">Requirement</span>(<span class="tok-type">text</span> name, <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; labels, <span class="tok-type">bool</span> defaulted);
+<span class="tok-keyword">struct</span> <span class="tok-type">ContractIssue</span>(<span class="tok-type">int</span> index, <span class="tok-type">text</span> message);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">required_method</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">Requirement</span>&gt; items, <span class="tok-type">text</span> name) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">Requirement</span>&gt; {
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items {
+        <span class="tok-keyword">if</span> item.name == name { <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(item); }
+    }
+    <a class="code-ref" href="../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>()
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">check_contract</span>(<span class="tok-type">text</span> contract, <span class="tok-type">list</span>&lt;<span class="tok-type">Requirement</span>&gt; required,
+                  <span class="tok-type">list</span>&lt;<span class="tok-type">Requirement</span>&gt; provided) -&gt; <span class="tok-type">ContractIssue</span> {
+    <span class="tok-keyword">for</span> i, method <span class="tok-keyword">in</span> provided {
+        <span class="tok-keyword">let</span> name = method.name;
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(expected) = <span class="tok-method">required_method</span>(required, name) <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">return</span> <span class="tok-type">ContractIssue</span>(i, <a class="code-ref" href="../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values."><span class="tok-method">text_join</span></a>([<span class="tok-string">&quot;method &quot;</span>, name, <span class="tok-string">&quot; is not part of trait &quot;</span>, contract], <span class="tok-string">&quot;&quot;</span>));
+        };
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(expected.labels) != <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(method.labels) {
+            <span class="tok-keyword">let</span> prefix = <a class="code-ref" href="../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values." tabindex="-1"><span class="tok-method">text_join</span></a>([<span class="tok-string">&quot;method &quot;</span>, contract, <span class="tok-string">&quot;.&quot;</span>, name, <span class="tok-string">&quot; expects &quot;</span>], <span class="tok-string">&quot;&quot;</span>);
+            <span class="tok-keyword">let</span> count = <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(expected.labels);
+            <span class="tok-keyword">let</span> suffix = <span class="tok-keyword">if</span> count == <span class="tok-number">1</span> { <span class="tok-string">&quot; argument&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot; arguments&quot;</span> };
+            <span class="tok-keyword">return</span> <span class="tok-type">ContractIssue</span>(i, <a class="code-ref" href="../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values." tabindex="-1"><span class="tok-method">text_join</span></a>([prefix, <a class="code-ref" href="../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(count), suffix], <span class="tok-string">&quot;&quot;</span>));
+        }
+        <span class="tok-keyword">for</span> j, label <span class="tok-keyword">in</span> expected.labels {
+            <span class="tok-keyword">if</span> method.labels[j] != label {
+                <span class="tok-keyword">return</span> <span class="tok-type">ContractIssue</span>(i, <a class="code-ref" href="../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values." tabindex="-1"><span class="tok-method">text_join</span></a>([<span class="tok-string">&quot;method &quot;</span>, contract, <span class="tok-string">&quot;.&quot;</span>, name,
+                    <span class="tok-string">&quot; needs parameter &quot;</span>, label, <span class="tok-string">&quot; at position &quot;</span>, <a class="code-ref" href="../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(j + <span class="tok-number">1</span>)], <span class="tok-string">&quot;&quot;</span>));
+            }
+        }
+    }
+    <span class="tok-keyword">for</span> method <span class="tok-keyword">in</span> required {
+        <span class="tok-keyword">if</span> !method.defaulted &amp;&amp; <a class="code-ref" href="../../module-core.html#is_none" title="Test whether an option has no value."><span class="tok-method">is_none</span></a>(<span class="tok-method">required_method</span>(provided, method.name)) {
+            <span class="tok-keyword">return</span> <span class="tok-type">ContractIssue</span>(<a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(provided),
+                <a class="code-ref" href="../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values." tabindex="-1"><span class="tok-method">text_join</span></a>([<span class="tok-string">&quot;missing method &quot;</span>, method.name, <span class="tok-string">&quot; for trait &quot;</span>, contract], <span class="tok-string">&quot;&quot;</span>));
+        }
+    }
+    <span class="tok-type">ContractIssue</span>(<span class="tok-number">0</span>, <span class="tok-string">&quot;&quot;</span>)
+}
+
+<span class="tok-comment">// Bounds follow the colon of a type parameter. Keep each requirement on the</span>
+<span class="tok-comment">// parameter itself so fields, constructors and callback signatures agree.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">parse_bounds</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; tokens, <span class="tok-type">int</span> start, <span class="tok-type">text</span> parameter, <span class="tok-type">bool</span> freestanding, <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; traits) -&gt; <span class="tok-type">ParsedType</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> seen = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">text</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> code = <span class="tok-string">&quot;&quot;</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = start;
+    <span class="tok-keyword">loop</span> {
+        <span class="tok-keyword">let</span> item = <span class="tok-method">type_name_at</span>(tokens, pos);
+        <span class="tok-keyword">if</span> item.error != <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> item; }
+        <span class="tok-keyword">let</span> name = item.code;
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#list_contains" title="Test for an equal element, stopping at the first match."><span class="tok-method">list_contains</span></a>(seen, name) {
+            <span class="tok-keyword">return</span> <span class="tok-type">ParsedType</span>(<span class="tok-string">&quot;&quot;</span>, item.next, <span class="tok-string">&quot;duplicate bound &quot;</span> + name + <span class="tok-string">&quot; for &quot;</span> + parameter);
+        }
+        <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(seen, name);
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#list_contains" title="Test for an equal element, stopping at the first match." tabindex="-1"><span class="tok-method">list_contains</span></a>(seen, <span class="tok-string">&quot;float&quot;</span>) &amp;&amp; (<a class="code-ref" href="../../module-core.html#list_contains" title="Test for an equal element, stopping at the first match." tabindex="-1"><span class="tok-method">list_contains</span></a>(seen, <span class="tok-string">&quot;integer&quot;</span>) || <a class="code-ref" href="../../module-core.html#list_contains" title="Test for an equal element, stopping at the first match." tabindex="-1"><span class="tok-method">list_contains</span></a>(seen, <span class="tok-string">&quot;ord&quot;</span>) || <a class="code-ref" href="../../module-core.html#list_contains" title="Test for an equal element, stopping at the first match." tabindex="-1"><span class="tok-method">list_contains</span></a>(seen, <span class="tok-string">&quot;hash&quot;</span>)) {
+            <span class="tok-keyword">return</span> <span class="tok-type">ParsedType</span>(<span class="tok-string">&quot;&quot;</span>, item.next, <span class="tok-string">&quot;float cannot be combined with integer, ord or hash for &quot;</span> + parameter);
+        }
+        <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;eq&quot;</span> { code += <span class="tok-string">&quot; + PartialEq&quot;</span>; }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;hash&quot;</span> { code += <span class="tok-string">&quot; + RvHash&quot;</span>; }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;ord&quot;</span> { code += <span class="tok-string">&quot; + Ord&quot;</span>; }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;add&quot;</span> { code += <span class="tok-string">&quot; + RvAdd&quot;</span>; }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;number&quot;</span> { code += <span class="tok-string">&quot; + RvNumber&quot;</span>; }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;integer&quot;</span> { code += <span class="tok-string">&quot; + RvInteger&quot;</span>; }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;float&quot;</span> { code += <span class="tok-string">&quot; + RvFloat&quot;</span>; }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;signed&quot;</span> { code += <span class="tok-string">&quot; + RvSigned&quot;</span>; }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;show&quot;</span> {
+            <span class="tok-keyword">if</span> freestanding { <span class="tok-keyword">return</span> <span class="tok-type">ParsedType</span>(<span class="tok-string">&quot;&quot;</span>, item.next, <span class="tok-string">&quot;show requires the text runtime&quot;</span>); }
+            code += <span class="tok-string">&quot; + RvTextPart&quot;</span>;
+        }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;json&quot;</span> {
+            code += <span class="tok-string">&quot; + rustv_modules::serde::Serialize + rustv_modules::serde::de::DeserializeOwned&quot;</span>;
+        }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;send&quot;</span> { code += <span class="tok-string">&quot; + Send + Sync + &#39;static&quot;</span>; }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#list_contains" title="Test for an equal element, stopping at the first match." tabindex="-1"><span class="tok-method">list_contains</span></a>(traits, name) { code += <span class="tok-string">&quot; + rv_&quot;</span> + name; }
+        <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">return</span> <span class="tok-type">ParsedType</span>(<span class="tok-string">&quot;&quot;</span>, item.next,
+                <span class="tok-string">&quot;unknown bound &quot;</span> + name + <span class="tok-string">&quot; for &quot;</span> + parameter);
+        }
+        <span class="tok-keyword">let</span> next = <span class="tok-method">after_arguments</span>(tokens, item.next, <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(tokens));
+        <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, next) != <span class="tok-string">&quot;+&quot;</span> { <span class="tok-keyword">break</span> <span class="tok-type">ParsedType</span>(code, next, <span class="tok-string">&quot;&quot;</span>); }
+        pos = next + <span class="tok-number">1</span>;
+    }
+}
+
+<span class="tok-comment">// An inherited built-in bound should be as useful as one written by the</span>
+<span class="tok-comment">// caller. Each row contains the direct supertraits of a declaration.</span>
+<span class="tok-comment">// Propagate their built-in bounds once, in dependency order. Diamond</span>
+<span class="tok-comment">// paths join by union and a long chain needs no recursive calls.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">inherited_bounds</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt;&gt; parents, <span class="tok-keyword">mut</span> <span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; masks) -&gt; (<span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt;, <span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt;) {
+    <span class="tok-keyword">let</span> count = <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(parents);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> children = [<a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;(); count];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> remaining = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> ready = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">for</span> index, bases <span class="tok-keyword">in</span> parents {
+        <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(remaining, <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(bases));
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(bases) == <span class="tok-number">0</span> { <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(ready, index); }
+        <span class="tok-keyword">for</span> base <span class="tok-keyword">in</span> bases { <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(children[base], index); }
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> done = <span class="tok-number">0</span>;
+    <span class="tok-keyword">while</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(base) = <a class="code-ref" href="../../module-core.html#list_pop" title="Remove and return the last element."><span class="tok-method">list_pop</span></a>(ready) {
+        done += <span class="tok-number">1</span>;
+        <span class="tok-keyword">for</span> index <span class="tok-keyword">in</span> children[base] {
+            masks[index] |= masks[base];
+            remaining[index] -= <span class="tok-number">1</span>;
+            <span class="tok-keyword">if</span> remaining[index] == <span class="tok-number">0</span> { <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(ready, index); }
+        }
+    }
+    <span class="tok-keyword">if</span> done == count { <span class="tok-keyword">return</span> (masks, []); }
+    <span class="tok-comment">// The layout solver already finds a concrete path in source order.</span>
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> edges = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">LayoutRule</span>&gt;();
+    <span class="tok-keyword">for</span> owner, bases <span class="tok-keyword">in</span> parents {
+        <span class="tok-keyword">for</span> base <span class="tok-keyword">in</span> bases { <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(edges, <span class="tok-type">LayoutRule</span>(owner, base, [])); }
+    }
+    ([], <span class="tok-method">layout_cycle</span>(count, edges, [<span class="tok-number">0</span>; <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(edges)]))
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.7 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

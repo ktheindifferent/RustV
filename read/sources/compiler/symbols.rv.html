@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>compiler/symbols.rv · RustV 0.0.7</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.0.7</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/compiler/symbols.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../toolchain.html#bootstrap">← Native toolchain</a></div><h1 class="read-file">compiler/symbols.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Bind each header to its enclosing type before parsing expressions. Offsets</span>
+<span class="tok-comment">// survive local module qualification. Zero means a file-level declaration.</span>
+<span class="tok-keyword">struct</span> <span class="tok-type">VariantSpan</span>(<span class="tok-type">int</span> name, <span class="tok-type">int</span> close);
+<span class="tok-keyword">struct</span> <span class="tok-type">SourceSymbol</span>(<span class="tok-type">int</span> first, <span class="tok-type">int</span> owner, <span class="tok-type">int</span> end, <span class="tok-type">list</span>&lt;<span class="tok-type">VariantSpan</span>&gt; variants);
+
+<span class="tok-comment">// The closing token is the name itself on a unit variant, the matching</span>
+<span class="tok-comment">// brace or parenthesis on a payload, or EOF on an incomplete payload.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">variant_spans</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; words, <span class="tok-type">int</span> open) -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">VariantSpan</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> spans = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">VariantSpan</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = open + <span class="tok-number">1</span>;
+    <span class="tok-keyword">let</span> count = <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(words);
+    <span class="tok-keyword">while</span> pos &lt; count &amp;&amp; words[pos] != <span class="tok-string">&quot;}&quot;</span> {
+        <span class="tok-keyword">let</span> name = pos;
+        pos += <span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> close = name;
+        <span class="tok-keyword">if</span> pos &lt; count &amp;&amp; (words[pos] == <span class="tok-string">&quot;{&quot;</span> || words[pos] == <span class="tok-string">&quot;(&quot;</span>) {
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> depth = <span class="tok-number">1</span>;
+            pos += <span class="tok-number">1</span>;
+            <span class="tok-keyword">while</span> pos &lt; count {
+                <span class="tok-keyword">if</span> words[pos] == <span class="tok-string">&quot;{&quot;</span> || words[pos] == <span class="tok-string">&quot;(&quot;</span> { depth += <span class="tok-number">1</span>; }
+                <span class="tok-keyword">if</span> words[pos] == <span class="tok-string">&quot;}&quot;</span> || words[pos] == <span class="tok-string">&quot;)&quot;</span> {
+                    depth -= <span class="tok-number">1</span>;
+                    <span class="tok-keyword">if</span> depth == <span class="tok-number">0</span> { <span class="tok-keyword">break</span>; }
+                }
+                pos += <span class="tok-number">1</span>;
+            }
+            close = pos;
+            <span class="tok-keyword">if</span> pos &lt; count { pos += <span class="tok-number">1</span>; }
+        }
+        <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(spans, <span class="tok-type">VariantSpan</span>(name, close));
+        <span class="tok-keyword">if</span> pos &gt;= count || words[pos] != <span class="tok-string">&quot;,&quot;</span> { <span class="tok-keyword">break</span>; }
+        pos += <span class="tok-number">1</span>;
+    }
+    spans
+}
+
+<span class="tok-comment">// Only a brace outside a parameter list starts a body. A default expression</span>
+<span class="tok-comment">// may contain a match with its own blocks, closures and local statements.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">header_end</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; words, <span class="tok-type">int</span> start) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = start;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> parens = <span class="tok-number">0</span>;
+    <span class="tok-keyword">while</span> pos &lt; <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(words) {
+        <span class="tok-keyword">if</span> words[pos] == <span class="tok-string">&quot;(&quot;</span> { parens += <span class="tok-number">1</span>; }
+        <span class="tok-keyword">if</span> words[pos] == <span class="tok-string">&quot;)&quot;</span> &amp;&amp; parens &gt; <span class="tok-number">0</span> { parens -= <span class="tok-number">1</span>; }
+        <span class="tok-keyword">if</span> parens == <span class="tok-number">0</span> &amp;&amp; (words[pos] == <span class="tok-string">&quot;{&quot;</span> || words[pos] == <span class="tok-string">&quot;}&quot;</span> || words[pos] == <span class="tok-string">&quot;;&quot;</span>) { <span class="tok-keyword">break</span>; }
+        pos += <span class="tok-number">1</span>;
+    }
+    <span class="tok-keyword">return</span> pos;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">source_symbols</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; words) -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">SourceSymbol</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> <span class="tok-type">result</span> = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">SourceSymbol</span>&gt;();
+    <span class="tok-keyword">let</span> empty = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">VariantSpan</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> owner = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> depth = <span class="tok-number">0</span>;
+    <span class="tok-keyword">while</span> pos &lt; <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(words) {
+        <span class="tok-comment">// Most tokens are inside a body. Only check its braces, keeping</span>
+        <span class="tok-comment">// the declaration name lookup outside that path.</span>
+        <span class="tok-keyword">if</span> words[pos] == <span class="tok-string">&quot;}&quot;</span> {
+            <span class="tok-keyword">if</span> depth == <span class="tok-number">0</span> { owner = <span class="tok-number">0</span>; } <span class="tok-keyword">else</span> { depth -= <span class="tok-number">1</span>; }
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> words[pos] == <span class="tok-string">&quot;{&quot;</span> {
+            depth += <span class="tok-number">1</span>;
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> depth == <span class="tok-number">0</span> &amp;&amp; pos + <span class="tok-number">1</span> &lt; <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(words) {
+            <span class="tok-keyword">let</span> token = words[pos];
+            <span class="tok-keyword">if</span> token == <span class="tok-string">&quot;impl&quot;</span> || token == <span class="tok-string">&quot;trait&quot;</span> {
+                <span class="tok-keyword">let</span> end = <span class="tok-method">header_end</span>(words, pos + <span class="tok-number">1</span>);
+                <span class="tok-keyword">if</span> end &lt; <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(words) &amp;&amp; words[end] == <span class="tok-string">&quot;{&quot;</span> {
+                    owner = <span class="tok-method">implementation_owner</span>(words, pos + <span class="tok-number">1</span>, end);
+                    <span class="tok-keyword">if</span> owner != <span class="tok-number">0</span> { <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(<span class="tok-type">result</span>, <span class="tok-type">SourceSymbol</span>(pos, owner, end, empty)); }
+                    pos = end;
+                }
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> token == <span class="tok-string">&quot;fn&quot;</span> || token == <span class="tok-string">&quot;struct&quot;</span> || token == <span class="tok-string">&quot;enum&quot;</span> || token == <span class="tok-string">&quot;type&quot;</span> {
+                <span class="tok-keyword">let</span> end = <span class="tok-method">header_end</span>(words, pos + <span class="tok-number">2</span>);
+                <span class="tok-keyword">let</span> variants = <span class="tok-keyword">if</span> token == <span class="tok-string">&quot;enum&quot;</span> &amp;&amp; end &lt; <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(words) &amp;&amp; words[end] == <span class="tok-string">&quot;{&quot;</span> {
+                    <span class="tok-method">variant_spans</span>(words, end)
+                } <span class="tok-keyword">else</span> { empty };
+                <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(<span class="tok-type">result</span>, <span class="tok-type">SourceSymbol</span>(pos, owner, end, variants));
+                pos = end;
+                <span class="tok-keyword">continue</span>;
+            }
+        }
+        pos += <span class="tok-number">1</span>;
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">result</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.0.7 · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

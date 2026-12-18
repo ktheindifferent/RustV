@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
-<title>Embedding RustV · RustV 0.0.4</title>
+<title>Embedding RustV · RustV 0.0.7</title>
 <link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../site.css">
 <link rel="stylesheet" href="../reading.css">
@@ -15,11 +15,11 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="mast"><div class="bar frame">
 <a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
-<span class="version">0.0.4</span>
+<span class="version">0.0.7</span>
 <nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
 <a href="../index.html#guide/embedded" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
 </div></header>
-<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Embedding RustV</div><h1 id="embedding-rustv-in-a-game">Embedding RustV in a game</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#try-a-fixed-time-step" class="depth-2">Try a fixed time step</a><a href="#native-lanternengine-application" class="depth-3">Native LanternEngine application</a><a href="#existing-rust-or-webassembly-application" class="depth-3">Existing Rust or WebAssembly application</a><a href="#names-at-the-boundary" class="depth-2">Names at the boundary</a><a href="#share-an-ordered-map-with-rust" class="depth-2">Share an ordered map with Rust</a><a href="#read-from-a-host-iterator" class="depth-2">Read from a host iterator</a><a href="#engine-colors" class="depth-2">Engine colors</a><a href="#draw-into-a-host-frame" class="depth-2">Draw into a host frame</a><a href="#format-a-label" class="depth-3">Format a label</a><a href="#keyboard-mouse-and-gamepad" class="depth-2">Keyboard, mouse and gamepad</a><a href="#geometry-with-lanternengine" class="depth-2">Geometry with LanternEngine</a><a href="#camera-and-projection" class="depth-2">Camera and projection</a><a href="#bounds-and-picking" class="depth-2">Bounds and picking</a><a href="#first-person-movement" class="depth-2">First-person movement</a><a href="#read-binary-records-from-a-host" class="depth-2">Read binary records from a host</a><a href="#scope" class="depth-2">Scope</a></nav></details>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Embedding RustV</div><h1 id="embedding-rustv-in-a-game">Embedding RustV in a game</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#try-a-fixed-time-step" class="depth-2">Try a fixed time step</a><a href="#native-lanternengine-application" class="depth-3">Native LanternEngine application</a><a href="#existing-rust-or-webassembly-application" class="depth-3">Existing Rust or WebAssembly application</a><a href="#names-at-the-boundary" class="depth-2">Names at the boundary</a><a href="#typed-host-functions" class="depth-3">Typed host functions</a><a href="#share-an-ordered-map-with-rust" class="depth-2">Share an ordered map with Rust</a><a href="#read-from-a-host-iterator" class="depth-2">Read from a host iterator</a><a href="#engine-colors" class="depth-2">Engine colors</a><a href="#draw-into-a-host-frame" class="depth-2">Draw into a host frame</a><a href="#format-a-label" class="depth-3">Format a label</a><a href="#keyboard-mouse-and-gamepad" class="depth-2">Keyboard, mouse and gamepad</a><a href="#geometry-with-lanternengine" class="depth-2">Geometry with LanternEngine</a><a href="#camera-and-projection" class="depth-2">Camera and projection</a><a href="#bounds-and-picking" class="depth-2">Bounds and picking</a><a href="#first-person-movement" class="depth-2">First-person movement</a><a href="#read-binary-records-from-a-host" class="depth-2">Read binary records from a host</a><a href="#scope" class="depth-2">Scope</a></nav></details>
 <p>For a C or C++ engine, follow <a href="native.html">building a static RustV library</a>. You can pass small records across the C interface by value.</p>
 <p>Game engines call many small functions during an update. A synchronous RustV module gives a Rust host direct functions for these callbacks. A movement function can accept an actor, a velocity and a time step, then return a new position. The engine keeps its window, assets, input devices and frame buffers.</p>
 <p>Use this mode when you already have an event loop. For a new program with a RustV-owned window, start with <a href="lantern.html#open-a-window">lantern.run</a>.</p>
@@ -57,12 +57,25 @@ rustc --edition=2024 motion-example/caller.rs -o motion
 ./motion
 </code></pre>
 <p><code>emit-sync</code> generates Rust source, so type checking finishes when the host compiles it. A library can omit <code>main</code>. For Cargo projects, write the generated file under <code>OUT_DIR</code> in <code>build.rs</code> and include it once from the crate root. Track every input and the RustV compiler with <code>cargo:rerun-if-changed</code>. A browser host can compile that same source for its WebAssembly target. It supplies its own platform bindings and any engine dependencies. The documentation playground runs the portable subset in a worker and has no native host.</p>
+<p>When your host already defines the enclosing module, use
+<code>rustv1 emit-sync --inline motion.rv -o motion.rs</code>. This places the functions
+and their runtime directly inside the module you choose. Set the module's
+visibility and lint attributes in Rust. For instance, a host that defines
+<code>host</code> alongside <code>motion</code> can call <code>motion::rv_main()</code>.</p>
+<pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust">#[<span class="tok-method">allow</span>(unused, nonstandard_style)]
+#[<span class="tok-method">forbid</span>(unsafe_code)]
+mod motion {
+    include!(<span class="tok-string">&quot;motion.rs&quot;</span>);
+}
+</code></pre>
+<p>Keep each generated file in its own module to avoid duplicate runtime names.
+The <code>--slices</code> adapter has its own layout and cannot use <code>--inline</code>.</p>
 <p>For editor integration, <code>rustv1 emit-sync --source-map motion.rv -o motion.rs</code>
 writes four space-separated integers per line to stdout. Each row gives the
 start and end of a generated range followed by the start and end of its
 RustV source range. Offsets are zero-based UTF-8 bytes and ends are exclusive.
 Take the first range containing the reported offset for the most specific
-origin. This option accepts one input and can precede <code>--slices</code>. The
+origin. This option accepts one input and works with <code>--slices</code> or <code>--inline</code>. The
 generated module is identical with or without the map. See
 <a href="native-projects.html#show-editor-locations">project diagnostics</a> for Cargo.</p>
 <h2 id="names-at-the-boundary">Names at the boundary</h2>
@@ -104,6 +117,10 @@ generated module is identical with or without the map. See
 <td><code>u64</code>, <code>i64</code>, <code>f32</code></td>
 </tr>
 <tr>
+<td><code>u8</code>, <code>u16</code>, <code>u32</code>, <code>i8</code>, <code>i16</code>, <code>i32</code></td>
+<td>The Rust primitive with the same name</td>
+</tr>
+<tr>
 <td><code>text</code>, <code>option&lt;T&gt;</code>, <code>result&lt;T&gt;</code></td>
 <td><code>String</code>, <code>Option&lt;T&gt;</code>, <code>Result&lt;T, String&gt;</code></td>
 </tr>
@@ -114,6 +131,40 @@ generated module is identical with or without the map. See
 </tbody>
 </table></div>
 <p><code>use host;</code> exposes functions and types defined in the application's <code>host</code> module. Give functions an <code>rv_</code> prefix and make them public within the crate. Each source file declares its own imports.</p>
+<h3 id="typed-host-functions">Typed host functions</h3>
+<p>Declare a function that the Rust host supplies with <code>host fn</code>. The declaration
+ends in a semicolon. Call it by its local name. No <code>use host;</code> is needed.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv">host <span class="tok-keyword">fn</span> <span class="tok-method">read_count</span>(<span class="tok-type">int</span> sensor) -&gt; <span class="tok-type">int</span>;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">sample</span>(<span class="tok-type">int</span> id) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-method">read_count</span>(sensor: id)
+}
+</code></pre>
+<p>Run <code>rustv check --fast --lib readings.rv</code> on the source. RustV checks the
+arguments, labels, generic bounds, callbacks and result types before the
+host exists. Declarations follow normal module privacy. They cannot supply
+a body, parameter defaults or the program's <code>main</code>.</p>
+<p>For <code>emit-sync</code>, place a sibling Rust module named <code>host</code> beside the generated
+module. Give each function its RustV name with an <code>rv_</code> prefix.</p>
+<pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust">mod host {
+    <span class="tok-keyword">pub</span>(crate) <span class="tok-keyword">fn</span> <span class="tok-method">rv_read_count</span>(sensor: u64) -&gt; u64 { sensor + <span class="tok-number">1</span> }
+}
+</code></pre>
+<p>With <code>emit-module</code>, bring <code>host</code> into scope where you include the generated
+code and use <code>async fn</code> for the Rust implementation. Rust checks each
+declaration against the host when compiling the combined crate, including
+functions that have no callers. The generated wrappers are private to the
+crate. For C or C++ entry points see <a href="native.html">native libraries</a>.</p>
+<p>Regenerate asynchronous modules when upgrading the SDK and import
+<code>rustv_std::prelude::*</code> where you include the module. In 0.0.7, an
+owned RustV function of type <code>fn(int) -&gt; int</code> has the Rust type
+<code>RvFunction&lt;(u64,), u64&gt;</code>. Call it with <code>value.rv_call((3,)).await</code>.
+The input tuple is <code>()</code> for zero arguments and <code>(a, b)</code> for two.</p>
+<p>When Rust <strong>calls</strong> a generated asynchronous function with a
+<code>mut fn(int) -&gt; int</code> parameter, it can supply
+<code>RvDirect(async |(n,)| n + 1)</code>. When RustV calls a <code>host fn</code> with that
+parameter, the generated wrapper supplies an ordinary Rust
+<code>impl AsyncFnMut(u64) -&gt; u64</code>. Synchronous modules still use <code>FnMut</code>.</p>
 <h2 id="share-an-ordered-map-with-rust">Share an ordered map with Rust</h2>
 <p>Pass a shop's price list from Rust to RustV and back. Save this function
 as <code>prices.rv</code>. It adds one item and returns the updated list.</p>
@@ -306,9 +357,41 @@ lines with invalid text. LF remains part of the iterator's output.</p>
 <p>The generated source requires only Rust's standard library. This also
 works in a <a href="toolchain.html">portable Rust host</a> with <code>--rust-host</code>.</p>
 <h2 id="scope">Scope</h2>
-<p>Synchronous code supports ordinary value operations, records, enums, lists, sets, maps, sorting, <code>print</code>, <code>stderr</code>, <code>use std math;</code>, <a href="module-option.html"><code>use std option;</code></a>, <a href="module-result.html"><code>use std result;</code></a>, <a href="standard.html#working-with-sequences"><code>use std seq;</code></a>, <code>use std text;</code>, <a href="module-bytes.html"><code>use std bytes;</code></a>, <a href="module-tween.html"><code>use std tween;</code></a>, <a href="module-geo.html"><code>use std geo;</code></a>, <a href="module-pcm.html"><code>use std pcm;</code></a>, <a href="module-random.html#topic-replay-any-turn">seeded random draws and noise</a> and the portable Lantern vector library. Calls return directly. Timers, <code>spawn</code>, <a href="module-core.html#await_rust"><code>await_rust</code></a>, the async window loop and imports of other standard modules or Cargo crates require the regular native runtime. A host can pass data into a synchronous callback and handle I/O after it returns. See the <a href="language.html">language guide</a> for the default task model and the <a href="toolchain.html">toolchain guide</a> for importing supported Rust source.</p>
+<p>Run <code>rustv --modules --sync</code> to list the standard modules accepted by <code>emit-sync</code>. A generated module includes the dependencies of those imports automatically. For example, <code>use std stats;</code> brings in matrix operations and the sequence functions that they use. Your own source still needs an import to call another module directly.</p>
+<p>Synchronous code supports value operations, records, enums, lists, sets, maps, sorting, <code>print</code> and <code>stderr</code>. Calls return directly. A host can pass data into a callback and handle I/O after it returns.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Task</th>
+<th>Available imports</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Work with text and bytes</td>
+<td><a href="module-binary.html">binary</a>, <a href="module-bytes.html">bytes</a>, <a href="module-editing.html">editing</a>, <a href="module-text.html">text</a></td>
+</tr>
+<tr>
+<td>Organize values and iterate</td>
+<td><a href="module-algorithms.html">algorithms</a>, <a href="module-collections.html">collections</a>, <a href="module-graph.html">graph</a>, <a href="module-grid.html">grid</a>, <a href="module-history.html">history</a>, <a href="module-iter.html">iter</a>, <a href="module-ranges.html">ranges</a>, <a href="module-seq.html">seq</a></td>
+</tr>
+<tr>
+<td>Handle optional values and errors</td>
+<td><a href="module-error.html">error</a>, <a href="module-option.html">option</a>, <a href="module-result.html">result</a></td>
+</tr>
+<tr>
+<td>Compute and analyze</td>
+<td><a href="module-geo.html">geo</a>, <a href="module-math.html">math</a>, <a href="module-matrix.html">matrix</a>, <a href="module-numeric.html">numeric</a>, <a href="module-random.html#topic-replay-any-turn">seeded random draws and noise</a>, <a href="module-stats.html#topic-measure-variation-in-a-moving-window">numerical statistics</a></td>
+</tr>
+<tr>
+<td>Generate sound and motion</td>
+<td><a href="module-music.html">music</a>, <a href="module-pcm.html">pcm</a>, <a href="module-resample.html">resample</a>, <a href="module-tween.html">tween</a> and the portable Lantern vector library</td>
+</tr>
+</tbody>
+</table></div>
+<p>The regular native runtime provides timers, <code>spawn</code>, <a href="module-core.html#await_rust"><code>await_rust</code></a>, the asynchronous window loop, statistics on CSV byte tables and other standard modules. See the <a href="language.html">language guide</a> for the default task model and the <a href="toolchain.html">toolchain guide</a> for importing supported Rust source.</p>
 <nav class="pager" aria-label="Chapters"><a rel="prev" href="sdl.html">← RustV-SDL</a><a rel="next" href="native.html">C and C++ libraries →</a></nav></article></main>
-<footer class="frame site-footer"><span>RustV 0.0.4 · Reading view</span>
+<footer class="frame site-footer"><span>RustV 0.0.7 · Reading view</span>
 <a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
 <a href="../compiled/third-party.txt">SDK notices</a></footer>
 </body></html>

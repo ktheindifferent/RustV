@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
-<title>compiler/syntax.rv · RustV 0.0.4</title>
+<title>compiler/syntax.rv · RustV 0.0.7</title>
 <link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../../../site.css">
 <link rel="stylesheet" href="../../../reading.css">
@@ -15,7 +15,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="mast"><div class="bar frame">
 <a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
-<span class="version">0.0.4</span>
+<span class="version">0.0.7</span>
 <nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
 <a href="../../../index.html#source/compiler/syntax.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
 </div></header>
@@ -26,6 +26,7 @@
 <span class="tok-keyword">enum</span> <span class="tok-type">Statement</span> {
     <span class="tok-type">For</span>,
     <span class="tok-type">Return</span>(<span class="tok-type">bool</span>),
+    <span class="tok-type">Defer</span>,
     <span class="tok-type">While</span>,
     <span class="tok-type">Loop</span>,
     <span class="tok-type">BreakValue</span>,
@@ -39,20 +40,15 @@
 }
 <span class="tok-keyword">struct</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span> form, <span class="tok-type">int</span> next);
 
-<span class="tok-keyword">fn</span> <span class="tok-method">identifier_token</span>(<span class="tok-type">text</span> word) -&gt; <span class="tok-type">bool</span> {
-    <span class="tok-keyword">return</span> <span class="tok-method">letter</span>(<span class="tok-method">token_first_byte</span>(word));
-}
-
 <span class="tok-comment">// A subscript on an assignment target can itself contain several indices.</span>
 <span class="tok-comment">// Stop at the end of the place, before parsing the right-hand expression.</span>
 <span class="tok-keyword">fn</span> <span class="tok-method">assignment_at</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; tokens, <span class="tok-type">int</span> start) -&gt; <span class="tok-type">bool</span> {
     <span class="tok-keyword">let</span> count = <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(tokens);
     <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = start + <span class="tok-number">1</span>;
     <span class="tok-keyword">while</span> pos &lt; count {
-        <span class="tok-keyword">let</span> word = tokens[pos];
-        <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;.&quot;</span> {
+        <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;.&quot;</span> {
             pos += <span class="tok-number">2</span>;
-        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;[&quot;</span> {
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;[&quot;</span> {
             pos += <span class="tok-number">1</span>;
             <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> depth = <span class="tok-number">1</span>;
             <span class="tok-keyword">while</span> pos &lt; count &amp;&amp; depth &gt; <span class="tok-number">0</span> {
@@ -61,29 +57,35 @@
                 pos += <span class="tok-number">1</span>;
             }
         } <span class="tok-keyword">else</span> {
-            <span class="tok-keyword">return</span> word == <span class="tok-string">&quot;=&quot;</span> || word == <span class="tok-string">&quot;+=&quot;</span> || word == <span class="tok-string">&quot;-=&quot;</span> || word == <span class="tok-string">&quot;*=&quot;</span> ||
-                word == <span class="tok-string">&quot;/=&quot;</span> || word == <span class="tok-string">&quot;%=&quot;</span>;
+            <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;=&quot;</span> || tokens[pos] == <span class="tok-string">&quot;+=&quot;</span> || tokens[pos] == <span class="tok-string">&quot;-=&quot;</span> || tokens[pos] == <span class="tok-string">&quot;*=&quot;</span> ||
+                tokens[pos] == <span class="tok-string">&quot;/=&quot;</span> || tokens[pos] == <span class="tok-string">&quot;%=&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-number">true</span>; }
+            <span class="tok-keyword">if</span> pos + <span class="tok-number">1</span> &gt;= count { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+            <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;&amp;&quot;</span> || tokens[pos] == <span class="tok-string">&quot;|&quot;</span> || tokens[pos] == <span class="tok-string">&quot;^&quot;</span> { <span class="tok-keyword">return</span> tokens[pos + <span class="tok-number">1</span>] == <span class="tok-string">&quot;=&quot;</span>; }
+            <span class="tok-comment">// Keep both &gt; tokens in a nested type. Only a place at the</span>
+            <span class="tok-comment">// start of a statement can use these tokens as a shift update.</span>
+            <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;&lt;&quot;</span> &amp;&amp; tokens[pos + <span class="tok-number">1</span>] == <span class="tok-string">&quot;&lt;=&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-number">true</span>; }
+            <span class="tok-keyword">return</span> (tokens[pos] == <span class="tok-string">&quot;&gt;&quot;</span> || tokens[pos] == <span class="tok-string">&quot;&lt;&quot;</span>) &amp;&amp; tokens[pos + <span class="tok-number">1</span>] == tokens[pos] &amp;&amp;
+                pos + <span class="tok-number">2</span> &lt; count &amp;&amp; tokens[pos + <span class="tok-number">2</span>] == <span class="tok-string">&quot;=&quot;</span>;
         }
     }
     <span class="tok-keyword">return</span> <span class="tok-number">false</span>;
 }
 
 <span class="tok-keyword">fn</span> <span class="tok-method">binding_statement</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; tokens, <span class="tok-type">int</span> start) -&gt; <span class="tok-type">ParsedStatement</span> {
-    <span class="tok-keyword">let</span> mutable = <span class="tok-method">type_token</span>(tokens, start) == <span class="tok-string">&quot;mut&quot;</span>;
+    <span class="tok-keyword">let</span> mutable = start &lt; <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(tokens) &amp;&amp; tokens[start] == <span class="tok-string">&quot;mut&quot;</span>;
     <span class="tok-keyword">let</span> pos = <span class="tok-keyword">if</span> mutable { start + <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { start };
-    <span class="tok-keyword">let</span> name = <span class="tok-method">type_token</span>(tokens, pos);
-    <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;&quot;</span> {
+    <span class="tok-keyword">if</span> pos &gt;= <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(tokens) || tokens[pos] == <span class="tok-string">&quot;&quot;</span> {
         <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Failure</span>(<span class="tok-string">&quot;unexpected end of file&quot;</span>), pos);
     }
-    <span class="tok-keyword">let</span> next = <span class="tok-method">type_token</span>(tokens, pos + <span class="tok-number">1</span>);
-    <span class="tok-keyword">let</span> head = <span class="tok-method">token_first_byte</span>(name);
-    <span class="tok-keyword">let</span> pattern = name == <span class="tok-string">&quot;true&quot;</span> || name == <span class="tok-string">&quot;false&quot;</span> || name == <span class="tok-string">&quot;-&quot;</span> || name == <span class="tok-string">&quot;[&quot;</span> || name == <span class="tok-string">&quot;(&quot;</span> ||
-        <span class="tok-method">digit</span>(head) || head == <span class="tok-number">34</span> || (name == <span class="tok-string">&quot;_&quot;</span> &amp;&amp; (next == <span class="tok-string">&quot;=&quot;</span> || next == <span class="tok-string">&quot;as&quot;</span>)) || next == <span class="tok-string">&quot;(&quot;</span> ||
-        (next == <span class="tok-string">&quot;:&quot;</span> &amp;&amp; <span class="tok-method">type_token</span>(tokens, pos + <span class="tok-number">2</span>) == <span class="tok-string">&quot;:&quot;</span>);
+    <span class="tok-keyword">let</span> head = <a class="code-ref" href="../../module-core.html#text_byte_at" title="Read one byte from the UTF-8 representation of text."><span class="tok-method">text_byte_at</span></a>(tokens[pos], <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> pattern = tokens[pos] == <span class="tok-string">&quot;true&quot;</span> || tokens[pos] == <span class="tok-string">&quot;false&quot;</span> || tokens[pos] == <span class="tok-string">&quot;-&quot;</span> || tokens[pos] == <span class="tok-string">&quot;[&quot;</span> || tokens[pos] == <span class="tok-string">&quot;(&quot;</span> ||
+        <span class="tok-method">digit</span>(head) || head == <span class="tok-number">34</span> || (pos + <span class="tok-number">1</span> &lt; <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(tokens) &amp;&amp;
+            (tokens[pos + <span class="tok-number">1</span>] == <span class="tok-string">&quot;(&quot;</span> || (tokens[pos] == <span class="tok-string">&quot;_&quot;</span> &amp;&amp; (tokens[pos + <span class="tok-number">1</span>] == <span class="tok-string">&quot;=&quot;</span> || tokens[pos + <span class="tok-number">1</span>] == <span class="tok-string">&quot;as&quot;</span>)))) ||
+        (pos + <span class="tok-number">2</span> &lt; <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(tokens) &amp;&amp; tokens[pos + <span class="tok-number">1</span>] == <span class="tok-string">&quot;:&quot;</span> &amp;&amp; tokens[pos + <span class="tok-number">2</span>] == <span class="tok-string">&quot;:&quot;</span>);
     <span class="tok-keyword">if</span> !pattern &amp;&amp; !<span class="tok-method">letter</span>(head) {
-        <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Failure</span>(<span class="tok-string">&quot;expected identifier, got &quot;</span> + name), pos + <span class="tok-number">1</span>);
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Failure</span>(<span class="tok-string">&quot;expected identifier, got &quot;</span> + tokens[pos]), pos + <span class="tok-number">1</span>);
     }
-    <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Bind</span>::{name, mutable, pattern}, pos + <span class="tok-number">1</span>);
+    <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Bind</span>::{name: tokens[pos], mutable, pattern}, pos + <span class="tok-number">1</span>);
 }
 
 <span class="tok-keyword">fn</span> <span class="tok-method">required_token</span>(<span class="tok-type">text</span> word, <span class="tok-type">text</span> expected) -&gt; <span class="tok-type">text</span> {
@@ -93,33 +95,34 @@
 }
 
 <span class="tok-keyword">fn</span> <span class="tok-method">parse_statement</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; tokens, <span class="tok-type">int</span> pos, <span class="tok-type">bool</span> in_loop) -&gt; <span class="tok-type">ParsedStatement</span> {
-    <span class="tok-keyword">let</span> word = <span class="tok-method">type_token</span>(tokens, pos);
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;for&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">For</span>, pos); }
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;return&quot;</span> {
+    <span class="tok-keyword">if</span> pos &gt;= <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(tokens) { <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Evaluate</span>, pos); }
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;let&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">binding_statement</span>(tokens, pos + <span class="tok-number">1</span>); }
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;for&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">For</span>, pos); }
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;defer&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Defer</span>, pos + <span class="tok-number">1</span>); }
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;return&quot;</span> {
         <span class="tok-keyword">if</span> <span class="tok-method">type_token</span>(tokens, pos + <span class="tok-number">1</span>) == <span class="tok-string">&quot;;&quot;</span> {
             <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Return</span>(<span class="tok-number">false</span>), pos + <span class="tok-number">2</span>);
         }
         <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Return</span>(<span class="tok-number">true</span>), pos + <span class="tok-number">1</span>);
     }
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;while&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">While</span>, pos + <span class="tok-number">1</span>); }
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;loop&quot;</span> &amp;&amp; <span class="tok-method">type_token</span>(tokens, pos + <span class="tok-number">1</span>) == <span class="tok-string">&quot;{&quot;</span> {
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;while&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">While</span>, pos + <span class="tok-number">1</span>); }
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;loop&quot;</span> &amp;&amp; <span class="tok-method">type_token</span>(tokens, pos + <span class="tok-number">1</span>) == <span class="tok-string">&quot;{&quot;</span> {
         <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Loop</span>, pos + <span class="tok-number">1</span>);
     }
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;break&quot;</span> || word == <span class="tok-string">&quot;continue&quot;</span> {
-        <span class="tok-keyword">if</span> !in_loop { <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Failure</span>(word + <span class="tok-string">&quot; outside a loop&quot;</span>), pos + <span class="tok-number">1</span>); }
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;break&quot;</span> || tokens[pos] == <span class="tok-string">&quot;continue&quot;</span> {
+        <span class="tok-keyword">if</span> !in_loop { <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Failure</span>(tokens[pos] + <span class="tok-string">&quot; outside a loop&quot;</span>), pos + <span class="tok-number">1</span>); }
         <span class="tok-keyword">let</span> next = <span class="tok-method">type_token</span>(tokens, pos + <span class="tok-number">1</span>);
         <span class="tok-keyword">if</span> next == <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Failure</span>(<span class="tok-string">&quot;unexpected end of file&quot;</span>), pos + <span class="tok-number">1</span>); }
-        <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;break&quot;</span> &amp;&amp; next != <span class="tok-string">&quot;;&quot;</span> &amp;&amp; next != <span class="tok-string">&quot;}&quot;</span> &amp;&amp; next != <span class="tok-string">&quot;@}&quot;</span> {
+        <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;break&quot;</span> &amp;&amp; next != <span class="tok-string">&quot;;&quot;</span> &amp;&amp; next != <span class="tok-string">&quot;}&quot;</span> &amp;&amp; next != <span class="tok-string">&quot;@}&quot;</span> {
             <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">BreakValue</span>, pos + <span class="tok-number">1</span>);
         }
         <span class="tok-keyword">if</span> next != <span class="tok-string">&quot;;&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Failure</span>(<span class="tok-method">required_token</span>(next, <span class="tok-string">&quot;;&quot;</span>)), pos + <span class="tok-number">2</span>); }
-        <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Exit</span>(word), pos + <span class="tok-number">2</span>);
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Exit</span>(tokens[pos]), pos + <span class="tok-number">2</span>);
     }
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;let&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">binding_statement</span>(tokens, pos + <span class="tok-number">1</span>); }
     <span class="tok-keyword">if</span> <span class="tok-method">assignment_at</span>(tokens, pos) { <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Assignment</span>, pos); }
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;spawn&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Spawn</span>, pos); }
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;if&quot;</span> || word == <span class="tok-string">&quot;match&quot;</span> {
-        <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Branch</span>(word == <span class="tok-string">&quot;if&quot;</span>), pos + <span class="tok-number">1</span>);
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;spawn&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Spawn</span>, pos); }
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;if&quot;</span> || tokens[pos] == <span class="tok-string">&quot;match&quot;</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Branch</span>(tokens[pos] == <span class="tok-string">&quot;if&quot;</span>), pos + <span class="tok-number">1</span>);
     }
     <span class="tok-keyword">return</span> <span class="tok-type">ParsedStatement</span>(<span class="tok-type">Statement</span>::<span class="tok-type">Evaluate</span>, pos);
 }
@@ -133,13 +136,13 @@
     <span class="tok-type">Loop</span>,
     <span class="tok-type">TryBlock</span>(<span class="tok-type">text</span>),
     <span class="tok-type">List</span>,
-    <span class="tok-type">Number</span>(<span class="tok-type">text</span>),
+    <span class="tok-type">Number</span>,
     <span class="tok-type">Negative</span>(<span class="tok-type">text</span>),
     <span class="tok-type">Bytes</span> { <span class="tok-type">text</span> value, <span class="tok-type">bool</span> hex },
     <span class="tok-type">Collection</span>(<span class="tok-type">text</span>),
     <span class="tok-type">Embedded</span> { <span class="tok-type">text</span> <span class="tok-type">path</span>, <span class="tok-type">bool</span> string },
     <span class="tok-type">Wrap</span> { <span class="tok-type">text</span> left, <span class="tok-type">text</span> right, <span class="tok-type">bool</span> prefix },
-    <span class="tok-type">Name</span>(<span class="tok-type">text</span>),
+    <span class="tok-type">Name</span>,
     <span class="tok-type">Failure</span>(<span class="tok-type">text</span>),
 }
 <span class="tok-keyword">struct</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span> form, <span class="tok-type">int</span> next);
@@ -161,7 +164,7 @@
                 <span class="tok-keyword">let</span> after = <span class="tok-method">type_token</span>(tokens, i + <span class="tok-number">1</span>);
                 <span class="tok-keyword">return</span> after == <span class="tok-string">&quot;[&quot;</span> || (after == <span class="tok-string">&quot;(&quot;</span> &amp;&amp; <span class="tok-method">type_token</span>(tokens, i + <span class="tok-number">2</span>) == <span class="tok-string">&quot;)&quot;</span>);
             }
-        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> word != <span class="tok-string">&quot;,&quot;</span> &amp;&amp; word != <span class="tok-string">&quot;.&quot;</span> &amp;&amp; word != <span class="tok-string">&quot;(&quot;</span> &amp;&amp; word != <span class="tok-string">&quot;)&quot;</span> &amp;&amp; !<span class="tok-method">identifier_token</span>(word) {
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> word != <span class="tok-string">&quot;,&quot;</span> &amp;&amp; word != <span class="tok-string">&quot;.&quot;</span> &amp;&amp; word != <span class="tok-string">&quot;(&quot;</span> &amp;&amp; word != <span class="tok-string">&quot;)&quot;</span> &amp;&amp; !<span class="tok-method">letter</span>(<a class="code-ref" href="../../module-core.html#text_byte_at" title="Read one byte from the UTF-8 representation of text." tabindex="-1"><span class="tok-method">text_byte_at</span></a>(word, <span class="tok-number">0</span>)) {
             <span class="tok-keyword">return</span> <span class="tok-number">false</span>;
         }
     }
@@ -189,77 +192,82 @@
 }
 
 <span class="tok-keyword">fn</span> <span class="tok-method">parse_primary</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; tokens, <span class="tok-type">int</span> pos, <span class="tok-type">bool</span> bound, <span class="tok-type">bool</span> external, <span class="tok-type">bool</span> synchronous) -&gt; <span class="tok-type">ParsedPrimary</span> {
-    <span class="tok-keyword">let</span> word = <span class="tok-method">type_token</span>(tokens, pos);
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Failure</span>(<span class="tok-string">&quot;unexpected end of file&quot;</span>), pos); }
-    <span class="tok-keyword">let</span> after = <span class="tok-method">type_token</span>(tokens, pos + <span class="tok-number">1</span>);
+    <span class="tok-keyword">let</span> end = <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(tokens);
+    <span class="tok-keyword">if</span> pos &gt;= end { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Failure</span>(<span class="tok-string">&quot;unexpected end of file&quot;</span>), pos); }
     <span class="tok-keyword">let</span> next = pos + <span class="tok-number">1</span>;
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;@text&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Interpolation</span>, next); }
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;@}&quot;</span> {
+    <span class="tok-keyword">if</span> pos + <span class="tok-number">2</span> &lt; end &amp;&amp; tokens[pos] == <span class="tok-string">&quot;none&quot;</span> &amp;&amp; tokens[next] == <span class="tok-string">&quot;(&quot;</span> &amp;&amp; tokens[pos + <span class="tok-number">2</span>] == <span class="tok-string">&quot;)&quot;</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Code</span>(<span class="tok-string">&quot;Option::None&quot;</span>), pos + <span class="tok-number">3</span>);
+    }
+    <span class="tok-comment">// The caller already has this token. Return a tag for numbers and names</span>
+    <span class="tok-comment">// and only take an owned spelling when the result uses it.</span>
+    <span class="tok-keyword">let</span> first = <a class="code-ref" href="../../module-core.html#text_byte_at" title="Read one byte from the UTF-8 representation of text." tabindex="-1"><span class="tok-method">text_byte_at</span></a>(tokens[pos], <span class="tok-number">0</span>);
+    <span class="tok-keyword">if</span> <span class="tok-method">digit</span>(first) { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Number</span>, next); }
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;@text&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Interpolation</span>, next); }
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;@}&quot;</span> {
         <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Failure</span>(<span class="tok-string">&quot;expected an expression before the end of the interpolation field&quot;</span>), next);
     }
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;,&quot;</span> || word == <span class="tok-string">&quot;;&quot;</span> || word == <span class="tok-string">&quot;)&quot;</span> || word == <span class="tok-string">&quot;]&quot;</span> || word == <span class="tok-string">&quot;}&quot;</span> {
-        <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Failure</span>(<span class="tok-string">&quot;expected an expression before &quot;</span> + word), next);
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;,&quot;</span> || tokens[pos] == <span class="tok-string">&quot;;&quot;</span> || tokens[pos] == <span class="tok-string">&quot;)&quot;</span> || tokens[pos] == <span class="tok-string">&quot;]&quot;</span> || tokens[pos] == <span class="tok-string">&quot;}&quot;</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Failure</span>(<span class="tok-string">&quot;expected an expression before &quot;</span> + tokens[pos]), next);
     }
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;true&quot;</span> || word == <span class="tok-string">&quot;false&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Code</span>(word), next); }
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;if&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Conditional</span>, next); }
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;loop&quot;</span> &amp;&amp; after == <span class="tok-string">&quot;{&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Loop</span>, next); }
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;try&quot;</span> &amp;&amp; (after == <span class="tok-string">&quot;option&quot;</span> || after == <span class="tok-string">&quot;result&quot;</span>) {
-        <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">TryBlock</span>(after), next + <span class="tok-number">1</span>);
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;true&quot;</span> || tokens[pos] == <span class="tok-string">&quot;false&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Code</span>(tokens[pos]), next); }
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;if&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Conditional</span>, next); }
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;loop&quot;</span> &amp;&amp; next &lt; end &amp;&amp; tokens[next] == <span class="tok-string">&quot;{&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Loop</span>, next); }
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;try&quot;</span> &amp;&amp; next &lt; end &amp;&amp; (tokens[next] == <span class="tok-string">&quot;option&quot;</span> || tokens[next] == <span class="tok-string">&quot;result&quot;</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">TryBlock</span>(tokens[next]), next + <span class="tok-number">1</span>);
     }
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;match&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Match</span>, next); }
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;[&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">List</span>, next); }
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;(&quot;</span> {
-        <span class="tok-keyword">if</span> after == <span class="tok-string">&quot;)&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Code</span>(<span class="tok-string">&quot;()&quot;</span>), next + <span class="tok-number">1</span>); }
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;match&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Match</span>, next); }
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;[&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">List</span>, next); }
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;(&quot;</span> {
+        <span class="tok-keyword">if</span> next &lt; end &amp;&amp; tokens[next] == <span class="tok-string">&quot;)&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Code</span>(<span class="tok-string">&quot;()&quot;</span>), next + <span class="tok-number">1</span>); }
         <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Group</span>, next);
     }
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;!&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">wrap_primary</span>(<span class="tok-string">&quot;(!{ let operand: bool = &quot;</span>, <span class="tok-string">&quot;; operand })&quot;</span>, <span class="tok-number">true</span>, next); }
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;~&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">wrap_primary</span>(<span class="tok-string">&quot;(!RvInteger::bits(&quot;</span>, <span class="tok-string">&quot;))&quot;</span>, <span class="tok-number">true</span>, next); }
-    <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;-&quot;</span> {
-        <span class="tok-keyword">if</span> <span class="tok-method">digit</span>(<span class="tok-method">token_first_byte</span>(after)) {
-            <span class="tok-keyword">let</span> parts = <a class="code-ref" href="../../module-core.html#text_split" title="Split on every non-overlapping occurrence of the exact separator and collect all fields."><span class="tok-method">text_split</span></a>(after, <span class="tok-string">&quot;i64&quot;</span>);
-            <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(parts) &gt; <span class="tok-number">1</span> &amp;&amp; parts[<a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(parts) - <span class="tok-number">1</span>] == <span class="tok-string">&quot;&quot;</span> {
-                <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Negative</span>(after), next + <span class="tok-number">1</span>);
-            }
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;!&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">wrap_primary</span>(<span class="tok-string">&quot;(!{ let operand: bool = &quot;</span>, <span class="tok-string">&quot;; operand })&quot;</span>, <span class="tok-number">true</span>, next); }
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;~&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">wrap_primary</span>(<span class="tok-string">&quot;(!RvInteger::bits(&quot;</span>, <span class="tok-string">&quot;))&quot;</span>, <span class="tok-number">true</span>, next); }
+    <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;-&quot;</span> {
+        <span class="tok-keyword">let</span> after = <span class="tok-method">type_token</span>(tokens, next);
+        <span class="tok-keyword">if</span> <span class="tok-method">digit</span>(<a class="code-ref" href="../../module-core.html#text_byte_at" title="Read one byte from the UTF-8 representation of text." tabindex="-1"><span class="tok-method">text_byte_at</span></a>(after, <span class="tok-number">0</span>)) &amp;&amp; <span class="tok-method">signed_literal</span>(after) {
+            <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Negative</span>(after), next + <span class="tok-number">1</span>);
         }
         <span class="tok-keyword">return</span> <span class="tok-method">wrap_primary</span>(<span class="tok-string">&quot;(-&quot;</span>, <span class="tok-string">&quot;)&quot;</span>, <span class="tok-number">true</span>, next);
     }
-    <span class="tok-keyword">let</span> first = <span class="tok-method">token_first_byte</span>(word);
-    <span class="tok-keyword">if</span> first == <span class="tok-number">34</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Code</span>(<span class="tok-method">literal_code</span>(tokens, pos, word, after, external)), next); }
-    <span class="tok-keyword">if</span> <span class="tok-method">digit</span>(first) { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Number</span>(word), next); }
-    <span class="tok-keyword">if</span> (word == <span class="tok-string">&quot;b&quot;</span> || word == <span class="tok-string">&quot;hex&quot;</span>) &amp;&amp; <span class="tok-method">token_first_byte</span>(after) == <span class="tok-number">34</span> {
-        <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Bytes</span>::{value: after, hex: word == <span class="tok-string">&quot;hex&quot;</span>}, next + <span class="tok-number">1</span>);
+    <span class="tok-keyword">if</span> first == <span class="tok-number">34</span> {
+        <span class="tok-keyword">let</span> code = <span class="tok-method">literal_code</span>(tokens, pos, tokens[pos], <span class="tok-method">type_token</span>(tokens, next), external);
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Code</span>(code), next);
     }
-    <span class="tok-keyword">if</span> !bound &amp;&amp; (word == <span class="tok-string">&quot;map&quot;</span> || word == <span class="tok-string">&quot;set&quot;</span>) &amp;&amp; after == <span class="tok-string">&quot;[&quot;</span> {
-        <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Collection</span>(word), next);
+    <span class="tok-keyword">if</span> (tokens[pos] == <span class="tok-string">&quot;b&quot;</span> || tokens[pos] == <span class="tok-string">&quot;hex&quot;</span>) &amp;&amp; next &lt; end &amp;&amp; <a class="code-ref" href="../../module-core.html#text_byte_at" title="Read one byte from the UTF-8 representation of text." tabindex="-1"><span class="tok-method">text_byte_at</span></a>(tokens[next], <span class="tok-number">0</span>) == <span class="tok-number">34</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Bytes</span>::{value: tokens[next], hex: tokens[pos] == <span class="tok-string">&quot;hex&quot;</span>}, next + <span class="tok-number">1</span>);
     }
-    <span class="tok-keyword">if</span> (word == <span class="tok-string">&quot;map&quot;</span> || word == <span class="tok-string">&quot;set&quot;</span> || word == <span class="tok-string">&quot;list&quot;</span>) &amp;&amp; <span class="tok-method">collection_at</span>(tokens, next, bound) {
-        <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Collection</span>(word), next);
+    <span class="tok-keyword">if</span> !bound &amp;&amp; (tokens[pos] == <span class="tok-string">&quot;map&quot;</span> || tokens[pos] == <span class="tok-string">&quot;set&quot;</span> || tokens[pos] == <span class="tok-string">&quot;array&quot;</span>) &amp;&amp; next &lt; end &amp;&amp; tokens[next] == <span class="tok-string">&quot;[&quot;</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Collection</span>(tokens[pos]), next);
     }
-    <span class="tok-keyword">if</span> after == <span class="tok-string">&quot;(&quot;</span> {
-        <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;borrow&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">wrap_primary</span>(<span class="tok-string">&quot;&amp;(&quot;</span>, <span class="tok-string">&quot;)&quot;</span>, <span class="tok-number">false</span>, next + <span class="tok-number">1</span>); }
-        <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;owned&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">wrap_primary</span>(<span class="tok-string">&quot;(&quot;</span>, <span class="tok-string">&quot;).to_owned()&quot;</span>, <span class="tok-number">false</span>, next + <span class="tok-number">1</span>); }
-        <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;rust_result&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">wrap_primary</span>(<span class="tok-string">&quot;(&quot;</span>, <span class="tok-string">&quot;).map_err(|error| error.to_string())&quot;</span>, <span class="tok-number">false</span>, next + <span class="tok-number">1</span>); }
-        <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;await_rust&quot;</span> {
+    <span class="tok-keyword">if</span> (tokens[pos] == <span class="tok-string">&quot;map&quot;</span> || tokens[pos] == <span class="tok-string">&quot;set&quot;</span> || tokens[pos] == <span class="tok-string">&quot;list&quot;</span> || tokens[pos] == <span class="tok-string">&quot;array&quot;</span>) &amp;&amp; <span class="tok-method">collection_at</span>(tokens, next, bound) {
+        <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Collection</span>(tokens[pos]), next);
+    }
+    <span class="tok-keyword">if</span> next &lt; end &amp;&amp; tokens[next] == <span class="tok-string">&quot;(&quot;</span> {
+        <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;borrow&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">wrap_primary</span>(<span class="tok-string">&quot;&amp;(&quot;</span>, <span class="tok-string">&quot;)&quot;</span>, <span class="tok-number">false</span>, next + <span class="tok-number">1</span>); }
+        <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;owned&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">wrap_primary</span>(<span class="tok-string">&quot;(&quot;</span>, <span class="tok-string">&quot;).to_owned()&quot;</span>, <span class="tok-number">false</span>, next + <span class="tok-number">1</span>); }
+        <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;rust_result&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">wrap_primary</span>(<span class="tok-string">&quot;(&quot;</span>, <span class="tok-string">&quot;).map_err(|error| error.to_string())&quot;</span>, <span class="tok-number">false</span>, next + <span class="tok-number">1</span>); }
+        <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;await_rust&quot;</span> {
             <span class="tok-keyword">if</span> synchronous { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Failure</span>(<span class="tok-string">&quot;await_rust needs the async runtime&quot;</span>), next); }
             <span class="tok-keyword">return</span> <span class="tok-method">wrap_primary</span>(<span class="tok-string">&quot;(&quot;</span>, <span class="tok-string">&quot;).await&quot;</span>, <span class="tok-number">false</span>, next + <span class="tok-number">1</span>);
         }
-        <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;some&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">wrap_primary</span>(<span class="tok-string">&quot;Option::Some(&quot;</span>, <span class="tok-string">&quot;)&quot;</span>, <span class="tok-number">false</span>, next + <span class="tok-number">1</span>); }
-        <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;ok&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">wrap_primary</span>(<span class="tok-string">&quot;Result::Ok(&quot;</span>, <span class="tok-string">&quot;)&quot;</span>, <span class="tok-number">false</span>, next + <span class="tok-number">1</span>); }
-        <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;err&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">wrap_primary</span>(<span class="tok-string">&quot;Result::Err(&quot;</span>, <span class="tok-string">&quot;)&quot;</span>, <span class="tok-number">false</span>, next + <span class="tok-number">1</span>); }
-        <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;none&quot;</span> || word == <span class="tok-string">&quot;embed_bytes&quot;</span> || word == <span class="tok-string">&quot;embed_text&quot;</span> {
+        <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;some&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">wrap_primary</span>(<span class="tok-string">&quot;Option::Some(&quot;</span>, <span class="tok-string">&quot;)&quot;</span>, <span class="tok-number">false</span>, next + <span class="tok-number">1</span>); }
+        <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;ok&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">wrap_primary</span>(<span class="tok-string">&quot;Result::Ok(&quot;</span>, <span class="tok-string">&quot;)&quot;</span>, <span class="tok-number">false</span>, next + <span class="tok-number">1</span>); }
+        <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;err&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-method">wrap_primary</span>(<span class="tok-string">&quot;Result::Err(&quot;</span>, <span class="tok-string">&quot;)&quot;</span>, <span class="tok-number">false</span>, next + <span class="tok-number">1</span>); }
+        <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;none&quot;</span> || tokens[pos] == <span class="tok-string">&quot;embed_bytes&quot;</span> || tokens[pos] == <span class="tok-string">&quot;embed_text&quot;</span> {
             <span class="tok-keyword">let</span> arg = <span class="tok-method">type_token</span>(tokens, next + <span class="tok-number">1</span>);
             <span class="tok-keyword">if</span> arg == <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Failure</span>(<span class="tok-string">&quot;unexpected end of file&quot;</span>), next + <span class="tok-number">1</span>); }
-            <span class="tok-keyword">if</span> word == <span class="tok-string">&quot;none&quot;</span> {
+            <span class="tok-keyword">if</span> tokens[pos] == <span class="tok-string">&quot;none&quot;</span> {
                 <span class="tok-keyword">if</span> arg != <span class="tok-string">&quot;)&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Failure</span>(<span class="tok-method">required_token</span>(arg, <span class="tok-string">&quot;)&quot;</span>)), next + <span class="tok-number">2</span>); }
                 <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Code</span>(<span class="tok-string">&quot;Option::None&quot;</span>), next + <span class="tok-number">2</span>);
             }
-            <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Embedded</span>::{<span class="tok-type">path</span>: arg, string: word == <span class="tok-string">&quot;embed_text&quot;</span>}, next + <span class="tok-number">2</span>);
+            <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Embedded</span>::{<span class="tok-type">path</span>: arg, string: tokens[pos] == <span class="tok-string">&quot;embed_text&quot;</span>}, next + <span class="tok-number">2</span>);
         }
     }
-    <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Name</span>(word), next);
+    <span class="tok-keyword">return</span> <span class="tok-type">ParsedPrimary</span>(<span class="tok-type">Primary</span>::<span class="tok-type">Name</span>, next);
 }
 </code></pre></article></main>
-<footer class="frame site-footer"><span>RustV 0.0.4 · Reading view</span>
+<footer class="frame site-footer"><span>RustV 0.0.7 · Reading view</span>
 <a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
 <a href="../../../compiled/third-party.txt">SDK notices</a></footer>
 </body></html>

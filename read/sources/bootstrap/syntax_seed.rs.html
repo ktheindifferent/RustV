@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
-<title>bootstrap/syntax_seed.rs · RustV 0.0.4</title>
+<title>bootstrap/syntax_seed.rs · RustV 0.0.7</title>
 <link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../../../site.css">
 <link rel="stylesheet" href="../../../reading.css">
@@ -15,7 +15,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="mast"><div class="bar frame">
 <a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
-<span class="version">0.0.4</span>
+<span class="version">0.0.7</span>
 <nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
 <a href="../../../index.html#source/bootstrap/syntax_seed.rs" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
 </div></header>
@@ -28,6 +28,7 @@
 <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">enum</span> rv_Statement {
     v_For,
     <span class="tok-method">v_Return</span>(<span class="tok-type">bool</span>),
+    v_Defer,
     v_While,
     v_Loop,
     v_BreakValue,
@@ -53,7 +54,7 @@
     v_Loop,
     <span class="tok-method">v_TryBlock</span>(<span class="tok-type">String</span>),
     v_List,
-    <span class="tok-method">v_Number</span>(<span class="tok-type">String</span>),
+    v_Number,
     <span class="tok-method">v_Negative</span>(<span class="tok-type">String</span>),
     v_Bytes {
         p_value: <span class="tok-type">String</span>,
@@ -69,8 +70,124 @@
         p_right: <span class="tok-type">String</span>,
         p_prefix: <span class="tok-type">bool</span>,
     },
-    <span class="tok-method">v_Name</span>(<span class="tok-type">String</span>),
+    v_Name,
     <span class="tok-method">v_Failure</span>(<span class="tok-type">String</span>),
+}
+
+<span class="tok-comment">// Mirror compiler/transfers.rv. Only a single, unconditional argument may</span>
+<span class="tok-comment">// consume the old binding before the assignment restores it.</span>
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rebind_argument</span>(words: <span class="tok-type">Arc</span>&lt;<span class="tok-type">Vec</span>&lt;<span class="tok-type">String</span>&gt;&gt;, first: usize) -&gt; <span class="tok-type">Option</span>&lt;usize&gt; {
+    <span class="tok-keyword">let</span> word = |i: usize| words.<span class="tok-method">get</span>(i).<span class="tok-method">map_or</span>(<span class="tok-string">&quot;&quot;</span>, <span class="tok-type">String</span>::as_str);
+    <span class="tok-keyword">let</span> identifier = |w: &amp;str| w.<span class="tok-method">starts_with</span>(|c: char| c.<span class="tok-method">is_ascii_alphabetic</span>() || c == &#39;_&#39;);
+    <span class="tok-keyword">let</span> name = <span class="tok-method">word</span>(first + <span class="tok-number">2</span>);
+    <span class="tok-keyword">let</span> target = <span class="tok-method">word</span>(first);
+    <span class="tok-keyword">if</span> !<span class="tok-method">identifier</span>(name) { <span class="tok-keyword">return</span> <span class="tok-type">None</span>; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = first + <span class="tok-number">3</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> found = <span class="tok-type">None</span>;
+    <span class="tok-keyword">if</span> <span class="tok-method">word</span>(pos) == <span class="tok-string">&quot;.&quot;</span> {
+        <span class="tok-keyword">if</span> !<span class="tok-method">identifier</span>(<span class="tok-method">word</span>(pos + <span class="tok-number">1</span>)) { <span class="tok-keyword">return</span> <span class="tok-type">None</span>; }
+        <span class="tok-keyword">if</span> name == target { found = <span class="tok-type">Some</span>(first + <span class="tok-number">2</span>); }
+        pos += <span class="tok-number">2</span>;
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> name == target { <span class="tok-keyword">return</span> <span class="tok-type">None</span>; }
+    <span class="tok-keyword">if</span> <span class="tok-method">word</span>(pos) != <span class="tok-string">&quot;(&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">None</span>; }
+    pos += <span class="tok-number">1</span>;
+    <span class="tok-keyword">while</span> <span class="tok-method">word</span>(pos) != <span class="tok-string">&quot;)&quot;</span> {
+        <span class="tok-keyword">let</span> arg = <span class="tok-method">word</span>(pos);
+        <span class="tok-keyword">if</span> arg == <span class="tok-string">&quot;(&quot;</span> &amp;&amp; <span class="tok-method">word</span>(pos + <span class="tok-number">1</span>) == <span class="tok-string">&quot;)&quot;</span> {
+            pos += <span class="tok-number">2</span>;
+        } <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">if</span> !<span class="tok-method">identifier</span>(arg) &amp;&amp; !arg.<span class="tok-method">starts_with</span>(|c: char| c.<span class="tok-method">is_ascii_digit</span>() || c == &#39;<span class="tok-string">&quot;&#39;) { return None; }</span>
+            <span class="tok-keyword">if</span> arg == target &amp;&amp; found.<span class="tok-method">replace</span>(pos).<span class="tok-method">is_some</span>() { <span class="tok-keyword">return</span> <span class="tok-type">None</span>; }
+            pos += <span class="tok-number">1</span>;
+        }
+        <span class="tok-keyword">if</span> <span class="tok-method">word</span>(pos) == <span class="tok-string">&quot;)&quot;</span> { <span class="tok-keyword">break</span>; }
+        <span class="tok-keyword">if</span> <span class="tok-method">word</span>(pos) != <span class="tok-string">&quot;,&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">None</span>; }
+        pos += <span class="tok-number">1</span>;
+    }
+    pos += <span class="tok-number">1</span>;
+    <span class="tok-keyword">if</span> <span class="tok-method">word</span>(pos) == <span class="tok-string">&quot;?&quot;</span> { pos += <span class="tok-number">1</span>; }
+    found.<span class="tok-method">filter</span>(|_| <span class="tok-method">word</span>(pos) == <span class="tok-string">&quot;;&quot;</span>)
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">final_input</span>(words: <span class="tok-type">Arc</span>&lt;<span class="tok-type">Vec</span>&lt;<span class="tok-type">String</span>&gt;&gt;, first: usize, block: usize) -&gt; <span class="tok-type">Option</span>&lt;usize&gt; {
+    <span class="tok-keyword">let</span> word = |i: usize| words.<span class="tok-method">get</span>(i).<span class="tok-type">map</span>(<span class="tok-type">String</span>::as_str);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> input = first + <span class="tok-number">3</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> next;
+    <span class="tok-keyword">if</span> <span class="tok-method">word</span>(first)? == <span class="tok-string">&quot;let&quot;</span> {
+        <span class="tok-keyword">if</span> <span class="tok-method">word</span>(first + <span class="tok-number">1</span>)? == <span class="tok-string">&quot;mut&quot;</span> { input += <span class="tok-number">1</span>; }
+        <span class="tok-keyword">if</span> <span class="tok-method">word</span>(input - <span class="tok-number">1</span>)? != <span class="tok-string">&quot;=&quot;</span> || <span class="tok-method">word</span>(input + <span class="tok-number">1</span>)? != <span class="tok-string">&quot;;&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">None</span>; }
+        next = input + <span class="tok-number">2</span>;
+    } <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">if</span> <span class="tok-method">word</span>(first + <span class="tok-number">1</span>)? != <span class="tok-string">&quot;(&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">None</span>; }
+        <span class="tok-keyword">while</span> <span class="tok-method">word</span>(input)? == <span class="tok-string">&quot;.&quot;</span> { input += <span class="tok-number">2</span>; }
+        <span class="tok-keyword">if</span> <span class="tok-method">word</span>(input)? != <span class="tok-string">&quot;,&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">None</span>; }
+        input += <span class="tok-number">1</span>;
+        <span class="tok-keyword">if</span> <span class="tok-method">word</span>(input + <span class="tok-number">1</span>)? == <span class="tok-string">&quot;,&quot;</span> &amp;&amp; <span class="tok-method">word</span>(input + <span class="tok-number">2</span>)? != <span class="tok-string">&quot;)&quot;</span> { input += <span class="tok-number">2</span>; }
+        <span class="tok-keyword">if</span> <span class="tok-method">word</span>(input)? == <span class="tok-method">word</span>(first + <span class="tok-number">2</span>)? { <span class="tok-keyword">return</span> <span class="tok-type">None</span>; }
+        next = input + <span class="tok-number">1</span>;
+        <span class="tok-keyword">if</span> <span class="tok-method">word</span>(next)? == <span class="tok-string">&quot;,&quot;</span> { next += <span class="tok-number">1</span>; }
+        <span class="tok-keyword">if</span> <span class="tok-method">word</span>(next)? != <span class="tok-string">&quot;)&quot;</span> || <span class="tok-method">word</span>(next + <span class="tok-number">1</span>)? != <span class="tok-string">&quot;;&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-type">None</span>; }
+        next += <span class="tok-number">2</span>;
+    }
+    <span class="tok-keyword">let</span> name = <span class="tok-method">word</span>(input)?;
+    <span class="tok-keyword">if</span> !name.<span class="tok-method">starts_with</span>(|c: char| c.<span class="tok-method">is_ascii_alphabetic</span>() || c == &#39;_&#39;) { <span class="tok-keyword">return</span> <span class="tok-type">None</span>; }
+    <span class="tok-keyword">if</span> block != <span class="tok-number">0</span> {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> <span class="tok-keyword">local</span> = <span class="tok-number">false</span>;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> (block.<span class="tok-method">max</span>(first.<span class="tok-method">saturating_sub</span>(<span class="tok-number">64</span>))..first).<span class="tok-method">rev</span>() {
+            <span class="tok-keyword">if</span> matches!(<span class="tok-method">word</span>(i)?, <span class="tok-string">&quot;{&quot;</span> | <span class="tok-string">&quot;@{&quot;</span> | <span class="tok-string">&quot;}&quot;</span> | <span class="tok-string">&quot;|&quot;</span> | <span class="tok-string">&quot;||&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-type">None</span>; }
+            <span class="tok-keyword">if</span> <span class="tok-method">word</span>(i)? == name &amp;&amp; <span class="tok-method">word</span>(i + <span class="tok-number">1</span>)? == <span class="tok-string">&quot;=&quot;</span>
+                &amp;&amp; (i &gt; block &amp;&amp; <span class="tok-method">word</span>(i - <span class="tok-number">1</span>)? == <span class="tok-string">&quot;let&quot;</span>
+                    || i &gt;= block + <span class="tok-number">2</span> &amp;&amp; <span class="tok-method">word</span>(i - <span class="tok-number">2</span>)? == <span class="tok-string">&quot;let&quot;</span> &amp;&amp; <span class="tok-method">word</span>(i - <span class="tok-number">1</span>)? == <span class="tok-string">&quot;mut&quot;</span>)
+            {
+                <span class="tok-keyword">local</span> = <span class="tok-number">true</span>;
+                <span class="tok-keyword">break</span>;
+            }
+        }
+        <span class="tok-keyword">if</span> !<span class="tok-keyword">local</span> { <span class="tok-keyword">return</span> <span class="tok-type">None</span>; }
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> next..=input + <span class="tok-number">64</span> {
+        <span class="tok-keyword">match</span> <span class="tok-method">word</span>(i)? {
+            token <span class="tok-keyword">if</span> token == name =&gt; <span class="tok-keyword">return</span> <span class="tok-type">None</span>,
+            <span class="tok-string">&quot;}&quot;</span> =&gt; <span class="tok-keyword">return</span> <span class="tok-type">Some</span>(input),
+            <span class="tok-string">&quot;{&quot;</span> | <span class="tok-string">&quot;@{&quot;</span> | <span class="tok-string">&quot;spawn&quot;</span> | <span class="tok-string">&quot;fn&quot;</span> | <span class="tok-string">&quot;|&quot;</span> | <span class="tok-string">&quot;||&quot;</span> =&gt; <span class="tok-keyword">return</span> <span class="tok-type">None</span>,
+            _ =&gt; (),
+        }
+    }
+    <span class="tok-type">None</span>
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">return_end</span>(words: <span class="tok-type">Arc</span>&lt;<span class="tok-type">Vec</span>&lt;<span class="tok-type">String</span>&gt;&gt;, open: usize, explicit: <span class="tok-type">bool</span>) -&gt; usize {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> depth = <span class="tok-number">1</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> value = <span class="tok-number">true</span>;
+    <span class="tok-keyword">for</span> pos <span class="tok-keyword">in</span> open + <span class="tok-number">1</span>..words.<span class="tok-method">len</span>().<span class="tok-method">min</span>(open + <span class="tok-number">65</span>) {
+        <span class="tok-keyword">match</span> words[pos].<span class="tok-method">as_str</span>() {
+            <span class="tok-string">&quot;(&quot;</span> =&gt; { depth += <span class="tok-number">1</span>; value = <span class="tok-number">true</span>; }
+            <span class="tok-string">&quot;)&quot;</span> <span class="tok-keyword">if</span> depth == <span class="tok-number">1</span> =&gt; {
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> end = pos + <span class="tok-number">1</span>;
+                <span class="tok-keyword">if</span> matches!(&amp;words[end..], [dot, slot, ..] <span class="tok-keyword">if</span> dot == <span class="tok-string">&quot;.&quot;</span> &amp;&amp; slot.<span class="tok-method">starts_with</span>(|c: char| c.<span class="tok-method">is_ascii_digit</span>())) {
+                    end += <span class="tok-number">2</span>;
+                }
+                <span class="tok-keyword">let</span> tail = &amp;words[end..];
+                <span class="tok-keyword">if</span> explicit &amp;&amp; matches!(tail, [semi, end, ..] <span class="tok-keyword">if</span> semi == <span class="tok-string">&quot;;&quot;</span> &amp;&amp; end == <span class="tok-string">&quot;}&quot;</span>)
+                    || !explicit &amp;&amp; tail.<span class="tok-method">first</span>().<span class="tok-method">is_some_and</span>(|token| token == <span class="tok-string">&quot;}&quot;</span>)
+                {
+                    <span class="tok-keyword">return</span> end;
+                }
+                <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+            }
+            <span class="tok-string">&quot;)&quot;</span> <span class="tok-keyword">if</span> depth &gt; <span class="tok-number">1</span> =&gt; { depth -= <span class="tok-number">1</span>; value = <span class="tok-number">false</span>; }
+            <span class="tok-string">&quot;.&quot;</span> <span class="tok-keyword">if</span> !value &amp;&amp; words.<span class="tok-method">get</span>(pos + <span class="tok-number">1</span>).<span class="tok-method">is_some_and</span>(|w| w.<span class="tok-method">starts_with</span>(
+                |c: char| c.<span class="tok-method">is_ascii_alphanumeric</span>() || c == &#39;_&#39;)) &amp;&amp; !words.<span class="tok-method">get</span>(pos + <span class="tok-number">2</span>).<span class="tok-method">is_some_and</span>(|w| w == <span class="tok-string">&quot;(&quot;</span>) =&gt; value = <span class="tok-number">true</span>,
+            <span class="tok-string">&quot;,&quot;</span> =&gt; value = <span class="tok-number">true</span>,
+            <span class="tok-string">&quot;+&quot;</span> | <span class="tok-string">&quot;-&quot;</span> <span class="tok-keyword">if</span> !value =&gt; value = <span class="tok-number">true</span>,
+            <span class="tok-string">&quot;:&quot;</span> <span class="tok-keyword">if</span> words[pos - <span class="tok-number">1</span>] == <span class="tok-string">&quot;:&quot;</span> || words.<span class="tok-method">get</span>(pos + <span class="tok-number">1</span>).<span class="tok-method">is_some_and</span>(|w| w == <span class="tok-string">&quot;:&quot;</span>) =&gt; value = <span class="tok-number">true</span>,
+            word <span class="tok-keyword">if</span> value &amp;&amp; word.<span class="tok-method">starts_with</span>(|c: char| c.<span class="tok-method">is_ascii_alphanumeric</span>() || c == &#39;_&#39; || c == &#39;<span class="tok-string">&quot;&#39;) =&gt; {</span>
+                value = <span class="tok-number">false</span>;
+            }
+            _ =&gt; <span class="tok-keyword">return</span> <span class="tok-number">0</span>,
+        }
+    }
+    <span class="tok-number">0</span>
 }
 
 <span class="tok-keyword">fn</span> <span class="tok-method">assignment</span>(words: &amp;[<span class="tok-type">String</span>]) -&gt; <span class="tok-type">bool</span> {
@@ -97,6 +214,7 @@
     words
         .<span class="tok-method">get</span>(next)
         .<span class="tok-method">is_some_and</span>(|word| matches!(word.<span class="tok-method">as_str</span>(), <span class="tok-string">&quot;=&quot;</span> | <span class="tok-string">&quot;+=&quot;</span> | <span class="tok-string">&quot;-=&quot;</span> | <span class="tok-string">&quot;*=&quot;</span> | <span class="tok-string">&quot;/=&quot;</span> | <span class="tok-string">&quot;%=&quot;</span>))
+        || words.<span class="tok-method">get</span>(next..).<span class="tok-method">and_then</span>(super::bit_assignment).<span class="tok-method">is_some</span>()
 }
 
 <span class="tok-keyword">fn</span> <span class="tok-method">expected</span>(word: &amp;str, target: &amp;str) -&gt; <span class="tok-type">String</span> {
@@ -118,6 +236,7 @@
     <span class="tok-keyword">let</span> next = pos + <span class="tok-number">1</span>;
     <span class="tok-keyword">match</span> word {
         <span class="tok-string">&quot;for&quot;</span> =&gt; (v_For, pos),
+        <span class="tok-string">&quot;defer&quot;</span> =&gt; (v_Defer, next),
         <span class="tok-string">&quot;return&quot;</span> <span class="tok-keyword">if</span> <span class="tok-method">at</span>(next) == <span class="tok-string">&quot;;&quot;</span> =&gt; (<span class="tok-method">v_Return</span>(<span class="tok-number">false</span>), next + <span class="tok-number">1</span>),
         <span class="tok-string">&quot;return&quot;</span> =&gt; (<span class="tok-method">v_Return</span>(<span class="tok-number">true</span>), next),
         <span class="tok-string">&quot;while&quot;</span> =&gt; (v_While, next),
@@ -229,7 +348,7 @@
         <span class="tok-string">&quot;(&quot;</span> =&gt; (v_Group, next),
         <span class="tok-string">&quot;!&quot;</span> =&gt; <span class="tok-method">wrap</span>(<span class="tok-string">&quot;(!{ let operand: bool = &quot;</span>, <span class="tok-string">&quot;; operand })&quot;</span>, <span class="tok-number">true</span>),
         <span class="tok-string">&quot;~&quot;</span> =&gt; <span class="tok-method">wrap</span>(<span class="tok-string">&quot;(!RvInteger::bits(&quot;</span>, <span class="tok-string">&quot;))&quot;</span>, <span class="tok-number">true</span>),
-        <span class="tok-string">&quot;-&quot;</span> <span class="tok-keyword">if</span> after.<span class="tok-method">starts_with</span>(|c: char| c.<span class="tok-method">is_ascii_digit</span>()) &amp;&amp; after.<span class="tok-method">ends_with</span>(<span class="tok-string">&quot;i64&quot;</span>) =&gt; {
+        <span class="tok-string">&quot;-&quot;</span> <span class="tok-keyword">if</span> after.<span class="tok-method">starts_with</span>(|c: char| c.<span class="tok-method">is_ascii_digit</span>()) &amp;&amp; super::super::integers::<span class="tok-type">Integer</span>::<span class="tok-method">literal</span>(after).signed =&gt; {
             (<span class="tok-method">v_Negative</span>(after.<span class="tok-method">into</span>()), next + <span class="tok-number">1</span>)
         }
         <span class="tok-string">&quot;-&quot;</span> =&gt; <span class="tok-method">wrap</span>(<span class="tok-string">&quot;(-&quot;</span>, <span class="tok-string">&quot;)&quot;</span>, <span class="tok-number">true</span>),
@@ -249,7 +368,7 @@
             };
             (<span class="tok-method">v_Code</span>(value), next)
         }
-        _ <span class="tok-keyword">if</span> word.<span class="tok-method">starts_with</span>(|c: char| c.<span class="tok-method">is_ascii_digit</span>()) =&gt; (<span class="tok-method">v_Number</span>(word.<span class="tok-method">into</span>()), next),
+        _ <span class="tok-keyword">if</span> word.<span class="tok-method">starts_with</span>(|c: char| c.<span class="tok-method">is_ascii_digit</span>()) =&gt; (v_Number, next),
         <span class="tok-string">&quot;b&quot;</span> | <span class="tok-string">&quot;hex&quot;</span> <span class="tok-keyword">if</span> after.<span class="tok-method">starts_with</span>(&#39;<span class="tok-string">&quot;&#39;) =&gt; (</span>
             v_Bytes {
                 p_value: after.<span class="tok-method">into</span>(),
@@ -257,8 +376,8 @@
             },
             next + <span class="tok-number">1</span>,
         ),
-        <span class="tok-string">&quot;map&quot;</span> | <span class="tok-string">&quot;set&quot;</span> <span class="tok-keyword">if</span> !bound &amp;&amp; after == <span class="tok-string">&quot;[&quot;</span> =&gt; (<span class="tok-method">v_Collection</span>(word.<span class="tok-method">into</span>()), next),
-        <span class="tok-string">&quot;list&quot;</span> | <span class="tok-string">&quot;map&quot;</span> | <span class="tok-string">&quot;set&quot;</span> <span class="tok-keyword">if</span> <span class="tok-method">collection</span>(&amp;words[next..], bound) =&gt; {
+        <span class="tok-string">&quot;map&quot;</span> | <span class="tok-string">&quot;set&quot;</span> | <span class="tok-string">&quot;array&quot;</span> <span class="tok-keyword">if</span> !bound &amp;&amp; after == <span class="tok-string">&quot;[&quot;</span> =&gt; (<span class="tok-method">v_Collection</span>(word.<span class="tok-method">into</span>()), next),
+        <span class="tok-string">&quot;list&quot;</span> | <span class="tok-string">&quot;map&quot;</span> | <span class="tok-string">&quot;set&quot;</span> | <span class="tok-string">&quot;array&quot;</span> <span class="tok-keyword">if</span> <span class="tok-method">collection</span>(&amp;words[next..], bound) =&gt; {
             (<span class="tok-method">v_Collection</span>(word.<span class="tok-method">into</span>()), next)
         }
         _ <span class="tok-keyword">if</span> after == <span class="tok-string">&quot;(&quot;</span> =&gt; <span class="tok-keyword">match</span> word {
@@ -284,9 +403,9 @@
                 },
                 next + <span class="tok-number">2</span>,
             ),
-            _ =&gt; (<span class="tok-method">v_Name</span>(word.<span class="tok-method">into</span>()), next),
+            _ =&gt; (v_Name, next),
         },
-        _ =&gt; (<span class="tok-method">v_Name</span>(word.<span class="tok-method">into</span>()), next),
+        _ =&gt; (v_Name, next),
     }
 }
 
@@ -414,8 +533,144 @@
         <span class="tok-type">Ok</span>(name) =&gt; (<span class="tok-method">v_Short</span>(name), start + <span class="tok-number">1</span>),
     }
 }
+
+<span class="tok-comment">// Mirror compiler/callbacks.rv without using the bootstrapped parser.</span>
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">callback_value</span>(
+    words: <span class="tok-type">Arc</span>&lt;<span class="tok-type">Vec</span>&lt;<span class="tok-type">String</span>&gt;&gt;, first: usize, <span class="tok-keyword">local</span>: <span class="tok-type">bool</span>, declared: <span class="tok-type">bool</span>, factory: <span class="tok-type">bool</span>,
+) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> <span class="tok-type">Some</span>((name, <span class="tok-keyword">mut</span> tail)) = words.<span class="tok-method">get</span>(first..).<span class="tok-method">and_then</span>(|rest| rest.<span class="tok-method">split_first</span>()) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span> };
+    <span class="tok-keyword">match</span> name.<span class="tok-method">as_str</span>() {
+        <span class="tok-string">&quot;|&quot;</span> | <span class="tok-string">&quot;||&quot;</span> =&gt; <span class="tok-keyword">return</span> <span class="tok-number">false</span>,
+        <span class="tok-string">&quot;if&quot;</span> | <span class="tok-string">&quot;match&quot;</span> | <span class="tok-string">&quot;(&quot;</span> =&gt; <span class="tok-keyword">return</span> <span class="tok-number">true</span>,
+        _ =&gt; {}
+    }
+    <span class="tok-keyword">let</span> qualified = tail.<span class="tok-method">first</span>().<span class="tok-method">is_some_and</span>(|token| token == <span class="tok-string">&quot;.&quot;</span>);
+    <span class="tok-keyword">if</span> qualified { tail = tail.<span class="tok-method">get</span>(<span class="tok-number">2</span>..).<span class="tok-method">unwrap_or_default</span>(); }
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> [a, b, open, rest @ ..] = tail {
+        <span class="tok-keyword">if</span> a == <span class="tok-string">&quot;:&quot;</span> &amp;&amp; b == <span class="tok-string">&quot;:&quot;</span> &amp;&amp; open == <span class="tok-string">&quot;&lt;&quot;</span> {
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> depth = <span class="tok-number">1</span>;
+            tail = &amp;[];
+            <span class="tok-keyword">for</span> (i, token) <span class="tok-keyword">in</span> rest.<span class="tok-method">iter</span>().<span class="tok-method">enumerate</span>() {
+                <span class="tok-keyword">match</span> token.<span class="tok-method">as_str</span>() {
+                    <span class="tok-string">&quot;&lt;&quot;</span> =&gt; depth += <span class="tok-number">1</span>,
+                    <span class="tok-string">&quot;&gt;&quot;</span> <span class="tok-keyword">if</span> i == <span class="tok-number">0</span> || rest[i - <span class="tok-number">1</span>] != <span class="tok-string">&quot;-&quot;</span> =&gt; depth -= <span class="tok-number">1</span>,
+                    _ =&gt; <span class="tok-keyword">continue</span>,
+                }
+                <span class="tok-keyword">if</span> depth == <span class="tok-number">0</span> {
+                    tail = &amp;rest[i + <span class="tok-number">1</span>..];
+                    <span class="tok-keyword">break</span>;
+                }
+            }
+        }
+    }
+    <span class="tok-keyword">let</span> next = tail.<span class="tok-method">first</span>().<span class="tok-type">map</span>(<span class="tok-type">String</span>::as_str);
+    <span class="tok-keyword">if</span> !qualified &amp;&amp; declared &amp;&amp; matches!(next, <span class="tok-type">Some</span>(<span class="tok-string">&quot;,&quot;</span> | <span class="tok-string">&quot;)&quot;</span>)) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">if</span> <span class="tok-keyword">local</span> { <span class="tok-keyword">return</span> <span class="tok-number">true</span>; }
+    <span class="tok-keyword">if</span> qualified { <span class="tok-keyword">return</span> next == <span class="tok-type">Some</span>(<span class="tok-string">&quot;(&quot;</span>); }
+    <span class="tok-keyword">if</span> next != <span class="tok-type">Some</span>(<span class="tok-string">&quot;(&quot;</span>) { <span class="tok-keyword">return</span> next == <span class="tok-type">Some</span>(<span class="tok-string">&quot;[&quot;</span>); }
+    <span class="tok-keyword">if</span> factory { <span class="tok-keyword">return</span> <span class="tok-number">true</span>; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> depth = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> (i, token) <span class="tok-keyword">in</span> tail.<span class="tok-method">iter</span>().<span class="tok-method">enumerate</span>() {
+        <span class="tok-keyword">match</span> token.<span class="tok-method">as_str</span>() {
+            <span class="tok-string">&quot;(&quot;</span> =&gt; depth += <span class="tok-number">1</span>,
+            <span class="tok-string">&quot;)&quot;</span> =&gt; depth -= <span class="tok-number">1</span>,
+            _ =&gt; <span class="tok-keyword">continue</span>,
+        }
+        <span class="tok-keyword">if</span> depth == <span class="tok-number">0</span> {
+            <span class="tok-keyword">return</span> tail.<span class="tok-method">get</span>(i + <span class="tok-number">1</span>).<span class="tok-method">is_some_and</span>(|s| matches!(s.<span class="tok-method">as_str</span>(), <span class="tok-string">&quot;[&quot;</span> | <span class="tok-string">&quot;.&quot;</span> | <span class="tok-string">&quot;?&quot;</span> | <span class="tok-string">&quot;(&quot;</span>));
+        }
+    }
+    <span class="tok-number">false</span>
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">callback_once</span>(words: <span class="tok-type">Arc</span>&lt;<span class="tok-type">Vec</span>&lt;<span class="tok-type">String</span>&gt;&gt;, body: usize, at: usize, name: &amp;str) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> body &gt;= at || at &gt;= words.<span class="tok-method">len</span>() || words[body] != <span class="tok-string">&quot;{&quot;</span> || words[at] != name {
+        <span class="tok-keyword">return</span> <span class="tok-number">false</span>;
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> depth = <span class="tok-number">1</span>;
+    <span class="tok-keyword">for</span> (index, token) <span class="tok-keyword">in</span> words.<span class="tok-method">iter</span>().<span class="tok-method">enumerate</span>().<span class="tok-method">skip</span>(body + <span class="tok-number">1</span>) {
+        <span class="tok-keyword">match</span> token.<span class="tok-method">as_str</span>() {
+            <span class="tok-string">&quot;{&quot;</span> =&gt; depth += <span class="tok-number">1</span>,
+            <span class="tok-string">&quot;}&quot;</span> =&gt; {
+                depth -= <span class="tok-number">1</span>;
+                <span class="tok-keyword">if</span> depth == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> index &gt; at; }
+            }
+            <span class="tok-string">&quot;while&quot;</span> | <span class="tok-string">&quot;for&quot;</span> | <span class="tok-string">&quot;loop&quot;</span> <span class="tok-keyword">if</span> index &lt; at =&gt; <span class="tok-keyword">return</span> <span class="tok-number">false</span>,
+            _ <span class="tok-keyword">if</span> index != at &amp;&amp; token == name =&gt; <span class="tok-keyword">return</span> <span class="tok-number">false</span>,
+            _ <span class="tok-keyword">if</span> token.<span class="tok-method">contains</span>(&#39;{&#39;) &amp;&amp; token.<span class="tok-method">contains</span>(name) =&gt; <span class="tok-keyword">return</span> <span class="tok-number">false</span>,
+            _ =&gt; {}
+        }
+    }
+    <span class="tok-number">false</span>
+}
+
+<span class="tok-comment">// Seed counterpart of local_list in compiler/transfers.rv.</span>
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">local_list</span>(words: <span class="tok-type">Arc</span>&lt;<span class="tok-type">Vec</span>&lt;<span class="tok-type">String</span>&gt;&gt;, name: usize, first: usize) -&gt; <span class="tok-type">Option</span>&lt;usize&gt; {
+    <span class="tok-keyword">let</span> target = &amp;words[name];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> depth = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pushed = <span class="tok-number">false</span>;
+    <span class="tok-keyword">let</span> token = |i: usize| words.<span class="tok-method">get</span>(i).<span class="tok-method">map_or</span>(<span class="tok-string">&quot;&quot;</span>, <span class="tok-type">String</span>::as_str);
+    <span class="tok-keyword">for</span> pos <span class="tok-keyword">in</span> first..words.<span class="tok-method">len</span>().<span class="tok-method">min</span>(first + <span class="tok-number">384</span>) {
+        <span class="tok-keyword">match</span> <span class="tok-method">token</span>(pos) {
+            <span class="tok-string">&quot;}&quot;</span> <span class="tok-keyword">if</span> depth == <span class="tok-number">0</span> =&gt; <span class="tok-keyword">return</span> pushed.<span class="tok-method">then_some</span>(pos),
+            <span class="tok-string">&quot;}&quot;</span> =&gt; depth -= <span class="tok-number">1</span>,
+            <span class="tok-string">&quot;{&quot;</span> =&gt; depth += <span class="tok-number">1</span>,
+            <span class="tok-string">&quot;||&quot;</span> | <span class="tok-string">&quot;|&quot;</span> | <span class="tok-string">&quot;spawn&quot;</span> | <span class="tok-string">&quot;@{&quot;</span> =&gt; <span class="tok-keyword">return</span> <span class="tok-type">None</span>,
+            <span class="tok-string">&quot;push&quot;</span> | <span class="tok-string">&quot;list_len&quot;</span> <span class="tok-keyword">if</span> <span class="tok-method">token</span>(pos + <span class="tok-number">1</span>) != <span class="tok-string">&quot;(&quot;</span> =&gt; <span class="tok-keyword">return</span> <span class="tok-type">None</span>,
+            word <span class="tok-keyword">if</span> word == target =&gt; {
+                <span class="tok-keyword">let</span> prev = <span class="tok-method">token</span>(pos - <span class="tok-number">1</span>);
+                <span class="tok-keyword">let</span> next = <span class="tok-method">token</span>(pos + <span class="tok-number">1</span>);
+                <span class="tok-keyword">let</span> simple = prev == <span class="tok-string">&quot;(&quot;</span> &amp;&amp; !matches!(<span class="tok-method">token</span>(pos - <span class="tok-number">3</span>), <span class="tok-string">&quot;.&quot;</span> | <span class="tok-string">&quot;:&quot;</span>);
+                <span class="tok-keyword">if</span> simple &amp;&amp; <span class="tok-method">token</span>(pos - <span class="tok-number">2</span>) == <span class="tok-string">&quot;push&quot;</span> &amp;&amp; next == <span class="tok-string">&quot;,&quot;</span> {
+                    pushed = <span class="tok-number">true</span>;
+                } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> simple &amp;&amp; <span class="tok-method">token</span>(pos - <span class="tok-number">2</span>) == <span class="tok-string">&quot;list_len&quot;</span> &amp;&amp; next == <span class="tok-string">&quot;)&quot;</span> {
+                    <span class="tok-comment">// A length read.</span>
+                } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> next == <span class="tok-string">&quot;[&quot;</span> &amp;&amp; !simple &amp;&amp; prev != <span class="tok-string">&quot;.&quot;</span> {
+                    <span class="tok-keyword">let</span> op = <span class="tok-method">token</span>(pos + <span class="tok-number">3</span>);
+                    <span class="tok-keyword">if</span> op != <span class="tok-string">&quot;]&quot;</span>
+                        &amp;&amp; (!matches!(op, <span class="tok-string">&quot;+&quot;</span> | <span class="tok-string">&quot;-&quot;</span> | <span class="tok-string">&quot;&amp;&quot;</span> | <span class="tok-string">&quot;%&quot;</span>)
+                            || !<span class="tok-method">token</span>(pos + <span class="tok-number">4</span>).<span class="tok-method">as_bytes</span>().<span class="tok-method">first</span>()?.<span class="tok-method">is_ascii_digit</span>()
+                            || <span class="tok-method">token</span>(pos + <span class="tok-number">5</span>) != <span class="tok-string">&quot;]&quot;</span>)
+                    {
+                        <span class="tok-keyword">return</span> <span class="tok-type">None</span>;
+                    }
+                    <span class="tok-keyword">let</span> lead = <span class="tok-method">token</span>(pos + <span class="tok-number">2</span>).<span class="tok-method">as_bytes</span>().<span class="tok-method">first</span>()?;
+                    <span class="tok-keyword">if</span> !(lead.<span class="tok-method">is_ascii_alphanumeric</span>() || *lead == b&#39;_&#39;) || <span class="tok-method">assignment</span>(&amp;words[pos..])
+                    {
+                        <span class="tok-keyword">return</span> <span class="tok-type">None</span>;
+                    }
+                } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> pushed
+                    &amp;&amp; depth == <span class="tok-number">0</span>
+                    &amp;&amp; matches!(prev, <span class="tok-string">&quot;}&quot;</span> | <span class="tok-string">&quot;;&quot;</span> | <span class="tok-string">&quot;return&quot;</span>)
+                    &amp;&amp; (next == <span class="tok-string">&quot;}&quot;</span> || (next == <span class="tok-string">&quot;;&quot;</span> &amp;&amp; <span class="tok-method">token</span>(pos + <span class="tok-number">2</span>) == <span class="tok-string">&quot;}&quot;</span>))
+                {
+                    <span class="tok-keyword">return</span> <span class="tok-type">Some</span>(pos);
+                } <span class="tok-keyword">else</span> {
+                    <span class="tok-keyword">return</span> <span class="tok-type">None</span>;
+                }
+            }
+            _ =&gt; (),
+        }
+    }
+    <span class="tok-type">None</span>
+}
+
+<span class="tok-comment">// Seed equivalent of compiler/arrays.rv for explicit length arguments.</span>
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">length_argument_end</span>(words: <span class="tok-type">Arc</span>&lt;<span class="tok-type">Vec</span>&lt;<span class="tok-type">String</span>&gt;&gt;, start: usize) -&gt; usize {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> depth = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> (i, word) <span class="tok-keyword">in</span> words.<span class="tok-method">iter</span>().<span class="tok-method">enumerate</span>().<span class="tok-method">skip</span>(start) {
+        <span class="tok-keyword">match</span> word.<span class="tok-method">as_str</span>() {
+            <span class="tok-string">&quot;(&quot;</span> =&gt; depth += <span class="tok-number">1</span>,
+            <span class="tok-string">&quot;)&quot;</span> | <span class="tok-string">&quot;&gt;&quot;</span> | <span class="tok-string">&quot;,&quot;</span> <span class="tok-keyword">if</span> depth == <span class="tok-number">0</span> =&gt; <span class="tok-keyword">return</span> i,
+            <span class="tok-string">&quot;)&quot;</span> =&gt; depth -= <span class="tok-number">1</span>,
+            <span class="tok-string">&quot;;&quot;</span> | <span class="tok-string">&quot;}&quot;</span> =&gt; <span class="tok-keyword">return</span> i,
+            _ =&gt; (),
+        }
+    }
+    words.<span class="tok-method">len</span>()
+}
 </code></pre></article></main>
-<footer class="frame site-footer"><span>RustV 0.0.4 · Reading view</span>
+<footer class="frame site-footer"><span>RustV 0.0.7 · Reading view</span>
 <a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
 <a href="../../../compiled/third-party.txt">SDK notices</a></footer>
 </body></html>
