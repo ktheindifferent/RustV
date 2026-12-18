@@ -433,19 +433,26 @@ fn finish_lockfile(pending: &Path, source: &Path, before: Option<&[u8]>) -> Resu
     .map_err(|e| format!("{}: {e}", source.display()))
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    all(target_os = "linux", not(target_env = "musl")),
+    all(
+        target_os = "linux",
+        target_env = "musl",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    target_os = "macos"
+))]
 fn rename_new(pending: &Path, source: &Path) -> std::io::Result<()> {
-    use std::{
-        ffi::{c_char, CString},
-        os::unix::ffi::OsStrExt,
-    };
+    #[cfg(any(target_os = "macos", not(target_env = "musl")))]
+    use std::ffi::c_char;
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
     let path = |p: &Path| {
         CString::new(p.as_os_str().as_bytes())
             .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL in path"))
     };
     let old = path(pending)?;
     let new = path(source)?;
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(target_env = "musl")))]
     unsafe extern "C" {
         fn renameat2(
             olddir: i32,
@@ -455,13 +462,21 @@ fn rename_new(pending: &Path, source: &Path) -> std::io::Result<()> {
             flags: u32,
         ) -> i32;
     }
+    #[cfg(all(target_os = "linux", target_env = "musl"))]
+    unsafe extern "C" {
+        fn syscall(number: std::ffi::c_long, ...) -> std::ffi::c_long;
+    }
     #[cfg(target_os = "macos")]
     unsafe extern "C" {
         fn renamex_np(old: *const c_char, new: *const c_char, flags: u32) -> i32;
     }
     // Both paths are NUL-terminated and remain alive for the system call.
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(target_env = "musl")))]
     let result = unsafe { renameat2(-100, old.as_ptr(), -100, new.as_ptr(), 1) };
+    #[cfg(all(target_os = "linux", target_env = "musl", target_arch = "x86_64"))]
+    let result = unsafe { syscall(316, -100, old.as_ptr(), -100, new.as_ptr(), 1u32) };
+    #[cfg(all(target_os = "linux", target_env = "musl", target_arch = "aarch64"))]
+    let result = unsafe { syscall(276, -100, old.as_ptr(), -100, new.as_ptr(), 1u32) };
     #[cfg(target_os = "macos")]
     let result = unsafe { renamex_np(old.as_ptr(), new.as_ptr(), 4) };
     if result == 0 {
@@ -504,7 +519,16 @@ fn rename_new(pending: &Path, source: &Path) -> std::io::Result<()> {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(
+    all(target_os = "linux", not(target_env = "musl")),
+    all(
+        target_os = "linux",
+        target_env = "musl",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    target_os = "macos",
+    windows
+)))]
 fn rename_new(pending: &Path, source: &Path) -> std::io::Result<()> {
     fs::hard_link(pending, source)
 }
@@ -571,7 +595,11 @@ fn cargo(action: &str, project: &Path, args: &[OsString]) -> Result<(), String> 
     let work = if let Some(stage) = &stage {
         stage.root.clone()
     } else {
-        let work = env::temp_dir().join(format!("rustv-cargo-{}", std::process::id()));
+        let temp = env::temp_dir();
+        let temp = temp
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", temp.display()))?;
+        let work = temp.join(format!("rustv-cargo-{}", std::process::id()));
         convert(&project, Some(&work), Conversion::Stage(None), false)?;
         workspace::rebase_temporary(&project, &work)?;
         work

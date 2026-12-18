@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Exercise the real driver, a native Cargo entry point and a RustV module."""
 from pathlib import Path
+import errno
 import json
 import os
 import shutil
@@ -10,7 +11,7 @@ import tempfile
 
 
 def main(compiler):
-    def project(*args, fail=False, raw=False, stderr=False, jobs=None, temp=None):
+    def project(*args, fail=False, raw=False, stderr=False, jobs=None, temp=None, cwd=None):
         env = os.environ.copy()
         env["RUSTV_RAW_ERRORS"] = "1" if raw else "0"
         if jobs is not None:
@@ -19,7 +20,7 @@ def main(compiler):
             env["TMPDIR"] = str(temp)
         if args[0] == "test":
             env["CARGO_TARGET_DIR"] = str(root / "unrelated cache")
-        run = subprocess.run([compiler, "project", *args], env=env, capture_output=True)
+        run = subprocess.run([compiler, "project", *args], env=env, cwd=cwd, capture_output=True)
         assert (run.returncode != 0) == fail, (args, run.stdout, run.stderr)
         return run.stderr if fail or stderr else run.stdout
 
@@ -340,11 +341,21 @@ def lockfile_standalone(root, project):
     assert 'name = "patched_local"' in lock
     for action in ("check", "build", "test", "run"):
         project(action, app, "--", "--offline", "--locked")
+    if os.name == "posix":
+        (root / "relative-temp").mkdir()
+        for action in ("check", "build", "test", "run"):
+            project(action, app, "--", "--offline", "--locked", temp="relative-temp", cwd=root)
 
 
 def lockfile_non_utf8(root, project):
     app = root / os.fsdecode(b"non-utf8-\xff")
-    (app / "src").mkdir(parents=True)
+    try:
+        app.mkdir()
+    except OSError as err:
+        if err.errno == errno.EILSEQ:
+            return
+        raise
+    (app / "src").mkdir()
     (app / "Cargo.toml").write_text(
         '[package]\nname="non_utf8"\nversion="0.1.0"\nedition="2021"\n'
     )
