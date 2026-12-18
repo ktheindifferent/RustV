@@ -1,5 +1,15 @@
 # RustV changelog
 
+## Unreleased — after 0.0.9
+
+### Added
+
+- Rust hosts and program manifests can [select a precompiled crate](docs/portable-sdk.md#compile-a-rust-host) by exact version or Cargo archive suffix. Use `sdk-crates --versions` to find a selector shared by several targets, or `sdk-crates --variants` for a specific build.
+
+### Changed
+
+### Fixed
+
 ## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-18
 
 ### Security
