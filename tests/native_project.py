@@ -176,7 +176,7 @@ def diagnostics(root, project):
 
 
 def lockfile(root, project):
-    app = root / "portable app"
+    app = root / ".portable app"
     (app / "src").mkdir(parents=True)
     manifest = app / "Cargo.toml"
     package = '[package]\nname="portable"\nversion="0.1.0"\nedition="2021"\n'
@@ -186,9 +186,14 @@ def lockfile(root, project):
     source.write_text('use rust native;\ncompile_error!("unexpected compilation");\n')
     lock = app / "Cargo.lock"
     command = ("generate-lockfile", app, "--", "--offline")
+    stale = app / ".rustv-Cargo.lock-123-0"
+    stale.write_text("stale")
     project(*command)
     before = lock.read_bytes()
     assert b'name = "portable"' in before
+    assert stale.read_text() == "stale"
+    staged = Path(os.fsdecode(project("stage", app)).strip())
+    assert not (staged / stale.name).exists()
     stamp = lock.stat().st_mtime_ns
     project(*command)
     assert lock.stat().st_mtime_ns == stamp

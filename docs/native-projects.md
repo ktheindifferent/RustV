@@ -101,6 +101,10 @@ with or without `RustV.toml`. It does not compile packages. Run it again
 when you want Cargo to refresh the entire resolution, including dependencies
 that were already pinned. Inspect the diff before committing the lockfile.
 A failed resolution leaves the source lockfile intact.
+Pending files use the reserved `.rustv-Cargo.lock-` prefix in the project
+root and are excluded from Cargo staging. The command rechecks the source
+immediately before publication, but does not lock out other tools writing
+`Cargo.lock`.
 
 Keep `.rustv/` out of version control. Edit source files and assets only in
 the original directories. A successful refresh replaces the generated tree,

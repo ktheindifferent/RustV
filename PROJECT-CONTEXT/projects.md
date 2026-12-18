@@ -109,7 +109,7 @@ alias handling and failures before publication.
 
 ### Cargo dependency locks
 
-The explicit `project generate-lockfile` command in `tools/rust-import/src/project.rs` resolves dependencies with the workspace staging guard held. It publishes only the generated root Cargo.lock into the source tree, including for projects without a RustV.toml. Other project commands keep their existing lockfile behavior. Keep the Cargo argument list narrow so callers cannot redirect the resolver to a different manifest. Run `python3 tests/native_project.py build/rustv1` for successful generation, resolution errors, native siblings and locked rebuilds.
+The explicit `project generate-lockfile` command in `tools/rust-import/src/project.rs` resolves dependencies with the workspace staging guard held. It publishes only the generated root Cargo.lock into the source tree, including for projects without a RustV.toml. Pending files use the reserved `.rustv-Cargo.lock-` prefix in the project root so publication stays on the destination filesystem; Cargo staging excludes them. An initially absent lock is published without replacement, while an existing lock is rechecked immediately before replacement (external writers are not locked). Other project commands keep their existing lockfile behavior. Keep the Cargo argument list narrow so callers cannot redirect the resolver to a different manifest. Run `python3 tests/native_project.py build/rustv1` for successful generation, resolution errors, native siblings and locked rebuilds.
 
 ### Mixed Cargo diagnostics
 

@@ -22,6 +22,7 @@ rustv1 project generate-lockfile PROJECT [-- --offline]
 rustv1 project build|check|test|run PROJECT [-- CARGO_ARGS...]
 rustv1 project translate FILE.rs
 rustv1 project lower FILE.rv";
+const LOCK_PENDING: &str = ".rustv-Cargo.lock-";
 
 pub fn run(args: Vec<OsString>) -> Result<(), String> {
     let action = args.first().and_then(|s| s.to_str()).unwrap_or("help");
@@ -215,6 +216,14 @@ fn convert(
     };
     let mut paths = Vec::new();
     files(root, Path::new(""), &mut paths)?;
+    if for_cargo {
+        paths.retain(|path| {
+            path.components().count() != 1
+                || !path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with(LOCK_PENDING))
+        });
+    }
     paths.sort();
     let mut translated = 0;
     let mut portable = 0;
@@ -348,26 +357,50 @@ fn generate_lockfile(root: &Path, offline: bool) -> Result<(), String> {
     if before.as_deref() == Some(resolved.as_slice()) {
         return Ok(());
     }
-    // Never truncate a checked-in lockfile, even on a short write or disk error.
-    let pending = project
-        .join(".rustv")
-        .join(format!("Cargo.lock-{}", std::process::id()));
-    let mut file =
-        fs::File::create_new(&pending).map_err(|e| format!("{}: {e}", pending.display()))?;
-    let result = (|| -> std::io::Result<()> {
+    publish_lockfile(&project, &source, before.as_deref(), &resolved)
+}
+
+fn publish_lockfile(
+    project: &Path,
+    source: &Path,
+    before: Option<&[u8]>,
+    resolved: &[u8],
+) -> Result<(), String> {
+    let (pending, mut file) = (0..10000)
+        .find_map(|index| {
+            let path = project.join(format!("{LOCK_PENDING}{}-{index}", std::process::id()));
+            match fs::File::create_new(&path) {
+                Ok(file) => Some(Ok((path, file))),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
+                Err(e) => Some(Err(format!("{}: {e}", path.display()))),
+            }
+        })
+        .unwrap_or_else(|| Err("cannot allocate a pending Cargo.lock file".into()))?;
+    let result = (|| -> Result<(), String> {
         use std::io::Write;
         if before.is_some() {
-            file.set_permissions(source.metadata()?.permissions())?;
+            file.set_permissions(source.metadata().map_err(|e| e.to_string())?.permissions())
+                .map_err(|e| e.to_string())?;
         }
-        file.write_all(&resolved)?;
-        file.sync_all()?;
+        file.write_all(resolved).map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
         drop(file);
-        fs::rename(&pending, &source)
+        finish_lockfile(&pending, source, before)
     })();
-    if result.is_err() {
-        let _ = fs::remove_file(pending);
+    let _ = fs::remove_file(pending);
+    result
+}
+
+fn finish_lockfile(pending: &Path, source: &Path, before: Option<&[u8]>) -> Result<(), String> {
+    if lock_contents(source)?.as_deref() != before {
+        return Err("Cargo.lock changed during resolution. Try again.".into());
     }
-    result.map_err(|e| format!("{}: {e}", source.display()))
+    if before.is_some() {
+        fs::rename(pending, source)
+    } else {
+        fs::hard_link(pending, source)
+    }
+    .map_err(|e| format!("{}: {e}", source.display()))
 }
 
 fn lock_contents(path: &Path) -> Result<Option<Vec<u8>>, String> {
@@ -378,6 +411,32 @@ fn lock_contents(path: &Path) -> Result<Option<Vec<u8>>, String> {
         Ok(_) => Err(format!("{}: expected a regular lockfile", path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+#[cfg(test)]
+mod lockfile_tests {
+    use super::*;
+
+    #[test]
+    fn publication_checks_changes_and_skips_stale_pending() {
+        let project = env::temp_dir().join(format!("rustv-lockfile-test-{}", std::process::id()));
+        fs::create_dir(&project).unwrap();
+        let source = project.join("Cargo.lock");
+        let stale = project.join(format!("{LOCK_PENDING}{}-0", std::process::id()));
+        fs::write(&stale, b"stale").unwrap();
+        publish_lockfile(&project, &source, None, b"first").unwrap();
+        assert_eq!(fs::read(&source).unwrap(), b"first");
+        assert_eq!(fs::read(&stale).unwrap(), b"stale");
+
+        let pending = project.join("pending");
+        fs::write(&pending, b"new").unwrap();
+        assert!(finish_lockfile(&pending, &source, None).is_err());
+        assert!(finish_lockfile(&pending, &source, Some(b"old")).is_err());
+        assert_eq!(fs::read(&source).unwrap(), b"first");
+        finish_lockfile(&pending, &source, Some(b"first")).unwrap();
+        assert_eq!(fs::read(&source).unwrap(), b"new");
+        fs::remove_dir_all(project).unwrap();
     }
 }
 

@@ -38,7 +38,15 @@ fn projects(project: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
         .file_name()
         .and_then(|s| s.to_str())
         .ok_or("invalid workspace root")?;
-    let name = PathBuf::from(local_name(basename)?);
+    let name = if local_name(basename).is_ok() {
+        PathBuf::from(basename)
+    } else {
+        (0..)
+            .map(|index| format!("rustv-root-{index}"))
+            .find(|candidate| !project.with_file_name(candidate).exists())
+            .map(PathBuf::from)
+            .ok_or("cannot allocate a workspace root name")?
+    };
     let mut mapping = vec![(project.to_owned(), name.clone())];
     let cfg = project.join("RustV.toml");
     if !cfg.try_exists().map_err(|e| e.to_string())? {
