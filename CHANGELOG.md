@@ -1,6 +1,17 @@
 # RustV changelog
 
-## Unreleased — 0.0.8-dev
+## Unreleased — 0.0.9-dev
+
+### Added
+
+- [`rustv1 project generate-lockfile`](docs/native-projects.md#pin-dependencies-before-building) writes a Cargo-backed project's dependency resolution to its source `Cargo.lock` without compiling packages. Pass `-- --offline` to resolve from the local Cargo cache.
+
+### Fixed
+
+- Lockfile generation supports hidden project directories and cache mounts on another filesystem, avoids stale pending-file collisions, and checks for concurrent source lockfile changes before publication. New lockfiles can also be published on filesystems that support exclusive rename but not hard links.
+- Temporary Cargo builds resolve external and source-local dependency paths consistently with lockfile generation, including when a hidden project directory is staged under a different name.
+
+## [0.0.8](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.8) — 2026-12-18
 
 ### Security
 
@@ -9,7 +20,6 @@
 
 ### Added
 
-- [`rustv1 project generate-lockfile`](docs/native-projects.md#pin-dependencies-before-building) writes a Cargo-backed project's dependency resolution to its source `Cargo.lock` without compiling packages. Pass `-- --offline` to resolve from the local Cargo cache.
 - Run [`rustv1 project prepare` and `project build --pack`](docs/native-projects.md#reuse-compiled-dependencies) to reuse precompiled libraries, build dependencies and host proc macros with an empty Cargo home. Use a separate preparation cache to share dependencies across multiple packs. Local build scripts retain direct dependency settings, Windows import libraries, archives, headers and JSON file lists when the pack moves. Native system search paths can move with the target's pkg-config sysroot. Repeat builds can reuse verified files on filesystems with precise POSIX change times. The `--bundled` option selects Cargo and Rust by absolute path on all hosts and finds LLVM for debug symbol stripping on macOS.
 
 ### Changed
@@ -20,8 +30,6 @@
 
 ### Fixed
 
-- Lockfile generation supports hidden project directories and cache mounts on another filesystem, avoids stale pending-file collisions, and checks for concurrent source lockfile changes before publication. New lockfiles can also be published on filesystems that support exclusive rename but not hard links.
-- Temporary Cargo builds resolve external and source-local dependency paths consistently with lockfile generation, including when a hidden project directory is staged under a different name.
 - Reading a byte from a list of text values now compiles on Rust 1.94, including when building the RustV scanner from source. The generated read still borrows the selected string.
 
 - Short Cargo diagnostics now point to the original RustV lines when the temporary project directory is reached through a symlink, including the macOS system temporary folder.
