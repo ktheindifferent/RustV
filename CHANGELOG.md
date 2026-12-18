@@ -1,5 +1,16 @@
 # RustV changelog
 
+## Unreleased — after 0.0.9
+
+### Added
+
+### Changed
+
+- [Native project builds](docs/native-projects.md) reuse unchanged native translations in the generated workspace. The driver checks both the source and the generated file against the current importer, even when timestamps stay the same.
+- Tools that need both source representations can use `project import SOURCE -o PORT --keep-lowered` to save the checked lowering of each imported module without converting it a second time.
+
+### Fixed
+
 ## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-18
 
 ### Security
