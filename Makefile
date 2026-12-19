@@ -427,6 +427,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/borrowed_reads.py
 	python3 tests/value_transfers.py
 	python3 tests/buffer_reads.py
+	python3 tests/text_loop_reads.py
 	python3 tests/indexed_reads.py
 	python3 tests/declarations.py
 	python3 tests/binary_expressions.py

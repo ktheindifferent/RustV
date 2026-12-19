@@ -2017,6 +2017,12 @@ Standard text views also support one- and two-binding loops. For example,
 and the line text. A direct loop over `text.lines(source)` also reads one
 line at a time. Assigning `text.lines(source)` to a local produces a list.
 
+Direct loops over `text.lines`, `text.iter_lines`, `text.codepoints`,
+`text.iter_codepoints` and `text.iter_words` can borrow an immutable
+string or field for the loop. No copy of the entire source is needed
+in that case. A mutable source still supplies a snapshot. Replacing
+it during the loop does not change the remaining items.
+
 `items[1..3]` selects elements at indices 1 and 2. An omitted start means
 zero, and an omitted exclusive end means the list length. For example,
 `items[2..]` selects the tail, `items[..=2]` selects the first three
