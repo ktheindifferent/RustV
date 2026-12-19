@@ -1,5 +1,18 @@
 # RustV changelog
 
+## Unreleased — after 0.0.9
+
+### Added
+
+### Changed
+- Native project packs can include the development dependencies for
+  one binary or library unit-test target. Prepare once, compile the
+  harness with `build` or run matching host tests with `test`.
+  Packages without development dependencies can reuse an existing
+  application pack with `--test-from-build` and a new output directory.
+
+### Fixed
+
 ## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-18
 
 ### Security
