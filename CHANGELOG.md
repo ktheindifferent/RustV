@@ -1,5 +1,16 @@
 # RustV changelog
 
+## Unreleased — after 0.0.9
+
+### Added
+
+- Synchronous modules can [parse numeric IPv4 and IPv6 addresses](docs/api/url.md#read-a-numeric-address) with `url.ip`. The generated code uses Rust's standard library and preserves the SDK's canonical spelling and network byte order.
+- Embedded programs can convert [UTF-16 text and positions](docs/api/unicode.md#convert-utf-16-positions) with the five Unicode conversion functions. The generated module needs only the Rust standard library.
+
+### Changed
+
+### Fixed
+
 ## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-18
 
 ### Security

@@ -26,6 +26,8 @@ Run `python3 tests/widths.py` for all six narrow widths, C type spellings, const
 
 `core/unicode.rv` converts typed UTF-16 units and rejects positions inside scalars and surrogate pairs. `stdlib/modules/unicode.rs` returns views over the pinned grapheme and word boundaries. Run `python3 tests/text_storage.py` to check shared addresses through an embedded host, snapshot behavior, overflow and Python UTF-16 comparisons. The Unicode module targets native and compiled web. The text module also supports embedded code.
 
+Synchronous hosts can import the five UTF-16 conversions from `core/unicode.rv`. Keep the allowlist in `bootstrap/parser.rs` aligned with that source. A regular program importing `unicode` still needs the native executor for segmentation, normalization and width tables. `tests/synchronous_utf16.py` checks emitted code and diagnostics without those dependencies.
+
 ## UTF-8 byte reads
 
 `text_byte_at` and `byte_at` in `bootstrap/pure.rs` share a checked index conversion. Keep values beyond `usize::MAX` out of bounds on compiled WebAssembly. The parser borrows a local or field only for a simple offset. A computed offset may change the original binding. `tests/borrowed_reads.py` and `tests/text_bytes.rv` cover both paths, callbacks and shadowing. The RustV syntax and type parsers use this public operation in place of a private host function.
@@ -376,6 +378,8 @@ The native, compiled web and playground paths share `stdlib/modules/raster_filte
 `stdlib/modules/crypto.rs` calls the AWS-LC provider already used by native TLS. `crypto.seal` asks the provider to generate the nonce. The ciphertext with its appended tag works with `crypto.open` and the existing `encoding.open_aes256_gcm` spelling. `python3 tests/crypto.py` runs fixed independent test inputs on each compiler stage and optionally checks fresh output with the Python `cryptography` package. Keep secrets out of examples, logs and fixtures.
 
 ## Networking
+
+`emit-sync` embeds only `url.ip` and `url.Ip` from `stdlib/modules/ip.rs`. The same numeric parser and octet representation work in a Rust host without the URL crate. Keep `bootstrap/synchronous.rs`, the restricted calls and type checks in `bootstrap/parser.rs`, the compiler inputs in `Makefile` and the [import table](../docs/embedded.md#scope) in sync. Regular programs still use the full URL module. Run `python3 tests/synchronous_ip.py` and `python3 tests/module_targets.py` with all three stages built.
 
 `stdlib/modules/http_client.rs` adds reusable requests and a native connection pool. Each response holds an active permit until the body ends, fails, closes or drops. After a frame, `response.content_length()` gives the remaining length, when known. Release the permit at zero. The caller’s byte limit can reach zero before an unknown-length body ends. Check HTTP/1.1 reuse by counting requests per connection at the peer because a pool can choose any idle connection. Keep bytes in the shared cursor until the read completes so a cancelled reader cannot silently consume part of a body. Wake the reader before locking the cursor in `http.close`. Run `python3 tests/http_client.py` for HTTP/1.1 reuse, bounded reads, delayed bodies, JSON and the three reference examples against loopback.
 

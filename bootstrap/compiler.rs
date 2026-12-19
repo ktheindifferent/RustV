@@ -349,7 +349,11 @@ impl Libraries {
             && self.playground.is_none() && self.abi.is_none()
             && !self.host_declarations && !self.has_host_functions
             && self.packages.is_empty() && self.cargo_imports.is_empty()
-            && self.standard.iter().all(|name| synchronous::supports(name))
+            // A normal program may need the rest of a partially embedded
+            // module. Keep the native executor available for those imports.
+            && self.standard.iter().all(|name| {
+                !matches!(name.as_str(), "url" | "unicode") && synchronous::supports(name)
+            })
     }
 
     fn uses_standard_library(&self, wanted: StandardLibrary) -> bool {
