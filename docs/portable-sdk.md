@@ -549,8 +549,18 @@ versions alone cannot make proc macros from one build host usable on another.
 On Linux GNU, the kit carries startup objects, link-time glibc stubs and
 unwind support. Executables still need glibc and the platform loader at
 runtime. For Windows GNU, a native adapter selects the MinGW startup
-object and UCRT import libraries. Other Windows libraries may require
-a separate linker. macOS uses the Mach-O linker directly. This option
+object and UCRT import libraries. If an older target reports an unresolved
+`nanosleep64` from a MinGW library, rebuild the Windows target with the
+updated setup tools and export it again. The compatibility object travels
+with the target. Other Windows libraries may require a separate linker.
+Add `--embed-cargo` during setup for a Windows GNU target with the
+[native project's resource compiler](native-projects.md#reuse-compiled-dependencies).
+The builder uses Zig 0.14.1's resinator and Aro sources. Application
+builds can compile project resources without an installed Zig or MinGW.
+Native packs using that target also create Windows GNU import libraries
+for Rust `raw-dylib` declarations with the kit's own LLD.
+
+macOS uses the Mach-O linker directly. This option
 supports exactly the five triples above. Use a configured toolchain for
 other targets. An explicit `CARGO_TARGET_..._LINKER` bypasses the prebuilt
 runtime on that target and disables link reuse for it.
@@ -599,7 +609,12 @@ rustv build --sdk-only --sdk-root build/extra-packs --all-targets \
     --out-dir build/out examples/word_count.rv -o words
 ```
 
-This example produces `build/out/aarch64-unknown-linux-gnu/words` and
+The development compiler also accepts this export with
+[`rustv1 project prepare` and `project build --pack`](native-projects.md#reuse-compiled-dependencies).
+For these commands, use a kit with embedded Cargo and specify one target
+per command. The project dependency pack stays separate from the export.
+
+The standalone example produces `build/out/aarch64-unknown-linux-gnu/words` and
 `build/out/x86_64-pc-windows-gnu/words.exe`. On the respective systems,
 run the program with the argument `"light rustv light"` to see `light,2`
 and `rustv,1`.

@@ -182,6 +182,23 @@ records across Cargo versions with different layouts. Never copy an
 entire cache or retain raw compiler commands, environment dumps or
 application source in a pack.
 
+Pack builds check the original package list by default. With `--subset`,
+`select_subset` accepts only explicitly prepared package names and the
+corresponding qualified features. External features remain unified for
+the prepared suite. The native adapter rejects different local feature
+sets even for transitive dependencies. `selected_units` follows normal
+and build dependencies including aliases and inherited workspace entries
+before checking platform paths. This conservatively includes conditional
+dependencies. A headless selection can omit a graphical SDK when none of
+its reachable units use that SDK. Keep output directories separate when
+changing system roots. Run `python3 tests/native_pack_subset.py KIT`
+with and without `RUSTV_TEST_BUNDLED=1` to check the feature guards,
+system paths and repeat compilation. When a kit offers
+`--test-from-build`, the same fixture verifies a filtered host test
+from the larger pack without the unselected graphical dependencies.
+Only consumers can request a subset. Preparation always records the
+full selection.
+
 The optional preparation `--target-dir` owns a separate cache. Reject a
 nonempty directory without its marker. Separate source roots, compilers,
 targets, platform roots and vendor inputs. Only the external objects
@@ -257,6 +274,25 @@ debug information, but rustc returned success with a warning. The
 for child processes when the library exists. The bundled test clears
 inherited loader paths, requests stripping and checks stderr as well as
 the exit status.
+
+`--sdk-root` on a native pack command selects one prebuilt platform
+from the driver's installation or a compatible export. Without this
+option, `--bundled --target` can [discover an installed cross runtime](portable-linking.md).
+Both selections identify the same target cache.
+`tools/native_pack.py` captures the caller's compiler flags for the pack
+recipe before appending target options. The original recipe stays valid
+for ordinary Cargo targets. A prebuilt target used during preparation
+binds the pack to its manifest and standard library digests. For an
+installed platform, `target_inputs` constructs the exported file names
+and manifest in memory. This lets a kit reuse a dependency pack prepared
+with the same target in either layout. A native build also accepts a
+[verified change to the RustV archives](portable-linking.md#native-pack-compatibility)
+when native inputs are identical. Avoid capturing the
+runtime's `-L native` directory as a project dependency. The driver
+supplies that path again after relocation. Output caches include the
+selected platform path to avoid keeping old link inputs. See
+[exported targets](portable-linking.md#exported-targets) for the driver
+boundary and regression test.
 
 ## Browser files
 

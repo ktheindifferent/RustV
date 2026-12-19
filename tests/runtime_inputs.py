@@ -9,9 +9,50 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import platform_runtime as runtime
 import build_portable_sdk as builder
+import native_pack
 
 
 class RuntimeInputs(unittest.TestCase):
+    def test_import_libraries_use_verified_adapter_and_receiving_linker(self):
+        manifest = self.cache / "sdk.version"
+        manifest.write_text("prebuilt-runtime\n", encoding="utf-8")
+        env = {}
+
+        def select(flags):
+            return native_pack.windows_imports(self.cache, self.cache, env, flags)
+
+        self.assertEqual(select(""), [])
+        host = "x86_64-unknown-linux-gnu"
+        name = "dlltool" + runtime.SUFFIX
+        manifest.write_text(f"host: {host}\n{'a' * 64}  runtime/{name}\n", encoding="utf-8")
+        for flags in ("-Cdlltool=custom", "-C\x1fdlltool=my tool"):
+            self.assertEqual(select(flags), [])
+            self.assertEqual(env, {})
+        with self.assertRaisesRegex(ValueError, "missing SDK linker"):
+            select("")
+        linker = self.cache / "toolchain/rust/lib/rustlib" / host / "bin" / ("rust-lld" + runtime.SUFFIX)
+        linker.parent.mkdir(parents=True)
+        linker.touch()
+        self.assertEqual(select("-Cdebuginfo=0"), ["-C", "dlltool=" + str(self.cache / "runtime" / name)])
+        self.assertEqual(env["RUSTV_PACK_DLL_LLD"], str(linker))
+
+    def test_windows_resource_selection(self):
+        manifest = self.cache / "sdk.version"
+        environment = {"PATH": "user tools"}
+        default = environment.copy()
+        manifest.write_text("prebuilt-runtime\n", encoding="utf-8")
+        native_pack.windows_resources(self.cache, environment)
+        self.assertEqual(environment, default)
+        manifest.write_text("".join(f"{'a' * 64}  runtime/{name}{runtime.SUFFIX}\n"
+                                    for name in ("windres", "resinator")), encoding="utf-8")
+        for key in ("RC", "RC_x86_64-pc-windows-gnu", "RC_x86_64_pc_windows_gnu"):
+            override = {**default, key: "my rc"}
+            native_pack.windows_resources(self.cache, override)
+            self.assertEqual(override, {**default, key: "my rc"})
+        native_pack.windows_resources(self.cache, environment)
+        self.assertEqual(Path(environment["RC_x86_64_pc_windows_gnu"]),
+                         self.cache / "runtime" / ("windres" + runtime.SUFFIX))
+
     def setUp(self):
         cache = tempfile.TemporaryDirectory(prefix="SDK cache (π) ")
         self.addCleanup(cache.cleanup)

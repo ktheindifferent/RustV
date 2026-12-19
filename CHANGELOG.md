@@ -1,5 +1,34 @@
 # RustV changelog
 
+## Unreleased — after 0.0.9
+
+### Added
+
+- Use `--sdk-root` and `--target` with native dependency packs to select an [installed prebuilt target](docs/native-projects.md#reuse-compiled-dependencies) or a matching [target export](docs/portable-sdk.md#export-prebuilt-targets). When using an export the receiving kit needs only its host toolchain. The new `build --subset` option lets you compile selected applications using a larger pack. Headless selections can omit unused graphical SDKs. On kits with unit test support, a test consumer can select the same subset.
+
+- Keep native dependency packs across RustV library-only updates.
+  A saved target manifest lets the driver check that native compiler,
+  standard library and runtime inputs still match. Use a fresh output
+  directory with the updated target.
+
+- Windows GNU targets built with `--prebuilt-runtime --embed-cargo` now include a resource compiler. A [native project](docs/native-projects.md) using one of these targets can embed icons, versions and manifests without a separate MinGW installation. Set `RC` for resource scripts that require a system SDK or other compiler options.
+
+- Prebuilt Windows GNU targets now include a fallback for `nanosleep64` in libraries compiled with newer MinGW headers. Rebuild and re-export older Windows targets to use it.
+
+- Native Windows GNU packs can generate import libraries for `raw-dylib`
+  links with the embedded linker, including in paths containing spaces.
+  Rebuild the platform with `--prebuilt-runtime --embed-cargo` to include
+  the import adapter.
+
+- Native pack commands now pick the kit’s matching prebuilt cross runtime
+  for `--bundled --target TRIPLE`. A Linux cross-build on macOS used to
+  pass GNU linker options to Apple's linker without an explicit `--sdk-root`.
+  Use a fresh output directory when switching from a system linker.
+
+### Changed
+
+### Fixed
+
 ## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-18
 
 ### Security
