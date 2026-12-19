@@ -1,5 +1,15 @@
 # RustV changelog
 
+## Unreleased — after 0.0.9
+
+### Added
+
+- Multiple synchronous modules in the same Rust crate can [share one runtime](docs/embedded.md#share-a-runtime-across-modules) with `--export-runtime` and `--use-root-runtime`. Use `--use-runtime crate::group::rustv` to share an owner inside a module. Lists, maps and sets then pass between modules directly. `make check-bootstrap` verifies this across all three stages.
+
+### Changed
+
+### Fixed
+
 ## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-18
 
 ### Security
