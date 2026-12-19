@@ -1,5 +1,32 @@
 # RustV changelog
 
+## Unreleased — after 0.0.9
+
+### Added
+- A packed project build can [export selected workspace libraries](docs/native-projects.md#precompile-workspace-libraries) alongside its external dependencies. Supply a matching input key to reuse them in another checkout, or use `--rebuild-libraries` to compile edited local libraries from the same pack. Exports can clone both external dependencies and workspace archives on macOS and Linux when supported. The new files remain independent of edits to the originals.
+  Kits with native unit test packs can also reuse these libraries for
+  filtered tests, including a library declared only for development.
+  The exporter uses the same TOML reader as the pack command.
+  Use `--library-group SHA256=PACKAGE,...` to keep a stable subset of
+  libraries precompiled while editing a library that depends on them.
+  Groups share the archives and use separate build directories.
+  Add `--libraries-only` to an export to build the selected libraries
+  without compiling the application or running its build script.
+  For a library-only refresh, `--reuse-library-group SHA256` keeps an
+  unchanged group from an existing export. The new pack contains the
+  original dependencies and all selected workspace libraries. Older
+  library-only exports can also retain indirect dependencies when their
+  verified archive names match all declared library targets.
+  Exports preserve the verified target manifest when the platform
+  helper provides one, including on a library-only refresh.
+  With `--jobs N`, preparing, exporting and using packs can now hash
+  large sets of libraries with up to four readers. Each file keeps its
+  own SHA-256 checksum.
+
+### Changed
+
+### Fixed
+
 ## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-18
 
 ### Security

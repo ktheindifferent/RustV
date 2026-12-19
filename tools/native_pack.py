@@ -71,8 +71,27 @@ def files(root, excluded=(), base=""):
                 raise ValueError(f"expected regular file: {item.path}")
 
 
-def inventory(root):
-    return {p: digest(root / p) for p, _ in files(root)}
+def hashes(root, pending, jobs):
+    """Read each pending library once, keeping small and cached checks serial."""
+    def batch(names):
+        return {name: digest(root / name) for name in names}
+
+    workers = min(jobs or 1, 4, len(pending))
+    if workers < 2 or sum(pending.values()) < 8 * 1024 * 1024:
+        return batch(pending)
+
+    from concurrent.futures import ThreadPoolExecutor
+    # Distribute the largest archives first. Submit one batch per reader
+    # even when an SDK contains thousands of small libraries.
+    ordered = sorted(pending, key=pending.get, reverse=True)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = pool.map(batch, (ordered[i::workers] for i in range(workers)))
+        values = {name: value for group in results for name, value in group.items()}
+    return {name: values[name] for name in pending}
+
+
+def inventory(root, jobs=None):
+    return hashes(root, {p: info.st_size for p, info in files(root)}, jobs)
 
 
 def signature(info):
@@ -84,14 +103,18 @@ def signature(info):
     return [info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
-def verify_libraries(root, expected, previous):
-    current = {name: signature(info) for name, info in files(root)}
+def verify_libraries(root, expected, previous, excluded=(), jobs=None):
+    current = {}
+    pending = {}
+    for name, info in files(root, excluded):
+        key = signature(info)
+        current[name] = key
+        if not key or key != previous.get(name):
+            pending[name] = info.st_size
     if current.keys() != expected.keys():
         raise ValueError("native pack library inventory mismatch")
-    for name, key in current.items():
-        if key and key == previous.get(name):
-            continue
-        if digest(root / name) != expected[name]:
+    for name, value in hashes(root, pending, jobs).items():
+        if value != expected[name]:
             raise ValueError(f"native pack library inventory mismatch: {name}")
     return current
 
@@ -213,10 +236,10 @@ def inline(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
-def local_manifest(path, members, member):
+def local_manifest(path, members, member, precompiled=()):
     """Retain edges between workspace members and their Cargo feature graph."""
     data = tomllib.loads(path.read_text(encoding="utf-8"))
-    local = {m["name"] for m in members.values()}
+    local = {m["name"] for m in members.values()} - set(precompiled)
     data.pop("patch", None)
     data.pop("replace", None)
     tables = [data, *data.get("target", {}).values()]
@@ -478,7 +501,9 @@ def bind_records(records, objects, pack, libraries, root):
 
 
 def recipe(options, env):
-    return {"format": FORMAT, "toolchain": identity(env), "packages": options.package,
+    consuming = options.library_key and (not options.export_pack or options.reuse_library_group)
+    version = 3 if consuming else FORMAT
+    return {"format": version, "toolchain": identity(env), "packages": options.package,
             "target": options.target, "release": options.release, "features": options.features}
 
 
@@ -543,7 +568,7 @@ def prepare(options, env):
             built = libraries(map(json.loads, events), stubs, objects, pack / "lib", members, options.target, roots)
         units, native = bind_records(work / "records", objects, pack, built, root)
         data["scripts"] = script_inputs(work / "scripts", pack / "lib", roots, native)
-        data.update(members=members, source=inputs, units=units, files=inventory(pack / "lib"))
+        data.update(members=members, source=inputs, units=units, files=inventory(pack / "lib", options.jobs))
         if source_id(options.source, members) != inputs:
             raise ValueError("project dependencies changed during preparation")
         (pack / "pack.json").write_text(json.dumps(data, sort_keys=True, indent=2) + "\n", encoding="utf-8")
@@ -551,7 +576,7 @@ def prepare(options, env):
         print(f"Prepared {len(data['files'])} libraries for {len(units)} units in {output}")
 
 
-def refresh(source, work, members, previous):
+def refresh(source, work, members, previous, precompiled=()):
     """Keep asset paths and stable mtimes, including files used by sibling packages."""
     work.mkdir(exist_ok=True)
     old = dict(files(work))
@@ -567,7 +592,7 @@ def refresh(source, work, members, previous):
             continue
         original = source / name
         if name in manifests:
-            data = local_manifest(original, members, members.get(name))
+            data = local_manifest(original, members, members.get(name), precompiled)
         else:
             data = original.read_bytes()
         put(work, name, data)
@@ -582,11 +607,24 @@ def refresh(source, work, members, previous):
 def build(options, env):
     pack = options.pack
     plan = pack / "pack.json"
+    if options.library_key or options.rebuild_libraries:
+        try:
+            import native_libraries
+        except ModuleNotFoundError as exc:
+            raise ValueError("workspace libraries require native_libraries.py beside native_pack.py") from exc
+        if options.rebuild_libraries:
+            plan = native_libraries.dependencies(pack, digest)
     data = json.loads(plan.read_bytes())
     for k, v in recipe(options, env).items():
         if data.get(k) != v:
+            if k == "format" and data.get("format") == 3:
+                raise ValueError("workspace library packs require --library-key and cannot be re-exported")
             raise ValueError(f"native pack mismatch: {k}")
     members = data["members"]
+    precompiled = ()
+    export_inputs = None
+    if options.library_key:
+        precompiled, export_inputs = native_libraries.validate(options, data, inventory, relative)
     if data["source"] != source_id(options.source, members):
         raise ValueError("project manifests, lockfile or vendor sources changed")
     root = check_system(data["units"], options.target, env)
@@ -597,6 +635,9 @@ def build(options, env):
     pack_id = digest(plan)
     if root:
         pack_id += "\n" + hashlib.sha256(os.fsencode(root)).hexdigest()
+    binding = options.reuse_library_group if options.export_pack else options.library_key
+    if binding and binding != data["workspace_libraries"]["key"]:
+        pack_id += "\ngroup=" + binding
     if cache.is_symlink():
         raise ValueError("unexpected link in the native pack cache")
     snapshot = cache / "verified.json"
@@ -606,14 +647,18 @@ def build(options, env):
             raise ValueError("use a separate target directory for a different pack or system root")
         if snapshot.is_file():
             previous = json.loads(snapshot.read_bytes())
-    checked = verify_libraries(pack / "lib", data["files"], previous.get("libraries", {}))
+    # The original recipe has no search path or direct bindings into
+    # lib/workspace. Source builds should never need the old local rlibs.
+    excluded = ("workspace",) if options.rebuild_libraries else ()
+    checked = verify_libraries(pack / "lib", data["files"], previous.get("libraries", {}),
+                               excluded, options.jobs)
     if not stamp.exists():
         if any(output.iterdir()):
             raise ValueError("choose an empty target directory for the first packed build")
         cache.mkdir()
         stamp.write_text(pack_id, encoding="ascii")
     work = cache / "workspace"
-    sources = refresh(options.source, work, members, previous.get("sources", {}))
+    sources = refresh(options.source, work, members, previous.get("sources", {}), precompiled)
     verified = {"libraries": checked, "sources": sources}
     if verified != previous:
         with tempfile.NamedTemporaryFile(dir=cache, delete=False) as f:
@@ -635,7 +680,13 @@ def build(options, env):
     names = {pkg["name"] for pkg in members.values()}
     if any("source" in p or p["name"] not in names for p in resolved["package"]):
         raise ValueError("packed build must contain only local workspace packages")
-    subprocess.run(command(options, env), cwd=work, env=env, check=True)
+    if options.export_pack:
+        args = native_libraries.producer(options, command, env, precompiled)
+        with exclusive(options.export_pack):
+            native_libraries.export(options, data, args, work, env, inventory, relative,
+                                    export_inputs, tomllib.loads)
+    else:
+        subprocess.run(command(options, env), cwd=work, env=env, check=True)
 
 
 def parse():
@@ -644,6 +695,20 @@ def parse():
     parser.add_argument("source", type=Path, help="staged native project with Cargo.lock")
     parser.add_argument("--pack", type=Path, required=True)
     parser.add_argument("--kit", type=Path, default=HERE, help="directory containing rustv1 and rustv-import")
+    parser.add_argument("--export-pack", type=Path,
+                        help="after building, write a new pack including the selected local libraries")
+    parser.add_argument("--libraries-only", action="store_true",
+                        help="export only the selected library targets without linking the application")
+    parser.add_argument("--precompile", action="append", default=[], metavar="PACKAGE",
+                        help="include this workspace library in --export-pack (repeat for local dependencies)")
+    parser.add_argument("--library-group", action="append", default=[], metavar="SHA256=PACKAGE,...",
+                        help="export an alternate selection of workspace libraries with its own input key")
+    parser.add_argument("--reuse-library-group", metavar="SHA256",
+                        help="refresh a library-only export keeping this previously exported group")
+    parser.add_argument("--library-key", metavar="SHA256",
+                        help="identify additional inputs to exported workspace libraries")
+    parser.add_argument("--rebuild-libraries", action="store_true",
+                        help="use only the external dependencies in a workspace library pack")
     parser.add_argument("--bundled", action="store_true", help="use the kit's embedded Cargo and Rust compiler")
     parser.add_argument("--target-dir", type=Path, help="build output directory or optional separate prepare cache")
     parser.add_argument("--target", help="one installed backend target triple")
@@ -652,6 +717,26 @@ def parse():
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--jobs", type=int)
     args = parser.parse_args()
+    if bool(args.precompile) != bool(args.export_pack) or (args.export_pack and not args.library_key):
+        parser.error("supply --export-pack, --precompile and --library-key together")
+    if args.reuse_library_group is not None:
+        if args.rebuild_libraries or not args.libraries_only:
+            parser.error("--reuse-library-group requires --libraries-only without --rebuild-libraries")
+        if not re.fullmatch("[a-f0-9]{64}", args.reuse_library_group):
+            parser.error("--reuse-library-group requires a SHA-256 digest in lowercase hex")
+    if args.library_group and not args.export_pack:
+        parser.error("--library-group requires --export-pack")
+    if args.libraries_only and not args.export_pack:
+        parser.error("--libraries-only requires --export-pack")
+    if args.export_pack and args.action != "build":
+        parser.error("--export-pack requires build")
+    if args.rebuild_libraries and (args.action == "prepare" or (args.library_key and not args.export_pack)):
+        parser.error("--rebuild-libraries consumes a pack and accepts --library-key only for a new export")
+    if args.library_key is not None and (args.action == "prepare" or
+                                         not re.fullmatch("[a-f0-9]{64}", args.library_key)):
+        parser.error("--library-key requires a pack consumer and a SHA-256 digest in lowercase hex")
+    if args.export_pack:
+        args.export_pack = args.export_pack.resolve()
     if args.action == "build" and not args.target_dir:
         parser.error("provide --target-dir for build")
     if args.jobs is not None and args.jobs < 1:
@@ -664,6 +749,9 @@ def parse():
         if value is None:
             continue
         path = value.resolve()
+        if args.export_pack and key != "kit" and (
+                path.is_relative_to(args.export_pack) or args.export_pack.is_relative_to(path)):
+            parser.error("use a separate directory for --export-pack")
         if key != "kit":
             if any(path.is_relative_to(p) or p.is_relative_to(path) for p in paths):
                 parser.error("use separate project, pack and output directories")
