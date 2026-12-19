@@ -106,7 +106,8 @@ pub(super) enum Binding {
 // expressions and loop sources cannot change the binding's representation.
 enum ExpressionSite<'a> {
     Value,
-    LoopSource,
+    // A direct text read already produces the iterator for the for loop.
+    LoopSource(&'a mut bool),
     MutableInitializer { name: usize, binding: &'a mut Binding },
 }
 
@@ -1957,10 +1958,10 @@ impl Parser {
             }
             return self.stored_reference(pos, target, &suffix, &slots);
         }
-        self.resolved_call(pos, target, &suffix, &slots, scope, false)
+        self.resolved_call(pos, target, &suffix, &slots, scope, None)
     }
 
-    fn named_call(&mut self, token: String, scope: &Scope, loop_source: bool) -> Result<String> {
+    fn named_call(&mut self, token: String, scope: &Scope, loop_source: Option<&mut bool>) -> Result<String> {
         if matches!(scope.bindings.get(&token), Some(Binding::FrozenCallback)) {
             return Err(format!("cannot use mutable callback {token} inside a read-only callback"));
         }
@@ -2008,7 +2009,7 @@ impl Parser {
         }
     }
 
-    fn resolved_call(&mut self, pos: usize, target: String, types: &str, slots: &[super::inference::Id], scope: &Scope, loop_source: bool) -> Result<String> {
+    fn resolved_call(&mut self, pos: usize, target: String, types: &str, slots: &[super::inference::Id], scope: &Scope, loop_source: Option<&mut bool>) -> Result<String> {
         if matches!(target.as_str(), "rv_sorted_by" | "rv_sorted_with")
             && !self.declarations.is_function(&target) && self.declarations.constructor_fields(&target).is_none()
         {
@@ -2056,8 +2057,21 @@ impl Parser {
             self.deferred_calls.insert(target.clone());
         }
         let builtin = setup.is_empty() && types.is_empty() && !omitted && direct.is_none();
+        let complete_source = loop_source.is_some() && self.at("{");
         if builtin {
             let words = &self.words.all[start..self.words.pos - 1];
+            // Custom lazy cursors still need a sequence with the Advance
+            // interface. For ordinary loops keep the checked source type
+            // for inference, but emit a borrowed Rust iterator directly.
+            if let Some(output) = loop_source.filter(|_| complete_source && !self.standard.contains("iter")) {
+                if let Some(read) = reads.text_loop(&target, words) {
+                    *output = true;
+                    if let Some(trace) = &mut self.trace {
+                        trace.borrow_arguments(start, &read);
+                    }
+                    return Ok(read);
+                }
+            }
             if let Some(read) = reads.value_read(&target, words, &args) {
                 if let Some(trace) = &mut self.trace {
                     trace.borrow_arguments(start, &read);
@@ -2099,7 +2113,7 @@ impl Parser {
         }
         // Only the complete loop source can use a view. A subscript,
         // nested call or stored result still needs the ordinary list.
-        let target = if loop_source && self.at("{") {
+        let target = if complete_source {
             match target.as_str() {
                 "rustv_modules::text::rv_lines" => "rustv_modules::text::rv_iter_lines",
                 "rustv_modules::text::rv_codepoints" => "rustv_modules::text::rv_iter_codepoints",
@@ -2308,14 +2322,18 @@ impl Parser {
             v_Conditional => format!("({})", self.conditional(scope, true)?.0),
             v_Name => {
                 let all = self.words.all.clone();
-                self.primary_name(&all[first], scope, matches!(site, ExpressionSite::LoopSource))?
+                let direct = match site {
+                    ExpressionSite::LoopSource(output) => Some(output),
+                    _ => None,
+                };
+                self.primary_name(&all[first], scope, direct)?
             }
         };
         self.finish_expression(scope, first, minimum, lhs)
     }
 
     // Only the name form needs the current scope, import and callback tables.
-    fn primary_name(&mut self, token: &str, scope: &Scope, loop_source: bool) -> Result<String> {
+    fn primary_name(&mut self, token: &str, scope: &Scope, loop_source: Option<&mut bool>) -> Result<String> {
         let local = scope.bindings.lookup(token);
         let binding = local.and_then(|entry| entry.binding);
         Ok(match token {
@@ -2680,7 +2698,8 @@ impl Parser {
         };
         self.expect("in")?;
         let start = self.words.pos;
-        let mut collection = self.expression_in(scope, 0, ExpressionSite::LoopSource)?;
+        let mut direct = false;
+        let mut collection = self.expression_in(scope, 0, ExpressionSite::LoopSource(&mut direct))?;
         let source = self.expression_type(scope, start);
         let range = self.at_range();
         let source = if range { source } else {
@@ -2707,6 +2726,12 @@ impl Parser {
             self.declarations.typing.graph.range((start, source), (at, end_type));
             let range = if inclusive { "rv_range_inclusive" } else { "rv_range" };
             code.push_str(&format!("for {first} in RvInteger::{range}({collection}, {end}) "));
+        } else if direct {
+            if let Some(value) = second {
+                code.push_str(&format!("for ({first},{value}) in (0u64..).zip({collection}) "));
+            } else {
+                code.push_str(&format!("for {first} in {collection} "));
+            }
         } else if lazy {
             // Keep the source alive for borrowing collection iterators.
             // Put the label on the loop so continue inside try still works.

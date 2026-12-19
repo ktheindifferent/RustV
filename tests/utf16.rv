@@ -20,6 +20,20 @@ fn main() -> result<unit> {
         u.from_utf16([56320u16]) != err("unpaired low surrogate at unit 0") {
         return err("surrogates");
     }
+    if u.utf16_len("") != 0 || u.utf16_len(t.repeat("abc", 1024)) != 3072 ||
+        u.utf16_len("é雪") != 2 || u.utf16_len(t.repeat("🌱", 128)) != 256 {
+        return err("unit count");
+    }
+    // Each group occupies seven bytes and four UTF-16 code units.
+    let long = t.repeat("A🌱é", 4096);
+    let encoded = u.utf16(long);
+    if list_len(encoded) != 16384 || u.utf16_len(long) != 16384 ||
+        u.from_utf16(encoded)? != long || u.utf16_offset(long, 1) != some(1) ||
+        u.utf16_offset(long, 16382) != none() || u.utf16_offset(long, 16384) != some(28672) ||
+        u.utf16_index(long, 5) != some(3) || u.utf16_index(long, 28668) != none() ||
+        u.utf16_index(long, 28670) != some(16383) || u.utf16_index(long, 28672) != some(16384) {
+        return err("long text");
+    }
     let v = t.view_trim(t.view("  é🌱🇮🇪! "));
     if t.view_join(u.grapheme_views(v), "|")? != "é|🌱|🇮🇪|!" ||
         t.view_join(u.word_views(t.view("hi, café 42.")), "-")? != "hi-café-42" ||

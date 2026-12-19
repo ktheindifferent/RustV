@@ -6,6 +6,9 @@
 
 ### Changed
 
+- [Direct text loops](docs/language.md) can read immutable strings and fields in place when iterating over code points, lines and whitespace-separated words. Mutable sources keep their original snapshot behavior.
+- `unicode.utf16_len` counts supplementary characters from UTF-8 leading bytes. ASCII text takes a single pass.
+
 ### Fixed
 
 ## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-18

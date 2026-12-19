@@ -344,6 +344,22 @@ For `rows[i].label.title`, `Parser::subscript` can project through a checked `Rv
 
 `Reads::buffer_read` borrows literal text and simple text or byte paths. In `Parser::match_body`, borrow a text subject only when every arm has no bindings or guard. A guard that mutates the subject must leave a snapshot for the next arm. Keep the type-specific conversion even when the Rust method can also accept other types. `Parser::field_read_binding` only borrows a list entry for an immutable local whose remaining straight-line block uses the local exclusively through fields and never reuses the input. Captures, computed indices and ambiguous uses keep their snapshots. Run `python3 tests/buffer_reads.py` and `python3 tests/language_programs.py`.
 
+### Direct text loops
+
+After resolving the standard call, `bootstrap/reads.rs` can borrow an
+immutable place for a whole code point, word or line loop. The parser
+keeps the call's inferred element types and tells `for_loop` that the
+expression already supplies a Rust iterator. Paired loops enumerate
+items from zero. Mutable and lent bindings, larger expressions, stored
+results and the lazy `iter` cursor path keep ordinary lowering.
+Run `python3 tests/text_loop_reads.py` for both lowering paths.
+
+In `core/unicode.rv`, the UTF-16 length is the scalar count plus one
+unit per supplementary scalar. Counting the four-byte UTF-8 lead bytes
+works because RustV text is already valid UTF-8. The scalar count alone
+suffices for ASCII. Check unit counts, long mixed input and boundary
+positions with `tests/utf16.rv` and `python3 tests/text_storage.py`.
+
 ### Local lists and integer conversions
 
 `local_list` in `compiler/transfers.rv` and the seed in `bootstrap/syntax_seed.rs` examine up to 384 tokens after a fresh mutable list. Require a push, check every use in the block and allow only direct pushes, length checks, simple indexed reads and an optional final transfer. A possible capture, rebinding of a built-in, uncertain read or earlier escape keeps ordinary shared storage. The lookahead limit bounds work for generated files with many declarations.
