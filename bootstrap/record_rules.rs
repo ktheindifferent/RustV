@@ -8,7 +8,38 @@ use super::{
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Default)]
+pub(super) struct Migration {
+    // Strings are canonical escaped literal tokens, including quotes.
+    pub aliases: Vec<String>,
+    pub default: Option<Vec<String>>,
+}
+
+// Defaults are evaluated once with the same checked operations as constants.
+// The parser removes modifiers before module binding, so resolve constant
+// identifiers in the record's own module here.
+pub(super) fn default_value(
+    tokens: &[String],
+    declarations: &super::declarations::Declarations,
+) -> super::Result<super::constants::Value> {
+    let local: Vec<_> = tokens
+        .iter()
+        .map(|token| {
+            if token.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                && !matches!(token.as_str(), "true" | "false")
+            {
+                modules::symbol(&declarations.namespace, token)
+            } else {
+                token.clone()
+            }
+        })
+        .collect();
+    super::constants::scalar(&local, &declarations.constants)
+}
+
+#[derive(Clone, Default)]
 pub(super) struct Record {
+    pub strict: bool,
+    pub migrations: BTreeMap<String, Migration>,
     module: String,
     private: BTreeSet<String>,
 }
@@ -26,7 +57,11 @@ impl Records {
         module: &str,
         source: &mut Source,
     ) -> Result<(), Failure> {
-        if !source.words.iter().any(|s| s == "private") {
+        if !source
+            .words
+            .iter()
+            .any(|s| matches!(s.as_str(), "private" | "alias" | "default" | "strict"))
+        {
             return Ok(());
         }
         let symbols = symbols::source_symbols(&mut source.words);
@@ -46,21 +81,88 @@ impl Records {
                 module: module.into(),
                 ..Default::default()
             };
-            for arg in signatures::parameters(words, open, item.end - 1) {
-                let pos = arg.start;
-                if words[pos] != "private"
-                    || pos + 1 >= arg.name
-                    || matches!(words[pos + 1].as_str(), "<" | "." | ":")
-                {
-                    continue;
+            let mut before = first;
+            while before > 0 && matches!(words[before - 1].as_str(), "sparse" | "strict") {
+                before -= 1;
+                if words[before] == "strict" {
+                    if rule.strict {
+                        return Err((index, before, "duplicate strict modifier".into()));
+                    }
+                    rule.strict = true;
+                    skip.insert(before);
                 }
-                if first != 0 && matches!(words[first - 1].as_str(), "json" | "sparse" | "csv") {
-                    return Err((index, pos, format!("automatic decoding would bypass private fields of {label}. Decode a public record and validate it first")));
-                }
-                rule.private.insert(words[arg.name].clone());
-                skip.insert(pos);
             }
-            if !rule.private.is_empty() {
+            let typed = before > 0 && matches!(words[before - 1].as_str(), "json" | "csv");
+            if rule.strict && !typed {
+                return Err((index, before, "strict requires a json or csv record".into()));
+            }
+            let args = signatures::parameters(words, open, item.end - 1);
+            // Include fields that follow an alias before accepting its spelling.
+            let mut spellings: BTreeSet<_> = args
+                .iter()
+                .map(|arg| format!("{:?}", words[arg.name]))
+                .collect();
+            for arg in args {
+                let mut pos = arg.start;
+                let field = &words[arg.name];
+                if words[pos] == "private"
+                    && pos + 1 < arg.name
+                    && !matches!(words[pos + 1].as_str(), "<" | "." | ":")
+                {
+                    if typed {
+                        return Err((index, pos, format!("automatic decoding would bypass private fields of {label}. Decode a public record and validate it first")));
+                    }
+                    rule.private.insert(field.clone());
+                    skip.insert(pos);
+                    pos += 1;
+                }
+                while pos + 1 < arg.name
+                    && matches!(words[pos].as_str(), "alias" | "default")
+                    && words[pos + 1] == "("
+                {
+                    let fail = |msg: &str| (index, pos, format!("{label}.{field}: {msg}"));
+                    if !typed {
+                        return Err(fail("alias and default require a json or csv record"));
+                    }
+                    let mut level = 1;
+                    let mut end = pos + 2;
+                    while end < arg.name {
+                        match words[end].as_str() {
+                            "(" => level += 1,
+                            ")" => level -= 1,
+                            _ => (),
+                        }
+                        if level == 0 {
+                            break;
+                        }
+                        end += 1;
+                    }
+                    if level != 0 || end + 1 >= arg.name {
+                        return Err(fail("expected a field type after the modifier"));
+                    }
+                    let input = &words[pos + 2..end];
+                    let entry = rule.migrations.entry(field.clone()).or_default();
+                    if words[pos] == "alias" {
+                        if input.len() != 1 || !input[0].starts_with('"') || input[0].len() <= 2 {
+                            return Err(fail("alias needs a nonempty string literal"));
+                        }
+                        if !spellings.insert(input[0].clone()) {
+                            return Err(fail(&format!("duplicate input name {}", input[0])));
+                        }
+                        entry.aliases.push(input[0].clone());
+                    } else {
+                        if input.is_empty() {
+                            return Err(fail("default needs a constant value"));
+                        }
+                        if entry.default.replace(input.to_vec()).is_some() {
+                            return Err(fail("duplicate default for field"));
+                        }
+                    }
+                    skip.extend(pos..=end);
+                    pos = end + 1;
+                }
+            }
+            if !rule.private.is_empty() || rule.strict || !rule.migrations.is_empty() {
                 self.declarations
                     .insert(modules::symbol(module, label), rule);
             }
@@ -75,6 +177,10 @@ impl Records {
             }
         }
         Ok(())
+    }
+
+    pub fn schema(&self, name: &str) -> Record {
+        self.declarations.get(name).cloned().unwrap_or_default()
     }
 
     fn external(&self, name: &str) -> Option<&Record> {

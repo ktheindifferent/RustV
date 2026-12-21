@@ -2859,7 +2859,7 @@ fn main() {
 
 ## CSV records
 
-After `use std csv;`, declare a flat record such as `csv struct Item(text label, int count, option<text> note);`. Each field occupies one column. Fields can use `text`, `int`, `i64`, `bool`, `f32`, `f64` or an `option` of one of those types. Aliases and generic arguments must resolve to one of those choices. Use [typed CSV](api/csv.md#decode-named-columns) to decode rows by name or position, write the header for an empty table and stream large files. CSV records also work with [typed JSON](api/json.md#decode-a-known-shape).
+After `use std csv;`, declare a flat record such as `csv struct Item(text label, int count, option<text> note);`. Each field occupies one column. Fields can use `text`, any integer type, `bool`, `f32`, `f64` or an `option` of one of those types. Aliases and generic arguments must resolve to one of those choices. Use [typed CSV](api/csv.md#decode-named-columns) to decode rows by name or position, write the header for an empty table and stream large files. CSV records also work with [typed JSON](api/json.md#decode-a-known-shape).
 
 ## Optional JSON fields
 
@@ -2878,6 +2878,38 @@ fn main() -> result<unit> {
 ```
 
 [Try it with a count](index.html#play/sparse). The first output is `{"name":"Pencil"}`. [`json.decode`](api/json.md#decode-a-known-shape) accepts a missing optional field or a JSON null. `json.encode_record` and `json.encode_record_pretty` retain field order. `json.encode_pretty` first builds a JSON value and sorts object keys. See [the standard API](standard.md) for other conversions.
+
+## Migrate JSON and CSV records
+
+Keep the current field name in source and add an `alias` for each older input spelling. Only the current name appears in output. The same rules apply to in-memory and streamed input.
+
+```rustv
+use std csv;
+use std json;
+
+csv strict struct Reading(
+    alias("humidity") int humidity_pct,
+    default("field") option<text> site
+);
+
+fn main() -> result<unit> {
+    let row = csv.decode::<Reading>("humidity\n0\n")?[0];
+    print(json.encode_record(row)?);
+    ok(())
+}
+```
+
+This prints `{"humidity_pct":0,"site":"field"}`. Supplying both `humidity` and `humidity_pct` is an error, even for equal values. Use `json strict struct` for nested JSON data or `json sparse strict struct` to omit absent options on output. Strict mode rejects extra names in that record. By default, unrelated fields are ignored.
+
+`default` takes a scalar constant expression, which may use constants in the same module. Its type must match the field or the inner type of an option. It applies only when the key or header column is missing. Constructors still take all their arguments.
+
+| Input for `site` | Value |
+| --- | --- |
+| Missing key or header column | `some("field")` |
+| Explicit JSON `null` or empty CSV cell | `none()` |
+| JSON empty string | `some("")` |
+
+An explicit zero or false stays intact. A null or an empty numeric cell still fails for a required number. Headerless CSV keeps its fixed positional width. A short row is an error. For migration failures, look for the JSON field path, CSV header column or the CSV record number and field name. Duplicate keys already lost by parsing a dynamic JSON object cannot be recovered. Use `json.decode` directly to check the original input.
 
 ## Read a compiler error
 

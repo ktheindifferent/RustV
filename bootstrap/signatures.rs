@@ -113,9 +113,10 @@ pub(super) fn parameters(words: &[String], open: usize, close: usize) -> Vec<Par
     let mut ranges = Vec::new();
     let mut first = open + 1;
     let mut depth = 0usize;
+    let mut parens = 0usize;
     let mut i = first;
     while i <= close {
-        if i == close || depth == 0 && matches!(words[i].as_str(), "," | "=") {
+        if i == close || depth == 0 && parens == 0 && matches!(words[i].as_str(), "," | "=") {
             let end = if i < close && words[i] == "=" {
                 default_end(&words[..close], i + 1)
             } else { i };
@@ -126,9 +127,12 @@ pub(super) fn parameters(words: &[String], open: usize, close: usize) -> Vec<Par
             i = first;
         } else {
             match words[i].as_str() {
-                "<" | "(" => depth += 1,
-                ">" if words[i - 1] != "-" => depth = depth.saturating_sub(1),
-                ")" => depth = depth.saturating_sub(1),
+                "(" => parens += 1,
+                ")" => parens = parens.saturating_sub(1),
+                // Comparisons and shifts inside default(...) belong to the
+                // constant expression, not the surrounding type arguments.
+                "<" if parens == 0 => depth += 1,
+                ">" if parens == 0 && words[i - 1] != "-" => depth = depth.saturating_sub(1),
                 _ => (),
             }
             i += 1;

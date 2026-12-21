@@ -807,9 +807,7 @@ fn compile_file(
         }
     }
     #[cfg(browser_frontend)]
-    libraries.browser_tokens.push(constants::Source {
-        words: parser.words.browser_words(), starts: starts.clone(),
-    });
+    libraries.browser_tokens.push(parser.words.browser_words(&starts));
     libraries.game_loop |= parser.game_loop;
     libraries.has_spawn |= parser.has_spawn;
     libraries.playground = parser.playground;

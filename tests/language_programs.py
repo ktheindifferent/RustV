@@ -53,6 +53,7 @@ FIXTURES = {
     "text_storage": "text storage ok\n",
     "unicode": "é 5 9\n",
     "csv_typed": 'CSV record 3 field "count": expected an integer\ntyped CSV ok\n',
+    "schema_migration": '{"humidity_pct":0,"site":"field"}\nmigration ok\n',
     "borrowed_reads": "11\n",
     "text_bytes": "UTF-8 bytes ok\n",
     "associated_types": "7 hi 4 65 x12\n",

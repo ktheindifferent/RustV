@@ -152,6 +152,7 @@ class Parser {
         this.dataGenerics = new Map();
         this.noEquality = new Set();
         this.jsonRecords = new Map();
+        this.strictRecords = new Set();
         this.variants = new Map();
     }
     peek(n = 0) { return this.tokens[this.pos + n]?.word; }
@@ -243,7 +244,19 @@ class Parser {
         return false;
     }
     fields(end) {
-        return this.items(end, () => ({type: this.type(), name: this.take()}));
+        return this.items(end, () => {
+            // The compiler has already folded constants and verified input names.
+            const aliases = [];
+            let fallback;
+            while (this.peek()?.startsWith("@alias")) {
+                aliases.push(literal({...this.at(), word: this.take().slice(6)}));
+            }
+            if (this.peek()?.startsWith("@default")) {
+                const token = this.at(), word = this.take().slice(8);
+                fallback = literal({...token, word: word.replace(/^-/, "")}, word.startsWith("-"));
+            }
+            return {type: this.type(), name: this.take(), aliases, fallback};
+        });
     }
     parameter() {
         const mutable = this.eat("mut");
@@ -319,6 +332,7 @@ class Parser {
                 if (this.peek() === "<") this.dataGenerics.set(name, this.typeParameters());
                 if (!modifier) this.noEquality.add(name);
                 if (json) this.jsonRecords.set(name, sparse);
+                if (this.eat("@strict")) this.strictRecords.add(name);
                 this.take("(");
                 this.declare(this.records, name, this.fields(")"), at);
                 this.take(";");

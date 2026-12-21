@@ -10,6 +10,9 @@ use std::sync::Arc;
 /// A header name and whether its field is optional, in declaration order.
 pub trait Record {
     const COLUMNS: &'static [(&'static str, bool)];
+    /// Accepted input spelling and canonical output name.
+    const ALIASES: &'static [(&'static str, &'static str)] = &[];
+    const STRICT: bool = false;
 }
 
 // Only a single scalar or optional scalar can occupy a column. In particular
@@ -24,7 +27,7 @@ macro_rules! cells {
         impl Cell for Option<$scalar> { const OPTIONAL: bool = true; }
     )*};
 }
-cells!(String, bool, u64, i64, f32, f64);
+cells!(String, bool, u8, i8, u16, i16, u32, i32, u64, i64, f32, f64);
 
 pub async fn rv_columns<T: Record>() -> RvList<String> {
     RvList::new(
@@ -40,8 +43,24 @@ pub(crate) fn check_header<T: Record>(header: &ByteRecord) -> Result<(), String>
     for (i, bytes) in header.iter().enumerate() {
         let name = std::str::from_utf8(bytes)
             .map_err(|_| format!("CSV header column {}: expected UTF-8 text", i + 1))?;
-        if !seen.insert(name) {
-            return Err(format!("CSV header: duplicate column {name:?}"));
+        let canonical = T::ALIASES
+            .iter()
+            .find_map(|&(old, new)| (old == name).then_some(new))
+            .unwrap_or(name);
+        if T::STRICT && !T::COLUMNS.iter().any(|&(field, _)| field == canonical) {
+            return Err(format!(
+                "CSV header column {}: unknown field {name:?}",
+                i + 1
+            ));
+        }
+        if !seen.insert(canonical) {
+            if T::ALIASES.is_empty() {
+                return Err(format!("CSV header: duplicate column {name:?}"));
+            }
+            return Err(format!(
+                "CSV header column {}: duplicate column {canonical:?} (including aliases)",
+                i + 1
+            ));
         }
     }
     for &(name, optional) in T::COLUMNS {

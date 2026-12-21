@@ -648,6 +648,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/detailed_errors.py
 	python3 tests/json_stream.py
 	python3 tests/csv_typed.py
+	python3 tests/schema_migration.py
 	python3 tests/text_storage.py
 	python3 tests/unicode.py
 	python3 tests/frequency.py

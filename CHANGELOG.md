@@ -21,6 +21,8 @@
 
 - [Private record fields](docs/language.md#private-record-fields) restrict construction and updates to the defining module. Other modules can use a public factory and accessors. Editor completion and public documentation omit private fields.
 
+- [Typed JSON and CSV migrations](docs/language.md#migrate-json-and-csv-records) accept earlier names with `alias`, apply `default` to missing fields and reject extra names with `strict`. Encoders write the declared names. CSV accepts the fixed-width integer types.
+
 ### Changed
 
 - Method calls share a typed RustV representation for checking and translation. The compiler reports `E0599` for missing methods and `E0061` for incorrect argument counts at the method name.

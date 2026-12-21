@@ -33,7 +33,7 @@ impl Value {
         }
     }
 
-    fn literal(&self) -> String {
+    pub(super) fn literal(&self) -> String {
         match self {
             Self::Integer(n, Width::WORD) => n.to_string(),
             Self::Integer(n, kind) => format!("{n}{}", kind.name),
@@ -451,7 +451,7 @@ pub(super) fn fold(sources: &mut [Source]) -> Checked<Values> {
 
 // The same scalar evaluator handles array type arguments and repetitions.
 // Bound the input so a closing > is never parsed as a comparison or shift.
-pub(super) fn array_length(words: &[String], values: &Values) -> Result<usize> {
+pub(super) fn scalar(words: &[String], values: &Values) -> Result<Value> {
     let source = Source { words: words.to_vec(), starts: vec![] };
     let mut resolver = Resolver {
         sources: std::slice::from_ref(&source),
@@ -461,11 +461,15 @@ pub(super) fn array_length(words: &[String], values: &Values) -> Result<usize> {
             values.get(name).map(|value| (name.clone(), value.clone()))).collect(),
     };
     let mut cursor = 0;
+    let value = resolver.expression(0, &mut cursor, 1, 0, true).map_err(|(_, _, reason)| reason)?;
+    if cursor != words.len() { return Err("expected a constant expression".into()); }
+    Ok(value)
+}
+
+pub(super) fn array_length(words: &[String], values: &Values) -> Result<usize> {
     let prefix = "an array length must be a constant int";
-    let value = resolver.expression(0, &mut cursor, 1, 0, true)
-        .map_err(|(_, _, reason)| format!("{prefix} ({reason})"))?;
+    let value = scalar(words, values).map_err(|reason| format!("{prefix} ({reason})"))?;
     let Value::Integer(n, Width::WORD) = value else { return Err(prefix.into()) };
-    if cursor != words.len() { return Err(prefix.into()); }
     // Keep dimensions portable across 32- and 64-bit targets.
     u32::try_from(n).map(|n| n as usize).map_err(|_| "array length exceeds 4294967295".into())
 }

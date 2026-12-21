@@ -140,6 +140,12 @@ In `core/graph.rv`, `reachable` includes zero steps. Transitive `closure` requir
 
 Run `python3 tests/csv_typed.py` for schema and file behavior, the three reference programs and a 512-row Python comparison. `python3 tests/data.py` covers the existing raw streams. `tests/lantern_component.py` checks compiled WebAssembly output.
 
+### Input migrations
+
+`bootstrap/record_rules.rs` collects migration names before module binding, checks collisions against **all** canonical names, and keeps original offsets for the remaining type tokens. `bootstrap/parser.rs` checks scalar defaults with the constant evaluator and emits a typed missing-field initializer. Serde applies it only when the key is absent. Keep aliases on the input side and use canonical names in `Record::COLUMNS`. In both file and memory readers, check each header through `check_header` before reading data, including a header with zero rows. `json_typed.rs` preserves the existing path for an unknown field and its list of accepted names.
+
+Run `python3 tests/schema_migration.py` and compare `tests/schema_migration.rv` under compiled WebAssembly with `tests/language_programs.py`. The browser frontend sends folded JSON defaults to the interpreter as metadata with the original field offsets. Run `node tests/typed_json.cjs` after `make docs`. See [migration rules](../docs/language.md#migrate-json-and-csv-records).
+
 ## Typed JSON and streaming
 
 `stdlib/modules/json.rs` includes `json_typed.rs` and `json_stream.rs` for both native and compiled WebAssembly. Keep the exact `serde_path_to_error` version in `stdlib/modules/Cargo.toml` and `web/Cargo.toml`, both locks and the source mirror. Always check for trailing text on single-value reads. Open streams must wait when a chunk ends in a number. Cursors share input and retain their own byte offsets.

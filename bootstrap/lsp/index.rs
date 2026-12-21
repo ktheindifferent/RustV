@@ -489,7 +489,7 @@ impl Document {
                     while start > 0
                         && matches!(
                             self.word(start - 1),
-                            "pub" | "copy" | "eq" | "ord" | "hash" | "json" | "csv" | "sparse" | "host"
+                            "pub" | "copy" | "eq" | "ord" | "hash" | "json" | "csv" | "sparse" | "strict" | "host"
                         )
                     {
                         start -= 1;
@@ -501,7 +501,8 @@ impl Document {
                     let mut params = vec![];
                     let mut restricted = None;
                     if matches!(kind, 6 | 12 | 23) {
-                        if let Some(open) = (i + 2..end).find(|&j| self.word(j) == "(") {
+                        let after = super::super::generics::after(&self.names[..end], i + 2);
+                        if let Some(open) = (after..end).find(|&j| self.word(j) == "(") {
                             if closing[open] < count && closing[open] > end {
                                 end = (closing[open] + 1..count)
                                     .find(|&j| matches!(self.word(j), "{" | ";"))

@@ -199,24 +199,38 @@ function decodeJson(vm, root, target, invoke, at) {
         const generics = vm.program.dataGenerics.get(name);
         const scope = generics && new Scope(undefined, generics, args);
         const values = new Map();
+        const spellings = new Map();
+        const suffix = key => /^[a-zA-Z_]\w*$/.test(key) ? "." + key : "[" + JSON.stringify(key) + "]";
         const tuple = Array.isArray(item);
         if (tuple) {
             if (item.length !== fields.length) invalid();
             fields.forEach(({name}, i) => values.set(name, item[i]));
         } else {
             if (!item?.fields) invalid();
-            const known = new Set(fields.map(field => field.name));
-            for (const [name, value] of item.fields) {
-                if (!known.has(name)) continue;
-                if (values.has(name)) fail(path + "." + name, "duplicate field");
-                values.set(name, value);
+            const known = new Map();
+            for (const field of fields) {
+                known.set(field.name, field.name);
+                for (const old of field.aliases || []) known.set(old, field.name);
+            }
+            for (const [key, value] of item.fields) {
+                const canonical = known.get(key);
+                if (!canonical) {
+                    if (vm.program.strictRecords.has(name)) fail(path + suffix(key), "unknown field");
+                    continue;
+                }
+                if (values.has(canonical)) fail(path + "." + canonical, "duplicate field");
+                values.set(canonical, value);
+                spellings.set(canonical, key);
             }
         }
         vm.allocate(at, 32 * fields.length);
-        const record = new RecordValue(name, fields.map(({name, type}) => {
+        const record = new RecordValue(name, fields.map(({name, type, fallback}) => {
             const field = scope ? scope.resolve(type) : type;
+            if (!values.has(name) && fallback !== undefined) {
+                return [name, field.name === "option" ? some(fallback) : fallback];
+            }
             if (!values.has(name) && field.name !== "option") fail(path + "." + name, "missing field");
-            return [name, child(values.get(name) ?? null, field, "." + name)];
+            return [name, child(values.get(name) ?? null, field, suffix(spellings.get(name) || name))];
         }));
         if (generics) record.schema = {generics, fields};
         return record;

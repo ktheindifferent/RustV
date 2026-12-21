@@ -309,6 +309,8 @@ pub(super) struct Tokens {
     literals: Vec<usize>,
     #[cfg(browser_frontend)]
     labels: Vec<(usize, usize)>,
+    #[cfg(browser_frontend)]
+    metadata: BTreeMap<usize, Vec<String>>,
 }
 
 impl From<Vec<String>> for Tokens {
@@ -322,6 +324,8 @@ impl From<Vec<String>> for Tokens {
             literals: Vec::new(),
             #[cfg(browser_frontend)]
             labels: Vec::new(),
+            #[cfg(browser_frontend)]
+            metadata: BTreeMap::new(),
         }
     }
 }
@@ -330,7 +334,7 @@ impl Tokens {
     // Send scope-dependent decisions to the browser, so set[i] is still
     // an index when the source declares a local named set. Keep offsets.
     #[cfg(browser_frontend)]
-    pub(super) fn browser_words(self) -> Vec<String> {
+    pub(super) fn browser_words(mut self, starts: &[usize]) -> super::constants::Source {
         let mut words = std::sync::Arc::unwrap_or_clone(self.all);
         for pos in self.literals {
             words[pos].insert(0, '@');
@@ -338,7 +342,19 @@ impl Tokens {
         for (pos, parameter) in self.labels {
             words[pos] = format!("@arg{parameter}");
         }
-        words
+        if self.metadata.is_empty() {
+            return super::constants::Source { words, starts: starts.to_owned() };
+        }
+        let mut marked = super::constants::Source::default();
+        for (pos, (word, &start)) in words.into_iter().zip(starts).enumerate() {
+            for marker in self.metadata.remove(&pos).into_iter().flatten() {
+                marked.words.push(marker);
+                marked.starts.push(start);
+            }
+            marked.words.push(word);
+            marked.starts.push(start);
+        }
+        marked
     }
 
     pub(super) fn tokens(&self) -> &[String] { &self.all }
@@ -997,6 +1013,13 @@ impl Parser {
         self.declarations.type_parameters(&name, parameters.names.len());
         let declaration = parameters.declaration();
         let applied = parameters.arguments();
+        let rules = self.declarations.typing.records().schema(&name);
+        #[cfg(browser_frontend)]
+        if rules.strict {
+            self.words.metadata.entry(self.words.pos).or_default().push("@strict".into());
+        }
+        let mut defaults = String::new();
+        let mut aliases = Vec::new();
         self.expect("(")?;
         let mut fields = Vec::new();
         let mut args = Vec::new();
@@ -1008,10 +1031,50 @@ impl Parser {
         while !self.at(")") {
             let start = self.words.pos;
             let ty = self.data_field(&data)?;
-            let omit = sparse && self.declarations.optional_field(&self.words.all[start..self.words.pos], &parameters.names);
+            let type_end = self.words.pos;
             let field = self.name()?;
             if !names.insert(field.clone()) {
                 return Err(format!("duplicate field {field} in {name}"));
+            }
+            let migration = rules.migrations.get(&field);
+            let default = migration.and_then(|m| m.default.as_deref());
+            let optional = (sparse || default.is_some())
+                && self.declarations.optional_field(&self.words.all[start..type_end], &parameters.names);
+            let mut attr = String::new();
+            if let Some(migration) = migration {
+                for old in &migration.aliases {
+                    attr.push_str(&format!(", alias = {old}"));
+                    aliases.push(format!("({old},{field:?})"));
+                    #[cfg(browser_frontend)]
+                    self.words.metadata.entry(start).or_default().push(format!("@alias{old}"));
+                }
+            }
+            if let Some(tokens) = default {
+                let value = super::record_rules::default_value(tokens, &self.declarations)
+                    .map_err(|error| format!("{name}.{field} needs a constant default ({error})"))?;
+                let expected = self.declarations.annotation(&self.words.all[start..type_end]);
+                let graph = &mut self.declarations.typing.graph;
+                let mut actual = graph.atom(value.ty());
+                let mut code = value.literal();
+                #[cfg(browser_frontend)]
+                self.words.metadata.entry(start).or_default().push(format!("@default{code}"));
+                let mut result = match &value {
+                    super::constants::Value::Text(_) => {
+                        code = format!("String::from({code})");
+                        "String"
+                    }
+                    super::constants::Value::Integer(_, width) => width.host(),
+                    _ => value.ty(),
+                }.to_owned();
+                if optional {
+                    actual = graph.term("option", [actual]);
+                    result = format!("Option<{result}>");
+                    code = format!("Some({code})");
+                }
+                graph.expect(start, expected, actual);
+                let helper = format!("__rv_default_{}_{name}_{}", name.len(), fields.len());
+                defaults.push_str(&format!("fn {helper}() -> {result} {{ {code} }}\n"));
+                attr.push_str(&format!(", default = {helper:?}"));
             }
             if format == Some("csv") {
                 if ty.starts_with("RvArray<") || ty.starts_with("RvBox<") || ty.starts_with("RvList<") || ty.starts_with("RvSet<") || ty.starts_with("RvMap<")
@@ -1020,7 +1083,9 @@ impl Parser {
                     return Err(format!("CSV field {field} must be a scalar or optional scalar"));
                 }
                 cells.insert(format!("{ty}: rustv_modules::csv::Cell"));
-                columns.push(format!("({field:?}, <{ty} as rustv_modules::csv::Cell>::OPTIONAL)"));
+                let absent = if default.is_some() { "true".to_owned() }
+                    else { format!("<{ty} as rustv_modules::csv::Cell>::OPTIONAL") };
+                columns.push(format!("({field:?}, {absent})"));
             }
             let field = format!("p_{field}");
             if abi.is_some() {
@@ -1028,8 +1093,8 @@ impl Parser {
             }
             args.push(format!("{field}: {ty}"));
             let rename = if format.is_some() {
-                let skip = if omit { ", skip_serializing_if = \"Option::is_none\"" } else { "" };
-                format!("#[serde(rename = {:?}{skip})] ", &field[2..])
+                let skip = if sparse && optional { ", skip_serializing_if = \"Option::is_none\"" } else { "" };
+                format!("#[serde(rename = {:?}{skip}{attr})] ", &field[2..])
             } else {
                 String::new()
             };
@@ -1057,7 +1122,8 @@ impl Parser {
             } else {
                 String::new()
             };
-            format!("#[derive(rustv_modules::serde::Serialize,rustv_modules::serde::Deserialize)] #[serde(crate = \"rustv_modules::serde\"{extra})] ")
+            let strict = if rules.strict { ", deny_unknown_fields" } else { "" };
+            format!("#[derive(rustv_modules::serde::Serialize,rustv_modules::serde::Deserialize)] #[serde(crate = \"rustv_modules::serde\"{extra}{strict})] ")
         } else {
             String::new()
         };
@@ -1074,7 +1140,12 @@ impl Parser {
             if columns.is_empty() { return Err("a CSV record needs at least one column".into()); }
             let bounds = cells.into_iter().collect::<Vec<_>>().join(",");
             let columns = columns.join(",");
-            format!("impl{declaration} rustv_modules::csv::Record for rv_{name}{applied} where {bounds} {{ const COLUMNS: &'static [(&'static str,bool)] = &[{columns}]; }}\n")
+            let mut input = String::new();
+            if !aliases.is_empty() {
+                input.push_str(&format!(" const ALIASES: &'static [(&'static str,&'static str)] = &[{}];", aliases.join(",")));
+            }
+            if rules.strict { input.push_str(" const STRICT: bool = true;"); }
+            format!("impl{declaration} rustv_modules::csv::Record for rv_{name}{applied} where {bounds} {{ const COLUMNS: &'static [(&'static str,bool)] = &[{columns}];{input} }}\n")
         } else {
             String::new()
         };
@@ -1094,7 +1165,7 @@ impl Parser {
         #[cfg(not(rv_scanner))]
         let record = format!("{attrs}pub struct rv_{name}{declaration} {{ {} }}\n pub {prefix}fn rv_{name}{declaration}({}) -> rv_{name}{applied} {{ rv_{name} {{ {} }} }}\n",
             fields.join(","), args.join(","), init.join(","));
-        Ok(record + &schema)
+        Ok(record + &schema + &defaults)
     }
 
     fn enumeration(&mut self, data: DataProperties) -> Result<String> {
