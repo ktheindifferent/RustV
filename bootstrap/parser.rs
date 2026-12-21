@@ -102,6 +102,12 @@ pub(super) enum Binding {
     FrozenCallback,
 }
 
+enum ArgumentContext<'a> {
+    Ordinary,
+    Method(&'a super::ir::Method),
+    Spawn,
+}
+
 // Only a complete initializer can choose local storage. Nested
 // expressions and loop sources cannot change the binding's representation.
 enum ExpressionSite<'a> {
@@ -422,6 +428,7 @@ pub(super) struct Probe {
 }
 
 pub(super) struct Parser {
+    pub(super) failure_code: Option<&'static str>,
     pub(super) flow: super::flow::Flow,
     pub(super) declarations: Declarations,
     pub(super) trace: Option<super::diagnostics::Trace>,
@@ -1386,6 +1393,13 @@ impl Parser {
             inner.return_type = self.declarations.typing.graph.fresh();
             None
         };
+        // A stored asynchronous closure moves its parameters into a Send
+        // future even when there are no captures from its enclosing scope.
+        if !self.synchronous && matches!(mode, ClosureMode::Stored | ClosureMode::Job(_)) {
+            for &ty in &parts {
+                self.declarations.typing.graph.bound(first, ty, "send", None);
+            }
+        }
         parts.push(inner.return_type);
         let id = self.declarations.typing.graph.closure(first, parts);
         let body_start = self.words.pos;
@@ -1449,6 +1463,13 @@ impl Parser {
     fn arguments_for(
         &mut self, target: &str, scope: &Scope, first: usize, signature: super::semantic_types::Interface,
     ) -> Result<Arguments> {
+        self.read_arguments(target, scope, first, signature, ArgumentContext::Ordinary)
+    }
+
+    fn read_arguments(
+        &mut self, target: &str, scope: &Scope, first: usize, signature: super::semantic_types::Interface,
+        context: ArgumentContext<'_>,
+    ) -> Result<Arguments> {
         let pos = self.words.pos - 1;
         let game = matches!(target, "lantern::rv_run" | "lantern::rv_sketch");
         let lantern = self.runtime_use(target)?;
@@ -1456,6 +1477,9 @@ impl Parser {
         let standard = operations::lookup(target)?;
         let task = target.strip_prefix("rustv_modules::task::rv_");
         let job = matches!(task, Some("submit" | "fork" | "parallel_map" | "map_limit" | "try_map"));
+        if job {
+            self.declarations.typing.graph.bound(pos, signature.output, "send", signature.definition);
+        }
         let retry = matches!(task, Some("retry" | "retry_until"));
         let callback_args: &[(usize, usize)] = match &standard {
             Some(operation) => operation.callbacks,
@@ -1471,7 +1495,10 @@ impl Parser {
         self.expect("(")?;
         let mut args = Vec::new();
         let mut order = Order::default();
-        let mut call = Call::new(pos, Value { token: first, ty: signature.output });
+        let mut call = match context {
+            ArgumentContext::Method(method) => method.start(&mut self.declarations.typing.graph),
+            _ => Call::new(pos, Value { token: first, ty: signature.output }),
+        };
         if signature.output != 0 && self.declarations.constructor_fields(target).is_some() {
             self.declarations.typing.graph.constructor(first, signature.output);
         }
@@ -1486,7 +1513,10 @@ impl Parser {
                 .or_else(|| callback_args.iter()
                     .find_map(|&(index, arity)| (index == position).then_some(arity)));
             let start = self.words.pos;
-            let expected = self.declarations.typing.input(&signature, start, position);
+            let expected = match context {
+                ArgumentContext::Method(method) => method.input(&mut self.declarations.typing.graph, start, position),
+                _ => self.declarations.typing.input(&signature, start, position),
+            };
             if let Some(arity) = arity {
                 if job
                     && matches!(self.words.as_slice().first().and_then(|name| scope.bindings.get(name)), Some(Binding::Callback { .. } | Binding::FrozenCallback))
@@ -1529,7 +1559,11 @@ impl Parser {
             } else {
                 args.push(self.expression(scope, 0)?);
             }
-            let ty = if expected == 0 { 0 } else { self.expression_type(scope, start) };
+            let crosses_threads = matches!(context, ArgumentContext::Spawn) || job && arity.is_none();
+            let ty = if expected == 0 && !crosses_threads { 0 } else { self.expression_type(scope, start) };
+            if crosses_threads {
+                self.declarations.typing.graph.bound(start, ty, "send", signature.definition);
+            }
             let input = Argument { parameter: position, expected, actual: Value { token: start, ty } };
             self.declarations.typing.graph.argument(&mut call, input, signature.definition);
             if !self.at(",") {
@@ -3172,7 +3206,11 @@ impl Parser {
                     Some(Binding::Immutable | Binding::Mutable | Binding::Lent { .. }) if self.at("(") => {
                         scope.record(&target, pos);
                         let target = scope.place(&target);
-                        let args = self.call_arguments(&target, scope, pos, &[])?;
+                        let name = &self.words.all[pos];
+                        let ty = scope.bindings.ty(name).copied().unwrap_or_default();
+                        let signature = self.declarations.typing.callable(pos, ty);
+                        let args = self.read_arguments(&target, scope, pos, signature, ArgumentContext::Spawn)?;
+                        self.declarations.typing.graph.call(pos, ty, args.values.len());
                         let call = format!("{target}.rv_call({})", tuple_code(args.values));
                         (target, call)
                     }
@@ -3181,7 +3219,8 @@ impl Parser {
                     }
                     _ => {
                         let target = self.qualified(target)?;
-                        let call = self.call(&target, scope)?;
+                        let signature = self.declarations.typing.instantiate(&target, Some(self.words.pos - 1), &[]);
+                        let call = self.read_arguments(&target, scope, pos, signature, ArgumentContext::Spawn)?.render(&target);
                         (target, call)
                     }
                 };
