@@ -171,3 +171,32 @@ Suggest nonnegative values smaller than the input. Try zero first, then remove s
 ### `test.Counterexample`
 
 Build a [failure record](../api-types.md) from a seed, index, trial, original input, reduced input, final reason and number of candidate checks. To replay the initial failure, pass the trial to the same generator or check the original input directly.
+
+## Control a scheduler clock
+
+Save as `clock.rv` and run `rustv test --virtual-time clock.rv`. The test advances thirty seconds in one step. Use [record and replay](../toolchain.md#control-time-in-tests) to run the same sequence again. Ordinary programs and tests use real time.
+
+```rustv
+use std task;
+use std test;
+
+fn test_budget() -> result<unit> {
+    let stop = task.deadline(task.cancellation(), 30000);
+    test.event("started")?;
+    test.advance(30000)?;
+    test.expect(task.is_cancelled(stop), "deadline expired");
+    test.event("expired")
+}
+
+fn main() {
+    print("Run test_budget with rustv test --virtual-time");
+}
+```
+
+### `test.advance`
+
+Advance the paused scheduler by a number of milliseconds and yield to other tasks. Use a channel or a group to wait for a specific task to finish. During replay the recorded advance controls time. Outside a virtual test this call returns an error.
+
+### `test.event`
+
+Mark a checkpoint in a virtual test. Use 1 to 80 ASCII letters, digits, dashes, underscores or dots. The trace records the label and elapsed virtual milliseconds. A different label, time or order fails replay. Keep confidential information out of labels.

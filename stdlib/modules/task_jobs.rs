@@ -268,3 +268,14 @@ pub async fn rv_retry_until<T>(
 ) -> Result<Option<T>, String> {
     __rustv_attempts!(token, attempts, delay_ms, maximum_ms, function).await
 }
+
+pub async fn rv_next_until<T: 'static>(
+    group: Group<T>,
+    token: Cancellation,
+) -> Result<Option<Option<T>>, String> {
+    tokio::select! {
+        biased;
+        _ = token.wait() => Ok(None),
+        result = rv_next(group) => result.map(Some),
+    }
+}

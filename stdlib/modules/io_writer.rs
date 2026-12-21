@@ -2,6 +2,7 @@
 //! Atomic output in the destination directory. Dropping all handles or a
 //! failed write discards a staged file. Only commit can replace the target.
 use super::handle::Handle;
+use crate::task;
 use rustv_std::{prelude::TaskFuture, worker};
 use std::fs::{self, Permissions};
 use std::io::{self, Write};
@@ -52,7 +53,7 @@ impl Staged {
         })
     }
 
-    fn commit(mut self) -> Result<(), String> {
+    fn commit(mut self, token: Option<&task::Cancellation>) -> Result<bool, String> {
         self.temp.flush().map_err(|e| e.to_string())?;
         if let Some(mode) = self.permissions {
             self.temp
@@ -61,12 +62,17 @@ impl Staged {
                 .map_err(|e| e.to_string())?;
         }
         self.temp.as_file().sync_all().map_err(|e| e.to_string())?;
+        // The last cancellation point precedes the atomic rename. Once
+        // handed to the OS, replacement and directory sync must finish.
+        if token.is_some_and(|stop| stop.stopped()) {
+            return Ok(false);
+        }
         self.temp.persist(&self.target).map_err(|e| e.to_string())?;
         #[cfg(unix)]
         fs::File::open(parent(&self.target))
             .and_then(|dir| dir.sync_all())
             .map_err(|e| format!("file replaced but directory sync failed: {e}"))?;
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -97,7 +103,7 @@ impl Writer {
         if let Some(state) = &self.0 {
             let staged = state.take()?.ok_or("output already closed")?;
             if publish {
-                staged.commit()?;
+                staged.commit(None)?;
             }
         } else if publish {
             io::stdout().flush().map_err(|e| e.to_string())?;
@@ -157,4 +163,18 @@ pub async fn rv_with_writer<T>(
             Err(problem)
         }
     }
+}
+
+pub fn rv_commit_until(
+    output: Writer,
+    token: task::Cancellation,
+) -> TaskFuture<Result<bool, String>> {
+    Box::pin(worker(move || {
+        let state = output.0.ok_or("commit_until needs a staged file")?;
+        let staged = state.take()?.ok_or("output already closed")?;
+        if token.stopped() {
+            return Ok(false);
+        }
+        staged.commit(Some(&token))
+    }))
 }

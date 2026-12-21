@@ -414,13 +414,20 @@ impl<T> ParsedHeader<T> {
     }
 }
 
+pub(super) struct Probe {
+    pub pos: usize,
+    // A statement has no arm. Otherwise identify the decision by its
+    // starting token and the outcome by its zero-based index.
+    pub branch: Option<(&'static str, usize)>,
+}
+
 pub(super) struct Parser {
     pub(super) flow: super::flow::Flow,
     pub(super) declarations: Declarations,
     pub(super) trace: Option<super::diagnostics::Trace>,
     pub(super) assertion_sites: Option<Vec<usize>>,
     pub(super) error_sites: Vec<usize>,
-    pub(super) probes: Option<(usize, Vec<usize>)>,
+    pub(super) probes: Option<(usize, Vec<Probe>)>,
     pub(super) assets: super::assets::Assets,
     pub(super) playground: Option<super::PlaygroundCalls>,
     pub(super) asset_source: Option<std::path::PathBuf>,
@@ -2634,8 +2641,10 @@ impl Parser {
         Ok(code)
     }
 
-    fn propagate(&self, scope: &Scope, value: String) -> String {
-        if scope.cleanup.is_some() { return self.propagate_with_cleanup(scope, &value); }
+    fn propagate(&mut self, scope: &Scope, value: String) -> String {
+        if scope.cleanup.is_some() || self.probes.is_some() {
+            return self.propagate_with_cleanup(scope, &value);
+        }
         if let Some((target, _)) = scope.try_target {
             return format!("(match RvPropagate::branch({value}) {{ Ok(next) => next, Err(exit) => break '__rv_try_{target} exit }})");
         }
@@ -2766,8 +2775,15 @@ impl Parser {
     fn probe(&mut self, code: &mut String) {
         if let Some((base, positions)) = &mut self.probes {
             code.push_str(&format!("__rustv_hit({}); ", *base + positions.len()));
-            positions.push(self.words.pos);
+            positions.push(Probe { pos: self.words.pos, branch: None });
         }
+    }
+
+    fn arm_probe(&mut self, pos: usize, kind: &'static str, arm: usize) -> String {
+        let Some((base, positions)) = &mut self.probes else { return String::new() };
+        let id = *base + positions.len();
+        positions.push(Probe { pos, branch: Some((kind, arm)) });
+        format!("__rustv_hit({id}); ")
     }
 
     fn statement(&mut self, scope: &mut Scope, code: &mut String, block: usize) -> Result<()> {
@@ -2838,7 +2854,11 @@ impl Parser {
         let output = self.declarations.typing.graph.branch(first);
         let mut code = String::new();
         self.flow.push(FlowOp::v_Choice);
+        let mut nested = 0;
         loop {
+            let pos = self.words.pos - 1;
+            let yes = self.arm_probe(pos, "if", 0);
+            let no = self.arm_probe(pos, "if", 1);
             self.flow.push(FlowOp::v_Guard);
             let (guard, success) = self.condition(scope)?;
             self.flow.close();
@@ -2850,8 +2870,12 @@ impl Parser {
             } else {
                 code.push_str(&format!("if {guard} "));
             }
-            self.block_with_prefix(arm, &mut code, "", output)?;
+            self.block_with_prefix(arm, &mut code, &yes, output)?;
             if !require_else && !self.at("else") {
+                if !no.is_empty() {
+                    code.push_str(&format!("else {{ {no} }}"));
+                    for _ in 0..nested { code.push('}'); }
+                }
                 // The unselected path always has a unit result.
                 self.flow.push(FlowOp::v_Block);
                 self.flow.close();
@@ -2865,11 +2889,17 @@ impl Parser {
             self.expect("else")?;
             code.push_str("else ");
             if !self.at("if") {
-                self.block_with_prefix(scope.clone(), &mut code, "", output)?;
+                self.block_with_prefix(scope.clone(), &mut code, &no, output)?;
                 break;
+            }
+            if !no.is_empty() {
+                code.push_str("{ ");
+                code.push_str(&no);
+                nested += 1;
             }
             self.discard()?;
         }
+        for _ in 0..nested { code.push('}'); }
         self.flow.close();
         self.declarations.typing.graph.remember(first, self.words.pos, output);
         Ok((code, true))

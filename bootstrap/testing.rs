@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Discover RustV cases without executing the application. Compile once, then
 //! isolate each case in a fresh process so one failure cannot stop the suite.
-use super::{benchmark, launch, test_coverage, tokens, workspace, Result, TestHarness};
+use super::{benchmark, launch, test_coverage, test_time, tokens, workspace, Result, TestHarness};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write;
@@ -11,7 +11,7 @@ use std::process::Command;
 use std::time::Instant;
 
 const USAGE: &str =
-    "usage: rustv test [--workspace [--package NAME]] [PROJECT | SOURCE...] [--filter TEXT] [--list] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--bench [--iterations N]]";
+    "usage: rustv test [--workspace [--package NAME]] [PROJECT | SOURCE...] [--filter TEXT] [--list] [--virtual-time] [--record-time FILE | --replay-time FILE [--repeat N]] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--min-branch-coverage PERCENT] [--bench [--iterations N]]";
 
 pub(super) struct Case {
     location: String,
@@ -110,6 +110,7 @@ fn harness(
     iterations: Option<u64>,
     coverage: bool,
     samples: Option<usize>,
+    virtual_time: bool,
 ) -> String {
     let mut code = String::from(include_str!("test_assertions.rs"));
     code.push_str(
@@ -130,9 +131,13 @@ fn main() -> std::process::ExitCode {
     code.push_str(
         r#"
     let name = std::env::var("RUSTV_TEST_CASE").unwrap_or_default();
-    run_app(Box::pin(async move {
 "#,
     );
+    code.push_str(if virtual_time {
+        "rustv_std::test_clock::run(Box::pin(async move {\n"
+    } else {
+        "run_app(Box::pin(async move {\n"
+    });
     if let Some(samples) = samples {
         writeln!(
             code,
@@ -181,6 +186,7 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
     let options = direct
         .then(|| benchmark::Options::parse(&mut args))
         .transpose()?;
+    let time = test_time::Plan::parse(&mut args)?;
     let mut history = false;
     let filter = launch::option(&mut args, "--filter")?
         .map(OsString::into_string)
@@ -189,6 +195,7 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
     let count = launch::option(&mut args, "--iterations")?;
     let lcov = launch::option(&mut args, "--lcov")?;
     let minimum = launch::option(&mut args, "--min-coverage")?;
+    let branch_minimum = launch::option(&mut args, "--min-branch-coverage")?;
     let (mut list, mut bench, mut measure) = (false, direct, false);
     let mut paths = vec![];
     for arg in args {
@@ -207,7 +214,13 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
             _ => paths.push(arg),
         }
     }
-    measure |= lcov.is_some() || minimum.is_some();
+    if time.enabled && (bench || list) {
+        return Err("virtual time requires running tests".into());
+    }
+    if time.traced() && workspace::Group::requested(&paths) {
+        return Err("choose a single project to record or replay time".into());
+    }
+    measure |= lcov.is_some() || minimum.is_some() || branch_minimum.is_some();
     if measure && (list || bench) {
         return Err("coverage cannot be combined with --list or --bench".into());
     }
@@ -230,6 +243,7 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
         None => (bench && !direct).then_some(100),
     };
     let request = Request {
+        time,
         direct,
         history,
         filter,
@@ -238,26 +252,57 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
         measure,
         lcov,
         minimum,
+        branch_minimum,
         iterations,
     };
     if workspace::Group::requested(&paths) {
-        if request.lcov.is_some() {
-            return Err(
-                "choose a single project for --lcov. Use --coverage for per-member reports".into(),
-            );
-        }
         let group = workspace::Group::load(&paths)?;
         let mut matched = 0;
-        group.each(if list { "Listing" } else { "Testing" }, |project| {
-            let checked = group.test_inputs(project)?;
-            matched += suite(
+        let mut combined = if measure {
+            let files: Vec<_> = group
+                .projects
+                .iter()
+                .flat_map(|p| p.files.iter().cloned())
+                .collect();
+            Some(test_coverage::Coverage::new(
+                &files,
+                0,
+                request.lcov.clone(),
+                request.minimum.clone(),
+                request.branch_minimum.clone(),
+            )?)
+        } else {
+            None
+        };
+        let mut complete = true;
+        let result = group.each(if list { "Listing" } else { "Testing" }, |project| {
+            let checked = group
+                .test_inputs(project)
+                .inspect_err(|_| complete = false)?;
+            if let Some(report) = &mut combined {
+                report.complete = false;
+            }
+            let cases = suite(
                 &request,
                 None,
                 Some(checked.as_ref().unwrap_or(project)),
                 &[],
-            )?;
+                combined.as_mut(),
+            );
+            // Failed assertions still contribute hits. Never replace a
+            // report if compilation or collection failed for one member.
+            if cases.is_err() && combined.as_ref().is_some_and(|c| !c.complete) {
+                complete = false;
+            }
+            matched += cases?;
             Ok(())
-        })?;
+        });
+        if let Some(report) = combined {
+            if complete && (matched > 0 || result.is_err()) {
+                report.report(&group.root)?;
+            }
+        }
+        result?;
         if let Some(text) = &request.filter {
             if matched == 0 {
                 return Err(format!("no cases matched {text:?}"));
@@ -269,7 +314,7 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
         return Err("--package needs --workspace".into());
     }
     let project = workspace::resolve(&paths)?;
-    if suite(&request, options, project.as_ref(), &paths)? == 0 {
+    if suite(&request, options, project.as_ref(), &paths, None)? == 0 {
         if let Some(text) = request.filter {
             return Err(format!("no cases matched {text:?}"));
         }
@@ -278,6 +323,7 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
 }
 
 struct Request {
+    time: test_time::Plan,
     direct: bool,
     history: bool,
     filter: Option<String>,
@@ -286,6 +332,7 @@ struct Request {
     measure: bool,
     lcov: Option<OsString>,
     minimum: Option<OsString>,
+    branch_minimum: Option<OsString>,
     iterations: Option<u64>,
 }
 
@@ -294,6 +341,7 @@ fn suite(
     options: Option<benchmark::Options>,
     project: Option<&workspace::Project>,
     paths: &[OsString],
+    combined: Option<&mut test_coverage::Coverage>,
 ) -> Result<usize> {
     let Request {
         direct,
@@ -365,6 +413,7 @@ fn suite(
             production,
             request.lcov.clone(),
             request.minimum.clone(),
+            request.branch_minimum.clone(),
         )?)
     } else {
         None
@@ -386,6 +435,7 @@ fn suite(
             iterations,
             measure,
             measurements.as_ref().map(|p| p.samples()),
+            request.time.enabled,
         ),
         coverage,
     };
@@ -396,6 +446,7 @@ fn suite(
     let start = Instant::now();
     let mut failed = 0;
     let mut incomplete = None;
+    let mut clock = request.time.start()?;
     for (index, (name, case)) in cases.iter().enumerate() {
         let mut command = Command::new(&program);
         command.current_dir(&root).env("RUSTV_TEST_CASE", name);
@@ -407,9 +458,7 @@ fn suite(
         if direct {
             command.env(benchmark::RESULT, &times);
         }
-        let status = command
-            .status()
-            .map_err(|e| format!("cannot run {name}: {e}"))?;
+        let status = clock.run(&mut command, name, &scratch.0, index)?;
         if let Some(coverage) = &mut runner.coverage {
             if let Err(error) = coverage.collect(&hits) {
                 incomplete.get_or_insert(format!("{name}: {error}"));
@@ -436,7 +485,12 @@ fn suite(
         return Err(format!("incomplete coverage: {reason}"));
     }
     if let Some(coverage) = runner.coverage {
-        coverage.report(&root)?;
+        if let Some(all) = combined {
+            all.merge(coverage)?;
+            all.complete = true;
+        } else {
+            coverage.report(&root)?;
+        }
     }
     if failed > 0 {
         return Err(if direct {

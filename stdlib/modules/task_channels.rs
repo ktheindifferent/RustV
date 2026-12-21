@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{mpsc, watch, Mutex};
+use tokio::time::Instant;
 
 #[derive(Clone)]
 pub struct Cancellation(Arc<Signal>);
@@ -18,6 +19,7 @@ pub struct Cancellation(Arc<Signal>);
 struct Signal {
     stopped: watch::Sender<bool>,
     parent: Option<Cancellation>,
+    deadline: Option<Instant>,
 }
 
 impl Drop for Signal {
@@ -34,13 +36,18 @@ impl Drop for Signal {
 
 impl Cancellation {
     pub(super) fn new() -> Self {
-        Self::branch(None)
+        Self::branch(None, None)
     }
 
-    fn branch(parent: Option<Cancellation>) -> Self {
+    fn branch(parent: Option<Cancellation>, deadline: Option<Instant>) -> Self {
+        // Store the effective absolute deadline, so waiting on a deep chain
+        // only needs one timer. A child can never extend the parent's budget.
+        let inherited = parent.as_ref().and_then(|p| p.0.deadline);
+        let deadline = deadline.into_iter().chain(inherited).min();
         Self(Arc::new(Signal {
             stopped: watch::channel(false).0,
             parent,
+            deadline,
         }))
     }
 
@@ -48,8 +55,9 @@ impl Cancellation {
         std::iter::successors(Some(self), |token| token.0.parent.as_ref())
     }
 
-    fn stopped(&self) -> bool {
-        self.lineage().any(|token| *token.0.stopped.borrow())
+    pub(crate) fn stopped(&self) -> bool {
+        self.0.deadline.is_some_and(|at| Instant::now() >= at)
+            || self.lineage().any(|token| *token.0.stopped.borrow())
     }
 
     pub(super) fn cancel(&self) -> bool {
@@ -63,7 +71,19 @@ impl Cancellation {
         let _ = state.wait_for(|v| *v).await;
     }
 
-    pub(super) async fn wait(&self) {
+    pub(crate) async fn wait(&self) {
+        if let Some(at) = self.0.deadline {
+            tokio::select! {
+                biased;
+                _ = expires(at) => (),
+                _ = self.signalled() => (),
+            }
+        } else {
+            self.signalled().await;
+        }
+    }
+
+    async fn signalled(&self) {
         if self.0.parent.is_none() {
             return self.local().await;
         }
@@ -82,7 +102,27 @@ pub async fn rv_cancellation() -> Cancellation {
 }
 
 pub async fn rv_child(parent: Cancellation) -> Cancellation {
-    Cancellation::branch(Some(parent))
+    Cancellation::branch(Some(parent), None)
+}
+
+// Check the clock even when the timer wheel has not yet delivered its
+// wakeup. Cancellation wins a tie with a message at the exact deadline.
+async fn expires(at: Instant) {
+    let sleep = tokio::time::sleep_until(at);
+    tokio::pin!(sleep);
+    poll_fn(|cx| {
+        if Instant::now() >= at {
+            Poll::Ready(())
+        } else {
+            sleep.as_mut().poll(cx)
+        }
+    })
+    .await
+}
+
+pub async fn rv_deadline(parent: Cancellation, milliseconds: u64) -> Cancellation {
+    let at = Instant::now().checked_add(Duration::from_millis(milliseconds));
+    Cancellation::branch(Some(parent), at)
 }
 
 pub async fn rv_cancel(token: Cancellation) -> bool {
@@ -102,6 +142,7 @@ pub type Sender<T = String> = mpsc::Sender<T>;
 struct Inbox<T> {
     queue: Mutex<mpsc::Receiver<T>>,
     closing: Cancellation,
+    first: AtomicUsize,
 }
 
 pub struct Receiver<T = String>(Arc<Inbox<T>>);
@@ -139,6 +180,7 @@ pub async fn rv_channel_of<T>(capacity: u64) -> Result<Channel<T>, String> {
         p_receiver: Receiver(Arc::new(Inbox {
             queue: Mutex::new(receiver),
             closing: Cancellation::new(),
+            first: AtomicUsize::new(0),
         })),
     })
 }
@@ -295,4 +337,76 @@ pub async fn rv_select_until<T>(
         _ = token.wait() => None,
         message = rv_select(receivers) => message,
     }
+}
+
+#[derive(Clone)]
+pub struct Choice<T, U> {
+    pub p_left: Option<T>,
+    pub p_right: Option<U>,
+    pub p_cancelled: bool,
+    pub p_timed_out: bool,
+    pub p_closed: bool,
+}
+
+// Poll in the selected order. A closed queue is disabled for the remainder
+// of the wait. A successful receive must stop polling immediately.
+async fn pair<T, U>(left: Receiver<T>, right: Receiver<U>) -> (Option<T>, Option<U>) {
+    tokio::select! {
+        biased;
+        Some(value) = rv_receive(left) => (Some(value), None),
+        Some(value) = rv_receive(right) => (None, Some(value)),
+        else => (None, None),
+    }
+}
+
+pub async fn rv_select_pair<T, U>(
+    left: Receiver<T>,
+    right: Receiver<U>,
+    token: Cancellation,
+    milliseconds: u64,
+) -> Choice<T, U> {
+    let at = Instant::now().checked_add(Duration::from_millis(milliseconds));
+    let queues = async {
+        if left.0.first.fetch_add(1, Ordering::Relaxed) % 2 == 0 {
+            pair(left, right).await
+        } else {
+            let (b, a) = pair(right, left).await;
+            (a, b)
+        }
+    };
+    let timer = async {
+        match at {
+            Some(at) => expires(at).await,
+            None => std::future::pending().await,
+        }
+    };
+    let mut result = Choice {
+        p_left: None,
+        p_right: None,
+        p_cancelled: false,
+        p_timed_out: false,
+        p_closed: false,
+    };
+    tokio::select! {
+        biased;
+        _ = token.wait() => result.p_cancelled = true,
+        _ = timer => result.p_timed_out = true,
+        (a, b) = queues => {
+            result.p_closed = a.is_none() && b.is_none();
+            result.p_left = a;
+            result.p_right = b;
+        }
+    }
+    rustv_std::test_clock::selected(if result.p_cancelled {
+        "cancelled"
+    } else if result.p_timed_out {
+        "timer"
+    } else if result.p_closed {
+        "closed"
+    } else if result.p_left.is_some() {
+        "left"
+    } else {
+        "right"
+    });
+    result
 }

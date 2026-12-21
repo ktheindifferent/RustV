@@ -997,7 +997,8 @@ impl Parser {
                 None
             };
             let mut body = String::new();
-            self.block_with_prefix(inner, &mut body, "", output)?;
+            let hit = self.arm_probe(pos, "match", arms.len());
+            self.block_with_prefix(inner, &mut body, &hit, output)?;
             arms.push(Arm {
                 choices,
                 names,

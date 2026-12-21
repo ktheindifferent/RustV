@@ -6,6 +6,10 @@
 
 - Development checks compare compiler stages on pushes and pull requests. The six-host SDK suite verifies offline upgrades from both 0.0.4 and 0.0.9, including recovery from a corrupt download, project output and public signatures. The public installers continue to install 0.0.9.
 
+- [Task deadlines](docs/api/task.md#wait-for-readings-or-configuration) share one time budget through child tokens, blocked sends, group joins, retries and staged file publication. `task.select_pair` waits on two message types, cancellation and a timer. A losing branch leaves its message queued.
+
+- [Virtual time](docs/toolchain.md#control-time-in-tests) lets native tests advance the scheduler, record checkpoints and replay the sequence in fresh processes. `rustv test --coverage` counts both outcomes of `if` and `?` and each `match` arm. Use `--workspace --lcov FILE` for one report and `--min-branch-coverage` for an independent threshold.
+
 ## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-21
 
 ### Security

@@ -150,7 +150,7 @@ rustv test --workspace --locked --filter totals
 
 With no path, `--workspace` searches upward from your current directory through the nearest Git root. You can also give the workspace directory or its `RustV.toml` explicitly. Add `--package NAME` to select a single member. Ordinary commands in a member directory still operate on that package. A `lib.rv` entry selects library checking automatically under `--workspace`. Pass `--lib` to check custom library entry names.
 
-Each package runs its own tests with its own working directory and fixtures. Test names can repeat across packages. A filter only needs a match in one selected package. A failing package leaves the others free to run. Use `--coverage` for separate reports and choose an individual package directory for `--lcov`.
+Each package runs its own tests with its own working directory and fixtures. Test names can repeat across packages. A filter only needs a match in one selected package. A failing package leaves the others free to run. Use `rustv test --workspace --lcov team.info` for [one combined coverage report](#measure-line-coverage). A package contributes its own production files once. Only its own tests count toward them. Use `--package` to restrict the report.
 
 Commit a `RustV.lock` in each package. RustV prepares every selected lock before replacing any file. Each replacement is atomic. An interruption during publication can leave some packages updated. Run `rustv lock --check --workspace` to verify them all. With `--locked`, all selected locks must pass before the first test runs. The runner checks each lock again before starting its suite.
 
@@ -285,21 +285,44 @@ Use `--save NAME` to keep raw sample durations in `.rustv/benchmarks/bench-NAME.
 
 `--compare NAME` reuses the sample and iteration counts and checks the architecture, operating system and selected case names. A positive percentage means slower. For reliable comparisons, use the same machine, power settings and background load. `--max-regression` accepts a nonnegative whole percentage. A case that exceeds the limit fails the command and prevents saving new results. The original report stays intact.
 
+### Control time in tests
+
+```sh
+rustv test --virtual-time clock.rv
+rustv test --record-time clock.trace clock.rv
+rustv test --replay-time clock.trace --repeat 100 clock.rv
+```
+
+Use the [clock example](api/test.md#control-a-scheduler-clock) for `clock.rv`. Each case runs in its own process on a single scheduler thread with a paused monotonic clock. Use `test.advance` for an explicit step. When every task is parked, the scheduler can also advance directly to its next timer. Sleep, retries, group waits, channel timers, deadlines and `time.monotonic_ms` share this clock. Check readiness with a channel before advancing if another task must already be waiting. Test real network connections, blocking I/O, wall time and external processes separately. Their completion order is outside the scheduler's control.
+
+Recording and replay enable virtual time. Choose a new trace file for a single project. The text format begins with `rustv-time-v1` and groups advances, `test.event` checkpoints and `task.select_pair` outcomes by case. Each event carries elapsed virtual milliseconds. A trace can hold up to 1 MiB per case and 16 MiB in total. Recording keeps events from failing cases. Pass the same filter or a narrower one to replay a case. Replay supplies the recorded steps and checks the exact order, times and outcomes. It fails on extra, missing or changed events. Use `--repeat` with replay for 1 to 10000 independent runs of each selected case. A failure stops repetition of that case.
+
+### Cancellation and cleanup
+
+Make a request token with `task.deadline(parent, milliseconds)` once. Pass it to each [queue or job wait](api/task.md#wait-for-readings-or-configuration) and to [staged publication](api/io.md#publish-output-after-validation). An operation that restarts a relative timeout at every step can exceed the caller's budget.
+
+| Exit | Children and queues | Output and cleanup |
+| --- | --- | --- |
+| Success, early return or `?` | The function joins its `spawn` children. An ordinary error return still joins. Explicit groups retain their own jobs until drained, cancelled or dropped. | Registered `defer` actions run in reverse order on ordinary scope exit and may suspend. A staged file needs a commit. An `io.with_writer` callback publishes only on success. |
+| A token fires or a wait times out | An interrupted queue wait leaves the message or free slot available. `task.next_until` stops the wait, keeping the job. Pass the token into children for cooperative shutdown. | Already completed writes remain visible. Check the token again with `io.commit_until` at the final publication boundary. A token alone never runs cleanup. |
+| The enclosing operation is dropped, including during an implicit join | Dropping `task.run_until` work or a timed-out callback requests termination of its guarded children at suspension points. Group cancellation also needs a drain to wait for shutdown. | A pending `defer` can be interrupted. The final owner of an unpublished stage abandons it. Running blocking work may still complete, including writes and a replacement already submitted to the OS. |
+| Panic | Unwinding drops owned guards. A failed `spawn` child is reported when joined. | Asynchronous `defer` actions have no unwind guarantee. An uncommitted stage is abandoned when its last owner drops. Process abort and power loss cannot guarantee cleanup. |
+
 ### Measure line coverage
 
 ```sh
 rustv test --coverage
 rustv test --filter parse --coverage
-rustv test --lcov coverage.info --min-coverage 80
+rustv test --lcov coverage.info --min-coverage 80 --min-branch-coverage 75
 ```
 
 The native test runner shows the number of covered RustV lines in each file, the missed line ranges and the project total. `--lcov` and `--min-coverage` turn coverage on automatically. The minimum is a whole percentage from 0 to 100. RustV checks it against the exact fraction after writing the report. For example, 7 of 11 lines falls short of 64%.
 
-A line counts when a statement or a single-expression callback starts there. A loop executed repeatedly and several statements on one line count once per test. A covered line can still contain an untested branch. Split branches across lines for a clearer report. Declarations, empty bodies, blank lines and comments alone add no lines.
+A line counts when a statement or a single-expression callback starts there. A loop executed repeatedly and several statements on one line count once per test. A covered line can still contain an untested branch. The report identifies missing outcomes by line and column. Each `if` contributes true and false paths, including an implicit fallthrough. Each `match` arm contributes one path when its guard succeeds. Each `?` counts continuing and propagating separately, even inside a local `try` block. `--min-branch-coverage` sets an independent minimum percentage when branches exist. Declarations, empty bodies, blank lines and comments alone add no lines.
 
 A project measures its own sources. Dedicated test files, inline `test_` and `bench_` functions and local dependencies stay out of the total. For explicit source lists, `*_test.rv` and `*.test.rv` files also stay out. Use `--filter` to measure selected tests. Coverage needs at least one test and one executable source line. It cannot run with `--bench` or `--list`.
 
-LCOV stores absolute source paths and the number of tests that reached each line. A relative report filename resolves from the command's working directory. Use a new file or an existing RustV coverage report. Ordinary assertion failures still produce a report and a failing exit status. If a test exits without returning coverage data, the runner reports incomplete coverage and preserves the previous file.
+LCOV stores absolute source paths and the number of tests that reached each line and branch. Each `BRDA` record uses a separate decision number even on a shared line. A dash means no outcome of the decision ran and a zero means another outcome ran. A relative report filename resolves from the command's working directory. Use a new file or an existing RustV coverage report. Ordinary assertion failures still produce a report and a failing exit status. If a test exits without returning coverage data, the runner reports incomplete coverage and preserves the previous file.
 
 ### Reuse work between edits
 

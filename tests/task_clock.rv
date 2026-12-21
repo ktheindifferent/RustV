@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std task;
+use std test;
+use std time;
+
+fn deliver(int when, bool accepted) -> result<unit> {
+    let readings: task.Channel<int> = task.channel_of(1)?;
+    let config = task.channel(1)?;
+    let ready = task.channel(1)?;
+    let stop = task.deadline(task.cancellation(), 30000);
+    let observer: task.Group<task.Choice<int, text>> = task.group();
+    task.submit(observer, readings.receiver, |input| {
+        if let err(_) = task.send(ready.sender, "waiting") { task.cancel(stop); }
+        task.select_pair(input, config.receiver, stop, 60000)
+    });
+    test.equal(task.receive(ready.receiver), some("waiting"));
+    test.event("waiting")?;
+    test.advance(when)?;
+    test.event("delivering")?;
+    task.send(readings.sender, 42)?;
+    if let some(hit) = task.next(observer)? {
+        test.equal(hit.cancelled, !accepted);
+        test.expect(!hit.closed && !hit.timed_out, "request deadline");
+        if accepted {
+            test.equal(hit.left, some(42));
+            test.equal(task.try_receive(readings.receiver)?, none());
+        } else {
+            test.equal(hit.left, none());
+            test.equal(task.try_receive(readings.receiver)?, some(42));
+        }
+    } else { return err("missing observer"); }
+    test.event("done")
+}
+
+fn test_before() -> result<unit> { deliver(29999, true) }
+fn test_exactly() -> result<unit> { deliver(30000, false) }
+fn test_after() -> result<unit> { deliver(30001, false) }
+
+fn test_timers() -> result<unit> {
+    let start = time.monotonic_ms();
+    let idle = task.channel(1)?;
+    test.equal(task.receive_timeout(idle.receiver, 30000), none());
+    test.expect(time.monotonic_ms() - start >= 30000, "scheduler elapsed");
+    let jobs: task.Group<int> = task.group();
+    task.submit(jobs, 1, |value| { sleep(30000); value });
+    let short = task.deadline(task.cancellation(), 20000);
+    test.equal(task.next_until(jobs, short)?, none());
+    test.equal(task.next(jobs)?, some(1));
+    let stop = task.deadline(task.cancellation(), 30000);
+    let mut count = 0;
+    let outcome: option<int> = task.retry_until(stop, 3, 20000, 20000, |attempt| {
+        count += 1;
+        err("retry")
+    })?;
+    test.equal(count, 2);
+    test.equal(outcome, none());
+    test.event("timer-end")
+}

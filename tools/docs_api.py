@@ -223,7 +223,7 @@ def type_name(group, raw):
         return f"{prefix}<{', '.join(parts)}>"
     if word in ("Reader", "Writer") and group in ("regex", "hash"):
         return "io." + word
-    if word in ("task::Receiver", "task::Sender"):
+    if word in ("task::Receiver", "task::Sender", "task::Cancellation"):
         return word.replace("::", ".")
     if group == "unicode" and word == "View":
         return "text.View"

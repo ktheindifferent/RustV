@@ -3,7 +3,7 @@ COMPILER_SOURCES += bootstrap/declarations.rs bootstrap/flow.rs bootstrap/calls.
 COMPILER_SOURCES += core/lantern_collision.rv core/lantern_rect.rv core/lantern_grid.rv core/lantern_mesh.rv core/lantern_movement.rv core/tween.rv
 COMPILER_SOURCES += core/lantern_camera.rv
 COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs $(wildcard bootstrap/workspace/*.rs) bootstrap/frontend.rs bootstrap/type_report.rs bootstrap/incremental.rs bootstrap/lockfile.rs bootstrap/format.rs
-COMPILER_SOURCES += bootstrap/testing.rs bootstrap/benchmark.rs bootstrap/test_assertions.rs bootstrap/source_sites.rs bootstrap/test_coverage.rs bootstrap/test_hits.rs bootstrap/named_arguments.rs
+COMPILER_SOURCES += bootstrap/testing.rs bootstrap/test_time.rs bootstrap/benchmark.rs bootstrap/test_assertions.rs bootstrap/source_sites.rs bootstrap/test_coverage.rs bootstrap/test_hits.rs bootstrap/named_arguments.rs
 COMPILER_SOURCES += bootstrap/sdk.rs bootstrap/update.rs install.sh install.ps1
 COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs bootstrap/preview_tests.rs web/preview.html $(wildcard bootstrap/starter_tests/*.rv)
 COMPILER_SOURCES += bootstrap/modules.rs bootstrap/symbols.rs bootstrap/methods.rs bootstrap/implementations.rs bootstrap/function_values.rs bootstrap/constraints.rs bootstrap/supertraits.rs bootstrap/obligations.rs
@@ -652,6 +652,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/scene_motion.py
 	python3 tests/desktop_actions.py
 	python3 tests/task_channels.py
+	python3 tests/task_deadlines.py
 	python3 tests/parallel.py
 	rustc --edition=2021 --test tests/task_pool.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib \
 	    --extern tokio=build/$$(grep '^stdlib-deps/libtokio-' build/sdk-deps.list) -o build/test-task-pool

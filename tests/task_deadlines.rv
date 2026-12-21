@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std task;
+use std test;
+use std io;
+
+fn child(task.Channel<int> events) {
+    sleep(2000);
+    if let err(_) = task.send(events.sender, 999) { return; }
+}
+
+fn waiting(task.Channel<int> events) {
+    spawn child(events);
+}
+
+fn test_queue_and_children() -> result<unit> {
+    let parent = task.cancellation();
+    let stop = task.deadline(parent, 30);
+    let never_later = task.deadline(task.child(stop), 60000);
+    let inbox: task.Channel<int> = task.channel_of(1)?;
+    task.send(inbox.sender, 5)?;
+    let jobs: task.Group<bool> = task.group();
+    task.submit(jobs, never_later, |token| {
+        task.wait_cancelled(token);
+        task.is_cancelled(token)
+    });
+    test.expect(!task.send_until(inbox.sender, 6, stop)?, "expired capacity wait");
+    test.equal(task.gather(jobs)?, [true]);
+    test.equal(task.receive(inbox.receiver), some(5));
+    test.equal(task.try_receive(inbox.receiver)?, none());
+    test.expect(!task.is_cancelled(parent), "parent remains available");
+    test.expect(task.is_cancelled(never_later), "deadline inherited");
+    let short = task.deadline(parent, 15);
+    task.submit(jobs, short, |token| {
+        task.wait_cancelled(token);
+        sleep(20);
+        true
+    });
+    test.equal(task.next_until(jobs, short)?, none());
+    test.equal(task.next_until(jobs, parent)?, some(some(true)));
+    test.equal(task.next_until(jobs, parent)?, some(none()));
+    let bound = task.deadline(parent, 20);
+    test.equal(task.run_until(inbox, bound, waiting), none());
+    test.equal(task.receive_timeout(inbox.receiver, 10), none());
+    ok(())
+}
+
+fn test_output() -> result<unit> {
+    let file = path("report.txt");
+    let token = task.deadline(task.cancellation(), 20);
+    let out = io.stage(file)?;
+    io.write_text_to(out, "pending")?;
+    task.wait_cancelled(token);
+    test.expect(!io.commit_until(out, token)?, "expired stage");
+    test.expect(is_err(io.commit(out)), "all writer aliases closed");
+    let input = io.open(file)?;
+    test.equal(io.next_line(input)?, some("previous"));
+    io.close(input)?;
+    let retry = io.stage(file)?;
+    io.write_text_to(retry, "published")?;
+    test.expect(io.commit_until(retry, task.deadline(task.cancellation(), 5000))?, "published");
+    ok(())
+}
+
+fn test_select() -> result<unit> {
+    let a: task.Channel<int> = task.channel_of(1)?;
+    let b = task.channel(1)?;
+    let parent = task.cancellation();
+    let token = task.child(parent);
+    task.send(a.sender, 10)?;
+    task.send(b.sender, "ready")?;
+    let hit = task.select_pair(a.receiver, b.receiver, token, 5000);
+    test.equal(hit.left, some(10));
+    test.equal(hit.right, none());
+    test.equal(task.try_receive(b.receiver)?, some("ready"));
+    task.send(a.sender, 12)?;
+    task.send(b.sender, "later")?;
+    let next = task.select_pair(a.receiver, b.receiver, token, 5000);
+    test.equal(next.right, some("later"));
+    let expired = task.select_pair(a.receiver, b.receiver, token, 0);
+    test.expect(expired.timed_out, "zero timeout");
+    task.cancel(token);
+    let tied = task.select_pair(a.receiver, b.receiver, token, 0);
+    test.expect(tied.cancelled && !tied.timed_out, "cancellation before timer");
+    test.equal(task.try_receive(a.receiver)?, some(12));
+
+    // Keep the left queue ready. The right side must still make progress.
+    task.send(a.sender, 1)?;
+    for i in 0..50 {
+        task.send(b.sender, "update")?;
+        let one = task.select_pair(a.receiver, b.receiver, parent, 5000);
+        if let some(x) = one.left {
+            task.send(a.sender, x + 1)?;
+            let two = task.select_pair(a.receiver, b.receiver, parent, 5000);
+            test.equal(two.right, some("update"));
+        } else {
+            test.equal(one.right, some("update"));
+        }
+    }
+    task.close(a.receiver);
+    let draining = task.select_pair(a.receiver, b.receiver, parent, 5000);
+    test.expect(is_some(draining.left), "drain before closing");
+    let idle = task.select_pair(a.receiver, b.receiver, parent, 10);
+    test.expect(idle.timed_out, "closed left still waits for right");
+    task.send(b.sender, "end")?;
+    task.close(b.receiver);
+    let last = task.select_pair(a.receiver, b.receiver, parent, 5000);
+    test.equal(last.right, some("end"));
+    let done = task.select_pair(a.receiver, b.receiver, parent, 5000);
+    test.expect(done.closed, "drained");
+    ok(())
+}

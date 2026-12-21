@@ -397,6 +397,10 @@ Run `python3 tests/file_ops.py` for competing edits, native names, exchanged tem
 
 ## Tasks
 
+`stdlib/modules/task_channels.rs` stores the earliest absolute deadline in each cancellation token. Poll the clock before messages, including at the exact boundary, and rotate the first receiver per left inbox for `select_pair`. Awaiting `task.next_until` can be cancelled without consuming the group result. Check cancellation again in `io_writer.rs` immediately before persisting the temporary file. An OS replacement already in progress must report its actual result.
+
+`bootstrap/test_time.rs` splits a bounded trace by case. `stdlib/test_clock.rs` runs a single paused Tokio scheduler per isolated test and supplies advances from the trace. Timeouts, retry backoff and the monotonic timer use the scheduler clock. Keep real network, filesystem and worker tests outside that runtime. Run `python3 tests/task_deadlines.py` for staged publication, ties, wakeups, trace divergence and 100 independent replays on each side of the deadline.
+
 `stdlib/modules/task_pool.rs` runs a fixed set of scheduler tasks with one pending queue slot per worker. Register an idle worker's wakeup before looking at the queue and release it before running a job. Under the queue lock check shutdown and the scope seal before committing an index. On failure, signal cancellation and remove waiting siblings. Drop user futures outside the lock. The owner drains child guards before returning an ordinary success or error. Dropping the owner signals cancellation. A worker cannot wait on or submit to the same pool.
 
 `core/parallel.rv` batches a lazy input with `iter.split_at` and a scope per batch. A failed batch emits one error and ends the stream. Tails capture completed results so abandoned iterations leave no background jobs. Selection can consume more than one batch to find a match. Pairwise reduction needs a finite input. Run `python3 tests/task_channels.py` and `python3 tests/parallel.py` on the SDK. The `tests/task_pool.rs` recipe in the Makefile checks reuse by task ID, bounded submission, drop, concurrent close, panics and sibling cancellation with barriers and notifications.

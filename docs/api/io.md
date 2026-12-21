@@ -243,17 +243,22 @@ Run in a scratch directory. Change the flag to `false` to discard the staged rep
 
 ```rustv
 use std io;
+use std task;
 
-fn save(bool ready) -> result<unit> {
+fn save(bool ready, option<task.Cancellation> stop) -> result<unit> {
     let out = io.stage(path("report.txt"))?;
     io.write(out, b"total,42\n")?;
     io.flush(out)?;
     if !ready { return io.discard(out); }
+    if let some(token) = stop {
+        if !io.commit_until(out, token)? { return err("Deadline expired"); }
+        return ok(());
+    }
     return io.commit(out);
 }
 
 fn main() -> result<unit> {
-    return save(true);
+    return save(true, some(task.deadline(task.cancellation(), 30000)));
 }
 ```
 
@@ -272,6 +277,10 @@ Send pending bytes to the underlying writer. This flushes standard output and le
 ### `io.commit`
 
 Flush and sync a staged file, replace its destination and close every copy of the writer. Unix directory sync can fail after replacement. For standard output this only flushes.
+
+### `io.commit_until`
+
+Close all copies of a staged file and return `ok(true)` after successful publication. Pass a `task.Cancellation` token from `task.deadline` or `task.cancellation`. Cancellation observed before flushing or at the final check before replacement discards the temporary file and returns `ok(false)`. Once replacement starts, wait for its actual result. Directory sync can fail after replacement. Standard output and writers borrowed from a callback cannot be committed this way.
 
 ### `io.discard`
 
