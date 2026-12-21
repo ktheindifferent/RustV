@@ -30,7 +30,7 @@ fn open_reader(root: PathBuf) -> Result<Reader, String> {
     let entries = walkdir::WalkDir::new(root)
         .follow_links(false)
         .into_iter();
-    Ok(Reader(Arc::new(Mutex::new(Some(entries))))))
+    Ok(Reader(Arc::new(Mutex::new(Some(entries)))))
 }
 
 /// Start a recursive cursor. The root must be a directory, not a final symbolic link.
