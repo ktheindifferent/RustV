@@ -14,15 +14,14 @@ fn main() -> result<unit> {
     let mut found_leaf = false;
     let mut finished = false;
     while !finished {
-        let batch = await_rust(directory_tree.next(reader, 64))?;
-        if batch.skipped != 0 { return err("directory traversal skipped entries"); }
+        let batch = await_rust(directory_tree.next(reader, 1))?;
+        if batch.skipped != 0 || list_len(batch.entries) > 1 { return err("directory traversal batch"); }
         for entry in batch.entries {
             if entry.path == tmp.path {
                 found_root = entry.depth == 0 && entry.kind == "directory";
             }
-            let name = fs.file_name(entry.path)?;
-            if is_some(name) {
-                let name = option_unwrap(name);
+            if let some(name_path) = fs.file_name(entry.path) {
+                let name = path_text(name_path)?;
                 if name == "nested" {
                     found_nested = entry.depth == 1 && entry.kind == "directory";
                 } else if name == "leaf.txt" {
@@ -36,7 +35,7 @@ fn main() -> result<unit> {
     if !found_root || !found_nested || !found_leaf {
         return err("directory traversal omitted entries");
     }
-    if let ok(_) = await_rust(directory_tree.open(fs.join(tmp.path, "leaf.txt"))) {
+    if let ok(_) = await_rust(directory_tree.open(fs.join(nested, "leaf.txt"))) {
         return err("accepted a file root");
     }
     ok(())

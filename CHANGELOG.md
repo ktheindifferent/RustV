@@ -19,7 +19,7 @@
 
 ### Fixed
 
-- The `directory_tree` SDK now reads entry depth before consuming the entry and keeps test references bound to borrowed RustV lists. Root traversal rejects symbolic links, including if the root is replaced after the directory is opened.
+- The `directory_tree` SDK now reads entry depth before consuming the entry and keeps test references bound to borrowed RustV lists. Root traversal rejects symbolic links, including Unix paths with trailing separators and roots replaced after opening. Its SDK fixture now type-checks and runs in standard and portable SDK checks.
 
 - The editor and `check --fast` check generic captures, stored function inputs, spawned arguments and specialized trait implementations before a native build. For generic values moved into a task or stored closure, declare `T: send`. A library with `host fn` declarations gets a reminder to verify the host definition.
 

@@ -23,6 +23,13 @@ pub struct Batch {
 }
 
 fn open_reader(root: PathBuf) -> Result<Reader, String> {
+    #[cfg(unix)]
+    let root = {
+        use std::{ffi::OsString, os::unix::ffi::{OsStrExt, OsStringExt}};
+        let bytes = root.as_os_str().as_bytes();
+        let end = bytes.iter().rposition(|&byte| byte != b'/').map_or(bytes.len(), |i| i + 1);
+        PathBuf::from(OsString::from_vec(bytes[..end].to_vec()))
+    };
     let metadata = fs::symlink_metadata(&root).map_err(|error| error.to_string())?;
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
         return Err("expected a directory that is not a symbolic link".into());
@@ -140,7 +147,15 @@ mod tests {
         let link_parent = tempfile::tempdir().unwrap();
         let root_link = link_parent.path().join("root-link");
         symlink(root.path(), &root_link).unwrap();
-        assert!(open_reader(root_link).is_err());
+        assert!(open_reader(root_link.clone()).is_err());
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let mut link_bytes = root_link.as_os_str().as_bytes().to_vec();
+        link_bytes.extend_from_slice(b"///");
+        assert!(open_reader(PathBuf::from(std::ffi::OsString::from_vec(link_bytes))).is_err());
+        let mut directory_bytes = nested.as_os_str().as_bytes().to_vec();
+        directory_bytes.push(b'/');
+        assert!(open_reader(PathBuf::from(std::ffi::OsString::from_vec(directory_bytes))).is_ok());
+        assert!(open_reader(PathBuf::from("/")).is_ok());
         let reader = open_reader(root.path().to_path_buf()).unwrap();
         let batch = read_batch(reader, 16).unwrap();
         let mut kinds = HashMap::new();
