@@ -282,6 +282,13 @@ for a public API guide. The full SDK collects all workspace packages.
 Run `python3 tests/sdk_package_list.py` and rebuild the manual after
 changing the declarations. Check the actual binding on all intended targets.
 
+The opt-in `temp_space` package wraps the existing `tempfile` dependency
+with cloneable file and directory guards. The final handle drop removes the
+entry; a copied `PathBuf` does not own it. Run `cargo test --locked --offline
+--config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir
+build/cargo -p temp_space` after preparing the source mirror, then check the
+`temp_space` guide and API catalog.
+
 ## Generated tests
 
 `core/test.rv` implements row checks, property trials and reduction for `std test`. Trial `i` always receives `random.int_at(seed, i)`. The first failing reduction wins and the candidate budget prevents cycles. Use returned errors for reporting or reduction. Panics still end a runner process. Check the generated module in `Makefile` and `tools/build_portable_sdk.py`, and the callback arities in `bootstrap/operations.rs`. Run `python3 tests/test_cases.py` to compare all three stages, failure messages and the native reference programs.
