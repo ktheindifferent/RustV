@@ -28,7 +28,7 @@ fn main() -> result<unit> {
 
 ### `directory_tree.open`
 
-Open a native directory path on a worker. A missing path, a regular file, a final symbolic link or a permission error returns an error. Nested symbolic links are reported as entries but never traversed. The reader does not take a snapshot; concurrent filesystem changes may affect later batches.
+Open a native directory path on a worker. A missing path, a regular file or a final symbolic link returns an error. Errors encountered during traversal increment `skipped`. Nested symbolic links are reported as entries but never traversed. The reader does not take a snapshot; concurrent filesystem changes may affect later batches.
 
 ### `directory_tree.next`
 

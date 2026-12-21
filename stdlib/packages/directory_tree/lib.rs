@@ -135,6 +135,10 @@ mod tests {
         fs::create_dir(&nested).unwrap();
         fs::write(nested.join("leaf.txt"), b"leaf").unwrap();
         symlink(&nested, root.path().join("linked")).unwrap();
+        let link_parent = tempfile::tempdir().unwrap();
+        let root_link = link_parent.path().join("root-link");
+        symlink(root.path(), &root_link).unwrap();
+        assert!(open_reader(root_link).is_err());
         let reader = open_reader(root.path().to_path_buf()).unwrap();
         let batch = read_batch(reader, 16).unwrap();
         let mut kinds = HashMap::new();
