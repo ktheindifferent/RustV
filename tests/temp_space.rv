@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk temp_space;
+use std fs;
+
+fn main() -> result<unit> {
+    let directory = await_rust(temp_space.directory())?;
+    let directory_copy = directory;
+    let directory_path = temp_space.directory_path(directory);
+    if directory_path != temp_space.directory_path(directory_copy) ||
+       !fs.is_directory(directory_path)? {
+        return err("invalid temporary directory");
+    }
+
+    let file = await_rust(temp_space.file())?;
+    let file_copy = file;
+    let file_path = temp_space.file_path(file);
+    if file_path != temp_space.file_path(file_copy) || !fs.entry_exists(file_path)? {
+        return err("invalid temporary file");
+    }
+    if fs.entry_exists(fs.join(directory_path, "inside"))? {
+        return err("unexpected directory entry");
+    }
+    fs.create_text(fs.join(directory_path, "inside"), "temp")?;
+    if fs.read_text_bounded(fs.join(directory_path, "inside"), 4)? != "temp" {
+        return err("temporary directory entry");
+    }
+    return ok(());
+}

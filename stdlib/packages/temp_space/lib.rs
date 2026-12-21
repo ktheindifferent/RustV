@@ -11,8 +11,14 @@ pub struct Directory(Arc<tempfile::TempDir>);
 pub struct File(Arc<tempfile::NamedTempFile>);
 
 fn create_directory() -> Result<Directory, String> {
-    tempfile::Builder::new()
-        .prefix("rustv-")
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("rustv-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder
         .tempdir()
         .map(|directory| Directory(Arc::new(directory)))
         .map_err(|error| error.to_string())
@@ -57,6 +63,16 @@ mod tests {
         assert!(path.is_dir());
         drop(copy);
         assert!(!path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = create_directory().unwrap();
+        let mode = directory.0.path().metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0);
     }
 
     #[test]

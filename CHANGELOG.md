@@ -4,7 +4,7 @@
 
 ### Added
 
-- The opt-in [`temp_space` SDK package](docs/api/temp_space.md) creates collision-resistant temporary files and directories. Cloneable handles keep paths alive and remove them when the last handle is dropped.
+- The opt-in [`temp_space` SDK package](docs/api/temp_space.md) creates collision-resistant temporary files and directories; Unix directories request owner-only permissions. Cloneable handles keep paths alive and remove them when the last handle is dropped.
 
 - Development checks compare compiler stages on pushes and pull requests. The six-host SDK suite verifies offline upgrades from both 0.0.4 and 0.0.9, including recovery from a corrupt download, project output and public signatures. The public installers continue to install 0.0.9. The source replay tool compares emitted code and lint reports with a reference compiler as well as across stages.
 
