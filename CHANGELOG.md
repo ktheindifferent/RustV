@@ -2,6 +2,10 @@
 
 ## Unreleased — 0.1.0-dev
 
+### Security
+
+- Newly built full Linux SDKs omit the unused `pdfdetach` executable affected by CVE-2026-131842 in the 0.0.9 bundle. PDF text extraction continues to use `pdftotext`. The bundled Poppler libraries and previously published archives are unchanged. Remove both `engines/usr/bin/pdfdetach` and `engines/bin/pdfdetach` from an existing full SDK if they are not needed.
+
 ### Added
 
 - Development checks compare compiler stages on pushes and pull requests. The six-host SDK suite verifies offline upgrades from both 0.0.4 and 0.0.9, including recovery from a corrupt download, project output and public signatures. The public installers continue to install 0.0.9. The source replay tool compares emitted code and lint reports with a reference compiler as well as across stages.

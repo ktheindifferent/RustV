@@ -887,4 +887,5 @@ build/rustv-linux-full-sdk.tar.gz: build/rustv-linux-sdk.tar.gz tools/package_en
 
 .PHONY: check-sdk-linux-full
 check-sdk-linux-full: sdk-linux-full
+	python3 tests/package_engines.py
 	python3 tests/full_sdk.py build/rustv-linux-full-sdk.tar.gz

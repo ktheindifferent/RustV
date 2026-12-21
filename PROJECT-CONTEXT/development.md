@@ -40,6 +40,15 @@ after SDK changes. Publication remains a separate decision.
 The remaining station demonstrations cover a stalled report and retry,
 a library and schema upgrade, and native and offline browser delivery.
 
+### Full Linux SDK document tools
+
+The full Linux SDK packager excludes `usr/bin/pdfdetach` and its `bin` alias
+because the 0.0.9 Debian bundle includes a version affected by
+[CVE-2026-131842](https://security-tracker.debian.org/tracker/CVE-2026-131842).
+`stdlib/modules/document.rs` uses `pdftotext`. The bundled Poppler
+libraries and previous archives are unchanged. Run `python3 tests/package_engines.py` for the archive filter and
+`make check-sdk-linux-full` for the distributed archive and PDF conversion.
+
 ### Editor and native build comparisons
 
 Use `python3 tools/check_edit_latency.py --reference OLD NEW` with optimized stage-one drivers. The manual run of the RustV development checks workflow builds both with Rust 1.100.1. The benchmark alternates driver order and measures six kinds of edit 78 times each. It fails if **any** development edit exceeds 50 ms. Four opens are counted separately. Push and pull request checks compare incremental diagnostics with fresh checks without imposing a wall-clock threshold.
