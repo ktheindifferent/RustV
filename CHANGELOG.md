@@ -4,7 +4,7 @@
 
 ### Security
 
-- Newly built full Linux SDKs omit the unused `pdfdetach` executable affected by CVE-2026-131842 in the 0.0.9 bundle. PDF text extraction continues to use `pdftotext`. This does not patch Poppler or change previously published SDKs; remove `engines/usr/bin/pdfdetach` from an existing full SDK if it is not needed.
+- Newly built full Linux SDKs omit the unused `pdfdetach` executable affected by CVE-2026-131842 in the 0.0.9 bundle. PDF text extraction continues to use `pdftotext`. This does not patch Poppler or change previously published SDKs; remove both `engines/usr/bin/pdfdetach` and `engines/bin/pdfdetach` from an existing full SDK if they are not needed.
 
 ### Added
 
