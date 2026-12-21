@@ -5,16 +5,6 @@ use rustv_std::RvList;
 use rustv_std::prelude::TaskFuture;
 use std::sync::Arc;
 
-use ::base64::{engine::general_purpose::STANDARD, Engine};
-pub async fn rv_base64(bytes: Arc<[u8]>) -> String {
-    STANDARD.encode(bytes)
-}
-pub async fn rv_decode64(text: String) -> Result<Arc<[u8]>, String> {
-    STANDARD
-        .decode(text)
-        .map(Arc::from)
-        .map_err(|e| e.to_string())
-}
 pub async fn rv_bytes(text: String) -> Arc<[u8]> {
     Arc::from(text.into_bytes())
 }
@@ -40,13 +30,14 @@ pub async fn rv_decode_utf16(data: Arc<[u8]>, little: bool, limit: u64) -> Optio
     }
     Some(text)
 }
-#[allow(unused_parens, unused_braces, non_camel_case_types, non_snake_case)]
+// Scalar helpers called only within this module can leave unused async adapters.
+#[allow(dead_code, unused_parens, unused_braces, non_camel_case_types, non_snake_case)]
 mod conversions {
     use crate as rustv_modules;
     use rustv_std::prelude::*;
     include!(concat!(env!("RUSTV_CORE_DIR"), "/encoding.rs"));
 }
-pub use conversions::{rv_hex, rv_hex_int, rv_hex_upper, rv_unhex};
+pub use conversions::{rv_base64, rv_decode64, rv_hex, rv_hex_int, rv_hex_upper, rv_unhex};
 
 /// Open an AES-GCM message whose 16-byte authentication tag follows its ciphertext.
 #[cfg(not(target_family = "wasm"))]

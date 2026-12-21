@@ -10,5 +10,5 @@ For the compiler run `make build/rustv2 && python3 tools/bootstrap_report.py`. T
 
 ## Standard library ports
 
-- `core/encoding.rv` implements hexadecimal text, integer formatting and strict decoding. The native SDK, compiled WebAssembly and playground use that source. The standalone harness in `tests/encoding_core.py` uses a host oracle and a public RustV client. The `hex` package remains a transitive BSON input and a precompiled SDK binding.
+- `core/encoding.rv` implements hexadecimal text, integer formatting and strict padded Base64. Preserve invalid symbol offsets, padding priority and the final unused bits check. The native SDK, compiled WebAssembly and playground use that source. The standalone harness in `tests/encoding_core.py` uses a host oracle and a public RustV client. BSON still uses both crates transitively. The `hex` package remains a precompiled SDK binding.
 - For generated standard modules keep non-API helpers prefixed with `_` and re-export the public functions explicitly from the enclosing Rust module. The API extractor in `tools/docs_api.py` skips these helpers. Verify the complete signature tables with `python3 tools/standard_signatures.py`. Update the generation lists in both `Makefile` and `tools/build_portable_sdk.py`.

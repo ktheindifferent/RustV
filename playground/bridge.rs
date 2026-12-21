@@ -5,7 +5,6 @@
 mod json_input;
 use crate::identifiers as uuid;
 use crate::{cli, color, hash, qr, raster, seeded, settings, Image, RvList};
-use base64::Engine;
 use serde_json::{json, Value};
 use sha2::Digest;
 use std::{
@@ -681,7 +680,6 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
     let a = &v[1];
     let b = &v[2];
     let c = &v[3];
-    let base64 = base64::engine::general_purpose::STANDARD;
     match op {
         _ if op.starts_with("bytes.") => buffers::dispatch(op, v).await,
         "restore-saves" => Ok(json!(crate::storage::restore(Some(string(a)?)))),
@@ -731,10 +729,8 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
         "encoding.hex_upper" => Ok(json!(crate::encoding::rv_hex_upper(bytes(a)?).await)),
         "encoding.hex_int" => Ok(json!(crate::encoding::rv_hex_int(number(a)?).await)),
         "encoding.unhex" => byte_reply(crate::encoding::rv_unhex(text(a)?).await?),
-        "encoding.base64" => Ok(json!(base64.encode(bytes(a)?))),
-        "encoding.decode64" => Ok(json!(wire_hex(
-            base64.decode(string(a)?).map_err(|e| e.to_string())?
-        ))),
+        "encoding.base64" => Ok(json!(crate::encoding::rv_base64(bytes(a)?).await)),
+        "encoding.decode64" => byte_reply(crate::encoding::rv_decode64(text(a)?).await?),
         "hash.adler32" => Ok(json!(hash::rv_adler32(bytes(a)?).await)),
         "hash.crc32" => Ok(json!(hash::rv_crc32(bytes(a)?).await)),
         "hash.adler32_append" => Ok(json!(hash::rv_adler32_append(number(a)?, bytes(b)?).await)),
