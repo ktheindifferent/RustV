@@ -8,6 +8,8 @@
 
 ### Added
 
+- Multiple synchronous modules in one Rust crate can [share a runtime](docs/embedded.md#share-a-runtime-across-modules) with `--export-runtime`, `--use-root-runtime` and `--use-runtime crate::group::rustv`. Lists, maps and sets pass between modules directly. Invalid paths and Rust keywords are rejected before writing output.
+
 - Synchronous modules can [parse numeric IPv4 and IPv6 addresses](docs/api/url.md#read-a-numeric-address) with `url.ip` and convert [UTF-16 text and positions](docs/api/unicode.md#convert-utf-16-positions). Both work in a standalone Rust host.
 
 - Development checks compare compiler stages on pushes and pull requests. The six-host SDK suite verifies offline upgrades from both 0.0.4 and 0.0.9, including recovery from a corrupt download, project output and public signatures. The public installers continue to install 0.0.9. The source replay tool compares emitted code and lint reports with a reference compiler as well as across stages.
