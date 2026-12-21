@@ -2,6 +2,8 @@
 mod abi;
 mod assets;
 mod constants;
+mod lengths;
+mod record_rules;
 mod declarations;
 mod literals;
 mod modules;
@@ -27,6 +29,8 @@ mod format;
 mod lsp;
 #[cfg(not(target_arch = "wasm32"))]
 mod testing;
+#[cfg(not(target_arch = "wasm32"))]
+mod test_time;
 #[cfg(not(target_arch = "wasm32"))]
 mod benchmark;
 #[cfg(not(target_arch = "wasm32"))]
@@ -305,6 +309,7 @@ struct Libraries {
     complete_types: bool,
     // Requested only for explicit type reports and editor inlay hints.
     local_types: Option<std::collections::BTreeMap<std::path::PathBuf, inference::LocalTypes>>,
+    discarded_results: Option<std::collections::BTreeMap<std::path::PathBuf, Vec<usize>>>,
     frontend_only: bool,
     // A host must be supplied explicitly, or by the consumer of an emitted module.
     host_declarations: bool,
@@ -312,6 +317,7 @@ struct Libraries {
     // Cargo checks all sibling modules together and reports errors in native files too.
     for_cargo: bool,
     test_harness: bool,
+    runtime_sites: bool,
     #[cfg(not(target_arch = "wasm32"))]
     coverage: Option<test_coverage::Coverage>,
     assets: assets::Assets,
@@ -360,8 +366,14 @@ impl Libraries {
 }
 
 fn source_error(report: Option<&source_diagnostics::Report>, input: &Path, source: &str, offset: usize, message: String) -> String {
-    let message = modules::display(message);
-    if let Some(report) = report { report.source(input, source, offset, &message); }
+    coded_error(report, input, source, offset, None, message)
+}
+
+fn coded_error(report: Option<&source_diagnostics::Report>, input: &Path, source: &str,
+    offset: usize, code: Option<&str>, message: String) -> String {
+    let mut message = modules::display(message);
+    if let Some(report) = report { report.source(input, source, offset, code, &message); }
+    if let Some(code) = code { message = format!("error[{code}]: {message}"); }
     let prefix = &source[..offset];
     let line = 1 + prefix.bytes().filter(|&b| b == b'\n').count();
     let column = 1 + prefix.rsplit('\n').next().unwrap().chars().count();
@@ -437,10 +449,16 @@ fn compile_units<S: AsRef<str>>(
     }
     let mut fixed_types = false;
     for (index, (file, module)) in files.iter_mut().zip(&namespaces).enumerate() {
+        declarations.typing.records().collect(index, module, file).map_err(|(_, token, message)| {
+            let (input, source) = &sources[index];
+            let source = source.as_ref();
+            source_error(report, input, source, file.starts.get(token).copied().unwrap_or(source.len()), message)
+        })?;
         let mut predicates = false;
         for window in file.words.windows(3) {
             predicates |= window[0] == "where";
-            fixed_types |= window[0] == "array" && window[1] == "<";
+            fixed_types |= window[0] == "array" && window[1] == "<"
+                || matches!(window[0].as_str(), "<" | ",") && window[1] == "const";
             if index >= application_files && window[0] == "trait" {
                 declarations.contracts.exported.insert(modules::symbol(module, &window[1]));
             } else if window[0] == "pub" && window[1] == "trait" {
@@ -501,6 +519,7 @@ fn compile_units<S: AsRef<str>>(
             _ => unit,
         };
         declarations.namespace = std::mem::take(&mut namespaces[index]);
+        declarations.typing.records().namespace.clone_from(&declarations.namespace);
         declarations.typing.begin_file(&file.words);
         let (code, pending, issues) = compile_file(input, source.as_ref(), file, libraries, unit, &mut declarations, report)?;
         items.push_str(&code);
@@ -529,8 +548,15 @@ fn compile_units<S: AsRef<str>>(
     }
     // Preserve the raw backend stream when explicitly requested. Declaration
     // errors have priority over type conflicts that might depend on them.
-    if !libraries.for_cargo && (libraries.frontend_only || !libraries.complete_types || libraries.origins.is_some()) {
-        for ((input, source), issues) in sources.iter().zip(conflicts) {
+    {
+        let explain = !libraries.for_cargo && (libraries.frontend_only || !libraries.complete_types || libraries.origins.is_some());
+        for ((input, source), mut issues) in sources.iter().zip(conflicts) {
+            if !explain {
+                // Generated Rust units share an implementation namespace.
+                // Only RustV can check module privacy, even in raw mode.
+                issues.retain(|i| matches!(i.code, "E0451" | "E0616"));
+                if issues.is_empty() { continue; }
+            }
             if let Some(report) = report {
                 for issue in issues.iter().take(64 - errors.len()) {
                     report.conflict(input, source.as_ref(), issue, sources);
@@ -555,7 +581,6 @@ fn compile_file(
     declarations: &mut declarations::Declarations,
     report: Option<&source_diagnostics::Report>,
 ) -> Result<(String, declarations::Checks, Vec<inference::Issue>)> {
-    let diagnostic = |offset, message| source_error(report, input, source, offset, message);
     let constants::Source { words, starts } = file;
     if libraries.local_types.is_some() {
         declarations.typing.graph.locals = Some(Default::default());
@@ -565,11 +590,17 @@ fn compile_file(
     if libraries.complete_types && !libraries.for_cargo && !declarations.typing.opaque_imports {
         declarations.typing.graph.require_types();
     }
+    if libraries.discarded_results.is_some() {
+        declarations.typing.graph.discarded = Some(Vec::new());
+    }
     let mut parser = Parser {
+        failure_code: None,
         flow: flow::Flow::default(),
         declarations: std::mem::take(declarations),
         trace: libraries.origins.is_some().then(diagnostics::Trace::default),
         assertion_sites: libraries.test_harness.then(Vec::new),
+        runtime_sites: libraries.runtime_sites.then(Vec::new),
+        runtime_function: String::new(),
         error_sites: Vec::new(),
         #[cfg(not(target_arch = "wasm32"))]
         probes: libraries.coverage.as_ref().and_then(|c| c.begin(input)),
@@ -607,7 +638,7 @@ fn compile_file(
         } else {
             starts.get(consumed.saturating_sub(1)).copied().unwrap_or(0)
         };
-        diagnostic(offset, message)
+        coded_error(report, input, source, offset, parser.failure_code, message)
     };
     let mut imports_lantern = false;
     while parser.at("use") {
@@ -740,6 +771,10 @@ fn compile_file(
         })?;
     libraries.has_host_functions |= !parser.host_exports.is_empty();
     let items = source_sites::with_error_sites(items, input, source, &starts, parser.error_sites);
+    let items = match parser.runtime_sites {
+        Some(sites) => source_sites::with_runtime_sites(items, input, source, &starts, sites),
+        None => items,
+    };
     #[cfg(not(target_arch = "wasm32"))]
     if let (Some(coverage), Some((_, positions))) = (&mut libraries.coverage, parser.probes) {
         coverage.register(input, source, &starts, positions);
@@ -759,6 +794,11 @@ fn compile_file(
         (!libraries.frontend_only).then_some(&mut parser.closure_inputs), methods::ReceiverCheck {
             methods: &declarations.methods, contracts: &declarations.contracts, namespace: &declarations.namespace,
         });
+    if let Some(map) = &mut libraries.discarded_results {
+        let positions = declarations.typing.discarded_results.drain(..)
+            .filter_map(|token| starts.get(token).copied()).collect();
+        map.insert(input.to_owned(), positions);
+    }
     let mut items = items;
     if !parser.closure_inputs.is_empty() {
         parser.closure_inputs.apply(&mut items, |_, _| {});
@@ -980,7 +1020,7 @@ fn compile_command(
         launch::help();
         println!("\nWatch and share\n  {}\n  rustv play [PROJECT] [--no-open] [--once] [--port N] [--native | --compiled | --tests]\n  rustv package [PROJECT] [--native | --compiled] [-o OUTPUT]", watch::USAGE);
         println!("\nDevelopment SDK\n  rustv doctor [--quick]\n  rustv lsp [--stdio]\n  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]\n  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path] [--lantern]");
-        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv types [--json] [--locked] [PROJECT | SOURCE...]\n  rustv tree [--json] [--locked] [PROJECT]\n  rustv check | test | lock | tree | sources --workspace [--package NAME] [DIRECTORY]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv doc [--private] [--json] [--check] [--locked] [--stdout | -o FILE] [PROJECT | SOURCE...]\n  rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]\n  rustv fix [--check | --dry-run] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--bench [--iterations N]]\n  rustv bench [PROJECT] [--filter TEXT] [--iterations N] [--samples N] [--save NAME] [--compare NAME] [--history]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]\n  rustv check --fast [--json] [--lib] [--locked] [PROJECT]\n    Run RustV source checks without rustc or Cargo.\n  rustv build [-O] [--locked] [--incremental-dir DIR] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
+        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv types [--json] [--locked] [PROJECT | SOURCE...]\n  rustv tree [--json] [--locked] [PROJECT]\n  rustv check | test | lock | tree | sources --workspace [--package NAME] [DIRECTORY]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv doc [--private] [--json] [--check] [--locked] [--stdout | -o FILE] [PROJECT | SOURCE...]\n  rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]\n  rustv fix [--check | --dry-run] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--virtual-time] [--record-time FILE | --replay-time FILE [--repeat N]] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--min-branch-coverage PERCENT] [--bench [--iterations N]]\n  rustv bench [PROJECT] [--filter TEXT] [--iterations N] [--samples N] [--save NAME] [--compare NAME] [--history]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]\n  rustv check --fast [--json] [--lib] [--locked] [PROJECT]\n    Run RustV source checks without rustc or Cargo.\n  rustv build [-O] [--locked] [--incremental-dir DIR] [PROJECT] [-o PROGRAM]\n  rustv run [--tasks FILE] [PROJECT] [-- ARG...]\n  rustv tasks [--json] FILE\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
         return Ok(());
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -1025,6 +1065,10 @@ fn compile_command(
             .env("RUSTV_PROJECT_COMPILER", &driver)
             .status().map_err(|e| format!("cannot run {}: {e}", importer.display()))?;
         std::process::exit(status.code().unwrap_or(1));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if args.first().is_some_and(|arg| arg == "tasks") {
+        return launch::tasks(&args[1..]);
     }
     #[cfg(not(target_arch = "wasm32"))]
     if args.first().is_some_and(|arg| arg == "run" || arg == "preview") {
@@ -1242,6 +1286,9 @@ fn compile_command(
         libraries.incremental_project = project.map(|root| root.canonicalize().unwrap_or(root));
     }
     libraries.test_harness = harness.is_some();
+    // Emitted modules can be used with a separate host. Only executable
+    // builds own the runtime hook and the matching source table.
+    libraries.runtime_sites = application && !checking && !synchronous && !libraries.compiled_web;
     #[cfg(not(target_arch = "wasm32"))]
     let mut harness = harness;
     #[cfg(not(target_arch = "wasm32"))]
@@ -1402,7 +1449,7 @@ fn compile_command(
         // should not impose a main function on a collection of helpers.
         code.push_str("fn main() {}");
     } else {
-        code.push_str("fn main() -> std::process::ExitCode { if let Some(ca) = option_env!(\"RUSTV_CA_BUNDLE\") { if std::env::var_os(\"SSL_CERT_FILE\").is_none() { std::env::set_var(\"SSL_CERT_FILE\", ca); } } run_app(Box::pin(");
+        code.push_str("fn main() -> std::process::ExitCode { let _trace = rustv_std::trace::start(); if let Some(ca) = option_env!(\"RUSTV_CA_BUNDLE\") { if std::env::var_os(\"SSL_CERT_FILE\").is_none() { std::env::set_var(\"SSL_CERT_FILE\", ca); } } run_app(Box::pin(");
         if with_engine {
             code.push_str("lantern::run_lantern_main(rv_main())");
         } else {

@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 pub(super) struct Report {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub host: std::cell::Cell<bool>,
     entries: RefCell<Vec<String>>,
     package: Option<String>,
     spans: RefCell<BTreeMap<PathBuf, BTreeMap<usize, usize>>>,
@@ -109,8 +111,8 @@ impl Report {
         ));
     }
 
-    pub fn source(&self, path: &Path, source: &str, offset: usize, message: &str) {
-        self.add(&self.location(path, source, offset), None, message, "");
+    pub fn source(&self, path: &Path, source: &str, offset: usize, code: Option<&str>, message: &str) {
+        self.add(&self.location(path, source, offset), code, message, "");
     }
 
     pub fn conflict<S: AsRef<str>>(
@@ -177,6 +179,9 @@ fn check(files: &[std::ffi::OsString]) -> Result<()> {
                     }
                     report.entries.borrow_mut().extend(member.entries.take());
                 }
+                if member.host.get() {
+                    report.host.set(true);
+                }
             }
             if failed {
                 return Err("workspace check failed".into());
@@ -195,8 +200,9 @@ fn check(files: &[std::ffi::OsString]) -> Result<()> {
         frontend::source_check(&args, library, None, Some(&report))
     })();
     let diagnostics = report.take(result.as_ref().err().map(String::as_str));
+    let required = if report.host.get() { r#","requires":["host"]"# } else { "" };
     println!(
-        r#"{{"format":"rustv-check-v1","ok":{},"diagnostics":[{diagnostics}]}}"#,
+        r#"{{"format":"rustv-check-v1","ok":{},"diagnostics":[{diagnostics}]{required}}}"#,
         result.is_ok()
     );
     result

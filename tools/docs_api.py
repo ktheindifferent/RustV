@@ -221,9 +221,11 @@ def type_name(group, raw):
             parts.pop()
         prefix = CONTAINERS[base] if base in CONTAINERS else type_name(group, base)
         return f"{prefix}<{', '.join(parts)}>"
+    if word == "Error" and group in ("io", "fs", "net"):
+        return "error.Error"
     if word in ("Reader", "Writer") and group in ("regex", "hash"):
         return "io." + word
-    if word in ("task::Receiver", "task::Sender"):
+    if word in ("task::Receiver", "task::Sender", "task::Cancellation"):
         return word.replace("::", ".")
     if group == "unicode" and word == "View":
         return "text.View"

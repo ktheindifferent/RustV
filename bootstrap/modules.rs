@@ -279,6 +279,7 @@ fn collect(words: &[String], file: usize, h: &mut Header, members: &mut Members)
             "copy" | "eq" | "ord" | "hash" | "json" | "csv" | "sparse" => (),
             "type" if !matches!(word(words, i + 2), "=" | "<") => (),
             "fn" if word(words, i + 1) == "(" => (),
+            "const" if i > 0 && matches!(word(words, i - 1), "<" | ",") => (),
             "fn" | "const" | "struct" | "enum" | "type" | "trait" => {
                 let name = word(words, i + 1);
                 if !valid(name) {

@@ -89,6 +89,51 @@ Maps support equality when their values do, and have no ordering.
 [Try checking a seat](#check-for-an-empty-seat) with a record that has
 no `eq` declaration.
 
+### Private record fields
+
+Mark a field `private` when only the defining module should set or read it.
+For example, put this record in `climate.rv`.
+
+```rustv
+module climate;
+
+pub struct Humidity(private int raw, text unit);
+
+pub fn valid(int value) -> result<Humidity> {
+    if value > 100 { return err("outside humidity range"); }
+    ok(Humidity(value, "pct"))
+}
+
+impl Humidity {
+    pub fn percent(self) -> int { self.raw }
+}
+```
+
+In the same project, use the validation function in `main.rv`.
+
+```rustv
+use local climate;
+
+fn main() -> result<unit> {
+    let reading = climate.valid(42)?;
+    print(f"{reading.percent()} {reading.unit}");
+    ok(())
+}
+```
+
+An `int` is unsigned, so the factory accepts exactly 0 through 100.
+Any private field restricts direct construction, named construction and
+record updates to the defining module. Other modules can still use public
+fields and match them with `climate.Humidity::{ unit, .. }`. Separate
+files in `module climate;` share access. To keep a value read-only,
+mark every field that affects the invariant private.
+
+Automatic JSON and CSV decoding would skip the factory. Decode an
+ordinary input record, then pass the untrusted value to `climate.valid`.
+The compiler rejects private fields on automatically decoded records.
+This visibility check applies to RustV code. Native hosts that handle
+generated Rust or C representations must uphold the same rules.
+
 ### Ordered records and enums
 
 Use `ord struct` or `ord enum` when your own values should work as map keys,
@@ -1078,7 +1123,18 @@ RustV checks bounds on a call once its argument and return types are
 known. A record with a method called `score` still needs an explicit
 `impl Scored` to satisfy `T: Scored`. When a type fails a bound, look
 for the argument location and the declaration named in the diagnostic.
-The native backend checks thread safety and host-specific requirements.
+A specialized implementation such as `impl Score for Reading<int>`
+satisfies the bound only for the declared receiver. The checker also
+follows nested and repeated parameters in the implementation.
+
+A stored closure captures a snapshot of each outer value it reads.
+RustV checks the `send` bound at that use, including values held in
+records, tuples, arrays and lists. The arguments of an asynchronous
+stored function also move into its future. If a generic helper fails
+this check, add `T: send` or pass a borrowed callback when the callee
+can finish the work before it returns. An inline `defer` stays in the
+current scope. The backend still checks the complete future, including
+host values kept across suspension points.
 
 The same bounds apply when a type appears in a field, a callback, a
 function signature or an implementation. For example, after
@@ -1803,7 +1859,7 @@ Direct indexing checks bounds. The compiler diagnoses out-of-range literal and n
 
 The [sensor example](../examples/sensor_peaks.rv) uses `array<T, 3>` so that the `peak` method can start with the first reading. Starting at zero would report a temperature the freezer sensor never recorded. The method needs `T: ord` to compare readings. Only the report function adds `show` to print the highest value.
 
-From the repository root with the 0.0.8 SDK installed, run the example natively.
+From the repository root, run the example natively.
 
 ```sh
 rustv run examples/sensor_peaks.rv
@@ -1815,6 +1871,42 @@ humidity 45 within limit
 ```
 
 The `i16` freezer reading exceeds −16. The `u8` humidity reading equals the limit, so the strict `>` comparison keeps it within range. Remove `-19i16` and its preceding comma to see `expected array length 3, found 2` from `rustv check --fast examples/sensor_peaks.rv`.
+
+### Generic array lengths
+
+Declare `const N` to share an array length across parameters and a result.
+The compiler infers the same `N` from both arguments. It points to the
+second array if its length differs.
+
+```rustv
+struct Batch<T, const N>(array<T, N> values);
+
+fn combine<const N>(array<int, N> left, array<int, N> right) -> array<int, N> {
+    let mut totals = array[0; N];
+    for i in 0..N {
+        totals[i] = left[i] + right[i];
+    }
+    totals
+}
+
+fn main() {
+    let empty = combine(array<int>[], array<int>[]);
+    let three: Batch<int, 3> = Batch(combine(array[1, 2, 3], array[3, 4, 5]));
+    let big = combine::<16>(array[1; 16], array[4; 16]);
+    print(f"{array_len(empty)} {three.values[2]} {big[15]}");
+}
+```
+
+This prints `0 8 5`. Change the second argument of the middle call to
+`array[3, 4, 5, 6]` to get `expected array length 3, found 4`.
+
+A function, method, record, type alias or implementation can declare
+one length alongside its ordinary type parameters. In a body, `N` is
+an `int`. Use it directly in a dimension, a repeated literal or another
+call such as `combine::<N>(a, b)`. When passing explicit arguments,
+`_` leaves that slot open for inference. Concrete lengths may use
+constant expressions. Arithmetic involving a generic length, such as
+`array<int, N + 1>`, is unsupported.
 
 ## Typed lists
 

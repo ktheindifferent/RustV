@@ -100,6 +100,8 @@ fn bound_rule(name: &str, bound: &str, declared: bool, implemented: bool) -> Rul
         "show" if !numeric && !matches!(name, "bool" | "text") => {
             "interpolation requires text, a number or bool"
         }
+        "send" if composite || declared || matches!(name, "map" | "task.Channel" | "task.Sender"
+            | "task.Receiver" | "task.Group" | "task.Scope" | "task.Pool") => return Rule::Elements,
         "integer" | "signed" | "float" | "number" | "add" | "show" | "send" => return Rule::Accept,
         "<=" | "ord" if composite || implemented => return Rule::Elements,
         "<=" if declared || matches!(name, "map" | "fn" | "iter.Iter") => {
@@ -199,35 +201,11 @@ impl Rules {
         }
     }
 
-    // An implementation can introduce extra requirements, with parameters
-    // in a different order than the type declaration. Map by name.
+    // Conditions use implementation parameter order. At a use, match
+    // the complete target first, including nested and reordered parameters.
     pub fn implement(&mut self, header: &[String], target: &[String], name: &str) {
-        let names = super::generics::names(header);
-        let mut conditions = vec![];
-        // Only plain parameter arguments have a direct slot. Specializations
-        // with nested patterns also receive the backend's structural check.
-        for (index, condition) in bounds(header) {
-            let Some(parameter) = names.get(index) else {
-                continue;
-            };
-            let mut depth = 0usize;
-            let mut slot = 0;
-            for token in &target[1..] {
-                match token.as_str() {
-                    "<" | "(" => depth += 1,
-                    ">" | ")" => depth = depth.saturating_sub(1),
-                    "," if depth == 1 => slot += 1,
-                    _ if depth == 1 && token == *parameter => {
-                        conditions.push((slot, condition.clone()))
-                    }
-                    _ => (),
-                }
-            }
-        }
-        self.declarations
-            .entry(target[0].clone())
-            .or_default()
-            .insert(name.into(), conditions);
+        self.declarations.entry(target[0].clone()).or_default()
+            .insert(name.into(), bounds(header));
     }
 
     pub fn failure<'a>(
@@ -235,6 +213,7 @@ impl Rules {
         terms: &Terms,
         links: &[Id],
         parameters: &HashMap<Id, Parameter>,
+        instances: &Instances,
         id: Id,
         bound: &'a str,
     ) -> Option<(Id, &'a str, String)> {
@@ -262,8 +241,19 @@ impl Rules {
             let implemented = conditions.is_some() || library == Some(true);
             match bound_rule(term.name, bound, declared, implemented) {
                 Rule::Accept => {
-                    for (slot, constraint) in conditions.into_iter().flatten().rev() {
-                        if let Some(arg) = term.args.get(*slot) {
+                    let Some(conditions) = conditions else { continue };
+                    let matched;
+                    let slots = if let Some(pattern) = instances.get(term.name).and_then(|set| set.get(bound)) {
+                        let Some(args) = pattern.bind(id, terms, links) else {
+                            return Some((id, bound, "the trait bound".into()));
+                        };
+                        matched = args;
+                        matched.as_slice()
+                    } else {
+                        term.args
+                    };
+                    for (slot, constraint) in conditions.iter().rev() {
+                        if let Some(arg) = slots.get(*slot) {
                             pending.push((*arg, constraint));
                         }
                     }
@@ -274,5 +264,46 @@ impl Rules {
             }
         }
         None
+    }
+}
+
+
+// Templates live in the same per-file term arena as their callers, but their
+// variables never acquire unification edges. A failed match must leave the
+// next use independent. Unknown host leaves remain for the backend.
+pub(super) type Instances = HashMap<String, HashMap<String, Pattern>>;
+
+pub(super) struct Pattern {
+    pub target: Id,
+    pub variables: Vec<Id>,
+}
+
+impl Pattern {
+    fn bind(&self, actual: Id, terms: &Terms, links: &[Id]) -> Option<Vec<Id>> {
+        let mut slots = vec![UNKNOWN; self.variables.len()];
+        let mut pending = vec![(self.target, actual)];
+        let mut seen = HashSet::new();
+        while let Some((pattern, value)) = pending.pop() {
+            if pattern == UNKNOWN || value == UNKNOWN { continue; }
+            let value = root(links, value);
+            if value == UNKNOWN || !seen.insert((pattern, value)) { continue; }
+            let actual = terms.at(value);
+            if actual.name == "?" { continue; }
+            if let Ok(index) = self.variables.binary_search(&pattern) {
+                if slots[index] == UNKNOWN {
+                    slots[index] = value;
+                } else if slots[index] != value {
+                    pending.push((slots[index], value));
+                }
+                continue;
+            }
+            let expected = terms.at(root(links, pattern));
+            if expected.name == "?" { continue; }
+            if expected.name != actual.name || expected.args.len() != actual.args.len() {
+                return None;
+            }
+            pending.extend(expected.args.iter().copied().zip(actual.args.iter().copied()));
+        }
+        Some(slots)
     }
 }

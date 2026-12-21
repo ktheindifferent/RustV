@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Native, asynchronous networking. Handles share their lifetime, including
 //! explicit close, and never hold a standard mutex across a suspension.
+use crate::error::Error;
 use rustv_std::RvList;
 use std::{collections::HashSet, future::Future, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::{
@@ -56,11 +57,21 @@ impl<T> Shared<T> {
         ms: u64,
         operation: impl FnOnce(Arc<T>) -> F,
     ) -> Result<Option<R>, String> {
+        self.wait_with(ms, operation, || "socket closed".to_string())
+            .await
+    }
+
+    async fn wait_with<R, E, F: Future<Output = Result<R, E>>>(
+        &self,
+        ms: u64,
+        operation: impl FnOnce(Arc<T>) -> F,
+        closed: impl Fn() -> E,
+    ) -> Result<Option<R>, E> {
         let mut state = self.0.subscribe();
-        let socket = state.borrow_and_update().clone().ok_or("socket closed")?;
+        let socket = state.borrow_and_update().clone().ok_or_else(&closed)?;
         tokio::select! {
             biased;
-            _ = state.changed() => Err("socket closed".into()),
+            _ = state.changed() => Err(closed()),
             result = timeout(Duration::from_millis(ms), operation(socket)) => {
                 result.map(|item| item.map(Some)).unwrap_or(Ok(None))
             },
@@ -169,9 +180,9 @@ pub struct Connection {
     inner: Shared<Duplex>,
 }
 
-fn connection(socket: TcpStream) -> Result<Connection, String> {
-    let local = socket.local_addr().map_err(error)?;
-    let peer = socket.peer_addr().map_err(error)?;
+fn connection(socket: TcpStream) -> std::io::Result<Connection> {
+    let local = socket.local_addr()?;
+    let peer = socket.peer_addr()?;
     let (input, output) = socket.into_split();
     Ok(Connection {
         p_address: local.to_string(),
@@ -187,10 +198,21 @@ fn connection(socket: TcpStream) -> Result<Connection, String> {
 }
 
 pub async fn rv_tcp_connect(address: String, milliseconds: u64) -> Result<Connection, String> {
-    deadline(milliseconds, async {
-        connection(TcpStream::connect(address).await.map_err(error)?)
+    rv_tcp_connect_detailed(address, milliseconds)
+        .await
+        .map_err(Error::plain)
+}
+
+pub async fn rv_tcp_connect_detailed(
+    address: String,
+    milliseconds: u64,
+) -> Result<Connection, Error> {
+    timeout(Duration::from_millis(milliseconds), async {
+        connection(TcpStream::connect(address).await?)
     })
     .await
+    .map_err(|_| Error::failure("connect TCP", "timed_out", "network operation timed out"))?
+    .map_err(|e| Error::native("connect TCP", e))
 }
 
 pub async fn rv_tcp_accept(
@@ -200,7 +222,7 @@ pub async fn rv_tcp_accept(
     listener
         .inner
         .wait(milliseconds, |socket| async move {
-            connection(socket.accept().await.map_err(error)?.0)
+            connection(socket.accept().await.map_err(error)?.0).map_err(error)
         })
         .await
 }
@@ -210,21 +232,43 @@ pub async fn rv_tcp_read(
     limit: u64,
     milliseconds: u64,
 ) -> Result<Option<Arc<[u8]>>, String> {
+    rv_tcp_read_detailed(stream, limit, milliseconds)
+        .await
+        .map_err(Error::plain)
+}
+
+pub async fn rv_tcp_read_detailed(
+    stream: Connection,
+    limit: u64,
+    milliseconds: u64,
+) -> Result<Option<Arc<[u8]>>, Error> {
     if !(1..=MAX_MESSAGE).contains(&limit) {
-        return Err("TCP read limit must be between 1 byte and 16 MiB".into());
+        return Err(Error::failure(
+            "read TCP",
+            "invalid_input",
+            "TCP read limit must be between 1 byte and 16 MiB",
+        ));
     }
     stream
         .inner
-        .wait(milliseconds, |socket| async move {
-            let mut input = socket.input.lock().await;
-            if !input.pending.is_empty() {
-                let n = input.pending.len().min(limit as usize);
-                return Ok(input.take(n));
-            }
-            let mut buf = vec![0; limit as usize];
-            let count = input.half.read(&mut buf).await.map_err(error)?;
-            Ok(Arc::from(&buf[..count]))
-        })
+        .wait_with(
+            milliseconds,
+            |socket| async move {
+                let mut input = socket.input.lock().await;
+                if !input.pending.is_empty() {
+                    let n = input.pending.len().min(limit as usize);
+                    return Ok(input.take(n));
+                }
+                let mut buf = vec![0; limit as usize];
+                let count = input
+                    .half
+                    .read(&mut buf)
+                    .await
+                    .map_err(|e| Error::native("read TCP", e))?;
+                Ok(Arc::from(&buf[..count]))
+            },
+            || Error::failure("read TCP", "closed", "socket closed"),
+        )
         .await
 }
 

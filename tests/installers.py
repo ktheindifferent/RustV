@@ -66,7 +66,7 @@ foreach ($name in 'cargo.exe', 'rustc.exe', 'rustv1.exe', 'rustv.exe') {
         assert expected.samefile(selected[name]), (expected, selected[name])
 
 
-def exercise(dist, target, *, language_only=False, previous=None):
+def exercise(dist, target, *, language_only=False, previous=()):
     windows = os.name == "nt"
     platform = HOSTS[target]
     version = (ROOT / "VERSION").read_text().strip()
@@ -118,28 +118,52 @@ def exercise(dist, target, *, language_only=False, previous=None):
         install(bad, prefix, result="Missing or ambiguous checksum")
         installed = prefix if windows else prefix / "share/rustv"
         kit = installed / f"{version}-{platform}"
-        if previous:
-            stable, archives = previous
-            install(archives, prefix, revision=stable)
-            old = installed / f"{stable}-{platform}"
+        for stable, archives in previous:
+            upgrade_root = work / f"upgrade from {stable}"
+            upgrade_kit = (upgrade_root if windows else upgrade_root / "share/rustv") / kit.name
+            install(archives, upgrade_root, revision=stable)
+            old = upgrade_kit.parent / f"{stable}-{platform}"
             command = old / ("rustv.exe" if windows else "rustv")
             assert subprocess.check_output([command, "--version"], text=True).strip() == f"rustv {stable}"
-            sample = ROOT / "tests/portable_language.rv"
-            before = subprocess.check_output([command, "run", sample], cwd=work, timeout=180)
-            update = [command, "update", "--from", dist, "--version", version, "--prefix", prefix,
+            def compare_projects(driver):
+                cases = [ROOT / "tests/portable_language.rv"]
+                if stable == "0.0.9":
+                    cases.extend([ROOT / "examples/modules", ROOT / "examples/sensor_peaks.rv"])
+                outputs = []
+                for case in cases:
+                    run = subprocess.run([driver, "run", case], cwd=work, timeout=180, capture_output=True)
+                    assert run.returncode == 0, (case, run.stderr)
+                    outputs.append((run.returncode, run.stdout, run.stderr))
+                if stable == "0.0.9":
+                    doc = subprocess.check_output([driver, "doc", "--json", cases[1]], cwd=work, timeout=180)
+                    public = sorted((item["qualified"], item["signature"]) for item in json.loads(doc)["items"])
+                    assert public
+                    outputs.append(public)
+                return outputs
+
+            before = compare_projects(command)
+            update = [command, "update", "--from", dist, "--version", version, "--prefix", upgrade_root,
                       "--no-path"]
             check = subprocess.check_output([*update, "--check"], cwd=work, text=True, timeout=60)
-            assert "A newer SDK is available." in check and not kit.exists(), check
+            assert "A newer SDK is available." in check and not upgrade_kit.exists(), check
             # The published 0.0.4 updater starts Windows PowerShell. Give
             # that child its normal module path even under a pwsh runner.
             env = os.environ.copy()
             if windows:
                 env.pop("PSMODULEPATH", None)
+            shutil.copyfile(dist / "SHA256SUMS", bad / "SHA256SUMS")
+            broken = [bad if arg == dist else arg for arg in update]
+            failed = subprocess.run(broken, cwd=work, env=env, capture_output=True, timeout=180)
+            assert failed.returncode and b"Checksum mismatch" in failed.stderr, failed
+            assert not upgrade_kit.exists()
+            active = command if windows else upgrade_root / "bin/rustv"
+            assert subprocess.check_output([active, "--version"], cwd=work).strip() == f"rustv {stable}".encode()
             subprocess.run(update, cwd=work, env=env, check=True, timeout=600)
-            assert command.exists() and kit.is_dir()
-            upgraded = kit / "rustv.exe" if windows else prefix / "bin/rustv"
+            assert command.exists() and upgrade_kit.is_dir()
+            upgraded = upgrade_kit / "rustv.exe" if windows else active
             assert subprocess.check_output([upgraded, "--version"], text=True).strip() == f"rustv {version}"
-            assert subprocess.check_output([upgraded, "run", sample], cwd=work, timeout=180) == before
+            assert compare_projects(upgraded) == before
+            shutil.rmtree(upgrade_root)
             print(f"{platform} passed offline upgrade from {stable} to {version}", flush=True)
         install(dist, prefix)
         driver = kit / "rustv1.exe" if windows else prefix / "bin/rustv1"
@@ -150,6 +174,12 @@ def exercise(dist, target, *, language_only=False, previous=None):
         subprocess.run([sys.executable, ROOT / "tests/lsp.py", primary], cwd=work,
                        check=True, timeout=180)
         subprocess.run([sys.executable, ROOT / "tests/task_channels.py", primary], cwd=work,
+                       check=True, timeout=300)
+        subprocess.run([sys.executable, ROOT / "tests/task_deadlines.py", primary], cwd=work,
+                       check=True, timeout=300)
+        subprocess.run([sys.executable, ROOT / "tests/detailed_errors.py", primary], cwd=work,
+                       check=True, timeout=300)
+        subprocess.run([sys.executable, ROOT / "tests/runtime_sites.py", primary], cwd=work,
                        check=True, timeout=300)
         assert subprocess.check_output([primary, "run", ROOT / "tests/net.rv"], cwd=work,
                                        text=True, timeout=180) == "network\n"

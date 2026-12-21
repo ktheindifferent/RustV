@@ -264,7 +264,8 @@ fn main() { let ch: task.Channel = loop {}; }
             assert channel["additionalTextEdits"][0]["newText"] == "use std task;\n", channel
             for word, part in (("Summary>", "int count"), ("Line {", "f64 slope"),
                                ("Line(", "stats.Line("), ("Graph<int>", "graph.Graph<K: ord>"),
-                               ("count(n)", "host fn count(int input) -> int")):
+                               ("count(n)", "host fn count(int input) -> int"),
+                               ("count(n)", "Compile the host")):
                 hover = ask("textDocument/hover", dict(textDocument=doc, position=position(sample, word, 1)))
                 assert hover and part in hover["contents"]["value"], (word, hover)
             if cli.catalog and not manual.exists():
@@ -703,6 +704,8 @@ fn main() { let m = Mark(3); let few = m.rank(n: 2); }"""
         implementation.write_text("""module orders;
 use local labels as tags;
 pub struct Order(text name);
+pub struct Reading(private int measured, text unit);
+impl Reading { pub fn display(self) -> int { self.measured } }
 pub trait Stamp: tags.Labeled {
     fn stamp(self) -> text { self.label(prefix: "#") }
 }
@@ -713,6 +716,7 @@ impl tags.Labeled for Order {
         sample = """use local orders as shop;
 use local labels as tags;
 fn describe<T: shop.Stamp>(T item) -> text { item.label(prefix: "order ") }
+fn unit(shop.Reading sample) -> text { sample.unit }
 fn main() {
     let tea = shop.Order("tea");
     print(describe(tea));
@@ -720,6 +724,10 @@ fn main() {
 }"""
         edit(36, sample)
         assert diagnostics(36) == []
+        visible = at_label("completion", "unit }")
+        assert {c["label"] for c in visible} == {"display", "unit"}, visible
+        hover = at_label("hover", "Reading sample")
+        assert "private constructor" in str(hover) and "measured" not in str(hover), hover
         assert at_label("definition", 'label(prefix: "order')["uri"] == contract.as_uri()
         assert {c["label"] for c in at_label("completion", 'label(prefix: "order')} == {"stamp", "label"}
         assert at_label("definition", 'label(prefix: "hot')["uri"] == implementation.as_uri()

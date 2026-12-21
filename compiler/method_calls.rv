@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A receiver and its result keep their original type slots while nested
+// arguments add constraints. A pending method is projected from a function
+// slot when the enclosing callback acquires a receiver type later.
+struct MethodCall(int site, int receiver_site, int receiver, int expected_receiver,
+    int output, list<int> parameters, int pending, int arity, bool associated);
+copy enum MethodInput { Opaque, Known(int), Project(int, int) }
+struct CheckedMethod(MethodCall call, bool defaults, bool snapshot, bool synchronous);
+
+fn method_input(MethodCall call, int position) -> MethodInput {
+    if position >= call.arity { return MethodInput::Opaque; }
+    if call.pending != 0 {
+        return MethodInput::Project(call.pending, position);
+    }
+    if position < list_len(call.parameters) && call.parameters[position] != 0 {
+        return MethodInput::Known(call.parameters[position]);
+    }
+    MethodInput::Opaque
+}
+
+fn check_method(MethodCall call, int supplied, bool defaults, bool setup, bool synchronous) -> option<CheckedMethod> {
+    // Supplied includes synthesized placeholders for omitted defaults.
+    if supplied != call.arity { return none(); }
+    some(CheckedMethod(call, defaults, setup && !call.associated, synchronous))
+}
+
+fn method_expression(CheckedMethod checked, text receiver, text name, text types,
+    text arguments, text setup, int site) -> text {
+    let mut prefix = "";
+    let mut base = receiver;
+    if checked.snapshot {
+        prefix = text_join(["let __receiver = ", receiver, "; "], "");
+        base = "__receiver";
+    }
+    let qualifier = if checked.call.associated {
+        text_join([base, "::"], "")
+    } else {
+        text_join(["(", base, ")."], "")
+    };
+    let entry = if checked.defaults { "__defaults_rv_" } else { "rv_" };
+    let mut value = text_join([qualifier, entry, name, types, "(", arguments, ")"], "");
+    if site != 0 {
+        value = text_join(["rustv_std::trace::located(&__RUSTV_SITES[", int_text(site - 1), "], ", value, ")"], "");
+    }
+    if !checked.synchronous {
+        value = text_join(["Box::pin(", value, ").await"], "");
+    }
+    if setup == "" { return value; }
+    text_join(["{ ", prefix, setup, value, " }"], "")
+}
+
+// The receiver must constrain its generic arguments before reading the first
+// argument. An associated call can still name an instantiated owner type.
+fn method_receiver(MethodCall call) -> option<(int, int, int)> {
+    if call.receiver == 0 || call.expected_receiver == 0 ||
+       call.receiver == call.expected_receiver || call.pending != 0 {
+        return none();
+    }
+    some((call.site, call.expected_receiver, call.receiver))
+}

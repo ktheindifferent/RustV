@@ -475,6 +475,7 @@ mod file_stamp;
 mod stamped_read;
 mod staged_text;
 pub mod fs {
+    use super::error::Error;
     pub use super::fs_copy::*;
     pub use super::fs_directory::*;
     pub use super::file_stream::*;
@@ -545,24 +546,28 @@ pub mod fs {
         }))
     }
     pub fn rv_read_bounded(path: PathBuf, maximum: u64) -> TaskFuture<Result<Arc<[u8]>, String>> {
+        Box::pin(async move { rv_read_bounded_detailed(path, maximum).await.map_err(Error::plain) })
+    }
+    pub fn rv_read_bounded_detailed(path: PathBuf, maximum: u64) -> TaskFuture<Result<Arc<[u8]>, Error>> {
         Box::pin(worker(move || {
-            read_limited(
-                std::fs::File::open(path).map_err(|e| e.to_string())?,
-                maximum,
-            )
+            let file = std::fs::File::open(path).map_err(|e| Error::native("open file", e))?;
+            read_detailed(file, maximum).map(Arc::from)
         }))
     }
     pub(super) fn read_limited(file: impl std::io::Read, maximum: u64) -> Result<Arc<[u8]>, String> {
         read_limited_vec(file, maximum).map(Arc::from)
     }
     pub(super) fn read_limited_vec(file: impl std::io::Read, maximum: u64) -> Result<Vec<u8>, String> {
+        read_detailed(file, maximum).map_err(Error::plain)
+    }
+    fn read_detailed(file: impl std::io::Read, maximum: u64) -> Result<Vec<u8>, Error> {
         use std::io::Read;
         let mut data = Vec::new();
         file.take(maximum.saturating_add(1))
             .read_to_end(&mut data)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| Error::native("read file", e))?;
         if data.len() as u64 > maximum {
-            return Err("file exceeds size limit".into());
+            return Err(Error::failure("read file", "limit_exceeded", "file exceeds size limit"));
         }
         Ok(data)
     }

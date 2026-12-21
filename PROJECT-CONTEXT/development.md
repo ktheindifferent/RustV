@@ -2,13 +2,35 @@
 
 RustV [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) is the release for Linux, macOS and Windows on x86-64 and ARM64. The [changelog](../CHANGELOG.md) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
 
-The 0.0.10-dev line adds native project lockfile generation after the 0.0.9 release; keep installer defaults on the released SDK until the next release.
+## 0.1.0 development
+
+Development builds use `0.1.0-dev`. Keep the public installers, downloads and published manual on 0.0.9 throughout development. [Verification](verification.md#language-and-offline-upgrade-checks) covers both the original upgrade fixture and the last stable SDK. Compare the 0.0.9 release using `python3 tools/check_compatibility.py --revision v0.0.9 --reference previous/rustv1 --lint`. Keep development commits separate from release publication.
+
+### Editor and native build comparisons
+
+Use `python3 tools/check_edit_latency.py --reference OLD NEW` with optimized stage-one drivers. The manual run of the RustV development checks workflow builds both with Rust 1.100.1. The benchmark alternates driver order and measures six kinds of edit 78 times each. It fails if **any** development edit exceeds 50 ms. Four opens are counted separately. Push and pull request checks compare incremental diagnostics with fresh checks without imposing a wall-clock threshold.
+
+On [the separate Ubuntu runner](https://github.com/ktheindifferent/RustV/actions/runs/50912597078), 0.0.9 measured 9.4 ms median, 9.7 ms p95 and 9.9 ms maximum. At `5067252` the same run measured 3.1, 3.5 and 4.0 ms respectively. All 468 development edits met the 50 ms budget.
+
+The following measurements used both source trees with rustc 1.99.0-nightly and `-Copt-level=2` for the drivers, each with its own SDK. The shared x86-64 Linux host also ran other builds. Treat elapsed time as a sample, especially the maximum, and rerun on the same host for a comparison. On the 12-file benchmark the 0.0.9 median, p95 and maximum were 26.1, 59.7 and 124.6 ms. Development measured 14.3, 29.0 and 76.1 ms. That run missed the maximum target. Repeating the full benchmark under lighter load gave 15.8, 18.7 and 43.9 ms for 0.0.9 and 8.8, 11.8 and 25.8 ms for development. All 468 development edits met the budget on that run. Reading plain UTF-8 runs in the JSON transport reduced the instruction count for a 70-edit constant stream from 525 to 482 million.
+
+`python3 tools/bench_project.py --samples 5 OLD NEW` alternates the drivers and validates the result of all 30 executions. The 100-file project has 99 records and methods plus the entry point. Each trial uses its own incremental directory. The table shows medians for ordinary builds on 2026-12-21. Peak memory is the largest individual process in the build, measured in KiB.
+
+| Build | 0.0.9 ms | 0.1.0-dev ms | 0.0.9 peak KiB | 0.1.0-dev peak KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Cold | 4,113 | 5,329 | 383,684 | 459,180 |
+| Unchanged | 1,505 | 1,350 | 330,644 | 357,496 |
+| Changed method default | 1,521 | 1,605 | 359,000 | 337,040 |
+
+The executables measured 5,749,296 bytes on 0.0.9 and 6,267,960 bytes on development. The initial version of source tracing produced 6,944,736 bytes. For functions with no suspension point, keep the frame on the stack. When the generated body can suspend, pin the future at the call site and install a fresh frame for each poll. Recheck panic locations and task migration with `python3 tests/runtime_sites.py`.
+
+The development driver adds [Cargo dependency locks](projects.md#cargo-dependency-locks) for Cargo-backed projects. Check the importer tests and `python3 tests/native_project.py build/rustv1` when changing workspace staging or lockfile publication.
 
 ## 0.0.9 release
 
 The Unix installer and documented download command put `curl -q` first to ignore user curl configuration that could weaken transport verification. The installer also removes `TAR_OPTIONS` in its extraction subprocess. `python3 tests/installer_download.py` checks both without network access.
 
-RustSec checks cover `stdlib/Cargo.lock`, the importer, portable driver, playground, web and Gitbox compatibility lockfiles, plus `stdlib/vendor/graphics.lock`. The XML, Arrow, Parquet, Zstandard and Gitbox locks were updated for the 2026 advisories; `build_lantern.update_pinned_lock` applies the matching `serde_json` fix and replaces yanked dependencies in the pinned engine export. PNG and EXR updates remove the unmaintained Adler crate. Recheck with `cargo audit --file LOCKFILE`. Remaining unmaintained crate warnings do not have upstream fixes.
+RustSec checks cover `stdlib/Cargo.lock`, the importer, portable driver, playground, web and Gitbox compatibility lockfiles, plus `stdlib/vendor/graphics.lock`. The XML, Arrow, Parquet, Zstandard and Gitbox locks were updated for the 2026 advisories; `build_lantern.update_pinned_lock` applies the matching `serde_json` fix and replaces yanked dependencies in the pinned engine export. PNG and EXR updates remove the unmaintained Adler crate. Run `python3 tools/check_advisories.py` with cargo-audit installed to check all graphs against one database revision. Remaining unmaintained crate warnings do not have upstream fixes.
 
 Gitbox's Parquet writer records its library version, so `tests/gitbox_dataset.py` and `tests/gitbox_binary.py` compare decoded data and metadata across different writer versions, retaining byte comparisons when the recorded writer matches. Supply `GITBOX_REFERENCE_DATASET` to compare against an upstream dataset exporter.
 
@@ -256,7 +278,7 @@ For the compiled target, set `LANTERN_ENGINE_DIR` to the [matching engine checko
 
 ## Release boundaries
 
-- [0.0.7](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.7) and the [GitHub Pages manual](https://ktheindifferent.github.io/RustV/) are the stable baseline for Linux, macOS and Windows on x86-64 and ARM64.
+- [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) and the [GitHub Pages manual](https://ktheindifferent.github.io/RustV/) are the stable baseline for Linux, macOS and Windows on x86-64 and ARM64.
 - Pin the [offline installer links](../README.md#install-rustv-offline), checksum list and online commands to the same release. At release time, `VERSION`, the importer manifest and lock, and both installers’ online and offline defaults must agree. Test the three stable downloads together using a temporary `HOME` on Unix or `-InstallRoot` and `-NoPath` on Windows. Check the installed `rustv1 --version` against the tag.
 - The [native SDK workflow](../.github/workflows/portable-sdk.yml) checks the installer on six hosts. Use `language_only=true` during development to skip the full manual and uploads. Release kits require a matching complete manual. Verification leaves the release and Pages unchanged.
 - Portable kits include the data libraries, Lantern core and the offline playground. `rustv sdk add lantern` installs matching native and compiled web targets on all six hosts. The [combined Linux SDK](../docs/lantern.md#use-the-linux-lantern-sdk) adds native and compiled web targets. Check [the engine pin and source inventories](architecture.md) when packaging them.

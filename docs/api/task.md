@@ -507,3 +507,47 @@ Try at most `attempts` times. Start immediately, then wait `delay_ms` millisecon
 ### `task.retry_until`
 
 Use the same retry policy with a cancellation token. Cancellation during an attempt or a delay returns `ok(none())`. Success returns `ok(some(value))`. An already cancelled token prevents any attempt.
+
+## Wait for readings or configuration
+
+Pass the same deadline through the queue and a job group. A reading is already available here. A late device can use the shorter local timer without cancelling the request.
+
+```rustv
+use std task;
+
+fn main() -> result<unit> {
+    let request = task.deadline(task.cancellation(), 30000);
+    let sensor: task.Channel<int> = task.channel_of(1)?;
+    let config = task.channel(1)?;
+    task.send(sensor.sender, 34)?;
+    let event = task.select_pair(sensor.receiver, config.receiver, request, 1000);
+    if let some(value) = event.left {
+        let jobs: task.Group<int> = task.group();
+        task.submit(jobs, value, |reading| reading * 2);
+        if let some(next) = task.next_until(jobs, request)? {
+            if let some(total) = next { print(f"Twice the reading is {total}"); }
+        }
+    }
+    if let some(setting) = event.right { print(setting); }
+    if event.cancelled { print("Request ended"); }
+    if event.timed_out { print("No reading yet"); }
+    if event.closed { print("Both inputs ended"); }
+    ok(())
+}
+```
+
+```text
+Twice the reading is 68
+```
+
+### `task.deadline`
+
+Create a child cancellation token with a budget in milliseconds starting now. Copies and descendants share the same expiration. An earlier parent deadline wins. Zero expires immediately. Explicit cancellation of the parent also wakes the child. Use [one token for the request](../toolchain.md#cancellation-and-cleanup), including retries and staged output.
+
+### `task.select_pair`
+
+Wait for one of two potentially different message types. At each poll a cancelled or expired token wins first, then the timer, then a message. A zero timer always beats a ready message. The first queue poll starts on the left. Subsequent waits sharing that left receiver alternate the first poll, so a continuously ready left queue cannot starve the right in a single consumer loop. Concurrent consumers share this rotation. A closed input still yields buffered values. After draining one side, keep waiting on the other. Both drained and closed sets `closed`. Only the winning message leaves its queue. A timer or cancellation consumes neither.
+
+### `task.next_until`
+
+Wait for one group result. On cancellation return `ok(none())` and leave jobs and their results in the group. A completed group yields `ok(some(none()))`. A value yields `ok(some(some(value)))`. Give each job the same token for cooperative shutdown, or use `task.cancel_group` and then `task.gather`.

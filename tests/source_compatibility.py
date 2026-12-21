@@ -48,6 +48,24 @@ with tempfile.TemporaryDirectory(prefix="RustV compatibility ") as name:
     assert "good.rv produced different lint" in errors[1], errors
     assert "part.rv emitted different code" in errors[2], errors
 
+    # Identical regressions across all three stages still differ from the
+    # reference. Only explicitly named additions may be excepted.
+    def together(driver, root, *command):
+        result = invoke(driver, root, *command)
+        if driver != STAGES[0] and command[0] == "emit-module" and command[1] == "part.rv":
+            command[-1].write_bytes(b"different translation")
+        if driver != STAGES[0] and command[0] == "lint" and command[-1] == "good.rv":
+            result.stdout = b'[{"code":"new-warning"}]'
+        return result
+
+    with patch.object(compat, "invoke", together):
+        updated = (STAGES[0], STAGES[1:] * 2, tree, work, True)
+        changed = compat.replay(*updated, strict_reference=True)
+        assert changed["translated_changes"] == ["part.rv"] and changed["lint_changes"] == ["good.rv"]
+        assert len(changed["failures"]) == 2
+        allowed = compat.replay(*updated, allow_added_lint=["new-warning"])
+        assert not allowed["lint_changes"] and len(allowed["allowed_lint_additions"]) == 1
+
     # A crashing compiler cannot shrink the list of accepted samples.
     crash = subprocess.CompletedProcess([], 101, b"", b"thread panicked")
     with patch.object(subprocess, "run", return_value=crash), check.assertRaises(RuntimeError):

@@ -243,17 +243,22 @@ Run in a scratch directory. Change the flag to `false` to discard the staged rep
 
 ```rustv
 use std io;
+use std task;
 
-fn save(bool ready) -> result<unit> {
+fn save(bool ready, option<task.Cancellation> stop) -> result<unit> {
     let out = io.stage(path("report.txt"))?;
     io.write(out, b"total,42\n")?;
     io.flush(out)?;
     if !ready { return io.discard(out); }
+    if let some(token) = stop {
+        if !io.commit_until(out, token)? { return err("Deadline expired"); }
+        return ok(());
+    }
     return io.commit(out);
 }
 
 fn main() -> result<unit> {
-    return save(true);
+    return save(true, some(task.deadline(task.cancellation(), 30000)));
 }
 ```
 
@@ -272,6 +277,10 @@ Send pending bytes to the underlying writer. This flushes standard output and le
 ### `io.commit`
 
 Flush and sync a staged file, replace its destination and close every copy of the writer. Unix directory sync can fail after replacement. For standard output this only flushes.
+
+### `io.commit_until`
+
+Close all copies of a staged file and return `ok(true)` after successful publication. Pass a `task.Cancellation` token from `task.deadline` or `task.cancellation`. Cancellation observed before flushing or at the final check before replacement discards the temporary file and returns `ok(false)`. Once replacement starts, wait for its actual result. Directory sync can fail after replacement. Standard output and writers borrowed from a callback cannot be committed this way.
 
 ### `io.discard`
 
@@ -591,3 +600,56 @@ Copy at most the requested byte count in chunks up to 64 KiB. Return the actual 
 ### `io.copy_bounded`
 
 Copy through EOF or fail if the input exceeds the total limit. Check the next byte without consuming it. On overflow the writer already contains the allowed prefix. Use a scoped writer when a partial result would be invalid.
+
+## Handle open and commit failures
+
+Use these variants to keep a structured cause while staging, publishing or reading a file. The example publishes the original and then copies it under a deadline.
+
+```rustv
+use std error;
+use std fs;
+use std io;
+use std task;
+
+fn main() -> result<unit> {
+    let dir = fs.temporary()?;
+    let original = fs.join(dir.path, "original");
+    let out = error.into_text(io.stage_detailed(original))?;
+    io.write(out, b"42")?;
+    error.into_text(io.commit_detailed(out))?;
+    let input = error.into_text(io.open_detailed(original))?;
+    let data = error.into_text(io.read_chunk_detailed(input, 8))?;
+    io.close(input)?;
+    let copy = error.into_text(io.stage_detailed(fs.join(dir.path, "copy")))?;
+    io.write(copy, data)?;
+    let stop = task.deadline(task.cancellation(), 5000);
+    if error.into_text(io.commit_until_detailed(copy, stop))? {
+        print("saved");
+    }
+    ok(())
+}
+```
+
+```text
+saved
+```
+
+### `io.open_detailed`
+
+Open an input file. [Inspect the cause](error.md#identify-a-system-failure) to distinguish `not_found` from `permission_denied`.
+
+### `io.read_chunk_detailed`
+
+Read a chunk with the same size limits as `io.read_chunk`. An empty result indicates end of input. A closed reader reports `closed`.
+
+### `io.stage_detailed`
+
+Prepare a temporary sibling. A non-regular destination reports `invalid_target`. Other failures retain the operating system cause.
+
+### `io.commit_detailed`
+
+Flush and publish the staged file. The outer message identifies the failed operation. If syncing the parent directory fails after replacement, the new file is already visible.
+
+### `io.commit_until_detailed`
+
+Use the cancellation and publication rules of `io.commit_until`. A cancellation observed before replacement yields `ok(false)`. Publication yields `ok(true)`. An I/O error retains its cause.

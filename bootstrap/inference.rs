@@ -344,6 +344,7 @@ pub(super) struct Graph {
     // Binding token to inference ID. Resolve only after the last constraint,
     // when later uses may have supplied missing generic arguments.
     pub(super) locals: Option<BTreeMap<usize, Id>>,
+    pub discarded: Option<Vec<(usize, Id)>>,
     inferred: Option<Vec<(usize, Id, Need)>>,
     empty_options: HashMap<Id, EmptyOption>,
     terms: Terms,
@@ -357,6 +358,7 @@ pub(super) struct Graph {
     initializers: HashMap<Id, (usize, usize)>,
     deferred_fields: Vec<(usize, Id, Read)>,
     pub arguments: HashMap<(Id, String), Vec<Id>>,
+    pub instances: super::obligations::Instances,
     pub associated: HashMap<(Id, String), Id>,
     pub projection_site: usize,
     // Edges preserve source order, independently of reordered named arguments.
@@ -394,6 +396,12 @@ pub(super) struct Issue {
 }
 
 impl Graph {
+    pub fn discarded_results(&self, links: &[Id]) -> Vec<usize> {
+        self.discarded.iter().flatten().filter_map(|&(token, id)| {
+            (id != UNKNOWN && self.terms.at(root(links, id)).name == "result").then_some(token)
+        }).collect()
+    }
+
     pub fn local(&mut self, token: usize, id: Id) {
         if let Some(locals) = &mut self.locals { locals.insert(token, id); }
     }
@@ -711,6 +719,10 @@ impl Graph {
         ) {
             self.calls.insert(edge, (call.site, declaration));
         }
+    }
+
+    pub fn has_bounds(&self) -> bool {
+        !self.bounds.is_empty()
     }
 
     pub fn bound(&mut self, site: usize, id: Id, bound: &str, definition: Option<Definition>) {
@@ -1166,7 +1178,7 @@ impl Graph {
         on_solved: impl FnOnce(&Graph, &[Id]),
     ) -> Vec<Issue> {
         if self.edges.is_empty() && self.requirements.is_empty() && self.notes.is_empty() && self.bounds.is_empty()
-            && self.expansion_limit.is_none()
+            && self.expansion_limit.is_none() && self.discarded.as_ref().is_none_or(Vec::is_empty)
             && self.inferred.as_ref().is_none_or(Vec::is_empty) && self.empty_options.is_empty()
             && self.locals.as_ref().is_none_or(|locals| locals.values().all(|&id| id == UNKNOWN)) {
             return vec![];
@@ -1290,7 +1302,7 @@ impl Graph {
             if self.inferred.is_some() && requirement.structural(term) {
                 let equality = matches!(requirement, Requirement::Equality);
                 let bound = if equality { "eq" } else { "<=" };
-                let Some((part, _, reason)) = rules.failure(&self.terms, &links, &self.parameters, actual, bound)
+                let Some((part, _, reason)) = rules.failure(&self.terms, &links, &self.parameters, &self.instances, actual, bound)
                     else { continue };
                 let title = if self.parameters.contains_key(&part) {
                     reason
@@ -1361,7 +1373,7 @@ impl Graph {
         }
         for (site, id, bound, definition) in &self.bounds {
             if issues.len() >= 64 { break; }
-            let Some((part, bound, reason)) = rules.failure(&self.terms, &links, &self.parameters, *id, bound) else {
+            let Some((part, bound, reason)) = rules.failure(&self.terms, &links, &self.parameters, &self.instances, *id, bound) else {
                 continue;
             };
             let found = self.describe(&links, part);

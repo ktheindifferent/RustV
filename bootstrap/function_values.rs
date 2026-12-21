@@ -50,11 +50,11 @@ impl Parser {
     }
 
     pub(super) fn cleanup_captures(&mut self, scope: &Scope, uses: Uses) -> Result<String> {
-        Ok(self.captures(scope, uses, ClosureMode::Stored)?.setup)
+        Ok(self.captures(scope, uses, ClosureMode::Stored, false)?.setup)
     }
 
     fn captures(
-        &mut self, scope: &Scope, uses: Uses, mode: ClosureMode,
+        &mut self, scope: &Scope, uses: Uses, mode: ClosureMode, escaping: bool,
     ) -> Result<Captures> {
         let mut captures = Captures::default();
         let action = matches!(mode, ClosureMode::Action { .. });
@@ -64,6 +64,11 @@ impl Parser {
             // A use in a nested closure also counts as a use in its parent.
             scope.access(&name, pos, write);
             if implicit { continue; }
+            if escaping && matches!(mode, ClosureMode::Stored | ClosureMode::Job(_)) {
+                if let Some(&ty) = scope.bindings.ty(&name) {
+                    self.declarations.typing.graph.bound(pos, ty, "send", None);
+                }
+            }
             match binding {
                 Binding::Callback { writable: true, .. } if action => {
                     captures.loan(&name, true, scope.reborrow(&name));
@@ -123,6 +128,14 @@ impl Parser {
             semantic_types::reference_layout(&target)?
         };
         let ty = self.declarations.typing.function_reference(&target, first, self.words.pos, slots);
+        if !self.synchronous {
+            let graph = &mut self.declarations.typing.graph;
+            if let Some(("fn", [args @ .., _])) = graph.parts(ty) {
+                for input in args.to_vec() {
+                    graph.bound(first, input, "send", None);
+                }
+            }
+        }
         let mut params = arguments(arity);
         let mut args = params.clone();
         let mut inputs = vec![String::from("_"); arity];
@@ -295,7 +308,7 @@ impl Parser {
         &mut self, scope: &Scope, uses: Uses, mode: ClosureMode, args: String,
         result: Option<String>, body: String,
     ) -> Result<String> {
-        let captures = self.captures(scope, uses, mode)?;
+        let captures = self.captures(scope, uses, mode, true)?;
         if matches!(mode, ClosureMode::Stored) {
             return Ok(self.owned_function(&args, &body, result.as_deref(), captures));
         }

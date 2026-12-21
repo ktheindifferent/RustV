@@ -94,7 +94,14 @@ with TemporaryDirectory(prefix="RustV workspace ") as tmp:
     run("check", "--workspace", "--fast", "--incremental-dir", base, error="full checks")
     result = run("test", "--workspace", "--locked")
     assert result.stdout.count("ok  test_owner") == 3 and "ok  test_model" in result.stdout
-    run("test", "--workspace", "--lcov", base / "all", error="single project")
+    report = base / "all.info"
+    combined = run("test", "--workspace", "--lcov", report)
+    assert combined.stdout.count("RustV line coverage") == 1 and "0/3 lines" in combined.stdout, combined
+    assert report.read_text().count("end_of_record") == 3
+    run("test", "--workspace", "--lcov", report, "--package", "model", "--min-coverage", "1",
+        error="coverage below the required 1%")
+    assert report.read_text().count("end_of_record") == 1
+    assert "engine" in report.read_text() and "math tools" not in report.read_text()
     run("test", "--package", "model", error="needs --workspace")
     run("lock", "--workspace", "--locked", error="lock --check")
     run("sources", "--workspace", "--workspace", error="expected --workspace")

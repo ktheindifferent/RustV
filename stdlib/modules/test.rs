@@ -79,3 +79,11 @@ pub async fn rv_fixture(name: String) -> Result<String, String> {
         .map(str::to_owned)
         .map_err(|e| format!("expected a UTF-8 fixture: {e}"))
 }
+
+pub async fn rv_advance(milliseconds: u64) -> Result<(), String> {
+    rustv_std::test_clock::advance(milliseconds).await
+}
+
+pub async fn rv_event(name: String) -> Result<(), String> {
+    rustv_std::test_clock::event(&name)
+}

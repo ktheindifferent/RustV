@@ -1,20 +1,40 @@
 # RustV changelog
 
-## Unreleased — 0.0.10-dev
+## Unreleased — 0.1.0-dev
 
 ### Added
 
-- [`rustv1 project generate-lockfile`](docs/native-projects.md#pin-dependencies-before-building) writes a Cargo-backed project's dependency resolution to its source `Cargo.lock` without compiling packages. Pass `-- --offline` to resolve from the local Cargo cache.
+- [`rustv1 project generate-lockfile`](docs/native-projects.md#pin-dependencies-before-building) resolves a Cargo-backed project's dependencies and writes its source `Cargo.lock` without compiling packages. Pass `-- --offline` to use the local Cargo cache.
+
+- Development checks compare compiler stages on pushes and pull requests. The six-host SDK suite verifies offline upgrades from both 0.0.4 and 0.0.9, including recovery from a corrupt download, project output and public signatures. The public installers continue to install 0.0.9. The source replay tool compares emitted code and lint reports with a reference compiler as well as across stages.
+
+- [Task deadlines](docs/api/task.md#wait-for-readings-or-configuration) share one time budget through child tokens, blocked sends, group joins, retries and staged file publication. `task.select_pair` waits on two message types, cancellation and a timer. A losing branch leaves its message queued.
+
+- [Virtual time](docs/toolchain.md#control-time-in-tests) lets native tests advance the scheduler, record checkpoints and replay the sequence in fresh processes. `rustv test --coverage` counts both outcomes of `if` and `?` and each `match` arm. Use `--workspace --lcov FILE` for one report and `--min-branch-coverage` for an independent threshold.
+
+- Native panic reports include [RustV frames and spawn sites](docs/toolchain.md#trace-a-native-failure). Use `rustv run --tasks FILE` and `rustv tasks [--json] FILE` to inspect live waits, parent tasks and queue capacity. Set `RUSTV_RAW_ERRORS=1` for the backend report.
+
+- [Detailed file and TCP errors](docs/api/error.md#identify-a-system-failure) preserve the original cause. Use `error.kind` for portable handling and `error.os_code` for platform diagnostics. Existing calls continue to return text.
+- `rustv lint` warns about discarded results. To migrate with `--deny-warnings`, handle or propagate each failure or use `let _ = call();` for an intentional discard.
+
+- The editor and `check --fast` check generic captures, stored function inputs, spawned arguments and specialized trait implementations before a native build. For generic values moved into a task or stored closure, declare `T: send`. A library with `host fn` declarations gets a reminder to verify the host definition.
+
+- [Generic array lengths](docs/language.md#generic-array-lengths) let functions, records, aliases, methods and implementations share a `const N` parameter. Lengths can be inferred or passed explicitly, including on a stored function.
+
+- [Private record fields](docs/language.md#private-record-fields) restrict construction and updates to the defining module. Other modules can use a public factory and accessors. Editor completion and public documentation omit private fields.
+
+### Changed
+
+- Method calls share a typed RustV representation for checking and translation. The compiler reports `E0599` for missing methods and `E0061` for incorrect argument counts at the method name.
+
+- The editor and `watch check --fast` reuse unrelated functions across record, trait and method edits. The editor waits 2 ms for an isolated change and still groups bursts of typing. The [benchmark tools](docs/toolchain.md#replay-editor-changes) report maximum edit latency and compare 100-file native builds.
 
 ### Fixed
 
-- Lockfile generation supports hidden project directories and cache mounts on another filesystem, avoids stale pending-file collisions, and checks for concurrent source lockfile changes before publication. New lockfiles can also be published on filesystems that support exclusive rename but not hard links.
-- Temporary Cargo builds resolve external and source-local dependency paths consistently with lockfile generation, including when a hidden project directory is staged under a different name.
-- Lockfile generation supports non-UTF-8 project directory names on Unix. Standalone temporary builds use the original Cargo configuration and workspace boundary, matching generated lockfiles.
-- Native project builds accept a relative `TMPDIR`, and lockfile publication links on musl without requiring a libc `renameat2` symbol.
-- Standalone Cargo projects retain their original path-dependency membership and lockfile resolution when using generated workspaces.
+- Cargo-backed builds and lockfile generation now agree on local dependency paths, Cargo configuration and workspace membership when staging standalone projects in temporary directories. This covers hidden directories, non-UTF-8 project names on Unix and relative `TMPDIR` paths.
+- Lockfile publication checks for concurrent edits and avoids stale temporary names. It supports cross-filesystem staging and exclusive creation on supported filesystems without hard links, including Linux musl builds without a libc `renameat2` symbol.
 
-## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-18
+## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-21
 
 ### Security
 

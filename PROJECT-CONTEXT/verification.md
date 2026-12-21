@@ -81,7 +81,7 @@ Keep `tests/type_arguments.rv` usable by `node tests/type_arguments.cjs`. The in
 
 ## Check changes against a tagged release
 
-Run `make build/rustv2` and `python3 tools/check_compatibility.py --reference /path/to/0.0.4/rustv1 --lint` from a checkout with the `v0.0.4` tag. Use `--revision` to compare a different local revision with its matching compiler. The [source comparison](../docs/toolchain.md#check-source-compatibility) records the resolved commit, accepted inputs, skips, lint rejections and differences in `build/source-compatibility.json`. `python3 tests/source_compatibility.py` checks that mismatched versions, emission failures, changed output and changed diagnostics are caught. A change in reference acceptance counts warrants investigation.
+Run `make build/rustv2` and `python3 tools/check_compatibility.py --reference /path/to/0.0.4/rustv1 --lint` from a checkout with the `v0.0.4` tag. Use `--revision` to compare a different local revision with its matching compiler. The [source comparison](../docs/toolchain.md#check-source-compatibility) records the resolved commit, accepted inputs, skips, lint rejections and differences in `build/source-compatibility.json`. `python3 tests/source_compatibility.py` checks that mismatched versions, emission failures, changed output and changed diagnostics are caught. Check `translated_changes` and `lint_changes` separately from differences between the three current stages. Add `--strict-reference` to reject changes even when all current stages agree. The first 0.1.0 development comparison against 0.0.9 accepted 552 inputs, skipped 101 and reproduced 74 standalone lint rejections, with no changes to generated Rust or lint results.
 
 Against `v0.0.4`, all stages at `edb1c6f` emitted the 413 standalone modules accepted by the reference. They agreed on code and diagnostics. The reference rejected 99 other files. A separate standalone lint pass needs complete declarations. Of 59 lint rejections, 57 passed with their siblings.
 
@@ -124,13 +124,7 @@ python3 tests/language_sdk.py build/kit x86_64-unknown-linux-gnu \
   --components build/dist --from-stable /path/to/0.0.4
 ```
 
-Use `--fetch-stable` to fetch just that host's 0.0.4 archive or omit
-`--components` for a core kit. `tests/portable-0.0.4.sha256` pins the
-six published SDK digests. Each run generates a disposable project
-reference with `rustv doc`, installs the pinned SDK in a temporary prefix,
-uses its updater with `--from`, and compares the existing inventory
-program before and after. Keep the version and all six digests together
-when moving the baseline. Leave the public installer pins on stable.
+Repeat `--from-stable` with the 0.0.9 directory, or use `--fetch-stable` to download both pinned host archives. Omit `--components` for a core kit. `tests/language_sdk.py` builds a disposable reference and `tests/installers.py` installs each baseline separately. A corrupt update must leave the running version selected. Compare the inventory program across both upgrades and the multi-file scoreboard, its documented signatures and sensor results across 0.0.9. Run `python3 tests/release_consistency.py --published` to verify all six pins per version against the published checksums. Omit `--published` for the offline metadata check.
 
 `tests/language_programs.py DRIVER` exercises the native fixtures.
 Use `--web DRIVER` with an installed Lantern component to compare the
@@ -190,3 +184,7 @@ Use `python3 tools/bench_native.py --updates --reference PREVIOUS --rounds 12 --
 [Program heap measurements](../docs/toolchain.md#measure-heap-use-in-native-programs) share the DHAT v2 reader and Linux `perf` counter in `tools/profile_counters.py` with compiler profiling. A counted process needs one unscaled user instruction count with full coverage. `tools/bench_frontend.py` and `tools/profile_frontend.py` remove any previous output before each translation. For comparable results, use the same harness for both revisions. Run `python3 tools/bench_native.py --heap --updates --rounds 2 --count 1024 --seed 73 --keep build/updates-heap` to check compiler output against an unprofiled warmup. Also try `--heap --startup` and `--heap --count 1000` for short commands and the RustV, Rust and C kernels. The global peak sums live bytes at the same instant across all sites. `python3 tests/frontend_profile.py` and `python3 tests/native_measurements.py` exercise malformed profiles, zero counts and program output without Valgrind.
 
 Run `make bench-native` for the [native kernels](../docs/toolchain.md#native-execution-speed). The `records` case uses a local binding and the `fields` case uses two direct accesses. Keep `tools/kernels/native.rv`, `.rs` and `.c` aligned with the Python oracle in `tools/bench_native.py`. Use `--reference` to rotate the earlier and current RustV drivers alongside the other languages in the same run. Choose rounds divisible by the number of compilers for balanced ordering. Report the host, iteration count and metric. Avoid timing gates on shared runners.
+
+## Native coverage
+
+`bootstrap/parser.rs`, `bootstrap/patterns.rs` and `bootstrap/cleanup.rs` allocate distinct arm probes for conditional blocks, selected match bodies and both propagation exits. The hit array in `bootstrap/test_hits.rs` counts each path at most once per case. `bootstrap/test_coverage.rs` groups decisions by source token, so multiple decisions on one line retain separate LCOV block numbers. Merge only resolved counters across workspace members. Preserve earlier reports if collection is incomplete. Run `python3 tests/test_coverage.py` and `python3 tests/workspaces.py` for exact fractions, missed branches, line counts, package filters and output protection.

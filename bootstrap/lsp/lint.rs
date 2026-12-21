@@ -303,13 +303,22 @@ pub(super) fn run(args: &[OsString], fix: bool) -> Result<()> {
     if fix {
         return fixes::run(project, check, dry);
     }
-    project.analyze()?;
+    let discarded = project.analyze_results(true)?;
     let mut messages = vec![];
     for path in &project.index.owned {
         let doc = &project.index.files[path];
+        let mut issues = warnings(&project.index, doc);
+        for &offset in discarded.get(path).into_iter().flatten() {
+            if let Some(pos) = doc.token(offset) {
+                // Intention matters. Applying an automatic fix here would
+                // convert an overlooked failure into a deliberate discard.
+                issues.push(Warning::new(pos, "unused-result",
+                    "discarded result. Handle the failure, propagate it with `?` or explicitly write `let _ = ...;`"));
+            }
+        }
+        issues.sort_by_key(|issue| issue.pos);
         messages.extend(
-            warnings(&project.index, doc)
-                .iter()
+            issues.iter()
                 .map(|issue| issue.render(path, doc, json)),
         );
     }

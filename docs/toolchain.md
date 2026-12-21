@@ -19,10 +19,17 @@ rustv watch check --fast ./app
 A single driver can check loose RustV files or discover siblings beside
 `main.rv`. For manifest and dependency lock support, keep the SDK's
 `rustv-import` tool next to the compiler. Use a full `rustv check`
-before building. That adds backend validation of host types, thread
-safety, installed packages, target restrictions and remaining type
-obligations. Inputs using `use rust`, custom SDK packages outside the
+before building. The source checker verifies method calls, specialized
+implementations and [captured RustV values](language.md#generic-constraints).
+The backend validates host types, the full future across suspension
+points, installed packages and target restrictions. Inputs using `use rust`, custom SDK packages outside the
 catalog or native Rust source files require the full check. The `--incremental-dir` option controls the native compiler cache.
+
+A library that declares `host fn` can pass its source check before a
+host exists. A successful check prints a note to compile the host.
+The JSON response includes `"requires":["host"]` and editor hover
+shows the same reminder. RustV has checked callers against the
+declaration. Only the host build can verify that its definition agrees.
 
 ### Read source diagnostics as JSON
 
@@ -150,7 +157,7 @@ rustv test --workspace --locked --filter totals
 
 With no path, `--workspace` searches upward from your current directory through the nearest Git root. You can also give the workspace directory or its `RustV.toml` explicitly. Add `--package NAME` to select a single member. Ordinary commands in a member directory still operate on that package. A `lib.rv` entry selects library checking automatically under `--workspace`. Pass `--lib` to check custom library entry names.
 
-Each package runs its own tests with its own working directory and fixtures. Test names can repeat across packages. A filter only needs a match in one selected package. A failing package leaves the others free to run. Use `--coverage` for separate reports and choose an individual package directory for `--lcov`.
+Each package runs its own tests with its own working directory and fixtures. Test names can repeat across packages. A filter only needs a match in one selected package. A failing package leaves the others free to run. Use `rustv test --workspace --lcov team.info` for [one combined coverage report](#measure-line-coverage). A package contributes its own production files once. Only its own tests count toward them. Use `--package` to restrict the report.
 
 Commit a `RustV.lock` in each package. RustV prepares every selected lock before replacing any file. Each replacement is atomic. An interruption during publication can leave some packages updated. Run `rustv lock --check --workspace` to verify them all. With `--locked`, all selected locks must pass before the first test runs. The runner checks each lock again before starting its suite.
 
@@ -221,6 +228,8 @@ rustv fix
 
 `rustv lint` checks the selected sources and reports unused imports, local bindings, unnecessary `mut` and unused private functions. It also flags statements after an unconditional exit, assignment of a variable to itself, constant conditions and redundant boolean tests. A name beginning with `_` marks an intentionally unused binding. The analysis keeps uncertain uses and never deletes a function. Use `rustv check` for the full native type check.
 
+Since 0.1.0-dev a statement such as `io.open(file);` produces `unused-result`. Propagate with `?` or handle both cases. To intentionally ignore the whole result write `let _ = io.open(file);`. Review this choice before migrating a project that uses `--deny-warnings`. `rustv fix` leaves these sites alone.
+
 Warnings include a file, line and column. `--json` returns an array with `path`, one-based `line` and `column`, `code`, `message` and `fixable`. Columns count Unicode characters. Use `--deny-warnings` to make warnings fail the command.
 
 `rustv fix --dry-run` previews verified edits. `--check` also exits unsuccessfully when edits are available. Running `rustv fix` applies those edits. It can insert a missing semicolon before another statement, add a missing standard import, accept a compiler spelling hint for a standard module or operation, remove an unused import or `mut`, prefix an unused local with `_` and simplify conditions such as `if ready == false`. Initializers still run. The command leaves ambiguous cases, self-assignments, unreachable code and constant conditions for review.
@@ -285,21 +294,69 @@ Use `--save NAME` to keep raw sample durations in `.rustv/benchmarks/bench-NAME.
 
 `--compare NAME` reuses the sample and iteration counts and checks the architecture, operating system and selected case names. A positive percentage means slower. For reliable comparisons, use the same machine, power settings and background load. `--max-regression` accepts a nonnegative whole percentage. A case that exceeds the limit fails the command and prevents saving new results. The original report stays intact.
 
+### Trace a native failure
+
+A native executable built by `rustv build` or `rustv run` reports RustV source locations for failures such as an invalid subscript and checked integer overflow. Start at the first line, then follow `called from` to the callers. A child failure includes `spawned at`. A failed join can also be reported by the parent. These locations are recorded during compilation and work in optimized builds. Only the filename and RustV function name are stored. Module names distinguish functions from different modules.
+
+The stack follows RustV functions across suspension points. A native callback, external library or hand-written host can have no RustV frame. A call into such code names the last known RustV site when available. At most 64 frames are retained per polling thread. The report names the number of unavailable inner frames when this bound is exceeded. Set `RUSTV_RAW_ERRORS=1` when running a program to use the underlying panic report.
+
+### Inspect live tasks
+
+Start a program with a new snapshot filename. The snapshot is local to this run.
+
+```sh
+rustv run --tasks tasks.json server.rv
+```
+
+Read it while the application is running from a second terminal in the same directory.
+
+```sh
+rustv tasks tasks.json
+rustv tasks --json tasks.json
+```
+
+For an already built executable set `RUSTV_TASK_SNAPSHOT` to a new file. The writer samples live tasks every 25 ms. Look for a producer in `task.send` with a full queue, follow its parent number to the task that launched it and check the indicated source line. A wait disappears after completion or cancellation. A missing wait means the inspector has no active instrumented operation for that task. Short waits can finish between samples.
+
+The version 1 JSON object contains `schema`, `pid`, `finished`, `omitted` and `tasks`. Each task gives its `id`, optional `parent`, `spawn` site and current `wait`. A site contains `file`, `function`, `line` and `column`. A wait records the operation, elapsed `milliseconds`, its site and, for a queue when available, `queued` and `capacity` observed on entry. The inspector keeps up to 1024 live tasks and one current wait per task. It records no message data, argument values or event history. The final snapshot marks normal termination. A crash or forced exit may leave the last live snapshot. Without a snapshot filename the program starts no sampler.
+
+### Control time in tests
+
+```sh
+rustv test --virtual-time clock.rv
+rustv test --record-time clock.trace clock.rv
+rustv test --replay-time clock.trace --repeat 100 clock.rv
+```
+
+Use the [clock example](api/test.md#control-a-scheduler-clock) for `clock.rv`. Each case runs in its own process on a single scheduler thread with a paused monotonic clock. Use `test.advance` for an explicit step. When every task is parked, the scheduler can also advance directly to its next timer. Sleep, retries, group waits, channel timers, deadlines and `time.monotonic_ms` share this clock. Check readiness with a channel before advancing if another task must already be waiting. Test real network connections, blocking I/O, wall time and external processes separately. Their completion order is outside the scheduler's control.
+
+Recording and replay enable virtual time. Choose a new trace file for a single project. The text format begins with `rustv-time-v1` and groups advances, `test.event` checkpoints and `task.select_pair` outcomes by case. Each event carries elapsed virtual milliseconds. A trace can hold up to 1 MiB per case and 16 MiB in total. Recording keeps events from failing cases. Pass the same filter or a narrower one to replay a case. Replay supplies the recorded steps and checks the exact order, times and outcomes. It fails on extra, missing or changed events. Use `--repeat` with replay for 1 to 10000 independent runs of each selected case. A failure stops repetition of that case.
+
+### Cancellation and cleanup
+
+Make a request token with `task.deadline(parent, milliseconds)` once. Pass it to each [queue or job wait](api/task.md#wait-for-readings-or-configuration) and to [staged publication](api/io.md#publish-output-after-validation). An operation that restarts a relative timeout at every step can exceed the caller's budget.
+
+| Exit | Children and queues | Output and cleanup |
+| --- | --- | --- |
+| Success, early return or `?` | The function joins its `spawn` children. An ordinary error return still joins. Explicit groups retain their own jobs until drained, cancelled or dropped. | Registered `defer` actions run in reverse order on ordinary scope exit and may suspend. A staged file needs a commit. An `io.with_writer` callback publishes only on success. |
+| A token fires or a wait times out | An interrupted queue wait leaves the message or free slot available. `task.next_until` stops the wait, keeping the job. Pass the token into children for cooperative shutdown. | Already completed writes remain visible. Check the token again with `io.commit_until` at the final publication boundary. A token alone never runs cleanup. |
+| The enclosing operation is dropped, including during an implicit join | Dropping `task.run_until` work or a timed-out callback requests termination of its guarded children at suspension points. Group cancellation also needs a drain to wait for shutdown. | A pending `defer` can be interrupted. The final owner of an unpublished stage abandons it. Running blocking work may still complete, including writes and a replacement already submitted to the OS. |
+| Panic | Unwinding drops owned guards. A failed `spawn` child is reported when joined. | Asynchronous `defer` actions have no unwind guarantee. An uncommitted stage is abandoned when its last owner drops. Process abort and power loss cannot guarantee cleanup. |
+
 ### Measure line coverage
 
 ```sh
 rustv test --coverage
 rustv test --filter parse --coverage
-rustv test --lcov coverage.info --min-coverage 80
+rustv test --lcov coverage.info --min-coverage 80 --min-branch-coverage 75
 ```
 
 The native test runner shows the number of covered RustV lines in each file, the missed line ranges and the project total. `--lcov` and `--min-coverage` turn coverage on automatically. The minimum is a whole percentage from 0 to 100. RustV checks it against the exact fraction after writing the report. For example, 7 of 11 lines falls short of 64%.
 
-A line counts when a statement or a single-expression callback starts there. A loop executed repeatedly and several statements on one line count once per test. A covered line can still contain an untested branch. Split branches across lines for a clearer report. Declarations, empty bodies, blank lines and comments alone add no lines.
+A line counts when a statement or a single-expression callback starts there. A loop executed repeatedly and several statements on one line count once per test. A covered line can still contain an untested branch. The report identifies missing outcomes by line and column. Each `if` contributes true and false paths, including an implicit fallthrough. Each `match` arm contributes one path when its guard succeeds. Each `?` counts continuing and propagating separately, even inside a local `try` block. `--min-branch-coverage` sets an independent minimum percentage when branches exist. Declarations, empty bodies, blank lines and comments alone add no lines.
 
 A project measures its own sources. Dedicated test files, inline `test_` and `bench_` functions and local dependencies stay out of the total. For explicit source lists, `*_test.rv` and `*.test.rv` files also stay out. Use `--filter` to measure selected tests. Coverage needs at least one test and one executable source line. It cannot run with `--bench` or `--list`.
 
-LCOV stores absolute source paths and the number of tests that reached each line. A relative report filename resolves from the command's working directory. Use a new file or an existing RustV coverage report. Ordinary assertion failures still produce a report and a failing exit status. If a test exits without returning coverage data, the runner reports incomplete coverage and preserves the previous file.
+LCOV stores absolute source paths and the number of tests that reached each line and branch. Each `BRDA` record uses a separate decision number even on a shared line. A dash means no outcome of the decision ran and a zero means another outcome ran. A relative report filename resolves from the command's working directory. Use a new file or an existing RustV coverage report. Ordinary assertion failures still produce a report and a failing exit status. If a test exits without returning coverage data, the runner reports incomplete coverage and preserves the previous file.
 
 ### Reuse work between edits
 
@@ -339,9 +396,11 @@ word in a comment or literal text does not.
 The checker follows changes to a constant value or a type alias through
 other constants and aliases. For example, changing `WIDTH` in another file
 can affect a function returning `Row` when `type Row = array<int, WIDTH>;`.
-Unrelated functions can stay cached. Changes that reach a record, trait
-or method signature trigger a full check, as do changes to imports or
-the file list. Functions that embed files always check their inputs.
+A record field, trait or method change rechecks the affected callers,
+including uses through inferred types, inherited defaults and aliases.
+A shared name may cause extra checks. Unrelated functions can stay cached.
+Changing imports, the file list or a declaration the checker cannot
+track still triggers a full check. Functions that embed files always check their inputs.
 A failed edit leaves the last successful snapshot intact. The cache
 disappears when you stop watching.
 Use `--lib` or `--locked` as needed. The separate `--incremental-dir`
@@ -564,10 +623,15 @@ The command extracts the selected revision into a temporary directory.
 It checks the reference version and runs `emit-module` on each RustV
 source. Every input accepted by the reference must still translate in
 all three current stages. The current stages must agree byte for byte.
-Generated code may change between releases.
+The report also lists changes in generated Rust relative to the reference.
+Use `--strict-reference` to fail on those changes, even when the current
+stages agree.
 
 The optional `--lint` compares diagnostics and exit codes across the
-current stages. A file that depends on types in another file can emit a
+current stages and with the reference. Strict mode also fails on changed
+reference lint reports. Use `--allow-added-lint CODE` for a new warning
+that is part of a documented migration. Existing diagnostics still have to
+match. A file that depends on types in another file can emit a
 module yet fail lint on its own. `build/source-compatibility.json` lists
 those files separately from inputs the reference skipped. Use the
 project tests to check linking and runtime behavior.
@@ -658,6 +722,21 @@ On Linux you can prefix the compiler command with `perf stat -e instructions:u`
 or `valgrind --tool=dhat`. For end-to-end edit latency, run
 `python3 tools/bench_edits.py build/rustv1` to include the editor queue,
 index and transport.
+
+Use `python3 tools/check_edit_latency.py --reference OLD_DRIVER NEW_DRIVER`
+to repeat the 468-edit benchmark with both compilers. It reports the
+median, 95th percentile and maximum and returns a failure if any edit
+on the new driver exceeds 50 ms. A document open is timed separately.
+Choose `--limit MILLISECONDS` to use a different budget.
+
+For a separate end-to-end native build comparison, run
+`python3 tools/bench_project.py --samples 5 OLD_DRIVER NEW_DRIVER`.
+Each trial generates the same 100 input files, starts with an empty
+incremental cache, rebuilds unchanged and changes one method default.
+It verifies the program's output after each build. JSON includes all
+samples and medians for elapsed milliseconds, executable bytes and peak
+memory in KiB (largest individual process on Linux and macOS, otherwise
+`null`). Use `-O` to compare optimized applications.
 
 ### Startup for short commands
 

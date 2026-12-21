@@ -49,13 +49,14 @@ def emit(driver, root, source, target):
     return hashlib.sha256(target.read_bytes()).hexdigest(), ""
 
 
-def replay(reference, stages, sources, work, lint):
+def replay(reference, stages, sources, work, lint, strict_reference=False, allow_added_lint=()):
     expected = (sources / "VERSION").read_text(encoding="utf-8").strip()
     actual = subprocess.check_output([reference, "--version"], text=True, timeout=20).strip()
     if actual != "rustv " + expected:
         raise ValueError(f"Expected reference rustv {expected}, got {actual}")
     checked, skipped, failures = [], [], []
     lint_rejections = []
+    translated_changes, lint_changes, added_warnings = [], [], []
     output = work / "module.rs"
     for path in sorted(sources.rglob("*.rv")):
         if not path.is_file():
@@ -66,8 +67,8 @@ def replay(reference, stages, sources, work, lint):
             skipped.append(source)
             continue
         checked.append(source)
-        # Emission can improve from release to release. Only compare bytes
-        # among the current stages, using the reference to select inputs.
+        # Stage parity is mandatory. A new lowering can legitimately change
+        # generated Rust across releases. Record that difference separately.
         results = [emit(stage, sources, source, output) for stage in stages]
         if any(error for _, error in results):
             for stage, (_, error) in zip(stages, results):
@@ -75,22 +76,49 @@ def replay(reference, stages, sources, work, lint):
                     failures.append(f"{source} rejected by {stage.name}\n{error}")
         elif len(set(results)) != 1:
             failures.append(f"{source} emitted different code across stages")
+        elif results[0][0] != baseline:
+            translated_changes.append(source)
+            if strict_reference:
+                failures.append(f"{source} emitted different code from {expected}")
         if lint:
+            prior = invoke(reference, sources, "lint", "--json", source)
             reports = [invoke(stage, sources, "lint", "--json", source) for stage in stages]
             if len({(r.returncode, r.stdout, r.stderr) for r in reports}) != 1:
                 failures.append(f"{source} produced different lint diagnostics across stages")
-            elif reports[0].returncode:
-                # Unlike module emission, lint expects all declarations. A
-                # component can depend on symbols from a sibling source.
+                continue
+            current = reports[0]
+            if current.returncode:
+                # Unlike module emission, lint expects all declarations.
                 lint_rejections.append(source)
-            elif not isinstance(json.loads(reports[0].stdout), list):
+            elif not isinstance(json.loads(current.stdout), list):
                 failures.append(f"{source} produced an invalid lint report")
+                continue
+            if prior.returncode or current.returncode:
+                changed = (prior.returncode, prior.stderr, prior.stdout) != (
+                    current.returncode, current.stderr, current.stdout)
+            else:
+                old = json.loads(prior.stdout)
+                new = json.loads(current.stdout)
+                # Only allow new warnings with named codes. Losing or changing
+                # a previous warning always counts as a difference.
+                kept = []
+                for warning in new:
+                    if warning.get("code") in allow_added_lint and warning not in old:
+                        added_warnings.append({"source": source, "code": warning["code"]})
+                    else:
+                        kept.append(warning)
+                changed = old != kept or prior.stderr != current.stderr
+            if changed:
+                lint_changes.append(source)
+                if strict_reference:
+                    failures.append(f"{source} produced different lint output from {expected}")
         if len(checked) % 100 == 0:
             print(f"Checked {len(checked)} sources", flush=True)
     if not checked:
         raise ValueError("The reference accepted no standalone sources")
     return dict(reference=expected, checked=checked, skipped=skipped, failures=failures,
-                lint=lint, lint_rejections=lint_rejections)
+                lint=lint, lint_rejections=lint_rejections, translated_changes=translated_changes,
+                lint_changes=lint_changes, allowed_lint_additions=added_warnings)
 
 
 def main():
@@ -98,7 +126,13 @@ def main():
     parser.add_argument("--reference", required=True, type=Path, help="compiler matching the source revision")
     parser.add_argument("--revision", default="v0.0.4", help="local Git commit or tag (default v0.0.4)")
     parser.add_argument("--lint", action="store_true", help="also compare lint output and exit codes")
+    parser.add_argument("--strict-reference", action="store_true",
+                        help="also fail on changed generated Rust and changed reference lint reports")
+    parser.add_argument("--allow-added-lint", action="append", default=[], metavar="CODE",
+                        help="count a new warning code separately, retaining all reference warnings")
     args = parser.parse_args()
+    if args.allow_added_lint and not args.lint:
+        parser.error("--allow-added-lint requires --lint")
     exe = ".exe" if os.name == "nt" else ""
     stages = [BUILD / f"rustv{i}{exe}" for i in range(3)]
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
@@ -112,7 +146,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="compatibility-", dir=BUILD) as tmp:
         work = Path(tmp)
         commit, sources = snapshot(args.revision, work)
-        report = replay(args.reference.resolve(), stages, sources, work, args.lint)
+        report = replay(args.reference.resolve(), stages, sources, work, args.lint,
+                        args.strict_reference, args.allow_added_lint)
         report["revision"] = commit
         report["version"] = version
         output = BUILD / "source-compatibility.json"
@@ -121,7 +156,10 @@ def main():
         temporary.replace(output)
     print(f"RustV {report['reference']} emitted {len(report['checked'])} modules. "
           f"Skipped {len(report['skipped'])} rejected by the reference.")
+    print(f"Generated Rust differed from the reference for {len(report['translated_changes'])} sources.")
     if args.lint:
+        print(f"Lint differed for {len(report['lint_changes'])} sources after "
+              f"{len(report['allowed_lint_additions'])} explicitly allowed additions.")
         print(f"All stages rejected {len(report['lint_rejections'])} of those inputs in standalone lint.")
     if report["failures"]:
         raise SystemExit("\n".join(report["failures"]))

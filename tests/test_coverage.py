@@ -26,6 +26,10 @@ def records(path):
             continue
         name, file, *hits, total, covered = record.strip().splitlines()
         assert name == "TN:RustV" and file.startswith("SF:"), record
+        branches = [line for line in hits if line.startswith("BRDA:")]
+        found, taken = hits[-2:]
+        assert found == f"BRF:{len(branches)}" and taken == f"BRH:{sum(b.split(',')[-1] not in ('0', '-') for b in branches)}", record
+        hits = [hit for hit in hits if hit.startswith("DA:")]
         lines = {int(k): int(v) for k, v in (hit[3:].split(",") for hit in hits)}
         assert len(lines) == len(hits) and total == f"LF:{len(hits)}", record
         assert covered == f"LH:{sum(n > 0 for n in lines.values())}", record
@@ -164,6 +168,33 @@ fn test_miss() -> bool { hits(false) == 0 }
     invoke(driver, explicit, "--lcov", report)
     lines = records(report)[explicit]
     assert lines[3] == 2 and lines[4] == 1, lines
+    explicit.write_text("""fn route(option<int> input) -> option<int> { let n = input?; let good = if n > 0 { true } else { false }; match good { true { some(n) } false { none() } } }
+fn test_success() -> bool { route(some(1)) == some(1) }
+fn test_empty() -> bool { route(none()) == none() }
+fn test_zero() -> bool { route(some(0)) == none() }
+""")
+    for driver in STAGES:
+        result = invoke(driver, explicit, "--lcov", report, "--filter", "success",
+                        "--min-branch-coverage", "51", error="branch coverage below the required 51%")
+        assert "1/1 lines" in result and "3/6 branches" in result, result
+        assert all("missed " + arm in result for arm in ["? propagate", "if false", "match arm 2"]), result
+        assert records(report) == {explicit: {1: 1}}
+        branches = [s for s in report.read_text().splitlines() if s.startswith("BRDA")]
+        assert branches == [f"BRDA:1,{block},{arm},{1-arm}" for block in range(3) for arm in range(2)], branches
+    result = invoke(driver, explicit, "--lcov", report, "--min-branch-coverage", "100")
+    assert "6/6 branches" in result and "BRH:6" in report.read_text()
+    assert records(report) == {explicit: {1: 3}}
+    explicit.write_text("""fn map(result<int> n) -> result<int> {
+    defer print("cleanup");
+    let x = n?;
+    if x == 1 { return ok(10); } else if x == 2 { return ok(20); }
+    ok(30)
+}
+fn test_once() -> bool { map(err("missing")) == err("missing") && map(ok(1)) == ok(10) }
+""")
+    result = invoke(driver, explicit, "--lcov", report)
+    assert result.count("cleanup") == 2 and "3/6 branches" in result, result
+    assert report.read_text().count(",-\n") == 2, report.read_text()
     explicit.write_text("fn test_empty() {}\n")
     invoke(driver, explicit, "--coverage", error="no executable RustV lines")
-print("Line coverage, missed ranges, thresholds, failed tests, project scope and LCOV passed")
+print("Line and branch coverage, missed paths, thresholds, failed tests, project scope and LCOV passed")

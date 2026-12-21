@@ -25,12 +25,13 @@ where
     Fut: Future<Output = U> + Send + 'static,
 {
     let job = function(value);
-    group.tasks.lock().unwrap().spawn(job);
+    group.tasks.lock().unwrap().spawn(rustv_std::trace::child(job));
 }
 
 pub async fn rv_next<T: 'static>(group: Group<T>) -> Result<Option<T>, String> {
     // A JoinSet stores one consumer waker. Serialize receives, but release
     // the task-set lock between polls so other tasks can submit more work.
+    let _wait = rustv_std::trace::waiting("task.next", || None);
     let _consumer = group.consumer.lock().await;
     loop {
         match std::future::poll_fn(|cx| group.tasks.lock().unwrap().poll_join_next(cx)).await {
@@ -116,7 +117,7 @@ where
             };
             output.push(None);
             let job = function(value);
-            jobs.spawn(async move { (index, job.await) });
+            jobs.spawn(rustv_std::trace::child(async move { (index, job.await) }));
         }
         let Some(done) = jobs.join_next().await else {
             break;
@@ -267,4 +268,15 @@ pub async fn rv_retry_until<T>(
     function: impl AsyncFnMut(u64) -> Result<T, String>,
 ) -> Result<Option<T>, String> {
     __rustv_attempts!(token, attempts, delay_ms, maximum_ms, function).await
+}
+
+pub async fn rv_next_until<T: 'static>(
+    group: Group<T>,
+    token: Cancellation,
+) -> Result<Option<Option<T>>, String> {
+    tokio::select! {
+        biased;
+        _ = token.wait() => Ok(None),
+        result = rv_next(group) => result.map(Some),
+    }
 }

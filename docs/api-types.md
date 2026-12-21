@@ -492,9 +492,15 @@ One message returned by `task.select`. The index refers to the position of the r
 
 `int index` · `T value`
 
+### `task.Choice`
+
+The outcome of `task.select_pair`. Exactly one of the two options contains a message or one of the three flags is true. Each option keeps its own message type.
+
+`option<T> left` · `option<U> right` · `bool cancelled` · `bool timed_out` · `bool closed`
+
 ### `task.Cancellation`
 
-A shared stop signal created with `task.cancellation` or `task.child`. A call to `task.cancel` wakes all current waiters and stays visible to future callers. A child observes its ancestors. Cancelling the child leaves the parent and siblings running.
+A shared stop signal created with `task.cancellation`, `task.child` or `task.deadline`. A call to `task.cancel` wakes all current waiters and stays visible to future callers. A child observes its ancestors. Cancelling the child leaves the parent and siblings running.
 
 ### `task.Group`
 

@@ -1,0 +1,144 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Native RustV stacks, opt-out, bounded live snapshots and queue wakeups."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+from module_examples import STAGES, SUFFIX
+
+ENV = {k: v for k, v in os.environ.items() if k not in ("RUSTV_TASK_SNAPSHOT", "RUSTV_RAW_ERRORS", "RUST_BACKTRACE")}
+
+
+def build(driver, body, *options):
+    main.write_text("use local metrics;\nfn main() {\n" + body + "\n}\n", encoding="utf-8")
+    compiled = subprocess.run([driver, "build", *options, project, "-o", app],
+                              capture_output=True, text=True, timeout=180, env=ENV)
+    assert compiled.returncode == 0, compiled.stderr
+
+
+def crash(*expected, raw=False):
+    env = {**ENV, "RUSTV_RAW_ERRORS": "1"} if raw else ENV
+    run = subprocess.run([app], capture_output=True, text=True, timeout=20, env=env)
+    assert run.returncode != 0 and all(marker in run.stderr for marker in expected), run
+    if raw:
+        assert "called from" not in run.stderr and "panicked at" in run.stderr, run
+    else:
+        assert "panicked at" not in run.stderr and str(project) not in run.stderr, run
+
+
+def snapshot_when(predicate):
+    deadline = time.monotonic() + 60
+    last = None
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise AssertionError(proc.communicate())
+        if snapshot.exists():
+            data = snapshot.read_text()
+            assert "secret" not in data and "payload" not in data and str(work) not in data
+            if data:
+                last = json.loads(data)
+                if predicate(last):
+                    return last
+        time.sleep(.02)
+    raise AssertionError(last)
+
+
+with tempfile.TemporaryDirectory(prefix="RustV task sites ") as tmp:
+    work = Path(tmp)
+    project = work / "example"
+    project.mkdir()
+    (project / "RustV.toml").write_text('[package]\nname = "sampling"\n')
+    main = project / "main.rv"
+    app = work / ("sample" + SUFFIX)
+    (project / "metrics.rv").write_text("""module metrics;
+use std test;
+
+fn lookup(list<int> data, int i) -> int {
+    data[i]
+}
+pub fn read(int index) -> int {
+    lookup([32, 1], index)
+}
+pub fn count(int value) -> int {
+    value + 2 * value
+}
+pub fn fail() {
+    sleep(1);
+    test.expect(false, "child panic");
+}
+""")
+    for driver in STAGES:
+        for options in ([], ["-O"]) if driver == STAGES[-1] else ([],):
+            build(driver, "    print(int_text(metrics.read(7)));", *options)
+            crash("metrics.rv:5:9", "metrics.lookup", "called from metrics.rv:8:",
+                  "metrics.read", "called from main.rv:3:", "bounds")
+            crash("bounds", raw=True)
+            build(driver, "    print(int_text(metrics.count(18446744073709551615)));", *options)
+            crash("metrics.rv:11:15", "metrics.count", "overflow", "called from main.rv:3:")
+            build(driver, "    spawn metrics.fail();", *options)
+            crash("metrics.rv:15:", "metrics.fail", "child panic", "spawned at main.rv:3:5")
+            crash("child panic", raw=True)
+
+    gate = work / "writer.rv"
+    gate.write_text("""use std io;
+use std task;
+
+fn produce(task.Sender<text> out) -> result<unit> {
+    task.send(out, "secret payload")?;
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let queue = task.channel(1)?;
+    task.send(queue.sender, "secret")?;
+    spawn produce(queue.sender);
+    io.read_line()?;
+    task.receive(queue.receiver);
+    task.receive(queue.receiver);
+    io.read_line()?;
+    ok(())
+}
+""")
+    snapshot = work / "live tasks.json"
+    proc = subprocess.Popen([driver, "run", "--tasks", snapshot, gate], cwd=work, env=ENV,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        def blocked(sample):
+            return len(sample["tasks"]) == 2 and any(
+                (t["wait"] or {}).get("operation") == "task.send" for t in sample["tasks"])
+
+        first = snapshot_when(blocked)
+        assert not first["finished"] and first["omitted"] == 0
+        root, child = first["tasks"]
+        assert root["parent"] is None and child["parent"] == root["id"]
+        assert child["spawn"]["line"] == 12 and child["spawn"]["function"] == "main", first
+        wait = child["wait"]
+        assert wait["site"]["line"] == 5 and wait["site"]["function"] == "produce", wait
+        assert wait["queued"] == wait["capacity"] == 1
+        terminal = subprocess.check_output([driver, "tasks", snapshot], text=True)
+        assert all(s in terminal for s in ("queue 1/1", "writer.rv:5:", "spawned at writer.rv:12:")), terminal
+        again = json.loads(subprocess.check_output([driver, "tasks", "--json", snapshot]))
+        assert blocked(again) and again["tasks"][1]["wait"]["milliseconds"] >= wait["milliseconds"]
+        proc.stdin.write("resume\n")
+        proc.stdin.flush()
+        open_queue = snapshot_when(lambda s: len(s["tasks"]) == 1)
+        assert not blocked(open_queue)
+        stdout, stderr = proc.communicate("quit\n", timeout=30)
+        assert proc.returncode == 0 and not stdout and not stderr, (stdout, stderr)
+        final = json.loads(snapshot.read_text())
+        assert final["finished"] and final["tasks"] == [], final
+    finally:
+        if proc.poll() is None:
+            if proc.stdin and not proc.stdin.closed:
+                proc.stdin.close()
+            proc.wait(timeout=30)
+    saved = snapshot.read_bytes()
+    rejected = subprocess.run([driver, "run", "--tasks", snapshot, gate], capture_output=True, env=ENV)
+    assert rejected.returncode and b"new snapshot file" in rejected.stderr and snapshot.read_bytes() == saved
+    no_trace = subprocess.run([driver, "run", gate], cwd=work, text=True, input="a\nb\n", env=ENV,
+                              capture_output=True, timeout=180)
+    assert no_trace.returncode == 0 and snapshot.read_bytes() == saved, no_trace
+print("Native failure frames, raw panics, optimization, parent tasks and live bounded queue waits passed")

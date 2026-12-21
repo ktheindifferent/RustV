@@ -106,8 +106,8 @@ impl Parser {
         if explicit {
             if self.at(",") {
                 self.discard()?;
-                wanted = Some(self.take()?.parse::<usize>()
-                    .map_err(|_| "an array length must be a constant int")?);
+                let length = self.take()?;
+                wanted = Some(length.strip_prefix("@#").unwrap_or(&length).to_owned());
             }
             self.expect(">")?;
         }
@@ -130,60 +130,83 @@ impl Parser {
             self.discard()?;
         }
         self.expect("]")?;
-        let size = repeat.unwrap_or(values.len());
+        let repeated = repeat.is_some();
+        let (size, len) = repeat.unwrap_or_else(|| {
+            let size = values.len().to_string();
+            let len = self.declarations.typing.graph.atom(&size);
+            (size, len)
+        });
         if let Some(n) = wanted {
-            if n != size { return Err(format!("expected {n} array elements, got {size}")); }
+            let actual = size.strip_prefix("rv_").unwrap_or(&size);
+            if n != actual { return Err(format!("expected {n} array elements, got {actual}")); }
         }
         let graph = &mut self.declarations.typing.graph;
-        let len = graph.atom(&size.to_string());
         let array = graph.term("array", [elem, len]);
         if values.is_empty() { graph.incomplete_value(start, array); }
         graph.remember(start, self.words.pos, array);
         let items = values.join(",");
-        if repeat.is_some() {
+        if repeated {
             Ok(format!("RvArray::<{ty},{size}>::repeat({items})"))
         } else {
             Ok(format!("RvArray::<{ty},{size}>([{items}])"))
         }
     }
 
-    fn read_array_length(&mut self, end: usize) -> Result<usize> {
+    fn read_array_length(&mut self, end: usize) -> Result<(String, Id)> {
         let first = self.words.pos;
         // Errors refer to the last consumed token. Highlight the expression
         // (or its closing delimiter if empty) instead of the preceding comma.
         self.discard()?;
+        if end == first + 1 && self.declarations.lengths.contains(&self.words.all[first]) {
+            let id = self.declarations.annotation(&self.words.all[first..end]);
+            return Ok((format!("rv_{}", self.words.all[first]), id));
+        }
+        if self.words.all[first..end].iter().any(|name| self.declarations.lengths.contains(name)) {
+            return Err("use the const length on its own. Arithmetic on generic lengths is unsupported".into());
+        }
         let n = super::super::constants::array_length(
             &self.words.all[first..end], &self.declarations.constants)?;
         self.words.pos = end;
-        Ok(n)
+        let n = n.to_string();
+        let id = self.declarations.typing.graph.atom(&n);
+        Ok((n, id))
     }
 
     // Resolve the callee before interpreting an argument as a constant.
     // A source declaration can shadow a prelude operation with ordinary types.
     pub(super) fn call_instantiation(&mut self, target: &str) -> Result<(Vec<String>, Vec<Id>)> {
-        if !super::operations::fixed_array(target) || self.declarations.is_function(target)
-            || self.declarations.constructor_fields(target).is_some()
-        {
+        // Use the resolved declaration key, including the method owner.
+        // Two methods with the same name can have different length slots.
+        let builtin = super::operations::fixed_array(target) && !self.declarations.is_function(target)
+            && self.declarations.constructor_fields(target).is_none();
+        let slot = if builtin { 1 } else if let Some(n) = self.declarations.typing.length_slot(target) {
+            n
+        } else {
             return self.instantiation();
-        }
-        let (element, item) = self.collection_argument(true)?;
-        if self.at(">") {
+        };
+        let mut types = Vec::new();
+        let mut ids = Vec::new();
+        loop {
+            let (code, id) = if types.len() != slot {
+                self.collection_argument(true)?
+            } else if self.at("_") {
+                self.discard()?;
+                self.collection_argument(false)?
+            } else {
+                let end = syntax::length_argument_end(self.words.all.clone(), self.words.pos);
+                self.read_array_length(end)?
+            };
+            types.push(code);
+            ids.push(id);
+            if !self.at(",") { break; }
             self.discard()?;
+            if self.at(">") && types.len() > slot { break; }
+        }
+        self.expect(">")?;
+        if builtin && types.len() != 2 {
             return Err(format!("{} expects an element type and a constant length", &target[3..]));
         }
-        self.expect(",")?;
-        let (length, size) = if self.at("_") {
-            self.discard()?;
-            self.collection_argument(false)?
-        } else {
-            let end = syntax::length_argument_end(self.words.all.clone(), self.words.pos);
-            let value = self.read_array_length(end)?.to_string();
-            let slot = self.declarations.typing.graph.atom(&value);
-            (value, slot)
-        };
-        if self.at(",") { self.discard()?; }
-        self.expect(">")?;
-        Ok((vec![element, length], vec![item, size]))
+        Ok((types, ids))
     }
 
     fn collection_argument(&mut self, explicit: bool) -> Result<(String, Id)> {

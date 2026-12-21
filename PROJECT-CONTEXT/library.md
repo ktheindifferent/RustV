@@ -62,6 +62,8 @@ Run `python3 tests/ranges.py` for boundary cases, native and synchronous example
 
 ## Structured errors
 
+The detailed APIs in `stdlib/modules/{lib,io_stream,io_writer,net}.rs` attach the operation to an immutable root that owns the original `std::io::Error`. Keep the legacy conversions at the boundary via `Error::plain`. An OS number can be absent and is never the portable key. `python3 tests/detailed_errors.py` checks system failures, timeouts and EOF. Its lint fixture exercises the expression slots collected by `bootstrap/parser.rs` and resolved after solving in `bootstrap/inference.rs` only for `rustv lint`. Do not infer discarded results from function names.
+
 `stdlib/modules/error.rs` keeps causes in immutable shared layers. Attach metadata by copying the outer layer only. Traverse, format and drop long chains iteratively. The compiler supplies the hidden location for `error.here` and `error.trace`, so `tools/docs_api.py` publishes their source signatures. Use `python3 tests/structured_errors.py` for aliases, nested sites, Unicode, shared causes, 20,000 contexts and the exact reference output.
 
 Native API topics can follow the RustV block with a `text` fence. Confirm that output with `tests/library_reference.py` in a focused test. Both HTML manuals label it as program output. Verify nested generic calls and links with `node tests/docs_api.cjs` and the script-free output with `python3 tests/docs_read.py`.
@@ -397,9 +399,17 @@ Run `python3 tests/file_ops.py` for competing edits, native names, exchanged tem
 
 ## Tasks
 
+`stdlib/modules/task_channels.rs` stores the earliest absolute deadline in each cancellation token. Poll the clock before messages, including at the exact boundary, and rotate the first receiver per left inbox for `select_pair`. Awaiting `task.next_until` can be cancelled without consuming the group result. Check cancellation again in `io_writer.rs` immediately before persisting the temporary file. An OS replacement already in progress must report its actual result.
+
+`bootstrap/test_time.rs` splits a bounded trace by case. `stdlib/test_clock.rs` runs a single paused Tokio scheduler per isolated test and supplies advances from the trace. Timeouts, retry backoff and the monotonic timer use the scheduler clock. Keep real network, filesystem and worker tests outside that runtime. Run `python3 tests/task_deadlines.py` for staged publication, ties, wakeups, trace divergence and 100 independent replays on each side of the deadline.
+
 `stdlib/modules/task_pool.rs` runs a fixed set of scheduler tasks with one pending queue slot per worker. Register an idle worker's wakeup before looking at the queue and release it before running a job. Under the queue lock check shutdown and the scope seal before committing an index. On failure, signal cancellation and remove waiting siblings. Drop user futures outside the lock. The owner drains child guards before returning an ordinary success or error. Dropping the owner signals cancellation. A worker cannot wait on or submit to the same pool.
 
 `core/parallel.rv` batches a lazy input with `iter.split_at` and a scope per batch. A failed batch emits one error and ends the stream. Tails capture completed results so abandoned iterations leave no background jobs. Selection can consume more than one batch to find a match. Pairwise reduction needs a finite input. Run `python3 tests/task_channels.py` and `python3 tests/parallel.py` on the SDK. The `tests/task_pool.rs` recipe in the Makefile checks reuse by task ID, bounded submission, drop, concurrent close, panics and sibling cancellation with barriers and notifications.
+
+`stdlib/trace.rs` scopes source frames to individual future polls. Holding a thread-local guard across an await would corrupt another task's diagnostics. Use `trace::child` when scheduling a RustV job so its original spawn location and parent travel with it. Wait guards record the current operation only in an opted-in registry. `bootstrap/source_sites.rs` emits basename-only tables in executable builds. Arithmetic sites in `compiler/expressions.rv` and its independent seed in `bootstrap/expression_ir.rs` use zero to keep ordinary module output unchanged. Run `python3 tests/runtime_sites.py` to compare checked overflow, bounds, spawned panics, raw output and a stalled sender. Compare the default runtime with an earlier SDK using `python3 tools/bench_tasks.py --reference previous/rustv1`.
+
+On a shared x86-64 Linux host, 15 interleaved optimized runs of 300,000 send/receive pairs took a median of 669.1 ms on 0.0.9, 480.4 ms on the development build with inspection off and 719.7 ms with snapshots on. The 28.2% reduction with inspection disabled includes the new direct receive path. This comparison measures the whole runtime change and cannot isolate the cost of one hook.
 
 `stdlib/prelude.rs` returns a guarded handle for every `spawn`. Keep the guard through the join in `stdlib/executor.rs`. Dropping a bare Tokio handle would detach the child. `tests/task_scope.rv` verifies shutdown by waiting for all senders to drop, both in the parent body and during the implicit join. It also checks that an early return still joins children. The task channel test runs this on every stage with normal and single-CPU scheduling where available.
 

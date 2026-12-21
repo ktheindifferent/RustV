@@ -3,7 +3,7 @@ COMPILER_SOURCES += bootstrap/declarations.rs bootstrap/flow.rs bootstrap/calls.
 COMPILER_SOURCES += core/lantern_collision.rv core/lantern_rect.rv core/lantern_grid.rv core/lantern_mesh.rv core/lantern_movement.rv core/tween.rv
 COMPILER_SOURCES += core/lantern_camera.rv
 COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs $(wildcard bootstrap/workspace/*.rs) bootstrap/frontend.rs bootstrap/type_report.rs bootstrap/incremental.rs bootstrap/lockfile.rs bootstrap/format.rs
-COMPILER_SOURCES += bootstrap/testing.rs bootstrap/benchmark.rs bootstrap/test_assertions.rs bootstrap/source_sites.rs bootstrap/test_coverage.rs bootstrap/test_hits.rs bootstrap/named_arguments.rs
+COMPILER_SOURCES += bootstrap/testing.rs bootstrap/test_time.rs bootstrap/benchmark.rs bootstrap/test_assertions.rs bootstrap/source_sites.rs bootstrap/test_coverage.rs bootstrap/test_hits.rs bootstrap/named_arguments.rs
 COMPILER_SOURCES += bootstrap/sdk.rs bootstrap/update.rs install.sh install.ps1
 COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs bootstrap/preview_tests.rs web/preview.html $(wildcard bootstrap/starter_tests/*.rv)
 COMPILER_SOURCES += bootstrap/modules.rs bootstrap/symbols.rs bootstrap/methods.rs bootstrap/implementations.rs bootstrap/function_values.rs bootstrap/constraints.rs bootstrap/supertraits.rs bootstrap/obligations.rs
@@ -31,7 +31,7 @@ COMPILER_SOURCES += core/geo.rv core/pcm.rv stdlib/modules/geo_types.rs stdlib/m
 COMPILER_SOURCES += core/resample.rv stdlib/modules/resample_types.rs
 COMPILER_SOURCES += stdlib/modules/seeded.rs
 COMPILER_SOURCES += bootstrap/byte_search.rs stdlib/modules/bytes.rs stdlib/modules/byte_runs.rs stdlib/modules/byte_segments.rs
-COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs
+COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs bootstrap/lengths.rs bootstrap/record_rules.rs
 COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/error.rs stdlib/modules/option_values.rs stdlib/modules/result_values.rs core/option.rv core/result.rv
 COMPILER_SOURCES += bootstrap/starters.rs bootstrap/exercises.rs $(wildcard examples/lantern/*.rv examples/lantern/*.json)
 COMPILER_SOURCES += $(wildcard docs/tutorials/*.rv docs/tutorials/*.json docs/tutorials/ferry/* docs/tutorials/post/*)
@@ -330,6 +330,7 @@ bootstrap-report: build/rustv2
 	python3 tools/bootstrap_report.py
 
 check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/lantern_api.rs bootstrap-report
+	python3 tests/release_consistency.py
 	build/rustv2 emit-module $(LANTERN_API) -o build/lantern_api-stage2.rs
 	cmp build/lantern_api.rs build/lantern_api-stage2.rs
 	@set -e; for module in $(GITBOX_STORAGE_MODULES); do \
@@ -400,6 +401,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/default_arguments.py
 	python3 tests/methods.py
 	python3 tests/receiver_types.py
+	python3 tests/method_checks.py
 	python3 tests/associated.py
 	python3 tests/traits.py
 	python3 tests/where_clauses.py
@@ -436,6 +438,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/bit_updates.py
 	python3 tests/widths.py
 	python3 tests/arrays.py
+	python3 tests/const_lengths.py
 	python3 tests/syntax.py
 	python3 tests/generic_bounds.py
 	python3 tests/spelling.py
@@ -460,6 +463,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/interpolation.py
 	python3 tests/format_fields.py
 	python3 tests/patterns.py
+	python3 tests/private_fields.py
 	python3 tests/pattern_coverage.py
 	python3 tools/standard_signatures.py
 	rustc --edition=2021 --test tests/catalog_index.rs -o build/test-catalog-index
@@ -641,6 +645,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/stats_windows.py
 	python3 tests/outcomes.py
 	python3 tests/structured_errors.py
+	python3 tests/detailed_errors.py
 	python3 tests/json_stream.py
 	python3 tests/csv_typed.py
 	python3 tests/text_storage.py
@@ -651,6 +656,8 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/scene_motion.py
 	python3 tests/desktop_actions.py
 	python3 tests/task_channels.py
+	python3 tests/task_deadlines.py
+	python3 tests/runtime_sites.py
 	python3 tests/parallel.py
 	rustc --edition=2021 --test tests/task_pool.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib \
 	    --extern tokio=build/$$(grep '^stdlib-deps/libtokio-' build/sdk-deps.list) -o build/test-task-pool

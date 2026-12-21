@@ -102,6 +102,12 @@ pub(super) enum Binding {
     FrozenCallback,
 }
 
+enum ArgumentContext<'a> {
+    Ordinary,
+    Method(&'a super::ir::Method),
+    Spawn,
+}
+
 // Only a complete initializer can choose local storage. Nested
 // expressions and loop sources cannot change the binding's representation.
 enum ExpressionSite<'a> {
@@ -283,6 +289,10 @@ struct TypeParameters {
 }
 
 impl TypeParameters {
+    fn lengths(&self) -> impl Iterator<Item = String> + '_ {
+        self.names.iter().zip(&self.bounds).filter(|(_, bound)| bound.starts_with("const "))
+            .map(|(name, _)| name[3..].to_owned())
+    }
     fn declaration(&self) -> String {
         if self.bounds.is_empty() { String::new() } else { format!("<{}>", self.bounds.join(",")) }
     }
@@ -414,13 +424,23 @@ impl<T> ParsedHeader<T> {
     }
 }
 
+pub(super) struct Probe {
+    pub pos: usize,
+    // A statement has no arm. Otherwise identify the decision by its
+    // starting token and the outcome by its zero-based index.
+    pub branch: Option<(&'static str, usize)>,
+}
+
 pub(super) struct Parser {
+    pub(super) failure_code: Option<&'static str>,
     pub(super) flow: super::flow::Flow,
     pub(super) declarations: Declarations,
     pub(super) trace: Option<super::diagnostics::Trace>,
     pub(super) assertion_sites: Option<Vec<usize>>,
     pub(super) error_sites: Vec<usize>,
-    pub(super) probes: Option<(usize, Vec<usize>)>,
+    pub(super) runtime_sites: Option<Vec<(usize, String)>>,
+    pub(super) runtime_function: String,
+    pub(super) probes: Option<(usize, Vec<Probe>)>,
     pub(super) assets: super::assets::Assets,
     pub(super) playground: Option<super::PlaygroundCalls>,
     pub(super) asset_source: Option<std::path::PathBuf>,
@@ -490,7 +510,7 @@ impl Parser {
 
     fn check_binding(&self, name: &str) -> Result<()> {
         if name == "defer" { return Err("defer is a reserved keyword".into()); }
-        if self.declarations.constants.contains_key(name) {
+        if self.declarations.constants.contains_key(name) || self.declarations.lengths.contains(name) {
             return Err(format!("binding {name} conflicts with a constant"));
         }
         Ok(())
@@ -710,6 +730,15 @@ impl Parser {
                 }
             }
         }
+        if !self.declarations.lengths.is_empty() {
+            for i in range.clone() {
+                let token = &self.words.all[i];
+                if self.declarations.lengths.contains(token) {
+                    self.words.pos = i + 1;
+                    return Err(format!("const {token} is an array length, not a type"));
+                }
+            }
+        }
         self.declarations.reference_types(&self.words.all, range);
         Ok(())
     }
@@ -769,6 +798,11 @@ impl Parser {
         if depth > 96 {
             if !self.words.as_slice().is_empty() { self.take()?; }
             return Err("type nesting exceeds 96 levels".into());
+        }
+        if self.words.as_slice().first().is_some_and(|w| w.starts_with("@#")) {
+            let length = self.take()?;
+            let n = &length[2..];
+            return Ok(if n.parse::<u32>().is_ok() { n.to_owned() } else { format!("rv_{n}") });
         }
         if self.at("fn") {
             self.discard()?;
@@ -860,8 +894,10 @@ impl Parser {
                 self.expect("<")?;
                 let element = self.seed_type(infer, depth + 1)?;
                 self.expect(",")?;
-                let size = self.take()?;
-                if size.parse::<u32>().is_err() {
+                let mut size = self.take()?;
+                if let Some(n) = size.strip_prefix("@#") {
+                    size = format!("rv_{n}");
+                } else if size.parse::<u32>().is_err() {
                     return Err("an array length must be a constant int".into());
                 }
                 self.expect(">")?;
@@ -921,14 +957,17 @@ impl Parser {
             .collect();
         for parameter in &params.names {
             let plain = parameter.strip_prefix("rv_").unwrap();
-            if !dependencies.remove(plain) {
+            if !dependencies.remove(plain) && !words.iter().any(|t| t.strip_prefix("@#") == Some(plain)) {
                 return Err(format!("unused type parameter {plain} in alias {name}"));
             }
         }
         self.declarations.type_alias(&name, dependencies)?;
         self.expect(";")?;
         self.exports.push(format!("rv_{name}"));
-        Ok(format!("pub type rv_{name}{} = {target};\n", params.arguments()))
+        let args = params.names.iter().zip(&params.bounds).map(|(n, b)|
+            if b.starts_with("const ") { b.as_str() } else { n }).collect::<Vec<_>>();
+        let args = if args.is_empty() { String::new() } else { format!("<{}>", args.join(",")) };
+        Ok(format!("pub type rv_{name}{args} = {target};\n"))
     }
 
     fn data_field(&mut self, data: &DataProperties) -> Result<String> {
@@ -1011,7 +1050,7 @@ impl Parser {
             // Serde to infer a second bound on the same parameter is ambiguous.
             let extra = if declaration.contains("::DeserializeOwned") {
                 let bounds = parameters.names.iter().zip(&parameters.bounds)
-                    .filter(|(_, bound)| !bound.contains("::DeserializeOwned"))
+                    .filter(|(_, bound)| !bound.contains("::DeserializeOwned") && !bound.starts_with("const "))
                     .map(|(name, _)| format!("{name}: rustv_modules::serde::Deserialize<'de>"))
                     .collect::<Vec<_>>().join(",");
                 format!(", bound(deserialize = {bounds:?})")
@@ -1377,6 +1416,13 @@ impl Parser {
             inner.return_type = self.declarations.typing.graph.fresh();
             None
         };
+        // A stored asynchronous closure moves its parameters into a Send
+        // future even when there are no captures from its enclosing scope.
+        if !self.synchronous && matches!(mode, ClosureMode::Stored | ClosureMode::Job(_)) {
+            for &ty in &parts {
+                self.declarations.typing.graph.bound(first, ty, "send", None);
+            }
+        }
         parts.push(inner.return_type);
         let id = self.declarations.typing.graph.closure(first, parts);
         let body_start = self.words.pos;
@@ -1440,6 +1486,13 @@ impl Parser {
     fn arguments_for(
         &mut self, target: &str, scope: &Scope, first: usize, signature: super::semantic_types::Interface,
     ) -> Result<Arguments> {
+        self.read_arguments(target, scope, first, signature, ArgumentContext::Ordinary)
+    }
+
+    fn read_arguments(
+        &mut self, target: &str, scope: &Scope, first: usize, signature: super::semantic_types::Interface,
+        context: ArgumentContext<'_>,
+    ) -> Result<Arguments> {
         let pos = self.words.pos - 1;
         let game = matches!(target, "lantern::rv_run" | "lantern::rv_sketch");
         let lantern = self.runtime_use(target)?;
@@ -1447,6 +1500,9 @@ impl Parser {
         let standard = operations::lookup(target)?;
         let task = target.strip_prefix("rustv_modules::task::rv_");
         let job = matches!(task, Some("submit" | "fork" | "parallel_map" | "map_limit" | "try_map"));
+        if job {
+            self.declarations.typing.graph.bound(pos, signature.output, "send", signature.definition);
+        }
         let retry = matches!(task, Some("retry" | "retry_until"));
         let callback_args: &[(usize, usize)] = match &standard {
             Some(operation) => operation.callbacks,
@@ -1462,7 +1518,10 @@ impl Parser {
         self.expect("(")?;
         let mut args = Vec::new();
         let mut order = Order::default();
-        let mut call = Call::new(pos, Value { token: first, ty: signature.output });
+        let mut call = match context {
+            ArgumentContext::Method(method) => method.start(&mut self.declarations.typing.graph),
+            _ => Call::new(pos, Value { token: first, ty: signature.output }),
+        };
         if signature.output != 0 && self.declarations.constructor_fields(target).is_some() {
             self.declarations.typing.graph.constructor(first, signature.output);
         }
@@ -1477,7 +1536,10 @@ impl Parser {
                 .or_else(|| callback_args.iter()
                     .find_map(|&(index, arity)| (index == position).then_some(arity)));
             let start = self.words.pos;
-            let expected = self.declarations.typing.input(&signature, start, position);
+            let expected = match context {
+                ArgumentContext::Method(method) => method.input(&mut self.declarations.typing.graph, start, position),
+                _ => self.declarations.typing.input(&signature, start, position),
+            };
             if let Some(arity) = arity {
                 if job
                     && matches!(self.words.as_slice().first().and_then(|name| scope.bindings.get(name)), Some(Binding::Callback { .. } | Binding::FrozenCallback))
@@ -1520,7 +1582,11 @@ impl Parser {
             } else {
                 args.push(self.expression(scope, 0)?);
             }
-            let ty = if expected == 0 { 0 } else { self.expression_type(scope, start) };
+            let crosses_threads = matches!(context, ArgumentContext::Spawn) || job && arity.is_none();
+            let ty = if expected == 0 && !crosses_threads { 0 } else { self.expression_type(scope, start) };
+            if crosses_threads {
+                self.declarations.typing.graph.bound(start, ty, "send", signature.definition);
+            }
             let input = Argument { parameter: position, expected, actual: Value { token: start, ty } };
             self.declarations.typing.graph.argument(&mut call, input, signature.definition);
             if !self.at(",") {
@@ -1574,7 +1640,7 @@ impl Parser {
     // generated mutable borrow starts only once all those values are ready.
     fn place_path(&mut self, scope: &Scope, assignment: bool) -> Result<Place> {
         let local = self.name()?;
-        if self.declarations.constants.contains_key(&local) {
+        if self.declarations.constants.contains_key(&local) || self.declarations.lengths.contains(&local) {
             return Err(format!("cannot modify constant {local}"));
         }
         match scope.bindings.get(&local) {
@@ -1702,6 +1768,7 @@ impl Parser {
         let start = if self.at_range() { "0u64".into() } else { self.index_expression(scope)? };
         let slice = self.at_range();
         self.check_fixed_index(pos, receiver, scope);
+        let start = self.located(pos, start);
         // Project a field through a checked reference to the element.
         // Keep methods, computed receivers and effectful indices on the
         // ordinary value path. No reference can escape this expression.
@@ -1804,7 +1871,30 @@ impl Parser {
         Ok(call)
     }
 
-    // Only test executables need runtime locations. Resolve aliases before
+    fn runtime_site(&mut self, pos: usize) -> Option<usize> {
+        let sites = self.runtime_sites.as_mut()?;
+        let index = sites.len();
+        sites.push((pos, self.runtime_function.clone()));
+        Some(index)
+    }
+
+    fn located(&mut self, pos: usize, value: String) -> String {
+        let Some(i) = self.runtime_site(pos) else { return value };
+        format!("rustv_std::trace::located(&__RUSTV_SITES[{i}], {value})")
+    }
+
+    fn framed(&mut self, pos: usize, ty: &str, body: String, scalar: bool) -> String {
+        let Some(i) = self.runtime_site(pos) else { return body };
+        // No suspension in the lowered Rust block means one poll owns
+        // the whole frame. A spurious match in a string is conservative.
+        if scalar || !body.contains(".await") {
+            format!("{{ let _frame = rustv_std::trace::Frame::enter(&__RUSTV_SITES[{i}]); {body} }}")
+        } else {
+            format!("{{ rustv_std::trace::frame(&__RUSTV_SITES[{i}], std::pin::pin!(async move {{ let __result: {ty} = {body}; __result }})).await }}")
+        }
+    }
+
+    // Only test executables need assertion locations. Resolve aliases before
     // checking the target, but record the token that appeared in the file.
     fn test_call(&mut self, pos: usize, target: &str, call: String) -> String {
         if let Some(sites) = &mut self.assertion_sites {
@@ -2121,9 +2211,15 @@ impl Parser {
                 let ty = plan.conversion.unwrap().host();
                 format!("::core::option::Option::Some(<{ty}>::from({args}))")
             }
-            Invocation::v_Scalar => format!("__scalar_{target}{types}({args})"),
+            Invocation::v_Scalar => {
+                let value = format!("__scalar_{target}{types}({args})");
+                if let Some(i) = self.runtime_site(pos) {
+                    format!("{{ rustv_std::trace::at(&__RUSTV_SITES[{i}]); {value} }}")
+                } else { value }
+            },
             entry => {
                 let ordinary = self.test_call(pos, target, format!("{prefix}{target}{types}({args})"));
+                let ordinary = if plain { ordinary } else { self.located(pos, ordinary) };
                 match entry {
                     Invocation::v_Plain => ordinary,
                     Invocation::v_Direct => format!("{ordinary}.await"),
@@ -2396,7 +2492,17 @@ impl Parser {
             }
             _ => {
                 let target = format!("rv_{token}");
+                if self.declarations.typing.records().restricted(&target) {
+                    self.failure_code = Some("E0451");
+                    return Err(format!("cannot use the constructor of {token} outside its module because it has private fields"));
+                }
                 if !self.declarations.is_function(&target) {
+                    if self.declarations.lengths.contains(token) {
+                        let graph = &mut self.declarations.typing.graph;
+                        let ty = graph.atom("int");
+                        graph.remember(self.words.pos - 1, self.words.pos, ty);
+                        return Ok(format!("(rv_{token} as u64)"));
+                    }
                     if let Some(value) = self.declarations.constants.get(token) {
                         let graph = &mut self.declarations.typing.graph;
                         let ty = graph.atom(value.ty());
@@ -2634,8 +2740,10 @@ impl Parser {
         Ok(code)
     }
 
-    fn propagate(&self, scope: &Scope, value: String) -> String {
-        if scope.cleanup.is_some() { return self.propagate_with_cleanup(scope, &value); }
+    fn propagate(&mut self, scope: &Scope, value: String) -> String {
+        if scope.cleanup.is_some() || self.probes.is_some() {
+            return self.propagate_with_cleanup(scope, &value);
+        }
         if let Some((target, _)) = scope.try_target {
             return format!("(match RvPropagate::branch({value}) {{ Ok(next) => next, Err(exit) => break '__rv_try_{target} exit }})");
         }
@@ -2766,8 +2874,15 @@ impl Parser {
     fn probe(&mut self, code: &mut String) {
         if let Some((base, positions)) = &mut self.probes {
             code.push_str(&format!("__rustv_hit({}); ", *base + positions.len()));
-            positions.push(self.words.pos);
+            positions.push(Probe { pos: self.words.pos, branch: None });
         }
+    }
+
+    fn arm_probe(&mut self, pos: usize, kind: &'static str, arm: usize) -> String {
+        let Some((base, positions)) = &mut self.probes else { return String::new() };
+        let id = *base + positions.len();
+        positions.push(Probe { pos, branch: Some((kind, arm)) });
+        format!("__rustv_hit({id}); ")
     }
 
     fn statement(&mut self, scope: &mut Scope, code: &mut String, block: usize) -> Result<()> {
@@ -2838,7 +2953,11 @@ impl Parser {
         let output = self.declarations.typing.graph.branch(first);
         let mut code = String::new();
         self.flow.push(FlowOp::v_Choice);
+        let mut nested = 0;
         loop {
+            let pos = self.words.pos - 1;
+            let yes = self.arm_probe(pos, "if", 0);
+            let no = self.arm_probe(pos, "if", 1);
             self.flow.push(FlowOp::v_Guard);
             let (guard, success) = self.condition(scope)?;
             self.flow.close();
@@ -2850,8 +2969,12 @@ impl Parser {
             } else {
                 code.push_str(&format!("if {guard} "));
             }
-            self.block_with_prefix(arm, &mut code, "", output)?;
+            self.block_with_prefix(arm, &mut code, &yes, output)?;
             if !require_else && !self.at("else") {
+                if !no.is_empty() {
+                    code.push_str(&format!("else {{ {no} }}"));
+                    for _ in 0..nested { code.push('}'); }
+                }
                 // The unselected path always has a unit result.
                 self.flow.push(FlowOp::v_Block);
                 self.flow.close();
@@ -2865,11 +2988,17 @@ impl Parser {
             self.expect("else")?;
             code.push_str("else ");
             if !self.at("if") {
-                self.block_with_prefix(scope.clone(), &mut code, "", output)?;
+                self.block_with_prefix(scope.clone(), &mut code, &no, output)?;
                 break;
+            }
+            if !no.is_empty() {
+                code.push_str("{ ");
+                code.push_str(&no);
+                nested += 1;
             }
             self.discard()?;
         }
+        for _ in 0..nested { code.push('}'); }
         self.flow.close();
         self.declarations.typing.graph.remember(first, self.words.pos, output);
         Ok((code, true))
@@ -2988,6 +3117,7 @@ impl Parser {
             }
             v_Bind { p_name: local, p_mutable: writable, p_pattern: pattern } => {
                 if local == "defer" { return Err("defer is a reserved keyword".into()); }
+                if self.declarations.lengths.contains(&local) { self.check_binding(&local)?; }
                 if pattern || self.declarations.constants.contains_key(&local) || self.starts_library_type(&local) {
                     if writable && local != "(" { return Err("let-else bindings are immutable".into()); }
                     return self.let_pattern(local, writable, scope, code);
@@ -3074,6 +3204,9 @@ impl Parser {
                     Op::v_Store => None,
                     _ => return Err(format!("unsupported assignment operator `{op}`")),
                 };
+                let value = if element.is_some() || method.is_some() || !indices.is_empty() {
+                    self.located(position, value)
+                } else { value };
                 if let Some(index) = element {
                     let update = match method {
                         Some(method) => format!("{method}(item, rhs)"),
@@ -3109,7 +3242,11 @@ impl Parser {
                     Some(Binding::Immutable | Binding::Mutable | Binding::Lent { .. }) if self.at("(") => {
                         scope.record(&target, pos);
                         let target = scope.place(&target);
-                        let args = self.call_arguments(&target, scope, pos, &[])?;
+                        let name = &self.words.all[pos];
+                        let ty = scope.bindings.ty(name).copied().unwrap_or_default();
+                        let signature = self.declarations.typing.callable(pos, ty);
+                        let args = self.read_arguments(&target, scope, pos, signature, ArgumentContext::Spawn)?;
+                        self.declarations.typing.graph.call(pos, ty, args.values.len());
                         let call = format!("{target}.rv_call({})", tuple_code(args.values));
                         (target, call)
                     }
@@ -3118,11 +3255,13 @@ impl Parser {
                     }
                     _ => {
                         let target = self.qualified(target)?;
-                        let call = self.call(&target, scope)?;
+                        let signature = self.declarations.typing.instantiate(&target, Some(self.words.pos - 1), &[]);
+                        let call = self.read_arguments(&target, scope, pos, signature, ArgumentContext::Spawn)?.render(&target);
                         (target, call)
                     }
                 };
                 let call = self.test_call(pos, &target, call);
+                let call = self.located(first, call);
                 if target.starts_with("::") {
                     return Err("wrap a Rust call in a RustV function to spawn it".into());
                 }
@@ -3183,6 +3322,13 @@ impl Parser {
                     code.push_str(&value);
                     code.push('\n');
                     return Ok(());
+                }
+                // Ask the solver about whole discarded expressions only. A
+                // fallible argument, explicit wildcard binding or propagated
+                // result has already been handled by its surrounding syntax.
+                if self.at(";") && self.declarations.typing.graph.discarded.is_some() {
+                    let ty = self.expression_type(scope, first);
+                    self.declarations.typing.graph.discarded.as_mut().unwrap().push((first, ty));
                 }
                 // Save the discarded type separately. It must never constrain
                 // a call or turn this statement into a value during inference.
@@ -3421,6 +3567,7 @@ impl Parser {
             }
         }
         self.declarations.bind_parameters(owner, &parameters.names);
+        self.declarations.lengths.extend(parameters.lengths());
         if !self.declarations.contracts.arity.is_empty() && !parameters.names.is_empty() {
             self.declarations.typing.bind_type_header(&self.words.all[start..self.words.pos]);
         }
@@ -3462,6 +3609,8 @@ impl Parser {
         if self.at(">") { return Err("expected a type parameter".into()); }
         let mut seen = HashSet::new();
         while !self.at(">") {
+            let length = self.at("const");
+            if length { self.discard()?; }
             let name = self.name()?;
             if owner == Some(&name) {
                 return Err(format!("type parameter {name} hides the enclosing type"));
@@ -3480,7 +3629,8 @@ impl Parser {
                 return Err("the json bound requires use std json;".into());
             }
             parameters.names.push(format!("rv_{name}"));
-            parameters.bounds.push(format!("rv_{name}: Clone{bound}"));
+            parameters.bounds.push(if length { format!("const rv_{name}: usize") }
+                else { format!("rv_{name}: Clone{bound}") });
             if !self.at(",") { break; }
             self.discard()?;
         }
@@ -3530,7 +3680,12 @@ impl Parser {
         self.deferred_calls.clear();
         let owner = kind.owner();
         self.expect("fn")?;
+        let declaration = self.words.pos;
         let name = self.name()?;
+        if self.runtime_sites.is_some() {
+            let label = owner.map_or_else(|| name.clone(), |ty| format!("{ty}.{name}"));
+            self.runtime_function = super::modules::display(label);
+        }
         if let Some(owner) = owner {
             self.declarations.methods.define(owner, &name)?;
         } else if matches!(kind, FunctionKind::Host) {
@@ -3634,7 +3789,7 @@ impl Parser {
             None => format!("rv_{name}{generics}({receiver}{})", params.join(",")),
         };
         let forwarding_types = || {
-            let types = parameters.iter().filter_map(|param| param.split_once(':').map(|t| t.0)).collect::<Vec<_>>();
+            let types = parameters.iter().filter_map(|param| param.split_once(':').map(|t| t.0.strip_prefix("const ").unwrap_or(t.0))).collect::<Vec<_>>();
             if types.is_empty() { String::new() } else { format!("::<{}>", types.join(",")) }
         };
         if matches!(kind, FunctionKind::Host) {
@@ -3666,7 +3821,8 @@ impl Parser {
         if let FunctionKind::Required(owner) = kind {
             if !self.synchronous && self.declarations.contracts.parents.guarantees(owner).any(|b| b == "send") {
                 let body = if self.at("{") {
-                    Some(self.body_with_prefix(scope, Some(&result), &prefix)?)
+                    let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
+                    Some(self.framed(declaration, &result, body, false))
                 } else {
                     self.expect(";")?;
                     None
@@ -3680,7 +3836,9 @@ impl Parser {
         }
         if defaults.is_empty() {
             let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
-            if self.declarations.scalar_call(&target) {
+            let scalar = self.declarations.scalar_call(&target);
+            let body = self.framed(declaration, &result, body, scalar);
+            if scalar {
                 self.exports.push(format!("__scalar_{target}"));
                 let args = names.iter().map(|name| format!("p_{name}")).collect::<Vec<_>>().join(",");
                 return Ok(format!(
@@ -3711,6 +3869,7 @@ impl Parser {
         }
         // A default expression may have started a task in this scope.
         let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
+        let body = self.framed(declaration, &result, body, false);
         let types = forwarding_types();
         let wait = if self.synchronous { "" } else { ".await" };
         let forward = format!("{{ {call_site}{helper}{types}({}){wait} }}", args.join(","));

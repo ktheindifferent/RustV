@@ -426,7 +426,7 @@ impl Checker {
         now.buffers.clone_from(buffers);
         // Respond promptly to a single edit. When updates pile up,
         // allow the burst to settle before starting the next check.
-        let delay = if now.due.is_some() { 18 } else { 8 };
+        let delay = if now.due.is_some() { 18 } else { 2 };
         now.due = Some(Instant::now() + Duration::from_millis(delay));
         self.state.changed.notify_one();
     }

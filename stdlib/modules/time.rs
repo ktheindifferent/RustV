@@ -41,9 +41,9 @@ pub async fn rv_parse_rfc3339(text: String) -> Result<u64, String> {
 }
 
 pub async fn rv_monotonic_ms() -> u64 {
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    static START: std::sync::OnceLock<tokio::time::Instant> = std::sync::OnceLock::new();
     START
-        .get_or_init(std::time::Instant::now)
+        .get_or_init(tokio::time::Instant::now)
         .elapsed()
         .as_millis() as u64
 }

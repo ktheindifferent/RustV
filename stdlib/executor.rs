@@ -38,6 +38,7 @@ impl Drop for ChildTask {
 pub async fn join_tasks(tasks: Vec<ChildTask>) {
     let mut failure = None;
     for mut task in tasks {
+        let _wait = trace::waiting("join children", || None);
         if let Err(err) = (&mut task.0).await {
             failure = Some(err);
         }
@@ -47,6 +48,7 @@ pub async fn join_tasks(tasks: Vec<ChildTask>) {
     }
 }
 pub async fn rv_sleep(ms: u64) {
+    let _wait = trace::waiting("sleep", || None);
     tokio::time::sleep(Duration::from_millis(ms)).await;
 }
 pub async fn rv_print(text: String) {
