@@ -128,7 +128,7 @@ def module_sources(source, directory):
         yield with_includes(path.read_text(), directory), selected
 
 
-RUSTV_MODULES = ("algorithms", "binary", "collections", "editing", "geo", "graph", "grid", "history", "io", "iter", "matrix", "music", "numeric", "option", "parallel", "pcm", "ranges", "resample", "result", "stats", "streams", "test", "tween", "unicode")
+RUSTV_MODULES = ("algorithms", "binary", "collections", "editing", "encoding", "geo", "graph", "grid", "history", "io", "iter", "matrix", "music", "numeric", "option", "parallel", "pcm", "ranges", "resample", "result", "stats", "streams", "test", "tween", "unicode")
 
 
 def lantern_sources():
@@ -140,6 +140,10 @@ def lantern_sources():
 def rustv_headers(code):
     """Return public declarations and their type parameters in source order."""
     for match in re.finditer(r"^(fn|(?:(?:copy|eq|ord) )*struct) (\w+)(?:<([^>]+)>)?\(", code, re.MULTILINE):
+        # A RustV library can keep a helper inside the generated module.
+        # The enclosing SDK module exports only the public entry points.
+        if match[2].startswith("_"):
+            continue
         params = [arg.partition(":")[0].strip() for arg in split_args(match[3] or "")]
         yield match, params
 

@@ -40,39 +40,14 @@ pub async fn rv_decode_utf16(data: Arc<[u8]>, little: bool, limit: u64) -> Optio
     }
     Some(text)
 }
-pub async fn rv_hex(bytes: Arc<[u8]>) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(bytes.len().saturating_mul(2));
-    for byte in bytes.iter().copied() {
-        encoded.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        encoded.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    encoded
+#[allow(unused_parens, unused_braces, non_camel_case_types, non_snake_case)]
+mod conversions {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/encoding.rs"));
 }
-pub async fn rv_hex_upper(bytes: Arc<[u8]>) -> String {
-    ::hex::encode_upper(bytes)
-}
+pub use conversions::{rv_hex, rv_hex_int, rv_hex_upper, rv_unhex};
 
-pub async fn rv_hex_int(value: u64) -> String {
-    format!("{value:x}")
-}
-
-pub async fn rv_unhex(value: String) -> Result<Arc<[u8]>, String> {
-    if !value.len().is_multiple_of(2) {
-        return Err("hex value had odd length".into());
-    }
-    let nibble = |byte| {
-        char::from(byte)
-            .to_digit(16)
-            .ok_or_else(|| "invalid hex digit".to_owned())
-    };
-    value
-        .as_bytes()
-        .chunks_exact(2)
-        .map(|pair| Ok(((nibble(pair[0])? << 4) | nibble(pair[1])?) as u8))
-        .collect::<Result<Vec<_>, _>>()
-        .map(Arc::from)
-}
 /// Open an AES-GCM message whose 16-byte authentication tag follows its ciphertext.
 #[cfg(not(target_family = "wasm"))]
 pub fn rv_open_aes256_gcm(

@@ -37,6 +37,10 @@ after SDK changes. Publication remains a separate decision.
 | 21 | Planned native application bundles | Relocated binary, asset, library and dependency report |
 | 22 | Planned native project console | State retention, side effects, recovery and saved tests |
 
+The [RustV migration](migration.md) adds two goals to this release. Replace
+the standard library dependencies individually and move the compiler
+to RustV while retaining the Rust bootstrap. Both are in progress.
+
 The remaining station demonstrations cover a stalled report and retry,
 a library and schema upgrade, and native and offline browser delivery.
 

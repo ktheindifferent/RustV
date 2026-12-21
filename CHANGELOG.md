@@ -39,6 +39,8 @@
 
 ### Changed
 
+- Native, compiled web and playground programs now use the same RustV implementation of hexadecimal encoding, integer formatting and decoding. The browser builds no longer need the `hex` crate. Run `python3 tools/stdlib_progress.py` to inspect remaining dependencies.
+
 - Direct loops over code points, lines and words can borrow immutable strings and fields. Mutable inputs keep their initial snapshot. `unicode.utf16_len` counts ASCII text in one pass.
 
 - Method calls share a typed RustV representation for checking and translation. The compiler reports `E0599` for missing methods and `E0061` for incorrect argument counts at the method name.

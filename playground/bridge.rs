@@ -134,7 +134,7 @@ fn real(value: &Value) -> Result<f64, String> {
 fn bytes(value: &Value) -> Result<Arc<[u8]>, String> {
     // Nested CSV fields are still represented as strings.
     if let Some(encoded) = value.as_str() {
-        return hex::decode(encoded).map(Arc::from).map_err(|e| e.to_string());
+        return ready(crate::encoding::rv_unhex(encoded.to_owned()));
     }
     let [begin, end] = value.as_array().map(Vec::as_slice).unwrap_or_default() else {
         return Err("expected a byte range".into());
@@ -189,6 +189,13 @@ fn integers(value: &Value) -> Result<RvList<u64>, String> {
     Ok(RvList::from_vec(
         items.iter().map(number).collect::<Result<_, _>>()?,
     ))
+}
+
+// The generated RustV encoder uses only value operations. Poll it here so
+// nested CSV cells and optional binary fields can share the same conversion.
+fn wire_hex(data: impl Into<Arc<[u8]>>) -> String {
+    ready(async { Ok(crate::encoding::rv_hex(data.into()).await) })
+        .expect("hex encoding has no suspension points")
 }
 
 fn run(request: &[u8]) -> Reply {
@@ -718,10 +725,14 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
         "random.fractal_noise" => Ok(json!(seeded::rv_fractal_noise(
             number(a)?, real(b)? as f32, real(c)? as f32, number(&v[4])?
         ).await?)),
-        "encoding.sha1" => Ok(json!(hex::encode(sha1::Sha1::digest(bytes(a)?)))),
-        "encoding.sha256" => Ok(json!(hex::encode(sha2::Sha256::digest(bytes(a)?)))),
+        "encoding.sha1" => Ok(json!(wire_hex(sha1::Sha1::digest(bytes(a)?).as_slice()))),
+        "encoding.sha256" => Ok(json!(wire_hex(sha2::Sha256::digest(bytes(a)?).as_slice()))),
+        "encoding.hex" => Ok(json!(crate::encoding::rv_hex(bytes(a)?).await)),
+        "encoding.hex_upper" => Ok(json!(crate::encoding::rv_hex_upper(bytes(a)?).await)),
+        "encoding.hex_int" => Ok(json!(crate::encoding::rv_hex_int(number(a)?).await)),
+        "encoding.unhex" => byte_reply(crate::encoding::rv_unhex(text(a)?).await?),
         "encoding.base64" => Ok(json!(base64.encode(bytes(a)?))),
-        "encoding.decode64" => Ok(json!(hex::encode(
+        "encoding.decode64" => Ok(json!(wire_hex(
             base64.decode(string(a)?).map_err(|e| e.to_string())?
         ))),
         "hash.adler32" => Ok(json!(hash::rv_adler32(bytes(a)?).await)),
@@ -734,7 +745,7 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
         "hash.update" => save(Object::Hasher(
             hash::rv_update(handle!(a, Hasher), bytes(b)?).await,
         )),
-        "hash.digest" => Ok(json!(hex::encode(
+        "hash.digest" => Ok(json!(wire_hex(
             hash::rv_digest(handle!(a, Hasher)).await
         ))),
         "hash.output" => {
@@ -742,7 +753,7 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
             if size > MAX_TEXT as u64 {
                 return Err("playground hash output exceeds 128 KiB".into());
             }
-            Ok(json!(hex::encode(
+            Ok(json!(wire_hex(
                 hash::rv_output(handle!(a, Hasher), number(b)?, size).await?
             )))
         }
@@ -789,7 +800,7 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
         )),
         "toml.parse" => save(Object::Json(Arc::new(settings::rv_parse(text(a)?).await?))),
         "url.ip" => Ok(json!(crate::ip::rv_ip(text(a)?).await.map(|ip| {
-            (ip.p_text, ip.p_version, hex::encode(ip.p_octets))
+            (ip.p_text, ip.p_version, wire_hex(ip.p_octets))
         }))),
         "math.fixed64" => Ok(json!(crate::math::rv_fixed64(real(a)?, number(b)?).await)),
         _ if op.starts_with("text.") => text_calls::dispatch(op, v).await,
@@ -832,7 +843,7 @@ async fn identifiers(op: &str, v: &Value) -> Reply {
     match op {
         "uuid.v3" => save_id(uuid::rv_v3(value, bytes(&v[2])?).await),
         "uuid.v5" => save_id(uuid::rv_v5(value, bytes(&v[2])?).await),
-        "uuid.bytes" => Ok(json!(hex::encode(uuid::rv_bytes(value).await))),
+        "uuid.bytes" => Ok(json!(wire_hex(uuid::rv_bytes(value).await))),
         "uuid.hyphenated" => Ok(json!(uuid::rv_hyphenated(value).await)),
         "uuid.simple" => Ok(json!(uuid::rv_simple(value).await)),
         "uuid.urn" => Ok(json!(uuid::rv_urn(value).await)),
@@ -840,7 +851,7 @@ async fn identifiers(op: &str, v: &Value) -> Reply {
         "uuid.version" => Ok(json!(uuid::rv_version(value).await)),
         "uuid.version_name" => Ok(json!(uuid::rv_version_name(value).await)),
         "uuid.variant" => Ok(json!(uuid::rv_variant(value).await)),
-        "uuid.node" => Ok(json!(uuid::rv_node(value).await.map(hex::encode))),
+        "uuid.node" => Ok(json!(uuid::rv_node(value).await.map(wire_hex))),
         "uuid.unix_ms" => Ok(json!(uuid::rv_unix_ms(value).await.map(|n| n.to_string()))),
         "uuid.timestamp" => Ok(json!(uuid::rv_timestamp(value)
             .await
@@ -1012,7 +1023,7 @@ async fn pictures(op: &str, v: &Value) -> Reply {
         "qr.read_bytes" => Ok(json!(qr::rv_read_bytes(image!())
             .await?
             .elements()
-            .map(hex::encode)
+            .map(wire_hex)
             .collect::<Vec<_>>())),
         "image_from_pixels" => {
             let (w, h) = raster::size(number(a)?, number(b)?)?;

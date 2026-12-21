@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Each input byte gives exactly two ASCII digits. Read the source in
+// place so a caller can keep the same buffer for hashing and rendering.
+use std bytes as buf;
+use std text as utf8;
+
+fn hex(bytes bytes) -> text {
+    _hex(bytes, "0123456789abcdef")
+}
+
+fn hex_upper(bytes bytes) -> text {
+    _hex(bytes, "0123456789ABCDEF")
+}
+
+fn _hex(bytes data, text digits) -> text {
+    let mut out = "";
+    let size = buf.len(data);
+    for i in 0..size {
+        let part = byte_at(data, i);
+        let high = part >> 4;
+        text_push_codepoint(out, text_byte_at(digits, high));
+        text_push_codepoint(out, text_byte_at(digits, part & 15));
+    }
+    out
+}
+
+fn hex_int(int value) -> text {
+    let mut out = "";
+    let digits = "0123456789abcdef";
+    let mut shift = 60;
+    while shift > 0 && (value >> shift) == 0 { shift -= 4; }
+    loop {
+        let part = (value >> shift) & 15;
+        text_push_codepoint(out, text_byte_at(digits, part));
+        if shift == 0 { break; }
+        shift -= 4;
+    }
+    out
+}
+
+fn unhex(text value) -> result<bytes> {
+    let size = utf8.byte_len(value);
+    if size % 2 != 0 { return err("hex value had odd length"); }
+    let mut out = list<int>();
+    let mut byte = 0;
+    for i in 0..size {
+        let c = text_byte_at(value, i);
+        let digit = if c >= 48 && c <= 57 { c - 48 }
+            else if c >= 65 && c <= 70 { c - 55 }
+            else if c >= 97 && c <= 102 { c - 87 }
+            else { return err("invalid hex digit"); };
+        if (i & 1) == 0 { byte = digit << 4; }
+        else { push(out, byte | digit); }
+    }
+    ok(option_unwrap_or(buf.from_octets(out), b""))
+}
