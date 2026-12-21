@@ -89,6 +89,51 @@ Maps support equality when their values do, and have no ordering.
 [Try checking a seat](#check-for-an-empty-seat) with a record that has
 no `eq` declaration.
 
+### Private record fields
+
+Mark a field `private` when only the defining module should set or read it.
+For example, put this record in `climate.rv`.
+
+```rustv
+module climate;
+
+pub struct Humidity(private int raw, text unit);
+
+pub fn valid(int value) -> result<Humidity> {
+    if value > 100 { return err("outside humidity range"); }
+    ok(Humidity(value, "pct"))
+}
+
+impl Humidity {
+    pub fn percent(self) -> int { self.raw }
+}
+```
+
+In the same project, use the validation function in `main.rv`.
+
+```rustv
+use local climate;
+
+fn main() -> result<unit> {
+    let reading = climate.valid(42)?;
+    print(f"{reading.percent()} {reading.unit}");
+    ok(())
+}
+```
+
+An `int` is unsigned, so the factory accepts exactly 0 through 100.
+Any private field restricts direct construction, named construction and
+record updates to the defining module. Other modules can still use public
+fields and match them with `climate.Humidity::{ unit, .. }`. Separate
+files in `module climate;` share access. To keep a value read-only,
+mark every field that affects the invariant private.
+
+Automatic JSON and CSV decoding would skip the factory. Decode an
+ordinary input record, then pass the untrusted value to `climate.valid`.
+The compiler rejects private fields on automatically decoded records.
+This visibility check applies to RustV code. Native hosts that handle
+generated Rust or C representations must uphold the same rules.
+
 ### Ordered records and enums
 
 Use `ord struct` or `ord enum` when your own values should work as map keys,

@@ -19,6 +19,8 @@
 
 - [Generic array lengths](docs/language.md#generic-array-lengths) let functions, records, aliases, methods and implementations share a `const N` parameter. Lengths can be inferred or passed explicitly, including on a stored function.
 
+- [Private record fields](docs/language.md#private-record-fields) restrict construction and updates to the defining module. Other modules can use a public factory and accessors. Editor completion and public documentation omit private fields.
+
 ### Changed
 
 - Method calls share a typed RustV representation for checking and translation. The compiler reports `E0599` for missing methods and `E0061` for incorrect argument counts at the method name.

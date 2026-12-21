@@ -2492,6 +2492,10 @@ impl Parser {
             }
             _ => {
                 let target = format!("rv_{token}");
+                if self.declarations.typing.records().restricted(&target) {
+                    self.failure_code = Some("E0451");
+                    return Err(format!("cannot use the constructor of {token} outside its module because it has private fields"));
+                }
                 if !self.declarations.is_function(&target) {
                     if self.declarations.lengths.contains(token) {
                         let graph = &mut self.declarations.typing.graph;

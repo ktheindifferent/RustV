@@ -451,6 +451,11 @@ impl Declarations {
     }
 
     pub(super) fn value(&mut self, pos: usize, target: &str, fields: Supplied, rest: bool) {
+        self.typing.construction(pos, target);
+        self.shape(pos, target, fields, rest);
+    }
+
+    pub(super) fn shape(&mut self, pos: usize, target: &str, fields: Supplied, rest: bool) {
         if let Some(target) = target.strip_prefix("rv_") {
             self.pending.push((
                 pos,

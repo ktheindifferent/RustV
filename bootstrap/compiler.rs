@@ -3,6 +3,7 @@ mod abi;
 mod assets;
 mod constants;
 mod lengths;
+mod record_rules;
 mod declarations;
 mod literals;
 mod modules;
@@ -448,6 +449,11 @@ fn compile_units<S: AsRef<str>>(
     }
     let mut fixed_types = false;
     for (index, (file, module)) in files.iter_mut().zip(&namespaces).enumerate() {
+        declarations.typing.records().collect(index, module, file).map_err(|(_, token, message)| {
+            let (input, source) = &sources[index];
+            let source = source.as_ref();
+            source_error(report, input, source, file.starts.get(token).copied().unwrap_or(source.len()), message)
+        })?;
         let mut predicates = false;
         for window in file.words.windows(3) {
             predicates |= window[0] == "where";
@@ -513,6 +519,7 @@ fn compile_units<S: AsRef<str>>(
             _ => unit,
         };
         declarations.namespace = std::mem::take(&mut namespaces[index]);
+        declarations.typing.records().namespace.clone_from(&declarations.namespace);
         declarations.typing.begin_file(&file.words);
         let (code, pending, issues) = compile_file(input, source.as_ref(), file, libraries, unit, &mut declarations, report)?;
         items.push_str(&code);
@@ -541,8 +548,15 @@ fn compile_units<S: AsRef<str>>(
     }
     // Preserve the raw backend stream when explicitly requested. Declaration
     // errors have priority over type conflicts that might depend on them.
-    if !libraries.for_cargo && (libraries.frontend_only || !libraries.complete_types || libraries.origins.is_some()) {
-        for ((input, source), issues) in sources.iter().zip(conflicts) {
+    {
+        let explain = !libraries.for_cargo && (libraries.frontend_only || !libraries.complete_types || libraries.origins.is_some());
+        for ((input, source), mut issues) in sources.iter().zip(conflicts) {
+            if !explain {
+                // Generated Rust units share an implementation namespace.
+                // Only RustV can check module privacy, even in raw mode.
+                issues.retain(|i| matches!(i.code, "E0451" | "E0616"));
+                if issues.is_empty() { continue; }
+            }
             if let Some(report) = report {
                 for issue in issues.iter().take(64 - errors.len()) {
                     report.conflict(input, source.as_ref(), issue, sources);

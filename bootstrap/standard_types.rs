@@ -266,7 +266,9 @@ impl Signature {
     fn header(&'static self) -> &'static Header {
         self.parsed.get_or_init(|| {
             let mut header = parse(self.types);
-            if self.module == "json" && header.variables == 1 {
+            if header.variables == 1 && (self.module == "json"
+                || self.module == "csv" && matches!(self.name, "decode" | "decode_with" | "read_record")
+                || self.module == "http" && self.name == "read_json") {
                 header.bounds.push((0, "json".into()));
             }
             header

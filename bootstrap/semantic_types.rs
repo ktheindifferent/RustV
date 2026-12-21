@@ -382,6 +382,7 @@ impl Shape {
 
 #[derive(Default)]
 struct Model {
+    fields: super::record_rules::Records,
     layouts: Vec<layout::Site>,
     type_applications: HashMap<String, Vec<trait_types::Application>>,
     associated: HashMap<String, std::collections::BTreeMap<String, Vec<String>>>,
@@ -434,8 +435,13 @@ impl Model {
             let parameters = parameters.to_vec();
             return shape.instance(graph, self, &parameters);
         };
+        if self.fields.hidden(name, short) {
+            graph.note(pos, "E0616", format!("field {short} of {name} is private"));
+            return UNKNOWN;
+        }
         let Some(index) = labels.iter().position(|label| label == field) else {
-            let choices = labels.iter().filter_map(|label| label.strip_prefix("p_"));
+            let choices = labels.iter().filter_map(|label| label.strip_prefix("p_"))
+                .filter(|label| !self.fields.hidden(name, label));
             let message = super::spelling::unknown("field", short, choices);
             graph.note(pos, "E0609", message);
             return UNKNOWN;
@@ -674,6 +680,23 @@ impl Types {
                 Shape::read(target, &names, Some(&self.imports)),
             ),
         );
+    }
+
+    pub fn records(&mut self) -> &mut super::record_rules::Records { &mut self.model.fields }
+
+    pub fn construction(&mut self, pos: usize, target: &str) {
+        if self.model.fields.restricted(target) {
+            let name = &target[3..];
+            self.graph.note(pos, "E0451", format!("cannot construct or update {name} outside its module because it has private fields\n  = use a public factory from the defining module"));
+        }
+    }
+
+    pub fn pattern_field(&mut self, pos: usize, target: &str, field: &str) {
+        if let Some(name) = target.strip_prefix("rv_") {
+            if self.model.fields.hidden(name, field) {
+                self.graph.note(pos, "E0616", format!("field {field} of {name} is private"));
+            }
+        }
     }
 
     pub fn record(&mut self, item: &[String], fields: Vec<String>, definition: (usize, usize)) {
@@ -937,6 +960,7 @@ impl Types {
         if !self.model.functions.contains_key(target) && standard::header(target).is_none() {
             return UNKNOWN;
         }
+        self.construction(first, target);
         let signature = self.bind_signature(target, Some(first), slots, UNKNOWN, true);
         let mut parts = signature.inputs;
         parts.push(signature.output);

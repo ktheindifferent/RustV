@@ -499,6 +499,7 @@ impl Document {
                         .find(|&j| matches!(self.word(j), "{" | ";"))
                         .unwrap_or(count);
                     let mut params = vec![];
+                    let mut restricted = None;
                     if matches!(kind, 6 | 12 | 23) {
                         if let Some(open) = (i + 2..end).find(|&j| self.word(j) == "(") {
                             if closing[open] < count && closing[open] > end {
@@ -521,7 +522,10 @@ impl Document {
                                 if matches!(kind, 6 | 12) && param.name > param.start {
                                     self.binding(param.name, limit, detail.clone());
                                 } else if kind == 23 && param.name > param.start {
-                                    self.field(&name, &param, end, public);
+                                    let private = self.word(param.start) == "private" && param.start + 1 < param.name
+                                        && !matches!(self.word(param.start + 1), "<" | "." | ":");
+                                    self.field(&name, &param, end, public && !private);
+                                    if private { restricted = Some(open); }
                                 }
                                 params.push(detail);
                             }
@@ -539,12 +543,16 @@ impl Document {
                     } else {
                         Key::Item(self.namespace.clone(), name.clone())
                     };
+                    let detail = if let Some(open) = restricted {
+                        params.clear();
+                        format!("{} (private constructor)", self.text_span(start, open))
+                    } else { self.text_span(start, end) };
                     self.definitions.push(Definition {
                         key,
                         name,
                         index: i + 1,
                         kind,
-                        detail: self.text_span(start, end),
+                        detail,
                         docs: self.comment(start),
                         public,
                         limit: end,
@@ -878,7 +886,8 @@ impl Index {
                 _ => return None,
             };
             let key = Key::Field(ns, name, doc.word(i).to_owned());
-            return self.find(&key).map(|_| key);
+            let (file, def) = self.find(&key)?;
+            return (file.namespace == doc.namespace || self.public(file, def)).then_some(key);
         }
         let mut key = doc.key(i)?;
         if let Key::Item(ns, name) = &key {

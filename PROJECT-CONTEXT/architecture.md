@@ -40,6 +40,12 @@ Run `python3 tests/layouts.py` for all 343 three-record layouts with one field p
 
 Run `python3 tests/sdk_signatures.py` for the standalone driver, `python3 tests/lsp.py --catalog` for editor behavior and `tests/portable_sdk.py` on an installed kit. The directory reader exercises nested options, awaited records and field types in a streamed loop.
 
+## Record visibility
+
+`bootstrap/record_rules.rs` collects private fields before module binding and removes the modifiers while preserving type and label offsets. Key the metadata by the same canonical symbol as `modules::bind`. A field is visible in other files of the same module. Use the source module of the active unit for inferred and deferred projections, including writes. `Declarations::value` checks construction and updates. Function references check the constructor separately. Patterns only check the fields they bind. Maintain privacy errors when the backend is asked for raw diagnostics. Automatically generated decoders cannot enforce a factory invariant, so private fields are rejected on JSON and CSV records.
+
+Keep inherited methods in completion while omitting private fields, constructor parameters and hidden labels in public documentation. See `bootstrap/lsp/index.rs`, `tests/private_fields.py` and `tests/lsp.py`. Check the public API with `rustv doc --json` and compare with `--private`.
+
 ## Incremental source checks
 
 `bootstrap/frontend.rs` keeps only the last successful source snapshot per session. `compiler/interfaces.rv` and its seed use the declaration scanner's opening braces to identify function bodies and embedded inputs. Retain everything outside function interiors with original offsets. Replay name binding, signatures, defaults and type checking against those headers plus changed bodies. Reuse requires byte-identical body text and an unchanged file set. Keep body elision out of translation, native metadata and verified rewrite paths.
