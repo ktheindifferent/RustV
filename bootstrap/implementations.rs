@@ -137,6 +137,7 @@ impl Parser {
         while !self.at("}") {
             self.declarations.begin_item();
             self.declarations.bind_parameters(None, &generics.names);
+            self.declarations.lengths.extend(generics.lengths());
             self.declarations.contracts.bind(&generics.names, &generics.bounds);
             self.declarations.bind_parameters(None, &["rv_Self".into()]);
             if self.at("type") {
@@ -212,6 +213,7 @@ impl Parser {
         while !self.at("}") {
             self.declarations.begin_item();
             self.declarations.bind_parameters(None, &generics.names);
+            self.declarations.lengths.extend(generics.lengths());
             self.declarations.bind_parameters(None, &["rv_Self".into()]);
             self.declarations.contracts.bind(&generics.names, &generics.bounds);
             if self.at("type") {
@@ -284,7 +286,7 @@ impl Parser {
         let target = self.declarations.methods.resolve(Some(owner), &name,
             &self.declarations.namespace, Lookup::Associated, |_, _| false)
             .inspect_err(|_| self.failure_code = Some("E0599"))?;
-        let (types, slots) = self.method_arguments()?;
+        let (types, slots) = self.method_arguments(&target)?;
         if scope.stored_body { self.deferred_calls.insert(target.clone()); }
         let signature = self.declarations.typing.method_signature(&target, pos, &slots, ty);
         self.checked_method(scope, Value { token: first, ty }, pos, &target, signature,
@@ -316,11 +318,11 @@ impl Parser {
         Ok(plan.render(expression, &self.words.all[site], types, values.join(","), setup, location))
     }
 
-    fn method_arguments(&mut self) -> Result<(String, Vec<super::super::inference::Id>)> {
+    fn method_arguments(&mut self, target: &str) -> Result<(String, Vec<super::super::inference::Id>)> {
         if !self.at(":") { return Ok((String::new(), Vec::new())); }
         self.path_separator()?;
         self.expect("<")?;
-        let (types, slots) = self.instantiation()?;
+        let (types, slots) = self.call_instantiation(target)?;
         Ok((format!("::<{}>", types.join(",")), slots))
     }
 
@@ -406,7 +408,7 @@ impl Parser {
                 return Err(message);
             }
         };
-        let (types, slots) = self.method_arguments()?;
+        let (types, slots) = self.method_arguments(&target)?;
         if scope.stored_body { self.deferred_calls.insert(target.clone()); }
         let stored = scope.stored_body && !self.synchronous;
         let signature = if pending {

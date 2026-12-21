@@ -261,7 +261,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             completion(&mut list, key, 3, &item.signature, &item.summary);
         }
         for name in [
-            "fn", "host", "impl", "trait", "where", "defer", "self", "const", "let", "mut", "copy", "eq", "ord", "hash", "struct", "enum", "type", "use", "std", "local",
+            "fn", "host", "impl", "trait", "where", "private", "defer", "self", "const", "let", "mut", "copy", "eq", "ord", "hash", "struct", "enum", "type", "use", "std", "local",
             "module", "pub", "for", "while", "loop", "try", "if", "else", "in", "match", "return", "continue",
             "break", "spawn", "true", "false",
         ] {
@@ -765,7 +765,7 @@ pub(super) fn request(
     match method {
         "textDocument/prepareRename" => Ok(super::rename::prepare(index, doc, i, &key)),
         "textDocument/rename" => {
-            super::rename::rename(index, &key, params.field("newName")?.text()?)
+            super::rename::rename(index, doc, i, &key, params.field("newName")?.text()?)
         }
         "textDocument/documentHighlight" => Ok(array(
             references(index, doc, &key, true)

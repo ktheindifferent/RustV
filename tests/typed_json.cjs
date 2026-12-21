@@ -17,6 +17,16 @@ assert.equal(result.status, 0, result.error || result.stderr);
 assert.equal(result.stdout, expected);
 const sparse = run(fs.readFileSync(path.join(__dirname, "sparse_records.rv"), "utf8"));
 assert.equal(sparse.status, 0, sparse.error || sparse.stderr);
+const migration = 'use std json; const BASE = 7; json sparse strict struct Data(' +
+    'alias("humidity") default(BASE + 1) int humidity_pct, default("field") option<text> site);' +
+    'fn main() -> result<unit> { ';
+const migrate = raw => run(migration +
+    'let n: Data = json.decode(' + JSON.stringify(raw) + ')?; print(json.encode_record(n)?); ok(()) }');
+assert.equal(migrate('{"humidity":0}').stdout, '{"humidity_pct":0,"site":"field"}\n');
+assert.equal(migrate('{"site":null}').stdout, '{"humidity_pct":8}\n');
+assert.match(migrate('{"humidity":0,"humidity_pct":1}').stderr, /\$\.humidity_pct: duplicate field/);
+assert.match(migrate('{"extra":0}').stderr, /\$\.extra: unknown field/);
+assert.match(migrate('{"humidity":null}').stderr, /\$\.humidity: expected int/);
 const prefix = 'use std json; json struct Data(list<int> scores); fn main() -> result<unit> { ';
 const mismatch = run(prefix + 'let n: Data = json.decode("{\\"scores\\":[1,true]}")?; return ok(()); }');
 assert.match(mismatch.stderr, /\$\.scores\[1\].*expected int/);

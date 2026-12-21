@@ -218,6 +218,14 @@ fn json(name: &str, private: bool, items: &[Item<'_>], modules: &Modules) -> Str
         let def = i.def;
         let params = def.params.iter().map(|p| quote(p)).collect::<Vec<_>>().join(",");
         let mut links = String::new();
+        let imported = i.doc.imports.iter().filter_map(|(alias, (local, target))| {
+            (*local && def.detail.split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '.')
+                .any(|w| w.split_once('.').is_some_and(|(a, _)| a == alias)))
+                .then(|| format!("{}:{}", quote(alias), quote(target)))
+        }).collect::<Vec<_>>().join(",");
+        if !imported.is_empty() {
+            links.push_str(&format!(r#","imports":{{{imported}}}"#));
+        }
         for (label, names) in [
             ("implements", &i.links.implements),
             ("implemented_by", &i.links.implemented_by),
@@ -318,7 +326,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         (
             root,
             p.name.clone(),
-            Project::from_files(p.files.clone(), p.owned)?,
+            Project::from_files(p.files.clone(), p.owned, p.packages.clone())?,
         )
     } else {
         let project = Project::load(&paths, false)?;

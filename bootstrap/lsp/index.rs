@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Read project symbols from the same scanner as the compiler. Index an
 //! incomplete buffer as far as possible while the user is still typing.
+use super::super::package_scope::Packages;
 use super::{
     protocol::{normalize, quote, Lines},
     sdk, tokens, workspace, Open,
@@ -39,6 +40,7 @@ pub(super) struct Document {
     pub starts: Vec<usize>,
     pub namespace: String,
     pub imports: BTreeMap<String, (bool, String)>,
+    local_imports: BTreeMap<usize, String>,
     pub definitions: Vec<Definition>,
     // First token of the method name -> trait name in impl Trait for Type.
     pub contracts: BTreeMap<usize, usize>,
@@ -97,6 +99,7 @@ impl Document {
             starts,
             namespace,
             imports: BTreeMap::new(),
+            local_imports: BTreeMap::new(),
             definitions: vec![],
             callback_headers: BTreeMap::new(),
             contracts: BTreeMap::new(),
@@ -187,6 +190,7 @@ impl Document {
             } else {
                 1
             };
+        let i = if local && self.word(i+1) == "." { i+2 } else { i };
         let name = self.word(i).to_owned();
         let alias = if self.word(i + 1) == "as" {
             self.word(i + 2).to_owned()
@@ -198,6 +202,9 @@ impl Document {
         }
         if !local {
             self.imports.insert(name.clone(), (false, name.clone()));
+        }
+        if local {
+            self.local_imports.insert(i, alias.clone());
         }
         self.imports.insert(alias, (local, name));
     }
@@ -489,7 +496,7 @@ impl Document {
                     while start > 0
                         && matches!(
                             self.word(start - 1),
-                            "pub" | "copy" | "eq" | "ord" | "hash" | "json" | "csv" | "sparse" | "host"
+                            "pub" | "copy" | "eq" | "ord" | "hash" | "json" | "csv" | "sparse" | "strict" | "host"
                         )
                     {
                         start -= 1;
@@ -499,8 +506,10 @@ impl Document {
                         .find(|&j| matches!(self.word(j), "{" | ";"))
                         .unwrap_or(count);
                     let mut params = vec![];
+                    let mut restricted = None;
                     if matches!(kind, 6 | 12 | 23) {
-                        if let Some(open) = (i + 2..end).find(|&j| self.word(j) == "(") {
+                        let after = super::super::generics::after(&self.names[..end], i + 2);
+                        if let Some(open) = (after..end).find(|&j| self.word(j) == "(") {
                             if closing[open] < count && closing[open] > end {
                                 end = (closing[open] + 1..count)
                                     .find(|&j| matches!(self.word(j), "{" | ";"))
@@ -521,7 +530,10 @@ impl Document {
                                 if matches!(kind, 6 | 12) && param.name > param.start {
                                     self.binding(param.name, limit, detail.clone());
                                 } else if kind == 23 && param.name > param.start {
-                                    self.field(&name, &param, end, public);
+                                    let private = self.word(param.start) == "private" && param.start + 1 < param.name
+                                        && !matches!(self.word(param.start + 1), "<" | "." | ":");
+                                    self.field(&name, &param, end, public && !private);
+                                    if private { restricted = Some(open); }
                                 }
                                 params.push(detail);
                             }
@@ -539,12 +551,16 @@ impl Document {
                     } else {
                         Key::Item(self.namespace.clone(), name.clone())
                     };
+                    let detail = if let Some(open) = restricted {
+                        params.clear();
+                        format!("{} (private constructor)", self.text_span(start, open))
+                    } else { self.text_span(start, end) };
                     self.definitions.push(Definition {
                         key,
                         name,
                         index: i + 1,
                         kind,
-                        detail: self.text_span(start, end),
+                        detail,
                         docs: self.comment(start),
                         public,
                         limit: end,
@@ -629,10 +645,27 @@ impl Document {
         super::super::signatures::receiver_width(&self.names[open + 1..]) == 0
     }
 
+    fn module_name(&self) -> &str {
+        if self.word(0) == "module" { self.word(1) } else { "" }
+    }
+
+    // A package key and its local alias may have the same spelling.
+    // Only the name after 'as' and uses of it belong to an alias rename.
+    pub fn explicit_alias(&self, i: usize) -> bool {
+        let name = self.word(i);
+        self.local_imports.iter().any(|(&pos, alias)| {
+            name == alias && self.word(pos+1) == "as" &&
+                (i == pos+2 || self.word(i+1) == "." && self.word(i.saturating_sub(1)) != "local")
+        })
+    }
+
     pub fn key(&self, i: usize) -> Option<Key> {
         let name = self.word(i);
         if !identifier(name) {
             return None;
+        }
+        if let Some(alias) = self.local_imports.get(&i) {
+            return self.imports.get(alias).map(|(_, ns)| Key::Module(ns.clone()));
         }
         if let Some(def) = self.definitions.iter().find(|d| d.index == i) {
             return Some(def.key.clone());
@@ -691,6 +724,7 @@ impl Document {
 }
 
 pub(super) struct Index {
+    pub ownership: Packages,
     pub files: BTreeMap<PathBuf, Document>,
     pub paths: Vec<PathBuf>,
     // Only complete, project-owned snapshots can be rewritten.
@@ -707,6 +741,7 @@ impl Index {
         open: &BTreeMap<PathBuf, Open>,
         previous: &mut BTreeMap<PathBuf, Document>,
     ) -> Self {
+        let mut ownership = Packages::default();
         let mut selected = BTreeSet::new();
         let mut paths = vec![];
         let mut owned = BTreeSet::new();
@@ -739,6 +774,7 @@ impl Index {
                 }
                 selected.extend(tests);
                 if selected.contains(path) {
+                    ownership = project.packages;
                     paths.sort();
                     paths.dedup();
                 } else {
@@ -767,10 +803,35 @@ impl Index {
         if !complete {
             owned.clear();
         }
-        Self {
-            files,
-            paths,
-            owned,
+        let mut index = Self { files, paths, owned, ownership };
+        index.qualify();
+        index
+    }
+    // Use the original tokens on each refresh. A cached document can
+    // acquire or lose a namesake when a manifest or another file changes.
+    pub fn qualify(&mut self) {
+        let scope = self.ownership.modules(self.files.iter().map(|(path, doc)| {
+            (path.as_path(), doc.module_name())
+        }));
+        for (path, doc) in &mut self.files {
+            let owner = self.ownership.owner(path);
+            doc.namespace = scope.namespace(owner, doc.module_name());
+            for d in &mut doc.definitions {
+                match &mut d.key {
+                    Key::Module(ns) | Key::Item(ns, _) | Key::Method(ns, _, _)
+                    | Key::Variant(ns, _, _) | Key::Field(ns, _, _) => ns.clone_from(&doc.namespace),
+                    Key::Binding(..) | Key::Api(_) => (),
+                }
+            }
+            for (&i, alias) in &doc.local_imports {
+                let key = (doc.word(i-1) == ".").then(|| doc.word(i-2));
+                let resolved = scope.resolve(&self.ownership, owner, key, doc.word(i));
+                if let Ok(name) = resolved {
+                    doc.imports.insert(alias.clone(), (true, name));
+                } else {
+                    doc.imports.remove(alias);
+                }
+            }
         }
     }
     pub fn find(&self, key: &Key) -> Option<(&Document, &Definition)> {
@@ -844,6 +905,12 @@ impl Index {
     }
 
     pub fn resolve(&self, doc: &Document, i: usize) -> Option<Key> {
+        if doc.local_imports.contains_key(&i) {
+            return doc.key(i);
+        }
+        if doc.word(i+1) == "." && doc.local_imports.contains_key(&(i+2)) {
+            return None;
+        }
         if i >= 2 && doc.word(i - 2) == ":" && doc.word(i - 1) == ":" {
             let (ns, ty) = self.variant_owner(doc, i)?;
             let key = Key::Variant(ns, ty, doc.word(i).to_owned());
@@ -878,7 +945,8 @@ impl Index {
                 _ => return None,
             };
             let key = Key::Field(ns, name, doc.word(i).to_owned());
-            return self.find(&key).map(|_| key);
+            let (file, def) = self.find(&key)?;
+            return (file.namespace == doc.namespace || self.public(file, def)).then_some(key);
         }
         let mut key = doc.key(i)?;
         if let Key::Item(ns, name) = &key {

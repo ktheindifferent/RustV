@@ -59,6 +59,34 @@ function runCases(file, cases) {
     }
 }
 
+function packageImports() {
+    const app = path.join(work, "packages");
+    for (const [name, n] of [["east", 10], ["west", 20]]) {
+        fs.mkdirSync(path.join(app, name), {recursive: true});
+        fs.writeFileSync(path.join(app, name, "lib.rv"), `module config;
+pub struct Settings(int n);
+fn parse() -> int { ${n} }
+pub fn read() -> Settings { Settings(parse()) }
+`);
+    }
+    fs.writeFileSync(path.join(app, "RustV.toml"), '[dependencies]\neast="east"\nwest="west"\n');
+    fs.writeFileSync(path.join(app, "main.rv"), `use local east.config;
+use local west.config as west;
+fn main() {
+    let a = config.read();
+    let b = west.read();
+    print(int_text(a.n + b.n));
+}
+`);
+    driver("web", ...variants, app, "-o", pageFile);
+    const options = JSON.parse(/^const RUSTV_INPUT = (.+);$/m.exec(source(pageFile))[1]);
+    const result = compiled ? compiledProgram(Buffer.from(/^const RUSTV_GAME = "(.+)";$/m.exec(source(pageFile))[1], "base64"))({args: [], stdin: ""})
+        : createRunner()({binary, source: decode(options.source), args: [], stdin: "",
+            assets: options.files.map(([k, v]) => [decode(k), Buffer.from(v, "base64")])});
+    assert.equal(result.stdout, "30\n", result.error);
+    assert.equal(result.status, 0);
+}
+
 function checkExport() {
     driver("web", ...variants, io, "-o", pageFile, "--", ...args);
     const html = source(pageFile);
@@ -184,6 +212,7 @@ async function main() {
     runCases(path.join(__dirname, "../examples/word_count.rv"),
         [[["pear apple pear"], "", "apple,1\npear,2\n", "", 0],
             [[], "", "", 'usage: word_count "words to count"\n', 2]]);
+    packageImports();
     checkExport();
     if (process.argv.includes("--browser")) {
         const {chromium, firefox} = require("playwright");

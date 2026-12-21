@@ -96,13 +96,16 @@ impl Types {
     pub fn bind_type_header(&mut self, header: &[String]) {
         let requirements = bounds(header);
         let names = variables(header);
+        let length = super::super::generics::length_slot(header);
         for (slot, &name) in names.iter().enumerate() {
             let bounds = requirements
                 .iter()
                 .filter(|(i, _)| *i == slot)
                 .map(|(_, bound)| bound.clone())
                 .collect();
-            let id = self.graph.parameter(name, bounds);
+            let id = self.graph.parameter(name, if length == Some(slot) {
+                super::super::generics::length_bounds()
+            } else { bounds });
             if !self.model.associated.is_empty() {
                 let bounds = self.graph.parameter_bounds(id).to_vec();
                 self.model.install_members(&mut self.graph, &self.rules, id, name, &bounds);

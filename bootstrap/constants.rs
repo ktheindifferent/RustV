@@ -33,7 +33,7 @@ impl Value {
         }
     }
 
-    fn literal(&self) -> String {
+    pub(super) fn literal(&self) -> String {
         match self {
             Self::Integer(n, Width::WORD) => n.to_string(),
             Self::Integer(n, kind) => format!("{n}{}", kind.name),
@@ -451,7 +451,7 @@ pub(super) fn fold(sources: &mut [Source]) -> Checked<Values> {
 
 // The same scalar evaluator handles array type arguments and repetitions.
 // Bound the input so a closing > is never parsed as a comparison or shift.
-pub(super) fn array_length(words: &[String], values: &Values) -> Result<usize> {
+pub(super) fn scalar(words: &[String], values: &Values) -> Result<Value> {
     let source = Source { words: words.to_vec(), starts: vec![] };
     let mut resolver = Resolver {
         sources: std::slice::from_ref(&source),
@@ -461,11 +461,15 @@ pub(super) fn array_length(words: &[String], values: &Values) -> Result<usize> {
             values.get(name).map(|value| (name.clone(), value.clone()))).collect(),
     };
     let mut cursor = 0;
+    let value = resolver.expression(0, &mut cursor, 1, 0, true).map_err(|(_, _, reason)| reason)?;
+    if cursor != words.len() { return Err("expected a constant expression".into()); }
+    Ok(value)
+}
+
+pub(super) fn array_length(words: &[String], values: &Values) -> Result<usize> {
     let prefix = "an array length must be a constant int";
-    let value = resolver.expression(0, &mut cursor, 1, 0, true)
-        .map_err(|(_, _, reason)| format!("{prefix} ({reason})"))?;
+    let value = scalar(words, values).map_err(|reason| format!("{prefix} ({reason})"))?;
     let Value::Integer(n, Width::WORD) = value else { return Err(prefix.into()) };
-    if cursor != words.len() { return Err(prefix.into()); }
     // Keep dimensions portable across 32- and 64-bit targets.
     u32::try_from(n).map(|n| n as usize).map_err(|_| "array length exceeds 4294967295".into())
 }
@@ -504,15 +508,16 @@ pub(super) fn fold_arrays(sources: &mut [Source]) -> Checked<Values> {
     #[cfg(rv_scanner)]
     use super::scanner::array_lengths;
     let values = fold(sources)?;
+    let params = super::lengths::Index::read(sources)?;
     for (file, source) in sources.iter_mut().enumerate() {
         let ranges = array_lengths(&mut source.words);
-        if ranges.is_empty() { continue; }
-        let mut last = 0;
         let mut lengths = BTreeMap::new();
+        params.arguments(file, &source.words, &values, &mut lengths)?;
+        if ranges.is_empty() && lengths.is_empty() { continue; }
+        let mut last = 0;
         for (start, end) in ranges {
             if start < last { return Err((file, start, "overlapping array lengths".into())); }
-            let size = array_length(&source.words[start..end], &values)
-                .map_err(|message| (file, start, message))?;
+            let size = params.resolve(file, start, &source.words[start..end], &values, false)?;
             lengths.insert(start, (end, size));
             last = end;
         }
@@ -520,7 +525,7 @@ pub(super) fn fold_arrays(sources: &mut [Source]) -> Checked<Values> {
         let mut iter = words.into_iter().enumerate();
         while let Some((i, word)) = iter.next() {
             if let Some((end, size)) = lengths.remove(&i) {
-                source.words.push(size.to_string());
+                source.words.push(size);
                 if end > i + 1 { iter.nth(end - i - 2); }
             } else {
                 source.words.push(word);

@@ -658,7 +658,7 @@ impl Parser {
             v_Failure(message) => return Err(message),
             v_Unit(name) => {
                 tag.push_str(&format!("::v_{name}"));
-                self.declarations.value(pos, &tag, Fields::Unit, false);
+                self.declarations.shape(pos, &tag, Fields::Unit, false);
                 return Ok(Case::Unit(tag));
             }
             v_Tuple(name) => {
@@ -670,7 +670,7 @@ impl Parser {
                     self.discard()?;
                 }
                 self.expect(")")?;
-                self.declarations.value(pos, &tag, Fields::Positional(fields.len()), false);
+                self.declarations.shape(pos, &tag, Fields::Positional(fields.len()), false);
                 return Ok(Case::Positional(tag, fields));
             }
             v_Record => {}
@@ -690,6 +690,7 @@ impl Parser {
                 v_Named(name) => (name, true),
                 v_Short(name) => (name, false),
             };
+            self.declarations.typing.pattern_field(start, &tag, &name);
             if positions.insert(name.clone(), start).is_some() {
                 self.words.pos = start + 1;
                 return Err(format!("duplicate field {name}"));
@@ -707,7 +708,7 @@ impl Parser {
             self.discard()?;
         }
         self.expect("}")?;
-        self.declarations.value(pos, &tag, Fields::Named(positions), rest);
+        self.declarations.shape(pos, &tag, Fields::Named(positions), rest);
         Ok(Case::Named(tag, fields, rest))
     }
 

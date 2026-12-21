@@ -21,6 +21,18 @@
 
 - The editor and `check --fast` check generic captures, stored function inputs, spawned arguments and specialized trait implementations before a native build. For generic values moved into a task or stored closure, declare `T: send`. A library with `host fn` declarations gets a reminder to verify the host definition.
 
+- [Generic array lengths](docs/language.md#generic-array-lengths) let functions, records, aliases, methods and implementations share a `const N` parameter. Lengths can be inferred or passed explicitly, including on a stored function.
+
+- [Private record fields](docs/language.md#private-record-fields) restrict construction and updates to the defining module. Other modules can use a public factory and accessors. Editor completion and public documentation omit private fields.
+
+- [Typed JSON and CSV migrations](docs/language.md#migrate-json-and-csv-records) accept earlier names with `alias`, apply `default` to missing fields and reject extra names with `strict`. Encoders write the declared names. CSV accepts the fixed-width integer types.
+
+- The [browser playground](docs/playground.md#understand-the-browser-target) runs the sensor peaks lesson with fixed-size arrays, generic methods, stored functions, default arguments and fixed-width integers. New examples cover checked arithmetic, shifts, conversions and bit counts.
+
+- [Package imports](docs/language.md#import-a-module-from-a-dependency) select a dependency by key, as in `use local east.config as home;`. Libraries can export distinct types with the same name, keep module helpers private and reuse dependency keys. The editor resolves each declaration and can rename an explicit alias. For an ambiguous import, qualify the module by its dependency key. Mark a shared helper `pub` and import its module when calling across packages.
+
+- [Offline libraries](docs/toolchain.md#share-a-library-offline) use `rustv library export`, `verify` and `import`. A versioned ZIP includes local dependencies, embedded files, declared assets, licenses, checksums and a relocatable lockfile. Import can verify a separate SHA-256 digest and switch versions with `--replace`. Dependency locks cover declared `assets` and `licenses`.
+
 ### Changed
 
 - Method calls share a typed RustV representation for checking and translation. The compiler reports `E0599` for missing methods and `E0061` for incorrect argument counts at the method name.

@@ -85,8 +85,12 @@ impl Shape {
         if depth > 96 {
             return None;
         }
-        let name = words.get(*pos)?.as_str();
+        let token = words.get(*pos)?.as_str();
+        let name = token.strip_prefix("@#").unwrap_or(token);
         *pos += 1;
+        if name != token && name.parse::<u32>().is_ok() {
+            return Some(Self::Length(name.into()));
+        }
         if name == "_" {
             return Some(Self::Inferred);
         }
@@ -378,6 +382,7 @@ impl Shape {
 
 #[derive(Default)]
 struct Model {
+    fields: super::record_rules::Records,
     layouts: Vec<layout::Site>,
     type_applications: HashMap<String, Vec<trait_types::Application>>,
     associated: HashMap<String, std::collections::BTreeMap<String, Vec<String>>>,
@@ -430,8 +435,13 @@ impl Model {
             let parameters = parameters.to_vec();
             return shape.instance(graph, self, &parameters);
         };
+        if self.fields.hidden(name, short) {
+            graph.note(pos, "E0616", format!("field {short} of {name} is private"));
+            return UNKNOWN;
+        }
         let Some(index) = labels.iter().position(|label| label == field) else {
-            let choices = labels.iter().filter_map(|label| label.strip_prefix("p_"));
+            let choices = labels.iter().filter_map(|label| label.strip_prefix("p_"))
+                .filter(|label| !self.fields.hidden(name, label));
             let message = super::spelling::unknown("field", short, choices);
             graph.note(pos, "E0609", message);
             return UNKNOWN;
@@ -479,6 +489,7 @@ impl std::ops::Deref for Declared {
 }
 
 struct Header {
+    lengths: Vec<usize>,
     parameter_names: Vec<String>,
     member: Option<Box<Member>>,
     variables: usize,
@@ -592,9 +603,11 @@ impl Types {
         };
         let mut names = variables(&item[2..open]);
         let explicit = names.len();
+        let mut lengths = super::generics::length_slot(&item[2..open]).into_iter().collect::<Vec<_>>();
         let mut requirements = bounds(&item[2..open]);
         let member = owner.map(|(generics, receiver)| {
             let parameters = variables(generics);
+            if let Some(i) = super::generics::length_slot(generics) { lengths.push(explicit + i); }
             requirements.extend(bounds(generics).into_iter().map(|(slot, name)| (explicit + slot, name)));
             names.extend_from_slice(&parameters);
             let receiver = Shape::read(receiver, &names, Some(&self.imports));
@@ -645,6 +658,7 @@ impl Types {
                     },
                 },
                 header: std::rc::Rc::new(Header {
+                    lengths,
                     parameter_names: names.into_iter().take_while(|&name| name != "Self").map(str::to_owned).collect(),
                     variables: explicit,
                     bounds: requirements,
@@ -666,6 +680,23 @@ impl Types {
                 Shape::read(target, &names, Some(&self.imports)),
             ),
         );
+    }
+
+    pub fn records(&mut self) -> &mut super::record_rules::Records { &mut self.model.fields }
+
+    pub fn construction(&mut self, pos: usize, target: &str) {
+        if self.model.fields.restricted(target) {
+            let name = &target[3..];
+            self.graph.note(pos, "E0451", format!("cannot construct or update {name} outside its module because it has private fields\n  = use a public factory from the defining module"));
+        }
+    }
+
+    pub fn pattern_field(&mut self, pos: usize, target: &str, field: &str) {
+        if let Some(name) = target.strip_prefix("rv_") {
+            if self.model.fields.hidden(name, field) {
+                self.graph.note(pos, "E0616", format!("field {field} of {name} is private"));
+            }
+        }
     }
 
     pub fn record(&mut self, item: &[String], fields: Vec<String>, definition: (usize, usize)) {
@@ -720,6 +751,7 @@ impl Types {
                 Declared {
                     definition: Definition { file, offset: starts[span.name], kind: "variant" },
                     header: std::rc::Rc::new(Header {
+                        lengths: vec![],
                         parameter_names: vec![],
                         variables: variables.len(),
                         bounds: bounds(&item[2..]),
@@ -928,6 +960,7 @@ impl Types {
         if !self.model.functions.contains_key(target) && standard::header(target).is_none() {
             return UNKNOWN;
         }
+        self.construction(first, target);
         let signature = self.bind_signature(target, Some(first), slots, UNKNOWN, true);
         let mut parts = signature.inputs;
         parts.push(signature.output);
@@ -1069,6 +1102,11 @@ impl Types {
 
     // Stream the receiver edge through the typed method instruction. An
     // implicit iterator or a delayed projection still binds directly above.
+    pub fn length_slot(&self, target: &str) -> Option<usize> {
+        let header = self.model.functions.get(target)?;
+        header.lengths.first().copied().filter(|slot| *slot < header.variables)
+    }
+
     pub fn method_signature(&mut self, target: &str, site: usize, slots: &[Id], receiver: Id) -> Interface {
         self.bind_signature(target, Some(site), slots, receiver, false)
     }
@@ -1107,7 +1145,9 @@ impl Types {
             header.parameter_names.iter().enumerate().map(|(index, name)| {
                 let bounds = header.bounds.iter().filter(|(i, _)| *i == index)
                     .map(|(_, bound)| bound.clone()).collect();
-                let id = self.graph.parameter(name, bounds);
+                let id = self.graph.parameter(name, if header.lengths.contains(&index) {
+                    super::generics::length_bounds()
+                } else { bounds });
                 if !self.model.associated.is_empty() {
                     let bounds = self.graph.parameter_bounds(id).to_vec();
                     self.model.install_members(&mut self.graph, &self.rules, id, name, &bounds);

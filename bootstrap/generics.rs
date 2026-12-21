@@ -44,7 +44,7 @@ pub(super) fn names(words: &[String]) -> Vec<&str> {
         .filter_map(|(pos, word)| {
             if matches!(word, "<" | ",") {
                 words
-                    .get(pos + 1)
+                    .get(pos + if words.get(pos + 1).is_some_and(|t| t == "const") { 2 } else { 1 })
                     .map(String::as_str)
                     .filter(|name| super::modules::ident(name))
             } else {
@@ -66,4 +66,19 @@ pub(super) fn bounds(words: &[String]) -> impl Iterator<Item = (usize, usize, &s
             None
         }
     })
+}
+
+pub(super) fn length_slot(words: &[String]) -> Option<usize> {
+    let mut slot = 0;
+    for (_, word) in header(words) {
+        if word == "const" { return Some(slot); }
+        if word == "," { slot += 1; }
+    }
+    None
+}
+
+// A dimension is an integer known at compile time. It does not add
+// obligations to the owner when a record is sent to another task.
+pub(super) fn length_bounds() -> Vec<String> {
+    ["send", "ord", "hash", "integer"].into_iter().map(str::to_owned).collect()
 }

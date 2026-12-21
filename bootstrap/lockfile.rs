@@ -41,6 +41,13 @@ fn inputs(project: &workspace::Project, root: &Path) -> Result<BTreeSet<String>>
             names.insert(relative(root, &file)?);
         }
     }
+    for (id, unit) in &project.units {
+        if id != root {
+            for name in unit.resources.assets.iter().chain(&unit.resources.licenses) {
+                names.insert(relative(root, &unit.resource(name)?)?);
+            }
+        }
+    }
     for file in &project.dependencies {
         names.insert(relative(root, file)?);
         let text = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -65,7 +72,7 @@ fn inputs(project: &workspace::Project, root: &Path) -> Result<BTreeSet<String>>
     Ok(names)
 }
 
-fn contents(project: &workspace::Project) -> Result<String> {
+pub(super) fn contents(project: &workspace::Project) -> Result<String> {
     let root = project.root.canonicalize().map_err(|e| e.to_string())?;
     let mut lock = String::from(FORMAT);
     for (alias, path) in &project.bindings {
@@ -160,14 +167,14 @@ pub(super) fn verify(project: &workspace::Project) -> Result<()> {
 // Stage every selected lock before publishing the first. Bad manifests,
 // missing assets and unrecognized existing locks cannot partially update
 // a workspace. Each individual rename or new-file link is atomic.
-struct Prepared {
+pub(super) struct Prepared {
     path: PathBuf,
     count: usize,
     update: Option<(Work, Option<String>)>,
 }
 
 impl Prepared {
-    fn stage(project: &workspace::Project) -> Result<Self> {
+    pub(super) fn stage(project: &workspace::Project) -> Result<Self> {
         let path = project.root.join(NAME);
         let old = previous(&path)?;
         let raw = contents(project)?;
@@ -188,7 +195,7 @@ impl Prepared {
         })
     }
 
-    fn publish(self) -> Result<()> {
+    pub(super) fn publish(self) -> Result<()> {
         let path = self.path;
         if let Some((work, old)) = self.update {
             let staged = work.0.join(NAME);

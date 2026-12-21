@@ -39,11 +39,8 @@ impl Aliases {
         let Some(eq) = words.iter().position(|t| t == "=") else {
             return;
         };
-        let params: Vec<_> = words[..eq]
-            .iter()
-            .filter(|t| super::super::modules::ident(t))
-            .cloned()
-            .collect();
+        let params: Vec<_> = super::super::generics::names(&words[..eq])
+            .into_iter().map(str::to_owned).collect();
         let end = words.len() - usize::from(words.last().is_some_and(|t| t == ";"));
         let target = &words[eq + 1..end];
         types.alias(name, &params, target);

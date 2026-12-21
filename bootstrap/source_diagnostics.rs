@@ -196,8 +196,10 @@ fn check(files: &[std::ffi::OsString]) -> Result<()> {
                 "usage: rustv check --fast --json [--lib] [--locked] [PROJECT | SOURCE...]".into(),
             );
         }
-        workspace::expand(&mut args, None)?;
-        frontend::source_check(&args, library, None, Some(&report))
+        let packages = workspace::expand(&mut args, None)?
+            .map(|p| p.packages)
+            .unwrap_or_default();
+        frontend::source_check(&args, library, None, Some(&report), &packages)
     })();
     let diagnostics = report.take(result.as_ref().err().map(String::as_str));
     let required = if report.host.get() { r#","requires":["host"]"# } else { "" };
