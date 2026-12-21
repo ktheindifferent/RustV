@@ -21,6 +21,8 @@
 
 - Method calls share a typed RustV representation for checking and translation. The compiler reports `E0599` for missing methods and `E0061` for incorrect argument counts at the method name.
 
+- The editor and `watch check --fast` reuse unrelated functions across record, trait and method edits. The editor waits 2 ms for an isolated change and still groups bursts of typing. The [benchmark tools](docs/toolchain.md#replay-editor-changes) report maximum edit latency and compare 100-file native builds.
+
 ## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-21
 
 ### Security

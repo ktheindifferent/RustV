@@ -1862,10 +1862,12 @@ impl Parser {
 
     fn framed(&mut self, pos: usize, ty: &str, body: String, scalar: bool) -> String {
         let Some(i) = self.runtime_site(pos) else { return body };
-        if scalar {
+        // No suspension in the lowered Rust block means one poll owns
+        // the whole frame. A spurious match in a string is conservative.
+        if scalar || !body.contains(".await") {
             format!("{{ let _frame = rustv_std::trace::Frame::enter(&__RUSTV_SITES[{i}]); {body} }}")
         } else {
-            format!("{{ rustv_std::trace::frame(&__RUSTV_SITES[{i}], async move {{ let __result: {ty} = {body}; __result }}).await }}")
+            format!("{{ rustv_std::trace::frame(&__RUSTV_SITES[{i}], std::pin::pin!(async move {{ let __result: {ty} = {body}; __result }})).await }}")
         }
     }
 

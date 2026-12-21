@@ -92,7 +92,7 @@ struct Header {
     start: usize,
     name: usize,
     open: usize,
-    method: bool,
+    owner: Option<Box<str>>,
 }
 
 pub(super) struct Body {
@@ -194,7 +194,7 @@ impl Edit {
                 start: offset + (start - first),
                 name: offset + (symbol.first - first) + 1,
                 open: offset + (body.open - first),
-                method: symbol.owner != 0,
+                owner: (symbol.owner != 0).then(|| file.words[symbol.owner].as_str().into()),
             });
             interface
                 .words
