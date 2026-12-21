@@ -25,6 +25,8 @@
 
 - The [browser playground](docs/playground.md#understand-the-browser-target) runs the sensor peaks lesson with fixed-size arrays, generic methods, stored functions, default arguments and fixed-width integers. New examples cover checked arithmetic, shifts, conversions and bit counts.
 
+- [Package imports](docs/language.md#import-a-module-from-a-dependency) select a dependency by key, as in `use local east.config as home;`. Libraries can export distinct types with the same name, keep module helpers private and reuse dependency keys. The editor resolves each declaration and can rename an explicit alias. For an ambiguous import, qualify the module by its dependency key. Mark a shared helper `pub` and import its module when calling across packages.
+
 ### Changed
 
 - Method calls share a typed RustV representation for checking and translation. The compiler reports `E0599` for missing methods and `E0061` for incorrect argument counts at the method name.

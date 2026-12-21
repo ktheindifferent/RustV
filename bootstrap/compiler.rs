@@ -7,6 +7,7 @@ mod record_rules;
 mod declarations;
 mod literals;
 mod modules;
+mod package_scope;
 mod interpolation;
 include!("json.rs");
 mod diagnostics;
@@ -291,12 +292,20 @@ fn check_output(input: &Path, output: &Path) -> Result<()> {
 
 struct TestHarness {
     code: String,
+    ownership: package_scope::Packages,
     #[cfg(not(target_arch = "wasm32"))]
     coverage: Option<test_coverage::Coverage>,
 }
 
 #[derive(Default)]
+struct EditorSnapshot {
+    files: std::collections::BTreeMap<std::path::PathBuf, String>,
+    ownership: package_scope::Packages,
+}
+
+#[derive(Default)]
 struct Libraries {
+    ownership: package_scope::Packages,
     #[cfg(not(target_arch = "wasm32"))]
     failure: Option<frontend::recovery::Failure>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -440,10 +449,17 @@ fn compile_units<S: AsRef<str>>(
     let mut items = String::new();
     let mut checks = Vec::new();
     let mut conflicts = Vec::new();
-    let mut namespaces = files.iter().map(|f| match f.words.as_slice() {
+    let declared = |f: &constants::Source| match f.words.as_slice() {
         [keyword, name, ..] if keyword == "module" => name.clone(),
         _ => String::new(),
-    }).collect::<Vec<_>>();
+    };
+    let mut namespaces = files.iter().map(declared).collect::<Vec<_>>();
+    let scope = libraries.ownership.modules(sources.iter().zip(&namespaces)
+        .take(application_files).map(|((path,_), name)| (*path, name.as_str())));
+    let owners = sources.iter().map(|(p,_)| libraries.ownership.owner(p)).collect::<Vec<_>>();
+    for (namespace, owner) in namespaces.iter_mut().zip(&owners) {
+        if !owner.is_empty() { *namespace = scope.namespace(owner, namespace); }
+    }
     for (namespace, name) in namespaces[application_files..].iter_mut().zip(interfaces) {
         *namespace = modules::standard(name);
     }
@@ -473,7 +489,8 @@ fn compile_units<S: AsRef<str>>(
             })?;
         }
     }
-    let imports = modules::bind(&mut files, interfaces).map_err(|(index, token, message)| {
+    let imports = modules::bind(&mut files, interfaces, &libraries.ownership, &scope, &owners)
+        .map_err(|(index, token, message)| {
         let (input, source) = &sources[index];
         let source = source.as_ref();
         source_error(report, input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
@@ -980,7 +997,7 @@ fn run_args(args: Vec<std::ffi::OsString>, harness: Option<&mut TestHarness>) ->
 fn run_compiler(
     args: Vec<std::ffi::OsString>,
     harness: Option<&mut TestHarness>,
-    buffers: Option<&std::collections::BTreeMap<std::path::PathBuf, String>>,
+    buffers: Option<&EditorSnapshot>,
 ) -> Result<()> {
     #[cfg(portable_sdk)]
     let (args, options) = targets::Options::parse(args)?;
@@ -990,7 +1007,7 @@ fn run_compiler(
 fn compile_command(
     args: Vec<std::ffi::OsString>,
     harness: Option<&mut TestHarness>,
-    buffers: Option<&std::collections::BTreeMap<std::path::PathBuf, String>>,
+    buffers: Option<&EditorSnapshot>,
     #[cfg(portable_sdk)] options: targets::Options,
 ) -> Result<()> {
     #[cfg(portable_sdk)]
@@ -1177,7 +1194,8 @@ fn compile_command(
             if cache_dir.is_some() {
                 return Err("--incremental-dir applies to full checks. Omit it for --fast".into());
             }
-            return frontend::check(&sources, module_only, buffers);
+            let ownership = project.map(|p| p.packages).unwrap_or_default();
+            return frontend::source_check(&sources, module_only, buffers.map(|b| &b.files), None, &ownership);
         }
         args.extend(sources);
         // Keep metadata out of the source directory, even when rustc fails.
@@ -1263,6 +1281,8 @@ fn compile_command(
     }
     let synchronous = native || host.is_some() || args[0] == "emit-sync";
     let mut libraries = Libraries {
+        ownership: buffers.map(|b| &b.ownership).or_else(|| harness.as_ref().map(|h| &h.ownership))
+            .cloned().unwrap_or_default(),
         sdk_only,
         synchronous,
         inline,
@@ -1271,6 +1291,11 @@ fn compile_command(
         host_declarations: !native && (host.is_some() || args[0] == "emit-module" || args[0] == "emit-sync"),
         ..Default::default()
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    let project = project.map(|resolved| {
+        libraries.ownership = resolved.packages;
+        resolved.root
+    });
     #[cfg(not(target_arch = "wasm32"))]
     if cache_dir.is_some() && application && host.is_none() {
         #[cfg(portable_sdk)]
@@ -1309,7 +1334,7 @@ fn compile_command(
             check_output(file, output)?;
         }
         if let Some(buffers) = buffers {
-            return buffers.get(file).map(|s| (file, s.clone()))
+            return buffers.files.get(file).map(|s| (file, s.clone()))
                 .ok_or_else(|| format!("missing editor buffer for {}", file.display()));
         }
         read_source(file, application).map(|source| (file, source))
@@ -1336,6 +1361,7 @@ fn compile_command(
     }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(game) = &playground {
+        libraries.ownership = game.ownership.clone();
         libraries.playground = Some(game.calls()?);
     }
     let mut items = compile_sources(&sources, &mut libraries)?;
@@ -1343,7 +1369,11 @@ fn compile_command(
         return Err("expected fn main(). Use rustv1 check --lib to check functions without an entry point.".into());
     }
     #[cfg(not(target_arch = "wasm32"))]
-    let page = playground.map(|game| game.prepare(&sources, &libraries)).transpose()?;
+    let page = playground.map(|game| {
+        let mut portable = sources.clone();
+        game.ownership.standalone(&mut portable)?;
+        game.prepare(&portable, &libraries)
+    }).transpose()?;
     if !cfg!(portable_sdk) || !application {
         libraries.assets.check_output(output)?;
     }

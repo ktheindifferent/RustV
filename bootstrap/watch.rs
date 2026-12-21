@@ -234,9 +234,15 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
             if locked {
                 sources.push("--locked".into());
             }
-            match workspace::expand(&mut sources, None)
-                .and_then(|_| session.check(&sources, library, None, None))
-            {
+            match workspace::expand(&mut sources, None).and_then(|project| {
+                session.check(
+                    &sources,
+                    library,
+                    None,
+                    None,
+                    &project.map(|p| p.packages).unwrap_or_default(),
+                )
+            }) {
                 Ok(()) => true,
                 Err(message) => {
                     eprintln!("rustv: {message}");

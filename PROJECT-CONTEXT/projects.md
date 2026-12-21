@@ -146,6 +146,25 @@ The importer sends `emit-sync --for-cargo` only when staging ordinary RustV file
 
 `tests/test_coverage.py` checks the LCOV hits of a callback submitted to 32 jobs. Groups yield [completion order](../docs/api/task.md#choose-input-order-or-completion-order). Check the count and sorted values in the test body so completion order can vary without changing the covered application lines.
 
+### Package imports
+
+`bootstrap/workspace.rs` assigns each canonical dependency its first route
+of manifest keys in sorted traversal order. The lock preserves old aliases
+unless the same key names different paths. `bootstrap/package_scope.rs`
+resolves named modules before record rules and binding. The compiler,
+editor and documentation index qualify only collisions. Explicit files
+are one package. Files without module headers retain global visibility
+for 0.0.9 clients. Keep ownership when passing a project to a child,
+test harness or editor snapshot. A new graph invalidates reused bodies.
+
+`python3 tests/package_namespaces.py` exercises imports, duplicate names,
+privacy, shared transitive types and locks after relocation.
+`python3 tests/lsp.py build/rustv1 --catalog` verifies navigation, search
+and checked alias edits. `node tests/web_console.cjs build/rustv1` checks
+standalone HTML, where validated package imports become ordinary local
+imports before attaching the sources. No manifest or host path travels
+with the project.
+
 ### Local dependency locks
 
 `rustv lock` records resolved dependency paths, manifests, sources and literal asset bytes in `RustV.lock`. `bootstrap/workspace.rs` retains canonical dependency paths during discovery. `bootstrap/lockfile.rs` makes them relative and sorted, then sends a NUL-delimited request to `rustv-import --hash-files` so the seed remains dependency-free. `--locked` verifies on project resolution. Explicit source lists and unlocked builds retain their behavior. Run `python3 tests/locks.py build/rustv1` for relocation, edits and protected outputs.

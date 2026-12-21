@@ -319,6 +319,9 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
     if args.iter().any(|s| s == "-o" || s == "--frame") {
         return Err(USAGE.into());
     }
+    // Send the original project selection to the compiler. A flattened
+    // source list loses package ownership and the --locked verification.
+    let selection = args.clone();
     super::workspace::expand(&mut args, capture.as_ref().map(|(file, _)| file.as_path()))?;
     let driver = super::driver_path()?;
     if (preview || record.is_some() || replay.is_some())
@@ -354,7 +357,7 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
         build.arg("-O");
     }
     let status = build
-        .args(&args)
+        .args(&selection)
         .arg("-o")
         .arg(&program)
         .status()

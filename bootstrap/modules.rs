@@ -9,6 +9,7 @@ type Checked<T> = std::result::Result<T, (usize, usize, String)>;
 type Members = BTreeMap<String, bool>;
 const PREFIX: &str = "__rv_local_";
 const STANDARD: &str = "__rv_local_std_";
+const PACKAGE: &str = "__rv_local_pkg_";
 
 pub(super) fn standard(name: &str) -> String {
     format!("{STANDARD}{name}")
@@ -44,6 +45,9 @@ struct Header {
 pub(super) fn symbol(module: &str, name: &str) -> String {
     if module.is_empty() {
         name.to_owned()
+    } else if module.contains('.') {
+        let encoded = module.replace('_', "_u").replace('.', "_p").replace('-', "_d");
+        symbol(&format!("{PACKAGE}{encoded}"), name)
     } else {
         format!("{PREFIX}{}_{module}_{name}", module.len())
     }
@@ -73,7 +77,11 @@ pub(super) fn display(message: String) -> String {
     while let Some((before, rest)) = text.split_once(PREFIX) {
         out.push_str(before);
         if let Some((name, after)) = split_symbol(rest) {
-            out.push_str(name.strip_prefix(STANDARD).unwrap_or(name));
+            if let Some(path) = name.strip_prefix(PACKAGE) {
+                out.push_str(&path.replace("_p", ".").replace("_d", "-").replace("_u", "_"));
+            } else {
+                out.push_str(name.strip_prefix(STANDARD).unwrap_or(name));
+            }
             out.push('.');
             text = after;
             continue;
@@ -141,7 +149,8 @@ fn valid(name: &str) -> bool {
         )
 }
 
-fn header(words: &[String], file: usize, interfaces: &[&str]) -> Checked<Header> {
+fn header(words: &[String], file: usize, interfaces: &[&str], packages: &super::package_scope::Packages,
+          scope: &super::package_scope::Modules, owner: &str) -> Checked<Header> {
     let at = |n| word(words, n);
     let mut h = Header::default();
     let mut names = BTreeSet::new();
@@ -157,7 +166,7 @@ fn header(words: &[String], file: usize, interfaces: &[&str]) -> Checked<Header>
         if at(2) != ";" {
             return Err((file, 2, "expected ; after module name".into()));
         }
-        h.namespace = at(1).to_owned();
+        h.namespace = scope.namespace(owner, at(1));
         h.omit.extend(0..3);
         i = 3;
     }
@@ -165,11 +174,15 @@ fn header(words: &[String], file: usize, interfaces: &[&str]) -> Checked<Header>
         let start = i;
         let kind = at(i + 1);
         if kind == "local" {
-            let name = at(i + 2);
+            let key = (at(i + 3) == ".").then(|| at(i + 2));
+            let pos = i + if key.is_some() { 4 } else { 2 };
+            let name = at(pos);
             if !valid(name) {
-                return Err((file, i + 2, "expected a local module name".into()));
+                return Err((file, pos, "expected a local module name".into()));
             }
-            i += 3;
+            let resolved = scope.resolve(packages, owner, key, name)
+                .map_err(|reason| (file, i + 2, reason))?;
+            i = pos + 1;
             let alias = if at(i) == "as" {
                 i += 2;
                 at(i - 1)
@@ -187,7 +200,7 @@ fn header(words: &[String], file: usize, interfaces: &[&str]) -> Checked<Header>
                 return Err((file, i, "expected ; after local import".into()));
             }
             h.imports
-                .insert(alias.to_owned(), (name.to_owned(), start + 2));
+                .insert(alias.to_owned(), (resolved, pos));
             i += 1;
             h.omit.extend(start..i);
         } else {
@@ -317,7 +330,8 @@ fn collect(words: &[String], file: usize, h: &mut Header, members: &mut Members)
     Ok(())
 }
 
-pub(super) fn bind(files: &mut [Source], interfaces: &[&str]) -> Checked<String> {
+pub(super) fn bind(files: &mut [Source], interfaces: &[&str], packages: &super::package_scope::Packages,
+                   scope: &super::package_scope::Modules, owners: &[&str]) -> Checked<String> {
     let application_files = files.len() - interfaces.len();
     let mut imports = String::new();
     if interfaces.is_empty() && !files.iter().any(|f| {
@@ -336,7 +350,7 @@ pub(super) fn bind(files: &mut [Source], interfaces: &[&str]) -> Checked<String>
                 format!("names beginning with {PREFIX} are reserved for local modules"),
             ));
         }
-        let mut h = header(&source.words, file, interfaces)?;
+        let mut h = header(&source.words, file, interfaces, packages, scope, owners[file])?;
         if file >= application_files {
             h.namespace = standard(interfaces[file - application_files]);
         }

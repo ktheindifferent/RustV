@@ -582,8 +582,8 @@ fn main() {
 The program prints `Score 21`. Try calling `day.bonus()` from `main.rv`.
 The compiler points to the private helper. Put `pub` before a declaration,
 including before modifiers such as `copy` or `eq`, to share it outside
-its module. Files beginning with the same module declaration can call
-each other's private helpers directly.
+its module. Files in the same package beginning with the same module
+declaration can call each other's private helpers directly.
 
 Use `use local deliveries;` to write `deliveries.score(stop)` instead.
 Each file chooses its own imports. A module name is independent of the file
@@ -594,6 +594,41 @@ the files needed for the program.
 Run `rustv run examples/modules` from a checkout for a [scoreboard](../examples/modules/main.rv)
 with two different `score` functions. Run `rustv test examples/modules`
 to see how a test inside a module exercises private helpers.
+
+### Import a module from a dependency
+
+If two libraries both declare `module config;`, select one by the key in
+your [project manifest](toolchain.md#rustv-projects). Each library can
+publish its own `pub struct Settings(int value);` and `pub fn load()`
+and keep its own `fn parse()` private.
+
+```rustv
+use local east.config as coast;
+use local "west-kit".config as hills;
+
+fn main() {
+    let first: coast.Settings = coast.load();
+    let second: hills.Settings = hills.load();
+    print(int_text(first.value + second.value));
+}
+```
+
+The first name selects a direct dependency of the importing package.
+Quote keys that contain hyphens or start with a digit. The final name
+selects a module declared by that package. Without `as`, the module name
+is the local name. Each file can choose its own aliases. You can rename
+an explicit alias in the editor without editing the manifest or library.
+
+An unqualified `use local config;` prefers a module in the current
+package. Otherwise it needs exactly one matching module among reachable
+dependencies, including transitive dependencies. Two paths to the same
+library share one type. Two copies installed in separate directories
+provide distinct types. Files without a `module` header still share the
+original global namespace. Use a named module to control exports.
+
+An explicit list of files forms a single package. To resolve dependency
+keys pass the directory or manifest. Standalone playground exports give
+colliding modules distinct local names and keep the aliases in your code.
 
 ## Inline callbacks
 

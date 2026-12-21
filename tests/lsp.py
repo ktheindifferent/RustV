@@ -1200,7 +1200,53 @@ fn main() {}"""
         assert change == dict(range=span, newText="Job"), change
         edit(124, "Job", range=span)
         assert diagnostics(124) == []
-        edit(125, 'fn main() { let n =')
+        # Same-named package imports keep independent definitions,
+        # references and local aliases. The dependency keys stay unchanged.
+        for name in ("east", "west"):
+            directory = folder / name
+            directory.mkdir()
+            (directory / "lib.rv").write_text(f"""module config;
+/// Settings from {name}.
+pub struct Settings(int number);
+fn parse(int n) -> int {{ n }}
+pub fn load(int n) -> Settings {{ Settings(parse(n)) }}
+""")
+        (folder / "RustV.toml").write_text('[dependencies]\neast = "east"\nwest = "west"\n')
+        sample = """use local east.config as east;
+use local west.config as west;
+fn main() {
+    let home: east.Settings = east.load(4);
+    let away: west.Settings = west.load(7);
+    print(int_text(home.number + away.number));
+}"""
+        edit(125, sample)
+        assert diagnostics(125) == []
+        for name, binding in [("east", "home"), ("west", "away")]:
+            dest = (folder / name / "lib.rv").as_uri()
+            hits = ask("workspace/symbol", dict(query=f"{name}.config.Settings"))
+            assert {h["name"] for h in hits} == {"Settings", "number"}, hits
+            assert {h["location"]["uri"] for h in hits} == {dest}, hits
+            for token in ("Settings", "load", "config", "number"):
+                prefix = binding if token == "number" else name
+                pos = position(sample, f"{prefix}.{token}", len(prefix) + 1)
+                params = dict(textDocument=doc, position=pos)
+                found = ask("textDocument/definition", params)
+                assert found and found["uri"] == dest, (name, token, found)
+                if token == "Settings":
+                    hover = ask("textDocument/hover", params)
+                    assert f"Settings from {name}." in hover["contents"]["value"], hover
+                    refs = ask("textDocument/references", dict(params, context=dict(includeDeclaration=True)))
+                    assert len(refs) == 4 and {r["uri"] for r in refs} == {uri, dest}, refs
+                    assert ask("textDocument/prepareRename", params) is None
+            assert at_label("prepareRename", f"{name}.Settings")["placeholder"] == name
+            changes = at_label("rename", f"{name}.Settings", newName="current")["changes"]
+            assert list(changes) == [uri] and len(changes[uri]) == 3, changes
+            assert changes[uri][0]["range"]["start"] == position(sample, f"as {name}", 3), changes
+        edits = at_label("rename", "home.number", newName="local_cfg")["changes"]
+        assert len(edits[uri]) == 2 and len(edits) == 1, edits
+        edit(126, sample.replace("west.load", "east.load"))
+        assert diagnostics(126)
+        edit(127, 'fn main() { let n =')
         shutdown()
     finally:
         if proc.poll() is None:

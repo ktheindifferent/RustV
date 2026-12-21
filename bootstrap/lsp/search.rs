@@ -5,7 +5,7 @@ use super::{
     protocol::{normalize, path, quote},
     workspace, Buffers, Result, Value,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 pub(super) fn roots(params: &Value) -> BTreeSet<PathBuf> {
@@ -39,6 +39,7 @@ pub(super) fn symbols(params: &Value, roots: &BTreeSet<PathBuf>, open: &Buffers)
             folders.insert(dir.to_owned());
         }
     }
+    let mut groups = vec![];
     for folder in folders {
         if let Ok(project) = workspace::Project::load(&folder) {
             files.extend(
@@ -48,20 +49,40 @@ pub(super) fn symbols(params: &Value, roots: &BTreeSet<PathBuf>, open: &Buffers)
                     .into_iter()
                     .map(normalize),
             );
-            files.extend(project.files.into_iter().map(normalize));
+            let selected = project.files.into_iter().map(normalize).collect::<Vec<_>>();
+            files.extend(selected.iter().cloned());
+            groups.push((project.packages, selected));
+        }
+    }
+    let docs = files
+        .into_iter()
+        .filter_map(|file| Document::read(&file, open).map(|doc| (file, doc)))
+        .collect::<BTreeMap<_, _>>();
+    let mut namespaces = BTreeMap::new();
+    for (packages, selected) in groups {
+        let scope = packages.modules(
+            selected
+                .iter()
+                .filter_map(|file| Some((file.as_path(), docs.get(file)?.namespace.as_str()))),
+        );
+        for file in selected {
+            if let Some(doc) = docs.get(&file) {
+                let ns = scope.namespace(packages.owner(&file), &doc.namespace);
+                if ns != doc.namespace {
+                    namespaces.insert(file, ns);
+                }
+            }
         }
     }
     let mut hits = vec![];
-    for file in files {
-        let Some(doc) = Document::read(&file, open) else {
-            continue;
-        };
+    for (file, doc) in &docs {
+        let ns = namespaces.get(file).unwrap_or(&doc.namespace);
         for def in &doc.definitions {
             let owner = match &def.key {
                 Key::Binding(..) | Key::Api(..) => continue,
-                Key::Module(..) => String::new(),
-                Key::Item(ns, _) => ns.clone(),
-                Key::Method(ns, ty, _) | Key::Field(ns, ty, _) | Key::Variant(ns, ty, _) => {
+                Key::Module(..) => ns.rsplit_once('.').map_or("", |(key, _)| key).to_owned(),
+                Key::Item(..) => ns.clone(),
+                Key::Method(_, ty, _) | Key::Field(_, ty, _) | Key::Variant(_, ty, _) => {
                     qualified(ns, ty)
                 }
             };

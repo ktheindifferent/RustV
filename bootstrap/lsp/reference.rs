@@ -23,17 +23,15 @@ fn target(item: &Item<'_>, names: &Targets<'_>, name: &str) -> Option<String> {
     if name == "Self" && names.contains(item.owner.as_str()) {
         return Some(item.owner.clone());
     }
-    let local = qualify(&item.doc.namespace, name);
-    if names.contains(local.as_str()) {
-        return Some(local);
-    }
     if let Some((alias, word)) = name.split_once('.') {
         if let Some((true, ns)) = item.doc.imports.get(alias) {
             let imported = qualify(ns, word);
-            if names.contains(imported.as_str()) {
-                return Some(imported);
-            }
+            return names.contains(imported.as_str()).then_some(imported);
         }
+    }
+    let local = qualify(&item.doc.namespace, name);
+    if names.contains(local.as_str()) {
+        return Some(local);
     }
     names.contains(name).then(|| name.to_owned())
 }
@@ -64,6 +62,14 @@ fn signature(item: &Item<'_>, types: &Targets<'_>) -> String {
             let word = &text[..end];
             if let Some(id) = target(item, types, word).filter(|s| s != &item.id) {
                 html.push_str(&link(&id, word));
+            } else if let Some((alias, ty)) = word.split_once('.').and_then(|(alias, ty)| {
+                let (true, ns) = item.doc.imports.get(alias)? else {
+                    return None;
+                };
+                Some((ns, ty))
+            }) {
+                let title = escape(&qualify(alias, ty));
+                html.push_str(&format!(r#"<span title="{title}">{}</span>"#, escape(word)));
             } else {
                 html.push_str(&escape(word));
             }

@@ -92,12 +92,14 @@ sources = ["src/score.rv"]
 music = { path = "../music" }
 ```
 
-Paths start at the manifest directory. Listing `sources` switches off sibling discovery. The entry is always included, even with `sources = []`. A dependency points to a local library directory or a single `.rv` file. RustV follows nested dependencies, shares duplicate sources, and reports cycles and conflicting paths. It does not download packages or run build scripts to discover source files. Use [native workspaces](#work-with-several-packages) to run a command across packages.
+Paths start at the manifest directory. Listing `sources` switches off sibling discovery. The entry is always included, even with `sources = []`. A dependency points to a local library directory or a single `.rv` file. RustV follows nested dependencies, shares duplicate sources, and reports dependency cycles. It does not download packages or run build scripts to discover source files. Use [native workspaces](#work-with-several-packages) to run a command across packages.
 
 Keep names from different libraries separate with [local modules](language.md#local-modules).
-A dependency key selects files. Import the name declared in those files with
-`use local`. For example, when the music library declares `module notes;`,
-write `use local notes as tune;` to call `tune.play()`.
+When the music library declares `module notes;`, write
+`use local music.notes as tune;` to call `tune.play()`. The shorter
+`use local notes as tune;` works for a unique module. Each package
+chooses its own dependency keys. See [package imports](language.md#import-a-module-from-a-dependency)
+for resolving two libraries with the same module and type names.
 
 ### Lock local dependencies
 
@@ -209,7 +211,7 @@ Follow **Implements** from a record or enum to a trait, or **Implemented by** to
 
 By default the reference includes shared top-level declarations and `pub` items from local modules. The application's `main` function, separate test files and dependency declarations are omitted. Use `--private` to include internal module declarations. Inspect the output before sharing it, especially comments, constant values and default arguments.
 
-A directory or `RustV.toml` selects a project. Use `--locked` to check its dependency lock. You can also pass source files explicitly. Use `--stdout` to print HTML. `--json` prints a `rustv-doc-v1` object with the project name, module descriptions and a list of declarations. Supply `-o FILE` to save either format. `--check` compares the saved file with the current sources without changing anything. It fails for a missing or outdated file. Repeated writes accept a previous RustV reference in the same format.
+A directory or `RustV.toml` selects a project. Use `--locked` to check its dependency lock. You can also pass source files explicitly. Use `--stdout` to print HTML. `--json` prints a `rustv-doc-v1` object with the project name, module descriptions and a list of declarations. Each signature that uses local imports includes an `imports` map from alias to resolved module. The HTML page identifies external types on hover. Supply `-o FILE` to save either format. `--check` compares the saved file with the current sources without changing anything. It fails for a missing or outdated file. Repeated writes accept a previous RustV reference in the same format.
 
 The JSON entries have optional `implements`, `implemented_by`, `supertraits` and `required_by` arrays. Each contains sorted, qualified declaration names. The arrays list direct links between declarations in this reference. Empty arrays are omitted. Built-in bounds such as `ord` remain in the signature. For a generic implementation, check the `impl` declaration for any additional bounds on its type arguments. The `trait` field on a method identifies its contract.
 

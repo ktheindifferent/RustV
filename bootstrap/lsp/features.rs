@@ -765,7 +765,7 @@ pub(super) fn request(
     match method {
         "textDocument/prepareRename" => Ok(super::rename::prepare(index, doc, i, &key)),
         "textDocument/rename" => {
-            super::rename::rename(index, &key, params.field("newName")?.text()?)
+            super::rename::rename(index, doc, i, &key, params.field("newName")?.text()?)
         }
         "textDocument/documentHighlight" => Ok(array(
             references(index, doc, &key, true)

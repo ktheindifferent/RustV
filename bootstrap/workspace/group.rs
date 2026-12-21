@@ -94,7 +94,13 @@ impl Project {
             .iter()
             .map(|p| p.as_os_str().to_owned())
             .collect();
-        super::super::frontend::source_check(&files, library || self.library_entry(), None, report)
+        super::super::frontend::source_check(
+            &files,
+            library || self.library_entry(),
+            None,
+            report,
+            &self.packages,
+        )
     }
 }
 
