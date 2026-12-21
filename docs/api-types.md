@@ -1059,6 +1059,22 @@ Each path includes the supplied directory. No file metadata is queried.
 A regular file read returns `bytes data` and `option<int> age_seconds`
 observed on the open file in whole seconds.
 
+### `directory_tree.Reader`
+
+An opaque recursive cursor. Copies share a traversal position; opening a new
+reader starts at the root again.
+
+### `directory_tree.Batch`
+
+A batch contains `list<directory_tree.Entry> entries`, `int skipped` failed
+observations and `bool finished` indicating the traversal has ended.
+
+### `directory_tree.Entry`
+
+A visited item has native `path path`, `int depth` with the root at zero, and
+`text kind` (`directory`, `file`, `symlink` or `other`). Symbolic links are
+reported but not followed.
+
 ### `file_metadata.Entry`
 
 A [file entry](api/file_metadata.md) has `text kind`, `int size`,

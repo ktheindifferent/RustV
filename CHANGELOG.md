@@ -4,6 +4,8 @@
 
 ### Added
 
+- The [`directory_tree` SDK package](docs/api/directory_tree.md) walks recursive directory entries in bounded batches, reports depth and kind, and never follows symbolic links.
+
 - Development checks compare compiler stages on pushes and pull requests. The six-host SDK suite verifies offline upgrades from both 0.0.4 and 0.0.9, including recovery from a corrupt download, project output and public signatures. The public installers continue to install 0.0.9. The source replay tool compares emitted code and lint reports with a reference compiler as well as across stages.
 
 - [Task deadlines](docs/api/task.md#wait-for-readings-or-configuration) share one time budget through child tokens, blocked sends, group joins, retries and staged file publication. `task.select_pair` waits on two message types, cancellation and a timer. A losing branch leaves its message queued.
