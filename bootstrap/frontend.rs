@@ -71,7 +71,15 @@ pub(super) fn source_check(
 ) -> Result<()> {
     let mut libraries = options(library);
     compile_with_report(&load(args, buffers)?, &mut libraries, report)?;
-    entry_point(library, &libraries)
+    entry_point(library, &libraries)?;
+    if libraries.has_host_functions {
+        if let Some(report) = report {
+            report.host.set(true);
+        } else if buffers.is_none() {
+            eprintln!("note: checked RustV host declarations. Compile the host to verify their implementations.");
+        }
+    }
+    Ok(())
 }
 
 #[path = "recovery.rs"]
@@ -84,7 +92,7 @@ struct Header {
     start: usize,
     name: usize,
     open: usize,
-    method: bool,
+    owner: Option<Box<str>>,
 }
 
 pub(super) struct Body {
@@ -186,7 +194,7 @@ impl Edit {
                 start: offset + (start - first),
                 name: offset + (symbol.first - first) + 1,
                 open: offset + (body.open - first),
-                method: symbol.owner != 0,
+                owner: (symbol.owner != 0).then(|| file.words[symbol.owner].as_str().into()),
             });
             interface
                 .words

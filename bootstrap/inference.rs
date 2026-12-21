@@ -358,6 +358,7 @@ pub(super) struct Graph {
     initializers: HashMap<Id, (usize, usize)>,
     deferred_fields: Vec<(usize, Id, Read)>,
     pub arguments: HashMap<(Id, String), Vec<Id>>,
+    pub instances: super::obligations::Instances,
     pub associated: HashMap<(Id, String), Id>,
     pub projection_site: usize,
     // Edges preserve source order, independently of reordered named arguments.
@@ -718,6 +719,10 @@ impl Graph {
         ) {
             self.calls.insert(edge, (call.site, declaration));
         }
+    }
+
+    pub fn has_bounds(&self) -> bool {
+        !self.bounds.is_empty()
     }
 
     pub fn bound(&mut self, site: usize, id: Id, bound: &str, definition: Option<Definition>) {
@@ -1297,7 +1302,7 @@ impl Graph {
             if self.inferred.is_some() && requirement.structural(term) {
                 let equality = matches!(requirement, Requirement::Equality);
                 let bound = if equality { "eq" } else { "<=" };
-                let Some((part, _, reason)) = rules.failure(&self.terms, &links, &self.parameters, actual, bound)
+                let Some((part, _, reason)) = rules.failure(&self.terms, &links, &self.parameters, &self.instances, actual, bound)
                     else { continue };
                 let title = if self.parameters.contains_key(&part) {
                     reason
@@ -1368,7 +1373,7 @@ impl Graph {
         }
         for (site, id, bound, definition) in &self.bounds {
             if issues.len() >= 64 { break; }
-            let Some((part, bound, reason)) = rules.failure(&self.terms, &links, &self.parameters, *id, bound) else {
+            let Some((part, bound, reason)) = rules.failure(&self.terms, &links, &self.parameters, &self.instances, *id, bound) else {
                 continue;
             };
             let found = self.describe(&links, part);

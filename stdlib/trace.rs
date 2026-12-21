@@ -94,9 +94,11 @@ pub fn at(site: Location) {
 // A scope guard across an await would stay on the thread that first polled
 // the future, then pop an unrelated caller if the task migrated.
 #[inline]
-pub async fn frame<F: Future>(mut site: Location, future: F) -> F::Output {
-    let mut pinned = std::pin::pin!(future);
-    poll_fn(|cx| {
+pub fn frame<'a, F: Future + 'a>(
+    mut site: Location,
+    mut pinned: std::pin::Pin<&'a mut F>,
+) -> impl Future<Output = F::Output> + 'a {
+    poll_fn(move |cx| {
         let guard = Frame::enter(site);
         let status = pinned.as_mut().poll(cx);
         if guard.0 {
@@ -104,7 +106,6 @@ pub async fn frame<F: Future>(mut site: Location, future: F) -> F::Output {
         }
         status
     })
-    .await
 }
 
 fn diagnostics() {

@@ -19,6 +19,14 @@
 - [Detailed file and TCP errors](docs/api/error.md#identify-a-system-failure) preserve the original cause. Use `error.kind` for portable handling and `error.os_code` for platform diagnostics. Existing calls continue to return text.
 - `rustv lint` warns about discarded results. To migrate with `--deny-warnings`, handle or propagate each failure or use `let _ = call();` for an intentional discard.
 
+- The editor and `check --fast` check generic captures, stored function inputs, spawned arguments and specialized trait implementations before a native build. For generic values moved into a task or stored closure, declare `T: send`. A library with `host fn` declarations gets a reminder to verify the host definition.
+
+### Changed
+
+- Method calls share a typed RustV representation for checking and translation. The compiler reports `E0599` for missing methods and `E0061` for incorrect argument counts at the method name.
+
+- The editor and `watch check --fast` reuse unrelated functions across record, trait and method edits. The editor waits 2 ms for an isolated change and still groups bursts of typing. The [benchmark tools](docs/toolchain.md#replay-editor-changes) report maximum edit latency and compare 100-file native builds.
+
 ## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-21
 
 ### Security

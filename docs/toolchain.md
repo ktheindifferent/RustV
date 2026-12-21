@@ -19,10 +19,17 @@ rustv watch check --fast ./app
 A single driver can check loose RustV files or discover siblings beside
 `main.rv`. For manifest and dependency lock support, keep the SDK's
 `rustv-import` tool next to the compiler. Use a full `rustv check`
-before building. That adds backend validation of host types, thread
-safety, installed packages, target restrictions and remaining type
-obligations. Inputs using `use rust`, custom SDK packages outside the
+before building. The source checker verifies method calls, specialized
+implementations and [captured RustV values](language.md#generic-constraints).
+The backend validates host types, the full future across suspension
+points, installed packages and target restrictions. Inputs using `use rust`, custom SDK packages outside the
 catalog or native Rust source files require the full check. The `--incremental-dir` option controls the native compiler cache.
+
+A library that declares `host fn` can pass its source check before a
+host exists. A successful check prints a note to compile the host.
+The JSON response includes `"requires":["host"]` and editor hover
+shows the same reminder. RustV has checked callers against the
+declaration. Only the host build can verify that its definition agrees.
 
 ### Read source diagnostics as JSON
 
@@ -389,9 +396,11 @@ word in a comment or literal text does not.
 The checker follows changes to a constant value or a type alias through
 other constants and aliases. For example, changing `WIDTH` in another file
 can affect a function returning `Row` when `type Row = array<int, WIDTH>;`.
-Unrelated functions can stay cached. Changes that reach a record, trait
-or method signature trigger a full check, as do changes to imports or
-the file list. Functions that embed files always check their inputs.
+A record field, trait or method change rechecks the affected callers,
+including uses through inferred types, inherited defaults and aliases.
+A shared name may cause extra checks. Unrelated functions can stay cached.
+Changing imports, the file list or a declaration the checker cannot
+track still triggers a full check. Functions that embed files always check their inputs.
 A failed edit leaves the last successful snapshot intact. The cache
 disappears when you stop watching.
 Use `--lib` or `--locked` as needed. The separate `--incremental-dir`
@@ -713,6 +722,21 @@ On Linux you can prefix the compiler command with `perf stat -e instructions:u`
 or `valgrind --tool=dhat`. For end-to-end edit latency, run
 `python3 tools/bench_edits.py build/rustv1` to include the editor queue,
 index and transport.
+
+Use `python3 tools/check_edit_latency.py --reference OLD_DRIVER NEW_DRIVER`
+to repeat the 468-edit benchmark with both compilers. It reports the
+median, 95th percentile and maximum and returns a failure if any edit
+on the new driver exceeds 50 ms. A document open is timed separately.
+Choose `--limit MILLISECONDS` to use a different budget.
+
+For a separate end-to-end native build comparison, run
+`python3 tools/bench_project.py --samples 5 OLD_DRIVER NEW_DRIVER`.
+Each trial generates the same 100 input files, starts with an empty
+incremental cache, rebuilds unchanged and changes one method default.
+It verifies the program's output after each build. JSON includes all
+samples and medians for elapsed milliseconds, executable bytes and peak
+memory in KiB (largest individual process on Linux and macOS, otherwise
+`null`). Use `-O` to compare optimized applications.
 
 ### Startup for short commands
 

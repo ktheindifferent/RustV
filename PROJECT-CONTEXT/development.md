@@ -14,6 +14,22 @@ reduction of exposure, not a Poppler library fix, and does not change existing
 archives. Run `python3 tests/package_engines.py` for the archive filter and
 `make check-sdk-linux-full` for the distributed archive and PDF conversion.
 
+### Editor and native build comparisons
+
+Use `python3 tools/check_edit_latency.py --reference OLD NEW` with optimized stage-one drivers. The manual run of the RustV development checks workflow builds both with Rust 1.100.1. The benchmark alternates driver order and measures six kinds of edit 78 times each. It fails if **any** development edit exceeds 50 ms. Four opens are counted separately. Push and pull request checks compare incremental diagnostics with fresh checks without imposing a wall-clock threshold.
+
+The following measurements used both source trees with rustc 1.99.0-nightly and `-Copt-level=2` for the drivers, each with its own SDK. The shared x86-64 Linux host also ran other builds. Treat elapsed time as a sample, especially the maximum, and rerun on the same host for a comparison. On the 12-file benchmark the 0.0.9 median, p95 and maximum were 26.1, 59.7 and 124.6 ms. Development measured 14.3, 29.0 and 76.1 ms. That run missed the maximum target. Repeating the full benchmark under lighter load gave 15.8, 18.7 and 43.9 ms for 0.0.9 and 8.8, 11.8 and 25.8 ms for development. All 468 development edits met the budget on that run. Reading plain UTF-8 runs in the JSON transport reduced the instruction count for a 70-edit constant stream from 525 to 482 million.
+
+`python3 tools/bench_project.py --samples 5 OLD NEW` alternates the drivers and validates the result of all 30 executions. The 100-file project has 99 records and methods plus the entry point. Each trial uses its own incremental directory. The table shows medians for ordinary builds on 2026-12-21. Peak memory is the largest individual process in the build, measured in KiB.
+
+| Build | 0.0.9 ms | 0.1.0-dev ms | 0.0.9 peak KiB | 0.1.0-dev peak KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Cold | 4,113 | 5,329 | 383,684 | 459,180 |
+| Unchanged | 1,505 | 1,350 | 330,644 | 357,496 |
+| Changed method default | 1,521 | 1,605 | 359,000 | 337,040 |
+
+The executables measured 5,749,296 bytes on 0.0.9 and 6,267,960 bytes on development. The initial version of source tracing produced 6,944,736 bytes. For functions with no suspension point, keep the frame on the stack. When the generated body can suspend, pin the future at the call site and install a fresh frame for each poll. Recheck panic locations and task migration with `python3 tests/runtime_sites.py`.
+
 ## 0.0.9 release
 
 The Unix installer and documented download command put `curl -q` first to ignore user curl configuration that could weaken transport verification. The installer also removes `TAR_OPTIONS` in its extraction subprocess. `python3 tests/installer_download.py` checks both without network access.

@@ -1078,7 +1078,18 @@ RustV checks bounds on a call once its argument and return types are
 known. A record with a method called `score` still needs an explicit
 `impl Scored` to satisfy `T: Scored`. When a type fails a bound, look
 for the argument location and the declaration named in the diagnostic.
-The native backend checks thread safety and host-specific requirements.
+A specialized implementation such as `impl Score for Reading<int>`
+satisfies the bound only for the declared receiver. The checker also
+follows nested and repeated parameters in the implementation.
+
+A stored closure captures a snapshot of each outer value it reads.
+RustV checks the `send` bound at that use, including values held in
+records, tuples, arrays and lists. The arguments of an asynchronous
+stored function also move into its future. If a generic helper fails
+this check, add `T: send` or pass a borrowed callback when the callee
+can finish the work before it returns. An inline `defer` stays in the
+current scope. The backend still checks the complete future, including
+host values kept across suspension points.
 
 The same bounds apply when a type appears in a field, a callback, a
 function signature or an implementation. For example, after

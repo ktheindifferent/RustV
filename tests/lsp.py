@@ -264,7 +264,8 @@ fn main() { let ch: task.Channel = loop {}; }
             assert channel["additionalTextEdits"][0]["newText"] == "use std task;\n", channel
             for word, part in (("Summary>", "int count"), ("Line {", "f64 slope"),
                                ("Line(", "stats.Line("), ("Graph<int>", "graph.Graph<K: ord>"),
-                               ("count(n)", "host fn count(int input) -> int")):
+                               ("count(n)", "host fn count(int input) -> int"),
+                               ("count(n)", "Compile the host")):
                 hover = ask("textDocument/hover", dict(textDocument=doc, position=position(sample, word, 1)))
                 assert hover and part in hover["contents"]["value"], (word, hover)
             if cli.catalog and not manual.exists():
