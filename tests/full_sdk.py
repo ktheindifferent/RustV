@@ -16,6 +16,7 @@ tests = Path(__file__).resolve().parent
 with tarfile.open(archive, "r|gz") as package:
     for member in package:
         if member.name.startswith("engines/"):
+            assert member.name.rstrip("/") not in {"engines/usr/bin/pdfdetach", "engines/bin/pdfdetach"}, member.name
             assert not member.isdev() and not member.mode & 0o6000, member.name
             assert not any(key.startswith("SCHILY.xattr.") for key in member.pax_headers), member.name
             assert member.pax_headers.get("hdrcharset") != "BINARY", member.name
@@ -23,6 +24,9 @@ with tarfile.open(archive, "r|gz") as package:
 with tempfile.TemporaryDirectory(prefix="rustv-sdk-release-") as temp:
     sdk = Path(temp)
     subprocess.run(["tar", "-xzf", archive, "-C", sdk], check=True)
+    assert (sdk / "engines/usr/bin/pdftotext").is_file()
+    assert not (sdk / "engines/usr/bin/pdfdetach").exists()
+    assert not (sdk / "engines/bin/pdfdetach").exists()
     # Long paths and non-ASCII names from the image must also stay under engines/.
     engine_roots = {entry.name for entry in (sdk / "engines").iterdir()}
     misplaced = {entry.name for entry in sdk.iterdir()} & engine_roots

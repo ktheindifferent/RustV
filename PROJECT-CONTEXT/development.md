@@ -6,6 +6,14 @@ RustV [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) is t
 
 Development builds use `0.1.0-dev`. Keep the public installers, downloads and published manual on 0.0.9 throughout development. [Verification](verification.md#language-and-offline-upgrade-checks) covers both the original upgrade fixture and the last stable SDK. Compare the 0.0.9 release using `python3 tools/check_compatibility.py --revision v0.0.9 --reference previous/rustv1 --lint`. Keep development commits separate from release publication.
 
+The full Linux SDK packager excludes `usr/bin/pdfdetach` and its `bin` alias
+because the 0.0.9 Debian bundle includes a version affected by
+[CVE-2026-131842](https://security-tracker.debian.org/tracker/CVE-2026-131842).
+`stdlib/modules/document.rs` uses `pdftotext`, not `pdfdetach`. This is a
+reduction of exposure, not a Poppler library fix, and does not change existing
+archives. Run `python3 tests/package_engines.py` for the archive filter and
+`make check-sdk-linux-full` for the distributed archive and PDF conversion.
+
 ## 0.0.9 release
 
 The Unix installer and documented download command put `curl -q` first to ignore user curl configuration that could weaken transport verification. The installer also removes `TAR_OPTIONS` in its extraction subprocess. `python3 tests/installer_download.py` checks both without network access.

@@ -14,6 +14,14 @@ the matching Rust compiler and Cargo, [SQLite](sqlite.md), [host metrics](host-m
 Native programs need the host C linker. Use a C toolchain on Linux,
 Command Line Tools on macOS or the Visual Studio C++ Build Tools on Windows.
 
+The 0.0.9 full Linux SDK includes a `pdfdetach` executable affected by
+[CVE-2026-131842](https://security-tracker.debian.org/tracker/CVE-2026-131842).
+Running that utility to extract attachments from a malicious PDF can write
+outside the output directory with the invoking user's privileges. If it is not
+needed, remove `engines/usr/bin/pdfdetach` from the installed SDK.
+RustV PDF text extraction uses `pdftotext` instead. Removing the executable
+does not patch the bundled Poppler libraries or the published archive.
+
 The one-line installer checks `rustc --version` and `cargo --version`. If either
 command is unavailable, it adds the bundled toolchain to PATH. RustV always
 uses its own backend. You can run the same installer offline with the archive
