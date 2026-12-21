@@ -194,3 +194,37 @@ Wait up to `milliseconds` for a complete message. Return `none()` on timeout and
 ### `net.tcp_read_exact`
 
 Wait up to `milliseconds` for exactly `count` bytes, at most 16 MiB. A timeout returns `none()` and keeps partial bytes on the connection. A premature end is an error. Raw reads see buffered bytes first, including any unconsumed message header.
+
+## Recognize a socket failure
+
+Read from a local peer that finishes its output. A successful empty read indicates end of stream. A timed read with no data returns `none()`. Both outcomes are distinct from an error.
+
+```rustv
+use std error;
+use std net;
+
+fn main() -> result<unit> {
+    let server = net.tcp_listen("127.0.0.1:0")?;
+    let client = error.into_text(net.tcp_connect_detailed(server.address, 5000))?;
+    let some(peer) = net.tcp_accept(server, 5000)? else { return err("accept timed out"); };
+    net.tcp_finish(peer, 5000)?;
+    let data = error.into_text(net.tcp_read_detailed(client, 16, 5000))?;
+    if data == some(b"") { print("peer closed"); }
+    net.tcp_close(peer);
+    net.tcp_close(client);
+    net.listener_close(server);
+    ok(())
+}
+```
+
+```text
+peer closed
+```
+
+### `net.tcp_connect_detailed`
+
+Connect within the given number of milliseconds. Use [`error.kind`](error.md#identify-a-system-failure) to distinguish `connection_refused` from `timed_out`. The original system error stays available through the cause chain.
+
+### `net.tcp_read_detailed`
+
+Return `ok(some(bytes))` for data or end of stream and `ok(none())` for a read timeout. A locally closed connection reports `closed`. Socket read failures retain their native cause.

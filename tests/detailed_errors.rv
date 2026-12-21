@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std error;
+use std fs;
+use std io;
+use std net;
+use std task;
+use std test;
+
+fn expect_kind(error.Error issue, text kind) {
+    let labelled = error.with_code(error.context(issue, "request"), "report");
+    test.equal(error.kind(labelled), some(kind));
+    test.equal(error.kind(error.root(issue)), some(kind));
+    test.equal(error.code(labelled), some("report"));
+    test.expect(error.depth(issue) >= 2, "retain operation and cause");
+}
+
+fn main() -> result<unit> {
+    let missing = path("absent");
+    let err(problem) = io.open_detailed(missing) else { return err("missing input"); };
+    expect_kind(problem, "not_found");
+    test.expect(is_some(error.os_code(problem)), "native cause");
+    let err(old) = io.open(missing) else { return err("old input"); };
+    test.equal(error.message(error.root(problem)), old);
+    let err(no_data) = fs.read_bounded_detailed(missing, 12) else { return err("missing file"); };
+    expect_kind(no_data, "not_found");
+    test.equal(error.kind(error.new(old)), none());
+    let file = path("data");
+    let err(limit) = fs.read_bounded_detailed(file, 1) else { return err("missing limit"); };
+    expect_kind(limit, "limit_exceeded");
+    test.equal(error.os_code(limit), none());
+    test.equal(error.into_text(fs.read_bounded_detailed(file, 2))?, b"hi");
+    let input = error.into_text(io.open_detailed(file))?;
+    test.equal(error.into_text(io.read_chunk_detailed(input, 4))?, b"hi");
+    test.equal(error.into_text(io.read_chunk_detailed(input, 4))?, b"");
+    io.close(input)?;
+    let err(closed) = io.read_chunk_detailed(input, 2) else { return err("read after close"); };
+    expect_kind(closed, "closed");
+    if list_len(args()) > 0 {
+        let err(denied) = io.open_detailed(path("private")) else { return err("permission"); };
+        expect_kind(denied, "permission_denied");
+        test.expect(is_some(error.os_code(denied)), "system permission cause");
+    }
+    let target = path("target");
+    let out = error.into_text(io.stage_detailed(target))?;
+    io.write(out, b"hi")?;
+    fs.create_dirs(target)?;
+    let err(commit) = io.commit_detailed(out) else { return err("unexpected publish"); };
+    test.expect(is_some(error.os_code(commit)), "failed rename");
+    test.expect(fs.is_directory(target)?, "preserve existing directory");
+    let token = task.deadline(task.cancellation(), 0);
+    let next = error.into_text(io.stage_detailed(file))?;
+    test.expect(!error.into_text(io.commit_until_detailed(next, token))?, "expired");
+    test.equal(fs.read_bounded(file, 3)?, b"hi");
+
+    let server = net.tcp_listen("127.0.0.1:0")?;
+    let client = error.into_text(net.tcp_connect_detailed(server.address, 5000))?;
+    let some(peer) = net.tcp_accept(server, 5000)? else { return err("local accept"); };
+    test.equal(error.into_text(net.tcp_read_detailed(client, 4, 5))?, none());
+    net.tcp_write(peer, b"ok", 5000)?;
+    test.equal(error.into_text(net.tcp_read_detailed(client, 4, 5000))?, some(b"ok"));
+    net.tcp_finish(peer, 5000)?;
+    test.equal(error.into_text(net.tcp_read_detailed(client, 4, 5000))?, some(b""));
+    net.tcp_close(client);
+    let err(done) = net.tcp_read_detailed(client, 4, 5000) else { return err("socket closed"); };
+    expect_kind(done, "closed");
+    net.tcp_close(peer);
+    net.listener_close(server);
+    let refused = fs.read_text_bounded(path("endpoint"), 64)?;
+    let err(reason) = net.tcp_connect_detailed(refused, 10000) else { return err("unexpected server"); };
+    expect_kind(reason, "connection_refused");
+    test.expect(is_some(error.os_code(reason)), "connection cause");
+    print("detailed errors");
+    ok(())
+}

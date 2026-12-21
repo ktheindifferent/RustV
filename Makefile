@@ -642,6 +642,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/stats_windows.py
 	python3 tests/outcomes.py
 	python3 tests/structured_errors.py
+	python3 tests/detailed_errors.py
 	python3 tests/json_stream.py
 	python3 tests/csv_typed.py
 	python3 tests/text_storage.py

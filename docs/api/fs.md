@@ -652,3 +652,29 @@ fn main() -> result<unit> {
 Read a regular UTF-8 file or start with a missing name, call the transformation once and verify the original revision and contents again before replacing it. The same byte limit applies to input and output. Return `true` on publication and `false` for an unchanged file. On Unix existing ordinary permission bits are preserved. New files request owner-only access.
 
 A callback error, invalid text, an exceeded limit or a detected competing edit stops publication. Concurrent updates through this API in one process serialize the final check and rename. Coordinate separate processes and other writers with a shared lock. An error syncing the parent directory after the rename can mean the replacement is already visible.
+
+## Read bytes with a structured error
+
+Use `fs.read_bounded_detailed` when you need to distinguish an absent input, a permission failure and an oversized file. This example converts the error to text only at the application boundary.
+
+```rustv
+use std error;
+use std fs;
+
+fn main() -> result<unit> {
+    let work = fs.temporary()?;
+    let file = fs.join(work.path, "reading");
+    fs.create_text(file, "42")?;
+    let data = error.into_text(fs.read_bounded_detailed(file, 2))?;
+    if data == b"42" { print("two bytes"); }
+    ok(())
+}
+```
+
+```text
+two bytes
+```
+
+### `fs.read_bounded_detailed`
+
+Read at most the requested number of bytes and check for a further byte. Excess input returns `err` with [kind](error.md#identify-a-system-failure) `limit_exceeded`. On an open or read error the chain retains the system cause.

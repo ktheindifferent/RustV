@@ -3248,6 +3248,13 @@ impl Parser {
                     code.push('\n');
                     return Ok(());
                 }
+                // Ask the solver about whole discarded expressions only. A
+                // fallible argument, explicit wildcard binding or propagated
+                // result has already been handled by its surrounding syntax.
+                if self.at(";") && self.declarations.typing.graph.discarded.is_some() {
+                    let ty = self.expression_type(scope, first);
+                    self.declarations.typing.graph.discarded.as_mut().unwrap().push((first, ty));
+                }
                 // Save the discarded type separately. It must never constrain
                 // a call or turn this statement into a value during inference.
                 if self.at(";") && self.words.as_slice().get(1).is_some_and(|s| s == "}")

@@ -12,6 +12,9 @@
 
 - Native panic reports include [RustV frames and spawn sites](docs/toolchain.md#trace-a-native-failure). Use `rustv run --tasks FILE` and `rustv tasks [--json] FILE` to inspect live waits, parent tasks and queue capacity. Set `RUSTV_RAW_ERRORS=1` for the backend report.
 
+- [Detailed file and TCP errors](docs/api/error.md#identify-a-system-failure) preserve the original cause. Use `error.kind` for portable handling and `error.os_code` for platform diagnostics. Existing calls continue to return text.
+- `rustv lint` warns about discarded results. To migrate with `--deny-warnings`, handle or propagate each failure or use `let _ = call();` for an intentional discard.
+
 ## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-21
 
 ### Security

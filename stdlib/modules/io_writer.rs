@@ -2,7 +2,7 @@
 //! Atomic output in the destination directory. Dropping all handles or a
 //! failed write discards a staged file. Only commit can replace the target.
 use super::handle::Handle;
-use crate::task;
+use crate::{error::Error, task};
 use rustv_std::{prelude::TaskFuture, worker};
 use std::fs::{self, Permissions};
 use std::io::{self, Write};
@@ -23,12 +23,16 @@ fn parent(path: &Path) -> &Path {
 }
 
 impl Staged {
-    fn begin(target: PathBuf) -> Result<Self, String> {
+    fn begin(target: PathBuf) -> Result<Self, Error> {
         let permissions = match fs::symlink_metadata(&target) {
             Ok(meta) if !meta.is_file() => {
-                return Err(format!(
-                    "refusing to replace a non-regular file: {}",
-                    target.display()
+                return Err(Error::failure(
+                    "stage output",
+                    "invalid_target",
+                    format!(
+                        "refusing to replace a non-regular file: {}",
+                        target.display()
+                    ),
                 ));
             }
             Ok(meta) => {
@@ -42,10 +46,10 @@ impl Staged {
                 Some(permissions)
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(Error::native("inspect output", e)),
         };
-        let temp =
-            crate::output_file::temporary(parent(&target), 0o600).map_err(|e| e.to_string())?;
+        let temp = crate::output_file::temporary(parent(&target), 0o600)
+            .map_err(|e| Error::native("stage output", e))?;
         Ok(Self {
             target,
             temp,
@@ -53,25 +57,38 @@ impl Staged {
         })
     }
 
-    fn commit(mut self, token: Option<&task::Cancellation>) -> Result<bool, String> {
-        self.temp.flush().map_err(|e| e.to_string())?;
+    fn commit(mut self, token: Option<&task::Cancellation>) -> Result<bool, Error> {
+        self.temp
+            .flush()
+            .map_err(|e| Error::native("flush output", e))?;
         if let Some(mode) = self.permissions {
             self.temp
                 .as_file()
                 .set_permissions(mode)
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| Error::native("restore output permissions", e))?;
         }
-        self.temp.as_file().sync_all().map_err(|e| e.to_string())?;
+        self.temp
+            .as_file()
+            .sync_all()
+            .map_err(|e| Error::native("sync output", e))?;
         // The last cancellation point precedes the atomic rename. Once
         // handed to the OS, replacement and directory sync must finish.
         if token.is_some_and(|stop| stop.stopped()) {
             return Ok(false);
         }
-        self.temp.persist(&self.target).map_err(|e| e.to_string())?;
+        self.temp
+            .persist(&self.target)
+            .map_err(|e| Error::system("replace output", e.to_string(), e.error))?;
         #[cfg(unix)]
         fs::File::open(parent(&self.target))
             .and_then(|dir| dir.sync_all())
-            .map_err(|e| format!("file replaced but directory sync failed: {e}"))?;
+            .map_err(|e| {
+                Error::system(
+                    "sync output directory",
+                    format!("file replaced but directory sync failed: {e}"),
+                    e,
+                )
+            })?;
         Ok(true)
     }
 }
@@ -99,14 +116,23 @@ impl Writer {
         }
     }
 
-    fn close(&self, publish: bool) -> Result<(), String> {
+    fn staged(state: &Handle<Staged>) -> Result<Staged, Error> {
+        state
+            .take()
+            .map_err(|e| Error::failure("close output", "invalid_input", e))?
+            .ok_or_else(|| Error::failure("close output", "closed", "output already closed"))
+    }
+
+    fn close(&self, publish: bool) -> Result<(), Error> {
         if let Some(state) = &self.0 {
-            let staged = state.take()?.ok_or("output already closed")?;
+            let staged = Self::staged(state)?;
             if publish {
                 staged.commit(None)?;
             }
         } else if publish {
-            io::stdout().flush().map_err(|e| e.to_string())?;
+            io::stdout()
+                .flush()
+                .map_err(|e| Error::native("flush output", e))?;
         }
         Ok(())
     }
@@ -117,6 +143,10 @@ pub async fn rv_stdout() -> Writer {
 }
 
 pub fn rv_stage(file: PathBuf) -> TaskFuture<Result<Writer, String>> {
+    Box::pin(async move { rv_stage_detailed(file).await.map_err(Error::plain) })
+}
+
+pub fn rv_stage_detailed(file: PathBuf) -> TaskFuture<Result<Writer, Error>> {
     Box::pin(worker(move || {
         let staged = Staged::begin(file)?;
         Ok(Writer(Some(Handle::new(staged))))
@@ -136,11 +166,15 @@ pub fn rv_flush(output: Writer) -> TaskFuture<Result<(), String>> {
 }
 
 pub fn rv_commit(output: Writer) -> TaskFuture<Result<(), String>> {
+    Box::pin(async move { rv_commit_detailed(output).await.map_err(Error::plain) })
+}
+
+pub fn rv_commit_detailed(output: Writer) -> TaskFuture<Result<(), Error>> {
     Box::pin(worker(move || output.close(true)))
 }
 
 pub fn rv_discard(output: Writer) -> TaskFuture<Result<(), String>> {
-    Box::pin(worker(move || output.close(false)))
+    Box::pin(worker(move || output.close(false).map_err(Error::plain)))
 }
 
 pub async fn rv_with_writer<T>(
@@ -169,9 +203,26 @@ pub fn rv_commit_until(
     output: Writer,
     token: task::Cancellation,
 ) -> TaskFuture<Result<bool, String>> {
+    Box::pin(async move {
+        rv_commit_until_detailed(output, token)
+            .await
+            .map_err(Error::plain)
+    })
+}
+
+pub fn rv_commit_until_detailed(
+    output: Writer,
+    token: task::Cancellation,
+) -> TaskFuture<Result<bool, Error>> {
     Box::pin(worker(move || {
-        let state = output.0.ok_or("commit_until needs a staged file")?;
-        let staged = state.take()?.ok_or("output already closed")?;
+        let state = output.0.ok_or_else(|| {
+            Error::failure(
+                "commit output",
+                "invalid_input",
+                "commit_until needs a staged file",
+            )
+        })?;
+        let staged = Writer::staged(&state)?;
         if token.stopped() {
             return Ok(false);
         }

@@ -344,6 +344,7 @@ pub(super) struct Graph {
     // Binding token to inference ID. Resolve only after the last constraint,
     // when later uses may have supplied missing generic arguments.
     pub(super) locals: Option<BTreeMap<usize, Id>>,
+    pub discarded: Option<Vec<(usize, Id)>>,
     inferred: Option<Vec<(usize, Id, Need)>>,
     empty_options: HashMap<Id, EmptyOption>,
     terms: Terms,
@@ -394,6 +395,12 @@ pub(super) struct Issue {
 }
 
 impl Graph {
+    pub fn discarded_results(&self, links: &[Id]) -> Vec<usize> {
+        self.discarded.iter().flatten().filter_map(|&(token, id)| {
+            (id != UNKNOWN && self.terms.at(root(links, id)).name == "result").then_some(token)
+        }).collect()
+    }
+
     pub fn local(&mut self, token: usize, id: Id) {
         if let Some(locals) = &mut self.locals { locals.insert(token, id); }
     }
@@ -1166,7 +1173,7 @@ impl Graph {
         on_solved: impl FnOnce(&Graph, &[Id]),
     ) -> Vec<Issue> {
         if self.edges.is_empty() && self.requirements.is_empty() && self.notes.is_empty() && self.bounds.is_empty()
-            && self.expansion_limit.is_none()
+            && self.expansion_limit.is_none() && self.discarded.as_ref().is_none_or(Vec::is_empty)
             && self.inferred.as_ref().is_none_or(Vec::is_empty) && self.empty_options.is_empty()
             && self.locals.as_ref().is_none_or(|locals| locals.values().all(|&id| id == UNKNOWN)) {
             return vec![];

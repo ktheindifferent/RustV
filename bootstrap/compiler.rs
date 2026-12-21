@@ -307,6 +307,7 @@ struct Libraries {
     complete_types: bool,
     // Requested only for explicit type reports and editor inlay hints.
     local_types: Option<std::collections::BTreeMap<std::path::PathBuf, inference::LocalTypes>>,
+    discarded_results: Option<std::collections::BTreeMap<std::path::PathBuf, Vec<usize>>>,
     frontend_only: bool,
     // A host must be supplied explicitly, or by the consumer of an emitted module.
     host_declarations: bool,
@@ -568,6 +569,9 @@ fn compile_file(
     if libraries.complete_types && !libraries.for_cargo && !declarations.typing.opaque_imports {
         declarations.typing.graph.require_types();
     }
+    if libraries.discarded_results.is_some() {
+        declarations.typing.graph.discarded = Some(Vec::new());
+    }
     let mut parser = Parser {
         flow: flow::Flow::default(),
         declarations: std::mem::take(declarations),
@@ -768,6 +772,11 @@ fn compile_file(
         (!libraries.frontend_only).then_some(&mut parser.closure_inputs), methods::ReceiverCheck {
             methods: &declarations.methods, contracts: &declarations.contracts, namespace: &declarations.namespace,
         });
+    if let Some(map) = &mut libraries.discarded_results {
+        let positions = declarations.typing.discarded_results.drain(..)
+            .filter_map(|token| starts.get(token).copied()).collect();
+        map.insert(input.to_owned(), positions);
+    }
     let mut items = items;
     if !parser.closure_inputs.is_empty() {
         parser.closure_inputs.apply(&mut items, |_, _| {});

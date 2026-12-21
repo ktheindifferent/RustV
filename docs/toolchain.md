@@ -221,6 +221,8 @@ rustv fix
 
 `rustv lint` checks the selected sources and reports unused imports, local bindings, unnecessary `mut` and unused private functions. It also flags statements after an unconditional exit, assignment of a variable to itself, constant conditions and redundant boolean tests. A name beginning with `_` marks an intentionally unused binding. The analysis keeps uncertain uses and never deletes a function. Use `rustv check` for the full native type check.
 
+Since 0.1.0-dev a statement such as `io.open(file);` produces `unused-result`. Propagate with `?` or handle both cases. To intentionally ignore the whole result write `let _ = io.open(file);`. Review this choice before migrating a project that uses `--deny-warnings`. `rustv fix` leaves these sites alone.
+
 Warnings include a file, line and column. `--json` returns an array with `path`, one-based `line` and `column`, `code`, `message` and `fixable`. Columns count Unicode characters. Use `--deny-warnings` to make warnings fail the command.
 
 `rustv fix --dry-run` previews verified edits. `--check` also exits unsuccessfully when edits are available. Running `rustv fix` applies those edits. It can insert a missing semicolon before another statement, add a missing standard import, accept a compiler spelling hint for a standard module or operation, remove an unused import or `mut`, prefix an unused local with `_` and simplify conditions such as `if ready == false`. Initializers still run. The command leaves ambiguous cases, self-assignments, unreachable code and constant conditions for review.

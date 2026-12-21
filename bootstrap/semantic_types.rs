@@ -504,6 +504,7 @@ pub(super) struct Types {
     active: HashMap<String, Id>,
     pending_methods: Vec<PendingMethod>,
     pub graph: Graph,
+    pub discarded_results: Vec<usize>,
     pub rules: Rules,
     pub standalone: bool,
 }
@@ -868,6 +869,9 @@ impl Types {
             self.model.read(graph, pos, id, field)
         }, |graph, links| {
             if let Some(inputs) = inputs { inputs.resolve(&self.model, graph, links); }
+            if graph.discarded.is_some() {
+                self.discarded_results = graph.discarded_results(links);
+            }
         })
     }
 

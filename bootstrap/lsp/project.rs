@@ -68,6 +68,10 @@ impl Project {
     }
 
     pub fn analyze(&self) -> Result<()> {
+        self.analyze_results(false).map(drop)
+    }
+
+    pub fn analyze_results(&self, lint: bool) -> Result<BTreeMap<PathBuf, Vec<usize>>> {
         let sources = self
             .index
             .paths
@@ -76,9 +80,11 @@ impl Project {
             .collect::<Vec<_>>();
         let mut libraries = super::super::Libraries {
             complete_types: true,
+            discarded_results: lint.then(BTreeMap::new),
             origins: Some(super::super::diagnostics::Sources::default()),
             ..Default::default()
         };
-        super::super::compile_sources(&sources, &mut libraries).map(|_| ())
+        super::super::compile_sources(&sources, &mut libraries)?;
+        Ok(libraries.discarded_results.unwrap_or_default())
     }
 }

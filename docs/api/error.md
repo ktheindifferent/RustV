@@ -184,3 +184,45 @@ Call the description function exactly once on failure and wrap the structured ca
 ### `error.into_text`
 
 Convert a structured failure into the same text as `error.report`. Success keeps the payload. Inspect codes or locations before this conversion if you need them.
+
+## Identify a system failure
+
+Use `error.kind` for a portable decision. A caller can attach its own message or code without losing the original operating system failure.
+
+```rustv
+use std error;
+use std fs;
+use std io;
+
+fn main() -> result<unit> {
+    let work = fs.temporary()?;
+    if let err(cause) = io.open_detailed(fs.join(work.path, "input")) {
+        let issue = error.context(cause, "Opening readings");
+        let _native = error.os_code(issue);
+        if error.kind(issue) == some("not_found") {
+            print("missing input");
+        } else {
+            return err(error.report(issue));
+        }
+    }
+    ok(())
+}
+```
+
+```text
+missing input
+```
+
+### `error.kind`
+
+Return the first system or library failure kind in the chain. A plain application error has `none()`. Use `error.code` for your own labels.
+
+- File operations can report `not_found`, `permission_denied`, `already_exists`, `is_directory`, `not_directory`, `read_only`, `storage_full` or `invalid_target`.
+- Socket operations can report `connection_refused`, `connection_reset`, `connection_aborted`, `not_connected`, `address_in_use`, `address_unavailable` or `broken_pipe`.
+- Other kinds include `closed`, `limit_exceeded`, `timed_out`, `invalid_input`, `invalid_data`, `would_block`, `write_zero`, `interrupted`, `unsupported`, `unexpected_eof`, `out_of_memory` and `other`.
+
+These spellings are stable. Different systems may classify the same failure differently. Include a fallback for unrecognized kinds.
+
+### `error.os_code`
+
+Return the operating system's original number when available. This number is platform specific. A library check, such as a file exceeding a requested limit, has no native number.
