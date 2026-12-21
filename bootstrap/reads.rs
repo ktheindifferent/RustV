@@ -11,6 +11,27 @@ pub(super) struct Reads<'a> {
 }
 
 impl Reads<'_> {
+    // Only a complete loop over immutable text can keep a borrow alive
+    // across the body. A mutable source needs its original snapshot even
+    // if the first write occurs in a callback or after an early continue.
+    pub(super) fn text_loop(&self, target: &str, words: &[String]) -> Option<String> {
+        let iterator = match target {
+            "rustv_modules::text::rv_codepoints" | "rustv_modules::text::rv_iter_codepoints" => {
+                "chars().map(u64::from)"
+            }
+            "rustv_modules::text::rv_lines" | "rustv_modules::text::rv_iter_lines" => {
+                "lines().map(str::to_owned)"
+            }
+            "rustv_modules::text::rv_iter_words" => "split_whitespace().map(str::to_owned)",
+            _ => return None,
+        };
+        if !matches!(self.scope.bindings.get(words.first()?), Some(super::Binding::Immutable)) {
+            return None;
+        }
+        let place = self.scope.simple_place(words)?;
+        Some(format!("String::as_str(&{place}).{iterator}"))
+    }
+
     // A known list may be inspected in place. Reuse the normal checked
     // index operation and evaluate it once, in source order. A slice or
     // an unknown receiver (including a native view) needs ordinary lowering.
