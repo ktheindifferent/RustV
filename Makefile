@@ -31,7 +31,7 @@ COMPILER_SOURCES += core/geo.rv core/pcm.rv stdlib/modules/geo_types.rs stdlib/m
 COMPILER_SOURCES += core/resample.rv stdlib/modules/resample_types.rs
 COMPILER_SOURCES += stdlib/modules/seeded.rs
 COMPILER_SOURCES += bootstrap/byte_search.rs stdlib/modules/bytes.rs stdlib/modules/byte_runs.rs stdlib/modules/byte_segments.rs
-COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs
+COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs bootstrap/lengths.rs
 COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/error.rs stdlib/modules/option_values.rs stdlib/modules/result_values.rs core/option.rv core/result.rv
 COMPILER_SOURCES += bootstrap/starters.rs bootstrap/exercises.rs $(wildcard examples/lantern/*.rv examples/lantern/*.json)
 COMPILER_SOURCES += $(wildcard docs/tutorials/*.rv docs/tutorials/*.json docs/tutorials/ferry/* docs/tutorials/post/*)
@@ -438,6 +438,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/bit_updates.py
 	python3 tests/widths.py
 	python3 tests/arrays.py
+	python3 tests/const_lengths.py
 	python3 tests/syntax.py
 	python3 tests/generic_bounds.py
 	python3 tests/spelling.py

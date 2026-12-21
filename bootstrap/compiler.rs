@@ -2,6 +2,7 @@
 mod abi;
 mod assets;
 mod constants;
+mod lengths;
 mod declarations;
 mod literals;
 mod modules;
@@ -450,7 +451,8 @@ fn compile_units<S: AsRef<str>>(
         let mut predicates = false;
         for window in file.words.windows(3) {
             predicates |= window[0] == "where";
-            fixed_types |= window[0] == "array" && window[1] == "<";
+            fixed_types |= window[0] == "array" && window[1] == "<"
+                || matches!(window[0].as_str(), "<" | ",") && window[1] == "const";
             if index >= application_files && window[0] == "trait" {
                 declarations.contracts.exported.insert(modules::symbol(module, &window[1]));
             } else if window[0] == "pub" && window[1] == "trait" {

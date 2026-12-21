@@ -504,15 +504,16 @@ pub(super) fn fold_arrays(sources: &mut [Source]) -> Checked<Values> {
     #[cfg(rv_scanner)]
     use super::scanner::array_lengths;
     let values = fold(sources)?;
+    let params = super::lengths::Index::read(sources)?;
     for (file, source) in sources.iter_mut().enumerate() {
         let ranges = array_lengths(&mut source.words);
-        if ranges.is_empty() { continue; }
-        let mut last = 0;
         let mut lengths = BTreeMap::new();
+        params.arguments(file, &source.words, &values, &mut lengths)?;
+        if ranges.is_empty() && lengths.is_empty() { continue; }
+        let mut last = 0;
         for (start, end) in ranges {
             if start < last { return Err((file, start, "overlapping array lengths".into())); }
-            let size = array_length(&source.words[start..end], &values)
-                .map_err(|message| (file, start, message))?;
+            let size = params.resolve(file, start, &source.words[start..end], &values, false)?;
             lengths.insert(start, (end, size));
             last = end;
         }
@@ -520,7 +521,7 @@ pub(super) fn fold_arrays(sources: &mut [Source]) -> Checked<Values> {
         let mut iter = words.into_iter().enumerate();
         while let Some((i, word)) = iter.next() {
             if let Some((end, size)) = lengths.remove(&i) {
-                source.words.push(size.to_string());
+                source.words.push(size);
                 if end > i + 1 { iter.nth(end - i - 2); }
             } else {
                 source.words.push(word);

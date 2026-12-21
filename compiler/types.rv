@@ -73,6 +73,11 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
     }
     if start >= end { return type_name_at(tokens, start); }
     let mut name = tokens[start];
+    if text_byte_at(name, 0) == 64 && text_byte_at(name, 1) == 35 {
+        let size = text_replace(name, "@#", "");
+        let code = if decimal_length(size) { size } else { "rv_" + size };
+        return ParsedType(code, start + 1, "");
+    }
     if name == "fn" {
         let mut cursor = start + 1;
         if cursor >= end || tokens[cursor] != "(" { return expected_type_token(tokens, cursor, "("); }
@@ -139,10 +144,13 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
             if pos >= end || tokens[pos] != "," { return expected_type_token(tokens, pos, ","); }
             pos += 1;
             if pos >= end { return ParsedType("", pos, "unexpected end of file"); }
-            if !decimal_length(tokens[pos]) {
+            if text_byte_at(tokens[pos], 0) == 64 {
+                second = text_replace(tokens[pos], "@#", "rv_");
+            } else if decimal_length(tokens[pos]) {
+                second = tokens[pos];
+            } else {
                 return ParsedType("", pos + 1, "an array length must be a constant int");
             }
-            second = tokens[pos];
             pos += 1;
         } else if map_type || (name == "result" && pos < end && tokens[pos] == ",") {
             if pos >= end || tokens[pos] != "," { return expected_type_token(tokens, pos, ","); }
@@ -267,6 +275,8 @@ fn parse_type_parameters(list<text> tokens, int start, text owner,
     }
     let mut seen = set<text>();
     while pos < end && tokens[pos] != ">" {
+        let length = tokens[pos] == "const";
+        if length { pos += 1; }
         let item = type_name_at(tokens, pos);
         if item.error != "" { return ParsedParameters(names, bounds, item.next, item.error); }
         pos = item.next;
@@ -290,7 +300,11 @@ fn parse_type_parameters(list<text> tokens, int start, text owner,
             }
         }
         push(names, text_join(["rv_", item.code], ""));
-        push(bounds, text_join(["rv_", item.code, ": Clone", bound], ""));
+        if length {
+            push(bounds, text_join(["const rv_", item.code, ": usize"], ""));
+        } else {
+            push(bounds, text_join(["rv_", item.code, ": Clone", bound], ""));
+        }
         if pos >= end || tokens[pos] != "," { break; }
         pos += 1;
     }

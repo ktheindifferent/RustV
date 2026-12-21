@@ -58,6 +58,7 @@ FIXTURES = {
     "associated_types": "7 hi 4 65 x12\n",
     "generic_traits": "#2 #3 #4 2 9\n",
     "where_clauses": "12! 6\n",
+    "const_lengths": "0 3 8 16 5\n",
     "arrays": "once\n22 255 xy\n",
     "widths": "255 -8 1014 0xff\n",
     "folding": "left\nright\ncall\n71 22 0\n",

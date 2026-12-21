@@ -190,6 +190,7 @@ fn parse(types: &str) -> Header {
     });
     let output = fields.next().unwrap_or_default();
     Header {
+        lengths: vec![],
         parameter_names: vec![],
         variables: variables.len(),
         bounds,
