@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json;
+use std csv;
+use std text;
+const START = 14;
+type Note = option<text>;
+json sparse strict struct Reading(
+    alias("humidity") alias("rh") default(START * 2) int humidity_pct,
+    default("field") Note site);
+json struct Batch(Reading current);
+json struct Old(int humidity);
+csv strict struct Row(alias("humidity") default(28) int humidity_pct,
+                      default("field") option<text> site);
+csv struct Compatible(alias("humidity") int humidity_pct);
+
+fn main() -> result<unit> {
+    let old = json.decode::<Reading>("{\"humidity\":0}")?;
+    let current = json.decode::<Reading>("{\"humidity_pct\":0,\"site\":null}")?;
+    let fresh = json.decode::<Reading>("{}")?;
+    if old.humidity_pct != 0 || old.site != some("field") || fresh.humidity_pct != 28 ||
+       current.site != none() || json.encode_record(current)? != "{\"humidity_pct\":0}" {
+        return err("JSON presence");
+    }
+    if json.decode::<Reading>("{\"rh\":1,\"site\":\"\"}")?.site != some("") ||
+       json.from_value::<Reading>(json.parse("{\"humidity\":3}")?)?.humidity_pct != 3 ||
+       json.decode::<Old>("{\"humidity\":8,\"extra\":0}")?.humidity != 8 {
+        return err("compatible");
+    }
+    let err(both) = json.decode::<Reading>("{\"humidity\":3,\"humidity_pct\":3}")
+        else { return err("duplicate JSON spelling"); };
+    let err(unknown) = json.decode::<Batch>("{\"current\":{\"extra\":0}}")
+        else { return err("unknown JSON field"); };
+    let err(wrong) = json.decode::<Batch>("{\"current\":{\"humidity\":null}}")
+        else { return err("unexpected JSON null"); };
+    if !text_contains(both, "$.humidity_pct: duplicate field") ||
+       !text_contains(unknown, "$.current.extra: unknown field") ||
+       !text_contains(wrong, "$.current.humidity: expected int") {
+        return err(f"{both} {unknown} {wrong}");
+    }
+
+    let rows = csv.decode::<Row>("humidity\n0\n")?;
+    let cells = csv.decode::<Row>("site,humidity_pct\n,0\n")?;
+    let absent = csv.decode::<Row>("site\nwest\n")?;
+    if rows[0].site != some("field") || rows[0].humidity_pct != 0 ||
+       cells[0].site != none() || cells[0].humidity_pct != 0 || absent[0].humidity_pct != 28 ||
+       csv.encode(rows)? != "humidity_pct,site\n0,field\n" ||
+       csv.decode::<Compatible>("humidity,extra\n3,x\n")?[0].humidity_pct != 3 {
+        return err("CSV presence");
+    }
+    let err(repeated) = csv.decode::<Row>("humidity_pct,humidity\n3,3\n")
+        else { return err("duplicate CSV spelling"); };
+    let err(extra) = csv.decode::<Row>("humidity,unexpected\n3,x\n")
+        else { return err("unknown CSV column"); };
+    let err(empty) = csv.decode::<Row>("site,humidity\nstation,\n")
+        else { return err("empty CSV integer"); };
+    if !text_contains(repeated, "column 2: duplicate column \"humidity_pct\"") ||
+       !text_contains(extra, "column 2: unknown field \"unexpected\"") ||
+       !text_contains(empty, "record 2 field \"humidity\"") {
+        return err(f"{repeated} {extra} {empty}");
+    }
+    print(json.encode_record(old)?);
+    print("migration ok");
+    ok(())
+}

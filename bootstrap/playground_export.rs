@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Reuse the offline manual's compiler and player. Read their JSON string
 //! assignments as data. Neither Node nor a running browser is needed.
-use super::super::{json, PlaygroundCalls};
+use super::super::{json, package_scope::Packages, PlaygroundCalls};
 use super::{encode, Libraries, Result, WebInputs, Work};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(crate) struct Playground {
     pub(crate) sources: Vec<PathBuf>,
+    pub(crate) ownership: Packages,
     entry: PathBuf,
     output: PathBuf,
     compiled: PathBuf,
@@ -75,6 +76,7 @@ impl Playground {
     pub(super) fn new(
         sdk: &Path,
         sources: Vec<PathBuf>,
+        ownership: Packages,
         entry: PathBuf,
         output: PathBuf,
         options: WebInputs,
@@ -97,6 +99,7 @@ impl Playground {
         }
         Ok(Self {
             sources,
+            ownership,
             entry,
             output,
             compiled: site.join("compiled"),

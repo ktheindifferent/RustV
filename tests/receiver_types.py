@@ -62,7 +62,7 @@ trait SizedRow {{ fn size(self, int extra) -> int; }}
     reject(work, """trait Reader: send { fn read(self) -> int; }
 struct Row(int value);
 impl Reader for Row { fn read(self) -> int { self.value } }
-fn unbounded<S>(S item) -> int {
+fn unbounded<S: send>(S item) -> int {
     let read = |x| x.read();
     read(item)
 }

@@ -2,10 +2,18 @@
 
 ## Unreleased — 0.1.0-dev
 
+### Security
+
+- Newly built full Linux SDKs omit the unused `pdfdetach` executable affected by CVE-2026-131842 in the 0.0.9 bundle. PDF text extraction continues to use `pdftotext`. The bundled Poppler libraries and previously published archives are unchanged. Remove both `engines/usr/bin/pdfdetach` and `engines/bin/pdfdetach` from an existing full SDK if they are not needed.
+
 ### Added
 
 - The opt-in [`temp_space` SDK package](docs/api/temp_space.md) creates collision-resistant temporary files and directories; Unix directories request owner-only permissions. Cloneable handles keep paths alive and remove them when the last handle is dropped.
 - Standard package checks include the `temp_space` unit tests.
+
+- Multiple synchronous modules in one Rust crate can [share a runtime](docs/embedded.md#share-a-runtime-across-modules) with `--export-runtime`, `--use-root-runtime` and `--use-runtime crate::group::rustv`. Lists, maps and sets pass between modules directly. Invalid paths and Rust keywords are rejected before writing output.
+
+- Synchronous modules can [parse numeric IPv4 and IPv6 addresses](docs/api/url.md#read-a-numeric-address) with `url.ip` and convert [UTF-16 text and positions](docs/api/unicode.md#convert-utf-16-positions). Both work in a standalone Rust host.
 
 - Development checks compare compiler stages on pushes and pull requests. The six-host SDK suite verifies offline upgrades from both 0.0.4 and 0.0.9, including recovery from a corrupt download, project output and public signatures. The public installers continue to install 0.0.9. The source replay tool compares emitted code and lint reports with a reference compiler as well as across stages.
 
@@ -14,6 +22,31 @@
 - [Virtual time](docs/toolchain.md#control-time-in-tests) lets native tests advance the scheduler, record checkpoints and replay the sequence in fresh processes. `rustv test --coverage` counts both outcomes of `if` and `?` and each `match` arm. Use `--workspace --lcov FILE` for one report and `--min-branch-coverage` for an independent threshold.
 
 - Native panic reports include [RustV frames and spawn sites](docs/toolchain.md#trace-a-native-failure). Use `rustv run --tasks FILE` and `rustv tasks [--json] FILE` to inspect live waits, parent tasks and queue capacity. Set `RUSTV_RAW_ERRORS=1` for the backend report.
+
+- [Detailed file and TCP errors](docs/api/error.md#identify-a-system-failure) preserve the original cause. Use `error.kind` for portable handling and `error.os_code` for platform diagnostics. Existing calls continue to return text.
+- `rustv lint` warns about discarded results. To migrate with `--deny-warnings`, handle or propagate each failure or use `let _ = call();` for an intentional discard.
+
+- The editor and `check --fast` check generic captures, stored function inputs, spawned arguments and specialized trait implementations before a native build. For generic values moved into a task or stored closure, declare `T: send`. A library with `host fn` declarations gets a reminder to verify the host definition.
+
+- [Generic array lengths](docs/language.md#generic-array-lengths) let functions, records, aliases, methods and implementations share a `const N` parameter. Lengths can be inferred or passed explicitly, including on a stored function.
+
+- [Private record fields](docs/language.md#private-record-fields) restrict construction and updates to the defining module. Other modules can use a public factory and accessors. Editor completion and public documentation omit private fields.
+
+- [Typed JSON and CSV migrations](docs/language.md#migrate-json-and-csv-records) accept earlier names with `alias`, apply `default` to missing fields and reject extra names with `strict`. Encoders write the declared names. CSV accepts the fixed-width integer types.
+
+- The [browser playground](docs/playground.md#understand-the-browser-target) runs the sensor peaks lesson with fixed-size arrays, generic methods, stored functions, default arguments and fixed-width integers. New examples cover checked arithmetic, shifts, conversions and bit counts.
+
+- [Package imports](docs/language.md#import-a-module-from-a-dependency) select a dependency by key, as in `use local east.config as home;`. Libraries can export distinct types with the same name, keep module helpers private and reuse dependency keys. The editor resolves each declaration and can rename an explicit alias. For an ambiguous import, qualify the module by its dependency key. Mark a shared helper `pub` and import its module when calling across packages.
+
+- [Offline libraries](docs/toolchain.md#share-a-library-offline) use `rustv library export`, `verify` and `import`. A versioned ZIP includes local dependencies, embedded files, declared assets, licenses, checksums and a relocatable lockfile. Import can verify a separate SHA-256 digest and switch versions with `--replace`. Dependency locks cover declared `assets` and `licenses`.
+
+### Changed
+
+- Direct loops over code points, lines and words can borrow immutable strings and fields. Mutable inputs keep their initial snapshot. `unicode.utf16_len` counts ASCII text in one pass.
+
+- Method calls share a typed RustV representation for checking and translation. The compiler reports `E0599` for missing methods and `E0061` for incorrect argument counts at the method name.
+
+- The editor and `watch check --fast` reuse unrelated functions across record, trait and method edits. The editor waits 2 ms for an isolated change and still groups bursts of typing. The [benchmark tools](docs/toolchain.md#replay-editor-changes) report maximum edit latency and compare 100-file native builds.
 
 ## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-21
 

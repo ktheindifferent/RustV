@@ -210,7 +210,8 @@ def main():
                 print(f"{compiler} • {args.files} files • {args.rounds} rounds • {mode}")
                 for name, samples in result.items():
                     p95 = sorted(samples)[ceil(len(samples) * 0.95) - 1]
-                    print(f"{name:12s} {median(samples):8.1f} ms median {p95:8.1f} ms p95", flush=True)
+                    print(f"{name:12s} {median(samples):8.1f} ms median {p95:8.1f} ms p95 "
+                          f"{max(samples):8.1f} ms maximum", flush=True)
 
 
 if __name__ == "__main__":

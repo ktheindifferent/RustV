@@ -255,7 +255,7 @@ Use checked conversion when a field has a smaller range than its input.
 Each function accepts any [integer width](../language.md#fixed-width-integers).
 The result is `some(value)` when the value fits and `none()` otherwise.
 
-```rustv
+```rustv playground
 fn main() -> result<unit> {
     let code = option_ok_or(to_u8(255), "invalid code")?;
     let mask = option_ok_or(to_u16(code), "invalid mask")?;
@@ -408,7 +408,7 @@ Join fields into one comma-separated record without a trailing newline. Fields c
 
 Use an [array](../language.md#fixed-size-arrays) when the number of elements is part of the value's type. Inspect a variable index with `array_get`. Convert to a list when a later step needs to grow the collection.
 
-```rustv
+```rustv playground
 fn main() -> result<unit> {
     let mut readings = array[0u16; 3];
     readings[1] = 42u16;

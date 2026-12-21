@@ -21,6 +21,7 @@ fn fail<T>(at: impl Spanned, message: &str) -> Result<T> {
     Err(Error::new(at.span(), message))
 }
 
+mod archive;
 mod bytes;
 mod constants;
 mod control;
@@ -751,6 +752,9 @@ fn translate(source: &str, selected: &BTreeSet<String>) -> Result<String> {
 }
 
 fn run() -> std::result::Result<(), String> {
+    if env::args_os().nth(1).is_some_and(|arg| arg == "--archive") {
+        return archive::run(&env::args_os().skip(2).collect::<Vec<_>>());
+    }
     if env::args_os().nth(1).is_some_and(|arg| arg == "--hash-files") {
         return manifest::hash_files();
     }

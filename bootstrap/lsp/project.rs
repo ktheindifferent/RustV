@@ -2,6 +2,7 @@
 //! A complete, read-only input set for CLI tools sharing the editor's index.
 //! A dependency may supply declarations but must never be edited as a side
 //! effect of working on its caller.
+use super::super::package_scope::Packages;
 use super::{
     index::{Document, Index},
     sdk, workspace, Result,
@@ -18,19 +19,23 @@ pub(super) struct Project {
 
 impl Project {
     pub fn load(args: &[OsString], tests: bool) -> Result<Self> {
-        let (files, count) = if let Some(project) = workspace::resolve(args)? {
+        let (files, count, ownership) = if let Some(project) = workspace::resolve(args)? {
             let extra = if tests { project.tests()? } else { vec![] };
             let mut files = project.files;
             let count = project.owned + extra.len();
             files.splice(project.owned..project.owned, extra);
-            (files, count)
+            (files, count, project.packages)
         } else {
-            (args.iter().map(PathBuf::from).collect(), args.len())
+            (
+                args.iter().map(PathBuf::from).collect(),
+                args.len(),
+                Packages::default(),
+            )
         };
-        Self::from_files(files, count)
+        Self::from_files(files, count, ownership)
     }
 
-    pub fn from_files(files: Vec<PathBuf>, count: usize) -> Result<Self> {
+    pub fn from_files(files: Vec<PathBuf>, count: usize, ownership: Packages) -> Result<Self> {
         if files.is_empty() {
             return Err("expected a RustV source or project".into());
         }
@@ -57,17 +62,21 @@ impl Project {
             documents.insert(path.clone(), doc);
             paths.push(path);
         }
-        Ok(Self {
-            index: Index {
-                files: documents,
-                owned,
-                paths,
-            },
-            original,
-        })
+        let mut index = Index {
+            files: documents,
+            owned,
+            paths,
+            ownership,
+        };
+        index.qualify();
+        Ok(Self { index, original })
     }
 
     pub fn analyze(&self) -> Result<()> {
+        self.analyze_results(false).map(drop)
+    }
+
+    pub fn analyze_results(&self, lint: bool) -> Result<BTreeMap<PathBuf, Vec<usize>>> {
         let sources = self
             .index
             .paths
@@ -76,9 +85,12 @@ impl Project {
             .collect::<Vec<_>>();
         let mut libraries = super::super::Libraries {
             complete_types: true,
+            ownership: self.index.ownership.clone(),
+            discarded_results: lint.then(BTreeMap::new),
             origins: Some(super::super::diagnostics::Sources::default()),
             ..Default::default()
         };
-        super::super::compile_sources(&sources, &mut libraries).map(|_| ())
+        super::super::compile_sources(&sources, &mut libraries)?;
+        Ok(libraries.discarded_results.unwrap_or_default())
     }
 }

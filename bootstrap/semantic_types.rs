@@ -85,8 +85,12 @@ impl Shape {
         if depth > 96 {
             return None;
         }
-        let name = words.get(*pos)?.as_str();
+        let token = words.get(*pos)?.as_str();
+        let name = token.strip_prefix("@#").unwrap_or(token);
         *pos += 1;
+        if name != token && name.parse::<u32>().is_ok() {
+            return Some(Self::Length(name.into()));
+        }
         if name == "_" {
             return Some(Self::Inferred);
         }
@@ -378,6 +382,7 @@ impl Shape {
 
 #[derive(Default)]
 struct Model {
+    fields: super::record_rules::Records,
     layouts: Vec<layout::Site>,
     type_applications: HashMap<String, Vec<trait_types::Application>>,
     associated: HashMap<String, std::collections::BTreeMap<String, Vec<String>>>,
@@ -430,8 +435,13 @@ impl Model {
             let parameters = parameters.to_vec();
             return shape.instance(graph, self, &parameters);
         };
+        if self.fields.hidden(name, short) {
+            graph.note(pos, "E0616", format!("field {short} of {name} is private"));
+            return UNKNOWN;
+        }
         let Some(index) = labels.iter().position(|label| label == field) else {
-            let choices = labels.iter().filter_map(|label| label.strip_prefix("p_"));
+            let choices = labels.iter().filter_map(|label| label.strip_prefix("p_"))
+                .filter(|label| !self.fields.hidden(name, label));
             let message = super::spelling::unknown("field", short, choices);
             graph.note(pos, "E0609", message);
             return UNKNOWN;
@@ -452,7 +462,7 @@ impl Model {
 pub(super) struct Interface {
     // A generic identity or subscript can yield a function. Its slots
     // become known only after earlier constraints have been solved.
-    pending: Id,
+    pub pending: Id,
     pub inputs: Vec<Id>,
     pub receiver: Id,
     pub output: Id,
@@ -479,6 +489,7 @@ impl std::ops::Deref for Declared {
 }
 
 struct Header {
+    lengths: Vec<usize>,
     parameter_names: Vec<String>,
     member: Option<Box<Member>>,
     variables: usize,
@@ -490,6 +501,7 @@ struct Header {
 
 struct PendingMethod {
     site: usize,
+    stored: bool,
     receiver: Id,
     slots: Vec<Id>,
     function: Id,
@@ -504,6 +516,7 @@ pub(super) struct Types {
     active: HashMap<String, Id>,
     pending_methods: Vec<PendingMethod>,
     pub graph: Graph,
+    pub discarded_results: Vec<usize>,
     pub rules: Rules,
     pub standalone: bool,
 }
@@ -590,9 +603,11 @@ impl Types {
         };
         let mut names = variables(&item[2..open]);
         let explicit = names.len();
+        let mut lengths = super::generics::length_slot(&item[2..open]).into_iter().collect::<Vec<_>>();
         let mut requirements = bounds(&item[2..open]);
         let member = owner.map(|(generics, receiver)| {
             let parameters = variables(generics);
+            if let Some(i) = super::generics::length_slot(generics) { lengths.push(explicit + i); }
             requirements.extend(bounds(generics).into_iter().map(|(slot, name)| (explicit + slot, name)));
             names.extend_from_slice(&parameters);
             let receiver = Shape::read(receiver, &names, Some(&self.imports));
@@ -643,6 +658,7 @@ impl Types {
                     },
                 },
                 header: std::rc::Rc::new(Header {
+                    lengths,
                     parameter_names: names.into_iter().take_while(|&name| name != "Self").map(str::to_owned).collect(),
                     variables: explicit,
                     bounds: requirements,
@@ -664,6 +680,23 @@ impl Types {
                 Shape::read(target, &names, Some(&self.imports)),
             ),
         );
+    }
+
+    pub fn records(&mut self) -> &mut super::record_rules::Records { &mut self.model.fields }
+
+    pub fn construction(&mut self, pos: usize, target: &str) {
+        if self.model.fields.restricted(target) {
+            let name = &target[3..];
+            self.graph.note(pos, "E0451", format!("cannot construct or update {name} outside its module because it has private fields\n  = use a public factory from the defining module"));
+        }
+    }
+
+    pub fn pattern_field(&mut self, pos: usize, target: &str, field: &str) {
+        if let Some(name) = target.strip_prefix("rv_") {
+            if self.model.fields.hidden(name, field) {
+                self.graph.note(pos, "E0616", format!("field {field} of {name} is private"));
+            }
+        }
     }
 
     pub fn record(&mut self, item: &[String], fields: Vec<String>, definition: (usize, usize)) {
@@ -718,6 +751,7 @@ impl Types {
                 Declared {
                     definition: Definition { file, offset: starts[span.name], kind: "variant" },
                     header: std::rc::Rc::new(Header {
+                        lengths: vec![],
                         parameter_names: vec![],
                         variables: variables.len(),
                         bounds: bounds(&item[2..]),
@@ -803,13 +837,17 @@ impl Types {
         self.resolve(value, &mut None)
     }
 
-    pub fn iterator_method(&mut self, target: &str, site: usize, receiver: Id) -> Result<Id, String> {
+    pub fn iterator_method(&mut self, target: &str, site: usize, receiver: Id, synchronous: bool)
+        -> Result<(Id, super::ir::MethodPlan), String> {
         let header = self.model.functions.get(target).ok_or("missing iterator method")?;
         if header.variables != 0 || !header.params.is_empty() {
             return Err("implicit iteration needs fn iter(self) without extra parameters or type arguments".into());
         }
-        let instance = self.specialize(target, Some(site), &[], receiver);
-        let output = self.resolved(instance.output);
+        let mut instance = self.method_signature(target, site, &[], receiver);
+        let value = super::ir::Value { token: site, ty: receiver };
+        let method = super::ir::Method::new(site, value, &mut instance, 0, false);
+        let call = method.start(&mut self.graph);
+        let output = self.resolved(call.result.ty);
         if let Some((name, _)) = self.graph.parts(output) {
             if !super::inference::iterable(name) {
                 let name = self.graph.parameter_name(output).unwrap_or(name);
@@ -818,16 +856,27 @@ impl Types {
         } else {
             return Err("iter(self) must return a collection or iterator".into());
         }
-        Ok(output)
+        Ok((output, method.check(0, false, false, synchronous).unwrap()))
     }
 
     // An unannotated closure may only acquire its receiver type at a
     // later call. Project the inputs and output from an unknown function
     // until we can instantiate the right method on that receiver.
-    pub fn deferred_method(&mut self, site: usize, receiver: Id, slots: Vec<Id>) -> Interface {
+    pub fn deferred_method(&mut self, site: usize, receiver: Id, slots: Vec<Id>, stored: bool) -> Interface {
         let function = self.graph.fresh();
-        self.pending_methods.push(PendingMethod { site, receiver, slots, function });
+        self.pending_methods.push(PendingMethod { site, receiver, slots, function, stored });
         self.callable(site, function)
+    }
+
+    // A bound on the receiver alone cannot make an opaque trait future
+    // Send. The declaring trait must require the same of all implementations.
+    pub fn stored_method(&mut self, target: &str, site: usize, receiver: Id) {
+        if self.graph.parameter_name(receiver).is_none() { return; }
+        let Some((owner, method)) = target.strip_prefix('@').and_then(|s| s.rsplit_once('.')) else { return };
+        if !self.rules.parents.guarantees(owner).any(|b| b == "send") {
+            self.graph.note(site, "E0277", format!(
+                "method {method} in a stored function needs a sendable future. Declare `trait {owner}: send`"));
+        }
     }
 
     fn finish_methods(&mut self, words: &[String], receivers: super::methods::ReceiverCheck<'_>) {
@@ -845,6 +894,7 @@ impl Types {
                     self.graph.parameter_name(id), self.graph.parameter_bounds(id));
                 match target {
                     Ok(target) => {
+                        if call.stored { self.stored_method(&target, call.site, id); }
                         let signature = self.specialize(&target, Some(call.site), &call.slots, id);
                         let mut parts = signature.inputs;
                         parts.push(signature.output);
@@ -863,11 +913,30 @@ impl Types {
         inputs: Option<&mut Inputs>, receivers: super::methods::ReceiverCheck<'_>) -> Vec<super::inference::Issue> {
         self.active.clear();
         self.finish_methods(words, receivers);
+        if self.graph.has_bounds() {
+            // Alias and record declarations are complete at this point.
+            // Generate templates in declaration order for reproducible IDs.
+            let mut implementations: Vec<_> = self.model.implementations.iter().collect();
+            implementations.sort_unstable_by_key(|(name, _)| *name);
+            for (owner, traits) in implementations {
+                let mut ordered: Vec<_> = traits.iter().collect();
+                ordered.sort_unstable_by_key(|(name, _)| *name);
+                for (name, instance) in ordered {
+                    let variables = (0..instance.parameters).map(|_| self.graph.fresh()).collect::<Vec<_>>();
+                    let target = instance.target.instance(&mut self.graph, &self.model, &variables);
+                    self.graph.instances.entry(owner.clone()).or_default().insert(name.clone(),
+                        super::obligations::Pattern { target, variables });
+                }
+            }
+        }
         let graph = std::mem::take(&mut self.graph);
         graph.finish(words, starts, types, &self.rules, |graph, pos, id, field| {
             self.model.read(graph, pos, id, field)
         }, |graph, links| {
             if let Some(inputs) = inputs { inputs.resolve(&self.model, graph, links); }
+            if graph.discarded.is_some() {
+                self.discarded_results = graph.discarded_results(links);
+            }
         })
     }
 
@@ -891,6 +960,7 @@ impl Types {
         if !self.model.functions.contains_key(target) && standard::header(target).is_none() {
             return UNKNOWN;
         }
+        self.construction(first, target);
         let signature = self.bind_signature(target, Some(first), slots, UNKNOWN, true);
         let mut parts = signature.inputs;
         parts.push(signature.output);
@@ -1021,7 +1091,24 @@ impl Types {
     }
 
     pub fn specialize(&mut self, target: &str, site: Option<usize>, slots: &[Id], receiver: Id) -> Interface {
-        self.bind_signature(target, site, slots, receiver, false)
+        let signature = self.bind_signature(target, site, slots, receiver, false);
+        if let Some(pos) = site {
+            if signature.receiver != UNKNOWN && signature.receiver != receiver {
+                self.graph.expect(pos, signature.receiver, receiver);
+            }
+        }
+        signature
+    }
+
+    // Stream the receiver edge through the typed method instruction. An
+    // implicit iterator or a delayed projection still binds directly above.
+    pub fn length_slot(&self, target: &str) -> Option<usize> {
+        let header = self.model.functions.get(target)?;
+        header.lengths.first().copied().filter(|slot| *slot < header.variables)
+    }
+
+    pub fn method_signature(&mut self, target: &str, site: usize, slots: &[Id], receiver: Id) -> Interface {
+        self.bind_signature(target, Some(site), slots, receiver, false)
     }
 
     fn bind_signature(
@@ -1058,7 +1145,9 @@ impl Types {
             header.parameter_names.iter().enumerate().map(|(index, name)| {
                 let bounds = header.bounds.iter().filter(|(i, _)| *i == index)
                     .map(|(_, bound)| bound.clone()).collect();
-                let id = self.graph.parameter(name, bounds);
+                let id = self.graph.parameter(name, if header.lengths.contains(&index) {
+                    super::generics::length_bounds()
+                } else { bounds });
                 if !self.model.associated.is_empty() {
                     let bounds = self.graph.parameter_bounds(id).to_vec();
                     self.model.install_members(&mut self.graph, &self.rules, id, name, &bounds);
@@ -1083,9 +1172,6 @@ impl Types {
                 }
             }
             let expected = member.receiver.instance(&mut self.graph, &self.model, &variables);
-            if let Some(pos) = site {
-                self.graph.expect(pos, expected, receiver);
-            }
             this = if expected == UNKNOWN { receiver } else { expected };
             if site.is_none() {
                 if this == UNKNOWN && matches!(member.receiver, Shape::Opaque) {

@@ -38,7 +38,7 @@ function recordJson(vm, root, pretty, invoke, at, asValue = false) {
         vm.tick(at);
         if (depth > 96) throw new Diagnostic(at, "JSON nesting exceeds 96 levels");
         if (value === null) return put("null");
-        if (typeof value === "bigint" || typeof value === "boolean" || value instanceof Signed) return put(String(value));
+        if (typeof value === "bigint" || typeof value === "boolean" || value instanceof FixedInteger) return put(String(value));
         if (typeof value === "string") return put(JSON.stringify(value));
         if (value instanceof PathValue) return put(JSON.stringify(value.name));
         if (value instanceof OrderedSet) value = value.items;
@@ -140,12 +140,15 @@ function decodeJson(vm, root, target, invoke, at) {
             if (key && (item === "true" || item === "false")) return item === "true";
             return typeof item === "boolean" ? item : invalid();
         }
-        if (name === "int" || name === "i64") {
+        if (name === "int" || name === "i64" || SMALL_INTEGERS.includes(name)) {
             const digits = key ? item : item?.integer;
             if (typeof digits !== "string" || digits.length > 20 || !/^-?(0|[1-9]\d*)$/.test(digits)) invalid();
             const n = BigInt(digits);
             if (name === "int") return n >= 0n && n <= MAX_INT ? n : invalid();
-            return n >= MIN_I64 && n <= MAX_I64 ? new Signed(n, at) : invalid();
+            if (name === "i64") return n >= MIN_I64 && n <= MAX_I64 ? new Signed(n, at) : invalid();
+            const bits = Number(name.slice(1));
+            if (n !== (name[0] === "i" ? BigInt.asIntN(bits, n) : BigInt.asUintN(bits, n))) invalid();
+            return new FixedInteger(n, at, name);
         }
         if (name === "f32" || name === "f64") {
             const n = item?.integer ?? item?.real;
@@ -199,24 +202,38 @@ function decodeJson(vm, root, target, invoke, at) {
         const generics = vm.program.dataGenerics.get(name);
         const scope = generics && new Scope(undefined, generics, args);
         const values = new Map();
+        const spellings = new Map();
+        const suffix = key => /^[a-zA-Z_]\w*$/.test(key) ? "." + key : "[" + JSON.stringify(key) + "]";
         const tuple = Array.isArray(item);
         if (tuple) {
             if (item.length !== fields.length) invalid();
             fields.forEach(({name}, i) => values.set(name, item[i]));
         } else {
             if (!item?.fields) invalid();
-            const known = new Set(fields.map(field => field.name));
-            for (const [name, value] of item.fields) {
-                if (!known.has(name)) continue;
-                if (values.has(name)) fail(path + "." + name, "duplicate field");
-                values.set(name, value);
+            const known = new Map();
+            for (const field of fields) {
+                known.set(field.name, field.name);
+                for (const old of field.aliases || []) known.set(old, field.name);
+            }
+            for (const [key, value] of item.fields) {
+                const canonical = known.get(key);
+                if (!canonical) {
+                    if (vm.program.strictRecords.has(name)) fail(path + suffix(key), "unknown field");
+                    continue;
+                }
+                if (values.has(canonical)) fail(path + "." + canonical, "duplicate field");
+                values.set(canonical, value);
+                spellings.set(canonical, key);
             }
         }
         vm.allocate(at, 32 * fields.length);
-        const record = new RecordValue(name, fields.map(({name, type}) => {
+        const record = new RecordValue(name, fields.map(({name, type, fallback}) => {
             const field = scope ? scope.resolve(type) : type;
+            if (!values.has(name) && fallback !== undefined) {
+                return [name, field.name === "option" ? some(fallback) : fallback];
+            }
             if (!values.has(name) && field.name !== "option") fail(path + "." + name, "missing field");
-            return [name, child(values.get(name) ?? null, field, "." + name)];
+            return [name, child(values.get(name) ?? null, field, suffix(spellings.get(name) || name))];
         }));
         if (generics) record.schema = {generics, fields};
         return record;

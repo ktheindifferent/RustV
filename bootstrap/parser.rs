@@ -102,11 +102,18 @@ pub(super) enum Binding {
     FrozenCallback,
 }
 
+enum ArgumentContext<'a> {
+    Ordinary,
+    Method(&'a super::ir::Method),
+    Spawn,
+}
+
 // Only a complete initializer can choose local storage. Nested
 // expressions and loop sources cannot change the binding's representation.
 enum ExpressionSite<'a> {
     Value,
-    LoopSource,
+    // A direct text read already produces the iterator for the for loop.
+    LoopSource(&'a mut bool),
     MutableInitializer { name: usize, binding: &'a mut Binding },
 }
 
@@ -283,6 +290,10 @@ struct TypeParameters {
 }
 
 impl TypeParameters {
+    fn lengths(&self) -> impl Iterator<Item = String> + '_ {
+        self.names.iter().zip(&self.bounds).filter(|(_, bound)| bound.starts_with("const "))
+            .map(|(name, _)| name[3..].to_owned())
+    }
     fn declaration(&self) -> String {
         if self.bounds.is_empty() { String::new() } else { format!("<{}>", self.bounds.join(",")) }
     }
@@ -299,6 +310,8 @@ pub(super) struct Tokens {
     literals: Vec<usize>,
     #[cfg(browser_frontend)]
     labels: Vec<(usize, usize)>,
+    #[cfg(browser_frontend)]
+    metadata: BTreeMap<usize, Vec<String>>,
 }
 
 impl From<Vec<String>> for Tokens {
@@ -312,6 +325,8 @@ impl From<Vec<String>> for Tokens {
             literals: Vec::new(),
             #[cfg(browser_frontend)]
             labels: Vec::new(),
+            #[cfg(browser_frontend)]
+            metadata: BTreeMap::new(),
         }
     }
 }
@@ -320,7 +335,7 @@ impl Tokens {
     // Send scope-dependent decisions to the browser, so set[i] is still
     // an index when the source declares a local named set. Keep offsets.
     #[cfg(browser_frontend)]
-    pub(super) fn browser_words(self) -> Vec<String> {
+    pub(super) fn browser_words(mut self, starts: &[usize]) -> super::constants::Source {
         let mut words = std::sync::Arc::unwrap_or_clone(self.all);
         for pos in self.literals {
             words[pos].insert(0, '@');
@@ -328,7 +343,19 @@ impl Tokens {
         for (pos, parameter) in self.labels {
             words[pos] = format!("@arg{parameter}");
         }
-        words
+        if self.metadata.is_empty() {
+            return super::constants::Source { words, starts: starts.to_owned() };
+        }
+        let mut marked = super::constants::Source::default();
+        for (pos, (word, &start)) in words.into_iter().zip(starts).enumerate() {
+            for marker in self.metadata.remove(&pos).into_iter().flatten() {
+                marked.words.push(marker);
+                marked.starts.push(start);
+            }
+            marked.words.push(word);
+            marked.starts.push(start);
+        }
+        marked
     }
 
     pub(super) fn tokens(&self) -> &[String] { &self.all }
@@ -422,6 +449,7 @@ pub(super) struct Probe {
 }
 
 pub(super) struct Parser {
+    pub(super) failure_code: Option<&'static str>,
     pub(super) flow: super::flow::Flow,
     pub(super) declarations: Declarations,
     pub(super) trace: Option<super::diagnostics::Trace>,
@@ -499,7 +527,7 @@ impl Parser {
 
     fn check_binding(&self, name: &str) -> Result<()> {
         if name == "defer" { return Err("defer is a reserved keyword".into()); }
-        if self.declarations.constants.contains_key(name) {
+        if self.declarations.constants.contains_key(name) || self.declarations.lengths.contains(name) {
             return Err(format!("binding {name} conflicts with a constant"));
         }
         Ok(())
@@ -646,13 +674,32 @@ impl Parser {
         let imports = self.standard.iter().chain(&self.external).chain(self.aliases.keys());
         super::spelling::unknown(kind, name, imports.map(String::as_str))
     }
+
+    fn restricted_item(&self, module: &str, item: &str) -> Option<String> {
+        if self.synchronous {
+            match module {
+                "url" if !matches!(item, "ip" | "Ip") => {
+                    return Some(format!("url.{item} is unavailable in synchronous modules\n  = only url.ip and url.Ip can be embedded"));
+                }
+                "unicode" if !matches!(item, "utf16" | "from_utf16" | "utf16_len" | "utf16_offset" | "utf16_index") => {
+                    return Some(format!("unicode.{item} is unavailable in synchronous modules\n  = only UTF-16 conversions can be embedded"));
+                }
+                _ => {}
+            }
+        }
+        if (self.synchronous || self.compiled_web) && module == "stats" && operations::native_statistics(item) {
+            return Some(format!("stats.{item} requires the native table runtime"));
+        }
+        None
+    }
+
     // Use the selected manual's actual worker operations. Resolve first
     // so a module alias or named callback gets exactly the same check.
     fn module_item(&mut self, module: &str) -> Result<String> {
         self.expect(".")?;
         let item = self.name()?;
-        if (self.synchronous || self.compiled_web) && module == "stats" && operations::native_statistics(&item) {
-            return Err(format!("stats.{item} requires the native table runtime"));
+        if let Some(message) = self.restricted_item(module, &item) {
+            return Err(message);
         }
         if self.freestanding && module == "math" && item == "fixed64" {
             return Err("math.fixed64 requires text allocation. Format the number in the host application.".into());
@@ -709,13 +756,24 @@ impl Parser {
     }
 
     fn reference_types(&mut self, range: std::ops::Range<usize>) -> Result<()> {
-        if (self.synchronous || self.compiled_web) && self.standard.contains("stats") {
+        if ((self.synchronous || self.compiled_web) && self.standard.contains("stats"))
+            || (self.synchronous && (self.standard.contains("url") || self.standard.contains("unicode")))
+        {
             for (i, path) in self.words.all[range.clone()].windows(3).enumerate() {
-                if path[1] == "." && operations::native_statistics(&path[2])
-                    && self.aliases.get(&path[0]).unwrap_or(&path[0]) == "stats"
-                {
+                if path[1] != "." { continue; }
+                let module = self.aliases.get(&path[0]).unwrap_or(&path[0]);
+                if let Some(message) = self.restricted_item(module, &path[2]) {
                     self.words.pos = range.start + i + 2;
-                    return Err(format!("stats.{} requires the native table runtime", path[2]));
+                    return Err(message);
+                }
+            }
+        }
+        if !self.declarations.lengths.is_empty() {
+            for i in range.clone() {
+                let token = &self.words.all[i];
+                if self.declarations.lengths.contains(token) {
+                    self.words.pos = i + 1;
+                    return Err(format!("const {token} is an array length, not a type"));
                 }
             }
         }
@@ -778,6 +836,11 @@ impl Parser {
         if depth > 96 {
             if !self.words.as_slice().is_empty() { self.take()?; }
             return Err("type nesting exceeds 96 levels".into());
+        }
+        if self.words.as_slice().first().is_some_and(|w| w.starts_with("@#")) {
+            let length = self.take()?;
+            let n = &length[2..];
+            return Ok(if n.parse::<u32>().is_ok() { n.to_owned() } else { format!("rv_{n}") });
         }
         if self.at("fn") {
             self.discard()?;
@@ -869,8 +932,10 @@ impl Parser {
                 self.expect("<")?;
                 let element = self.seed_type(infer, depth + 1)?;
                 self.expect(",")?;
-                let size = self.take()?;
-                if size.parse::<u32>().is_err() {
+                let mut size = self.take()?;
+                if let Some(n) = size.strip_prefix("@#") {
+                    size = format!("rv_{n}");
+                } else if size.parse::<u32>().is_err() {
                     return Err("an array length must be a constant int".into());
                 }
                 self.expect(">")?;
@@ -930,14 +995,17 @@ impl Parser {
             .collect();
         for parameter in &params.names {
             let plain = parameter.strip_prefix("rv_").unwrap();
-            if !dependencies.remove(plain) {
+            if !dependencies.remove(plain) && !words.iter().any(|t| t.strip_prefix("@#") == Some(plain)) {
                 return Err(format!("unused type parameter {plain} in alias {name}"));
             }
         }
         self.declarations.type_alias(&name, dependencies)?;
         self.expect(";")?;
         self.exports.push(format!("rv_{name}"));
-        Ok(format!("pub type rv_{name}{} = {target};\n", params.arguments()))
+        let args = params.names.iter().zip(&params.bounds).map(|(n, b)|
+            if b.starts_with("const ") { b.as_str() } else { n }).collect::<Vec<_>>();
+        let args = if args.is_empty() { String::new() } else { format!("<{}>", args.join(",")) };
+        Ok(format!("pub type rv_{name}{args} = {target};\n"))
     }
 
     fn data_field(&mut self, data: &DataProperties) -> Result<String> {
@@ -967,6 +1035,13 @@ impl Parser {
         self.declarations.type_parameters(&name, parameters.names.len());
         let declaration = parameters.declaration();
         let applied = parameters.arguments();
+        let rules = self.declarations.typing.records().schema(&name);
+        #[cfg(browser_frontend)]
+        if rules.strict {
+            self.words.metadata.entry(self.words.pos).or_default().push("@strict".into());
+        }
+        let mut defaults = String::new();
+        let mut aliases = Vec::new();
         self.expect("(")?;
         let mut fields = Vec::new();
         let mut args = Vec::new();
@@ -978,10 +1053,50 @@ impl Parser {
         while !self.at(")") {
             let start = self.words.pos;
             let ty = self.data_field(&data)?;
-            let omit = sparse && self.declarations.optional_field(&self.words.all[start..self.words.pos], &parameters.names);
+            let type_end = self.words.pos;
             let field = self.name()?;
             if !names.insert(field.clone()) {
                 return Err(format!("duplicate field {field} in {name}"));
+            }
+            let migration = rules.migrations.get(&field);
+            let default = migration.and_then(|m| m.default.as_deref());
+            let optional = (sparse || default.is_some())
+                && self.declarations.optional_field(&self.words.all[start..type_end], &parameters.names);
+            let mut attr = String::new();
+            if let Some(migration) = migration {
+                for old in &migration.aliases {
+                    attr.push_str(&format!(", alias = {old}"));
+                    aliases.push(format!("({old},{field:?})"));
+                    #[cfg(browser_frontend)]
+                    self.words.metadata.entry(start).or_default().push(format!("@alias{old}"));
+                }
+            }
+            if let Some(tokens) = default {
+                let value = super::record_rules::default_value(tokens, &self.declarations)
+                    .map_err(|error| format!("{name}.{field} needs a constant default ({error})"))?;
+                let expected = self.declarations.annotation(&self.words.all[start..type_end]);
+                let graph = &mut self.declarations.typing.graph;
+                let mut actual = graph.atom(value.ty());
+                let mut code = value.literal();
+                #[cfg(browser_frontend)]
+                self.words.metadata.entry(start).or_default().push(format!("@default{code}"));
+                let mut result = match &value {
+                    super::constants::Value::Text(_) => {
+                        code = format!("String::from({code})");
+                        "String"
+                    }
+                    super::constants::Value::Integer(_, width) => width.host(),
+                    _ => value.ty(),
+                }.to_owned();
+                if optional {
+                    actual = graph.term("option", [actual]);
+                    result = format!("Option<{result}>");
+                    code = format!("Some({code})");
+                }
+                graph.expect(start, expected, actual);
+                let helper = format!("__rv_default_{}_{name}_{}", name.len(), fields.len());
+                defaults.push_str(&format!("fn {helper}() -> {result} {{ {code} }}\n"));
+                attr.push_str(&format!(", default = {helper:?}"));
             }
             if format == Some("csv") {
                 if ty.starts_with("RvArray<") || ty.starts_with("RvBox<") || ty.starts_with("RvList<") || ty.starts_with("RvSet<") || ty.starts_with("RvMap<")
@@ -990,7 +1105,9 @@ impl Parser {
                     return Err(format!("CSV field {field} must be a scalar or optional scalar"));
                 }
                 cells.insert(format!("{ty}: rustv_modules::csv::Cell"));
-                columns.push(format!("({field:?}, <{ty} as rustv_modules::csv::Cell>::OPTIONAL)"));
+                let absent = if default.is_some() { "true".to_owned() }
+                    else { format!("<{ty} as rustv_modules::csv::Cell>::OPTIONAL") };
+                columns.push(format!("({field:?}, {absent})"));
             }
             let field = format!("p_{field}");
             if abi.is_some() {
@@ -998,8 +1115,8 @@ impl Parser {
             }
             args.push(format!("{field}: {ty}"));
             let rename = if format.is_some() {
-                let skip = if omit { ", skip_serializing_if = \"Option::is_none\"" } else { "" };
-                format!("#[serde(rename = {:?}{skip})] ", &field[2..])
+                let skip = if sparse && optional { ", skip_serializing_if = \"Option::is_none\"" } else { "" };
+                format!("#[serde(rename = {:?}{skip}{attr})] ", &field[2..])
             } else {
                 String::new()
             };
@@ -1020,14 +1137,15 @@ impl Parser {
             // Serde to infer a second bound on the same parameter is ambiguous.
             let extra = if declaration.contains("::DeserializeOwned") {
                 let bounds = parameters.names.iter().zip(&parameters.bounds)
-                    .filter(|(_, bound)| !bound.contains("::DeserializeOwned"))
+                    .filter(|(_, bound)| !bound.contains("::DeserializeOwned") && !bound.starts_with("const "))
                     .map(|(name, _)| format!("{name}: rustv_modules::serde::Deserialize<'de>"))
                     .collect::<Vec<_>>().join(",");
                 format!(", bound(deserialize = {bounds:?})")
             } else {
                 String::new()
             };
-            format!("#[derive(rustv_modules::serde::Serialize,rustv_modules::serde::Deserialize)] #[serde(crate = \"rustv_modules::serde\"{extra})] ")
+            let strict = if rules.strict { ", deny_unknown_fields" } else { "" };
+            format!("#[derive(rustv_modules::serde::Serialize,rustv_modules::serde::Deserialize)] #[serde(crate = \"rustv_modules::serde\"{extra}{strict})] ")
         } else {
             String::new()
         };
@@ -1044,7 +1162,12 @@ impl Parser {
             if columns.is_empty() { return Err("a CSV record needs at least one column".into()); }
             let bounds = cells.into_iter().collect::<Vec<_>>().join(",");
             let columns = columns.join(",");
-            format!("impl{declaration} rustv_modules::csv::Record for rv_{name}{applied} where {bounds} {{ const COLUMNS: &'static [(&'static str,bool)] = &[{columns}]; }}\n")
+            let mut input = String::new();
+            if !aliases.is_empty() {
+                input.push_str(&format!(" const ALIASES: &'static [(&'static str,&'static str)] = &[{}];", aliases.join(",")));
+            }
+            if rules.strict { input.push_str(" const STRICT: bool = true;"); }
+            format!("impl{declaration} rustv_modules::csv::Record for rv_{name}{applied} where {bounds} {{ const COLUMNS: &'static [(&'static str,bool)] = &[{columns}];{input} }}\n")
         } else {
             String::new()
         };
@@ -1064,7 +1187,7 @@ impl Parser {
         #[cfg(not(rv_scanner))]
         let record = format!("{attrs}pub struct rv_{name}{declaration} {{ {} }}\n pub {prefix}fn rv_{name}{declaration}({}) -> rv_{name}{applied} {{ rv_{name} {{ {} }} }}\n",
             fields.join(","), args.join(","), init.join(","));
-        Ok(record + &schema)
+        Ok(record + &schema + &defaults)
     }
 
     fn enumeration(&mut self, data: DataProperties) -> Result<String> {
@@ -1386,6 +1509,13 @@ impl Parser {
             inner.return_type = self.declarations.typing.graph.fresh();
             None
         };
+        // A stored asynchronous closure moves its parameters into a Send
+        // future even when there are no captures from its enclosing scope.
+        if !self.synchronous && matches!(mode, ClosureMode::Stored | ClosureMode::Job(_)) {
+            for &ty in &parts {
+                self.declarations.typing.graph.bound(first, ty, "send", None);
+            }
+        }
         parts.push(inner.return_type);
         let id = self.declarations.typing.graph.closure(first, parts);
         let body_start = self.words.pos;
@@ -1449,6 +1579,13 @@ impl Parser {
     fn arguments_for(
         &mut self, target: &str, scope: &Scope, first: usize, signature: super::semantic_types::Interface,
     ) -> Result<Arguments> {
+        self.read_arguments(target, scope, first, signature, ArgumentContext::Ordinary)
+    }
+
+    fn read_arguments(
+        &mut self, target: &str, scope: &Scope, first: usize, signature: super::semantic_types::Interface,
+        context: ArgumentContext<'_>,
+    ) -> Result<Arguments> {
         let pos = self.words.pos - 1;
         let game = matches!(target, "lantern::rv_run" | "lantern::rv_sketch");
         let lantern = self.runtime_use(target)?;
@@ -1456,6 +1593,9 @@ impl Parser {
         let standard = operations::lookup(target)?;
         let task = target.strip_prefix("rustv_modules::task::rv_");
         let job = matches!(task, Some("submit" | "fork" | "parallel_map" | "map_limit" | "try_map"));
+        if job {
+            self.declarations.typing.graph.bound(pos, signature.output, "send", signature.definition);
+        }
         let retry = matches!(task, Some("retry" | "retry_until"));
         let callback_args: &[(usize, usize)] = match &standard {
             Some(operation) => operation.callbacks,
@@ -1471,7 +1611,10 @@ impl Parser {
         self.expect("(")?;
         let mut args = Vec::new();
         let mut order = Order::default();
-        let mut call = Call::new(pos, Value { token: first, ty: signature.output });
+        let mut call = match context {
+            ArgumentContext::Method(method) => method.start(&mut self.declarations.typing.graph),
+            _ => Call::new(pos, Value { token: first, ty: signature.output }),
+        };
         if signature.output != 0 && self.declarations.constructor_fields(target).is_some() {
             self.declarations.typing.graph.constructor(first, signature.output);
         }
@@ -1486,7 +1629,10 @@ impl Parser {
                 .or_else(|| callback_args.iter()
                     .find_map(|&(index, arity)| (index == position).then_some(arity)));
             let start = self.words.pos;
-            let expected = self.declarations.typing.input(&signature, start, position);
+            let expected = match context {
+                ArgumentContext::Method(method) => method.input(&mut self.declarations.typing.graph, start, position),
+                _ => self.declarations.typing.input(&signature, start, position),
+            };
             if let Some(arity) = arity {
                 if job
                     && matches!(self.words.as_slice().first().and_then(|name| scope.bindings.get(name)), Some(Binding::Callback { .. } | Binding::FrozenCallback))
@@ -1529,7 +1675,11 @@ impl Parser {
             } else {
                 args.push(self.expression(scope, 0)?);
             }
-            let ty = if expected == 0 { 0 } else { self.expression_type(scope, start) };
+            let crosses_threads = matches!(context, ArgumentContext::Spawn) || job && arity.is_none();
+            let ty = if expected == 0 && !crosses_threads { 0 } else { self.expression_type(scope, start) };
+            if crosses_threads {
+                self.declarations.typing.graph.bound(start, ty, "send", signature.definition);
+            }
             let input = Argument { parameter: position, expected, actual: Value { token: start, ty } };
             self.declarations.typing.graph.argument(&mut call, input, signature.definition);
             if !self.at(",") {
@@ -1583,7 +1733,7 @@ impl Parser {
     // generated mutable borrow starts only once all those values are ready.
     fn place_path(&mut self, scope: &Scope, assignment: bool) -> Result<Place> {
         let local = self.name()?;
-        if self.declarations.constants.contains_key(&local) {
+        if self.declarations.constants.contains_key(&local) || self.declarations.lengths.contains(&local) {
             return Err(format!("cannot modify constant {local}"));
         }
         match scope.bindings.get(&local) {
@@ -1828,10 +1978,12 @@ impl Parser {
 
     fn framed(&mut self, pos: usize, ty: &str, body: String, scalar: bool) -> String {
         let Some(i) = self.runtime_site(pos) else { return body };
-        if scalar {
+        // No suspension in the lowered Rust block means one poll owns
+        // the whole frame. A spurious match in a string is conservative.
+        if scalar || !body.contains(".await") {
             format!("{{ let _frame = rustv_std::trace::Frame::enter(&__RUSTV_SITES[{i}]); {body} }}")
         } else {
-            format!("{{ rustv_std::trace::frame(&__RUSTV_SITES[{i}], async move {{ let __result: {ty} = {body}; __result }}).await }}")
+            format!("{{ rustv_std::trace::frame(&__RUSTV_SITES[{i}], std::pin::pin!(async move {{ let __result: {ty} = {body}; __result }})).await }}")
         }
     }
 
@@ -1988,10 +2140,10 @@ impl Parser {
             }
             return self.stored_reference(pos, target, &suffix, &slots);
         }
-        self.resolved_call(pos, target, &suffix, &slots, scope, false)
+        self.resolved_call(pos, target, &suffix, &slots, scope, None)
     }
 
-    fn named_call(&mut self, token: String, scope: &Scope, loop_source: bool) -> Result<String> {
+    fn named_call(&mut self, token: String, scope: &Scope, loop_source: Option<&mut bool>) -> Result<String> {
         if matches!(scope.bindings.get(&token), Some(Binding::FrozenCallback)) {
             return Err(format!("cannot use mutable callback {token} inside a read-only callback"));
         }
@@ -2039,7 +2191,7 @@ impl Parser {
         }
     }
 
-    fn resolved_call(&mut self, pos: usize, target: String, types: &str, slots: &[super::inference::Id], scope: &Scope, loop_source: bool) -> Result<String> {
+    fn resolved_call(&mut self, pos: usize, target: String, types: &str, slots: &[super::inference::Id], scope: &Scope, loop_source: Option<&mut bool>) -> Result<String> {
         if matches!(target.as_str(), "rv_sorted_by" | "rv_sorted_with")
             && !self.declarations.is_function(&target) && self.declarations.constructor_fields(&target).is_none()
         {
@@ -2087,8 +2239,21 @@ impl Parser {
             self.deferred_calls.insert(target.clone());
         }
         let builtin = setup.is_empty() && types.is_empty() && !omitted && direct.is_none();
+        let complete_source = loop_source.is_some() && self.at("{");
         if builtin {
             let words = &self.words.all[start..self.words.pos - 1];
+            // Custom lazy cursors still need a sequence with the Advance
+            // interface. For ordinary loops keep the checked source type
+            // for inference, but emit a borrowed Rust iterator directly.
+            if let Some(output) = loop_source.filter(|_| complete_source && !self.standard.contains("iter")) {
+                if let Some(read) = reads.text_loop(&target, words) {
+                    *output = true;
+                    if let Some(trace) = &mut self.trace {
+                        trace.borrow_arguments(start, &read);
+                    }
+                    return Ok(read);
+                }
+            }
             if let Some(read) = reads.value_read(&target, words, &args) {
                 if let Some(trace) = &mut self.trace {
                     trace.borrow_arguments(start, &read);
@@ -2130,7 +2295,7 @@ impl Parser {
         }
         // Only the complete loop source can use a view. A subscript,
         // nested call or stored result still needs the ordinary list.
-        let target = if loop_source && self.at("{") {
+        let target = if complete_source {
             match target.as_str() {
                 "rustv_modules::text::rv_lines" => "rustv_modules::text::rv_iter_lines",
                 "rustv_modules::text::rv_codepoints" => "rustv_modules::text::rv_iter_codepoints",
@@ -2345,14 +2510,18 @@ impl Parser {
             v_Conditional => format!("({})", self.conditional(scope, true)?.0),
             v_Name => {
                 let all = self.words.all.clone();
-                self.primary_name(&all[first], scope, matches!(site, ExpressionSite::LoopSource))?
+                let direct = match site {
+                    ExpressionSite::LoopSource(output) => Some(output),
+                    _ => None,
+                };
+                self.primary_name(&all[first], scope, direct)?
             }
         };
         self.finish_expression(scope, first, minimum, lhs)
     }
 
     // Only the name form needs the current scope, import and callback tables.
-    fn primary_name(&mut self, token: &str, scope: &Scope, loop_source: bool) -> Result<String> {
+    fn primary_name(&mut self, token: &str, scope: &Scope, loop_source: Option<&mut bool>) -> Result<String> {
         let local = scope.bindings.lookup(token);
         let binding = local.and_then(|entry| entry.binding);
         Ok(match token {
@@ -2433,7 +2602,17 @@ impl Parser {
             }
             _ => {
                 let target = format!("rv_{token}");
+                if self.declarations.typing.records().restricted(&target) {
+                    self.failure_code = Some("E0451");
+                    return Err(format!("cannot use the constructor of {token} outside its module because it has private fields"));
+                }
                 if !self.declarations.is_function(&target) {
+                    if self.declarations.lengths.contains(token) {
+                        let graph = &mut self.declarations.typing.graph;
+                        let ty = graph.atom("int");
+                        graph.remember(self.words.pos - 1, self.words.pos, ty);
+                        return Ok(format!("(rv_{token} as u64)"));
+                    }
                     if let Some(value) = self.declarations.constants.get(token) {
                         let graph = &mut self.declarations.typing.graph;
                         let ty = graph.atom(value.ty());
@@ -2719,7 +2898,8 @@ impl Parser {
         };
         self.expect("in")?;
         let start = self.words.pos;
-        let mut collection = self.expression_in(scope, 0, ExpressionSite::LoopSource)?;
+        let mut direct = false;
+        let mut collection = self.expression_in(scope, 0, ExpressionSite::LoopSource(&mut direct))?;
         let source = self.expression_type(scope, start);
         let range = self.at_range();
         let source = if range { source } else {
@@ -2746,6 +2926,12 @@ impl Parser {
             self.declarations.typing.graph.range((start, source), (at, end_type));
             let range = if inclusive { "rv_range_inclusive" } else { "rv_range" };
             code.push_str(&format!("for {first} in RvInteger::{range}({collection}, {end}) "));
+        } else if direct {
+            if let Some(value) = second {
+                code.push_str(&format!("for ({first},{value}) in (0u64..).zip({collection}) "));
+            } else {
+                code.push_str(&format!("for {first} in {collection} "));
+            }
         } else if lazy {
             // Keep the source alive for borrowing collection iterators.
             // Put the label on the loop so continue inside try still works.
@@ -3048,6 +3234,7 @@ impl Parser {
             }
             v_Bind { p_name: local, p_mutable: writable, p_pattern: pattern } => {
                 if local == "defer" { return Err("defer is a reserved keyword".into()); }
+                if self.declarations.lengths.contains(&local) { self.check_binding(&local)?; }
                 if pattern || self.declarations.constants.contains_key(&local) || self.starts_library_type(&local) {
                     if writable && local != "(" { return Err("let-else bindings are immutable".into()); }
                     return self.let_pattern(local, writable, scope, code);
@@ -3172,7 +3359,11 @@ impl Parser {
                     Some(Binding::Immutable | Binding::Mutable | Binding::Lent { .. }) if self.at("(") => {
                         scope.record(&target, pos);
                         let target = scope.place(&target);
-                        let args = self.call_arguments(&target, scope, pos, &[])?;
+                        let name = &self.words.all[pos];
+                        let ty = scope.bindings.ty(name).copied().unwrap_or_default();
+                        let signature = self.declarations.typing.callable(pos, ty);
+                        let args = self.read_arguments(&target, scope, pos, signature, ArgumentContext::Spawn)?;
+                        self.declarations.typing.graph.call(pos, ty, args.values.len());
                         let call = format!("{target}.rv_call({})", tuple_code(args.values));
                         (target, call)
                     }
@@ -3181,7 +3372,8 @@ impl Parser {
                     }
                     _ => {
                         let target = self.qualified(target)?;
-                        let call = self.call(&target, scope)?;
+                        let signature = self.declarations.typing.instantiate(&target, Some(self.words.pos - 1), &[]);
+                        let call = self.read_arguments(&target, scope, pos, signature, ArgumentContext::Spawn)?.render(&target);
                         (target, call)
                     }
                 };
@@ -3247,6 +3439,13 @@ impl Parser {
                     code.push_str(&value);
                     code.push('\n');
                     return Ok(());
+                }
+                // Ask the solver about whole discarded expressions only. A
+                // fallible argument, explicit wildcard binding or propagated
+                // result has already been handled by its surrounding syntax.
+                if self.at(";") && self.declarations.typing.graph.discarded.is_some() {
+                    let ty = self.expression_type(scope, first);
+                    self.declarations.typing.graph.discarded.as_mut().unwrap().push((first, ty));
                 }
                 // Save the discarded type separately. It must never constrain
                 // a call or turn this statement into a value during inference.
@@ -3485,6 +3684,7 @@ impl Parser {
             }
         }
         self.declarations.bind_parameters(owner, &parameters.names);
+        self.declarations.lengths.extend(parameters.lengths());
         if !self.declarations.contracts.arity.is_empty() && !parameters.names.is_empty() {
             self.declarations.typing.bind_type_header(&self.words.all[start..self.words.pos]);
         }
@@ -3526,6 +3726,8 @@ impl Parser {
         if self.at(">") { return Err("expected a type parameter".into()); }
         let mut seen = HashSet::new();
         while !self.at(">") {
+            let length = self.at("const");
+            if length { self.discard()?; }
             let name = self.name()?;
             if owner == Some(&name) {
                 return Err(format!("type parameter {name} hides the enclosing type"));
@@ -3544,7 +3746,8 @@ impl Parser {
                 return Err("the json bound requires use std json;".into());
             }
             parameters.names.push(format!("rv_{name}"));
-            parameters.bounds.push(format!("rv_{name}: Clone{bound}"));
+            parameters.bounds.push(if length { format!("const rv_{name}: usize") }
+                else { format!("rv_{name}: Clone{bound}") });
             if !self.at(",") { break; }
             self.discard()?;
         }
@@ -3703,7 +3906,7 @@ impl Parser {
             None => format!("rv_{name}{generics}({receiver}{})", params.join(",")),
         };
         let forwarding_types = || {
-            let types = parameters.iter().filter_map(|param| param.split_once(':').map(|t| t.0)).collect::<Vec<_>>();
+            let types = parameters.iter().filter_map(|param| param.split_once(':').map(|t| t.0.strip_prefix("const ").unwrap_or(t.0))).collect::<Vec<_>>();
             if types.is_empty() { String::new() } else { format!("::<{}>", types.join(",")) }
         };
         if matches!(kind, FunctionKind::Host) {

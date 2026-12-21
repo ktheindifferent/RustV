@@ -47,6 +47,7 @@ struct Signature {
 #[derive(Default)]
 pub(super) struct Declarations {
     pub(super) constants: super::constants::Values,
+    pub(super) lengths: BTreeSet<String>,
     pub(super) complete_types: bool,
     pub(super) namespace: String,
     pub(super) methods: super::methods::Methods,
@@ -104,6 +105,7 @@ pub(super) struct Checks(Vec<(usize, Usage)>);
 impl Declarations {
     pub(super) fn begin_item(&mut self) {
         self.parameters.clear();
+        self.lengths.clear();
         self.typing.clear_parameters();
         self.contracts.clear();
     }
@@ -449,6 +451,11 @@ impl Declarations {
     }
 
     pub(super) fn value(&mut self, pos: usize, target: &str, fields: Supplied, rest: bool) {
+        self.typing.construction(pos, target);
+        self.shape(pos, target, fields, rest);
+    }
+
+    pub(super) fn shape(&mut self, pos: usize, target: &str, fields: Supplied, rest: bool) {
         if let Some(target) = target.strip_prefix("rv_") {
             self.pending.push((
                 pos,

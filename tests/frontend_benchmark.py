@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from bench_edits import replay
+from check_edit_latency import compare, misses
+import bench_project
 from bench_frontend import measure, startup_inputs, translate
 from compare_frontend import editor, timings
 
@@ -183,3 +185,19 @@ for files in (1, 3):
         assert marker not in initial and marker in changed and marker not in following
         assert snapshots(kind, files, 0) == [initial]
 print("Frontend waits, fresh output, comparisons, editor samples and replay streams passed")
+
+# Do not let the reference or document opening hide a slow edit.
+def fake_trial(driver, entry, args):
+    kinds = ("constant", "alias") if args.definitions else ("edit", "error", "repair", "signature")
+    return {"open": [200.0], **{key: [50.0] * args.rounds for key in kinds}}
+
+
+with patch("check_edit_latency.trial", fake_trial):
+    reports = compare(Path("current"), Path("previous"))
+    reports[0]["milliseconds"]["edit"][0] = 60.0
+    assert misses(reports, "current", 50) == []
+    reports[1]["milliseconds"]["error"][-1] = 50.01
+    assert misses(reports, "current", 50) == [("error", 50.01)]
+
+with TemporaryDirectory() as tmp:
+    assert bench_project.project(Path(tmp) / "a") == bench_project.project(Path(tmp) / "b")

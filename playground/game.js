@@ -148,10 +148,11 @@ function measureState(vm, state, at) {
         vm.tick(at);
         if (depth > 96) throw new Diagnostic(at, "game state nesting exceeds 96");
         if (typeof item === "string") return vm.allocate(at, 2 * item.length);
-        if (!item || typeof item !== "object" || seen.has(item)) return;
+        if (!item || (typeof item !== "object" && typeof item !== "function") || seen.has(item)) return;
         seen.add(item);
         vm.allocate(at, 48);
-        if (item instanceof CanvasFrame) vm.allocate(at, item.data.byteLength);
+        if (typeof item === "function") visit(item.captures, depth + 1);
+        else if (item instanceof CanvasFrame) vm.allocate(at, item.data.byteLength);
         else if (item instanceof Sprite) vm.allocate(at, item.rgba.byteLength);
         else if (item instanceof Uint8Array) vm.allocate(at, item.byteLength);
         else if (item instanceof PathValue) visit(item.name, depth + 1);

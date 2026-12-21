@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! One deterministic source list for compiler commands, tools and the editor.
 //! Explicit file arguments stay explicit. Only directories opt into discovery.
-use super::{check_output, driver_path, Result};
+use super::{check_output, driver_path, package_scope::Packages, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -16,7 +16,46 @@ const MANIFEST: &str = "RustV.toml";
 const LIMIT: usize = 1024;
 
 #[derive(Default)]
+pub(crate) struct Resources {
+    pub version: Option<String>,
+    pub assets: Vec<PathBuf>,
+    pub licenses: Vec<PathBuf>,
+}
+
+// Distribution follows the same selection as the compiler. Keep each
+// package's entry first and keep canonical identity separate from spelling.
+pub(crate) struct Unit {
+    pub name: String,
+    pub root: PathBuf,
+    pub files: Vec<PathBuf>,
+    pub resources: Resources,
+}
+
+impl Unit {
+    pub fn resource(&self, relative: &Path) -> Result<PathBuf> {
+        let mut path = self.root.clone();
+        for part in relative.components() {
+            let std::path::Component::Normal(name) = part else {
+                return Err(format!("use a file inside {}", self.root.display()));
+            };
+            path.push(name);
+            let meta = path
+                .symlink_metadata()
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            if !meta.is_file() && !meta.is_dir() {
+                return Err(format!("package files cannot be links: {}", path.display()));
+            }
+        }
+        if !path.is_file() {
+            return Err(format!("expected a regular file {}", path.display()));
+        }
+        Ok(path)
+    }
+}
+
+#[derive(Default)]
 struct Package {
+    resources: Resources,
     members: Vec<PathBuf>,
     name: Option<String>,
     entry: Option<PathBuf>,
@@ -54,7 +93,9 @@ fn read_manifest(path: &Path) -> Result<Package> {
             "member" => package.members.push(value.into()),
             "name" => package.name = Some(value.to_owned()),
             "entry" => package.entry = Some(value.into()),
-            "version" => (),
+            "version" => package.resources.version = Some(value.to_owned()),
+            "asset" => package.resources.assets.push(value.into()),
+            "license" => package.resources.licenses.push(value.into()),
             "source" => package.extra.push(value.into()),
             "explicit" => package.explicit = true,
             "dependency" if values.next() == Some("path") => {
@@ -183,15 +224,19 @@ pub(super) struct Project {
     pub manifests: Vec<PathBuf>,
     pub bindings: BTreeMap<String, PathBuf>,
     pub dependencies: BTreeSet<PathBuf>,
-    edges: BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
+    pub packages: Packages,
+    pub units: BTreeMap<PathBuf, Unit>,
+    pub edges: BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
 }
 
 #[derive(Default)]
 struct Graph {
+    units: BTreeMap<PathBuf, Unit>,
     edges: BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
     active: Vec<PathBuf>,
     seen: BTreeSet<PathBuf>,
-    bindings: BTreeMap<String, PathBuf>,
+    routes: BTreeMap<PathBuf, String>,
+    packages: Packages,
     sources: BTreeSet<PathBuf>,
     dependencies: BTreeSet<PathBuf>,
     manifests: Vec<PathBuf>,
@@ -199,7 +244,29 @@ struct Graph {
 }
 
 impl Graph {
-    fn add(&mut self, path: PathBuf, base: &Path) -> Result<()> {
+    fn bindings(&self) -> BTreeMap<String, PathBuf> {
+        let mut by_name = BTreeMap::<&str, BTreeSet<&PathBuf>>::new();
+        for edges in self.edges.values() {
+            for (name, path) in edges {
+                by_name.entry(name).or_default().insert(path);
+            }
+        }
+        let mut bindings = BTreeMap::new();
+        for (from, edges) in &self.edges {
+            for (name, path) in edges {
+                // Preserve legacy lockfiles when aliases agree across the graph.
+                let key = if by_name[name.as_str()].len() == 1 || self.routes[from].is_empty() {
+                    name.clone()
+                } else {
+                    format!("{}.{name}", self.routes[from])
+                };
+                bindings.insert(key, path.clone());
+            }
+        }
+        bindings
+    }
+
+    fn add(&mut self, path: PathBuf, base: &Path, owner: &Path) -> Result<()> {
         let id = canonical(&path)?;
         if !id.starts_with(base) || !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
             return Err(format!(
@@ -207,8 +274,16 @@ impl Graph {
                 path.display()
             ));
         }
-        if self.active.len() > 1 {
+        let route = &self.routes[owner];
+        if self.sources.contains(&id) && self.packages.owner(&id) != route {
+            return Err(format!(
+                "source belongs to two packages: {}",
+                path.display()
+            ));
+        }
+        if !route.is_empty() {
             self.dependencies.insert(id.clone());
+            self.packages.owners.insert(id.clone(), route.clone());
         }
         if self.sources.insert(id) {
             if self.files.len() >= LIMIT {
@@ -219,7 +294,7 @@ impl Graph {
         Ok(())
     }
 
-    fn visit(&mut self, root: &Path) -> Result<(String, PathBuf, usize)> {
+    fn visit(&mut self, root: &Path, candidate: Option<&Path>) -> Result<(String, PathBuf, usize)> {
         let id = canonical(root)?;
         if self.active.contains(&id) {
             let mut chain: Vec<_> = self
@@ -234,10 +309,11 @@ impl Graph {
             return Err("too many nested local dependencies".into());
         }
         self.active.push(id.clone());
+        self.routes.entry(id.clone()).or_default();
         self.seen.insert(id.clone());
         let path = root.join(MANIFEST);
-        let package = if path.try_exists().map_err(|e| e.to_string())? {
-            let info = read_manifest(&path)?;
+        let package = if candidate.is_some() || path.try_exists().map_err(|e| e.to_string())? {
+            let info = read_manifest(candidate.unwrap_or(&path))?;
             if !info.members.is_empty() {
                 return Err(format!(
                     "{} is a workspace. Use --workspace or select a member directory",
@@ -260,19 +336,40 @@ impl Graph {
                 )
             })?
         };
-        self.add(entry.clone(), &id)?;
+        let start = self.files.len();
+        self.add(entry.clone(), &id, &id)?;
         if package.explicit {
             for file in package.extra {
-                self.add(root.join(file), &id)?;
+                self.add(root.join(file), &id, &id)?;
             }
         } else {
+            // A directly declared single-file library can live beside
+            // main.rv. Do not discover it as an editable sibling too.
+            let direct = package
+                .dependencies
+                .values()
+                .filter_map(|p| {
+                    let path = root.join(p);
+                    path.is_file().then(|| path.canonicalize().ok()).flatten()
+                })
+                .collect::<BTreeSet<_>>();
             for file in siblings(entry.parent().unwrap_or(root))? {
-                if !test_file(&file) {
-                    self.add(file, &id)?;
+                if !test_file(&file) && (direct.is_empty() || !direct.contains(&canonical(&file)?))
+                {
+                    self.add(file, &id, &id)?;
                 }
             }
         }
         let owned = self.files.len();
+        self.units.insert(
+            id.clone(),
+            Unit {
+                root: id.clone(),
+                name: name.clone(),
+                files: self.files[start..].to_vec(),
+                resources: package.resources,
+            },
+        );
         for (dep, relative) in package.dependencies {
             let path = root.join(&relative);
             let target = canonical(&path).map_err(|e| format!("local dependency {dep}: {e}"))?;
@@ -280,22 +377,35 @@ impl Graph {
                 .entry(id.clone())
                 .or_default()
                 .insert(dep.clone(), target.clone());
-            if let Some(previous) = self.bindings.insert(dep.clone(), target.clone()) {
-                if previous != target {
-                    return Err(format!(
-                        "dependency {dep} resolves to multiple paths: {} and {}",
-                        previous.display(),
-                        path.display()
-                    ));
+            let origin = self.routes[&id].clone();
+            let route = self.routes.entry(target.clone()).or_insert_with(|| {
+                if origin.is_empty() {
+                    dep.clone()
+                } else {
+                    format!("{origin}.{dep}")
                 }
-            }
+            });
+            self.packages
+                .edges
+                .entry(origin)
+                .or_default()
+                .insert(dep.clone(), route.clone());
             if target.is_dir() {
                 if !self.seen.contains(&target) || self.active.contains(&target) {
-                    self.visit(&path)?;
+                    self.visit(&path, None)?;
                 }
             } else if path.extension().is_some_and(|s| s == "rv") {
-                self.dependencies.insert(target.clone());
-                self.add(path, target.parent().ok_or("missing dependency directory")?)?;
+                self.units.entry(target.clone()).or_insert_with(|| Unit {
+                    root: target.parent().unwrap().to_owned(),
+                    name: dep.clone(),
+                    files: vec![target.clone()],
+                    resources: Resources::default(),
+                });
+                self.add(
+                    path,
+                    target.parent().ok_or("missing dependency directory")?,
+                    &target,
+                )?;
             } else {
                 return Err(format!(
                     "dependency {dep} must point to a .rv file or project directory"
@@ -340,6 +450,10 @@ impl Project {
     }
 
     pub(super) fn load(path: &Path) -> Result<Self> {
+        Self::with_manifest(path, None)
+    }
+
+    pub(super) fn with_manifest(path: &Path, candidate: Option<&Path>) -> Result<Self> {
         let root = if path.file_name().is_some_and(|p| p == MANIFEST) {
             path.parent()
                 .filter(|p| !p.as_os_str().is_empty())
@@ -348,8 +462,11 @@ impl Project {
             path
         };
         let mut graph = Graph::default();
-        let (name, entry, owned) = graph.visit(root)?;
+        let (name, entry, owned) = graph.visit(root, candidate)?;
         Ok(Self {
+            bindings: graph.bindings(),
+            packages: graph.packages,
+            units: graph.units,
             edges: graph.edges,
             root: root.to_owned(),
             name,
@@ -357,7 +474,6 @@ impl Project {
             owned,
             files: graph.files,
             manifests: graph.manifests,
-            bindings: graph.bindings,
             dependencies: graph.dependencies,
         })
     }
@@ -461,23 +577,23 @@ pub(super) fn resolve(args: &[OsString]) -> Result<Option<Project>> {
     }
 }
 
-pub(super) fn expand(args: &mut Vec<OsString>, output: Option<&Path>) -> Result<Option<PathBuf>> {
+pub(super) fn expand(args: &mut Vec<OsString>, output: Option<&Path>) -> Result<Option<Project>> {
     if let Some(project) = resolve(args)? {
         if let Some(path) = output {
             project.protect(path)?;
         }
         *args = project
             .files
-            .into_iter()
-            .map(PathBuf::into_os_string)
+            .iter()
+            .map(|file| file.as_os_str().to_owned())
             .collect();
-        return Ok(Some(project.root));
+        return Ok(Some(project));
     }
     Ok(None)
 }
 
 // Called after consuming build flags (including the portable target options).
-pub(super) fn build(args: &mut Vec<OsString>) -> Result<Option<PathBuf>> {
+pub(super) fn build(args: &mut Vec<OsString>) -> Result<Option<Project>> {
     let end = if args.len() >= 3 && args[args.len() - 2] == "-o" {
         args.len() - 2
     } else {
@@ -492,9 +608,9 @@ pub(super) fn build(args: &mut Vec<OsString>) -> Result<Option<PathBuf>> {
         project.protect(Path::new(args.last().unwrap()))?;
         args.splice(
             1..end,
-            project.files.into_iter().map(PathBuf::into_os_string),
+            project.files.iter().map(|file| file.as_os_str().to_owned()),
         );
-        return Ok(Some(project.root));
+        return Ok(Some(project));
     }
     Ok(None)
 }

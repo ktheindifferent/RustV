@@ -2,6 +2,7 @@
 //! Debounce diagnostics on a single worker. An isolated frontend process
 //! retains the most recent successful check. Verification of edits still
 //! uses a fresh full compiler. Neither process writes to the source tree.
+use super::super::{package_scope::Packages, EditorSnapshot};
 use super::{
     driver_path,
     index::{Document, Index},
@@ -27,48 +28,117 @@ pub(super) fn snapshot(types: bool) -> Result<()> {
     if data.len() > LIMIT {
         return Err("editor project exceeds 64 MiB".into());
     }
-    let files = decode(&data)?;
+    let snapshot = decode(&data)?;
     if types {
-        let args: Vec<_> = files.keys().map(|p| p.as_os_str().to_owned()).collect();
-        let report = super::super::type_report::inspect(&args, Some(&files), true)?;
+        let args: Vec<_> = snapshot
+            .files
+            .keys()
+            .map(|p| p.as_os_str().to_owned())
+            .collect();
+        let report = super::super::type_report::inspect(
+            &args,
+            Some(&snapshot.files),
+            true,
+            &snapshot.ownership,
+        )?;
         print!("{report}");
         return Ok(());
     }
     let mut args = vec!["check".into(), "--lib".into()];
-    args.extend(files.keys().map(|p| p.as_os_str().to_owned()));
-    super::super::run_compiler(args, None, Some(&files))
+    args.extend(snapshot.files.keys().map(|p| p.as_os_str().to_owned()));
+    super::super::run_compiler(args, None, Some(&snapshot))
 }
 
-fn decode(data: &[u8]) -> Result<BTreeMap<PathBuf, String>> {
+fn valid_key(key: &str) -> bool {
+    (1..=96).contains(&key.len())
+        && !key.starts_with('-')
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+fn route(name: &str) -> Result<String> {
+    if name.split('.').take(65).count() > 64 || !name.split('.').all(valid_key) {
+        return Err("invalid editor package path".into());
+    }
+    Ok(name.into())
+}
+
+// Standalone clients can still send plain [file, text] pairs. Projects add
+// an owner path and, once per package, its direct dependency bindings.
+fn decode(data: &[u8]) -> Result<EditorSnapshot> {
+    let mut ownership = Packages::default();
     let mut files = BTreeMap::new();
     for entry in json::parse(data)?.list()? {
-        let [name, src] = entry.list()? else {
+        let [name, src, meta @ ..] = entry.list()? else {
             return Err("expected a file and its text".into());
         };
         let path = PathBuf::from(name.text()?);
         if !path.is_absolute() || path.extension().is_none_or(|e| e != "rv") || path.is_dir() {
             return Err("expected an absolute RustV filename".into());
         }
-        files.insert(path, src.text()?.to_owned());
+        match meta {
+            [] => (),
+            [owner, edges] => {
+                let owner = owner.text()?;
+                if !owner.is_empty() {
+                    ownership.owners.insert(path.clone(), route(owner)?);
+                }
+                for pair in edges.list()? {
+                    let [name, target] = pair.list()? else {
+                        return Err("invalid editor dependency".into());
+                    };
+                    let name = name.text()?;
+                    if !valid_key(name)
+                        || ownership
+                            .edges
+                            .entry(owner.into())
+                            .or_default()
+                            .insert(name.into(), route(target.text()?)?)
+                            .is_some()
+                    {
+                        return Err("invalid or repeated editor dependency".into());
+                    }
+                }
+            }
+            _ => return Err("expected an owner and dependency list".into()),
+        }
+        if files.insert(path, src.text()?.to_owned()).is_some() {
+            return Err("duplicate editor file".into());
+        }
     }
     if files.is_empty() {
         return Err("empty editor snapshot".into());
     }
-    Ok(files)
+    Ok(EditorSnapshot { files, ownership })
 }
 
 pub(super) fn encode(index: &Index) -> Result<String> {
     let mut body = String::from("[");
+    let mut sent = BTreeSet::new();
     for path in &index.paths {
         let file = index.files.get(path).ok_or("missing project file")?;
         if body.len() > 1 {
             body.push(',');
         }
         body.push_str(&format!(
-            "[{},{}]",
+            "[{},{}",
             quote(path.to_str().ok_or("expected UTF-8 file name")?),
             quote(&file.text)
         ));
+        if !index.ownership.edges.is_empty() {
+            let owner = index.ownership.owner(path);
+            let mut bindings = vec![];
+            if sent.insert(owner) {
+                if let Some(edges) = index.ownership.edges.get(owner) {
+                    for (key, target) in edges {
+                        bindings.push(format!("[{},{}]", quote(key), quote(target)));
+                    }
+                }
+            }
+            body.push_str(&format!(",{},[{}]", quote(owner), bindings.join(",")));
+        }
+        body.push(']');
     }
     body.push(']');
     if body.len() > LIMIT {
@@ -104,14 +174,21 @@ pub(super) fn stream() -> Result<()> {
     let mut input = std::io::stdin().lock();
     let mut session = super::super::frontend::Session::default();
     while let Some(data) = protocol::read_limit(&mut input, LIMIT)? {
-        let files = decode(&data)?;
-        let args: Vec<_> = files
+        let snapshot = decode(&data)?;
+        let args: Vec<_> = snapshot
+            .files
             .keys()
             .map(|path| path.as_os_str().to_owned())
             .collect();
         let report = super::super::source_diagnostics::Report::default();
         let errors = session
-            .check(&args, true, Some(&files), Some(&report))
+            .check(
+                &args,
+                true,
+                Some(&snapshot.files),
+                Some(&report),
+                &snapshot.ownership,
+            )
             .err()
             .unwrap_or_default();
         let diagnostics = report.take((!errors.is_empty()).then_some(errors.as_str()));
@@ -426,7 +503,7 @@ impl Checker {
         now.buffers.clone_from(buffers);
         // Respond promptly to a single edit. When updates pile up,
         // allow the burst to settle before starting the next check.
-        let delay = if now.due.is_some() { 18 } else { 8 };
+        let delay = if now.due.is_some() { 18 } else { 2 };
         now.due = Some(Instant::now() + Duration::from_millis(delay));
         self.state.changed.notify_one();
     }

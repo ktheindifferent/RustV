@@ -32,9 +32,18 @@ fn bound_rule(text name, text bound, bool declared, bool implemented) -> BoundRu
         if numeric || name == "bool" || name == "text" { return BoundRule::Accept; }
         return BoundRule::Reject("interpolation requires text, a number or bool");
     }
-    if bound == "send" { return BoundRule::Accept; }
     let composite = name == "option" || name == "result" || name == "tuple" ||
         name == "array" || name == "list" || name == "set" || name == "box";
+    // Owned functions carry their own Send + Sync proof. The types in
+    // their signature describe calls, not the closure environment.
+    if bound == "send" {
+        if composite || name == "map" || declared || name == "task.Channel" ||
+           name == "task.Sender" || name == "task.Receiver" || name == "task.Group" ||
+           name == "task.Scope" || name == "task.Pool" {
+            return BoundRule::Elements;
+        }
+        return BoundRule::Accept;
+    }
     // Use an operator as the internal name so a user trait named
     // compare remains distinct. Partial ordering admits floats. NaN makes them
     // unsuitable for map keys even though comparisons are well-defined.

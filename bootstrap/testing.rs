@@ -431,6 +431,7 @@ fn suite(
     build.push("-o".into());
     build.push(program.clone().into());
     let mut runner = TestHarness {
+        ownership: project.map(|p| p.packages.clone()).unwrap_or_default(),
         code: harness(
             &cases,
             iterations,

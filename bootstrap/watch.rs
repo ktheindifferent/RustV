@@ -80,6 +80,15 @@ impl Watch {
         let files = if let Some(project) = workspace::resolve(args)? {
             root = project.root.clone();
             watch.files.extend(project.manifests.iter().cloned());
+            for unit in project.units.values() {
+                watch.files.extend(
+                    unit.resources
+                        .assets
+                        .iter()
+                        .chain(&unit.resources.licenses)
+                        .map(|p| unit.root.join(p)),
+                );
+            }
             watch.files.insert(project.root.join("RustV.toml"));
             watch.files.insert(project.root.join(super::lockfile::NAME));
             let mut files = project.files.clone();
@@ -234,9 +243,15 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
             if locked {
                 sources.push("--locked".into());
             }
-            match workspace::expand(&mut sources, None)
-                .and_then(|_| session.check(&sources, library, None, None))
-            {
+            match workspace::expand(&mut sources, None).and_then(|project| {
+                session.check(
+                    &sources,
+                    library,
+                    None,
+                    None,
+                    &project.map(|p| p.packages).unwrap_or_default(),
+                )
+            }) {
                 Ok(()) => true,
                 Err(message) => {
                     eprintln!("rustv: {message}");

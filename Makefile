@@ -15,6 +15,7 @@ COMPILER_SOURCES += core/lantern_clock.rv core/lantern_rhythm.rv
 COMPILER_SOURCES += core/lantern_scene.rv core/lantern_motion.rv core/lantern_animation.rv
 COMPILER_SOURCES += core/lantern_burst.rv core/lantern_sparks.rv
 COMPILER_SOURCES += core/lantern_terrain.rv core/editing.rv stdlib/modules/editing_types.rs
+COMPILER_SOURCES += core/unicode.rv
 COMPILER_SOURCES += core/graph.rv stdlib/modules/graph_types.rs
 COMPILER_SOURCES += core/algorithms.rv core/parallel.rv core/streams.rv
 COMPILER_SOURCES += core/binary.rv stdlib/modules/binary_types.rs
@@ -30,8 +31,9 @@ COMPILER_SOURCES += core/music.rv core/notes.rv stdlib/modules/music_types.rs
 COMPILER_SOURCES += core/geo.rv core/pcm.rv stdlib/modules/geo_types.rs stdlib/modules/pcm_types.rs
 COMPILER_SOURCES += core/resample.rv stdlib/modules/resample_types.rs
 COMPILER_SOURCES += stdlib/modules/seeded.rs
+COMPILER_SOURCES += stdlib/modules/ip.rs
 COMPILER_SOURCES += bootstrap/byte_search.rs stdlib/modules/bytes.rs stdlib/modules/byte_runs.rs stdlib/modules/byte_segments.rs
-COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs
+COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs bootstrap/lengths.rs bootstrap/record_rules.rs
 COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/error.rs stdlib/modules/option_values.rs stdlib/modules/result_values.rs core/option.rv core/result.rv
 COMPILER_SOURCES += bootstrap/starters.rs bootstrap/exercises.rs $(wildcard examples/lantern/*.rv examples/lantern/*.json)
 COMPILER_SOURCES += $(wildcard docs/tutorials/*.rv docs/tutorials/*.json docs/tutorials/ferry/* docs/tutorials/post/*)
@@ -283,6 +285,7 @@ check-docs: docs compiler
 	node tests/tiles.cjs
 	node tests/targets.cjs
 	node tests/browser_fixtures.cjs
+	python3 tests/language_programs.py --playground
 	node tests/typed_json.cjs
 	node tests/tuples.cjs
 	node tests/loop_values.cjs
@@ -401,6 +404,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/default_arguments.py
 	python3 tests/methods.py
 	python3 tests/receiver_types.py
+	python3 tests/method_checks.py
 	python3 tests/associated.py
 	python3 tests/traits.py
 	python3 tests/where_clauses.py
@@ -428,6 +432,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/borrowed_reads.py
 	python3 tests/value_transfers.py
 	python3 tests/buffer_reads.py
+	python3 tests/text_loop_reads.py
 	python3 tests/indexed_reads.py
 	python3 tests/declarations.py
 	python3 tests/binary_expressions.py
@@ -437,6 +442,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/bit_updates.py
 	python3 tests/widths.py
 	python3 tests/arrays.py
+	python3 tests/const_lengths.py
 	python3 tests/syntax.py
 	python3 tests/generic_bounds.py
 	python3 tests/spelling.py
@@ -461,6 +467,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/interpolation.py
 	python3 tests/format_fields.py
 	python3 tests/patterns.py
+	python3 tests/private_fields.py
 	python3 tests/pattern_coverage.py
 	python3 tools/standard_signatures.py
 	rustc --edition=2021 --test tests/catalog_index.rs -o build/test-catalog-index
@@ -474,6 +481,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/layouts.py
 	python3 tests/boxed_values.py
 	python3 tests/synchronous.py
+	python3 tests/shared_sync.py
 	python3 tests/inline_modules.py
 	python3 tests/host_functions.py
 	python3 tests/native_library.py
@@ -490,6 +498,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/checksum.rs build/checksum-stage2.rs
 	python3 tests/launch.py
 	python3 tests/projects.py
+	python3 tests/package_namespaces.py
+	python3 tests/library_archive.py
 	python3 tests/workspaces.py
 	python3 tests/locks.py
 	python3 tests/format.py
@@ -642,8 +652,10 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/stats_windows.py
 	python3 tests/outcomes.py
 	python3 tests/structured_errors.py
+	python3 tests/detailed_errors.py
 	python3 tests/json_stream.py
 	python3 tests/csv_typed.py
+	python3 tests/schema_migration.py
 	python3 tests/text_storage.py
 	python3 tests/unicode.py
 	python3 tests/frequency.py
@@ -682,6 +694,8 @@ check-standard: compiler build/rustv0 build/rustv2
 	done
 	python3 tests/sdk_cli.py
 	python3 tests/module_targets.py
+	python3 tests/synchronous_ip.py
+	python3 tests/synchronous_utf16.py
 	python3 tests/checksums.py
 	python3 tests/http_server.py
 	python3 tests/http_client.py
@@ -879,4 +893,5 @@ build/rustv-linux-full-sdk.tar.gz: build/rustv-linux-sdk.tar.gz tools/package_en
 
 .PHONY: check-sdk-linux-full
 check-sdk-linux-full: sdk-linux-full
+	python3 tests/package_engines.py
 	python3 tests/full_sdk.py build/rustv-linux-full-sdk.tar.gz

@@ -1,6 +1,7 @@
 name: RustV development checks
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -34,4 +35,34 @@ jobs:
           make build/rustv2
           python3 tools/bootstrap_report.py
           python3 tests/fast_check.py
+          python3 tests/edit_sessions.py
           python3 tests/source_compatibility.py
+
+  latency:
+    if: github.event_name == 'workflow_dispatch'
+    name: Compare 468 edits with 0.0.9
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: fa50c776c711656363d6e668a9bffa0475022a23 # v0.0.9
+          path: build/previous
+          persist-credentials: false
+      - name: Compare optimized stage-one compilers
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update
+          for dir in build/previous .; do
+            (
+              cd "$dir"
+              make build/scanner.rs
+              RUSTV_SCANNER_RS="$PWD/build/scanner.rs" rustc --edition=2021 -Copt-level=2 \
+                --cfg rv_scanner bootstrap/compiler.rs -o build/optimized
+            )
+          done
+          python3 tools/check_edit_latency.py --reference build/previous/build/optimized build/optimized

@@ -2,6 +2,7 @@
 //! Shared cursors for byte streams. All OS I/O and locks stay on workers.
 //! Stdin already has a process-wide buffer, so never wrap it in a second one.
 use super::handle::Handle;
+use crate::error::Error;
 use rustv_std::{prelude::TaskFuture, worker};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -45,26 +46,51 @@ pub async fn rv_stdin() -> Reader {
 }
 
 pub fn rv_open(path: PathBuf) -> TaskFuture<Result<Reader, String>> {
+    Box::pin(async move { rv_open_detailed(path).await.map_err(Error::plain) })
+}
+
+pub fn rv_open_detailed(path: PathBuf) -> TaskFuture<Result<Reader, Error>> {
     Box::pin(worker(move || {
-        let file = File::open(path).map_err(|e| e.to_string())?;
+        let file = File::open(path).map_err(|e| Error::native("open input", e))?;
         Ok(Reader(Some(Handle::new(BufReader::new(file)))))
     }))
 }
 
 pub fn rv_read_chunk(reader: Reader, size: u64) -> TaskFuture<Result<Arc<[u8]>, String>> {
+    Box::pin(async move {
+        rv_read_chunk_detailed(reader, size)
+            .await
+            .map_err(Error::plain)
+    })
+}
+
+pub fn rv_read_chunk_detailed(reader: Reader, size: u64) -> TaskFuture<Result<Arc<[u8]>, Error>> {
     Box::pin(worker(move || {
         if !(1..=MAX_BYTES).contains(&size) {
-            return Err("read size must be between 1 byte and 16 MiB".into());
+            return Err(Error::failure(
+                "read input",
+                "invalid_input",
+                "read size must be between 1 byte and 16 MiB",
+            ));
         }
-        reader.with_reader(|input| {
+        let read = |input: &mut dyn BufRead| {
             let mut buf = vec![0; size as usize];
             loop {
                 match input.read(&mut buf) {
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    result => return Ok(Arc::from(&buf[..result?])),
+                    Err(e) => return Err(Error::native("read input", e)),
+                    Ok(n) => return Ok(Arc::from(&buf[..n])),
                 }
             }
-        })
+        };
+        if let Some(handle) = &reader.0 {
+            let closed = |message| Error::failure("read input", "closed", message);
+            let state = handle.state(CLOSED).map_err(closed)?;
+            let mut guard = state.lock().map_err(|e| closed(e.to_string()))?;
+            read(guard.as_mut().ok_or_else(|| closed(CLOSED.to_owned()))?)
+        } else {
+            read(&mut io::stdin().lock())
+        }
     }))
 }
 

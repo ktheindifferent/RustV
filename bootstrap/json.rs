@@ -1,13 +1,25 @@
 mod json {
     use std::collections::BTreeMap;
 
+    // Runs terminate at ASCII delimiters, hence always at UTF-8
+    // boundaries. Large editor snapshots are mostly unescaped source.
+    fn plain(s: &str) -> usize {
+        s.bytes().position(|b| b < b' ' || b == b'"' || b == b'\\').unwrap_or(s.len())
+    }
+
     // Reader-only builds include this module for parsing.
     #[allow(dead_code)]
     pub fn quote(s: &str) -> String {
         use std::fmt::Write;
         let mut text = String::with_capacity(s.len() + 2);
         text.push('"');
-        for c in s.chars() {
+        let mut rest = s;
+        while !rest.is_empty() {
+            let n = plain(rest);
+            text.push_str(&rest[..n]);
+            let Some(&ch) = rest.as_bytes().get(n) else { break };
+            rest = &rest[n + 1..];
+            let c = char::from(ch);
             match c {
                 '"' => text.push_str("\\\""),
                 '\\' => text.push_str("\\\\"),
@@ -15,7 +27,7 @@ mod json {
                 '\r' => text.push_str("\\r"),
                 '\t' => text.push_str("\\t"),
                 '\0'..='\u{1f}' => write!(text, "\\u{:04x}", c as u32).unwrap(),
-                _ => text.push(c),
+                _ => unreachable!(),
             }
         }
         text.push('"');
@@ -90,9 +102,11 @@ mod json {
             }
             let mut out = String::new();
             loop {
-                let ch = self.rest.chars().next().ok_or("unterminated string")?;
-                self.rest = &self.rest[ch.len_utf8()..];
-                match ch {
+                let n = plain(self.rest);
+                let &ch = self.rest.as_bytes().get(n).ok_or("unterminated string")?;
+                out.push_str(&self.rest[..n]);
+                self.rest = &self.rest[n + 1..];
+                match char::from(ch) {
                     '"' => return Ok(out),
                     '\\' => {
                         let c = *self.rest.as_bytes().first().ok_or("truncated escape")?;
@@ -126,8 +140,7 @@ mod json {
                             _ => return Err("invalid escape".into()),
                         });
                     }
-                    c if c < ' ' => return Err("control character in string".into()),
-                    c => out.push(c),
+                    _ => return Err("control character in string".into()),
                 }
             }
         }

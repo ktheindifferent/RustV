@@ -19,10 +19,17 @@ rustv watch check --fast ./app
 A single driver can check loose RustV files or discover siblings beside
 `main.rv`. For manifest and dependency lock support, keep the SDK's
 `rustv-import` tool next to the compiler. Use a full `rustv check`
-before building. That adds backend validation of host types, thread
-safety, installed packages, target restrictions and remaining type
-obligations. Inputs using `use rust`, custom SDK packages outside the
+before building. The source checker verifies method calls, specialized
+implementations and [captured RustV values](language.md#generic-constraints).
+The backend validates host types, the full future across suspension
+points, installed packages and target restrictions. Inputs using `use rust`, custom SDK packages outside the
 catalog or native Rust source files require the full check. The `--incremental-dir` option controls the native compiler cache.
+
+A library that declares `host fn` can pass its source check before a
+host exists. A successful check prints a note to compile the host.
+The JSON response includes `"requires":["host"]` and editor hover
+shows the same reminder. RustV has checked callers against the
+declaration. Only the host build can verify that its definition agrees.
 
 ### Read source diagnostics as JSON
 
@@ -85,19 +92,21 @@ sources = ["src/score.rv"]
 music = { path = "../music" }
 ```
 
-Paths start at the manifest directory. Listing `sources` switches off sibling discovery. The entry is always included, even with `sources = []`. A dependency points to a local library directory or a single `.rv` file. RustV follows nested dependencies, shares duplicate sources, and reports cycles and conflicting paths. It does not download packages or run build scripts to discover source files. Use [native workspaces](#work-with-several-packages) to run a command across packages.
+Paths start at the manifest directory. Listing `sources` switches off sibling discovery. The entry is always included, even with `sources = []`. A dependency points to a local library directory or a single `.rv` file. RustV follows nested dependencies, shares duplicate sources, and reports dependency cycles. It does not download packages or run build scripts to discover source files. Use [native workspaces](#work-with-several-packages) to run a command across packages.
 
 Keep names from different libraries separate with [local modules](language.md#local-modules).
-A dependency key selects files. Import the name declared in those files with
-`use local`. For example, when the music library declares `module notes;`,
-write `use local notes as tune;` to call `tune.play()`.
+When the music library declares `module notes;`, write
+`use local music.notes as tune;` to call `tune.play()`. The shorter
+`use local notes as tune;` works for a unique module. Each package
+chooses its own dependency keys. See [package imports](language.md#import-a-module-from-a-dependency)
+for resolving two libraries with the same module and type names.
 
 ### Lock local dependencies
 
 Run `rustv lock` in your project and commit `RustV.lock` alongside
 `RustV.toml`. It lists the resolved paths and SHA-256 checksums for the
-local libraries, including their manifests, nested sources and files read
-by `embed_text` and `embed_bytes`. Your own application code and tests
+local libraries, including their manifests, nested sources, declared assets,
+license files and files read by `embed_text` and `embed_bytes`. Your own application code and tests
 can change without refreshing the lock.
 
 ```sh
@@ -115,6 +124,58 @@ to accept them. A changed path, a new sibling source or different line
 endings can change a checksum. Moving the workspace as a whole preserves
 the relative paths. The lock tracks local dependencies only. Keep
 `Cargo.lock` too when using external Cargo packages.
+
+### Share a library offline
+
+A RustV library ZIP carries source for one version of a package and all its
+local dependencies. Give your library a version in `RustV.toml`. For
+example, a weather library with its entry point at `src/lib.rv` can use
+
+```toml
+[package]
+name = "weather"
+version = "1.2.0"
+entry = "src/lib.rv"
+assets = ["data/regions.csv"]
+licenses = ["legal/terms.txt"]
+```
+
+The two lists are optional. Each path names a regular file inside the package.
+RustV also collects files used by `embed_text` and `embed_bytes` and common
+license and notice files at the top of each library. Check the ZIP contents
+and permissions before sharing it. Separate test files and unselected
+sources stay out. An application entry point belongs in a separate package.
+
+```sh
+rustv lock ./weather
+rustv library export --locked ./weather -o weather-1.2.0.zip
+rustv library verify weather-1.2.0.zip
+```
+
+Transfer the ZIP to another machine. Export prints a SHA-256 digest for the
+whole ZIP. Get that value from the sender through a trusted channel and pass
+it with `--sha256 HASH` to `verify` or `import` to check the expected bytes.
+The checksums inside the ZIP detect damage. They cannot identify a publisher.
+
+```sh
+rustv library import weather-1.2.0.zip --as north ./client
+rustv test --locked ./client
+rustv run --locked ./client
+```
+
+If the library declares `module config;`, the client can now write
+`use local north.config;`. Import verifies the library and its dependency
+lock, places the files under `vendor/weather-1.2.0/`, adds the dependency
+key and refreshes the client lock. The package name is the default key.
+Keep `vendor/`, `RustV.toml` and `RustV.lock` together when moving the project.
+
+To upgrade after reviewing a new version, run
+`rustv library import weather-2.0.0.zip --as north --replace ./client`.
+The earlier copy stays available. Repeat the command with the previous
+archive to switch back. A modified installation or stale project lock
+needs review before an update. Imports require no registry or network
+connection. Library ZIPs support up to 4,096 files and 128 MiB unpacked,
+including their manifests and checksums.
 
 ### Work with several packages
 
@@ -202,7 +263,7 @@ Follow **Implements** from a record or enum to a trait, or **Implemented by** to
 
 By default the reference includes shared top-level declarations and `pub` items from local modules. The application's `main` function, separate test files and dependency declarations are omitted. Use `--private` to include internal module declarations. Inspect the output before sharing it, especially comments, constant values and default arguments.
 
-A directory or `RustV.toml` selects a project. Use `--locked` to check its dependency lock. You can also pass source files explicitly. Use `--stdout` to print HTML. `--json` prints a `rustv-doc-v1` object with the project name, module descriptions and a list of declarations. Supply `-o FILE` to save either format. `--check` compares the saved file with the current sources without changing anything. It fails for a missing or outdated file. Repeated writes accept a previous RustV reference in the same format.
+A directory or `RustV.toml` selects a project. Use `--locked` to check its dependency lock. You can also pass source files explicitly. Use `--stdout` to print HTML. `--json` prints a `rustv-doc-v1` object with the project name, module descriptions and a list of declarations. Each signature that uses local imports includes an `imports` map from alias to resolved module. The HTML page identifies external types on hover. Supply `-o FILE` to save either format. `--check` compares the saved file with the current sources without changing anything. It fails for a missing or outdated file. Repeated writes accept a previous RustV reference in the same format.
 
 The JSON entries have optional `implements`, `implemented_by`, `supertraits` and `required_by` arrays. Each contains sorted, qualified declaration names. The arrays list direct links between declarations in this reference. Empty arrays are omitted. Built-in bounds such as `ord` remain in the signature. For a generic implementation, check the `impl` declaration for any additional bounds on its type arguments. The `trait` field on a method identifies its contract.
 
@@ -220,6 +281,8 @@ rustv fix
 ```
 
 `rustv lint` checks the selected sources and reports unused imports, local bindings, unnecessary `mut` and unused private functions. It also flags statements after an unconditional exit, assignment of a variable to itself, constant conditions and redundant boolean tests. A name beginning with `_` marks an intentionally unused binding. The analysis keeps uncertain uses and never deletes a function. Use `rustv check` for the full native type check.
+
+Since 0.1.0-dev a statement such as `io.open(file);` produces `unused-result`. Propagate with `?` or handle both cases. To intentionally ignore the whole result write `let _ = io.open(file);`. Review this choice before migrating a project that uses `--deny-warnings`. `rustv fix` leaves these sites alone.
 
 Warnings include a file, line and column. `--json` returns an array with `path`, one-based `line` and `column`, `code`, `message` and `fixable`. Columns count Unicode characters. Use `--deny-warnings` to make warnings fail the command.
 
@@ -387,9 +450,11 @@ word in a comment or literal text does not.
 The checker follows changes to a constant value or a type alias through
 other constants and aliases. For example, changing `WIDTH` in another file
 can affect a function returning `Row` when `type Row = array<int, WIDTH>;`.
-Unrelated functions can stay cached. Changes that reach a record, trait
-or method signature trigger a full check, as do changes to imports or
-the file list. Functions that embed files always check their inputs.
+A record field, trait or method change rechecks the affected callers,
+including uses through inferred types, inherited defaults and aliases.
+A shared name may cause extra checks. Unrelated functions can stay cached.
+Changing imports, the file list or a declaration the checker cannot
+track still triggers a full check. Functions that embed files always check their inputs.
 A failed edit leaves the last successful snapshot intact. The cache
 disappears when you stop watching.
 Use `--lib` or `--locked` as needed. The separate `--incremental-dir`
@@ -711,6 +776,21 @@ On Linux you can prefix the compiler command with `perf stat -e instructions:u`
 or `valgrind --tool=dhat`. For end-to-end edit latency, run
 `python3 tools/bench_edits.py build/rustv1` to include the editor queue,
 index and transport.
+
+Use `python3 tools/check_edit_latency.py --reference OLD_DRIVER NEW_DRIVER`
+to repeat the 468-edit benchmark with both compilers. It reports the
+median, 95th percentile and maximum and returns a failure if any edit
+on the new driver exceeds 50 ms. A document open is timed separately.
+Choose `--limit MILLISECONDS` to use a different budget.
+
+For a separate end-to-end native build comparison, run
+`python3 tools/bench_project.py --samples 5 OLD_DRIVER NEW_DRIVER`.
+Each trial generates the same 100 input files, starts with an empty
+incremental cache, rebuilds unchanged and changes one method default.
+It verifies the program's output after each build. JSON includes all
+samples and medians for elapsed milliseconds, executable bytes and peak
+memory in KiB (largest individual process on Linux and macOS, otherwise
+`null`). Use `-O` to compare optimized applications.
 
 ### Startup for short commands
 

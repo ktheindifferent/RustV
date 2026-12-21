@@ -36,6 +36,19 @@ pub trait Priced {
 impl Priced for Price { fn base(self) -> int { self.amount } }
 pub fn rate(int n = if true { 1 } else { 4 }) -> int { n }
 """
+    # Exercise raw UTF-8, surrogate pairs and the boundaries between
+    # long plain runs and escaped punctuation in editor messages.
+    sample = 'fn main() { print("α 🦊 漢字"); } // ' + 'x' * 4096 + '\t"\\\r\n'
+    for ascii_only in (True, False):
+        data = json.dumps([[str(app), sample]], ensure_ascii=ascii_only).encode()
+        run = subprocess.run([driver, "lsp", "--check-stream"], cwd=root, env=env, timeout=10,
+                             input=frame(data), capture_output=True, check=True)
+        assert not json.loads(run.stdout.split(b"\r\n\r\n")[1])["errors"]
+    for invalid in (b'raw\x1f', br'\udc01', br'\ud800\ud800', br'\pq', b'\xff'):
+        data = b'[["name","' + invalid + b'"]]'
+        result = subprocess.run([driver, "lsp", "--check-stream"], cwd=root, env=env, timeout=10,
+                                input=frame(data), capture_output=True)
+        assert result.returncode and not result.stdout and b"panicked" not in result.stderr, result
     proc = subprocess.Popen([driver, "lsp", "--check-stream"], cwd=root, env=env,
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
@@ -90,6 +103,18 @@ pub fn rate(int n = if true { 1 } else { 4 }) -> int { n }
         check(source[:-2], error="end")
         check(source + '"open', error="unterminated")
         check(reuse=3)
+        # The independent rate and second functions survive a change
+        # to a field or a method in the connected Price/Priced group.
+        check(module=library.replace("Price(int", "Price(text"), reuse=2, error="expected")
+        check(module=library.replace("amount);", "cost);"), reuse=2, error="amount")
+        check(module=library.replace("base(self) -> int;", "base(self) -> text;"), reuse=2, error="return type")
+        check(module=library.replace("base(self) -> int;", "base(self) -> int; fn currency(self) -> int;"),
+              reuse=2, error="currency")
+        added = library.replace("pub trait Priced {", "pub trait Priced { fn twice(self) -> int { self.total() * 2 }")
+        check(module=added, reuse=2)
+        check(source.replace(".total()", ".twice()"), added, reuse=6)
+        check(source.replace(".total()", ".twice()"), library, reuse=2, error="twice")
+        check(reuse=2)
         check(extra="fn third() -> int { first() }", reuse=0)
         check(extra="fn third() -> int { 17 }", reuse=6)
         check(reuse=0)
@@ -163,11 +188,31 @@ fn main() { print(report()); }
         check(indexed.replace("LIMIT = 2", "LIMIT = 3"), sizes, reuse=3, error="out of bounds")
         check(indexed.replace("LIMIT = 2", "LIMIT = 0"), sizes, reuse=3)
         check(indexed.replace("LIMIT = 2", "LIMIT = 1 / 0"), sizes, reuse=3, error="division by zero")
-        # A changed definition used in a record can affect a field access
-        # without a direct reference to the name. Fall back to a full check.
+        # Follow definitions through records. Keep the two unrelated
+        # functions even when the array length in the record changes.
         header = "struct Header(Strip<int> row);"
         check(blocks + header, sizes, reuse=0)
-        check(blocks + header, sizes.replace("= 2;", "= 1 + 1;"), reuse=0)
+        check(blocks + header, sizes.replace("= 2;", "= 1 + 1;"), reuse=2)
+        # A caller can infer the record entirely from a factory. Cover
+        # implicit reads through both fields and a method default.
+        device = """module device;
+pub struct Sample(int value);
+pub fn sample() -> Sample { Sample(9) }
+pub fn other() -> int { 7 }
+"""
+        use = """use local device;
+fn fetch() -> int { device.sample().value }
+fn spare() -> int { device.other() }
+fn main() { print(int_text(fetch())); }
+"""
+        check(use, device, reuse=0)
+        check(use, device.replace("int value", "int count"), reuse=2, error="value")
+        check(use, device.replace("int value", "text value").replace("Sample(9)", 'Sample("9")'),
+              reuse=2, error="expected `int`")
+        check(use, device, reuse=5)
+        check(use.replace(".value", ".count"), device.replace("int value", "int count"), reuse=2)
+        check(use, device, reuse=2)
+
         # Only identifier tokens can depend on a declaration. Check the
         # expressions inside a format string and a default argument, but
         # keep a literal, a comment and a literal format segment reusable.

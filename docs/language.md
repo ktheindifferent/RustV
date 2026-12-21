@@ -89,6 +89,51 @@ Maps support equality when their values do, and have no ordering.
 [Try checking a seat](#check-for-an-empty-seat) with a record that has
 no `eq` declaration.
 
+### Private record fields
+
+Mark a field `private` when only the defining module should set or read it.
+For example, put this record in `climate.rv`.
+
+```rustv
+module climate;
+
+pub struct Humidity(private int raw, text unit);
+
+pub fn valid(int value) -> result<Humidity> {
+    if value > 100 { return err("outside humidity range"); }
+    ok(Humidity(value, "pct"))
+}
+
+impl Humidity {
+    pub fn percent(self) -> int { self.raw }
+}
+```
+
+In the same project, use the validation function in `main.rv`.
+
+```rustv
+use local climate;
+
+fn main() -> result<unit> {
+    let reading = climate.valid(42)?;
+    print(f"{reading.percent()} {reading.unit}");
+    ok(())
+}
+```
+
+An `int` is unsigned, so the factory accepts exactly 0 through 100.
+Any private field restricts direct construction, named construction and
+record updates to the defining module. Other modules can still use public
+fields and match them with `climate.Humidity::{ unit, .. }`. Separate
+files in `module climate;` share access. To keep a value read-only,
+mark every field that affects the invariant private.
+
+Automatic JSON and CSV decoding would skip the factory. Decode an
+ordinary input record, then pass the untrusted value to `climate.valid`.
+The compiler rejects private fields on automatically decoded records.
+This visibility check applies to RustV code. Native hosts that handle
+generated Rust or C representations must uphold the same rules.
+
 ### Ordered records and enums
 
 Use `ord struct` or `ord enum` when your own values should work as map keys,
@@ -537,8 +582,8 @@ fn main() {
 The program prints `Score 21`. Try calling `day.bonus()` from `main.rv`.
 The compiler points to the private helper. Put `pub` before a declaration,
 including before modifiers such as `copy` or `eq`, to share it outside
-its module. Files beginning with the same module declaration can call
-each other's private helpers directly.
+its module. Files in the same package beginning with the same module
+declaration can call each other's private helpers directly.
 
 Use `use local deliveries;` to write `deliveries.score(stop)` instead.
 Each file chooses its own imports. A module name is independent of the file
@@ -549,6 +594,41 @@ the files needed for the program.
 Run `rustv run examples/modules` from a checkout for a [scoreboard](../examples/modules/main.rv)
 with two different `score` functions. Run `rustv test examples/modules`
 to see how a test inside a module exercises private helpers.
+
+### Import a module from a dependency
+
+If two libraries both declare `module config;`, select one by the key in
+your [project manifest](toolchain.md#rustv-projects). Each library can
+publish its own `pub struct Settings(int value);` and `pub fn load()`
+and keep its own `fn parse()` private.
+
+```rustv
+use local east.config as coast;
+use local "west-kit".config as hills;
+
+fn main() {
+    let first: coast.Settings = coast.load();
+    let second: hills.Settings = hills.load();
+    print(int_text(first.value + second.value));
+}
+```
+
+The first name selects a direct dependency of the importing package.
+Quote keys that contain hyphens or start with a digit. The final name
+selects a module declared by that package. Without `as`, the module name
+is the local name. Each file can choose its own aliases. You can rename
+an explicit alias in the editor without editing the manifest or library.
+
+An unqualified `use local config;` prefers a module in the current
+package. Otherwise it needs exactly one matching module among reachable
+dependencies, including transitive dependencies. Two paths to the same
+library share one type. Two copies installed in separate directories
+provide distinct types. Files without a `module` header still share the
+original global namespace. Use a named module to control exports.
+
+An explicit list of files forms a single package. To resolve dependency
+keys pass the directory or manifest. Standalone playground exports give
+colliding modules distinct local names and keep the aliases in your code.
 
 ## Inline callbacks
 
@@ -1078,7 +1158,18 @@ RustV checks bounds on a call once its argument and return types are
 known. A record with a method called `score` still needs an explicit
 `impl Scored` to satisfy `T: Scored`. When a type fails a bound, look
 for the argument location and the declaration named in the diagnostic.
-The native backend checks thread safety and host-specific requirements.
+A specialized implementation such as `impl Score for Reading<int>`
+satisfies the bound only for the declared receiver. The checker also
+follows nested and repeated parameters in the implementation.
+
+A stored closure captures a snapshot of each outer value it reads.
+RustV checks the `send` bound at that use, including values held in
+records, tuples, arrays and lists. The arguments of an asynchronous
+stored function also move into its future. If a generic helper fails
+this check, add `T: send` or pass a borrowed callback when the callee
+can finish the work before it returns. An inline `defer` stays in the
+current scope. The backend still checks the complete future, including
+host values kept across suspension points.
 
 The same bounds apply when a type appears in a field, a callback, a
 function signature or an implementation. For example, after
@@ -1801,9 +1892,9 @@ Use `array[1, 2, 3]` to infer the length or `array<int, 0>[]` for an explicit em
 
 Direct indexing checks bounds. The compiler diagnoses out-of-range literal and named constant indices when it knows the length. Other out-of-range indices stop execution. Use [`array_get`](api/core.md#keep-a-fixed-number-of-samples) for a recoverable read, and `array_to_list` for slicing or resizing. Large inline arrays can exhaust the stack. Choose a list for large buffers.
 
-The [sensor example](../examples/sensor_peaks.rv) uses `array<T, 3>` so that the `peak` method can start with the first reading. Starting at zero would report a temperature the freezer sensor never recorded. The method needs `T: ord` to compare readings. Only the report function adds `show` to print the highest value.
+[Run the sensor example](index.html#play/sensor-peaks) or [read the source](../examples/sensor_peaks.rv). It uses `array<T, 3>` so that the `peak` method can start with the first reading. Starting at zero would report a temperature the freezer sensor never recorded. The method needs `T: ord` to compare readings. Only the report function adds `show` to print the highest value.
 
-From the repository root with the 0.0.8 SDK installed, run the example natively.
+From the repository root, run the example natively.
 
 ```sh
 rustv run examples/sensor_peaks.rv
@@ -1815,6 +1906,42 @@ humidity 45 within limit
 ```
 
 The `i16` freezer reading exceeds −16. The `u8` humidity reading equals the limit, so the strict `>` comparison keeps it within range. Remove `-19i16` and its preceding comma to see `expected array length 3, found 2` from `rustv check --fast examples/sensor_peaks.rv`.
+
+### Generic array lengths
+
+Declare `const N` to share an array length across parameters and a result.
+The compiler infers the same `N` from both arguments. It points to the
+second array if its length differs.
+
+```rustv
+struct Batch<T, const N>(array<T, N> values);
+
+fn combine<const N>(array<int, N> left, array<int, N> right) -> array<int, N> {
+    let mut totals = array[0; N];
+    for i in 0..N {
+        totals[i] = left[i] + right[i];
+    }
+    totals
+}
+
+fn main() {
+    let empty = combine(array<int>[], array<int>[]);
+    let three: Batch<int, 3> = Batch(combine(array[1, 2, 3], array[3, 4, 5]));
+    let big = combine::<16>(array[1; 16], array[4; 16]);
+    print(f"{array_len(empty)} {three.values[2]} {big[15]}");
+}
+```
+
+This prints `0 8 5`. Change the second argument of the middle call to
+`array[3, 4, 5, 6]` to get `expected array length 3, found 4`.
+
+A function, method, record, type alias or implementation can declare
+one length alongside its ordinary type parameters. In a body, `N` is
+an `int`. Use it directly in a dimension, a repeated literal or another
+call such as `combine::<N>(a, b)`. When passing explicit arguments,
+`_` leaves that slot open for inference. Concrete lengths may use
+constant expressions. Arithmetic involving a generic length, such as
+`array<int, N + 1>`, is unsupported.
 
 ## Typed lists
 
@@ -2016,6 +2143,12 @@ Standard text views also support one- and two-binding loops. For example,
 `for n, line in text.iter_lines(source)` supplies a zero-based line number
 and the line text. A direct loop over `text.lines(source)` also reads one
 line at a time. Assigning `text.lines(source)` to a local produces a list.
+
+Direct loops over `text.lines`, `text.iter_lines`, `text.codepoints`,
+`text.iter_codepoints` and `text.iter_words` can borrow an immutable
+string or field for the loop. No copy of the entire source is needed
+in that case. A mutable source still supplies a snapshot. Replacing
+it during the loop does not change the remaining items.
 
 `items[1..3]` selects elements at indices 1 and 2. An omitted start means
 zero, and an omitted exclusive end means the list length. For example,
@@ -2767,7 +2900,7 @@ fn main() {
 
 ## CSV records
 
-After `use std csv;`, declare a flat record such as `csv struct Item(text label, int count, option<text> note);`. Each field occupies one column. Fields can use `text`, `int`, `i64`, `bool`, `f32`, `f64` or an `option` of one of those types. Aliases and generic arguments must resolve to one of those choices. Use [typed CSV](api/csv.md#decode-named-columns) to decode rows by name or position, write the header for an empty table and stream large files. CSV records also work with [typed JSON](api/json.md#decode-a-known-shape).
+After `use std csv;`, declare a flat record such as `csv struct Item(text label, int count, option<text> note);`. Each field occupies one column. Fields can use `text`, any integer type, `bool`, `f32`, `f64` or an `option` of one of those types. Aliases and generic arguments must resolve to one of those choices. Use [typed CSV](api/csv.md#decode-named-columns) to decode rows by name or position, write the header for an empty table and stream large files. CSV records also work with [typed JSON](api/json.md#decode-a-known-shape).
 
 ## Optional JSON fields
 
@@ -2786,6 +2919,38 @@ fn main() -> result<unit> {
 ```
 
 [Try it with a count](index.html#play/sparse). The first output is `{"name":"Pencil"}`. [`json.decode`](api/json.md#decode-a-known-shape) accepts a missing optional field or a JSON null. `json.encode_record` and `json.encode_record_pretty` retain field order. `json.encode_pretty` first builds a JSON value and sorts object keys. See [the standard API](standard.md) for other conversions.
+
+## Migrate JSON and CSV records
+
+Keep the current field name in source and add an `alias` for each older input spelling. Only the current name appears in output. The same rules apply to in-memory and streamed input.
+
+```rustv
+use std csv;
+use std json;
+
+csv strict struct Reading(
+    alias("humidity") int humidity_pct,
+    default("field") option<text> site
+);
+
+fn main() -> result<unit> {
+    let row = csv.decode::<Reading>("humidity\n0\n")?[0];
+    print(json.encode_record(row)?);
+    ok(())
+}
+```
+
+This prints `{"humidity_pct":0,"site":"field"}`. Supplying both `humidity` and `humidity_pct` is an error, even for equal values. Use `json strict struct` for nested JSON data or `json sparse strict struct` to omit absent options on output. Strict mode rejects extra names in that record. By default, unrelated fields are ignored.
+
+`default` takes a scalar constant expression, which may use constants in the same module. Its type must match the field or the inner type of an option. It applies only when the key or header column is missing. Constructors still take all their arguments.
+
+| Input for `site` | Value |
+| --- | --- |
+| Missing key or header column | `some("field")` |
+| Explicit JSON `null` or empty CSV cell | `none()` |
+| JSON empty string | `some("")` |
+
+An explicit zero or false stays intact. A null or an empty numeric cell still fails for a required number. Headerless CSV keeps its fixed positional width. A short row is an error. For migration failures, look for the JSON field path, CSV header column or the CSV record number and field name. Duplicate keys already lost by parsing a dynamic JSON object cannot be recovered. Use `json.decode` directly to check the original input.
 
 ## Read a compiler error
 

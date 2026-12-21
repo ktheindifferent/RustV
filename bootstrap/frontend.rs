@@ -59,19 +59,25 @@ fn entry_point(library: bool, libraries: &Libraries) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn check(args: &[OsString], library: bool, buffers: Option<&Buffers>) -> Result<()> {
-    source_check(args, library, buffers, None)
-}
-
 pub(super) fn source_check(
     args: &[OsString],
     library: bool,
     buffers: Option<&Buffers>,
     report: Option<&Report>,
+    ownership: &super::package_scope::Packages,
 ) -> Result<()> {
     let mut libraries = options(library);
+    libraries.ownership = ownership.clone();
     compile_with_report(&load(args, buffers)?, &mut libraries, report)?;
-    entry_point(library, &libraries)
+    entry_point(library, &libraries)?;
+    if libraries.has_host_functions {
+        if let Some(report) = report {
+            report.host.set(true);
+        } else if buffers.is_none() {
+            eprintln!("note: checked RustV host declarations. Compile the host to verify their implementations.");
+        }
+    }
+    Ok(())
 }
 
 #[path = "recovery.rs"]
@@ -84,7 +90,7 @@ struct Header {
     start: usize,
     name: usize,
     open: usize,
-    method: bool,
+    owner: Option<Box<str>>,
 }
 
 pub(super) struct Body {
@@ -186,7 +192,7 @@ impl Edit {
                 start: offset + (start - first),
                 name: offset + (symbol.first - first) + 1,
                 open: offset + (body.open - first),
-                method: symbol.owner != 0,
+                owner: (symbol.owner != 0).then(|| file.words[symbol.owner].as_str().into()),
             });
             interface
                 .words
@@ -256,6 +262,7 @@ impl Edit {
 #[derive(Default)]
 pub(super) struct Session {
     clean: BTreeMap<PathBuf, Snapshot>,
+    ownership: super::package_scope::Packages,
     pub reused: usize,
 }
 
@@ -266,8 +273,13 @@ impl Session {
         library: bool,
         buffers: Option<&Buffers>,
         report: Option<&Report>,
+        ownership: &super::package_scope::Packages,
     ) -> Result<()> {
         self.reused = 0;
+        if &self.ownership != ownership {
+            self.clean.clear();
+            self.ownership = ownership.clone();
+        }
         let files = load(args, buffers)?;
         let mut same = files.len() == self.clean.len();
         let mut edits = Vec::with_capacity(files.len());
@@ -321,6 +333,7 @@ impl Session {
             tokens.push(file);
         }
         let mut libraries = options(library);
+        libraries.ownership = ownership.clone();
         compile_tokens(&files, &mut libraries, tokens, report)?;
         entry_point(library, &libraries)?;
         // Failed edits never replace the last valid project.

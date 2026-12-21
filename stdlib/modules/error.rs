@@ -19,6 +19,8 @@ pub struct Error(Arc<Layer>);
 struct Layer {
     message: String,
     code: Option<String>,
+    kind: Option<&'static str>,
+    system: Option<Arc<std::io::Error>>,
     location: Option<Location>,
     cause: Option<Error>,
 }
@@ -42,6 +44,8 @@ impl From<String> for Error {
         Self(Arc::new(Layer {
             message,
             code: None,
+            kind: None,
+            system: None,
             location: None,
             cause: None,
         }))
@@ -49,10 +53,62 @@ impl From<String> for Error {
 }
 
 impl Error {
+    pub(crate) fn native(operation: &str, cause: std::io::Error) -> Self {
+        Self::system(operation, cause.to_string(), cause)
+    }
+
+    pub(crate) fn system(operation: &str, message: String, cause: std::io::Error) -> Self {
+        use std::io::ErrorKind::*;
+        let kind = match cause.kind() {
+            NotFound => "not_found",
+            PermissionDenied => "permission_denied",
+            ConnectionRefused => "connection_refused",
+            ConnectionReset => "connection_reset",
+            ConnectionAborted => "connection_aborted",
+            NotConnected => "not_connected",
+            AddrInUse => "address_in_use",
+            AddrNotAvailable => "address_unavailable",
+            BrokenPipe => "broken_pipe",
+            AlreadyExists => "already_exists",
+            WouldBlock => "would_block",
+            InvalidInput => "invalid_input",
+            InvalidData => "invalid_data",
+            TimedOut => "timed_out",
+            WriteZero => "write_zero",
+            Interrupted => "interrupted",
+            Unsupported => "unsupported",
+            UnexpectedEof => "unexpected_eof",
+            OutOfMemory => "out_of_memory",
+            IsADirectory => "is_directory",
+            NotADirectory => "not_directory",
+            ReadOnlyFilesystem => "read_only",
+            StorageFull => "storage_full",
+            _ => "other",
+        };
+        let mut root = Self::from(message);
+        let layer = Arc::make_mut(&mut root.0);
+        layer.system = Some(Arc::new(cause));
+        layer.kind = Some(kind);
+        root.context(operation.to_owned(), None)
+    }
+
+    pub(crate) fn failure(operation: &str, kind: &'static str, message: impl Into<String>) -> Self {
+        let mut root = Self::from(message.into());
+        Arc::make_mut(&mut root.0).kind = Some(kind);
+        root.context(operation.to_owned(), None)
+    }
+
+    // Keep established text-returning entry points byte-for-byte compatible.
+    pub(crate) fn plain(self) -> String {
+        self.layers().last().unwrap().0.message.clone()
+    }
+
     fn context(self, message: String, location: Option<Location>) -> Self {
         Self(Arc::new(Layer {
             message,
             code: None,
+            kind: None,
+            system: None,
             location,
             cause: Some(self),
         }))
@@ -120,6 +176,18 @@ pub async fn rv_message(error: Error) -> String {
 pub async fn rv_with_code(mut error: Error, code: String) -> Error {
     Arc::make_mut(&mut error.0).code = Some(code);
     error
+}
+
+pub async fn rv_kind(error: Error) -> Option<String> {
+    error
+        .layers()
+        .find_map(|layer| layer.0.kind.map(str::to_owned))
+}
+
+pub async fn rv_os_code(error: Error) -> Option<i64> {
+    error
+        .layers()
+        .find_map(|layer| layer.0.system.as_ref()?.raw_os_error().map(i64::from))
 }
 
 pub async fn rv_code(error: Error) -> Option<String> {

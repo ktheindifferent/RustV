@@ -309,6 +309,7 @@ to take your own edits with you.
 | [Track unique stations](index.html#play/ordered-sets) | Find missing names with set difference. |
 | [Check a reading](index.html#play/readings) | Match a range inside an optional record field. |
 | [Report missing stations](index.html#play/station-report) | Filter readings and count stations with named callbacks. |
+| [Compare sensor peaks](index.html#play/sensor-peaks) | Find the highest of three readings with a generic method and fixed-size arrays. |
 | [Score the team](index.html#play/podium) | Use one generic function to collect names and scores, then award bonus points. |
 | [Encode bytes](index.html#play/bytes) | Convert buffers to and from hex. |
 | [Time a recording across midnight](index.html#play/midnight) | Convert a sample counter to a UTC finish time on leap day. |
@@ -451,7 +452,7 @@ In the [API index](index.html#api), select **Playground only** to show the calls
 
 The worker runs RustV's scanner, type syntax, expression lowering and scope checks in WebAssembly. The **Rust** view shows the generated module. A bounded interpreter executes the supported operations. Native builds add backend type, trait and exhaustiveness checks. A browser run cannot guarantee that a program will pass all native checks.
 
-In 0.0.8 you can call a generic function directly in the interpreter. For a function declared as `fn id<T>(T value) -> T { value }`, use `id::<int>(7)`. To store a [function value](language.md#function-values) such as `let as_int = id::<int>;`, use the native compiler, a synchronous Rust host or [compiled WebAssembly](cli.md#export-a-console-program). Use the SDK for `impl` blocks and [fixed-size arrays](language.md#fixed-size-arrays) too.
+Try [sensor peaks](index.html#play/sensor-peaks) for [fixed-size arrays](language.md#fixed-size-arrays), integer widths and inherent methods in a generic `impl`. The compiler checks the array lengths. The interpreter evaluates the receiver once and keeps each invocation’s type arguments separate. Try storing a [function value](language.md#function-values) with `let count = array_len::<i16, 3>;` and then calling `count(batch.readings)` on a freezer batch. For user-defined trait implementations, use a compiled target.
 
 The interpreter runs functions, loops, records, enum variants, nested patterns, lists, ordered sets and maps, byte buffers, paths, options and results. Try a [short module name](language.md#short-module-names), put a score in [formatted text](language.md#put-values-into-text) or create a board with `let mut tiles = [0; 48];`. You can change one cell with `tiles[3] = 2;` and group the cells into rows with `seq.chunks(tiles, 8)?`. See [sequence operations](api/seq.md) for more examples.
 

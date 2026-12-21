@@ -87,8 +87,14 @@ fn family(index: &Index, key: &Key) -> Option<BTreeSet<Key>> {
     (found.len() == keys.len()).then_some(keys)
 }
 
+fn alias(index: &Index, doc: &Document, i: usize, key: &Key) -> bool {
+    matches!(key, Key::Module(_))
+        && doc.explicit_alias(i)
+        && index.owned.iter().any(|p| index.files[p].uri == doc.uri)
+}
+
 pub(super) fn prepare(index: &Index, doc: &Document, i: usize, key: &Key) -> String {
-    if family(index, key).is_some() {
+    if alias(index, doc, i, key) || family(index, key).is_some() {
         format!(
             r#"{{"range":{},"placeholder":{}}}"#,
             doc.range(i),
@@ -131,14 +137,34 @@ fn verify(index: &Index, after: &Index, old: &str, new: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn rename(index: &Index, key: &Key, new: &str) -> Result<String> {
+pub(super) fn rename(
+    index: &Index,
+    source: &Document,
+    token: usize,
+    key: &Key,
+    new: &str,
+) -> Result<String> {
     if !allowed_name(new) {
         return Err("enter a RustV identifier that is not a reserved word".into());
     }
-    let keys = family(index, key).ok_or("choose a unique declaration in this project")?;
-    let old = &index.find(key).ok_or("missing declaration")?.1.name;
+    let local = alias(index, source, token, key);
+    let (keys, old) = if local {
+        (BTreeSet::from([key.clone()]), source.word(token))
+    } else {
+        let keys = family(index, key).ok_or("choose a unique declaration in this project")?;
+        (
+            keys,
+            index
+                .find(key)
+                .ok_or("missing declaration")?
+                .1
+                .name
+                .as_str(),
+        )
+    };
     let mut changes = vec![];
     let mut after = Index {
+        ownership: index.ownership.clone(),
         paths: index.files.keys().cloned().collect(),
         files: Default::default(),
         owned: index.owned.clone(),
@@ -148,6 +174,9 @@ pub(super) fn rename(index: &Index, key: &Key, new: &str) -> Result<String> {
         let mut text = doc.text.clone();
         let mut next = text.len();
         for (i, name) in doc.names.iter().enumerate().rev() {
+            if local && (doc.uri != source.uri || !doc.explicit_alias(i)) {
+                continue;
+            }
             if name != old || !reference_key(index, doc, i).is_some_and(|k| keys.contains(&k)) {
                 continue;
             }
@@ -174,6 +203,7 @@ pub(super) fn rename(index: &Index, key: &Key, new: &str) -> Result<String> {
             .files
             .insert(path.clone(), Document::new(doc.uri.clone(), text));
     }
+    after.qualify();
     verify(index, &after, old, new)?;
     Ok(format!(r#"{{"changes":{{{}}}}}"#, changes.join(",")))
 }

@@ -13,6 +13,10 @@ private_state = {
     "var/lib/dpkg/lock", "var/lib/dpkg/lock-frontend",
 }
 
+# pdfdetach is not used by RustV's PDF conversion and is affected by
+# CVE-2026-131842 in the Debian version shipped by the 0.0.9 full SDK.
+excluded_engine_files = {"usr/bin/pdfdetach", "bin/pdfdetach"}
+
 root = Path(__file__).resolve().parents[1]
 build = root / "build"
 with tempfile.TemporaryDirectory(dir=build) as temp:
@@ -31,7 +35,7 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
                 top = name.split("/", 1)[0]
                 if top not in {"usr", "etc", "var", "bin", "sbin", "lib", "lib64", "tmp", "work", "dev", "proc"}:
                     continue
-                if member.isdev() or name in private_state or name.startswith((
+                if member.isdev() or name in private_state or name in excluded_engine_files or name.startswith((
                     "var/log/", "etc/ssl/private/", "etc/ssh/ssh_host_",
                 )):
                     continue

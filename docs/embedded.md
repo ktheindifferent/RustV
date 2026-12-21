@@ -83,6 +83,75 @@ origin. This option accepts one input and works with `--slices` or `--inline`. T
 generated module is identical with or without the map. See
 [project diagnostics](native-projects.md#show-editor-locations) for Cargo.
 
+## Share a runtime across modules
+
+By default each `emit-sync` output includes its own collection types,
+value operations and imported libraries. A Rust host with several modules
+can compile these helpers once. Use the same compiler for all the files.
+
+Save the following root module as `names.rv`.
+
+```rustv
+use std text;
+fn names(text first) -> list<text> { return [text.trim(first), "Guest"]; }
+```
+
+Save the second module as `labels.rv`.
+
+```rustv
+use std text;
+fn first_label(list<text> names) -> text {
+    return text.ascii_lower(names[0]);
+}
+```
+
+Generate both files in the directory containing `main.rs`.
+
+```sh
+rustv1 emit-sync --export-runtime names.rv -o names.rs
+rustv1 emit-sync --use-root-runtime labels.rv -o labels.rs
+```
+
+Include the owner at the crate root so its module is `crate::rustv`.
+Include each consumer inside its own Rust module. For example, use
+the following as `main.rs` and compile with `rustc --edition=2021 main.rs`.
+
+```rust
+include!("names.rs");
+mod labels { include!("labels.rs"); }
+
+fn main() {
+    let names = rustv::rv_names(" Blue ".into());
+    assert_eq!(labels::rustv::rv_first_label(names), "blue");
+}
+```
+
+The owner can also live inside a module. For a host that includes
+`names.rs` under `mod inventory`, select the path to the generated
+`rustv` module when emitting each consumer.
+
+```sh
+rustv1 emit-sync --export-runtime names.rv -o names.rs
+rustv1 emit-sync --use-runtime crate::inventory::rustv labels.rv -o labels.rs
+```
+
+Use ASCII module identifiers separated by `::` after `crate::`. Avoid Rust keywords, including those reserved through the 2024 edition.
+Make the owner visible to each consumer. Rust checks name resolution
+and visibility when it compiles the host. The shorter
+`--use-root-runtime` means `--use-runtime crate::rustv`. Supply only
+one import option on each command.
+
+The owner must import all standard modules used by the consumers.
+Rust checks these bindings when compiling the host. Host functions
+still resolve in the consumer's own parent module. The owner's program
+functions and records stay separate. You can pass collections directly
+when their element types agree. Independently declared records remain
+distinct even if the fields have identical names.
+
+Sharing works with `--source-map`. The runtime options cannot be
+combined with `--inline` or `--slices`. Consumers with Lantern or native ABI imports
+need the default self-contained output.
+
 ## Names at the boundary
 
 RustV source uses its regular names. In Rust, import only the callbacks and types you need. These names describe the current generated source interface. Rebuild the host with its matching compiler when upgrading.
@@ -417,10 +486,14 @@ Synchronous code supports value operations, records, enums, lists, sets, maps, s
 
 | Task | Available imports |
 | --- | --- |
+| Parse a numeric IPv4 or IPv6 address | [url.ip and url.Ip](api/url.md#read-a-numeric-address) |
+| Convert UTF-16 code units, lengths and offsets | [unicode conversions](api/unicode.md#convert-utf-16-positions) |
 | Work with text and bytes | [binary](api/binary.md), [bytes](api/bytes.md), [editing](api/editing.md), [text](api/text.md) |
 | Organize values and iterate | [algorithms](api/algorithms.md), [collections](api/collections.md), [graph](api/graph.md), [grid](api/grid.md), [history](api/history.md), [iter](api/iter.md), [ranges](api/ranges.md), [seq](api/seq.md) |
 | Handle optional values and errors | [error](api/error.md), [option](api/option.md), [result](api/result.md) |
 | Compute and analyze | [geo](api/geo.md), [math](api/math.md), [matrix](api/matrix.md), [numeric](api/numeric.md), [seeded random draws and noise](api/random.md#replay-any-turn), [numerical statistics](api/stats.md#measure-variation-in-a-moving-window) |
 | Generate sound and motion | [music](api/music.md), [pcm](api/pcm.md), [resample](api/resample.md), [tween](api/tween.md) and the portable Lantern vector library |
+
+With `use std url;`, an embedded module can call `url.ip` to read a bare address without DNS or a third-party URL library. It returns an optional `url.Ip` with canonical text, version and octets. The other URL operations and `url.Value` require a runtime with full URL support.
 
 The regular native runtime provides timers, `spawn`, `await_rust`, the asynchronous window loop, statistics on CSV byte tables and other standard modules. See the [language guide](language.md) for the default task model and the [toolchain guide](toolchain.md) for importing supported Rust source.

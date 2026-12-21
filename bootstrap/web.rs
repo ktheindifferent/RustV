@@ -146,6 +146,7 @@ fn flag(prefix: &str, path: &Path) -> OsString {
 
 fn compile(
     sources: &[PathBuf],
+    ownership: super::package_scope::Packages,
     target: &Path,
     backend: &Path,
     work: &Work,
@@ -153,6 +154,7 @@ fn compile(
     options: &mut WebInputs,
 ) -> Result<Vec<u8>> {
     let mut libraries = Libraries {
+        ownership,
         origins: super::diagnostics::Sources::enabled(),
         complete_types: true,
         compiled_web: true,
@@ -304,8 +306,10 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
         return Err("web output must be a regular file".into());
     }
     let mut entry = None;
+    let mut ownership = super::package_scope::Packages::default();
     if let Some(project) = super::workspace::resolve(&args)? {
         project.protect(&out)?;
+        ownership = project.packages;
         entry = Some(project.entry);
         args = project.files.into_iter().map(PathBuf::into_os_string).collect();
     }
@@ -325,7 +329,7 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
     let sdk = super::driver_path()?;
     if playground {
         let options = options(&program_args, controls, replay, &out, true, console)?;
-        return Playground::new(&sdk, sources, entry, out, options).map(Some);
+        return Playground::new(&sdk, sources, ownership, entry, out, options).map(Some);
     }
     let target = super::lantern_target(sdk.parent().ok_or("missing compiler directory")?, "lantern-web");
     if !target.join("lib/librustv_web.rlib").is_file() {
@@ -340,7 +344,7 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let staging = Work::new(parent)?;
-    let wasm = compile(&sources, &target, &sdk.with_file_name("backend"), &staging, &out, &mut extras)?;
+    let wasm = compile(&sources, ownership, &target, &sdk.with_file_name("backend"), &staging, &out, &mut extras)?;
     let file = staging.0.join("output");
     let mut result = fs::File::create(&file).map_err(|e| e.to_string())?;
     if raw {

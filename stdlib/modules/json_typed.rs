@@ -56,6 +56,11 @@ fn typed_error(prefix: &str, error: serde_path_to_error::Error<serde_json::Error
             append_field(&mut path, name);
         }
     }
+    // Unlike a missing key, an unknown key is already the last map
+    // segment. Its list of permitted names is not a type description.
+    if message.starts_with("unknown field `") {
+        return format!("{path}: {message}{location}");
+    }
     if let Some((actual, wanted)) = message.rsplit_once(", expected ") {
         let actual = actual
             .strip_prefix("invalid type: ")

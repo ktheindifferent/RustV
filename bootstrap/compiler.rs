@@ -2,9 +2,12 @@
 mod abi;
 mod assets;
 mod constants;
+mod lengths;
+mod record_rules;
 mod declarations;
 mod literals;
 mod modules;
+mod package_scope;
 mod interpolation;
 include!("json.rs");
 mod diagnostics;
@@ -21,6 +24,8 @@ mod type_report;
 mod incremental;
 #[cfg(not(target_arch = "wasm32"))]
 mod lockfile;
+#[cfg(not(target_arch = "wasm32"))]
+mod library;
 #[cfg(not(target_arch = "wasm32"))]
 mod format;
 #[cfg(not(target_arch = "wasm32"))]
@@ -289,12 +294,20 @@ fn check_output(input: &Path, output: &Path) -> Result<()> {
 
 struct TestHarness {
     code: String,
+    ownership: package_scope::Packages,
     #[cfg(not(target_arch = "wasm32"))]
     coverage: Option<test_coverage::Coverage>,
 }
 
 #[derive(Default)]
+struct EditorSnapshot {
+    files: std::collections::BTreeMap<std::path::PathBuf, String>,
+    ownership: package_scope::Packages,
+}
+
+#[derive(Default)]
 struct Libraries {
+    ownership: package_scope::Packages,
     #[cfg(not(target_arch = "wasm32"))]
     failure: Option<frontend::recovery::Failure>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -307,6 +320,7 @@ struct Libraries {
     complete_types: bool,
     // Requested only for explicit type reports and editor inlay hints.
     local_types: Option<std::collections::BTreeMap<std::path::PathBuf, inference::LocalTypes>>,
+    discarded_results: Option<std::collections::BTreeMap<std::path::PathBuf, Vec<usize>>>,
     frontend_only: bool,
     // A host must be supplied explicitly, or by the consumer of an emitted module.
     host_declarations: bool,
@@ -322,6 +336,7 @@ struct Libraries {
     compiled_web: bool,
     synchronous: bool,
     inline: bool,
+    sync_runtime: synchronous::Runtime,
     abi: Option<abi::Interface>,
     sdk_only: bool,
     packages: std::collections::BTreeSet<String>,
@@ -352,7 +367,11 @@ impl Libraries {
             && self.playground.is_none() && self.abi.is_none()
             && !self.host_declarations && !self.has_host_functions
             && self.packages.is_empty() && self.cargo_imports.is_empty()
-            && self.standard.iter().all(|name| synchronous::supports(name))
+            // A normal program may need the rest of a partially embedded
+            // module. Keep the native executor available for those imports.
+            && self.standard.iter().all(|name| {
+                !matches!(name.as_str(), "url" | "unicode") && synchronous::supports(name)
+            })
     }
 
     fn uses_standard_library(&self, wanted: StandardLibrary) -> bool {
@@ -363,8 +382,14 @@ impl Libraries {
 }
 
 fn source_error(report: Option<&source_diagnostics::Report>, input: &Path, source: &str, offset: usize, message: String) -> String {
-    let message = modules::display(message);
-    if let Some(report) = report { report.source(input, source, offset, &message); }
+    coded_error(report, input, source, offset, None, message)
+}
+
+fn coded_error(report: Option<&source_diagnostics::Report>, input: &Path, source: &str,
+    offset: usize, code: Option<&str>, message: String) -> String {
+    let mut message = modules::display(message);
+    if let Some(report) = report { report.source(input, source, offset, code, &message); }
+    if let Some(code) = code { message = format!("error[{code}]: {message}"); }
     let prefix = &source[..offset];
     let line = 1 + prefix.bytes().filter(|&b| b == b'\n').count();
     let column = 1 + prefix.rsplit('\n').next().unwrap().chars().count();
@@ -431,19 +456,32 @@ fn compile_units<S: AsRef<str>>(
     let mut items = String::new();
     let mut checks = Vec::new();
     let mut conflicts = Vec::new();
-    let mut namespaces = files.iter().map(|f| match f.words.as_slice() {
+    let declared = |f: &constants::Source| match f.words.as_slice() {
         [keyword, name, ..] if keyword == "module" => name.clone(),
         _ => String::new(),
-    }).collect::<Vec<_>>();
+    };
+    let mut namespaces = files.iter().map(declared).collect::<Vec<_>>();
+    let scope = libraries.ownership.modules(sources.iter().zip(&namespaces)
+        .take(application_files).map(|((path,_), name)| (*path, name.as_str())));
+    let owners = sources.iter().map(|(p,_)| libraries.ownership.owner(p)).collect::<Vec<_>>();
+    for (namespace, owner) in namespaces.iter_mut().zip(&owners) {
+        if !owner.is_empty() { *namespace = scope.namespace(owner, namespace); }
+    }
     for (namespace, name) in namespaces[application_files..].iter_mut().zip(interfaces) {
         *namespace = modules::standard(name);
     }
     let mut fixed_types = false;
     for (index, (file, module)) in files.iter_mut().zip(&namespaces).enumerate() {
+        declarations.typing.records().collect(index, module, file).map_err(|(_, token, message)| {
+            let (input, source) = &sources[index];
+            let source = source.as_ref();
+            source_error(report, input, source, file.starts.get(token).copied().unwrap_or(source.len()), message)
+        })?;
         let mut predicates = false;
         for window in file.words.windows(3) {
             predicates |= window[0] == "where";
-            fixed_types |= window[0] == "array" && window[1] == "<";
+            fixed_types |= window[0] == "array" && window[1] == "<"
+                || matches!(window[0].as_str(), "<" | ",") && window[1] == "const";
             if index >= application_files && window[0] == "trait" {
                 declarations.contracts.exported.insert(modules::symbol(module, &window[1]));
             } else if window[0] == "pub" && window[1] == "trait" {
@@ -458,7 +496,8 @@ fn compile_units<S: AsRef<str>>(
             })?;
         }
     }
-    let imports = modules::bind(&mut files, interfaces).map_err(|(index, token, message)| {
+    let imports = modules::bind(&mut files, interfaces, &libraries.ownership, &scope, &owners)
+        .map_err(|(index, token, message)| {
         let (input, source) = &sources[index];
         let source = source.as_ref();
         source_error(report, input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
@@ -504,6 +543,7 @@ fn compile_units<S: AsRef<str>>(
             _ => unit,
         };
         declarations.namespace = std::mem::take(&mut namespaces[index]);
+        declarations.typing.records().namespace.clone_from(&declarations.namespace);
         declarations.typing.begin_file(&file.words);
         let (code, pending, issues) = compile_file(input, source.as_ref(), file, libraries, unit, &mut declarations, report)?;
         items.push_str(&code);
@@ -532,8 +572,15 @@ fn compile_units<S: AsRef<str>>(
     }
     // Preserve the raw backend stream when explicitly requested. Declaration
     // errors have priority over type conflicts that might depend on them.
-    if !libraries.for_cargo && (libraries.frontend_only || !libraries.complete_types || libraries.origins.is_some()) {
-        for ((input, source), issues) in sources.iter().zip(conflicts) {
+    {
+        let explain = !libraries.for_cargo && (libraries.frontend_only || !libraries.complete_types || libraries.origins.is_some());
+        for ((input, source), mut issues) in sources.iter().zip(conflicts) {
+            if !explain {
+                // Generated Rust units share an implementation namespace.
+                // Only RustV can check module privacy, even in raw mode.
+                issues.retain(|i| matches!(i.code, "E0451" | "E0616"));
+                if issues.is_empty() { continue; }
+            }
             if let Some(report) = report {
                 for issue in issues.iter().take(64 - errors.len()) {
                     report.conflict(input, source.as_ref(), issue, sources);
@@ -558,7 +605,6 @@ fn compile_file(
     declarations: &mut declarations::Declarations,
     report: Option<&source_diagnostics::Report>,
 ) -> Result<(String, declarations::Checks, Vec<inference::Issue>)> {
-    let diagnostic = |offset, message| source_error(report, input, source, offset, message);
     let constants::Source { words, starts } = file;
     if libraries.local_types.is_some() {
         declarations.typing.graph.locals = Some(Default::default());
@@ -568,7 +614,11 @@ fn compile_file(
     if libraries.complete_types && !libraries.for_cargo && !declarations.typing.opaque_imports {
         declarations.typing.graph.require_types();
     }
+    if libraries.discarded_results.is_some() {
+        declarations.typing.graph.discarded = Some(Vec::new());
+    }
     let mut parser = Parser {
+        failure_code: None,
         flow: flow::Flow::default(),
         declarations: std::mem::take(declarations),
         trace: libraries.origins.is_some().then(diagnostics::Trace::default),
@@ -612,7 +662,7 @@ fn compile_file(
         } else {
             starts.get(consumed.saturating_sub(1)).copied().unwrap_or(0)
         };
-        diagnostic(offset, message)
+        coded_error(report, input, source, offset, parser.failure_code, message)
     };
     let mut imports_lantern = false;
     while parser.at("use") {
@@ -768,6 +818,11 @@ fn compile_file(
         (!libraries.frontend_only).then_some(&mut parser.closure_inputs), methods::ReceiverCheck {
             methods: &declarations.methods, contracts: &declarations.contracts, namespace: &declarations.namespace,
         });
+    if let Some(map) = &mut libraries.discarded_results {
+        let positions = declarations.typing.discarded_results.drain(..)
+            .filter_map(|token| starts.get(token).copied()).collect();
+        map.insert(input.to_owned(), positions);
+    }
     let mut items = items;
     if !parser.closure_inputs.is_empty() {
         parser.closure_inputs.apply(&mut items, |_, _| {});
@@ -776,9 +831,7 @@ fn compile_file(
         }
     }
     #[cfg(browser_frontend)]
-    libraries.browser_tokens.push(constants::Source {
-        words: parser.words.browser_words(), starts: starts.clone(),
-    });
+    libraries.browser_tokens.push(parser.words.browser_words(&starts));
     libraries.game_loop |= parser.game_loop;
     libraries.has_spawn |= parser.has_spawn;
     libraries.playground = parser.playground;
@@ -951,7 +1004,7 @@ fn run_args(args: Vec<std::ffi::OsString>, harness: Option<&mut TestHarness>) ->
 fn run_compiler(
     args: Vec<std::ffi::OsString>,
     harness: Option<&mut TestHarness>,
-    buffers: Option<&std::collections::BTreeMap<std::path::PathBuf, String>>,
+    buffers: Option<&EditorSnapshot>,
 ) -> Result<()> {
     #[cfg(portable_sdk)]
     let (args, options) = targets::Options::parse(args)?;
@@ -961,7 +1014,7 @@ fn run_compiler(
 fn compile_command(
     args: Vec<std::ffi::OsString>,
     harness: Option<&mut TestHarness>,
-    buffers: Option<&std::collections::BTreeMap<std::path::PathBuf, String>>,
+    buffers: Option<&EditorSnapshot>,
     #[cfg(portable_sdk)] options: targets::Options,
 ) -> Result<()> {
     #[cfg(portable_sdk)]
@@ -988,6 +1041,7 @@ fn compile_command(
         #[cfg(not(portable_sdk))]
         launch::help();
         println!("\nWatch and share\n  {}\n  rustv play [PROJECT] [--no-open] [--once] [--port N] [--native | --compiled | --tests]\n  rustv package [PROJECT] [--native | --compiled] [-o OUTPUT]", watch::USAGE);
+        println!("  {}", library::USAGE);
         println!("\nDevelopment SDK\n  rustv doctor [--quick]\n  rustv lsp [--stdio]\n  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]\n  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path] [--lantern]");
         println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv types [--json] [--locked] [PROJECT | SOURCE...]\n  rustv tree [--json] [--locked] [PROJECT]\n  rustv check | test | lock | tree | sources --workspace [--package NAME] [DIRECTORY]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv doc [--private] [--json] [--check] [--locked] [--stdout | -o FILE] [PROJECT | SOURCE...]\n  rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]\n  rustv fix [--check | --dry-run] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--virtual-time] [--record-time FILE | --replay-time FILE [--repeat N]] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--min-branch-coverage PERCENT] [--bench [--iterations N]]\n  rustv bench [PROJECT] [--filter TEXT] [--iterations N] [--samples N] [--save NAME] [--compare NAME] [--history]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]\n  rustv check --fast [--json] [--lib] [--locked] [PROJECT]\n    Run RustV source checks without rustc or Cargo.\n  rustv build [-O] [--locked] [--incremental-dir DIR] [PROJECT] [-o PROGRAM]\n  rustv run [--tasks FILE] [PROJECT] [-- ARG...]\n  rustv tasks [--json] FILE\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
         return Ok(());
@@ -1014,6 +1068,7 @@ fn compile_command(
         Some("lint") => return lsp::inspect(&args[1..], false),
         Some("fix") => return lsp::inspect(&args[1..], true),
         Some("lock") => return lockfile::run(&args[1..]),
+        Some("library") => return library::run(&args[1..]),
         Some("lsp") => return lsp::run(&args[1..]),
         #[cfg(portable_sdk)]
         Some("sdk") => return components::run(&args[1..]),
@@ -1148,7 +1203,8 @@ fn compile_command(
             if cache_dir.is_some() {
                 return Err("--incremental-dir applies to full checks. Omit it for --fast".into());
             }
-            return frontend::check(&sources, module_only, buffers);
+            let ownership = project.map(|p| p.packages).unwrap_or_default();
+            return frontend::source_check(&sources, module_only, buffers.map(|b| &b.files), None, &ownership);
         }
         args.extend(sources);
         // Keep metadata out of the source directory, even when rustc fails.
@@ -1198,13 +1254,30 @@ fn compile_command(
     }
     let mut for_cargo = false;
     let (mut source_map, mut inline, mut slices) = (false, false, false);
+    let mut export_runtime = false;
+    let mut runtime_owner = None;
     if args.first().is_some_and(|arg| arg == "emit-sync") {
         while let Some(flag) = args.get(1) {
+            if flag == "--use-root-runtime" || flag == "--use-runtime" {
+                if runtime_owner.is_some() {
+                    return Err("duplicate emit-sync runtime import".into());
+                }
+                let (owner, count) = if flag == "--use-root-runtime" {
+                    ("crate::rustv".into(), 1)
+                } else {
+                    let path = args.get(2).and_then(|arg| arg.to_str()).unwrap_or_default();
+                    (synchronous::runtime_path(path)?, 2)
+                };
+                runtime_owner = Some(owner);
+                args.drain(1..=count);
+                continue;
+            }
             let selected = match flag.to_str().unwrap_or_default() {
                 "--source-map" => &mut source_map,
                 "--for-cargo" => &mut for_cargo,
                 "--inline" => &mut inline,
                 "--slices" => &mut slices,
+                "--export-runtime" => &mut export_runtime,
                 _ => break,
             };
             if *selected { return Err(format!("duplicate emit-sync option {}", flag.to_string_lossy())); }
@@ -1212,6 +1285,12 @@ fn compile_command(
             args.remove(1);
         }
         if inline && slices { return Err("--inline and --slices cannot be combined".into()); }
+        if (export_runtime || runtime_owner.is_some()) && (inline || slices) {
+            return Err("sharing a runtime requires a wrapped emit-sync module, without --inline or --slices".into());
+        }
+        if export_runtime && runtime_owner.is_some() {
+            return Err("choose either --export-runtime or a runtime import".into());
+        }
     }
     let native = slices || args.first().is_some_and(|arg| arg == "build-lib" || arg == "emit-header");
     if args.len() < 4
@@ -1220,7 +1299,7 @@ fn compile_command(
         || !(native || application || args[0] == "emit-sync" || args[0] == "emit-module")
     {
         return Err(
-            "usage: rustv1 build [--sdk-only] [-O|--optimize] [--lantern-host HOST.rs [--test]] SOURCE.rv|SOURCE.rs [SOURCE ...] -o OUTPUT | check [--lib] PROJECT | run [-O] SOURCE... [-- ARG...] | preview [--frame N] SOURCE... -o IMAGE.png | new --lantern DIRECTORY | emit-module SOURCE.rv [SOURCE ...] -o OUTPUT | emit-sync [--inline|--slices]|emit-header|build-lib SOURCE.rv [SOURCE ...] -o OUTPUT"
+            "usage: rustv1 build [--sdk-only] [-O|--optimize] [--lantern-host HOST.rs [--test]] SOURCE.rv|SOURCE.rs [SOURCE ...] -o OUTPUT | check [--lib] PROJECT | run [-O] SOURCE... [-- ARG...] | preview [--frame N] SOURCE... -o IMAGE.png | new --lantern DIRECTORY | emit-module SOURCE.rv [SOURCE ...] -o OUTPUT | emit-sync [--inline|--slices|--export-runtime|--use-root-runtime|--use-runtime PATH]|emit-header|build-lib SOURCE.rv [SOURCE ...] -o OUTPUT"
                 .into(),
         );
     }
@@ -1234,14 +1313,28 @@ fn compile_command(
     }
     let synchronous = native || host.is_some() || args[0] == "emit-sync";
     let mut libraries = Libraries {
+        ownership: buffers.map(|b| &b.ownership).or_else(|| harness.as_ref().map(|h| &h.ownership))
+            .cloned().unwrap_or_default(),
         sdk_only,
         synchronous,
         inline,
+        sync_runtime: if export_runtime {
+            synchronous::Runtime::Export
+        } else if let Some(owner) = runtime_owner {
+            synchronous::Runtime::Import(owner)
+        } else {
+            synchronous::Runtime::Local
+        },
         for_cargo,
         abi: native.then(|| abi::Interface::new(slices)),
         host_declarations: !native && (host.is_some() || args[0] == "emit-module" || args[0] == "emit-sync"),
         ..Default::default()
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    let project = project.map(|resolved| {
+        libraries.ownership = resolved.packages;
+        resolved.root
+    });
     #[cfg(not(target_arch = "wasm32"))]
     if cache_dir.is_some() && application && host.is_none() {
         #[cfg(portable_sdk)]
@@ -1280,7 +1373,7 @@ fn compile_command(
             check_output(file, output)?;
         }
         if let Some(buffers) = buffers {
-            return buffers.get(file).map(|s| (file, s.clone()))
+            return buffers.files.get(file).map(|s| (file, s.clone()))
                 .ok_or_else(|| format!("missing editor buffer for {}", file.display()));
         }
         read_source(file, application).map(|source| (file, source))
@@ -1307,6 +1400,7 @@ fn compile_command(
     }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(game) = &playground {
+        libraries.ownership = game.ownership.clone();
         libraries.playground = Some(game.calls()?);
     }
     let mut items = compile_sources(&sources, &mut libraries)?;
@@ -1314,7 +1408,11 @@ fn compile_command(
         return Err("expected fn main(). Use rustv1 check --lib to check functions without an entry point.".into());
     }
     #[cfg(not(target_arch = "wasm32"))]
-    let page = playground.map(|game| game.prepare(&sources, &libraries)).transpose()?;
+    let page = playground.map(|game| {
+        let mut portable = sources.clone();
+        game.ownership.standalone(&mut portable)?;
+        game.prepare(&portable, &libraries)
+    }).transpose()?;
     if !cfg!(portable_sdk) || !application {
         libraries.assets.check_output(output)?;
     }

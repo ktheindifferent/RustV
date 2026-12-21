@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Recheck references to changed functions, constants and type aliases,
+//! Recheck references to changed values, records, traits and implementations,
 //! including uses inside interpolated text. Identical spellings across
 //! namespaces may cause extra work, never an assumption about name binding.
 use super::Snapshot;
@@ -26,20 +26,37 @@ fn definition_ranges(words: &[&str]) -> Vec<(usize, usize)> {
     let mut depth = 0usize;
     let mut pos = 0;
     while pos < words.len() {
-        match words[pos] {
+        let keyword = words[pos];
+        match keyword {
             "{" => depth += 1,
             "}" => depth = depth.saturating_sub(1),
-            "const" | "type"
-                if depth == 0 && (pos == 0 || matches!(words[pos - 1], ";" | "}" | "pub")) =>
-            {
-                let name = pos + 1;
-                let mut end = name;
-                while end < words.len() && !matches!(words[end], ";" | "{" | "}") {
-                    end += 1;
-                }
-                if end >= name + 3 && words.get(end) == Some(&";") {
-                    ranges.push((name, end));
-                    pos = end;
+            "const" | "type" | "struct" | "trait" | "impl" if depth == 0 => {
+                let prior = pos.checked_sub(1).map_or(";", |i| words[i]);
+                let top = matches!(prior, ";" | "}" | "pub");
+                let modifier = keyword == "struct"
+                    && matches!(
+                        prior,
+                        "eq" | "ord" | "hash" | "copy" | "json" | "csv" | "sparse"
+                    );
+                if top || modifier {
+                    let name = pos + 1;
+                    let block = matches!(keyword, "trait" | "impl");
+                    let mut end = name;
+                    let mut nesting = 0usize;
+                    while end < words.len() {
+                        match (block, words[end]) {
+                            (false, ";" | "{" | "}") => break,
+                            (true, "{") => nesting += 1,
+                            (true, "}") if nesting <= 1 => break,
+                            (true, "}") => nesting -= 1,
+                            _ => {}
+                        }
+                        end += 1;
+                    }
+                    if end >= name + 2 && words.get(end) == Some(&if block { "}" } else { ";" }) {
+                        ranges.push((name, end));
+                        pos = end;
+                    }
                 }
             }
             _ => (),
@@ -51,25 +68,79 @@ fn definition_ranges(words: &[&str]) -> Vec<(usize, usize)> {
 
 // Split only after a structural change. Keep the kind, visibility and
 // delimiters of each definition in the surrounding structure.
+struct Definition<'a> {
+    name: &'a str,
+    words: &'a [&'a str],
+    // Names made available implicitly, including callers of a default
+    // method and reads of a field through an inferred receiver.
+    members: Vec<&'a str>,
+}
+
+impl<'a> Definition<'a> {
+    fn read(words: &'a [&'a str]) -> Option<Self> {
+        let mut name = *words.get(1)?;
+        let mut members = Vec::new();
+        if words[0] == "struct" {
+            let record = words.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+            for field in super::super::signatures::record_names(&record) {
+                let field = field.strip_prefix("p_")?;
+                members.push(*words.iter().find(|s| **s == field)?);
+            }
+        } else if matches!(words[0], "impl" | "trait") {
+            let open = words.iter().position(|&t| t == "{")?;
+            if words[0] == "impl" {
+                let header = words[..open]
+                    .iter()
+                    .map(|s| (*s).to_owned())
+                    .collect::<Vec<_>>();
+                let first = super::super::generics::after(&header, 1);
+                let owner = if let Some(index) = header.iter().position(|word| word == "for") {
+                    members.push(*words.get(first)?);
+                    index + 1
+                } else {
+                    first
+                };
+                name = *words.get(owner)?;
+            }
+            for pair in words[open..].windows(2) {
+                if matches!(pair[0], "fn" | "type") && super::super::modules::ident(pair[1]) {
+                    members.push(pair[1]);
+                    if pair[1] == "iter" {
+                        members.push("for");
+                    }
+                }
+            }
+        }
+        super::super::modules::ident(name).then_some(Self {
+            name,
+            words,
+            members,
+        })
+    }
+}
+
 struct Definitions<'a> {
     other: Vec<&'a str>,
-    items: Vec<&'a [&'a str]>,
+    items: Vec<Definition<'a>>,
 }
 
 impl<'a> Definitions<'a> {
-    fn read(words: &'a [&str]) -> Self {
+    fn read(words: &'a [&str]) -> Option<Self> {
         let mut other = Vec::new();
         let mut items = Vec::new();
         let mut first = 0;
-        if words.iter().any(|w| matches!(*w, "const" | "type")) {
+        if words
+            .iter()
+            .any(|w| matches!(*w, "const" | "type" | "struct" | "trait" | "impl"))
+        {
             for (name, end) in definition_ranges(words) {
                 other.extend_from_slice(&words[first..name]);
-                items.push(&words[name..end]);
+                items.push(Definition::read(&words[name - 1..=end])?);
                 first = end;
             }
         }
         other.extend_from_slice(&words[first..]);
-        Self { other, items }
+        Some(Self { other, items })
     }
 }
 
@@ -77,7 +148,7 @@ struct Headers<'a> {
     // Retain non-function declarations, methods, imports and constants.
     structure: Vec<&'a str>,
     functions: BTreeMap<&'a str, (usize, &'a [String])>,
-    methods: Vec<usize>,
+    methods: BTreeMap<(&'a str, &'a str), (usize, &'a [String])>,
 }
 
 impl<'a> Headers<'a> {
@@ -85,16 +156,18 @@ impl<'a> Headers<'a> {
         let words = &file.interface.words;
         let mut structure = Vec::new();
         let mut functions = BTreeMap::new();
-        let mut methods = Vec::new();
+        let mut methods = BTreeMap::new();
         let mut first = 0;
         for (i, head) in file.headers.iter().enumerate() {
-            if head.method {
-                methods.push(i);
+            let name = words[head.name].as_str();
+            let header = &words[head.start..head.open];
+            if let Some(owner) = head.owner.as_deref() {
+                if methods.insert((owner, name), (i, header)).is_some() {
+                    return None;
+                }
                 continue;
             }
             structure.extend(words[first..head.start].iter().map(String::as_str));
-            let name = words[head.name].as_str();
-            let header = &words[head.start..head.open];
             if functions.insert(name, (i, header)).is_some() {
                 return None;
             }
@@ -124,9 +197,6 @@ pub(super) fn reuse(files: &[(&Snapshot, &Snapshot)]) -> Option<Vec<Vec<Option<u
     for &(before, after) in files {
         let old = Headers::read(before)?;
         let new = Headers::read(after)?;
-        if old.methods.len() != new.methods.len() {
-            return None;
-        }
         structures.push((old.structure, new.structure));
         let mut previous = vec![None; after.bodies.len()];
         for (&key, &(index, header)) in &new.functions {
@@ -140,8 +210,12 @@ pub(super) fn reuse(files: &[(&Snapshot, &Snapshot)]) -> Option<Vec<Vec<Option<u
                 changed.push(name);
             }
         }
-        for (i, j) in new.methods.into_iter().zip(old.methods) {
-            previous[i] = Some(j);
+        for (key, (index, header)) in new.methods {
+            if let Some(&(prior, original)) = old.methods.get(&key) {
+                if original == header {
+                    previous[index] = Some(prior);
+                }
+            }
         }
         indexes.push(previous);
         for file in [before, after] {
@@ -160,26 +234,31 @@ pub(super) fn reuse(files: &[(&Snapshot, &Snapshot)]) -> Option<Vec<Vec<Option<u
         // Unchanged files can forward a changed name through an alias or a
         // derived constant. Keep those edges, including across module imports.
         for (before, after) in &structures {
-            let new = Definitions::read(after);
+            let new = Definitions::read(after)?;
             if before != after {
-                let old = Definitions::read(before);
+                let old = Definitions::read(before)?;
                 if old.other != new.other || old.items.len() != new.items.len() {
                     return None;
                 }
                 for (a, b) in old.items.iter().zip(&new.items) {
-                    if a[0] != b[0] {
+                    if a.name != b.name {
                         return None;
                     }
-                    if a != b {
-                        changed.push(b[0]);
+                    if a.words != b.words {
+                        changed.push(b.name);
                     }
                 }
+                // A removed method or field still has callers in unchanged
+                // source. Retain its edges through this comparison.
+                definitions.extend(old.items);
             }
             other.extend(new.other);
-            for item in new.items {
+            definitions.extend(new.items);
+        }
+        for item in &definitions {
+            for name in std::iter::once(item.name).chain(item.members.iter().copied()) {
                 let next = names.len();
-                names.entry(item[0]).or_insert(next);
-                definitions.push(item);
+                names.entry(name).or_insert(next);
             }
         }
     }
@@ -191,10 +270,14 @@ pub(super) fn reuse(files: &[(&Snapshot, &Snapshot)]) -> Option<Vec<Vec<Option<u
         }
     };
     for item in definitions {
-        for &word in &item[1..] {
+        let owner = names[item.name];
+        for &word in &item.words[1..] {
             if let Some(&id) = names.get(word) {
-                connect(names[item[0]], id);
+                connect(owner, id);
             }
+        }
+        for member in item.members {
+            connect(names[member], owner);
         }
     }
     for &(_, file) in files {
@@ -211,8 +294,8 @@ pub(super) fn reuse(files: &[(&Snapshot, &Snapshot)]) -> Option<Vec<Vec<Option<u
         callers,
         changed.into_iter().map(|name| names[name]).collect(),
     );
-    // Records, implementations and method signatures can expose a value
-    // implicitly. Recheck the project when a changed name reaches one.
+    // A changed name in an unmodelled declaration or import still
+    // requires checking all bodies. Never guess an edge across that gap.
     if other
         .iter()
         .any(|word| names.get(word).is_some_and(|&id| affected[id]))

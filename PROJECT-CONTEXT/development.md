@@ -6,6 +6,67 @@ RustV [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) is t
 
 Development builds use `0.1.0-dev`. Keep the public installers, downloads and published manual on 0.0.9 throughout development. [Verification](verification.md#language-and-offline-upgrade-checks) covers both the original upgrade fixture and the last stable SDK. Compare the 0.0.9 release using `python3 tools/check_compatibility.py --revision v0.0.9 --reference previous/rustv1 --lint`. Keep development commits separate from release publication.
 
+### 0.1.0 work and verification
+
+The numbered goals below track development. The six-host check is repeated
+after SDK changes. Publication remains a separate decision.
+
+| Goal | Implementation or remaining work | Verification |
+| --- | --- | --- |
+| 0 | Development baseline and stable installer pins | `tests/release_consistency.py --published` |
+| 1 | Method calls, bounds and task captures in the source checker | `tests/method_checks.py` |
+| 2 | Detailed system errors and discarded results | `tests/detailed_errors.py` |
+| 3 | Shared deadlines and cancellation | `tests/task_deadlines.py`, `tests/io_scopes.py` |
+| 4 | Native failure locations, callers and spawn sites | `tests/runtime_sites.py` |
+| 5 | Planned shared target guidance | Check calls, features and installed components |
+| 6 | [Initial six-host upgrade run](https://github.com/ktheindifferent/RustV/actions/runs/50895095784) succeeded. Repeat with the finished SDK | `tests/language_sdk.py`, `tests/installers.py` |
+| 7 | Versioned offline library ZIPs | `tests/library_archive.py` |
+| 8 | Incremental record and trait checks | `tests/edit_sessions.py` and benchmarks below |
+| 9 | Branch and workspace coverage | `tests/test_coverage.py` |
+| 10 | Modern playground language support | `tests/language_programs.py --playground`, `tests/docs.py` |
+| 11 | Planned optional portable HTTP client | Offline install and local download fixtures |
+| 12 | Typed two-channel waits with cancellation and timers | `tests/task_channels.py`, `tests/task_deadlines.py` |
+| 13 | Controlled time and event replay | `tests/task_deadlines.py` |
+| 14 | Live task inspection | `tests/runtime_sites.py`, `tools/bench_tasks.py` |
+| 15 | Generic array lengths | `tests/const_lengths.py` |
+| 16 | Package namespaces, navigation and alias renames | `tests/package_namespaces.py`, `tests/lsp.py` |
+| 17 | Private record fields | `tests/private_fields.py` |
+| 18 | Typed JSON and CSV migration | `tests/schema_migration.py` |
+| 19 | Planned RustV API compatibility checker | Compare reports with client builds |
+| 20 | Planned console WebAssembly component | Standalone word counter and size comparison |
+| 21 | Planned native application bundles | Relocated binary, asset, library and dependency report |
+| 22 | Planned native project console | State retention, side effects, recovery and saved tests |
+
+The remaining station demonstrations cover a stalled report and retry,
+a library and schema upgrade, and native and offline browser delivery.
+
+### Full Linux SDK document tools
+
+The full Linux SDK packager excludes `usr/bin/pdfdetach` and its `bin` alias
+because the 0.0.9 Debian bundle includes a version affected by
+[CVE-2026-131842](https://security-tracker.debian.org/tracker/CVE-2026-131842).
+`stdlib/modules/document.rs` uses `pdftotext`. The bundled Poppler
+libraries and previous archives are unchanged. Run `python3 tests/package_engines.py` for the archive filter and
+`make check-sdk-linux-full` for the distributed archive and PDF conversion.
+
+### Editor and native build comparisons
+
+Use `python3 tools/check_edit_latency.py --reference OLD NEW` with optimized stage-one drivers. The manual run of the RustV development checks workflow builds both with Rust 1.100.1. The benchmark alternates driver order and measures six kinds of edit 78 times each. It fails if **any** development edit exceeds 50 ms. Four opens are counted separately. Push and pull request checks compare incremental diagnostics with fresh checks without imposing a wall-clock threshold.
+
+On [the separate Ubuntu runner](https://github.com/ktheindifferent/RustV/actions/runs/50912597078), 0.0.9 measured 9.4 ms median, 9.7 ms p95 and 9.9 ms maximum. At `5067252` the same run measured 3.1, 3.5 and 4.0 ms respectively. All 468 development edits met the 50 ms budget.
+
+The following measurements used both source trees with rustc 1.99.0-nightly and `-Copt-level=2` for the drivers, each with its own SDK. The shared x86-64 Linux host also ran other builds. Treat elapsed time as a sample, especially the maximum, and rerun on the same host for a comparison. On the 12-file benchmark the 0.0.9 median, p95 and maximum were 26.1, 59.7 and 124.6 ms. Development measured 14.3, 29.0 and 76.1 ms. That run missed the maximum target. Repeating the full benchmark under lighter load gave 15.8, 18.7 and 43.9 ms for 0.0.9 and 8.8, 11.8 and 25.8 ms for development. All 468 development edits met the budget on that run. Reading plain UTF-8 runs in the JSON transport reduced the instruction count for a 70-edit constant stream from 525 to 482 million.
+
+`python3 tools/bench_project.py --samples 5 OLD NEW` alternates the drivers and validates the result of all 30 executions. The 100-file project has 99 records and methods plus the entry point. Each trial uses its own incremental directory. The table shows medians for ordinary builds on 2026-12-21. Peak memory is the largest individual process in the build, measured in KiB.
+
+| Build | 0.0.9 ms | 0.1.0-dev ms | 0.0.9 peak KiB | 0.1.0-dev peak KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Cold | 4,113 | 5,329 | 383,684 | 459,180 |
+| Unchanged | 1,505 | 1,350 | 330,644 | 357,496 |
+| Changed method default | 1,521 | 1,605 | 359,000 | 337,040 |
+
+The executables measured 5,749,296 bytes on 0.0.9 and 6,267,960 bytes on development. The initial version of source tracing produced 6,944,736 bytes. For functions with no suspension point, keep the frame on the stack. When the generated body can suspend, pin the future at the call site and install a fresh frame for each poll. Recheck panic locations and task migration with `python3 tests/runtime_sites.py`.
+
 ## 0.0.9 release
 
 The Unix installer and documented download command put `curl -q` first to ignore user curl configuration that could weaken transport verification. The installer also removes `TAR_OPTIONS` in its extraction subprocess. `python3 tests/installer_download.py` checks both without network access.

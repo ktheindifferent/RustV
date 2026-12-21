@@ -264,7 +264,8 @@ fn main() { let ch: task.Channel = loop {}; }
             assert channel["additionalTextEdits"][0]["newText"] == "use std task;\n", channel
             for word, part in (("Summary>", "int count"), ("Line {", "f64 slope"),
                                ("Line(", "stats.Line("), ("Graph<int>", "graph.Graph<K: ord>"),
-                               ("count(n)", "host fn count(int input) -> int")):
+                               ("count(n)", "host fn count(int input) -> int"),
+                               ("count(n)", "Compile the host")):
                 hover = ask("textDocument/hover", dict(textDocument=doc, position=position(sample, word, 1)))
                 assert hover and part in hover["contents"]["value"], (word, hover)
             if cli.catalog and not manual.exists():
@@ -703,6 +704,8 @@ fn main() { let m = Mark(3); let few = m.rank(n: 2); }"""
         implementation.write_text("""module orders;
 use local labels as tags;
 pub struct Order(text name);
+pub struct Reading(private int measured, text unit);
+impl Reading { pub fn display(self) -> int { self.measured } }
 pub trait Stamp: tags.Labeled {
     fn stamp(self) -> text { self.label(prefix: "#") }
 }
@@ -713,6 +716,7 @@ impl tags.Labeled for Order {
         sample = """use local orders as shop;
 use local labels as tags;
 fn describe<T: shop.Stamp>(T item) -> text { item.label(prefix: "order ") }
+fn unit(shop.Reading sample) -> text { sample.unit }
 fn main() {
     let tea = shop.Order("tea");
     print(describe(tea));
@@ -720,6 +724,10 @@ fn main() {
 }"""
         edit(36, sample)
         assert diagnostics(36) == []
+        visible = at_label("completion", "unit }")
+        assert {c["label"] for c in visible} == {"display", "unit"}, visible
+        hover = at_label("hover", "Reading sample")
+        assert "private constructor" in str(hover) and "measured" not in str(hover), hover
         assert at_label("definition", 'label(prefix: "order')["uri"] == contract.as_uri()
         assert {c["label"] for c in at_label("completion", 'label(prefix: "order')} == {"stamp", "label"}
         assert at_label("definition", 'label(prefix: "hot')["uri"] == implementation.as_uri()
@@ -1192,7 +1200,53 @@ fn main() {}"""
         assert change == dict(range=span, newText="Job"), change
         edit(124, "Job", range=span)
         assert diagnostics(124) == []
-        edit(125, 'fn main() { let n =')
+        # Same-named package imports keep independent definitions,
+        # references and local aliases. The dependency keys stay unchanged.
+        for name in ("east", "west"):
+            directory = folder / name
+            directory.mkdir()
+            (directory / "lib.rv").write_text(f"""module config;
+/// Settings from {name}.
+pub struct Settings(int number);
+fn parse(int n) -> int {{ n }}
+pub fn load(int n) -> Settings {{ Settings(parse(n)) }}
+""")
+        (folder / "RustV.toml").write_text('[dependencies]\neast = "east"\nwest = "west"\n')
+        sample = """use local east.config as east;
+use local west.config as west;
+fn main() {
+    let home: east.Settings = east.load(4);
+    let away: west.Settings = west.load(7);
+    print(int_text(home.number + away.number));
+}"""
+        edit(125, sample)
+        assert diagnostics(125) == []
+        for name, binding in [("east", "home"), ("west", "away")]:
+            dest = (folder / name / "lib.rv").as_uri()
+            hits = ask("workspace/symbol", dict(query=f"{name}.config.Settings"))
+            assert {h["name"] for h in hits} == {"Settings", "number"}, hits
+            assert {h["location"]["uri"] for h in hits} == {dest}, hits
+            for token in ("Settings", "load", "config", "number"):
+                prefix = binding if token == "number" else name
+                pos = position(sample, f"{prefix}.{token}", len(prefix) + 1)
+                params = dict(textDocument=doc, position=pos)
+                found = ask("textDocument/definition", params)
+                assert found and found["uri"] == dest, (name, token, found)
+                if token == "Settings":
+                    hover = ask("textDocument/hover", params)
+                    assert f"Settings from {name}." in hover["contents"]["value"], hover
+                    refs = ask("textDocument/references", dict(params, context=dict(includeDeclaration=True)))
+                    assert len(refs) == 4 and {r["uri"] for r in refs} == {uri, dest}, refs
+                    assert ask("textDocument/prepareRename", params) is None
+            assert at_label("prepareRename", f"{name}.Settings")["placeholder"] == name
+            changes = at_label("rename", f"{name}.Settings", newName="current")["changes"]
+            assert list(changes) == [uri] and len(changes[uri]) == 3, changes
+            assert changes[uri][0]["range"]["start"] == position(sample, f"as {name}", 3), changes
+        edits = at_label("rename", "home.number", newName="local_cfg")["changes"]
+        assert len(edits[uri]) == 2 and len(edits) == 1, edits
+        edit(126, sample.replace("west.load", "east.load"))
+        assert diagnostics(126)
+        edit(127, 'fn main() { let n =')
         shutdown()
     finally:
         if proc.poll() is None:

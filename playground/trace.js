@@ -39,7 +39,7 @@ class ExecutionTrace {
             if (value === null) return "()";
             if (typeof value === "function") return "fn";
             if (typeof value === "string") return JSON.stringify(clip(value));
-            if (value instanceof Signed || value instanceof Double) return String(value.value);
+            if (value instanceof FixedInteger || value instanceof Double) return String(value.value);
             if (value instanceof PathValue) return JSON.stringify(clip(value.name));
             if (typeof value !== "object") return String(value);
             if (value instanceof Uint8Array) {

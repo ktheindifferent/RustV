@@ -2,6 +2,30 @@
 
 See [RustV projects](../docs/toolchain.md#rustv-projects) for user-facing syntax.
 
+## Shared synchronous runtime
+
+[Embedding multiple modules](../docs/embedded.md#share-a-runtime-across-modules)
+uses the wrapped `emit-sync` path in [synchronous.rs](../bootstrap/synchronous.rs).
+One owner exposes the generated prelude and imported libraries inside
+the crate. Import the prelude directly in each consumer so the owner's
+own functions and records cannot change name resolution. Sort the
+requested module names to stabilize output and rebuild the host
+binding locally. Validate path components in `compiler/embedded.rv` and the stage-zero fallback in `bootstrap/synchronous.rs` before emitting Rust source. Leave the normal and inline prelude bytes unchanged.
+Both source and portable drivers advertise the flags in `--help`
+using the same usage line. A host can check for both flags before
+switching away from independent output. A module outside the crate root
+can own the same prelude. Pass `--use-runtime crate::group::rustv`
+to consumers and use the validated path for both the prelude and
+library bindings. Keep the local host path unchanged. The nested
+fixture checks source locations after the path length changes, rejects
+invalid path components and compares the root shorthand byte for byte.
+
+The `check-bootstrap` target runs both synchronous module suites.
+Run `make build/rustv2 && python3 tests/shared_sync.py` for collection
+interchange, local callbacks, missing owner imports, source locations
+and identical output across the three stages. Also run
+`python3 tests/synchronous.py` for the self-contained modules.
+
 ## Portable Rust hosts
 
 The [portable host path](../bootstrap/rust_host.rs) starts from an explicit
@@ -146,9 +170,48 @@ The importer sends `emit-sync --for-cargo` only when staging ordinary RustV file
 
 `tests/test_coverage.py` checks the LCOV hits of a callback submitted to 32 jobs. Groups yield [completion order](../docs/api/task.md#choose-input-order-or-completion-order). Check the count and sorted values in the test body so completion order can vary without changing the covered application lines.
 
+### Package imports
+
+`bootstrap/workspace.rs` assigns each canonical dependency its first route
+of manifest keys in sorted traversal order. The lock preserves old aliases
+unless the same key names different paths. `bootstrap/package_scope.rs`
+resolves named modules before record rules and binding. The compiler,
+editor and documentation index qualify only collisions. Explicit files
+are one package. Files without module headers retain global visibility
+for 0.0.9 clients. Keep ownership when passing a project to a child,
+test harness or editor snapshot. A new graph invalidates reused bodies.
+
+`python3 tests/package_namespaces.py` exercises imports, duplicate names,
+privacy, shared transitive types and locks after relocation.
+`python3 tests/lsp.py build/rustv1 --catalog` verifies navigation, search
+and checked alias edits. `node tests/web_console.cjs build/rustv1` checks
+standalone HTML, where validated package imports become ordinary local
+imports before attaching the sources. No manifest or host path travels
+with the project.
+
 ### Local dependency locks
 
 `rustv lock` records resolved dependency paths, manifests, sources and literal asset bytes in `RustV.lock`. `bootstrap/workspace.rs` retains canonical dependency paths during discovery. `bootstrap/lockfile.rs` makes them relative and sorted, then sends a NUL-delimited request to `rustv-import --hash-files` so the seed remains dependency-free. `--locked` verifies on project resolution. Explicit source lists and unlocked builds retain their behavior. Run `python3 tests/locks.py build/rustv1` for relocation, edits and protected outputs.
+
+### Offline library ZIPs
+
+`bootstrap/library.rs` stages one `package/` and one `dep-NNNN/` per
+canonical dependency, ordered by dependency route. Each manifest lists
+its sources, resources and sibling edges explicitly. The lock is generated
+in the staged layout. The `rustv-import` helper in
+`tools/rust-import/src/archive.rs` uses the SDK's ZIP and SHA-256 crates.
+The v1 ZIP comment ends with 64 lowercase hexadecimal characters covering
+all preceding bytes, including the format marker. `SHA256SUMS` lists the
+payload files in path order. An out-of-band pin covers the entire ZIP.
+
+Before project discovery, validate every manifest and restrict dependency
+paths to siblings in the archive. Extraction creates only regular files
+in private staging. Compare the selected inputs with the file table and
+check sources without running the library. Stage the receiver's manifest
+and lock together. Restore its manifest on a lock publication error.
+The previous version remains untouched on upgrade. For relocation,
+edited inputs, damaged archives and rollback run
+`python3 tests/library_archive.py`. [User guide](../docs/toolchain.md#share-a-library-offline).
 
 ### Exercise projects
 
