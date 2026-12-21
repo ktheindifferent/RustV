@@ -427,6 +427,8 @@ pub(super) struct Parser {
     pub(super) trace: Option<super::diagnostics::Trace>,
     pub(super) assertion_sites: Option<Vec<usize>>,
     pub(super) error_sites: Vec<usize>,
+    pub(super) runtime_sites: Option<Vec<(usize, String)>>,
+    pub(super) runtime_function: String,
     pub(super) probes: Option<(usize, Vec<Probe>)>,
     pub(super) assets: super::assets::Assets,
     pub(super) playground: Option<super::PlaygroundCalls>,
@@ -1709,6 +1711,7 @@ impl Parser {
         let start = if self.at_range() { "0u64".into() } else { self.index_expression(scope)? };
         let slice = self.at_range();
         self.check_fixed_index(pos, receiver, scope);
+        let start = self.located(pos, start);
         // Project a field through a checked reference to the element.
         // Keep methods, computed receivers and effectful indices on the
         // ordinary value path. No reference can escape this expression.
@@ -1811,7 +1814,28 @@ impl Parser {
         Ok(call)
     }
 
-    // Only test executables need runtime locations. Resolve aliases before
+    fn runtime_site(&mut self, pos: usize) -> Option<usize> {
+        let sites = self.runtime_sites.as_mut()?;
+        let index = sites.len();
+        sites.push((pos, self.runtime_function.clone()));
+        Some(index)
+    }
+
+    fn located(&mut self, pos: usize, value: String) -> String {
+        let Some(i) = self.runtime_site(pos) else { return value };
+        format!("rustv_std::trace::located(&__RUSTV_SITES[{i}], {value})")
+    }
+
+    fn framed(&mut self, pos: usize, ty: &str, body: String, scalar: bool) -> String {
+        let Some(i) = self.runtime_site(pos) else { return body };
+        if scalar {
+            format!("{{ let _frame = rustv_std::trace::Frame::enter(&__RUSTV_SITES[{i}]); {body} }}")
+        } else {
+            format!("{{ rustv_std::trace::frame(&__RUSTV_SITES[{i}], async move {{ let __result: {ty} = {body}; __result }}).await }}")
+        }
+    }
+
+    // Only test executables need assertion locations. Resolve aliases before
     // checking the target, but record the token that appeared in the file.
     fn test_call(&mut self, pos: usize, target: &str, call: String) -> String {
         if let Some(sites) = &mut self.assertion_sites {
@@ -2128,9 +2152,15 @@ impl Parser {
                 let ty = plan.conversion.unwrap().host();
                 format!("::core::option::Option::Some(<{ty}>::from({args}))")
             }
-            Invocation::v_Scalar => format!("__scalar_{target}{types}({args})"),
+            Invocation::v_Scalar => {
+                let value = format!("__scalar_{target}{types}({args})");
+                if let Some(i) = self.runtime_site(pos) {
+                    format!("{{ rustv_std::trace::at(&__RUSTV_SITES[{i}]); {value} }}")
+                } else { value }
+            },
             entry => {
                 let ordinary = self.test_call(pos, target, format!("{prefix}{target}{types}({args})"));
+                let ordinary = if plain { ordinary } else { self.located(pos, ordinary) };
                 match entry {
                     Invocation::v_Plain => ordinary,
                     Invocation::v_Direct => format!("{ordinary}.await"),
@@ -3104,6 +3134,9 @@ impl Parser {
                     Op::v_Store => None,
                     _ => return Err(format!("unsupported assignment operator `{op}`")),
                 };
+                let value = if element.is_some() || method.is_some() || !indices.is_empty() {
+                    self.located(position, value)
+                } else { value };
                 if let Some(index) = element {
                     let update = match method {
                         Some(method) => format!("{method}(item, rhs)"),
@@ -3153,6 +3186,7 @@ impl Parser {
                     }
                 };
                 let call = self.test_call(pos, &target, call);
+                let call = self.located(first, call);
                 if target.starts_with("::") {
                     return Err("wrap a Rust call in a RustV function to spawn it".into());
                 }
@@ -3560,7 +3594,12 @@ impl Parser {
         self.deferred_calls.clear();
         let owner = kind.owner();
         self.expect("fn")?;
+        let declaration = self.words.pos;
         let name = self.name()?;
+        if self.runtime_sites.is_some() {
+            let label = owner.map_or_else(|| name.clone(), |ty| format!("{ty}.{name}"));
+            self.runtime_function = super::modules::display(label);
+        }
         if let Some(owner) = owner {
             self.declarations.methods.define(owner, &name)?;
         } else if matches!(kind, FunctionKind::Host) {
@@ -3696,7 +3735,8 @@ impl Parser {
         if let FunctionKind::Required(owner) = kind {
             if !self.synchronous && self.declarations.contracts.parents.guarantees(owner).any(|b| b == "send") {
                 let body = if self.at("{") {
-                    Some(self.body_with_prefix(scope, Some(&result), &prefix)?)
+                    let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
+                    Some(self.framed(declaration, &result, body, false))
                 } else {
                     self.expect(";")?;
                     None
@@ -3710,7 +3750,9 @@ impl Parser {
         }
         if defaults.is_empty() {
             let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
-            if self.declarations.scalar_call(&target) {
+            let scalar = self.declarations.scalar_call(&target);
+            let body = self.framed(declaration, &result, body, scalar);
+            if scalar {
                 self.exports.push(format!("__scalar_{target}"));
                 let args = names.iter().map(|name| format!("p_{name}")).collect::<Vec<_>>().join(",");
                 return Ok(format!(
@@ -3741,6 +3783,7 @@ impl Parser {
         }
         // A default expression may have started a task in this scope.
         let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
+        let body = self.framed(declaration, &result, body, false);
         let types = forwarding_types();
         let wait = if self.synchronous { "" } else { ".await" };
         let forward = format!("{{ {call_site}{helper}{types}({}){wait} }}", args.join(","));

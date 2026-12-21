@@ -653,6 +653,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/desktop_actions.py
 	python3 tests/task_channels.py
 	python3 tests/task_deadlines.py
+	python3 tests/runtime_sites.py
 	python3 tests/parallel.py
 	rustc --edition=2021 --test tests/task_pool.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib \
 	    --extern tokio=build/$$(grep '^stdlib-deps/libtokio-' build/sdk-deps.list) -o build/test-task-pool

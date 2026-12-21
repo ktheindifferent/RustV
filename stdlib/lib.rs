@@ -12,3 +12,4 @@ pub use callbacks::{RvAction, RvDirect, RvFunction};
 
 pub mod prelude;
 pub mod test_clock;
+pub mod trace;

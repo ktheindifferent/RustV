@@ -177,6 +177,8 @@ def exercise(dist, target, *, language_only=False, previous=()):
                        check=True, timeout=300)
         subprocess.run([sys.executable, ROOT / "tests/task_deadlines.py", primary], cwd=work,
                        check=True, timeout=300)
+        subprocess.run([sys.executable, ROOT / "tests/runtime_sites.py", primary], cwd=work,
+                       check=True, timeout=300)
         assert subprocess.check_output([primary, "run", ROOT / "tests/net.rv"], cwd=work,
                                        text=True, timeout=180) == "network\n"
         assert subprocess.check_output([primary, "run", ROOT / "tests/crypto.rv"], cwd=work,

@@ -117,6 +117,7 @@ fn harness(
         r#"
 fn main() -> std::process::ExitCode {
     use std::process::ExitCode;
+    let _trace = rustv_std::trace::start();
     __rustv_assertion_diagnostics();
 "#,
     );

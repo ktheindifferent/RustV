@@ -134,6 +134,7 @@ pub async fn rv_is_cancelled(token: Cancellation) -> bool {
 }
 
 pub async fn rv_wait_cancelled(token: Cancellation) {
+    let _wait = rustv_std::trace::waiting("task.wait_cancelled", || None);
     token.wait().await;
 }
 
@@ -186,6 +187,9 @@ pub async fn rv_channel_of<T>(capacity: u64) -> Result<Channel<T>, String> {
 }
 
 pub async fn rv_send<T>(sender: Sender<T>, value: T) -> Result<(), String> {
+    let _wait = rustv_std::trace::waiting("task.send", || {
+        Some((sender.max_capacity() - sender.capacity(), sender.max_capacity()))
+    });
     sender.send(value).await.map_err(|e| e.to_string())
 }
 
@@ -207,6 +211,9 @@ pub async fn rv_send_timeout<T>(
     if milliseconds == 0 {
         return rv_try_send(sender, value).await;
     }
+    let _wait = rustv_std::trace::waiting("task.send_timeout", || {
+        Some((sender.max_capacity() - sender.capacity(), sender.max_capacity()))
+    });
     match sender
         .send_timeout(value, Duration::from_millis(milliseconds))
         .await
@@ -242,10 +249,22 @@ pub async fn rv_close<T>(receiver: Receiver<T>) {
 }
 
 pub async fn rv_receive<T>(receiver: Receiver<T>) -> Option<T> {
+    let _wait = rustv_std::trace::waiting("task.receive", || {
+        receiver.0.queue.try_lock().ok().map(|q| (q.len(), q.max_capacity()))
+    });
     let mut queue = receiver.0.queue.lock().await;
+    // The lock gives this future the only receive right. A buffered
+    // message will stay available until drained, even after close. Keep
+    // recv's cooperative scheduling budget but skip the watch waiter.
+    if !queue.is_empty() {
+        if receiver.0.closing.stopped() {
+            queue.close();
+        }
+        return queue.recv().await;
+    }
     tokio::select! {
         biased;
-        _ = receiver.0.closing.wait() => {
+        _ = receiver.0.closing.local() => {
             queue.close();
             queue.recv().await
         },

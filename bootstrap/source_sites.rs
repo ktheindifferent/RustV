@@ -48,3 +48,23 @@ pub(super) fn with_error_sites(
     items.push_str("];\n");
     items
 }
+
+pub(super) fn with_runtime_sites(
+    mut items: String,
+    input: &Path,
+    source: &str,
+    starts: &[usize],
+    sites: Vec<(usize, String)>,
+) -> String {
+    if sites.is_empty() {
+        return items;
+    }
+    let file = input.file_name().unwrap_or_default().to_string_lossy();
+    let (tokens, functions): (Vec<_>, Vec<_>) = sites.into_iter().unzip();
+    items.push_str("\nconst __RUSTV_SITES: &[rustv_std::trace::Site] = &[\n");
+    for ((line, column), function) in positions(source, starts, tokens).into_iter().zip(functions) {
+        writeln!(items, "rustv_std::trace::Site {{file:{file:?},line:{line},column:{column},function:{function:?}}},").unwrap();
+    }
+    items.push_str("];\n");
+    items
+}

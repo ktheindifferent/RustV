@@ -314,6 +314,7 @@ struct Libraries {
     // Cargo checks all sibling modules together and reports errors in native files too.
     for_cargo: bool,
     test_harness: bool,
+    runtime_sites: bool,
     #[cfg(not(target_arch = "wasm32"))]
     coverage: Option<test_coverage::Coverage>,
     assets: assets::Assets,
@@ -572,6 +573,8 @@ fn compile_file(
         declarations: std::mem::take(declarations),
         trace: libraries.origins.is_some().then(diagnostics::Trace::default),
         assertion_sites: libraries.test_harness.then(Vec::new),
+        runtime_sites: libraries.runtime_sites.then(Vec::new),
+        runtime_function: String::new(),
         error_sites: Vec::new(),
         #[cfg(not(target_arch = "wasm32"))]
         probes: libraries.coverage.as_ref().and_then(|c| c.begin(input)),
@@ -742,6 +745,10 @@ fn compile_file(
         })?;
     libraries.has_host_functions |= !parser.host_exports.is_empty();
     let items = source_sites::with_error_sites(items, input, source, &starts, parser.error_sites);
+    let items = match parser.runtime_sites {
+        Some(sites) => source_sites::with_runtime_sites(items, input, source, &starts, sites),
+        None => items,
+    };
     #[cfg(not(target_arch = "wasm32"))]
     if let (Some(coverage), Some((_, positions))) = (&mut libraries.coverage, parser.probes) {
         coverage.register(input, source, &starts, positions);
@@ -982,7 +989,7 @@ fn compile_command(
         launch::help();
         println!("\nWatch and share\n  {}\n  rustv play [PROJECT] [--no-open] [--once] [--port N] [--native | --compiled | --tests]\n  rustv package [PROJECT] [--native | --compiled] [-o OUTPUT]", watch::USAGE);
         println!("\nDevelopment SDK\n  rustv doctor [--quick]\n  rustv lsp [--stdio]\n  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]\n  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path] [--lantern]");
-        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv types [--json] [--locked] [PROJECT | SOURCE...]\n  rustv tree [--json] [--locked] [PROJECT]\n  rustv check | test | lock | tree | sources --workspace [--package NAME] [DIRECTORY]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv doc [--private] [--json] [--check] [--locked] [--stdout | -o FILE] [PROJECT | SOURCE...]\n  rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]\n  rustv fix [--check | --dry-run] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--virtual-time] [--record-time FILE | --replay-time FILE [--repeat N]] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--min-branch-coverage PERCENT] [--bench [--iterations N]]\n  rustv bench [PROJECT] [--filter TEXT] [--iterations N] [--samples N] [--save NAME] [--compare NAME] [--history]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]\n  rustv check --fast [--json] [--lib] [--locked] [PROJECT]\n    Run RustV source checks without rustc or Cargo.\n  rustv build [-O] [--locked] [--incremental-dir DIR] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
+        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv types [--json] [--locked] [PROJECT | SOURCE...]\n  rustv tree [--json] [--locked] [PROJECT]\n  rustv check | test | lock | tree | sources --workspace [--package NAME] [DIRECTORY]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv doc [--private] [--json] [--check] [--locked] [--stdout | -o FILE] [PROJECT | SOURCE...]\n  rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]\n  rustv fix [--check | --dry-run] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--virtual-time] [--record-time FILE | --replay-time FILE [--repeat N]] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--min-branch-coverage PERCENT] [--bench [--iterations N]]\n  rustv bench [PROJECT] [--filter TEXT] [--iterations N] [--samples N] [--save NAME] [--compare NAME] [--history]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]\n  rustv check --fast [--json] [--lib] [--locked] [PROJECT]\n    Run RustV source checks without rustc or Cargo.\n  rustv build [-O] [--locked] [--incremental-dir DIR] [PROJECT] [-o PROGRAM]\n  rustv run [--tasks FILE] [PROJECT] [-- ARG...]\n  rustv tasks [--json] FILE\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
         return Ok(());
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -1027,6 +1034,10 @@ fn compile_command(
             .env("RUSTV_PROJECT_COMPILER", &driver)
             .status().map_err(|e| format!("cannot run {}: {e}", importer.display()))?;
         std::process::exit(status.code().unwrap_or(1));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if args.first().is_some_and(|arg| arg == "tasks") {
+        return launch::tasks(&args[1..]);
     }
     #[cfg(not(target_arch = "wasm32"))]
     if args.first().is_some_and(|arg| arg == "run" || arg == "preview") {
@@ -1244,6 +1255,9 @@ fn compile_command(
         libraries.incremental_project = project.map(|root| root.canonicalize().unwrap_or(root));
     }
     libraries.test_harness = harness.is_some();
+    // Emitted modules can be used with a separate host. Only executable
+    // builds own the runtime hook and the matching source table.
+    libraries.runtime_sites = application && !checking && !synchronous && !libraries.compiled_web;
     #[cfg(not(target_arch = "wasm32"))]
     let mut harness = harness;
     #[cfg(not(target_arch = "wasm32"))]
@@ -1404,7 +1418,7 @@ fn compile_command(
         // should not impose a main function on a collection of helpers.
         code.push_str("fn main() {}");
     } else {
-        code.push_str("fn main() -> std::process::ExitCode { if let Some(ca) = option_env!(\"RUSTV_CA_BUNDLE\") { if std::env::var_os(\"SSL_CERT_FILE\").is_none() { std::env::set_var(\"SSL_CERT_FILE\", ca); } } run_app(Box::pin(");
+        code.push_str("fn main() -> std::process::ExitCode { let _trace = rustv_std::trace::start(); if let Some(ca) = option_env!(\"RUSTV_CA_BUNDLE\") { if std::env::var_os(\"SSL_CERT_FILE\").is_none() { std::env::set_var(\"SSL_CERT_FILE\", ca); } } run_app(Box::pin(");
         if with_engine {
             code.push_str("lantern::run_lantern_main(rv_main())");
         } else {

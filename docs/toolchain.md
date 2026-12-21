@@ -285,6 +285,31 @@ Use `--save NAME` to keep raw sample durations in `.rustv/benchmarks/bench-NAME.
 
 `--compare NAME` reuses the sample and iteration counts and checks the architecture, operating system and selected case names. A positive percentage means slower. For reliable comparisons, use the same machine, power settings and background load. `--max-regression` accepts a nonnegative whole percentage. A case that exceeds the limit fails the command and prevents saving new results. The original report stays intact.
 
+### Trace a native failure
+
+A native executable built by `rustv build` or `rustv run` reports RustV source locations for failures such as an invalid subscript and checked integer overflow. Start at the first line, then follow `called from` to the callers. A child failure includes `spawned at`. A failed join can also be reported by the parent. These locations are recorded during compilation and work in optimized builds. Only the filename and RustV function name are stored. Module names distinguish functions from different modules.
+
+The stack follows RustV functions across suspension points. A native callback, external library or hand-written host can have no RustV frame. A call into such code names the last known RustV site when available. At most 64 frames are retained per polling thread. The report names the number of unavailable inner frames when this bound is exceeded. Set `RUSTV_RAW_ERRORS=1` when running a program to use the underlying panic report.
+
+### Inspect live tasks
+
+Start a program with a new snapshot filename. The snapshot is local to this run.
+
+```sh
+rustv run --tasks tasks.json server.rv
+```
+
+Read it while the application is running from a second terminal in the same directory.
+
+```sh
+rustv tasks tasks.json
+rustv tasks --json tasks.json
+```
+
+For an already built executable set `RUSTV_TASK_SNAPSHOT` to a new file. The writer samples live tasks every 25 ms. Look for a producer in `task.send` with a full queue, follow its parent number to the task that launched it and check the indicated source line. A wait disappears after completion or cancellation. A missing wait means the inspector has no active instrumented operation for that task. Short waits can finish between samples.
+
+The version 1 JSON object contains `schema`, `pid`, `finished`, `omitted` and `tasks`. Each task gives its `id`, optional `parent`, `spawn` site and current `wait`. A site contains `file`, `function`, `line` and `column`. A wait records the operation, elapsed `milliseconds`, its site and, for a queue when available, `queued` and `capacity` observed on entry. The inspector keeps up to 1024 live tasks and one current wait per task. It records no message data, argument values or event history. The final snapshot marks normal termination. A crash or forced exit may leave the last live snapshot. Without a snapshot filename the program starts no sampler.
+
 ### Control time in tests
 
 ```sh
@@ -587,10 +612,15 @@ The command extracts the selected revision into a temporary directory.
 It checks the reference version and runs `emit-module` on each RustV
 source. Every input accepted by the reference must still translate in
 all three current stages. The current stages must agree byte for byte.
-Generated code may change between releases.
+The report also lists changes in generated Rust relative to the reference.
+Use `--strict-reference` to fail on those changes, even when the current
+stages agree.
 
 The optional `--lint` compares diagnostics and exit codes across the
-current stages. A file that depends on types in another file can emit a
+current stages and with the reference. Strict mode also fails on changed
+reference lint reports. Use `--allow-added-lint CODE` for a new warning
+that is part of a documented migration. Existing diagnostics still have to
+match. A file that depends on types in another file can emit a
 module yet fail lint on its own. `build/source-compatibility.json` lists
 those files separately from inputs the reference skipped. Use the
 project tests to check linking and runtime behavior.

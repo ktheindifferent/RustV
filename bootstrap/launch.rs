@@ -15,7 +15,7 @@ mod exercises;
 pub(super) use starters::controls as starter_controls;
 pub(super) const FLIGHT_TEST: &[u8] = include_bytes!("starter_tests/flight_test.rv");
 
-const USAGE: &str = "usage: rustv1 new --lantern [--template NAME] [--with-demo] [--with-tests] DIRECTORY | new --lantern --list [--json] | run [-O] SOURCE... [-- ARG...] | preview [-O] [--frame N] SOURCE... -o IMAGE.png [-- ARG...]";
+const USAGE: &str = "usage: rustv1 new --lantern [--template NAME] [--with-demo] [--with-tests] DIRECTORY | new --lantern --list [--json] | run [-O] [--tasks FILE] SOURCE... [-- ARG...] | preview [-O] [--frame N] SOURCE... -o IMAGE.png [-- ARG...]";
 
 // A native list describes the installed SDK. The other lists describe
 // source imports accepted by the emitters, even before installing a target.
@@ -69,7 +69,7 @@ pub(super) fn help() {
 Run programs and export to the web
   rustv1 new --lantern --list [--json]
   rustv1 new --lantern [--template NAME] [--with-demo] [--with-tests] DIRECTORY
-  rustv1 run [-O] [--record FILE.json | --replay FILE.json] PROJECT [-- ARG...]
+  rustv1 run [-O] [--tasks FILE] [--record FILE.json | --replay FILE.json] PROJECT [-- ARG...]
   rustv1 preview [-O] [--replay FILE.json] [--frame N] PROJECT -o IMAGE.png [-- ARG...]
   rustv1 web [--playground] [--controls TEXT] [--replay FILE.json] PROJECT -o GAME.html [-- ARG...]
   rustv1 web [--playground] --console PROJECT -o REPORT.html [-- ARG...]
@@ -275,9 +275,18 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
     if optimize {
         args.remove(0);
     }
+    let snapshot = option(&mut args, "--tasks")?.map(PathBuf::from);
+    if let Some(file) = &snapshot {
+        if preview || file.symlink_metadata().is_ok() {
+            return Err("use run --tasks with a new snapshot file".into());
+        }
+    }
     let replay = option(&mut args, "--replay")?.map(PathBuf::from);
     let record = option(&mut args, "--record")?.map(PathBuf::from);
     if let Some(file) = &record {
+        if snapshot.as_ref() == Some(file) {
+            return Err("choose separate task and recording files".into());
+        }
         if preview || replay.is_some() {
             return Err("use --record with run and live input".into());
         }
@@ -356,6 +365,7 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
 
     let mut app = Command::new(&program);
     app.args(program_args);
+    if let Some(file) = snapshot { app.env("RUSTV_TASK_SNAPSHOT", file); }
     let png = work.0.join("frame.png");
     let tape = work.0.join("recording.json");
     if record.is_some() {
@@ -403,6 +413,64 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
                 }
             })
             .map_err(|e| format!("cannot write {}: {e}", out.display()))?;
+    }
+    Ok(())
+}
+
+/// Show one immutable sample. The application replaces the snapshot
+/// atomically, so multiple terminals can read the same live program.
+pub(super) fn tasks(args: &[OsString]) -> Result<()> {
+    use super::json::{parse, Value};
+    use std::io::Read;
+    const HELP: &str = "usage: rustv tasks [--json] FILE";
+    fn label(site: &Value) -> Result<String> {
+        if matches!(site, Value::Null) {
+            return Ok("unknown source".into());
+        }
+        Ok(format!("{}:{}:{} in {}",
+            site.field("file")?.text()?.escape_debug(), site.field("line")?.uint()?,
+            site.field("column")?.uint()?, site.field("function")?.text()?.escape_debug()))
+    }
+    let mut args = args.to_vec();
+    let json = flag(&mut args, "--json")?;
+    let [path] = args.as_slice() else { return Err(HELP.into()) };
+    if path == "--help" || path == "-h" { println!("{HELP}"); return Ok(()); }
+    let mut bytes = Vec::new();
+    let limit = 8 * 1024 * 1024;
+    fs::File::open(path).and_then(|f| f.take(limit + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("cannot read task snapshot: {e}"))?;
+    if bytes.len() > limit as usize { return Err("task snapshot exceeds 8 MiB".into()); }
+    let data = parse(&bytes)?;
+    if data.field("schema")?.uint()? != 1 { return Err("unknown task snapshot version".into()); }
+    let tasks = data.field("tasks")?.list()?;
+    let pid = data.field("pid")?.uint()?;
+    let omitted = data.field("omitted")?.uint()?;
+    if json {
+        print!("{}", String::from_utf8(bytes).map_err(|_| "expected a UTF-8 snapshot")?);
+        return Ok(());
+    }
+    let state = if matches!(data.field("finished")?, Value::Bool(true)) { "finished" } else { "running" };
+    println!("RustV process {pid} ({state})  {} live tasks  {omitted} omitted", tasks.len());
+    for task in tasks {
+        let id = task.field("id")?.uint()?;
+        let parent = match task.field("parent")? {
+            Value::Null => "root".into(),
+            n => format!("parent {}  spawned at {}", n.uint()?, label(task.field("spawn")?)?),
+        };
+        println!("task {id}  {parent}");
+        let wait = task.field("wait")?;
+        if matches!(wait, Value::Null) {
+            println!("  no recorded wait");
+        } else {
+            let operation = wait.field("operation")?.text()?.escape_debug();
+            let ms = wait.field("milliseconds")?.uint()?;
+            let site = label(wait.field("site")?)?;
+            let queue = match wait.optional("capacity")? {
+                Some(n) => format!("  queue {}/{}", wait.field("queued")?.uint()?, n.uint()?),
+                None => String::new(),
+            };
+            println!("  {operation}  {ms} ms{queue}  at {site}");
+        }
     }
     Ok(())
 }

@@ -27,7 +27,7 @@ compiled_calls! {
 }
 
 pub fn schedule(child: TaskFuture<()>) -> ChildTask {
-    ChildTask(tokio::spawn(child))
+    ChildTask(tokio::spawn(trace::child(child)))
 }
 
 // Selected only for standalone programs with one application future.

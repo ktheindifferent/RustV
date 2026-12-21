@@ -294,6 +294,7 @@ impl Parser {
         }
         let prefix = if omitted { "__defaults_" } else { "" };
         let call = format!("{path}::{prefix}rv_{name}{types}({})", values.join(","));
+        let call = self.located(pos, call);
         let call = if self.synchronous { call } else { format!("Box::pin({call}).await") };
         Ok(if setup.is_empty() { call } else { format!("{{ {setup}{call} }}") })
     }
@@ -399,6 +400,7 @@ impl Parser {
         let prefix = if omitted { "__defaults_" } else { "" };
         let value = if setup.is_empty() { &receiver } else { "__receiver" };
         let call = format!("({value}).{prefix}rv_{name}{types}({})", values.join(","));
+        let call = self.located(before + 1, call);
         let call = if self.synchronous { call } else { format!("Box::pin({call}).await") };
         Ok(if setup.is_empty() {
             call

@@ -16,7 +16,8 @@ fn binary_operator(Opcode op) -> int {
     }
 }
 
-copy struct BinaryStep(Opcode op, int left, int right);
+// Site zero omits native source tracking. Other sites are one-based.
+copy struct BinaryStep(Opcode op, int left, int right, int site);
 
 fn binary_open(mut text out, Opcode op) -> text {
     match op {
@@ -92,9 +93,15 @@ fn binary_expression(list<text> values, list<BinaryStep> steps) -> text {
         if phase == 3 {
             text_append(out, "))");
         } else if phase == 2 {
+            if step.site != 0 { text_append(out, ")"); }
             out = binary_close(out, op);
         } else if phase == 1 {
             out = binary_middle(out, op);
+            if step.site != 0 {
+                text_append(out, "rustv_std::trace::located(&__RUSTV_SITES[");
+                text_append(out, int_text(step.site - 1));
+                text_append(out, "],");
+            }
             push(pending, (slot, 2));
             push(pending, (step.right, 0));
         } else {

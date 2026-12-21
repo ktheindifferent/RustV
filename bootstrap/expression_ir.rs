@@ -125,6 +125,13 @@ impl Literal {
 }
 
 impl Parser {
+    fn arithmetic_site(&mut self, op: Infix) -> u64 {
+        use Op::*;
+        if matches!(op.op, v_Add | v_Subtract | v_Multiply | v_Divide | v_Remainder) {
+            self.runtime_site(op.site).map_or(0, |n| n as u64 + 1)
+        } else { 0 }
+    }
+
     pub(super) fn infix(&self, minimum: u8) -> Option<Infix> {
         let token = binary_operator(self.words.as_slice())?;
         let (op, false) = Instruction::decode(token)? else { return None };
@@ -207,7 +214,13 @@ impl Parser {
                         x.render(&mut text);
                         text
                     }
-                    None => pair(text, checked.instruction.op, rhs),
+                    None => {
+                        let site = self.arithmetic_site(op);
+                        let rhs = if site == 0 { rhs } else {
+                            format!("rustv_std::trace::located(&__RUSTV_SITES[{}],{rhs})", site - 1)
+                        };
+                        pair(text, checked.instruction.op, rhs)
+                    }
                 });
             }
             slots.push(input);
@@ -242,6 +255,7 @@ impl Parser {
                     p_op: checked.instruction.op,
                     p_left: a.index,
                     p_right: b.index,
+                    p_site: self.arithmetic_site(operators[i]),
                 });
                 index
             };
@@ -267,6 +281,7 @@ struct Step {
     p_op: Op,
     p_left: u64,
     p_right: u64,
+    p_site: u64,
 }
 
 #[cfg(not(rv_scanner))]
@@ -324,6 +339,7 @@ fn pair(lhs: String, op: Op, rhs: String) -> String {
             p_op: op,
             p_left: 0,
             p_right: 1,
+            p_site: 0,
         }],
     )
 }
@@ -341,6 +357,7 @@ fn emit(values: Vec<String>, program: Vec<Step>) -> String {
         let step = &program[slot - values.len()];
         let (op, left, right) = (step.p_op, step.p_left as usize, step.p_right as usize);
         if phase >= 2 {
+            if step.p_site != 0 { code.push(')'); }
             if phase == 3 || matches!(op, v_BitAnd | v_BitOr | v_BitXor) {
                 code.push(')');
             }
@@ -365,6 +382,9 @@ fn emit(values: Vec<String>, program: Vec<Step>) -> String {
                 v_GreaterEqual => " >= ",
                 v_Store => unreachable!(),
             });
+            if step.p_site != 0 {
+                code.push_str(&format!("rustv_std::trace::located(&__RUSTV_SITES[{}],", step.p_site - 1));
+            }
             pending.extend([(slot, 2), (right, 0)]);
         } else {
             if matches!(op, v_Equal | v_Unequal) {

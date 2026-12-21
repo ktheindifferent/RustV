@@ -316,7 +316,7 @@ where
     state.pending += 1;
     waiting.jobs.push_back(Job {
         family: scope.stop.clone(),
-        work: Box::pin(Child(scope.clone()).run(index, work)),
+        work: Box::pin(rustv_std::trace::child(Child(scope.clone()).run(index, work))),
         slot,
     });
     drop(state);
