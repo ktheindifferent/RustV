@@ -27,6 +27,8 @@
 
 - [Package imports](docs/language.md#import-a-module-from-a-dependency) select a dependency by key, as in `use local east.config as home;`. Libraries can export distinct types with the same name, keep module helpers private and reuse dependency keys. The editor resolves each declaration and can rename an explicit alias. For an ambiguous import, qualify the module by its dependency key. Mark a shared helper `pub` and import its module when calling across packages.
 
+- [Offline libraries](docs/toolchain.md#share-a-library-offline) use `rustv library export`, `verify` and `import`. A versioned ZIP includes local dependencies, embedded files, declared assets, licenses, checksums and a relocatable lockfile. Import can verify a separate SHA-256 digest and switch versions with `--replace`. Dependency locks cover declared `assets` and `licenses`.
+
 ### Changed
 
 - Method calls share a typed RustV representation for checking and translation. The compiler reports `E0599` for missing methods and `E0061` for incorrect argument counts at the method name.

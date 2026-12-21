@@ -16,7 +16,46 @@ const MANIFEST: &str = "RustV.toml";
 const LIMIT: usize = 1024;
 
 #[derive(Default)]
+pub(crate) struct Resources {
+    pub version: Option<String>,
+    pub assets: Vec<PathBuf>,
+    pub licenses: Vec<PathBuf>,
+}
+
+// Distribution follows the same selection as the compiler. Keep each
+// package's entry first and keep canonical identity separate from spelling.
+pub(crate) struct Unit {
+    pub name: String,
+    pub root: PathBuf,
+    pub files: Vec<PathBuf>,
+    pub resources: Resources,
+}
+
+impl Unit {
+    pub fn resource(&self, relative: &Path) -> Result<PathBuf> {
+        let mut path = self.root.clone();
+        for part in relative.components() {
+            let std::path::Component::Normal(name) = part else {
+                return Err(format!("use a file inside {}", self.root.display()));
+            };
+            path.push(name);
+            let meta = path
+                .symlink_metadata()
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            if !meta.is_file() && !meta.is_dir() {
+                return Err(format!("package files cannot be links: {}", path.display()));
+            }
+        }
+        if !path.is_file() {
+            return Err(format!("expected a regular file {}", path.display()));
+        }
+        Ok(path)
+    }
+}
+
+#[derive(Default)]
 struct Package {
+    resources: Resources,
     members: Vec<PathBuf>,
     name: Option<String>,
     entry: Option<PathBuf>,
@@ -54,7 +93,9 @@ fn read_manifest(path: &Path) -> Result<Package> {
             "member" => package.members.push(value.into()),
             "name" => package.name = Some(value.to_owned()),
             "entry" => package.entry = Some(value.into()),
-            "version" => (),
+            "version" => package.resources.version = Some(value.to_owned()),
+            "asset" => package.resources.assets.push(value.into()),
+            "license" => package.resources.licenses.push(value.into()),
             "source" => package.extra.push(value.into()),
             "explicit" => package.explicit = true,
             "dependency" if values.next() == Some("path") => {
@@ -184,11 +225,13 @@ pub(super) struct Project {
     pub bindings: BTreeMap<String, PathBuf>,
     pub dependencies: BTreeSet<PathBuf>,
     pub packages: Packages,
-    edges: BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
+    pub units: BTreeMap<PathBuf, Unit>,
+    pub edges: BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
 }
 
 #[derive(Default)]
 struct Graph {
+    units: BTreeMap<PathBuf, Unit>,
     edges: BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
     active: Vec<PathBuf>,
     seen: BTreeSet<PathBuf>,
@@ -251,7 +294,7 @@ impl Graph {
         Ok(())
     }
 
-    fn visit(&mut self, root: &Path) -> Result<(String, PathBuf, usize)> {
+    fn visit(&mut self, root: &Path, candidate: Option<&Path>) -> Result<(String, PathBuf, usize)> {
         let id = canonical(root)?;
         if self.active.contains(&id) {
             let mut chain: Vec<_> = self
@@ -269,8 +312,8 @@ impl Graph {
         self.routes.entry(id.clone()).or_default();
         self.seen.insert(id.clone());
         let path = root.join(MANIFEST);
-        let package = if path.try_exists().map_err(|e| e.to_string())? {
-            let info = read_manifest(&path)?;
+        let package = if candidate.is_some() || path.try_exists().map_err(|e| e.to_string())? {
+            let info = read_manifest(candidate.unwrap_or(&path))?;
             if !info.members.is_empty() {
                 return Err(format!(
                     "{} is a workspace. Use --workspace or select a member directory",
@@ -293,6 +336,7 @@ impl Graph {
                 )
             })?
         };
+        let start = self.files.len();
         self.add(entry.clone(), &id, &id)?;
         if package.explicit {
             for file in package.extra {
@@ -317,6 +361,15 @@ impl Graph {
             }
         }
         let owned = self.files.len();
+        self.units.insert(
+            id.clone(),
+            Unit {
+                root: id.clone(),
+                name: name.clone(),
+                files: self.files[start..].to_vec(),
+                resources: package.resources,
+            },
+        );
         for (dep, relative) in package.dependencies {
             let path = root.join(&relative);
             let target = canonical(&path).map_err(|e| format!("local dependency {dep}: {e}"))?;
@@ -339,10 +392,15 @@ impl Graph {
                 .insert(dep.clone(), route.clone());
             if target.is_dir() {
                 if !self.seen.contains(&target) || self.active.contains(&target) {
-                    self.visit(&path)?;
+                    self.visit(&path, None)?;
                 }
             } else if path.extension().is_some_and(|s| s == "rv") {
-                self.dependencies.insert(target.clone());
+                self.units.entry(target.clone()).or_insert_with(|| Unit {
+                    root: target.parent().unwrap().to_owned(),
+                    name: dep.clone(),
+                    files: vec![target.clone()],
+                    resources: Resources::default(),
+                });
                 self.add(
                     path,
                     target.parent().ok_or("missing dependency directory")?,
@@ -392,6 +450,10 @@ impl Project {
     }
 
     pub(super) fn load(path: &Path) -> Result<Self> {
+        Self::with_manifest(path, None)
+    }
+
+    pub(super) fn with_manifest(path: &Path, candidate: Option<&Path>) -> Result<Self> {
         let root = if path.file_name().is_some_and(|p| p == MANIFEST) {
             path.parent()
                 .filter(|p| !p.as_os_str().is_empty())
@@ -400,10 +462,11 @@ impl Project {
             path
         };
         let mut graph = Graph::default();
-        let (name, entry, owned) = graph.visit(root)?;
+        let (name, entry, owned) = graph.visit(root, candidate)?;
         Ok(Self {
             bindings: graph.bindings(),
             packages: graph.packages,
+            units: graph.units,
             edges: graph.edges,
             root: root.to_owned(),
             name,

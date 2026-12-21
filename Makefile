@@ -495,6 +495,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/launch.py
 	python3 tests/projects.py
 	python3 tests/package_namespaces.py
+	python3 tests/library_archive.py
 	python3 tests/workspaces.py
 	python3 tests/locks.py
 	python3 tests/format.py

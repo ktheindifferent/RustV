@@ -80,6 +80,15 @@ impl Watch {
         let files = if let Some(project) = workspace::resolve(args)? {
             root = project.root.clone();
             watch.files.extend(project.manifests.iter().cloned());
+            for unit in project.units.values() {
+                watch.files.extend(
+                    unit.resources
+                        .assets
+                        .iter()
+                        .chain(&unit.resources.licenses)
+                        .map(|p| unit.root.join(p)),
+                );
+            }
             watch.files.insert(project.root.join("RustV.toml"));
             watch.files.insert(project.root.join(super::lockfile::NAME));
             let mut files = project.files.clone();

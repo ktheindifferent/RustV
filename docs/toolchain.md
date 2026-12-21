@@ -105,8 +105,8 @@ for resolving two libraries with the same module and type names.
 
 Run `rustv lock` in your project and commit `RustV.lock` alongside
 `RustV.toml`. It lists the resolved paths and SHA-256 checksums for the
-local libraries, including their manifests, nested sources and files read
-by `embed_text` and `embed_bytes`. Your own application code and tests
+local libraries, including their manifests, nested sources, declared assets,
+license files and files read by `embed_text` and `embed_bytes`. Your own application code and tests
 can change without refreshing the lock.
 
 ```sh
@@ -124,6 +124,58 @@ to accept them. A changed path, a new sibling source or different line
 endings can change a checksum. Moving the workspace as a whole preserves
 the relative paths. The lock tracks local dependencies only. Keep
 `Cargo.lock` too when using external Cargo packages.
+
+### Share a library offline
+
+A RustV library ZIP carries source for one version of a package and all its
+local dependencies. Give your library a version in `RustV.toml`. For
+example, a weather library with its entry point at `src/lib.rv` can use
+
+```toml
+[package]
+name = "weather"
+version = "1.2.0"
+entry = "src/lib.rv"
+assets = ["data/regions.csv"]
+licenses = ["legal/terms.txt"]
+```
+
+The two lists are optional. Each path names a regular file inside the package.
+RustV also collects files used by `embed_text` and `embed_bytes` and common
+license and notice files at the top of each library. Check the ZIP contents
+and permissions before sharing it. Separate test files and unselected
+sources stay out. An application entry point belongs in a separate package.
+
+```sh
+rustv lock ./weather
+rustv library export --locked ./weather -o weather-1.2.0.zip
+rustv library verify weather-1.2.0.zip
+```
+
+Transfer the ZIP to another machine. Export prints a SHA-256 digest for the
+whole ZIP. Get that value from the sender through a trusted channel and pass
+it with `--sha256 HASH` to `verify` or `import` to check the expected bytes.
+The checksums inside the ZIP detect damage. They cannot identify a publisher.
+
+```sh
+rustv library import weather-1.2.0.zip --as north ./client
+rustv test --locked ./client
+rustv run --locked ./client
+```
+
+If the library declares `module config;`, the client can now write
+`use local north.config;`. Import verifies the library and its dependency
+lock, places the files under `vendor/weather-1.2.0/`, adds the dependency
+key and refreshes the client lock. The package name is the default key.
+Keep `vendor/`, `RustV.toml` and `RustV.lock` together when moving the project.
+
+To upgrade after reviewing a new version, run
+`rustv library import weather-2.0.0.zip --as north --replace ./client`.
+The earlier copy stays available. Repeat the command with the previous
+archive to switch back. A modified installation or stale project lock
+needs review before an update. Imports require no registry or network
+connection. Library ZIPs support up to 4,096 files and 128 MiB unpacked,
+including their manifests and checksums.
 
 ### Work with several packages
 

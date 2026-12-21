@@ -6,6 +6,40 @@ RustV [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) is t
 
 Development builds use `0.1.0-dev`. Keep the public installers, downloads and published manual on 0.0.9 throughout development. [Verification](verification.md#language-and-offline-upgrade-checks) covers both the original upgrade fixture and the last stable SDK. Compare the 0.0.9 release using `python3 tools/check_compatibility.py --revision v0.0.9 --reference previous/rustv1 --lint`. Keep development commits separate from release publication.
 
+### 0.1.0 work and verification
+
+The numbered goals below track development. The six-host check is repeated
+after SDK changes. Publication remains a separate decision.
+
+| Goal | Implementation or remaining work | Verification |
+| --- | --- | --- |
+| 0 | Development baseline and stable installer pins | `tests/release_consistency.py --published` |
+| 1 | Method calls, bounds and task captures in the source checker | `tests/method_checks.py` |
+| 2 | Detailed system errors and discarded results | `tests/detailed_errors.py` |
+| 3 | Shared deadlines and cancellation | `tests/task_deadlines.py`, `tests/io_scopes.py` |
+| 4 | Native failure locations, callers and spawn sites | `tests/runtime_sites.py` |
+| 5 | Planned shared target guidance | Check calls, features and installed components |
+| 6 | [Initial six-host upgrade run](https://github.com/ktheindifferent/RustV/actions/runs/50895095784) succeeded. Repeat with the finished SDK | `tests/language_sdk.py`, `tests/installers.py` |
+| 7 | Versioned offline library ZIPs | `tests/library_archive.py` |
+| 8 | Incremental record and trait checks | `tests/edit_sessions.py` and benchmarks below |
+| 9 | Branch and workspace coverage | `tests/test_coverage.py` |
+| 10 | Modern playground language support | `tests/language_programs.py --playground`, `tests/docs.py` |
+| 11 | Planned optional portable HTTP client | Offline install and local download fixtures |
+| 12 | Typed two-channel waits with cancellation and timers | `tests/task_channels.py`, `tests/task_deadlines.py` |
+| 13 | Controlled time and event replay | `tests/task_deadlines.py` |
+| 14 | Live task inspection | `tests/runtime_sites.py`, `tools/bench_tasks.py` |
+| 15 | Generic array lengths | `tests/const_lengths.py` |
+| 16 | Package namespaces, navigation and alias renames | `tests/package_namespaces.py`, `tests/lsp.py` |
+| 17 | Private record fields | `tests/private_fields.py` |
+| 18 | Typed JSON and CSV migration | `tests/schema_migration.py` |
+| 19 | Planned RustV API compatibility checker | Compare reports with client builds |
+| 20 | Planned console WebAssembly component | Standalone word counter and size comparison |
+| 21 | Planned native application bundles | Relocated binary, asset, library and dependency report |
+| 22 | Planned native project console | State retention, side effects, recovery and saved tests |
+
+The remaining station demonstrations cover a stalled report and retry,
+a library and schema upgrade, and native and offline browser delivery.
+
 ### Editor and native build comparisons
 
 Use `python3 tools/check_edit_latency.py --reference OLD NEW` with optimized stage-one drivers. The manual run of the RustV development checks workflow builds both with Rust 1.100.1. The benchmark alternates driver order and measures six kinds of edit 78 times each. It fails if **any** development edit exceeds 50 ms. Four opens are counted separately. Push and pull request checks compare incremental diagnostics with fresh checks without imposing a wall-clock threshold.

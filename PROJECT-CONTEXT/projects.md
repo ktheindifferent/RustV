@@ -169,6 +169,26 @@ with the project.
 
 `rustv lock` records resolved dependency paths, manifests, sources and literal asset bytes in `RustV.lock`. `bootstrap/workspace.rs` retains canonical dependency paths during discovery. `bootstrap/lockfile.rs` makes them relative and sorted, then sends a NUL-delimited request to `rustv-import --hash-files` so the seed remains dependency-free. `--locked` verifies on project resolution. Explicit source lists and unlocked builds retain their behavior. Run `python3 tests/locks.py build/rustv1` for relocation, edits and protected outputs.
 
+### Offline library ZIPs
+
+`bootstrap/library.rs` stages one `package/` and one `dep-NNNN/` per
+canonical dependency, ordered by dependency route. Each manifest lists
+its sources, resources and sibling edges explicitly. The lock is generated
+in the staged layout. The `rustv-import` helper in
+`tools/rust-import/src/archive.rs` uses the SDK's ZIP and SHA-256 crates.
+The v1 ZIP comment ends with 64 lowercase hexadecimal characters covering
+all preceding bytes, including the format marker. `SHA256SUMS` lists the
+payload files in path order. An out-of-band pin covers the entire ZIP.
+
+Before project discovery, validate every manifest and restrict dependency
+paths to siblings in the archive. Extraction creates only regular files
+in private staging. Compare the selected inputs with the file table and
+check sources without running the library. Stage the receiver's manifest
+and lock together. Restore its manifest on a lock publication error.
+The previous version remains untouched on upgrade. For relocation,
+edited inputs, damaged archives and rollback run
+`python3 tests/library_archive.py`. [User guide](../docs/toolchain.md#share-a-library-offline).
+
 ### Exercise projects
 
 `rustv new --exercise --list` reads the same `compiled/manual.js` as the

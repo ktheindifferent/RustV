@@ -44,7 +44,7 @@ fn source_path<'a>(value: &'a Value, key: &str, suffix: &str) -> Result<&'a str,
     Ok(name)
 }
 
-fn package_name(name: &str) -> bool {
+pub(super) fn package_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     matches!(
         bytes.next(),
@@ -53,7 +53,7 @@ fn package_name(name: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
 }
 
-fn parse(raw: &str) -> Result<Vec<u8>, String> {
+pub(super) fn parse(raw: &str) -> Result<Vec<u8>, String> {
     let root = raw.parse::<Table>().map_err(|e| e.to_string())?;
     let mut output = vec![];
     let mut pair = |key: &str, value: &str| {
@@ -95,7 +95,11 @@ fn parse(raw: &str) -> Result<Vec<u8>, String> {
     fields(&root, &["package", "dependencies"], "manifest")?;
     if let Some(package) = root.get("package") {
         let package = package.as_table().ok_or("expected a [package] table")?;
-        fields(package, &["name", "version", "entry", "sources"], "package")?;
+        fields(
+            package,
+            &["name", "version", "entry", "sources", "assets", "licenses"],
+            "package",
+        )?;
         if let Some(name) = package.get("name") {
             let name = string(name, "package.name")?;
             if !package_name(name) {
@@ -108,6 +112,20 @@ fn parse(raw: &str) -> Result<Vec<u8>, String> {
         }
         if let Some(entry) = package.get("entry") {
             pair("entry", source(entry, "package.entry")?);
+        }
+        for (key, field) in [("assets", "asset"), ("licenses", "license")] {
+            if let Some(list) = package.get(key) {
+                for file in list
+                    .as_array()
+                    .ok_or_else(|| format!("package.{key} must be an array of relative paths"))?
+                {
+                    let path = source_path(file, key, "")?;
+                    if path.split('/').any(|part| matches!(part, "" | "." | "..")) {
+                        return Err(format!("use a relative file path for package.{key}"));
+                    }
+                    pair(field, path);
+                }
+            }
         }
         if let Some(list) = package.get("sources") {
             pair("explicit", "yes");
