@@ -289,7 +289,8 @@ recursive SDK cursor. Keep traversal bounded per call, preserve native paths,
 and report but do not follow symbolic links. Run `cargo test --locked
 --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml
 --target-dir build/cargo -p directory_tree`, then build the manual and check
-the selected portable package.
+the selected portable package. Keep `tests/directory_tree.rv` aligned with
+the SDK export so `tests/sdk_signatures.py` exercises the package.
 
 ## Generated tests
 

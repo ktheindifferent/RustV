@@ -29,6 +29,7 @@ fn open_reader(root: PathBuf) -> Result<Reader, String> {
     }
     let entries = walkdir::WalkDir::new(root)
         .follow_links(false)
+        .follow_root_links(false)
         .into_iter();
     Ok(Reader(Arc::new(Mutex::new(Some(entries)))))
 }
@@ -61,6 +62,7 @@ fn read_batch(reader: Reader, limit: u64) -> Result<Batch, String> {
         match item {
             Ok(entry) => {
                 let kind = entry.file_type();
+                let depth = entry.depth() as u64;
                 let p_kind = if kind.is_symlink() {
                     "symlink"
                 } else if kind.is_dir() {
@@ -72,7 +74,7 @@ fn read_batch(reader: Reader, limit: u64) -> Result<Batch, String> {
                 };
                 entries.push(Entry {
                     p_path: entry.into_path(),
-                    p_depth: entry.depth() as u64,
+                    p_depth: depth,
                     p_kind: p_kind.into(),
                 });
             }
@@ -105,7 +107,7 @@ mod tests {
         assert_eq!(second.p_entries.len(), 1);
         assert!(second.p_finished);
         let mut observed = HashMap::new();
-        for entry in first.p_entries.elements().iter().chain(second.p_entries.elements()) {
+        for entry in first.p_entries.as_slice().iter().chain(second.p_entries.as_slice()) {
             let relative = entry.p_path.strip_prefix(root.path()).unwrap().to_path_buf();
             observed.insert(relative, (entry.p_depth, entry.p_kind.as_str()));
         }
@@ -142,7 +144,7 @@ mod tests {
         let reader = open_reader(root.path().to_path_buf()).unwrap();
         let batch = read_batch(reader, 16).unwrap();
         let mut kinds = HashMap::new();
-        for entry in batch.p_entries.elements() {
+        for entry in batch.p_entries.as_slice() {
             kinds.insert(entry.p_path.strip_prefix(root.path()).unwrap().to_path_buf(),
                          entry.p_kind.as_str());
         }

@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk directory_tree;
+use std fs;
+
+fn main() -> result<unit> {
+    let tmp: fs.TempDir = fs.temporary()?;
+    let nested = fs.join(tmp.path, "nested");
+    fs.create_dirs(nested)?;
+    fs.create_text(fs.join(nested, "leaf.txt"), "leaf")?;
+
+    let reader = await_rust(directory_tree.open(tmp.path))?;
+    let mut found_root = false;
+    let mut found_nested = false;
+    let mut found_leaf = false;
+    let mut finished = false;
+    while !finished {
+        let batch = await_rust(directory_tree.next(reader, 64))?;
+        if batch.skipped != 0 { return err("directory traversal skipped entries"); }
+        for entry in batch.entries {
+            if entry.path == tmp.path {
+                found_root = entry.depth == 0 && entry.kind == "directory";
+            }
+            let name = fs.file_name(entry.path)?;
+            if is_some(name) {
+                let name = option_unwrap(name);
+                if name == "nested" {
+                    found_nested = entry.depth == 1 && entry.kind == "directory";
+                } else if name == "leaf.txt" {
+                    found_leaf = entry.depth == 2 && entry.kind == "file";
+                }
+            }
+        }
+        finished = batch.finished;
+    }
+
+    if !found_root || !found_nested || !found_leaf {
+        return err("directory traversal omitted entries");
+    }
+    if let ok(_) = await_rust(directory_tree.open(fs.join(tmp.path, "leaf.txt"))) {
+        return err("accepted a file root");
+    }
+    ok(())
+}
