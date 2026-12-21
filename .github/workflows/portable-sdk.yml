@@ -20,6 +20,23 @@ permissions:
   contents: read
 
 jobs:
+  review:
+    name: Check release metadata, source mirror and advisories
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Compare published pins and verify offline sources
+        run: |
+          python3 tests/release_consistency.py --published
+          python3 tools/vendor_sdk.py
+      - name: Check the locked dependency graphs
+        run: |
+          cargo install --locked cargo-audit --version 0.23.0
+          python3 tools/check_advisories.py
+
   manual:
     if: ${{ !inputs.language_only }}
     name: Build the shared offline manual
@@ -150,7 +167,7 @@ jobs:
       - name: Build optional native and compiled web targets
         if: env.SELECTED == 'true'
         run: python tools/build_lantern_component.py build/kit ${{ matrix.target }} --engine build/engine --output build/dist
-      - name: Test the compiler, libraries and offline upgrade from 0.0.4
+      - name: Test the compiler, libraries and offline upgrades from 0.0.4 and 0.0.9
         if: env.SELECTED == 'true' && inputs.language_only
         run: python tests/language_sdk.py build/kit ${{ matrix.target }} --components build/dist --fetch-stable
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8

@@ -330,6 +330,7 @@ bootstrap-report: build/rustv2
 	python3 tools/bootstrap_report.py
 
 check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/lantern_api.rs bootstrap-report
+	python3 tests/release_consistency.py
 	build/rustv2 emit-module $(LANTERN_API) -o build/lantern_api-stage2.rs
 	cmp build/lantern_api.rs build/lantern_api-stage2.rs
 	@set -e; for module in $(GITBOX_STORAGE_MODULES); do \

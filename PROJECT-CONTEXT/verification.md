@@ -124,13 +124,7 @@ python3 tests/language_sdk.py build/kit x86_64-unknown-linux-gnu \
   --components build/dist --from-stable /path/to/0.0.4
 ```
 
-Use `--fetch-stable` to fetch just that host's 0.0.4 archive or omit
-`--components` for a core kit. `tests/portable-0.0.4.sha256` pins the
-six published SDK digests. Each run generates a disposable project
-reference with `rustv doc`, installs the pinned SDK in a temporary prefix,
-uses its updater with `--from`, and compares the existing inventory
-program before and after. Keep the version and all six digests together
-when moving the baseline. Leave the public installer pins on stable.
+Repeat `--from-stable` with the 0.0.9 directory, or use `--fetch-stable` to download both pinned host archives. Omit `--components` for a core kit. `tests/language_sdk.py` builds a disposable reference and `tests/installers.py` installs each baseline separately. A corrupt update must leave the running version selected. Compare the inventory program across both upgrades and the multi-file scoreboard, its documented signatures and sensor results across 0.0.9. Run `python3 tests/release_consistency.py --published` to verify all six pins per version against the published checksums. Omit `--published` for the offline metadata check.
 
 `tests/language_programs.py DRIVER` exercises the native fixtures.
 Use `--web DRIVER` with an installed Lantern component to compare the
