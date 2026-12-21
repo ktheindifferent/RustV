@@ -364,8 +364,14 @@ impl Libraries {
 }
 
 fn source_error(report: Option<&source_diagnostics::Report>, input: &Path, source: &str, offset: usize, message: String) -> String {
-    let message = modules::display(message);
-    if let Some(report) = report { report.source(input, source, offset, &message); }
+    coded_error(report, input, source, offset, None, message)
+}
+
+fn coded_error(report: Option<&source_diagnostics::Report>, input: &Path, source: &str,
+    offset: usize, code: Option<&str>, message: String) -> String {
+    let mut message = modules::display(message);
+    if let Some(report) = report { report.source(input, source, offset, code, &message); }
+    if let Some(code) = code { message = format!("error[{code}]: {message}"); }
     let prefix = &source[..offset];
     let line = 1 + prefix.bytes().filter(|&b| b == b'\n').count();
     let column = 1 + prefix.rsplit('\n').next().unwrap().chars().count();
@@ -559,7 +565,6 @@ fn compile_file(
     declarations: &mut declarations::Declarations,
     report: Option<&source_diagnostics::Report>,
 ) -> Result<(String, declarations::Checks, Vec<inference::Issue>)> {
-    let diagnostic = |offset, message| source_error(report, input, source, offset, message);
     let constants::Source { words, starts } = file;
     if libraries.local_types.is_some() {
         declarations.typing.graph.locals = Some(Default::default());
@@ -573,6 +578,7 @@ fn compile_file(
         declarations.typing.graph.discarded = Some(Vec::new());
     }
     let mut parser = Parser {
+        failure_code: None,
         flow: flow::Flow::default(),
         declarations: std::mem::take(declarations),
         trace: libraries.origins.is_some().then(diagnostics::Trace::default),
@@ -616,7 +622,7 @@ fn compile_file(
         } else {
             starts.get(consumed.saturating_sub(1)).copied().unwrap_or(0)
         };
-        diagnostic(offset, message)
+        coded_error(report, input, source, offset, parser.failure_code, message)
     };
     let mut imports_lantern = false;
     while parser.at("use") {

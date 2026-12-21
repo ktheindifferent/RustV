@@ -19,10 +19,17 @@ rustv watch check --fast ./app
 A single driver can check loose RustV files or discover siblings beside
 `main.rv`. For manifest and dependency lock support, keep the SDK's
 `rustv-import` tool next to the compiler. Use a full `rustv check`
-before building. That adds backend validation of host types, thread
-safety, installed packages, target restrictions and remaining type
-obligations. Inputs using `use rust`, custom SDK packages outside the
+before building. The source checker verifies method calls, specialized
+implementations and [captured RustV values](language.md#generic-constraints).
+The backend validates host types, the full future across suspension
+points, installed packages and target restrictions. Inputs using `use rust`, custom SDK packages outside the
 catalog or native Rust source files require the full check. The `--incremental-dir` option controls the native compiler cache.
+
+A library that declares `host fn` can pass its source check before a
+host exists. A successful check prints a note to compile the host.
+The JSON response includes `"requires":["host"]` and editor hover
+shows the same reminder. RustV has checked callers against the
+declaration. Only the host build can verify that its definition agrees.
 
 ### Read source diagnostics as JSON
 

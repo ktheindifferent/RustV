@@ -2,7 +2,7 @@
 //! Parse methods using the same generics, argument ordering and task scopes
 //! as free functions. The receiver is a RustV value, evaluated exactly once.
 use super::super::methods::Lookup;
-use super::{Arguments, Parser, Result, Scope};
+use super::{ArgumentContext, Arguments, Parser, Result, Scope, Value};
 
 #[derive(Clone, Copy)]
 pub(super) enum FunctionKind<'a> {
@@ -282,21 +282,38 @@ impl Parser {
         let pos = self.words.pos;
         let name = self.name()?;
         let target = self.declarations.methods.resolve(Some(owner), &name,
-            &self.declarations.namespace, Lookup::Associated, |_, _| false)?;
+            &self.declarations.namespace, Lookup::Associated, |_, _| false)
+            .inspect_err(|_| self.failure_code = Some("E0599"))?;
         let (types, slots) = self.method_arguments()?;
         if scope.stored_body { self.deferred_calls.insert(target.clone()); }
-        let signature = self.declarations.typing.specialize(&target, Some(pos), &slots, ty);
-        let Arguments { setup, values, omitted, .. } = self.arguments_for(&target, scope, first, signature)?;
-        let expected = self.declarations.parameter_names(&target).unwrap().len();
-        if values.len() != expected {
-            return Err(format!("associated function {owner}.{name} expects {}, got {}",
-                super::super::declarations::arguments(expected), values.len()));
-        }
-        let prefix = if omitted { "__defaults_" } else { "" };
-        let call = format!("{path}::{prefix}rv_{name}{types}({})", values.join(","));
-        let call = self.located(pos, call);
-        let call = if self.synchronous { call } else { format!("Box::pin({call}).await") };
-        Ok(if setup.is_empty() { call } else { format!("{{ {setup}{call} }}") })
+        let signature = self.declarations.typing.method_signature(&target, pos, &slots, ty);
+        self.checked_method(scope, Value { token: first, ty }, pos, &target, signature,
+            Some(owner), path, types)
+    }
+
+    // Both associated functions and instance methods retain the declaration
+    // slots until the argument order and any omitted defaults are known.
+    fn checked_method(
+        &mut self, scope: &Scope, receiver: Value, site: usize, target: &str,
+        mut signature: super::super::semantic_types::Interface, owner: Option<&str>,
+        expression: String, types: String,
+    ) -> Result<String> {
+        let expected = self.declarations.parameter_names(target).unwrap().len();
+        let method = super::super::ir::Method::new(site, receiver, &mut signature, expected, owner.is_some());
+        let Arguments { setup, values, omitted, .. } = self.read_arguments(
+            target, scope, receiver.token, signature, ArgumentContext::Method(&method))?;
+        let Some(plan) = method.check(values.len(), omitted, !setup.is_empty(), self.synchronous) else {
+            let name = &self.words.all[site];
+            let what = match owner {
+                Some(owner) => format!("associated function {owner}.{name}"),
+                None => format!("method {name}"),
+            };
+            self.words.pos = site + 1;
+            self.failure_code = Some("E0061");
+            return Err(format!("{what} expects {}, got {}", super::super::declarations::arguments(expected), values.len()));
+        };
+        let location = self.runtime_site(site);
+        Ok(plan.render(expression, &self.words.all[site], types, values.join(","), setup, location))
     }
 
     fn method_arguments(&mut self) -> Result<(String, Vec<super::super::inference::Id>)> {
@@ -336,13 +353,13 @@ impl Parser {
             return Ok(ty);
         }
         let target = methods.resolve(Some(resolved), "iter", &self.declarations.namespace, Lookup::Method, |_, _| false)?;
-        let output = self.declarations.typing.iterator_method(&target, first, source)?;
-        if scope.stored_body { self.deferred_calls.insert(target); }
-        *expression = if self.synchronous {
-            format!("({expression}).rv_iter()")
-        } else {
-            format!("Box::pin(({expression}).rv_iter()).await")
-        };
+        let (output, plan) = self.declarations.typing.iterator_method(&target, first, source, self.synchronous)?;
+        if scope.stored_body {
+            if !self.synchronous { self.declarations.typing.stored_method(&target, first, source); }
+            self.deferred_calls.insert(target);
+        }
+        *expression = plan.render(std::mem::take(expression), "iter", String::new(), String::new(),
+            String::new(), self.runtime_site(first));
         Ok(output)
     }
 
@@ -368,9 +385,11 @@ impl Parser {
             .filter(|(name, _)| methods.declared(name))
             .map(|(name, _)| name.to_owned()))
             .or_else(|| methods.receiver(&self.words.all[first..before], &scope.receivers));
-        let resolved = owner.as_deref().map(|ty| self.declarations.contracts.receiver(ty, name)).transpose()?;
+        let resolved = owner.as_deref().map(|ty| self.declarations.contracts.receiver(ty, name))
+            .transpose().inspect_err(|_| self.failure_code = Some("E0599"))?;
         if let Some(parameter) = parameter {
             if resolved == Some(parameter) {
+                self.failure_code = Some("E0599");
                 return Err(format!("no bound on {parameter} provides method {name}"));
             }
         }
@@ -382,30 +401,21 @@ impl Parser {
             Err(_) if !self.external.is_empty() && owner.is_none() => {
                 return self.call(&format!("({receiver}).{name}"), scope);
             }
-            Err(message) => return Err(message),
+            Err(message) => {
+                self.failure_code = Some("E0599");
+                return Err(message);
+            }
         };
         let (types, slots) = self.method_arguments()?;
         if scope.stored_body { self.deferred_calls.insert(target.clone()); }
+        let stored = scope.stored_body && !self.synchronous;
         let signature = if pending {
-            self.declarations.typing.deferred_method(before + 1, ty, slots)
+            self.declarations.typing.deferred_method(before + 1, ty, slots, stored)
         } else {
-            self.declarations.typing.specialize(&target, Some(before + 1), &slots, ty)
+            if stored { self.declarations.typing.stored_method(&target, before + 1, ty); }
+            self.declarations.typing.method_signature(&target, before + 1, &slots, ty)
         };
-        let Arguments { setup, values, omitted, .. } = self.arguments_for(&target, scope, first, signature)?;
-        let expected = self.declarations.parameter_names(&target).unwrap().len();
-        if values.len() != expected {
-            return Err(format!("method {name} expects {}, got {}",
-                super::super::declarations::arguments(expected), values.len()));
-        }
-        let prefix = if omitted { "__defaults_" } else { "" };
-        let value = if setup.is_empty() { &receiver } else { "__receiver" };
-        let call = format!("({value}).{prefix}rv_{name}{types}({})", values.join(","));
-        let call = self.located(before + 1, call);
-        let call = if self.synchronous { call } else { format!("Box::pin({call}).await") };
-        Ok(if setup.is_empty() {
-            call
-        } else {
-            format!("{{ let __receiver = {receiver}; {setup}{call} }}")
-        })
+        self.checked_method(scope, Value { token: first, ty }, before + 1, &target, signature,
+            None, receiver, types)
     }
 }

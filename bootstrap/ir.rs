@@ -329,3 +329,132 @@ impl Call {
         }
     }
 }
+
+// Method dispatch keeps the receiver, declaration and result together. The
+// generated RustV value is borrowed throughout argument parsing so nested
+// calls cannot accidentally pick up a pending method from the outer call.
+#[cfg(rv_scanner)]
+use super::scanner::{rv_MethodCall as MethodCall, rv_CheckedMethod as CheckedMethod,
+    rv_MethodInput as MethodInput, rv_method_input, rv_method_receiver, rv_check_method,
+    rv_method_expression};
+
+#[cfg(not(rv_scanner))]
+struct MethodCall {
+    p_site: u64,
+    p_receiver_site: u64,
+    p_receiver: Id,
+    p_expected_receiver: Id,
+    p_output: Id,
+    p_parameters: Vec<Id>,
+    p_pending: Id,
+    p_arity: u64,
+    p_associated: bool,
+}
+
+#[cfg(not(rv_scanner))]
+struct CheckedMethod {
+    p_call: MethodCall,
+    p_defaults: bool,
+    p_snapshot: bool,
+    p_synchronous: bool,
+}
+
+#[cfg(not(rv_scanner))]
+#[allow(non_camel_case_types)]
+enum MethodInput { v_Opaque, v_Known(Id), v_Project(Id, u64) }
+
+pub(super) struct Method(MethodCall);
+pub(super) struct MethodPlan(CheckedMethod);
+
+impl Method {
+    pub fn new(
+        site: usize, receiver: Value, signature: &mut super::semantic_types::Interface,
+        arity: usize, associated: bool,
+    ) -> Self {
+        let inputs = std::mem::take(&mut signature.inputs);
+        #[cfg(rv_scanner)]
+        let inputs = super::scanner::RvList::new(inputs);
+        Self(MethodCall {
+            p_site: site as u64, p_receiver_site: receiver.token as u64, p_receiver: receiver.ty,
+            p_expected_receiver: signature.receiver, p_output: signature.output,
+            p_parameters: inputs, p_pending: signature.pending, p_arity: arity as u64,
+            p_associated: associated,
+        })
+    }
+
+    pub fn start(&self, graph: &mut super::inference::Graph) -> Call {
+        let call = &self.0;
+        #[cfg(rv_scanner)]
+        let relation = rv_method_receiver(call.clone());
+        #[cfg(not(rv_scanner))]
+        let relation = (call.p_receiver != 0 && call.p_expected_receiver != 0
+            && call.p_receiver != call.p_expected_receiver && call.p_pending == 0)
+            .then_some((call.p_site, call.p_expected_receiver, call.p_receiver));
+        if let Some((pos, expected, actual)) = relation {
+            graph.expect(pos as usize, expected, actual);
+        }
+        Call::new(call.p_site as usize,
+            Value { token: call.p_receiver_site as usize, ty: call.p_output })
+    }
+
+    pub fn input(&self, graph: &mut super::inference::Graph, pos: usize, index: usize) -> Id {
+        #[cfg(rv_scanner)]
+        let input = rv_method_input(self.0.clone(), index as u64);
+        #[cfg(not(rv_scanner))]
+        let input = if index as u64 >= self.0.p_arity {
+            MethodInput::v_Opaque
+        } else if self.0.p_pending != 0 {
+            MethodInput::v_Project(self.0.p_pending, index as u64)
+        } else {
+            self.0.p_parameters.get(index).copied().filter(|ty| *ty != 0)
+                .map_or(MethodInput::v_Opaque, MethodInput::v_Known)
+        };
+        match input {
+            MethodInput::v_Known(id) => id,
+            MethodInput::v_Project(id, n) => graph.project(pos, id, super::inference::Projection::Input(n as usize)),
+            MethodInput::v_Opaque => 0,
+        }
+    }
+
+    pub fn check(self, supplied: usize, defaults: bool, setup: bool, synchronous: bool) -> Option<MethodPlan> {
+        #[cfg(rv_scanner)]
+        { rv_check_method(self.0, supplied as u64, defaults, setup, synchronous).map(MethodPlan) }
+        #[cfg(not(rv_scanner))]
+        {
+            if self.0.p_arity != supplied as u64 { return None; }
+            Some(MethodPlan(CheckedMethod {
+                p_snapshot: setup && !self.0.p_associated, p_call: self.0,
+                p_defaults: defaults, p_synchronous: synchronous,
+            }))
+        }
+    }
+}
+
+impl MethodPlan {
+    pub fn render(self, receiver: String, name: &str, types: String, arguments: String,
+        setup: String, site: Option<usize>) -> String {
+        #[cfg(rv_scanner)]
+        {
+            rv_method_expression(self.0, receiver, name.to_owned(), types, arguments, setup,
+                site.map_or(0, |n| (n + 1) as u64))
+        }
+        #[cfg(not(rv_scanner))]
+        {
+            let base = if self.0.p_snapshot { "__receiver" } else { &receiver };
+            let path = if self.0.p_call.p_associated { format!("{base}::") } else { format!("({base}).") };
+            let prefix = if self.0.p_defaults { "__defaults_" } else { "" };
+            let mut call = format!("{path}{prefix}rv_{name}{types}({arguments})");
+            if let Some(i) = site {
+                call = format!("rustv_std::trace::located(&__RUSTV_SITES[{i}], {call})");
+            }
+            if !self.0.p_synchronous { call = format!("Box::pin({call}).await"); }
+            if self.0.p_snapshot {
+                format!("{{ let __receiver = {receiver}; {setup}{call} }}")
+            } else if setup.is_empty() {
+                call
+            } else {
+                format!("{{ {setup}{call} }}")
+            }
+        }
+    }
+}

@@ -71,7 +71,15 @@ pub(super) fn source_check(
 ) -> Result<()> {
     let mut libraries = options(library);
     compile_with_report(&load(args, buffers)?, &mut libraries, report)?;
-    entry_point(library, &libraries)
+    entry_point(library, &libraries)?;
+    if libraries.has_host_functions {
+        if let Some(report) = report {
+            report.host.set(true);
+        } else if buffers.is_none() {
+            eprintln!("note: checked RustV host declarations. Compile the host to verify their implementations.");
+        }
+    }
+    Ok(())
 }
 
 #[path = "recovery.rs"]
