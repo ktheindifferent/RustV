@@ -230,6 +230,8 @@ impl Parser {
         }
         let (arg, key) = self.collection_argument(explicit)?;
         if name == "array" {
+            #[cfg(browser_frontend)]
+            self.words.literals.push(start);
             return self.array_items(scope, start, key, arg, explicit);
         }
         let (kind, ty, value) = match name {

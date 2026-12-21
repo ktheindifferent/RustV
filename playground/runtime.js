@@ -66,35 +66,40 @@ class Runtime {
     textPart(value, at, format) {
         const type = kind(value);
         const real = type === "f32" || type === "f64";
-        const integer = type === "int" || type === "i64";
+        const integer = type === "int" || value instanceof FixedInteger;
         if (!(real || integer || type === "text" || type === "bool"))
             throw new Diagnostic(at, "interpolation requires text, a number or a boolean");
-        const n = type === "i64" || type === "f64" ? value.value : value;
+        const n = value instanceof FixedInteger || type === "f64" ? value.value : value;
         let rendered;
         if (format?.precision !== undefined) {
             if (!real) throw new Diagnostic(format.at, "interpolation precision needs f32 or f64");
             // Use the SDK's decimal conversion for the same rounding at halfway
             // values, very large numbers, negative zero and subnormal values.
             if (Number.isFinite(n)) {
-                const op = format.style ? "text.scientific" : "text.fixed";
-                const result = this.sdk.get(op)([new Double(n), BigInt(format.precision)], format.at);
+                const percent = format.style === "%";
+                const op = format.style && !percent ? "text.scientific" : "text.fixed";
+                const result = this.sdk.get(op)([new Double(percent ? n * 100 : n), BigInt(format.precision)], format.at);
                 if (result.tag !== "ok") throw new Diagnostic(format.at, result.items[0]);
                 rendered = result.items[0];
                 if (format.style === "E") rendered = rendered.replace("e", "E");
             } else rendered = floatText(n);
+            if (format.style === "%") rendered += "%";
         } else if (format?.style) {
             if (!integer) throw new Diagnostic(format.at, "binary, octal and hexadecimal formats need int or i64");
             const base = format.style === "b" ? 2 : format.style === "o" ? 8 : 16;
-            rendered = BigInt.asUintN(64, n).toString(base);
+            rendered = BigInt.asUintN(value.bits || 64, n).toString(base);
             if (format.style === "X") rendered = rendered.toUpperCase();
+            if (format.prefix) rendered = "0" + format.style.toLowerCase() + rendered;
         } else rendered = real ? floatText(n) : String(n);
+        if (format?.prefix === "+" && !rendered.startsWith("-") && rendered !== "NaN") rendered = "+" + rendered;
         if (!format?.width || rendered.length >= format.width * 2) return rendered;
         // Width counts Unicode scalars, not UTF-16 code units or screen cells.
         const spaces = format.width - [...rendered].length;
         if (spaces <= 0) return rendered;
         if (format.zero && (integer || real)) {
             const zeros = "0".repeat(spaces);
-            return rendered.startsWith("-") ? "-" + zeros + rendered.slice(1) : zeros + rendered;
+            const prefix = format.prefix === "#" ? 2 : /^[-+]/.test(rendered) ? 1 : 0;
+            return rendered.slice(0, prefix) + zeros + rendered.slice(prefix);
         }
         const align = format.align || (integer || real ? ">" : "<");
         const before = align === ">" ? spaces : align === "^" ? Math.floor(spaces / 2) : 0;
@@ -186,7 +191,7 @@ class Runtime {
             output = bindings.resolve(fn.result);
         } else if (params) {
             output = {name: owner, args};
-        } else {
+        } else if (["some", "none", "ok", "err", "json.decode", "json.from_value"].includes(name)) {
             const option = name === "some" || name === "none";
             if (!args[0].name && expected?.args?.[0]) args[0] = expected.args[0];
             if (!option && args.length === 1) args.push({name: "text", args: []});
@@ -211,32 +216,42 @@ class Runtime {
         }
         const fn = this.program.functions.get(name);
         if (fn) {
-            if (named || fn.params.length !== args.length) throw new Diagnostic(at, "wrong arguments for " + name);
+            if (named || fn.params.length < args.length) throw new Diagnostic(at, "wrong arguments for " + name);
             const scope = specialization?.bindings || new Scope(undefined, fn.generics);
-            fn.params.forEach(({name: parameter, type: annotation, mutable}, i) => {
-                const type = scope.resolve(annotation);
-                if (type.name === "fn") {
-                    if (typeof args[i] !== "function") throw new Diagnostic(at, "expected callback " + parameter);
-                    const checked = (...values) => {
-                        if (values.length !== type.args.length) throw new Diagnostic(at, "wrong arguments for " + parameter);
-                        type.args.forEach((arg, n) => typeCheck(this, values[n], arg, at));
-                        const value = args[i](...values);
-                        typeCheck(this, value, type.result, at);
-                        return value;
-                    };
-                    checked.resultType = type.result;
-                    scope.bind(parameter, checked, false, type);
-                } else {
-                    typeCheck(this, args[i], type, at);
-                    scope.bind(parameter, args[i], mutable, type);
-                }
-            });
-            if (fn.generics.length && expected) scope.inferResult(fn.result, expected);
             if (++this.depth > 96) throw new Diagnostic(at, "call depth exceeds 96");
+            if (fn.generics.length && expected) scope.inferResult(fn.result, expected);
             const trace = this.program.prefix ? null : this.trace;
             trace?.stack.push(traceLabel(name).slice(0, 96));
             let value;
             try {
+                fn.params.forEach(({name: parameter, type: annotation, mutable, fallback}, i) => {
+                    const type = scope.resolve(annotation);
+                    if (args[i] === undefined) {
+                        if (!fallback) throw new Diagnostic(at, "missing argument " + parameter + " for " + name);
+                        args[i] = this.evaluate(scope, fallback, false, type);
+                    }
+                    if (type.name === "fn") {
+                        if (typeof args[i] !== "function") throw new Diagnostic(at, "expected callback " + parameter);
+                        if (!type.result) {
+                            scope.bind(parameter, args[i], mutable, type);
+                            return;
+                        }
+                        const actual = args[i];
+                        const checked = (...values) => {
+                            if (values.length !== type.args.length) throw new Diagnostic(at, "wrong arguments for " + parameter);
+                            type.args.forEach((arg, n) => typeCheck(this, values[n], arg, at));
+                            const value = actual(...values);
+                            typeCheck(this, value, type.result, at);
+                            return value;
+                        };
+                        checked.resultType = type.result;
+                        checked.captures = [actual];
+                        scope.bind(parameter, checked, false, type);
+                    } else {
+                        typeCheck(this, args[i], type, at);
+                        scope.bind(parameter, args[i], mutable, type);
+                    }
+                });
                 if (this.program.prefix === "grid") value = gridTraversal(this, name, args, at);
                 if (value === undefined) value = this.block(fn.body, scope, fn);
             } catch (signal) {
@@ -309,15 +324,19 @@ class Runtime {
         const fn = this.program.functions.get(name);
         if (fn && !fn.generics.length) return fn.result;
     }
-    callback(node, arity, scope) {
-        const localCallback = node.kind === "variable" && scope.lookup(node.name);
-        if (localCallback?.type?.name === "fn") {
-            if (localCallback.type.args.length !== arity) throw new Diagnostic(node.at, "wrong callback arity");
+    callback(node, arity, scope, stored = false) {
+        const localCallback = node.kind === "variable" && (node.grouped || !this.program.functions.has(node.name))
+            && scope.lookup(node.name);
+        if (typeof localCallback?.value === "function") {
+            if (localCallback.type?.result && arity !== undefined && localCallback.type.args.length !== arity)
+                throw new Diagnostic(node.at, "wrong callback arity");
             return localCallback.value;
         }
         if (node.kind === "callback") {
-            if (node.params.length !== arity) throw new Diagnostic(node.at, "wrong inline callback arity");
+            if (arity !== undefined && node.params.length !== arity) throw new Diagnostic(node.at, "wrong inline callback arity");
+            if (stored) scope = scope.snapshot(this, node.at);
             const callback = (...args) => {
+                if (args.length !== node.params.length) throw new Diagnostic(node.at, "wrong callback arity");
                 this.tick(node.at);
                 if (++this.depth > 96) throw new Diagnostic(node.at, "call depth exceeds 96");
                 const inner = new Scope(scope);
@@ -346,11 +365,16 @@ class Runtime {
                 if (node.result) typeCheck(this, value, inner.resolve(node.result), node.at);
                 return value;
             };
+            if (stored) callback.captures = Array.from(scope.locals.values(), local => local.value);
             if (this.typeHints) {
                 if (node.result) callback.resultType = scope.resolve(node.result);
                 else if (node.body.kind === "call") callback.resultType = this.declaredResult(node.body.name, scope);
             }
             return callback;
+        }
+        if (node.kind !== "variable" && !(node.kind === "field" && node.base.kind === "variable"
+            && !scope.lookup(node.base.name))) {
+            return requireType(this.evaluate(scope, node), "fn", node.at);
         }
         const name = node.kind === "variable" ? node.name :
             node.kind === "field" && node.base.kind === "variable"
@@ -364,10 +388,16 @@ class Runtime {
             throw new Diagnostic(node.at, "expected an available named function");
         }
         const count = fn?.params.length ?? this.sdk.get(name)?.arity ?? program.records.get(local)?.length;
-        if (count !== undefined && count !== arity) {
+        if (arity !== undefined && count !== undefined && count !== arity) {
             throw new Diagnostic(node.at, name + " must take " + arity + (arity === 1 ? " argument" : " arguments"));
         }
-        const callback = (...args) => this.invoke(name, args, node.at);
+        // Stored named references need the caller's type arguments, never its locals.
+        const types = new Scope();
+        types.types = scope.types;
+        const callback = (...args) => {
+            const spec = node.typeArgs && this.specialize(node, types);
+            return this.invoke(name, args, node.at, undefined, spec?.output, spec);
+        };
         if (this.typeHints && !helper) callback.resultType = this.declaredResult(name, scope);
         return callback;
     }
@@ -395,7 +425,7 @@ class Runtime {
             parents.push(value);
             if (typeof part === "bigint") {
                 const bytes = value instanceof Uint8Array;
-                if (!bytes) requireType(value, "list", at);
+                if (!bytes && !(value instanceof FixedArray)) requireType(value, "list", at);
                 if (part >= value.length) throw new Diagnostic(at, (bytes ? "byte" : "list") + " index out of bounds");
                 value = indexOfSequence(value, part);
             } else {
@@ -624,11 +654,30 @@ class Runtime {
                 return this.track(text, at);
             }
             case "variable": {
-                const local = scope.get(node.name, at);
+                const binding = scope.lookup(node.name);
+                if (!binding) {
+                    const size = scope.types?.get(node.name)?.name;
+                    if (/^\d+$/.test(size)) return BigInt(size);
+                    if (this.program.functions.has(node.name) || this.sdk.has(node.name) ||
+                        this.program.records.has(node.name) || this.helper(node.name)) {
+                        return this.callback(node, expected?.name === "fn" ? expected.args.length : undefined, scope);
+                    }
+                }
+                const local = binding || scope.get(node.name, at);
                 if (local.uniqueList) local.uniqueList = false;
                 return local.value;
             }
+            case "callback": return this.callback(node, expected?.name === "fn" ? expected.args.length : undefined, scope, true);
             case "ordered": return this.orderedLiteral(scope, node, expected);
+            case "array": {
+                const type = scope.resolve(node.type) || (expected?.name === "array" ? expected : null);
+                const hint = type && {name: "list", args: [type.args[0]]};
+                const items = this.evaluate(scope, node.expr, false, hint);
+                this.tick(at, items.length);
+                const fixed = FixedArray.from(items);
+                if (type) typeCheck(this, fixed, type, at);
+                return fixed;
+            }
             case "typedList": {
                 const type = scope.resolve(node.type, expected);
                 const list = this.evaluate(scope, node.expr, false, type);
@@ -675,7 +724,14 @@ class Runtime {
                 }
                 return list.value;
             }
-            case "field": return this.field(read(node.base), node.name, at);
+            case "field": {
+                if (node.base.kind === "variable" && !scope.lookup(node.base.name) &&
+                    (this.program.modules.has(node.base.name) ||
+                    this.program.fileAliases.get(at.file || "main.rv")?.has(node.base.name))) {
+                    return this.callback(node, expected?.name === "fn" ? expected.args.length : undefined, scope);
+                }
+                return this.field(read(node.base), node.name, at);
+            }
             case "index": {
                 const seq = read(node.base), index = requireType(read(node.start), "int", at);
                 if (!(seq instanceof Uint8Array || Array.isArray(seq))) throw new Diagnostic(at, "index requires a list or bytes");
@@ -692,9 +748,23 @@ class Runtime {
                 if (value === undefined) throw new Diagnostic(at, "slice out of bounds or off a UTF-8 boundary");
                 return this.track(value, at);
             }
+            case "apply": return requireType(read(node.base), "fn", at)(...node.args.map(read));
+            case "method": {
+                const receiver = read(node.base);
+                const name = kind(receiver) + "::" + node.name;
+                if (!this.program.functions.has(name)) {
+                    return requireType(this.field(receiver, node.name, at), "fn", at)(...node.args.map(read));
+                }
+                const args = [{kind: "literal", value: receiver, at}, ...node.args];
+                const order = node.order && [0, ...node.args.map((_, i) => (node.order[i] ?? i) + 1)];
+                return this.evaluate(scope, {kind: "call", at, name, order, args, typeArgs: node.typeArgs},
+                    returning, expected);
+            }
             case "call": {
                 const local = scope.lookup(node.name);
-                if (local?.type?.name === "fn") return local.value(...node.args.map(read));
+                if (!this.program.functions.has(node.name) && typeof local?.value === "function") {
+                    return local.value(...node.args.map(read));
+                }
                 if (MUTATIONS.has(node.name)) return this.mutate(scope, node);
                 if (node.name === "lantern.run" || node.name === "lantern.sketch") {
                     if (returning) return startGame(this, node, read, scope);
@@ -780,7 +850,7 @@ class Runtime {
                             node.name === "err" ? context?.args[1] : undefined;
                         return this.evaluate(scope, arg, false, hint(type || field) || inner);
                     }
-                    const callback = this.callback(arg, type.args.length, scope);
+                    const callback = this.callback(arg, type.args.length, scope, !params[i].mutable && !helper);
                     if (!helper) return callback;
                     // The caller's imports, records and functions are visible
                     // when an SDK routine invokes the supplied function.
@@ -798,13 +868,14 @@ class Runtime {
                 if (node.order) values.forEach((value, i) => { args[node.order[i] ?? i] = value; });
                 const result = this.invoke(node.name, args, at, named, specialized?.output || expected,
                     specialized || (bindings && {bindings}));
-                if (specialized) typeCheck(this, result, specialized.output, at);
+                if (specialized?.output) typeCheck(this, result, specialized.output, at);
                 return result;
             }
             case "unary": {
                 const value = read(node.expr);
                 if (node.op === "!") return !requireType(value, "bool", at);
-                if (value instanceof Signed) return new Signed(node.op === "~" ? ~value.value : -value.value, at);
+                if (value instanceof FixedInteger) return value.with(
+                    node.op === "~" ? value.wrap(~value.value) : -value.value, at);
                 if (node.op === "~") return MAX_INT ^ requireType(value, "int", at);
                 if (value instanceof Double) return new Double(-value.value);
                 return -requireType(value, "f32", at);
@@ -895,9 +966,9 @@ class Runtime {
             && LOOP_VIEWS.get(expr.name);
         const value = this.evaluate(scope, view ? {...expr, name: view} : expr);
         if (node.end) {
-            if (value instanceof Signed) {
-                const end = requireType(this.evaluate(scope, node.end), "i64", node.at).value;
-                for (let i = value.value; node.inclusive ? i <= end : i < end; i++) yield [null, new Signed(i, node.at)];
+            if (value instanceof FixedInteger) {
+                const end = requireType(this.evaluate(scope, node.end), value.type, node.at).value;
+                for (let i = value.value; node.inclusive ? i <= end : i < end; i++) yield [null, value.with(i, node.at)];
                 return;
             }
             requireType(value, "int", node.at);
@@ -917,7 +988,7 @@ class Runtime {
                 for (const [key, item] of value.table) yield [index++, value.keys ? key : item];
             }
         } else {
-            if (!["list", "bytes", "text"].includes(kind(value))) throw new Diagnostic(node.at, "expected a sequence");
+            if (!["array", "list", "bytes", "text"].includes(kind(value))) throw new Diagnostic(node.at, "expected a sequence");
             let offset = 0n;
             for (const item of value) {
                 yield [offset, value instanceof Uint8Array ? BigInt(item) : item];
@@ -970,7 +1041,7 @@ class Runtime {
                         }
                     } else {
                         const type = hint || (["empty", "ordered", "typedList"].includes(node.expr.kind) && scope.resolve(node.expr.type))
-                            || (node.mutable && node.expr.typeArgs && this.specialize(node.expr, scope).output)
+                            || (node.mutable && node.expr.kind === "call" && node.expr.typeArgs && this.specialize(node.expr, scope).output)
                             || (node.mutable && (value?.schema || value?.name === TUPLE) ? typeVariable() : undefined);
                         if (type) typeCheck(this, value, type, node.at);
                         scope.bind(node.name, value, node.mutable, type);
@@ -1003,7 +1074,7 @@ class Runtime {
                     const destination = this.destination(scope, node.expr);
                     const value = read(node.value);
                     const place = this.place(destination);
-                    place.set(node.op === "=" ? value : binary(this, place.value, node.op[0], value, node.at, node.op));
+                    place.set(node.op === "=" ? value : binary(this, place.value, node.op.slice(0, -1), value, node.at, node.op));
                     break;
                 }
                 case "while": {

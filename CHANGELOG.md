@@ -23,6 +23,8 @@
 
 - [Typed JSON and CSV migrations](docs/language.md#migrate-json-and-csv-records) accept earlier names with `alias`, apply `default` to missing fields and reject extra names with `strict`. Encoders write the declared names. CSV accepts the fixed-width integer types.
 
+- The [browser playground](docs/playground.md#understand-the-browser-target) runs the sensor peaks lesson with fixed-size arrays, generic methods, stored functions, default arguments and fixed-width integers. New examples cover checked arithmetic, shifts, conversions and bit counts.
+
 ### Changed
 
 - Method calls share a typed RustV representation for checking and translation. The compiler reports `E0599` for missing methods and `E0061` for incorrect argument counts at the method name.

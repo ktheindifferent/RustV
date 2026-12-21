@@ -7,13 +7,25 @@ function unicodeScalar(n) {
 }
 const MIN_I64 = -(1n << 63n);
 const MAX_I64 = (1n << 63n) - 1n;
-class Signed {
-    constructor(number, at) {
-        if (number < MIN_I64 || number > MAX_I64) throw new Diagnostic(at, "i64 overflow");
+const SMALL_INTEGERS = ["i8", "i16", "i32", "u8", "u16", "u32"];
+class FixedInteger {
+    constructor(number, at, type) {
+        this.type = type;
+        this.bits = Number(type.slice(1));
+        if (number !== this.wrap(number)) throw new Diagnostic(at, type + " overflow");
         this.value = number;
     }
+    wrap(n) { return this.type[0] === "i" ? BigInt.asIntN(this.bits, n) : BigInt.asUintN(this.bits, n); }
+    with(n, at) { return new FixedInteger(n, at, this.type); }
     toString() { return String(this.value); }
 }
+class Signed extends FixedInteger {
+    constructor(number, at) { super(number, at, "i64"); }
+    with(n, at) { return new Signed(n, at); }
+}
+
+// Array.prototype.slice retains the subclass for copy-on-write updates.
+class FixedArray extends Array {}
 // Keep the original spelling for display and serialization. Native Linux
 // paths compare by components: root, leading ".", "..", then normal names.
 // Resolving ".." would require filesystem information we don't have.
@@ -114,7 +126,8 @@ function kind(value) {
     if (value instanceof SegmentView) return value.type;
     if (value instanceof PathValue) return "path";
     if (value instanceof Double) return "f64";
-    if (value instanceof Signed) return "i64";
+    if (value instanceof FixedInteger) return value.type;
+    if (typeof value === "function") return "fn";
     if (typeof value === "number") return "f32";
     if (typeof value === "bigint") return "int";
     if (typeof value === "string") return "text";
@@ -125,6 +138,7 @@ function kind(value) {
         if (["ok", "err"].includes(value.tag)) return "result";
         return value.tag.split("::")[0];
     }
+    if (value instanceof FixedArray) return "array";
     if (Array.isArray(value)) return "list";
     if (value instanceof OrderedSet) return "set";
     if (value instanceof MapView) return value.keys ? "map_key_view" : "map_value_view";
@@ -166,20 +180,20 @@ function typeCheck(vm, value, type, at) {
     if (type.name === null) {
         type.name = kind(value);
         const count = type.name === TUPLE ? value.fields.size :
-            ["map", "result", "map_key_view", "map_value_view"].includes(type.name) ? 2 :
+            ["array", "map", "result", "map_key_view", "map_value_view"].includes(type.name) ? 2 :
             ["list", "set", "option"].includes(type.name) ? 1 : value?.schema?.generics.length || 0;
         type.args = Array.from({length: count}, () => typeVariable(type.bound));
     }
     const owner = type.prefix && sdkLibrary(type.prefix);
     const local = owner && (owner.records.has(type.name) || owner.enumNames.has(type.name));
     requireType(value, local ? type.prefix + "." + type.name : type.name, at);
-    if (type.bound?.includes("ord") && ![TUPLE, "option", "result", "list", "set"].includes(type.name) &&
+    if (type.bound?.includes("ord") && ![TUPLE, "option", "result", "array", "list", "set"].includes(type.name) &&
         !ORDERED_SCALARS.has(type.name)) {
         throw new Diagnostic(at, "expected a totally ordered type, received " + type.name);
     }
     if (type.bound?.includes("eq")) requireEquality(vm, type.name, at);
     if (type.bound?.includes("json") && !vm.program.jsonRecords.has(type.name) &&
-        !["unit", "text", "bool", "int", "i64", "f32", "f64", "bytes", "path",
+        !["unit", "text", "bool", "int", "i64", ...SMALL_INTEGERS, "f32", "f64", "bytes", "path",
           TUPLE, "list", "set", "map", "option", "result", "json.Value"].includes(type.name)) {
         throw new Diagnostic(at, "expected a JSON-compatible type. Use `json struct` for a record or `T: json` for a type parameter");
     }
@@ -193,7 +207,7 @@ function typeCheck(vm, value, type, at) {
             }
         }
     }
-    if (type.bound?.length && !["int", "i64", "f32", "f64"].includes(type.name)) {
+    if (type.bound?.length && !["int", "i64", ...SMALL_INTEGERS, "f32", "f64"].includes(type.name)) {
         if (type.bound.includes("number")) {
             throw new Diagnostic(at, "the `number` bound requires int, i64, f32 or f64");
         }
@@ -226,7 +240,14 @@ function typeCheck(vm, value, type, at) {
             typeCheck(vm, item, scope.resolve(type), at);
         });
     }
-    if (type.name === "list" || type.name === "set") {
+    if (type.name === "array" && type.args[1]) {
+        const length = type.args[1];
+        if (length.name === null) length.name = String(value.length);
+        if (length.name !== String(value.length)) {
+            throw new Diagnostic(at, "expected array length " + length.name + ", received " + value.length);
+        }
+    }
+    if (type.name === "list" || type.name === "set" || type.name === "array") {
         if (type.name === "set") {
             checkOrderedType(type.args[0], at);
             value = value.items;
@@ -281,7 +302,7 @@ function equal(vm, a, b, at) {
     }
     // Shared collections can contain NaN, which is unequal even to itself.
     if (a === b && (a === null || typeof a !== "object")) return true;
-    if (a instanceof Double || a instanceof Signed) return a.value === b.value;
+    if (a instanceof Double || a instanceof FixedInteger) return a.value === b.value;
     if (a instanceof PathValue) return comparePaths(vm, a, b, at) === 0;
     if (a instanceof OrderedSet) return equal(vm, a.items, b.items, at);
     if (a instanceof OrderedMap) return equal(vm, a.entries, b.entries, at);
@@ -319,8 +340,8 @@ function compare(vm, a, b, at) {
         return compare(vm, a.items, b.items, at);
     }
     if (type === "path") return comparePaths(vm, a, b, at);
-    if (type === "f64" || type === "i64") { a = a.value; b = b.value; }
-    if (type === "list" || type === "bytes") {
+    if (type === "f64" || a instanceof FixedInteger) { a = a.value; b = b.value; }
+    if (type === "list" || type === "bytes" || type === "array") {
         for (let i = 0; i < Math.min(a.length, b.length); i++) {
             if (type === "bytes" && !(i & 63)) vm.tick(at);
             const delta = type === "bytes" ? a[i] - b[i] : compare(vm, a[i], b[i], at);
@@ -341,7 +362,7 @@ function compare(vm, a, b, at) {
         }
         return a.length - b.length;
     }
-    if (!["int", "i64", "bool", "f32", "f64"].includes(type)) throw new Diagnostic(at, "cannot order " + type);
+    if (!["int", "i64", ...SMALL_INTEGERS, "bool", "f32", "f64"].includes(type)) throw new Diagnostic(at, "cannot order " + type);
     if (Number.isNaN(a) || Number.isNaN(b)) return NaN;
     return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -357,12 +378,12 @@ function binary(vm, a, op, b, at, operator = op) {
     if (op === ">") return compare(vm, a, b, at) > 0;
     if (op === ">=") return compare(vm, a, b, at) >= 0;
     if (["&", "|", "^", "<<", ">>"].includes(op)) {
-        if (type === "i64") {
-            if (op === "&") return new Signed(a.value & b.value, at);
-            if (op === "|") return new Signed(a.value | b.value, at);
-            if (op === "^") return new Signed(a.value ^ b.value, at);
-            if (op === "<<") return new Signed(BigInt.asIntN(64, a.value << (b & 63n)), at);
-            return new Signed(a.value >> (b & 63n), at);
+        if (a instanceof FixedInteger) {
+            if (op === "&") return a.with(a.value & b.value, at);
+            if (op === "|") return a.with(a.value | b.value, at);
+            if (op === "^") return a.with(a.value ^ b.value, at);
+            const distance = b & BigInt(a.bits - 1);
+            return a.with(op === "<<" ? a.wrap(a.value << distance) : a.value >> distance, at);
         }
         requireType(a, "int", at);
         if (op === "&") return a & b;
@@ -372,13 +393,14 @@ function binary(vm, a, op, b, at, operator = op) {
         return a >> (b & 63n);
     }
     if (type === "text" && op === "+") return vm.track(a + b, at);
-    if (!["int", "i64", "f32", "f64"].includes(type)) {
+    const fixed = a instanceof FixedInteger ? a : null;
+    if (!fixed && !["int", "f32", "f64"].includes(type)) {
         if (op === "+") throw new Diagnostic(at, "`" + operator + "` expects two text values or two numbers of the same type");
         throw new Diagnostic(at, "expected numeric operands for " + op);
     }
-    if (type === "f64" || type === "i64") { a = a.value; b = b.value; }
+    if (type === "f64" || fixed) { a = a.value; b = b.value; }
     if (b === 0n && (op === "/" || op === "%")) throw new Diagnostic(at, "integer division by zero");
-    if (a === MIN_I64 && b === -1n && op === "%") throw new Diagnostic(at, "i64 overflow");
+    if (fixed && b === -1n && op === "%" && fixed.wrap(-a) !== -a) throw new Diagnostic(at, type + " overflow");
     let result;
     switch (op) {
         case "+": result = a + b; break;
@@ -389,7 +411,7 @@ function binary(vm, a, op, b, at, operator = op) {
         default: throw new Diagnostic(at, "unsupported binary operator " + op);
     }
     if (type === "f64") return new Double(result);
-    if (type === "i64") return new Signed(result, at);
+    if (fixed) return fixed.with(result, at);
     if (type === "f32") return Math.fround(result);
     if (result < 0n || result > MAX_INT) throw new Diagnostic(at, "integer overflow");
     return result;
@@ -457,6 +479,20 @@ class Scope {
     }
     bind(name, value, mutable = false, type) {
         if (name !== "_") this.locals.set(name, {value, mutable, type});
+    }
+    snapshot(vm, at) {
+        const copy = new Scope();
+        copy.types = this.types;
+        for (let scope = this; scope; scope = scope.parent) {
+            vm.tick(at, scope.locals.size + 1);
+            for (const [key, binding] of scope.locals) {
+                if (copy.locals.has(key)) continue;
+                vm.allocate(at, 48);
+                binding.uniqueList = false;
+                copy.locals.set(key, {...binding});
+            }
+        }
+        return copy;
     }
     lookup(name) {
         return this.locals.get(name) ?? this.parent?.lookup(name);

@@ -98,6 +98,11 @@ function literal(token, negative = false) {
             const value = BigInt(number.slice(0, -3));
             return new Signed(negative ? -value : value, token);
         }
+        const width = number.match(/[iu](?:8|16|32)$/)?.[0];
+        if (width) {
+            const value = BigInt(number.slice(0, -width.length));
+            return new FixedInteger(negative ? -value : value, token, width);
+        }
         // The compiler has rounded decimal floats and appended their width.
         // A base-prefixed integer can end in the same three characters.
         if (!/^0[box]/.test(number)) {
@@ -191,10 +196,20 @@ class Parser {
         return type;
     }
     type() {
+        if (this.eat("fn")) {
+            this.take("(");
+            const args = this.items(")", () => this.type());
+            this.take("-");
+            this.take(">");
+            const result = this.type();
+            return {...this.annotation("fn", args), result,
+                partial: result.partial || args.some(arg => arg.partial)};
+        }
         if (this.eat("(")) return this.parenthesized(() => this.type(),
             args => this.annotation(args.length ? TUPLE : "unit", args));
         const at = this.at();
-        let name = this.take();
+        let name = this.take().replace(/^@#/, "");
+        if (name === "Self" && this.owner) return this.owner;
         if (this.eat(".")) name = (this.aliases.get(name) || name) + "." + this.take();
         const args = this.eat("<") ? this.items(">", () => this.type()) : [];
         // Record fields can be checked by a caller outside their library.
@@ -213,7 +228,11 @@ class Parser {
             if (params?.has(type.name)) return params.get(type.name);
             const args = params ? type.args.map(arg => expand(arg, params, at)) : type.args;
             const alias = this.typeAliases.get(type.name);
-            if (!alias) return this.annotation(type.name, args);
+            if (!alias) {
+                const expanded = this.annotation(type.name, args);
+                if (type.result) expanded.result = params ? expand(type.result, params, at) : type.result;
+                return expanded;
+            }
             if (args.length !== alias.parameters.length) {
                 const n = alias.parameters.length;
                 throw new Diagnostic(at, traceLabel(type.name) + " expects " + n +
@@ -260,15 +279,10 @@ class Parser {
     }
     parameter() {
         const mutable = this.eat("mut");
-        if (this.eat("fn")) {
-            this.take("(");
-            const args = this.items(")", () => this.type());
-            this.take("-");
-            this.take(">");
-            const result = this.type();
-            return {type: {name: "fn", args, result, mutable}, name: this.take()};
-        }
-        return {type: this.type(), name: this.take(), mutable};
+        if (this.owner && this.eat("self")) return {type: this.owner, name: "self", mutable};
+        const type = this.type(), name = this.take();
+        const fallback = this.eat("=") ? this.expr() : undefined;
+        return {type, name, mutable, fallback};
     }
     declare(table, name, value, at) {
         if (table.has(name)) throw new Diagnostic(at, "duplicate declaration " + name);
@@ -276,13 +290,23 @@ class Parser {
     }
     typeParameters() {
         this.parameters = this.eat("<") ? this.items(">", () => {
+            const length = this.eat("const");
             const name = this.take(), bound = [];
             if (this.eat(":")) {
                 do { bound.push(this.take()); } while (this.eat("+"));
             }
-            return {name, bound};
+            return {name, bound, length};
         }) : [];
         return this.parameters;
+    }
+    functionItem(at, outer = []) {
+        const name = (this.owner ? this.owner.name + "::" : "") + this.take();
+        const generics = this.parameters = this.typeParameters().concat(outer);
+        this.take("(");
+        const params = this.items(")", () => this.parameter());
+        let result = {name: "unit", args: []};
+        if (this.eat("-")) { this.take(">"); result = this.type(); }
+        this.declare(this.functions, name, {at, generics, params, result, body: this.block()}, at);
     }
     parse(library = false) {
         let current;
@@ -317,13 +341,19 @@ class Parser {
                 this.take(";");
                 this.declare(this.typeAliases, name, {parameters, target}, at);
             } else if (this.eat("fn")) {
-                const name = this.take();
-                const generics = this.typeParameters();
-                this.take("(");
-                const params = this.items(")", () => this.parameter());
-                let result = {name: "unit", args: []};
-                if (this.eat("-")) { this.take(">"); result = this.type(); }
-                this.declare(this.functions, name, {at, generics, params, result, body: this.block()}, at);
+                this.functionItem(at);
+            } else if (this.eat("impl")) {
+                const outer = this.typeParameters();
+                this.owner = this.type();
+                if (this.peek() === "for") throw new Diagnostic(at, "trait implementations need a compiled target");
+                this.take("{");
+                while (!this.eat("}")) {
+                    const at = this.at();
+                    this.eat("pub");
+                    this.take("fn");
+                    this.functionItem(at, outer);
+                }
+                this.owner = undefined;
             } else if (this.peek() === "struct" || this.peek() === "json") {
                 const json = this.eat("json");
                 const sparse = json && this.eat("sparse");
@@ -390,7 +420,7 @@ class Parser {
     bound(at, negative = false) {
         if (!this.constants.has(at.word)) return literal(at, negative);
         const value = this.constants.get(at.word);
-        return negative ? new Signed(-value.value, at) : value;
+        return negative ? value.with(-value.value, at) : value;
     }
     pattern(nested = false) {
         const pattern = this.patternAtom(nested);
@@ -525,9 +555,11 @@ class Parser {
         } else if (!this.eat("continue")) {
             node.kind = "evaluate";
             node.expr = this.expr(1, true);
-            if (["=", "+=", "-=", "*=", "/=", "%="].includes(this.peek())) {
+            const assignment = this.assignment();
+            if (assignment) {
                 node.kind = "assign";
-                node.op = this.take();
+                node.op = assignment;
+                do this.take(); while (this.tokens[this.pos - 1].word.slice(-1) !== "=");
                 node.value = this.expr();
             } else if (this.peek() === "}") {
                 node.kind = "tail";
@@ -540,6 +572,13 @@ class Parser {
         this.take(";");
         return node;
     }
+    assignment() {
+        const head = this.peek(), next = this.peek(1);
+        if (["=", "+=", "-=", "*=", "/=", "%="].includes(head)) return head;
+        if (["&", "|", "^"].includes(head) && next === "=") return head + next;
+        if (head === "<" && next === "<=") return "<<=";
+        if ((head === "<" || head === ">") && next === head && this.peek(2) === "=") return head + head + "=";
+    }
     valueBlock() {
         const at = this.at(), body = this.block();
         // Most branches are just one expression. Keep the compact form
@@ -549,7 +588,11 @@ class Parser {
     }
     expr(minimum = 1, statement = false, beforeGuard = false) {
         let left = this.primary(statement);
+        // A following closure or tuple begins a new statement after a block.
+        if (statement && ["match", "choose", "loop"].includes(left.kind) &&
+            ["|", "||"].includes(this.peek())) return left;
         while ((this.at()?.level || 0) >= minimum && this.peek()) {
+            if (this.assignment()) break;
             if (beforeGuard && this.peek() === "&&") break;
             const at = this.at();
             let op = this.take();
@@ -583,6 +626,39 @@ class Parser {
         this.take("]");
         return node;
     }
+    arguments() {
+        let order, index = 0;
+        const args = this.items(")", () => {
+            // The RustV frontend already checked the parameter names.
+            if (this.peek()?.startsWith("@arg")) {
+                order ||= [];
+                order[index] = Number(this.take().slice(4));
+                this.take(":");
+            }
+            index++;
+            return this.expr();
+        });
+        return {args, order};
+    }
+    application(name) {
+        if (this.peek() !== ":" || this.peek(1) !== ":" || this.peek(2) !== "<") return;
+        this.pos += 3;
+        let index = 0;
+        return this.items(">", () => {
+            // The compiler checks the length expression. Runtime array
+            // helpers read the length directly from the actual value.
+            if (++index === 2 && ["array_len", "array_get", "array_to_list"].includes(name)) {
+                let nested = 0;
+                while (this.peek() && (this.peek() !== ">" || nested)) {
+                    const word = this.take();
+                    if (word === "(") nested++;
+                    if (word === ")") nested--;
+                }
+                return null;
+            }
+            return this.eat("_") ? null : this.type();
+        });
+    }
     primary(statement = false) {
         const at = this.at(), word = this.take();
         let node;
@@ -606,10 +682,10 @@ class Parser {
                     if (this.peek()?.startsWith("@:")) {
                         const spec = this.at();
                         // The front end canonicalizes and bounds both numbers.
-                        const match = /^@:([<>^]?)(0?)(\d*)(?:\.(\d+))?([eExXbo]?)$/.exec(this.take());
+                        const match = /^@:([<>^]?)([+#]?)(0?)(\d*)(?:\.(\d+))?([eExXbo%]?)$/.exec(this.take());
                         if (!match) throw new Diagnostic(spec, "invalid interpolation format");
-                        const [, align, zero, width, precision, style] = match;
-                        part.format = {at: spec, align, zero, width: Number(width), precision, style};
+                        const [, align, prefix, zero, width, precision, style] = match;
+                        part.format = {at: spec, align, prefix, zero, width: Number(width), precision, style};
                     }
                     parts.push(part);
                     this.take("@}");
@@ -648,6 +724,11 @@ class Parser {
         } else if (word === "(") {
             node = this.parenthesized(() => this.expr(), values => values.length
                 ? {kind: "tuple", at, values} : {kind: "literal", at, value: null});
+            if (node.kind === "variable") node.grouped = true;
+        } else if (word === "@array") {
+            const type = this.eat("<") ? this.annotation("array", this.items(">", () => this.type())) : null;
+            this.take("[");
+            node = {kind: "array", at, type, expr: this.listLiteral(at)};
         } else if (word === "[") {
             node = this.listLiteral(at);
         } else if (word === "@list" || word === "@map" || word === "@set") {
@@ -674,7 +755,7 @@ class Parser {
                     });
                 }
             }
-        } else if (word === "-" && /^[0-9].*i64$/.test(this.peek())) {
+        } else if (word === "-" && /^[0-9].*i(8|16|32|64)$/.test(this.peek())) {
             node = {kind: "literal", at, value: literal(this.at(), true)};
             this.take();
         } else if (word === "!" || word === "~" || word === "-") {
@@ -712,43 +793,37 @@ class Parser {
             this.take(")");
             node = {kind: "empty", at, type};
         } else {
-            let name = word, named, typeArgs;
-            if (this.peek() === "." && ["(", ":"].includes(this.peek(2))) {
+            let name = word === "Self" && this.owner ? this.owner.name : word, named;
+            if (this.peek() === "." && ["(", ":"].includes(this.peek(2)) &&
+                (this.modules.has(name) || this.aliases.has(name) || Object.hasOwn(RUSTV_CALLS, name))) {
                 this.take(".");
                 name = (this.aliases.get(name) || name) + "." + this.take();
             }
-            if (this.peek() === ":" && this.peek(1) === ":" && this.peek(2) === "<") {
-                this.pos += 3;
-                typeArgs = this.items(">", () => this.eat("_") ? null : this.type());
-            }
+            let typeArgs = this.application(name);
             if (this.eat(":")) {
                 this.take(":");
                 if (this.peek() !== "{") {
                     name += "::" + this.take();
+                    typeArgs = this.application(name) || typeArgs;
                     if (this.eat(":")) this.take(":");
                     else if (this.peek() !== "(") node = {kind: "call", at, name, typeArgs, args: []};
                 }
                 if (!node && this.peek() === "{") named = this.named(false);
             }
             if (named || this.eat("(")) {
-                let order, index = 0;
-                const args = named ? [] : this.items(")", () => {
-                    // The RustV frontend already checked the parameter names.
-                    if (this.peek()?.startsWith("@arg")) {
-                        order ||= [];
-                        order[index] = Number(this.take().slice(4));
-                        this.take(":");
-                    }
-                    index++;
-                    return this.expr();
-                });
-                node = {kind: "call", at, name, typeArgs, args, named, order};
-            } else if (!node) node = this.reference(name, at);
+                node = {kind: "call", at, name, typeArgs, named,
+                    ...(named ? {args: []} : this.arguments())};
+            } else if (!node) node = {...this.reference(name, at), typeArgs};
         }
-        if (statement && (word === "if" || word === "match" || node.kind === "loop") && this.peek() === "[" && this.peek(1) === "for") return node;
+        if (statement && (word === "if" || word === "match" || node.kind === "loop") && (this.peek() === "(" || this.peek() === "[" && this.peek(1) === "for")) return node;
         for (;;) {
             const pos = this.at();
-            if (this.eat(".")) node = {kind: "field", at: this.at(), base: node, name: this.take()};
+            if (this.eat(".")) {
+                const at = this.at(), name = this.take(), typeArgs = this.application(name);
+                node = this.eat("(") ? {kind: "method", at, base: node, name, typeArgs, ...this.arguments()}
+                    : {kind: "field", at, base: node, name};
+            }
+            else if (this.eat("(")) node = {kind: "apply", at: pos, base: node, ...this.arguments()};
             else if (this.eat("?")) node = {kind: "try", at: pos, expr: node};
             else if (this.eat("[")) {
                 const range = () => ["..", "..="].includes(this.peek());

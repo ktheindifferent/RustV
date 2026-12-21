@@ -138,7 +138,7 @@ Compute the product modulo 2⁶⁴. Use this when the algorithm explicitly disca
 
 For a running total, saturate at a type limit. For a counter that loops, keep the low bits at the input width and check whether the operation crossed the boundary. Both choices work in a generic function with `T: integer`.
 
-```rustv
+```rustv playground
 use std math as m;
 
 fn main() {
@@ -193,7 +193,7 @@ Return the absolute distance as an unsigned `int`. The full distance from the sm
 
 A truncated quotient rounds toward zero. A Euclidean division gives a nonnegative remainder even when the dividend or divisor is negative. All four functions return `none()` for zero divisors and for the smallest `i64` divided by `-1i64`. This includes both remainder functions.
 
-```rustv
+```rustv playground
 use std math;
 
 fn main() -> result<unit> {
@@ -234,7 +234,7 @@ Return a remainder in the range from zero up to, but excluding, the magnitude of
 
 Checked shifts validate the count. Shifting out a set bit is allowed. Rotations use the low six bits of the `int` count, so rotating by 65 has the same effect as rotating by one.
 
-```rustv
+```rustv playground
 use std math;
 
 fn main() {
@@ -273,7 +273,7 @@ Move bits right, wrapping the low bits around to the high end. Rotating left by 
 
 All bits of the input participate, including the sign bit for signed values. For example, `0u16` has 16 leading and 16 trailing zeros.
 
-```rustv
+```rustv playground
 use std math as m;
 
 fn main() {

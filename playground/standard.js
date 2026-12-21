@@ -1,7 +1,9 @@
-const ORDERED_SCALARS = new Set(["int", "i64", "bool", "text", "bytes", "unit", "path"]);
+const ORDERED_SCALARS = new Set(["int", "i64", ...SMALL_INTEGERS, "bool", "text", "bytes", "unit", "path"]);
 function checkOrderedType(type, at) {
     if (type.name === null) return; // An empty generic collection has no key to check yet.
-    if ([TUPLE, "option", "result", "list", "set"].includes(type.name)) {
+    if (type.name === "array") {
+        checkOrderedType(type.args[0], at);
+    } else if ([TUPLE, "option", "result", "list", "set"].includes(type.name)) {
         for (const child of type.args) checkOrderedType(child, at);
     } else if (!ORDERED_SCALARS.has(type.name)) {
         throw new Diagnostic(at, "expected a totally ordered type, received " + type.name);
@@ -13,8 +15,8 @@ function checkOrdered(vm, value, at) {
     const type = kind(value);
     if (type === TUPLE) {
         for (const field of value.fields.values()) checkOrdered(vm, field, at);
-    } else if (type === "option" || type === "result" || type === "list") {
-        for (const item of type === "list" ? value : value.items) checkOrdered(vm, item, at);
+    } else if (type === "option" || type === "result" || Array.isArray(value)) {
+        for (const item of Array.isArray(value) ? value : value.items) checkOrdered(vm, item, at);
     } else if (type !== "set" && !ORDERED_SCALARS.has(type)) {
         throw new Diagnostic(at, "expected a totally ordered value, received " + type);
     }
@@ -173,8 +175,16 @@ function standard(vm) {
     def("fs.display", "path", path => path.name);
     def("int_text", "int", n => n.toString());
     def("i64_text", "i64", n => n.toString());
-    def("to_i64", "int", n => n > MAX_I64 ? none : some(new Signed(n)));
-    def("to_int", "i64", n => n.value < 0n ? none : some(n.value));
+    for (const type of [...SMALL_INTEGERS, "i64", "int"]) {
+        def("to_" + type, "*", (value, at) => {
+            const n = value instanceof FixedInteger ? value.value : requireType(value, "int", at);
+            if (type === "int") return n < 0n || n > MAX_INT ? none : some(n);
+            if (type === "i64") return n < MIN_I64 || n > MAX_I64 ? none : some(new Signed(n));
+            const bits = Number(type.slice(1));
+            const narrowed = type[0] === "i" ? BigInt.asIntN(bits, n) : BigInt.asUintN(bits, n);
+            return n === narrowed ? some(new FixedInteger(n, at, type)) : none;
+        });
+    }
     def("parse_i64", "text", s => {
         if (!s.length) return err("cannot parse integer from empty string");
         if (!/^[+-]?[0-9]+$/.test(s)) return err("invalid digit found in string");
@@ -245,9 +255,76 @@ function standard(vm) {
     def("math.atan2_64", "f64 f64", (y, x) => new Double(Math.atan2(y.value, x.value)));
     def("math.hypot64", "f64 f64", (x, y) => new Double(Math.hypot(x.value, y.value)));
     function checked(n) { return n < 0n || n > MAX_INT ? none : some(n); }
-    def("math.checked_add", "int int", (a, b) => checked(a + b));
-    def("math.checked_sub", "int int", (a, b) => checked(a - b));
-    def("math.checked_mul", "int int", (a, b) => checked(a * b));
+    // Use exact integer intermediates and reduce once at the operand's width.
+    // Never convert a user-supplied shift count to a JS Number.
+    function widthOf(x, at) {
+        const fixed = x instanceof FixedInteger;
+        const bits = fixed ? x.bits : 64;
+        const n = fixed ? x.value : requireType(x, "int", at);
+        const width = BigInt(bits);
+        const signed = fixed && x.type[0] === "i";
+        const low = signed ? -(1n << (width - 1n)) : 0n;
+        const high = (1n << width) + low - 1n;
+        const make = v => fixed ? x.with(x.wrap(v), at) : v & MAX_INT;
+        return {bits, width, n, low, high, make};
+    }
+    for (const op of ["add", "sub", "mul"]) {
+        for (const mode of ["checked", "wrapping", "saturating", "overflowing"]) {
+            def("math." + mode + "_" + op, "* *", (x, y, at) => {
+                requireType(y, kind(x), at);
+                const {n, low, high, make} = widthOf(x, at);
+                const rhs = y instanceof FixedInteger ? y.value : y;
+                const raw = op === "add" ? n + rhs : op === "sub" ? n - rhs : n * rhs;
+                const overflow = raw < low || raw > high;
+                if (mode === "checked") return overflow ? none : some(make(raw));
+                if (mode === "saturating") return make(raw < low ? low : raw > high ? high : raw);
+                if (mode === "overflowing") return tupleValue([make(raw), overflow]);
+                return make(raw);
+            });
+        }
+    }
+    def("math.abs_diff", "* *", (x, y, at) => {
+        requireType(y, kind(x), at);
+        const a = widthOf(x, at).n, b = widthOf(y, at).n;
+        return a < b ? b - a : a - b;
+    });
+    for (const operation of ["div", "rem", "div_euclid", "rem_euclid"]) {
+        def("math.checked_" + operation, "* *", (x, y, at) => {
+            requireType(y, kind(x), at);
+            const {n, low, make} = widthOf(x, at);
+            const rhs = y instanceof FixedInteger ? y.value : y;
+            if (!rhs || (n === low && rhs === -1n)) return none;
+            const residue = n % rhs;
+            if (operation === "div") return some(make(n / rhs));
+            if (operation === "rem") return some(make(residue));
+            const r = residue < 0n ? residue + (rhs < 0n ? -rhs : rhs) : residue;
+            return some(make(operation === "rem_euclid" ? r : (n - r) / rhs));
+        });
+    }
+    for (const operation of ["checked_shl", "checked_shr", "rotate_left", "rotate_right"]) {
+        def("math." + operation, "* int", (x, count, at) => {
+            const {n, bits, width, make} = widthOf(x, at);
+            if (operation.startsWith("checked")) {
+                if (count >= width) return none;
+                return some(make(operation === "checked_shl" ? n << count : n >> count));
+            }
+            const unsigned = BigInt.asUintN(bits, n);
+            const left = (operation === "rotate_left" ? count : -count) & (width - 1n);
+            return make((unsigned << left) | (unsigned >> (width - left)));
+        });
+    }
+    for (const operation of ["count_ones", "count_zeros", "leading_zeros", "trailing_zeros", "reverse_bits", "swap_bytes64"]) {
+        def("math." + operation, "*", (x, at) => {
+            const {n, bits, make} = widthOf(x, at);
+            const raw = BigInt.asUintN(bits, n).toString(2).padStart(bits, "0");
+            if (operation === "leading_zeros") return BigInt(raw.match(/^0*/)[0].length);
+            if (operation === "trailing_zeros") return BigInt(raw.match(/0*$/)[0].length);
+            if (operation === "count_ones") return BigInt(raw.replaceAll("0", "").length);
+            if (operation === "count_zeros") return BigInt(raw.replaceAll("1", "").length);
+            const parts = operation === "reverse_bits" ? [...raw] : raw.match(/.{8}/g);
+            return make(BigInt("0b" + parts.reverse().join("")));
+        });
+    }
     function integerRoot(value) {
         if (value < 2n) return value;
         let root = 1n << BigInt(Math.ceil(value.toString(2).length / 2));
@@ -302,9 +379,6 @@ function standard(vm) {
     def("math.saturating_int", "f32", n => saturate(n, 0n, MAX_INT));
     def("math.saturating_i64", "f32", n => new Signed(saturate(n, MIN_I64, MAX_I64)));
     def("math.from_i64", "i64", n => Math.fround(Number(n.value)));
-    def("math.wrapping_add", "int int", (a, b) => (a + b) & MAX_INT);
-    def("math.wrapping_sub", "int int", (a, b) => (a - b) & MAX_INT);
-    def("math.wrapping_mul", "int int", (a, b) => (a * b) & MAX_INT);
     // Only primitive values escape these shared views. Avoid allocating a new
     // ArrayBuffer for every conversion inside a tensor or audio loop.
     const f32Cell = new Float32Array(1), u32Cell = new Uint32Array(f32Cell.buffer);
@@ -350,7 +424,7 @@ function standard(vm) {
     def("math.from_bfloat_bits", "int", n => asSingle(Number(n & 0xffffn) << 16));
     def("math.i64_bits", "i64", n => BigInt.asUintN(64, n.value));
     def("math.i64_from_bits", "int", n => new Signed(BigInt.asIntN(64, n)));
-    for (const width of [16, 32, 64]) {
+    for (const width of [16, 32]) {
         def("math.swap_bytes" + width, "int", n => {
             let result = 0n;
             for (let i = 0; i < width; i += 8) {
@@ -504,6 +578,12 @@ function standard(vm) {
         return vm.emptyOption(at, item && {name: "result", args: error ? [item, error] : [item]});
     });
     def("list_len", "list", items => BigInt(items.length));
+    def("array_len", "array", items => BigInt(items.length));
+    def("array_get", "array int", (items, index, at) => listItem(items, indexOfSequence(items, index), at));
+    def("array_to_list", "array", (items, at) => {
+        vm.tick(at, items.length);
+        return Array.from(items);
+    });
     function listItem(items, value, at) {
         return value === undefined ? vm.emptyOption(at, vm.argumentType(items)) : some(value);
     }

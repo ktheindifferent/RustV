@@ -38,7 +38,7 @@ function recordJson(vm, root, pretty, invoke, at, asValue = false) {
         vm.tick(at);
         if (depth > 96) throw new Diagnostic(at, "JSON nesting exceeds 96 levels");
         if (value === null) return put("null");
-        if (typeof value === "bigint" || typeof value === "boolean" || value instanceof Signed) return put(String(value));
+        if (typeof value === "bigint" || typeof value === "boolean" || value instanceof FixedInteger) return put(String(value));
         if (typeof value === "string") return put(JSON.stringify(value));
         if (value instanceof PathValue) return put(JSON.stringify(value.name));
         if (value instanceof OrderedSet) value = value.items;
@@ -140,12 +140,15 @@ function decodeJson(vm, root, target, invoke, at) {
             if (key && (item === "true" || item === "false")) return item === "true";
             return typeof item === "boolean" ? item : invalid();
         }
-        if (name === "int" || name === "i64") {
+        if (name === "int" || name === "i64" || SMALL_INTEGERS.includes(name)) {
             const digits = key ? item : item?.integer;
             if (typeof digits !== "string" || digits.length > 20 || !/^-?(0|[1-9]\d*)$/.test(digits)) invalid();
             const n = BigInt(digits);
             if (name === "int") return n >= 0n && n <= MAX_INT ? n : invalid();
-            return n >= MIN_I64 && n <= MAX_I64 ? new Signed(n, at) : invalid();
+            if (name === "i64") return n >= MIN_I64 && n <= MAX_I64 ? new Signed(n, at) : invalid();
+            const bits = Number(name.slice(1));
+            if (n !== (name[0] === "i" ? BigInt.asIntN(bits, n) : BigInt.asUintN(bits, n))) invalid();
+            return new FixedInteger(n, at, name);
         }
         if (name === "f32" || name === "f64") {
             const n = item?.integer ?? item?.real;

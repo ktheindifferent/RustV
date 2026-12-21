@@ -283,6 +283,7 @@ check-docs: docs compiler
 	node tests/tiles.cjs
 	node tests/targets.cjs
 	node tests/browser_fixtures.cjs
+	python3 tests/language_programs.py --playground
 	node tests/typed_json.cjs
 	node tests/tuples.cjs
 	node tests/loop_values.cjs

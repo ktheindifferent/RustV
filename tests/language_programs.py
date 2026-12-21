@@ -87,9 +87,23 @@ FIXTURES = {
 }
 
 
+SENSOR = ROOT / "examples/sensor_peaks.rv"
+PEAKS = "freezer -14 above limit\nhumidity 45 within limit\n"
+
+
+def playground():
+    # Use the exact transcripts from the native and compiled WebAssembly runs.
+    names = ("arrays", "const_lengths", "methods", "default_arguments", "function_values",
+             "widths", "bit_updates", "integer_math", "numeric_bounds")
+    programs = {str(ROOT / "tests" / f"{name}.rv"): FIXTURES[name] for name in names}
+    programs[str(SENSOR)] = PEAKS
+    subprocess.run(["node", ROOT / "tests/modern_playground.cjs"], check=True, timeout=120,
+                   input=json.dumps(programs).encode())
+
+
 def compare(backend, run):
     programs = {ROOT / "tests" / f"{name}.rv": output for name, output in FIXTURES.items()}
-    programs[ROOT / "examples/sensor_peaks.rv"] = "freezer -14 above limit\nhumidity 45 within limit\n"
+    programs[SENSOR] = PEAKS
     for source, expected in programs.items():
         actual = run(source)
         wanted = expected.encode("utf-8")
@@ -135,9 +149,14 @@ process.stdout.write(JSON.stringify([status, stdout, stderr]));"""
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--web", action="store_true", help="run the compiled WebAssembly target")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--web", action="store_true", help="run the compiled WebAssembly target")
+    target.add_argument("--playground", action="store_true", help="run interpreter and resource checks")
     parser.add_argument("drivers", type=Path, nargs="*", default=[ROOT / "build/rustv1"])
     args = parser.parse_args()
+    if args.playground:
+        playground()
+        raise SystemExit
     for path in args.drivers:
         driver = path.resolve()
         with tempfile.TemporaryDirectory(prefix="RustV language ") as work:

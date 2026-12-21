@@ -476,6 +476,8 @@ module. On a kit without gzip run
 `python3 tests/extend_portable_sdk.py "$SDK"` to check both drivers,
 the manifest hashes, an incompatible kit and failed publication.
 
+Use `python3 tests/language_programs.py --playground` after `make docs`. It runs the sensor example and nine existing native and compiled WebAssembly fixtures with matching transcripts, then checks allocation, work, collection and call depth limits. The frontend marks array literals as `@array` to disambiguate a local named `array`. `playground/values.js` preserves the fixed length through copy-on-write updates and checks integer operations at their declared width. Keep receiver evaluation ahead of arguments and defaults after supplied arguments. Stored closures capture snapshots. Mutable inline callbacks share the caller's bindings. Account for any functions retained by games in `playground/game.js`.
+
 The browser compiler uses the shared frontend compiled to WebAssembly. The interpreter in `playground/` executes the resulting tokens. A native type check alone cannot verify browser execution. `tools/build_docs.py` assembles `build/site/` and the offline ZIP from the manual, examples, frontend and runtime.
 
 ### SQLite packages

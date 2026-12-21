@@ -1857,7 +1857,7 @@ Use `array[1, 2, 3]` to infer the length or `array<int, 0>[]` for an explicit em
 
 Direct indexing checks bounds. The compiler diagnoses out-of-range literal and named constant indices when it knows the length. Other out-of-range indices stop execution. Use [`array_get`](api/core.md#keep-a-fixed-number-of-samples) for a recoverable read, and `array_to_list` for slicing or resizing. Large inline arrays can exhaust the stack. Choose a list for large buffers.
 
-The [sensor example](../examples/sensor_peaks.rv) uses `array<T, 3>` so that the `peak` method can start with the first reading. Starting at zero would report a temperature the freezer sensor never recorded. The method needs `T: ord` to compare readings. Only the report function adds `show` to print the highest value.
+[Run the sensor example](index.html#play/sensor-peaks) or [read the source](../examples/sensor_peaks.rv). It uses `array<T, 3>` so that the `peak` method can start with the first reading. Starting at zero would report a temperature the freezer sensor never recorded. The method needs `T: ord` to compare readings. Only the report function adds `show` to print the highest value.
 
 From the repository root, run the example natively.
 
