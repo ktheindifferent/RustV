@@ -288,7 +288,7 @@ entry; a copied `PathBuf` does not own it. Unix directories request owner-only
 permissions at creation to protect scratch contents. Run `cargo test --locked --offline
 --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir
 build/cargo -p temp_space` after preparing the source mirror, then check the
-`temp_space` guide and API catalog.
+`temp_space` guide and API catalog. `make check-standard` includes its unit tests.
 
 ## Generated tests
 
