@@ -54,6 +54,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         env["RUSTV_" + name.upper() + "_RS"] = str(output)
 
     translate("scanner", sorted((ROOT / "compiler").glob("*.rv")), "emit-sync", "--inline")
+    calendar = [ROOT / "core/calendar.rv", ROOT / "core/utc.rv"]
+    translate("file_time", calendar, "emit-sync")
     for name in ("algorithms", "binary", "collections", "csv", "cuid", "editing", "encoding", "geo", "glob", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "object_id", "option", "parallel", "pcm", "ranges",
                  "resample", "result", "stats", "stats_table", "streams", "task", "test", "time", "tween", "unicode", "url", "uuid", "uuid_native"):
         sources = [ROOT / "core" / (name + ".rv")]
@@ -61,6 +63,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.extend([ROOT / "core/cuid_state.rv", ROOT / "core/sha3.rv"])
         if name == "uuid_native":
             sources.extend([ROOT / "core/uuid.rv", ROOT / "core/uuid_clock.rv"])
+        if name == "time":
+            sources.extend(calendar)
         if name == "music":
             sources.append(ROOT / "core/notes.rv")
         translate(name, sources, "emit-module")

@@ -213,9 +213,17 @@ non-future modification times. Keep all timestamp conversions checked.
 `rustv run inspect.rv -- notes.txt` before and after renaming the file.
 With no argument it inspects the current directory.
 
-Use `cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p file_metadata` for the
-native fixtures and `tests/file_metadata.rv` for compiler integration.
-The release package reuses precompiled chrono and rustv_std. Run
+The [calendar formatter](migration.md#timestamps) is generated before
+building the native package. Exercise it and the worker with
+
+```sh
+make build/file_time.rs build/vendor.toml
+RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p file_metadata
+```
+
+Use `tests/file_metadata.rv` for compiler integration. The extension
+uses the precompiled `rustv_std` and the kit's own driver to translate
+the formatter once across targets. Run
 `python3 tests/extend_portable_sdk.py SDK --package file_metadata` with a
 kit missing that package to verify offline extension, including 0.0.2.
 Both the extension test and `python3 tests/portable_sdk.py SDK` exercise

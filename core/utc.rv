@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Shared with the package-only extension for older SDKs. Keep the
+// formatting subset usable with the 0.0.2 synchronous compiler.
+fn _pad(int value, int width) -> text {
+    let mut divisor = 1;
+    for i in 1..width { divisor = divisor * 10; }
+    let mut prefix = "";
+    while divisor > 1 && value < divisor {
+        prefix = prefix + "0";
+        divisor = divisor / 10;
+    }
+    prefix + int_text(value)
+}
+
+fn _date(int days) -> text {
+    let mut year = 0;
+    let mut high = 10000;
+    while high - year > 1 {
+        let guess = (year + high) / 2;
+        if _year_start(guess) <= days { year = guess; } else { high = guess; }
+    }
+    let mut day = days - _year_start(year);
+    let mut month = 1;
+    while day >= _month_days(year, month) {
+        day -= _month_days(year, month);
+        month += 1;
+    }
+    _pad(year, 4) + "-" + _pad(month, 2) + "-" + _pad(day + 1, 2)
+}
+
+fn _fraction(int nanos) -> text {
+    if nanos == 0 { return ""; }
+    if nanos % 1000000 == 0 { return "." + _pad(nanos / 1000000, 3); }
+    if nanos % 1000 == 0 { return "." + _pad(nanos / 1000, 6); }
+    "." + _pad(nanos, 9)
+}
+
+// A pre-epoch duration is subtracted as a whole. Borrow a second only
+// when it has a fractional part, then format an unsigned calendar date.
+fn _utc(bool before, int seconds, int nanos, bool millis) -> option<text> {
+    if nanos >= 1000000000 { return none(); }
+    let epoch = _year_start(1970) * 86400;
+    let mut absolute = epoch;
+    let mut fraction = nanos;
+    if before {
+        if seconds > epoch { return none(); }
+        absolute -= seconds;
+        if nanos != 0 {
+            if absolute == 0 { return none(); }
+            absolute -= 1;
+            fraction = 1000000000 - nanos;
+        }
+    } else {
+        if seconds >= _year_start(10000) * 86400 - epoch { return none(); }
+        absolute += seconds;
+    }
+    let date = _date(absolute / 86400);
+    let clock = _pad(absolute / 3600 % 24, 2) + ":" + _pad(absolute / 60 % 60, 2) +
+                ":" + _pad(absolute % 60, 2);
+    if millis { return some(date + "T" + clock + "." + _pad(fraction / 1000000, 3) + "Z"); }
+    some(date + "T" + clock + _fraction(fraction) + "+00:00")
+}

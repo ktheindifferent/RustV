@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Inspect one directory entry without following a final symbolic link.
-use chrono::{DateTime, Datelike, TimeDelta, Utc};
 use rustv_std::prelude::TaskFuture;
 use std::fs;
 use std::io;
@@ -15,17 +14,18 @@ pub struct Entry {
     pub p_age_seconds: Option<u64>,
 }
 
-// A filesystem can report dates outside the range of RFC 3339. Check
-// both conversions before formatting, including for pre-epoch timestamps.
+mod calendar {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/file_time.rs"));
+}
+
+// Keep the sign and both fields of a pre-epoch duration. The calendar
+// rejects out-of-range years before doing arithmetic on a host timestamp.
 fn utc(time: SystemTime) -> Option<String> {
-    let epoch = DateTime::<Utc>::UNIX_EPOCH;
-    let stamp = match time.duration_since(UNIX_EPOCH) {
-        Ok(delta) => epoch.checked_add_signed(TimeDelta::from_std(delta).ok()?)?,
-        Err(before) => epoch.checked_sub_signed(TimeDelta::from_std(before.duration()).ok()?)?,
+    let (before, delta) = match time.duration_since(UNIX_EPOCH) {
+        Ok(elapsed) => (false, elapsed),
+        Err(error) => (true, error.duration()),
     };
-    (0..=9999)
-        .contains(&stamp.year())
-        .then(|| stamp.to_rfc3339())
+    calendar::rustv::rv__utc(before, delta.as_secs(), delta.subsec_nanos().into(), false)
 }
 
 fn times(modified: Option<SystemTime>, now: SystemTime) -> (Option<String>, Option<u64>) {
@@ -91,6 +91,21 @@ mod tests {
             times(Some(before), now),
             (Some("1969-12-31T23:59:59.999+00:00".into()), Some(2))
         );
+    }
+
+    #[test]
+    fn pre_epoch_borrow_and_calendar_boundaries() {
+        let render = |seconds, nanos| calendar::rustv::rv__utc(true, seconds, nanos, false);
+        assert_eq!(
+            render(0, 1).as_deref(),
+            Some("1969-12-31T23:59:59.999999999+00:00")
+        );
+        assert_eq!(
+            render(62_167_219_200, 0).as_deref(),
+            Some("0000-01-01T00:00:00+00:00")
+        );
+        assert_eq!(render(62_167_219_200, 1), None);
+        assert_eq!(render(u64::MAX, 0), None);
     }
 
     #[test]

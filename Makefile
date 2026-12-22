@@ -166,6 +166,11 @@ $(CORE_MODULES): build/%.rs: core/%.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^))
 
 build/music.rs: core/notes.rv
+UTC_SOURCES := core/calendar.rv core/utc.rv
+build/time.rs: $(UTC_SOURCES)
+build/file_time.rs: $(UTC_SOURCES) build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync $(UTC_SOURCES))
+
 build/cuid.rs: core/cuid_state.rv core/sha3.rv
 build/uuid_native.rs: core/uuid.rv core/uuid_clock.rv
 
@@ -210,7 +215,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-$(SDK_ARTIFACTS) &: $(SDK_INPUTS) build/http_retry.rs build/sdl_slices.rs build/bytes.rs build/checksum.rs build/digests.rs build/table_summary.rs $(NATIVE_CORE) $(CORE_MODULES) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+$(SDK_ARTIFACTS) &: $(SDK_INPUTS) build/file_time.rs build/http_retry.rs build/sdl_slices.rs build/bytes.rs build/checksum.rs build/digests.rs build/table_summary.rs $(NATIVE_CORE) $(CORE_MODULES) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
 	trap 'rm -f "$$started"' EXIT; \
 	python3 tools/build_std.py; \
@@ -540,6 +545,11 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/light_pass.rs build/light_pass-stage2.rs
 	rustc --edition=2021 --test tests/light_pass.rs -o build/test-light-pass
 	build/test-light-pass
+	build/rustv2 emit-module core/time.rv $(UTC_SOURCES) -o build/time-stage2.rs
+	cmp build/time.rs build/time-stage2.rs
+	build/rustv2 emit-sync $(UTC_SOURCES) -o build/file_time-stage2.rs
+	cmp build/file_time.rs build/file_time-stage2.rs
+	python3 tests/calendar_time.py
 	build/rustv2 emit-sync core/calendar.rv core/http_retry.rv -o build/http_retry-stage2.rs
 	cmp build/http_retry.rs build/http_retry-stage2.rs
 	python3 tests/http_retry.py
@@ -741,7 +751,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/sqlite_snapshot.py build/rustv0 build/rustv1
 	python3 tests/sqlite_store.py build/rustv0 build/rustv1
 	python3 tests/local_http.py build/rustv0 build/rustv1
-	cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p clock_metrics -p directory_reader -p directory_tree -p file_metadata -p host_metrics -p volume_metrics -p pressure_metrics -p windows_metrics -p temp_space
+	RUSTV_CORE_DIR="$(abspath build)" cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p clock_metrics -p directory_reader -p directory_tree -p file_metadata -p host_metrics -p volume_metrics -p pressure_metrics -p windows_metrics -p temp_space
 	@set -e; for stage in 0 1 2; do \
 		build/rustv$$stage build --sdk-only tests/clock_metrics.rv -o build/test-clock-metrics; \
 		build/test-clock-metrics; \

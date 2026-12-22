@@ -14,7 +14,7 @@ from portable_sdk import ROOT, SUFFIX, check_directory_reader, check_file_metada
 
 
 DEPENDENCIES = {"gzip": "flate2", "clock_metrics": "libc", "pressure_metrics": "libc",
-                "directory_reader": "libc", "file_metadata": "chrono"}
+                "directory_reader": "libc", "file_metadata": "rustv_std"}
 
 
 def digest(path):
@@ -122,8 +122,10 @@ def exercise(source, work, bindings, sdk_root=None):
     run(binding, reject, f"exactly one precompiled {dependency}", sdk=damaged)
     deps = damaged / "stdlib-deps"
     deps.mkdir()
+    # rustv_std must come from the kit root. Hashed copies in the
+    # dependency directory cannot substitute for its public runtime.
     (deps / f"lib{dependency}-one.rlib").touch()
-    if binding in ("pressure_metrics", "file_metadata", "directory_reader"):
+    if binding in ("pressure_metrics", "directory_reader"):
         run(binding, reject, "exactly one precompiled rustv_std", sdk=damaged)
     (deps / f"lib{dependency}-two.rlib").touch()
     run(binding, reject, f"exactly one precompiled {dependency}", sdk=damaged)

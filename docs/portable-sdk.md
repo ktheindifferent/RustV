@@ -497,8 +497,9 @@ For [bounded directory visits](api/directory_reader.md), select
 `rustv_std` in each compatible kit, including version 0.0.2.
 
 To add [file observations](api/file_metadata.md), select
-`--package file_metadata`. Each pack needs one precompiled `chrono`
-and the matching `rustv_std`. Current and 0.0.2 kits can use this binding.
+`--package file_metadata`. The extension uses the host kit's compiler
+to translate the RustV timestamp formatter. Each pack needs its matching
+`rustv_std`. Current and 0.0.2 kits can use this binding offline.
 
 ```sh
 python3 tools/extend_portable_sdk.py --sdk build/host --package file_metadata --output build/files-kit

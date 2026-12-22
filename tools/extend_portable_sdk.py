@@ -48,7 +48,7 @@ def library(pack, name):
     raise ValueError(f"need exactly one precompiled {name} library in {pack}")
 
 
-def extend(pack, compiler, identity, packages):
+def extend(pack, compiler, identity, packages, driver, work):
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     manifest = pack / "sdk.version"
     lines = manifest.read_text(encoding="utf-8").splitlines()
@@ -80,7 +80,16 @@ def extend(pack, compiler, identity, packages):
             args.extend(["--sysroot", root])
         for dep in dependencies:
             args.extend(["--extern", f"{dep}={library(pack, dep)}"])
-        subprocess.run([*args, source, "-o", output], check=True)
+        env = os.environ.copy()
+        if name == "file_metadata":
+            # This extension also works on 0.0.2 kits. Translate once with
+            # the installed host driver and share the source across targets.
+            calendar = work / "file_time.rs"
+            if not calendar.exists():
+                subprocess.run([driver, "emit-sync", ROOT / "core/calendar.rv",
+                                ROOT / "core/utc.rv", "-o", calendar], check=True)
+            env["RUSTV_CORE_DIR"] = str(work)
+        subprocess.run([*args, source, "-o", output], check=True, env=env)
         with output.open("rb") as file:
             digest = hashlib.file_digest(file, "sha256").hexdigest()
         lines.append(f"{digest}  {relative}")
@@ -117,7 +126,7 @@ def prepare(sdk, output, names, *, sdk_root=None):
         if not packs:
             raise ValueError("empty portable SDK")
         for pack in packs:
-            extend(pack, compiler, identity, packages)
+            extend(pack, compiler, identity, packages, driver, Path(directory))
         stage.rename(output)
 
 
