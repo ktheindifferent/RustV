@@ -66,6 +66,14 @@ mod cli;
 #[allow(unused_imports)]
 #[path = "../stdlib/modules/bytes.rs"]
 mod byte_ops;
+use byte_ops as bytes;
+
+#[allow(non_camel_case_types, non_snake_case, unused_parens, unused_braces)]
+mod encoding {
+    use super::*;
+    use crate as rustv_modules;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/encoding.rs"));
+}
 #[path = "../stdlib/modules/color.rs"]
 mod color;
 #[path = "../stdlib/modules/csv_format.rs"]

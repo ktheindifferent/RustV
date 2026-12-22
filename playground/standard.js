@@ -896,15 +896,6 @@ function standard(vm) {
             return some(value);
         });
     }
-    const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
-    def("encoding.hex", "bytes", hex);
-    def("encoding.hex_int", "int", value => value.toString(16));
-    def("encoding.hex_upper", "bytes", bytes => hex(bytes).toUpperCase());
-    def("encoding.unhex", "text", s => {
-        if (utf8.encode(s).length % 2) return err("hex value had odd length");
-        if (/[^0-9a-fA-F]/.test(s)) return err("invalid hex digit");
-        return ok(Uint8Array.from(s.match(/../g) || [], pair => parseInt(pair, 16)));
-    });
     def("csv.row", "list", (cells, at) => cells.length === 1 && cells[0] === "" ?
         '""' : ops.get("csv_row")([cells], at));
     sequenceBindings(vm, def);

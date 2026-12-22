@@ -29,7 +29,7 @@ python3 tests/vendor_sources.py
 make compiler
 ```
 
-Only `--refresh` asks Cargo to fetch sources. The script copies releases whose digests match the locks. It reports any obsolete archives for manual review. Move superseded unpacked versions out of `build/registry`. Commit the lockfile and archive changes together.
+Only `--refresh` asks Cargo to fetch sources. The script copies releases whose digests match the locks. It reports any obsolete archives for manual review. For an intentionally retired crate, add a line to `retired.sha256` containing its locked archive digest, the SHA-256 of the verified generated `.cargo-checksum.json` and the archive stem, separated by two spaces. Collect both hashes from a verified build before removing the archive. On upgrade, the builder verifies the entire retired source and bundled archive before moving generated copies into a new `build/retired-*` directory. Unknown or modified entries still stop the build. Review and move those aside manually. Commit the lockfile and archive changes together.
 
 When changing the pinned engine revision, use a checkout at that commit and run `python3 tools/vendor_sdk.py --graphics-lock "$LANTERN_ENGINE_DIR/Cargo.lock" --refresh`. Only the names, versions, sources and checksums of public releases enter `graphics.lock`. The engine builder verifies them against the exported revision.
 

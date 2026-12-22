@@ -3,6 +3,7 @@
 
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -58,7 +59,7 @@ def edit_file_list(driver, work, target, native):
     helper.write_text("fn value() -> int { return 41; }\n", encoding="utf-8")
     original = '"main.rv", "nested/main.rv"'
     build(original, b"41")
-    helper.write_text("// unchanged\nfn value() -> int {\n    return 41;\n}\n", encoding="utf-8")
+    helper.write_text("fn value() -> int {\n    return 41; // unchanged\n}\n", encoding="utf-8")
     build(original, b"41", hit=True)
     link, = links.glob("*.rvc")
     module, = modules.iterdir()
@@ -136,13 +137,51 @@ fn main() {
     for target in targets:
         verify(target, b"42")
 
+    windows = "x86_64-pc-windows-gnu"
+    if windows in targets:
+        sdk = root / windows if root != kit else kit
+        if ("prebuilt-runtime" in (sdk / "sdk.version").read_text(encoding="utf-8").splitlines()
+                and "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER" not in os.environ):
+            # Rust hosts must still recompile includes and relink. Wall clock
+            # timestamps in the linker would make an identical build differ.
+            for name in ("plain-app.exe", "mixed.exe"):
+                pe = (out / windows / name).read_bytes()
+                header, = struct.unpack_from("<I", pe, 60)
+                assert pe[header + 8:header + 12] == bytes(4), "non-reproducible PE timestamp"
+
+    # Repeat the same manifest. Check the final destination after all targets
+    # succeed, including the outer staging directory used by --programs.
+    if "RUSTV_FORCE_REBUILD" not in os.environ:
+        hashes = snapshot(out)
+        stamps = {}
+        for relative in hashes:
+            path = out / relative
+            os.utime(path, (1_600_000_000, 1_600_000_000))
+            stamps[relative] = path.stat().st_mtime_ns
+        run(driver, work, *args, "--all-targets", "--jobs", "2", "--sdk-root", root)
+        repeated = snapshot(out)
+        assert repeated.keys() == hashes.keys()
+        for relative, digest in hashes.items():
+            if repeated[relative] == digest:
+                assert (out / relative).stat().st_mtime_ns == stamps[relative], f"rewrote {relative}"
+
     chosen = ["--target", primary]
+    variants = run(driver, work, "sdk-crates", "--variants")
+    selected, = [line.split()[1] for line in variants if line.startswith(f"{primary} serde_json#")]
+    file.write_text(MANIFEST.replace("serde_json", selected), encoding="utf-8")
     explicit = work / "explicit cache"
     run(driver, work, *args[:-2], *chosen, "--incremental-dir", explicit)
     assert (explicit / "plain-app" / primary / "rustv-app").is_dir()
     assert (explicit / "mixed" / primary / "rust-host").is_dir()
     assert not list(explicit.rglob("*.rs"))
     verify(primary, b"42")
+    versions = run(driver, work, "sdk-crates", "--versions")
+    choices = [line.split()[1] for line in versions if line.startswith(f"{primary} serde_json@")]
+    if choices:
+        version, = choices
+        file.write_text(MANIFEST.replace("serde_json", version), encoding="utf-8")
+    else:
+        file.write_text(MANIFEST, encoding="utf-8")
     shared.write_text("fn total() -> int { return 43; }\n", encoding="utf-8")
     run(driver, work, *args, *chosen, "--jobs", "2", "--sdk-only",
         RUSTV_INCREMENTAL_DIR=str(work / "incremental"))
@@ -150,6 +189,7 @@ fn main() {
     for target in targets:
         verify(target, b"43" if target == primary else b"42")
 
+    file.write_text(MANIFEST, encoding="utf-8")
     # Partial builds still validate the manifest, but they should not require
     # libraries or compile sources used only by other programs.
     before = snapshot(out)
@@ -214,6 +254,8 @@ fn main() {
         (MANIFEST.replace('"show.rs"', '"../show.rs"'), "relative .rs"),
         (MANIFEST.replace('"show.rv"', '"shared value.rv"'), "duplicate source"),
         (MANIFEST.replace("serde_json", "missing_library"), "missing or ambiguous SDK crate"),
+        (MANIFEST.replace("serde_json", selected + "0"), "missing or ambiguous SDK crate"),
+        (MANIFEST.replace('"serde_json"', f'"{selected}", "serde_json"'), "duplicate SDK crate"),
         (MANIFEST.replace('"serde_json"', '"serde_json", "serde_json"'), "duplicate SDK crate"),
         (MANIFEST.replace('"serde_json"', '"--not-an-option"'), "invalid SDK crate"),
         (MANIFEST.replace('rust-host = "show.rs"', ""), "require rust-host"),

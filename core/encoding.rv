@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Each input byte gives exactly two ASCII digits. Read the source in
+// place so a caller can keep the same buffer for hashing and rendering.
+use std bytes as buf;
+use std text as utf8;
+
+fn hex(bytes bytes) -> text {
+    _hex(bytes, "0123456789abcdef")
+}
+
+fn hex_upper(bytes bytes) -> text {
+    _hex(bytes, "0123456789ABCDEF")
+}
+
+fn _hex(bytes data, text digits) -> text {
+    let mut out = "";
+    let size = buf.len(data);
+    for i in 0..size {
+        let part = byte_at(data, i);
+        let high = part >> 4;
+        text_push_codepoint(out, text_byte_at(digits, high));
+        text_push_codepoint(out, text_byte_at(digits, part & 15));
+    }
+    out
+}
+
+fn hex_int(int value) -> text {
+    let mut out = "";
+    let digits = "0123456789abcdef";
+    let mut shift = 60;
+    while shift > 0 && (value >> shift) == 0 { shift -= 4; }
+    loop {
+        let part = (value >> shift) & 15;
+        text_push_codepoint(out, text_byte_at(digits, part));
+        if shift == 0 { break; }
+        shift -= 4;
+    }
+    out
+}
+
+fn unhex(text value) -> result<bytes> {
+    let size = utf8.byte_len(value);
+    if size % 2 != 0 { return err("hex value had odd length"); }
+    let mut out = list<int>();
+    let mut byte = 0;
+    for i in 0..size {
+        let c = text_byte_at(value, i);
+        let digit = if c >= 48 && c <= 57 { c - 48 }
+            else if c >= 65 && c <= 70 { c - 55 }
+            else if c >= 97 && c <= 102 { c - 87 }
+            else { return err("invalid hex digit"); };
+        if (i & 1) == 0 { byte = digit << 4; }
+        else { push(out, byte | digit); }
+    }
+    ok(option_unwrap_or(buf.from_octets(out), b""))
+}
+
+// RFC 4648 standard alphabet, padded to a complete group of four.
+fn base64(bytes bytes) -> text {
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = "";
+    let size = buf.len(bytes);
+    let mut pending = 0;
+    let mut bits = 0;
+    for i in 0..size {
+        pending = (pending << 8) | byte_at(bytes, i);
+        bits += 8;
+        while bits >= 6 {
+            bits -= 6;
+            let digit = (pending >> bits) & 63;
+            text_push_codepoint(out, text_byte_at(alphabet, digit));
+        }
+    }
+    if bits != 0 {
+        let digit = (pending << (6 - bits)) & 63;
+        text_push_codepoint(out, text_byte_at(alphabet, digit));
+        if bits == 2 { text_push_codepoint(out, 61); }
+        text_push_codepoint(out, 61);
+    }
+    out
+}
+
+fn _base64_value(int c) -> int {
+    if c >= 65 && c <= 90 { return c - 65; }
+    if c >= 97 && c <= 122 { return c - 71; }
+    if c >= 48 && c <= 57 { return c + 4; }
+    if c == 43 { return 62; }
+    if c == 47 { return 63; }
+    64
+}
+
+// Preserve byte positions even for non-ASCII input. Only the final group
+// may be padded, and its unused low bits must all be zero.
+fn decode64(text text) -> result<bytes> {
+    let size = utf8.byte_len(text);
+    if size == 0 { return ok(b""); }
+    // An invalid trailing byte in a one-symbol group takes precedence.
+    if size % 4 == 1 {
+        let last = size - 1;
+        let c = text_byte_at(text, last);
+        if c != 61 && _base64_value(c) == 64 {
+            return err(f"Invalid symbol {c}, offset {last}.");
+        }
+    }
+    let mut out = list<int>();
+    let mut pending = 0;
+    let mut bits = 0;
+    let mut symbols = size;
+    for i in 0..size {
+        let c = text_byte_at(text, i);
+        if c == 61 {
+            if i % 4 < 2 || size - (i - i % 4) > 4 {
+                return err(f"Invalid symbol 61, offset {i}.");
+            }
+            if symbols == size { symbols = i; }
+            continue;
+        }
+        if symbols < size { return err(f"Invalid symbol 61, offset {symbols}."); }
+        let digit = _base64_value(c);
+        if digit >= 64 { return err(f"Invalid symbol {c}, offset {i}."); }
+        pending = (pending << 6) | digit;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            push(out, (pending >> bits) & 255);
+        }
+    }
+    if symbols % 4 == 1 { return err(f"Invalid input length: {symbols}"); }
+    if size % 4 != 0 { return err("Invalid padding"); }
+    if (pending & ((1 << bits) - 1)) != 0 {
+        let last = symbols - 1;
+        let c = text_byte_at(text, last);
+        return err(f"Invalid last symbol {c}, offset {last}.");
+    }
+    ok(option_unwrap_or(buf.from_octets(out), b""))
+}

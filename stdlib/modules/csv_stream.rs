@@ -5,10 +5,10 @@ use crate::csv_format::{fields, Dialect, Row, Rows};
 use crate::csv_typed::{check_header, decode_record, write_header, Record};
 use crate::io::{rv_commit, rv_stage, rv_stdout, Writer};
 use ::csv::{ByteRecord, Reader};
-use csv_index::RandomAccessSimple;
 use filetime::FileTime;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::any::TypeId;
+use std::cell::RefCell;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
@@ -37,18 +37,88 @@ impl Seek for Source {
 trait Seekable: Read + Seek + Send {}
 impl<T: Read + Seek + Send> Seekable for T {}
 
+mod index_format {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/csv_index.rs"));
+}
+use index_format::rustv as offsets;
+
+struct Index {
+    source: Box<dyn Seekable>,
+    layout: offsets::rv_Index,
+}
+
+fn read_word(file: &mut dyn Seekable, at: SeekFrom) -> Result<offsets::rv_Word, String> {
+    let mut word = [0; 8];
+    file.seek(at)
+        .and_then(|_| file.read_exact(&mut word))
+        .map_err(|e| e.to_string())?;
+    Ok(offsets::RvArray(word))
+}
+
+impl Index {
+    fn open(
+        mut source: impl Seekable + 'static,
+        length: u64,
+        size: u64,
+        headers: bool,
+    ) -> Result<Self, String> {
+        let trailer = read_word(&mut source, SeekFrom::End(-8))?;
+        let layout = offsets::rv_open(trailer, length, size, headers)?;
+        Ok(Self {
+            source: Box::new(source),
+            layout,
+        })
+    }
+}
+
+fn create_index(reader: &mut Reader<File>, out: &mut impl Write) -> Result<(), String> {
+    let offset = |record: &ByteRecord| {
+        record
+            .position()
+            .map(|p| p.byte())
+            .ok_or_else(|| "missing CSV record position".to_owned())
+    };
+    let header = if reader.has_headers() {
+        let row = reader.byte_headers().map_err(|e| e.to_string())?;
+        if row.is_empty() {
+            None
+        } else {
+            Some(offset(row)?)
+        }
+    } else {
+        None
+    };
+    // Shared callbacks run serially on this worker and reuse the same row.
+    let input = RefCell::new((reader, ByteRecord::new()));
+    let output = RefCell::new(out);
+    offsets::rv_create(
+        header,
+        || {
+            let (reader, row) = &mut *input.borrow_mut();
+            if !reader.read_byte_record(row).map_err(|e| e.to_string())? {
+                return Ok(None);
+            }
+            offset(row).map(Some)
+        },
+        |word| {
+            output
+                .borrow_mut()
+                .write_all(&word.0)
+                .map_err(|e| e.to_string())
+        },
+    )
+}
+
 struct Cursor {
     reader: Reader<Source>,
-    index: Option<RandomAccessSimple<Box<dyn Seekable>>>,
+    index: Option<Index>,
     pending: Option<String>,
     checked: Option<TypeId>,
 }
 
 impl Cursor {
     fn count(&self) -> Option<u64> {
-        self.index
-            .as_ref()
-            .map(|i| i.len().saturating_sub(u64::from(self.reader.has_headers())))
+        self.index.as_ref().map(|i| offsets::rv_rows(i.layout))
     }
 
     fn advance(&mut self, record: &mut ByteRecord) -> Result<bool, String> {
@@ -61,19 +131,9 @@ impl Cursor {
     }
 
     fn seek(&mut self, row: u64) -> Result<(), String> {
-        let count = self.count().ok_or("CSV reader has no index")?;
-        if row >= count {
-            return Err(format!(
-                "invalid record index {row} (there are {count} records)"
-            ));
-        }
-        let entry = row + u64::from(self.reader.has_headers());
-        let pos = self
-            .index
-            .as_mut()
-            .unwrap()
-            .get(entry)
-            .map_err(|e| e.to_string())?;
+        let index = self.index.as_mut().ok_or("CSV reader has no index")?;
+        let entry = offsets::rv_entry(index.layout, row)?;
+        let word = read_word(&mut *index.source, SeekFrom::Start(entry.p_offset))?;
         let size = self
             .reader
             .get_ref()
@@ -83,9 +143,9 @@ impl Cursor {
             .metadata()
             .map_err(|e| e.to_string())?
             .len();
-        if pos.byte() >= size {
-            return Err("CSV index points outside the input file".into());
-        }
+        let mut pos = ::csv::Position::new();
+        pos.set_byte(offsets::rv_position(word, size)?)
+            .set_record(entry.p_record);
         self.reader.seek(pos).map_err(|e| e.to_string())?;
         self.pending = None;
         Ok(())
@@ -129,15 +189,12 @@ fn open(file: Option<PathBuf>, dialect: Dialect, index: Option<PathBuf>) -> Resu
                     .into(),
             );
         }
-        let idx = RandomAccessSimple::open(Box::new(file) as Box<dyn Seekable>)
-            .map_err(|e| e.to_string())?;
-        // The trailer is a count supplied by the file. Check before offset math.
-        if idx.len().checked_add(1).and_then(|n| n.checked_mul(8)) != Some(metadata.len())
-            || idx.len() > data.len()
-        {
-            return Err("invalid CSV index length".into());
-        }
-        Some(idx)
+        Some(Index::open(
+            file,
+            metadata.len(),
+            data.len(),
+            reader.has_headers(),
+        )?)
     } else {
         None
     };
@@ -168,12 +225,12 @@ pub fn rv_index_memory(file: PathBuf, dialect: Dialect) -> TaskFuture<Result<Inp
         let source = File::open(file).map_err(|e| e.to_string())?;
         let mut reader = dialect.reader()?.from_reader(source);
         let mut offsets = Vec::new();
-        RandomAccessSimple::create(&mut reader, &mut offsets).map_err(|e| e.to_string())?;
+        create_index(&mut reader, &mut offsets)?;
         let mut source = reader.into_inner();
         source.rewind().map_err(|e| e.to_string())?;
-        let index =
-            RandomAccessSimple::open(Box::new(io::Cursor::new(offsets)) as Box<dyn Seekable>)
-                .map_err(|e| e.to_string())?;
+        let size = source.metadata().map_err(|e| e.to_string())?.len();
+        let length = offsets.len() as u64;
+        let index = Index::open(io::Cursor::new(offsets), length, size, dialect.p_headers)?;
         Ok(Input(Arc::new(Mutex::new(Cursor {
             reader: dialect.reader()?.from_reader(Source(Some(source))),
             index: Some(index),
@@ -314,7 +371,7 @@ pub fn rv_create_index(
             let mut reader = dialect.reader()?.from_reader(source);
             sink.with_writer(|out| {
                 let mut buf = BufWriter::new(out);
-                RandomAccessSimple::create(&mut reader, &mut buf).map_err(|e| e.to_string())?;
+                create_index(&mut reader, &mut buf)?;
                 buf.flush().map_err(|e| e.to_string())
             })
         })

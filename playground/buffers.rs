@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Keep byte offsets, malformed text and multi-byte separators identical
 //! to native builds. Buffers cross the SDK boundary as hexadecimal.
-use super::{bytes, flag, number, text, Reply, MAX_ITEMS};
+use super::{bytes, flag, number, text, wire_hex, Reply, MAX_ITEMS};
 use crate::byte_ops as buffer;
 use serde_json::{json, Value};
 
@@ -24,10 +24,10 @@ pub(super) async fn dispatch(op: &str, args: &Value) -> Reply {
         "bytes.rfind" => json!(buffer::rv_rfind(data, bytes(second)?).await),
         "bytes.strip_prefix" => json!(buffer::rv_strip_prefix(data, bytes(second)?)
             .await
-            .map(hex::encode)),
+            .map(wire_hex)),
         "bytes.strip_suffix" => json!(buffer::rv_strip_suffix(data, bytes(second)?)
             .await
-            .map(hex::encode)),
+            .map(wire_hex)),
         "bytes.split_once" | "bytes.rsplit_once" => {
             let separator = bytes(second)?;
             let pair = if op == "bytes.split_once" {
@@ -35,7 +35,7 @@ pub(super) async fn dispatch(op: &str, args: &Value) -> Reply {
             } else {
                 buffer::rv_rsplit_once(data, separator).await
             };
-            json!(pair.map(|p| [hex::encode(p.p_first), hex::encode(p.p_second)]))
+            json!(pair.map(|p| [wire_hex(p.p_first), wire_hex(p.p_second)]))
         }
         "bytes.ascii_runs" => {
             // Request one extra item to distinguish an oversized report

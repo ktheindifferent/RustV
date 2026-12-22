@@ -197,8 +197,10 @@ function sdkBindings(vm, def) {
     def("random.noise", "int f32 f32", (seed, x, y) => vm.wasm.random_noise(seed, x, y));
     fallible("random.tile_noise", "int f32 f32 int int", Math.fround);
     fallible("random.fractal_noise", "int f32 f32 int", Math.fround);
-    bind("encoding.sha1 encoding.sha256 encoding.base64", "bytes");
-    fallible("encoding.decode64", "text", fromHex);
+    bind("encoding.sha1 encoding.sha256 encoding.base64 encoding.hex encoding.hex_upper", "bytes");
+    bind("encoding.hex_int", "int");
+    fallible("encoding.unhex", "text", byteReply);
+    fallible("encoding.decode64", "text", byteReply);
     const hasher = handle("hash.Blake3");
     bind("hash.crc32 hash.adler32", "bytes", BigInt);
     bind("hash.crc32_append hash.adler32_append", "int bytes", BigInt);

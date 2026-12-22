@@ -15,6 +15,24 @@ fn tables() -> result<unit> {
         || columns[1].median != some(-5.0f64) || columns[2].kind != "bytes"
         || columns[3].mode != some(b"name") || columns[3].distinct != some(1)
         || stats.describe(t, 0)?[0].count != 1200 { return err("column merge"); }
+    let left = stats.table([0, 1, 2], true, false, false)?;
+    let right = stats.table([0, 1, 2], true, false, false)?;
+    let empty = stats.table([0, 1, 2], true, false, false)?;
+    stats.accumulate(left, [[b"", b"7", b"ab"], [b"2", b"-10", hex"ff"]])?;
+    stats.accumulate(right, [[b"4.0", b"-3", b"z"], [b"6", b"11", b"a"]])?;
+    let merged = stats.describe(stats.merge([empty, left, right, empty])?, 2)?;
+    let real = merged[0];
+    if real.count != 4 || real.missing != 1 || real.kind != "float"
+        || real.minimum != some(b"2") || real.maximum != some(b"6")
+        || real.min_length != some(0) || real.max_length != some(3)
+        || real.mean != some(3.0f64) || real.variance != some(5.0f64)
+        || real.stddev != some(2.23606797749979f64) { return err("population summary"); }
+    if merged[1].minimum != some(b"-10") || merged[1].maximum != some(b"11")
+        || merged[2].minimum != some(b"a") || merged[2].maximum != some(hex"ff")
+        || stats.describe(empty, 1)?[0].mean != none() { return err("merged extrema"); }
+    let huge = stats.table([0], false, false, false)?;
+    stats.accumulate(huge, [[b"1e300"], [b"-1e300"]])?;
+    if let ok(v) = stats.describe(huge, 1) { return err("variance overflow"); }
     let h = stats.histograms([1], true, true)?;
     stats.accumulate(h, [[b"t", b"  x"], [b"t", b" "], [b"u", b"x"], [b"t", b"z"]])?;
     let entries = stats.ranked(h, 0, false, 0)?;

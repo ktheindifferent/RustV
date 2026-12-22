@@ -28,6 +28,7 @@ def check_pack(pack):
     if "linux" in target:
         assert "runtime/Scrt1.o" in actual and "runtime/libc.so" in actual
     if "windows" in target:
+        assert "runtime/synchronization.lib" in actual
         assert "runtime/crt2.obj" in actual and "runtime/windows-lld" + SUFFIX in actual
     return target, host
 

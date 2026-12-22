@@ -100,10 +100,11 @@ Compile
   rustv1 emit-module SOURCE.rv -o MODULE.rs
 
 Port a Cargo project (local Rust toolchain)
-  rustv1 project import SOURCE -o DIRECTORY
+  rustv1 project import SOURCE -o DIRECTORY [--keep-lowered]
   rustv1 project emit PROJECT -o DIRECTORY [--modules-only]
   rustv1 project verify DIRECTORY
   rustv1 project stage DIRECTORY
+  rustv1 project generate-lockfile DIRECTORY [-- --offline]
   rustv1 project build|check|test|run DIRECTORY [-- CARGO_ARGS...]
 
 Inspect the SDK

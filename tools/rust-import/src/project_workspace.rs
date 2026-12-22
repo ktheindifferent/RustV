@@ -34,11 +34,16 @@ fn local_name(name: &str) -> Result<&str, String> {
 }
 
 fn projects(project: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
-    let basename = project
-        .file_name()
-        .and_then(|s| s.to_str())
-        .ok_or("invalid workspace root")?;
-    let name = PathBuf::from(local_name(basename)?);
+    let basename = project.file_name().ok_or("invalid workspace root")?;
+    let name = if let Some(basename) = basename.to_str().filter(|s| local_name(s).is_ok()) {
+        PathBuf::from(basename)
+    } else {
+        (0..)
+            .map(|index| format!("rustv-root-{index}"))
+            .find(|candidate| !project.with_file_name(candidate).exists())
+            .map(PathBuf::from)
+            .ok_or("cannot allocate a workspace root name")?
+    };
     let mut mapping = vec![(project.to_owned(), name.clone())];
     let cfg = project.join("RustV.toml");
     if !cfg.try_exists().map_err(|e| e.to_string())? {
@@ -116,6 +121,7 @@ fn projects(project: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
 fn dependency_path(
     path: &Path,
     source: &Path,
+    output: &Path,
     relative: &Path,
     layout: &[(PathBuf, PathBuf)],
 ) -> Option<PathBuf> {
@@ -135,9 +141,13 @@ fn dependency_path(
             _ => return None,
         }
     }
-    if resolved.starts_with(source) {
-        // This covers source-local dependency paths and mount points.
-        return None;
+    if let Ok(local) = resolved.strip_prefix(source) {
+        let local = if local.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            local
+        };
+        return (local != path).then(|| local.to_owned());
     }
     for (input, output) in layout {
         if let Ok(suffix) = resolved.strip_prefix(input) {
@@ -152,14 +162,36 @@ fn dependency_path(
             return (staged != path).then_some(staged);
         }
     }
-    Some(source.join(path))
+    let absolute = source.join(path);
+    if absolute.to_str().is_some() {
+        return Some(absolute);
+    }
+    if let Ok(canonical) = absolute.canonicalize() {
+        if canonical.to_str().is_some() {
+            return Some(canonical);
+        }
+    }
+    let from: Vec<_> = output.components().collect();
+    let to: Vec<_> = source.components().collect();
+    let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let mut rebased = PathBuf::new();
+    for _ in common..from.len() {
+        rebased.push("..");
+    }
+    for part in &to[common..] {
+        rebased.push(part.as_os_str());
+    }
+    rebased.push(path);
+    Some(rebased)
 }
 
 fn rebase_dependencies(
     data: &mut toml::Table,
     source: &Path,
+    output: &Path,
     relative: &Path,
     layout: &[(PathBuf, PathBuf)],
+    excludes: &mut BTreeSet<String>,
 ) -> Result<bool, String> {
     let mut changed = false;
     let mut groups = Vec::new();
@@ -174,10 +206,13 @@ fn rebase_dependencies(
             "patch" => groups.extend(table.iter_mut().filter_map(|(_, v)| v.as_table_mut())),
             "target" | "workspace" => {
                 if key == "workspace" {
-                    changed |= rebase_dependencies(table, source, relative, layout)?;
+                    changed |=
+                        rebase_dependencies(table, source, output, relative, layout, excludes)?;
                 } else {
                     for target in table.iter_mut().filter_map(|(_, v)| v.as_table_mut()) {
-                        changed |= rebase_dependencies(target, source, relative, layout)?;
+                        changed |= rebase_dependencies(
+                            target, source, output, relative, layout, excludes,
+                        )?;
                     }
                 }
             }
@@ -189,16 +224,92 @@ fn rebase_dependencies(
             let Some(toml::Value::String(value)) = spec.get_mut("path") else {
                 continue;
             };
-            if let Some(rebased) = dependency_path(Path::new(value), source, relative, layout) {
+            if let Some(rebased) =
+                dependency_path(Path::new(value), source, output, relative, layout)
+            {
                 *value = rebased
                     .into_os_string()
                     .into_string()
                     .map_err(|_| format!("non-UTF-8 Cargo dependency from {}", source.display()))?;
                 changed = true;
             }
+            let mut resolved = output.to_owned();
+            for part in Path::new(value).components() {
+                match part {
+                    Component::Normal(piece) => resolved.push(piece),
+                    Component::CurDir => {}
+                    Component::ParentDir => {
+                        resolved.pop();
+                    }
+                    _ => {
+                        resolved.clear();
+                        break;
+                    }
+                }
+            }
+            if let Ok(local) = resolved.strip_prefix(output) {
+                if !local.as_os_str().is_empty() {
+                    if let Some(local) = local.to_str() {
+                        excludes.insert(local.to_owned());
+                    }
+                }
+            }
         }
     }
     Ok(changed)
+}
+
+pub(super) fn rebase_temporary(project: &Path, work: &Path) -> Result<(), String> {
+    let relative = PathBuf::from("root");
+    let layout = [(project.to_owned(), relative.clone())];
+    adjust_manifest(work, project, &relative, &layout, None, true, true)
+}
+
+fn adjust_manifest(
+    output: &Path,
+    source: &Path,
+    relative: &Path,
+    layout: &[(PathBuf, PathBuf)],
+    previous: Option<&Path>,
+    workspace_boundary: bool,
+    standalone: bool,
+) -> Result<(), String> {
+    let manifest = output.join("Cargo.toml");
+    let data = read(&manifest)?;
+    let mut table = data
+        .parse::<toml::Table>()
+        .map_err(|e| format!("Cargo.toml: {e}"))?;
+    let mut excludes = BTreeSet::new();
+    let rebased = rebase_dependencies(&mut table, source, output, relative, layout, &mut excludes)?;
+    let needs_boundary = workspace_boundary && !table.contains_key("workspace");
+    if rebased || needs_boundary {
+        let adjusted = if needs_boundary && standalone && !excludes.is_empty() {
+            let mut workspace = toml::Table::new();
+            workspace.insert(
+                "exclude".into(),
+                toml::Value::Array(excludes.into_iter().map(toml::Value::String).collect()),
+            );
+            table.insert("workspace".into(), toml::Value::Table(workspace));
+            toml::to_string(&table).map_err(|e| e.to_string())?
+        } else if rebased {
+            toml::to_string(&table).map_err(|e| e.to_string())?
+        } else {
+            data
+        };
+        let mut adjusted = adjusted;
+        if needs_boundary && !(standalone && table.contains_key("workspace")) {
+            adjusted.push_str("\n[workspace]\n");
+        }
+        fs::remove_file(&manifest).map_err(|e| e.to_string())?;
+        if !previous.is_some_and(|last| {
+            same_source(&last.join("Cargo.toml"), adjusted.as_bytes(), &manifest)
+        }) {
+            File::create_new(&manifest)
+                .and_then(|mut f| f.write_all(adjusted.as_bytes()))
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 fn regular(path: &Path) -> bool {
@@ -306,40 +417,29 @@ impl Stage {
         private_dir(&fresh).map_err(|e| format!("{}: {e}", fresh.display()))?;
         let result = (|| -> Result<(), String> {
             fs::write(fresh.join(MARKER), FORMAT).map_err(|e| e.to_string())?;
+            let index = super::cache::Index::open(&live);
             for (source, relative) in &layout {
                 let last = live.join(relative);
                 let output = fresh.join(relative);
                 convert(
                     source,
                     Some(&output),
-                    Conversion::Stage(exists.then_some(last.as_path())),
+                    Conversion::Stage(exists.then_some(last.as_path()), index.as_ref()),
                     false,
                 )?;
                 // Stop Cargo before it tries to parse the .rv-only ancestor
                 // package as a Rust workspace. Never modify the input manifest.
                 if relative.components().count() == 1 {
+                    adjust_manifest(
+                        &output,
+                        source,
+                        relative,
+                        &layout,
+                        Some(&last),
+                        true,
+                        !project.join("RustV.toml").exists(),
+                    )?;
                     let manifest = output.join("Cargo.toml");
-                    let data = read(&manifest)?;
-                    let mut table = data
-                        .parse::<toml::Table>()
-                        .map_err(|e| format!("Cargo.toml: {e}"))?;
-                    let rebased = rebase_dependencies(&mut table, source, relative, &layout)?;
-                    if rebased || !table.contains_key("workspace") {
-                        let mut adjusted = if rebased {
-                            toml::to_string(&table).map_err(|e| e.to_string())?
-                        } else {
-                            data
-                        };
-                        if !table.contains_key("workspace") {
-                            adjusted.push_str("\n[workspace]\n");
-                        }
-                        fs::remove_file(&manifest).map_err(|e| e.to_string())?;
-                        if !same_source(&last.join("Cargo.toml"), adjusted.as_bytes(), &manifest) {
-                            File::create_new(&manifest)
-                                .and_then(|mut f| f.write_all(adjusted.as_bytes()))
-                                .map_err(|e| e.to_string())?;
-                        }
-                    }
                     // Cargo may have resolved an initially unlocked project.
                     // Keep its selections across edits to .rv files. A lock
                     // supplied by the project itself always takes precedence.
@@ -355,6 +455,10 @@ impl Stage {
                     }
                 }
             }
+            let reused = match index {
+                Some(index) => index.save(&fresh).map_err(|e| e.to_string())?,
+                None => 0,
+            };
             if exists {
                 fs::rename(&live, &old).map_err(|e| e.to_string())?;
             }
@@ -366,6 +470,9 @@ impl Stage {
             }
             if exists {
                 fs::remove_dir_all(&old).map_err(|e| e.to_string())?;
+            }
+            if reused > 0 {
+                eprintln!("reused {reused} native translations");
             }
             Ok(())
         })();

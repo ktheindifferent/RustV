@@ -31,7 +31,7 @@ COMPILER_SOURCES += core/music.rv core/notes.rv stdlib/modules/music_types.rs
 COMPILER_SOURCES += core/geo.rv core/pcm.rv stdlib/modules/geo_types.rs stdlib/modules/pcm_types.rs
 COMPILER_SOURCES += core/resample.rv stdlib/modules/resample_types.rs
 COMPILER_SOURCES += stdlib/modules/seeded.rs
-COMPILER_SOURCES += stdlib/modules/ip.rs
+COMPILER_SOURCES += core/url.rv
 COMPILER_SOURCES += bootstrap/byte_search.rs stdlib/modules/bytes.rs stdlib/modules/byte_runs.rs stdlib/modules/byte_segments.rs
 COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs bootstrap/lengths.rs bootstrap/record_rules.rs
 COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/error.rs stdlib/modules/option_values.rs stdlib/modules/result_values.rs core/option.rv core/result.rv
@@ -54,13 +54,13 @@ SDK_INPUTS := $(RUNTIME_SOURCES) $(wildcard ports/gitbox/storage/*.rs stdlib/pac
 
 RUST_HOST := $(shell rustc -vV | sed -n 's/^host: //p')
 VENDOR_INPUTS := tools/vendor_sdk.py stdlib/Cargo.lock tools/rust-import/Cargo.lock playground/Cargo.lock \
-                 tools/portable-driver/Cargo.lock ports/gitbox/compat/Cargo.lock stdlib/vendor/graphics.lock stdlib/vendor/crates.txt \
+                 tools/portable-driver/Cargo.lock ports/gitbox/compat/Cargo.lock stdlib/vendor/graphics.lock stdlib/vendor/crates.txt stdlib/vendor/retired.sha256 \
                  $(wildcard stdlib/vendor/receipts.sha256 stdlib/vendor/*.crate)
 IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.toml tools/rust-import/Cargo.lock
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary collections csv editing geo glob graph grid history io iter matrix music numeric option parallel pcm ranges resample result stats streams test time tween unicode))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary collections csv editing encoding geo glob graph grid history io iter matrix music numeric option parallel pcm ranges resample result stats streams test time tween unicode url))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -165,6 +165,14 @@ build/music.rs: core/notes.rv
 build/checksum.rs: core/checksum.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
 
+# Export one private runtime for synchronous standard library modules.
+NATIVE_CORE := build/csv_index.rs
+build/table_summary.rs: core/table_summary.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --export-runtime $<)
+
+$(NATIVE_CORE): build/%.rs: core/%.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $<)
+
 SDL_KERNELS := $(sort $(wildcard stdlib/sdl/src/*.rv)) core/mesh.rv core/ink.rv core/stamp.rv
 SDL_SUPPORT := $(wildcard stdlib/sdl/adapter/* stdlib/sdl/cmake/*) stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) tools/rustv_sdl.py
 build/sdl_slices.rs: $(SDL_KERNELS) $(SDL_SUPPORT) build/rustv0 Makefile
@@ -185,7 +193,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-$(SDK_ARTIFACTS) &: $(SDK_INPUTS) build/sdl_slices.rs build/checksum.rs $(CORE_MODULES) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+$(SDK_ARTIFACTS) &: $(SDK_INPUTS) build/sdl_slices.rs build/checksum.rs build/table_summary.rs $(NATIVE_CORE) $(CORE_MODULES) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
 	trap 'rm -f "$$started"' EXIT; \
 	python3 tools/build_std.py; \
@@ -348,6 +356,10 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/tween.rs build/tween-stage2.rs
 	build/rustv2 emit-module core/unicode.rv -o build/unicode-stage2.rs
 	cmp build/unicode.rs build/unicode-stage2.rs
+	build/rustv2 emit-module core/url.rv -o build/url-stage2.rs
+	cmp build/url.rs build/url-stage2.rs
+	build/rustv2 emit-module core/encoding.rv -o build/encoding-stage2.rs
+	cmp build/encoding.rs build/encoding-stage2.rs
 	build/rustv2 emit-module core/editing.rv -o build/editing-stage2.rs
 	cmp build/editing.rs build/editing-stage2.rs
 	build/rustv2 emit-module core/graph.rv -o build/graph-stage2.rs
@@ -496,6 +508,12 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	build/test-light-pass
 	build/rustv2 emit-sync --slices core/checksum.rv -o build/checksum-stage2.rs
 	cmp build/checksum.rs build/checksum-stage2.rs
+	build/rustv2 emit-sync --export-runtime core/table_summary.rv -o build/table_summary-stage2.rs
+	cmp build/table_summary.rs build/table_summary-stage2.rs
+	@set -eu; for module in $(basename $(notdir $(NATIVE_CORE))); do \
+	    build/rustv2 emit-sync --use-runtime crate::native_core::rustv core/$$module.rv -o build/$$module-stage2.rs; \
+	    cmp build/$$module.rs build/$$module-stage2.rs; \
+	done
 	python3 tests/launch.py
 	python3 tests/projects.py
 	python3 tests/package_namespaces.py
@@ -696,6 +714,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/module_targets.py
 	python3 tests/synchronous_ip.py
 	python3 tests/synchronous_utf16.py
+	python3 tests/encoding_core.py
 	python3 tests/checksums.py
 	python3 tests/http_server.py
 	python3 tests/http_client.py
@@ -706,6 +725,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/net.py
 	python3 tests/crypto.py
 	python3 tests/data.py
+	python3 tests/csv_index.py
 	python3 tests/terminal.py
 	build/rustv0 build tests/qr.rv -o build/test-qr-seed
 	build/test-qr-seed

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Read numeric IP literals in an embedded module using only the Rust standard library."""
+"""Check the embedded RustV parser against the host standard library."""
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -47,9 +47,26 @@ fn main() {
         verify(&format!("{first}.0.2.17"));
         verify(&format!("{first:02X}00:0:0:0:0:0:0:1"));
     }
+    // Every placement of zero words, including ties and single zeros.
+    for mask in 0..=255 {
+        let words: [u16; 8] = std::array::from_fn(|i| {
+            if mask & (1 << i) != 0 { 0 } else { (i as u16 + 1) * 0xabc }
+        });
+        let literal = std::net::Ipv6Addr::from(words).to_string();
+        verify(&literal);
+        verify(&words.iter().map(|v| format!("{v:04X}")).collect::<Vec<_>>().join(":"));
+        verify(&format!("{literal}::"));
+        verify(&format!("::ffff:0:{mask:x}"));
+        verify(&format!("::ffff:192.0.2.{mask}"));
+        verify(&format!("0:0:0:0:0:0:192.0.2.{mask}"));
+    }
     for raw in ["", "::", "::1", "0.0.0.0", "255.255.255.255", "2001:0DB8::10:1",
                 "::ffff:192.0.2.1", "192.0.2.01", " 192.0.2.1", "example.invalid",
-                "192.0.2.1:80", "[2001:db8::1]", "fe80::1%dev0", "2001::db8::1", "雪"] {
+                "192.0.2.1:80", "[2001:db8::1]", "fe80::1%dev0", "2001::db8::1", "雪",
+                ":::1", ":::", "1:::2", "1:2:3:4:5:6:7:8::", "1:2:3:4:5:6:7::",
+                "1:2:3:4:5:6:7:8:9", "::ffff:256.0.0.1", "1:2:3:4:5:6:7:127.0.0.1",
+                "ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255", "::ffff:192.168.1.01",
+                "1.2.3.4::", "+1.2.3.4", "::+fff", "::12345", "127.0.0.1\0"] {
         verify(raw);
     }
 }
@@ -77,7 +94,7 @@ def main():
             subprocess.run([stage, "emit-sync", source, "-o", output], check=True, timeout=30)
             generated = output.read_text(encoding="utf-8")
             assert "pub mod url {" in generated and "pub fn rv_ip(" in generated
-            assert "::url::Url" not in generated
+            assert "::url::Url" not in generated and "std::net::IpAddr" not in generated
             assert previous is None or generated == previous
             previous = generated
         output.write_text(previous + HOST, encoding="utf-8")

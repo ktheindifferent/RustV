@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// After a call passes checking, lower a complete set of read-only operands
+// together. Returning none preserves normal evaluation and snapshots.
+enum ReadOp { Pass, Numeric, Parse, Join, Text, Bytes, Reference, Index, Key }
+
+fn read_operation(text target, int count) -> ReadOp {
+    if count == 1 {
+        return match target {
+            "rv_int_text" | "rv_i64_text" { ReadOp::Numeric }
+            "rv_parse_int" | "rv_parse_i64" { ReadOp::Parse }
+            "rustv_modules::text::rv_byte_len" | "rustv_modules::text::rv_char_count" |
+            "rustv_modules::text::rv_ascii_digits" | "rustv_modules::text::rv_ascii_hex" { ReadOp::Text }
+            "rustv_modules::bytes::rv_len" { ReadOp::Bytes }
+            "rv_list_first" | "rv_list_last" | "rv_map_len" | "rv_set_len" { ReadOp::Reference }
+            _ { ReadOp::Pass }
+        };
+    }
+    if count == 2 {
+        return match target {
+            "rv_text_join" { ReadOp::Join }
+            "rustv_modules::text::rv_starts_with" | "rustv_modules::text::rv_ends_with" |
+            "rv_text_contains" { ReadOp::Text }
+            "rustv_modules::bytes::rv_starts_with" | "rustv_modules::bytes::rv_ends_with" { ReadOp::Bytes }
+            "rv_list_get" | "rv_byte_at" | "rv_text_byte_at" | "rv_whitespace_width" { ReadOp::Index }
+            "rv_list_contains" | "rv_set_contains" | "rv_map_contains" | "rv_map_get" { ReadOp::Key }
+            _ { ReadOp::Pass }
+        };
+    }
+    ReadOp::Pass
+}
+
+fn read_text_loop(text target, list<ReadToken> tokens) -> option<text> {
+    if list_len(tokens) == 0 || !tokens[0].immutable { return none(); }
+    let iter = match target {
+        "rustv_modules::text::rv_codepoints" | "rustv_modules::text::rv_iter_codepoints" {
+            "chars().map(u64::from)"
+        }
+        "rustv_modules::text::rv_lines" | "rustv_modules::text::rv_iter_lines" {
+            "lines().map(str::to_owned)"
+        }
+        "rustv_modules::text::rv_iter_words" { "split_whitespace().map(str::to_owned)" }
+        _ { return none(); }
+    };
+    let place = read_place(tokens, 0, list_len(tokens))?;
+    some(text_join(["String::as_str(&", place, ").", iter], ""))
+}
+
+fn read_comma(list<ReadToken> tokens, int start, int end) -> int {
+    let mut pos = start;
+    while pos < end && tokens[pos].word != "," { pos += 1; }
+    pos
+}
+
+fn read_json(text operation, list<ReadToken> tokens, int count) -> option<text> {
+    let prefix = "rustv_modules::json::Value::";
+    let n = list_len(tokens);
+    if count == 1 {
+        let place = read_reference(tokens, 0, n)?;
+        let conversion = match operation {
+            "int" { "as_u64" }
+            "real" { "as_f64" }
+            "bool" { "as_bool" }
+            "is_i64" | "is_null" { operation }
+            "text" { return some(prefix + "as_str(" + place + ").map(str::to_owned)"); }
+            _ { return none(); }
+        };
+        return some(text_join([prefix, conversion, "(", place, ")"], ""));
+    }
+    if count != 2 || (operation != "get" && operation != "pointer") { return none(); }
+    let comma = read_comma(tokens, 0, n);
+    if comma == n { return none(); }
+    let place = read_reference(tokens, 0, comma)?;
+    let key = read_text(tokens, comma + 1, read_end(tokens, comma + 1, n))?;
+    some(text_join([prefix, operation, "(", place, ", ", key, ").cloned()"], ""))
+}
+
+fn read_join(list<ReadToken> tokens) -> option<text> {
+    let n = read_end(tokens, 0, list_len(tokens));
+    if n == 0 { return none(); }
+    if tokens[0].word != "[" {
+        let comma = read_comma(tokens, 0, n);
+        if comma == n { return none(); }
+        let separator = read_text(tokens, comma + 1, n)?;
+        let items = read_reference(tokens, 0, comma)?;
+        return some(text_join(["RvList::<String>::as_slice(", items, ").join(", separator, ")"], ""));
+    }
+    let mut depth = 1;
+    let mut pos = 1;
+    while pos < n && depth > 0 {
+        let word = tokens[pos].word;
+        if word == "[" { depth += 1; }
+        else if word == "]" { depth -= 1; }
+        pos += 1;
+    }
+    if pos >= n || tokens[pos].word != "," { return none(); }
+    let separator = read_text(tokens, pos + 1, n)?;
+    let stop = read_end(tokens, 1, pos - 1);
+    let mut pieces = list<text>();
+    let mut start = 1;
+    loop {
+        if list_len(pieces) >= 64 { return none(); }
+        let comma = read_comma(tokens, start, stop);
+        push(pieces, read_text(tokens, start, comma)?);
+        if comma >= stop { break; }
+        start = comma + 1;
+    }
+    some(text_join(["[", text_join(pieces, ","), "].join(", separator, ")"], ""))
+}
+
+fn read_piece(bool binary, list<ReadToken> tokens, int start, int end) -> option<text> {
+    if !binary { return read_text(tokens, start, end); }
+    some("std::sync::Arc::<[u8]>::as_ref(" + read_reference(tokens, start, end)? + ")")
+}
+
+fn read_buffer(bool binary, text target, list<ReadToken> tokens) -> option<text> {
+    let n = read_end(tokens, 0, list_len(tokens));
+    let comma = read_comma(tokens, 0, n);
+    let input = read_piece(binary, tokens, 0, comma)?;
+    let suffix = if comma == n {
+        match target {
+            "rustv_modules::bytes::rv_len" | "rustv_modules::text::rv_byte_len" { "len() as u64" }
+            "rustv_modules::text::rv_char_count" { "chars().count() as u64" }
+            "rustv_modules::text::rv_ascii_digits" { "bytes().all(|b| b.is_ascii_digit())" }
+            "rustv_modules::text::rv_ascii_hex" { "bytes().all(|b| b.is_ascii_hexdigit())" }
+            _ { return none(); }
+        }
+    } else {
+        if read_comma(tokens, comma + 1, n) != n { return none(); }
+        let part = read_piece(binary, tokens, comma + 1, n)?;
+        match target {
+            "rv_text_contains" { "contains(" + part + ")" }
+            "rustv_modules::text::rv_starts_with" | "rustv_modules::bytes::rv_starts_with" {
+                "starts_with(" + part + ")"
+            }
+            "rustv_modules::text::rv_ends_with" | "rustv_modules::bytes::rv_ends_with" {
+                "ends_with(" + part + ")"
+            }
+            _ { return none(); }
+        }
+    };
+    some(text_join(["(", input, ".", suffix, ")"], ""))
+}
+
+fn read_pair(bool index, text target, list<ReadToken> tokens, text argument) -> option<text> {
+    let count = list_len(tokens);
+    let comma = read_comma(tokens, 0, count);
+    if comma == 0 || comma == count { return none(); }
+    let first = if target == "rv_text_byte_at" && tokens[comma - 1].word == "]" {
+        read_text(tokens, 0, comma)?
+    } else { read_reference(tokens, 0, comma)? };
+    let start = comma + 1;
+    let end = read_end(tokens, start, count);
+    if start >= end { return none(); }
+    let word = tokens[start].word;
+    let second = if index {
+        if !read_offset(tokens, start, end) { return none(); }
+        argument
+    } else if end == start + 1 && read_literal(word) {
+        "&" + argument
+    } else { read_reference(tokens, start, end)? };
+    some(text_join(["RvRead::", target, "(", first, ",", second, ")"], ""))
+}
+
+fn read_value(ReadOp op, text target, list<ReadToken> tokens, text argument) -> option<text> {
+    let end = list_len(tokens);
+    match op {
+        ReadOp::Pass { none() }
+        ReadOp::Numeric { some("RvRead::" + target + "(" + argument + ")") }
+        ReadOp::Parse {
+            let input = option_unwrap_or(read_text(tokens, 0, end), "String::as_str(&(" + argument + "))");
+            some("RvRead::" + target + "(" + input + ")")
+        }
+        ReadOp::Join { read_join(tokens) }
+        ReadOp::Text { read_buffer(false, target, tokens) }
+        ReadOp::Bytes { read_buffer(true, target, tokens) }
+        ReadOp::Reference {
+            let first = read_reference(tokens, 0, end)?;
+            some("RvRead::" + target + "(" + first + ")")
+        }
+        ReadOp::Index { read_pair(true, target, tokens, argument) }
+        ReadOp::Key { read_pair(false, target, tokens, argument) }
+    }
+}

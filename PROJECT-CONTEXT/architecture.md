@@ -319,8 +319,8 @@ nested records, argument ordering and recursive shadowing. `tests/synchronous.py
 
 ## Borrowed JSON reads
 
-An SDK JSON value owns its tree. `Reads::json_read` in
-`bootstrap/reads.rs` inspects a binding, field or simple list entry directly.
+An SDK JSON value owns its tree. `read_json` in
+`compiler/reads.rv` inspects a binding, field or simple list entry directly.
 For `json.get` and `json.pointer`, borrow only a literal key or a second
 simple field path and clone the selected value. A computed key can
 change the input, so preserve the normal call in that case. Keep numeric,
@@ -345,7 +345,7 @@ When lowering `text_byte_at(words[i], position)`, use `Reads::text_piece` to pas
 
 For `rows[i].label.title`, `Parser::subscript` can project through a checked `RvList::element_ref` and copy just the selected field. `Reads::reference` can use that field or a list element directly in a read-only library operation. Keep the type checks and index checks. A method can consume the whole record. A computed index, key, piece or separator can mutate the input. Preserve the snapshot in those cases. Run `python3 tests/indexed_reads.py` and `python3 tests/buffer_reads.py`.
 
-`Reads::value_read` in `bootstrap/reads.rs` lowers simple reads to `RvRead` in the shared runtime. Restrict this to bindings, fields and proven list reads with simple offsets. A computed key must see the receiver's previous snapshot. `Reads::text_join` can join a simple list through its slice or borrow up to 64 strings in a literal list. Keep longer lists on the heap. Any computed piece or separator still uses the ordinary call, preserving side effects and value order. Only elide clones on a local with a known copyable scalar type. The synchronous prelude lives in its own module so an application can shadow its helpers. Keep the API extractor focused on top-level core functions. Run `python3 tests/borrowed_reads.py`, `python3 tests/value_calls.py` and `python3 tests/synchronous.py`.
+`read_value` in `compiler/reads.rv` lowers simple reads to `RvRead` in the shared runtime. Restrict this to bindings, fields and proven list reads with simple offsets. A computed key must see the receiver's previous snapshot. `read_join` can join a simple list through its slice or borrow up to 64 strings in a literal list. Keep longer lists on the heap. Any computed piece or separator still uses the ordinary call, preserving side effects and value order. Only elide clones on a local with a known copyable scalar type. The synchronous prelude lives in its own module so an application can shadow its helpers. Keep the API extractor focused on top-level core functions. Run `python3 tests/borrowed_reads.py`, `python3 tests/value_calls.py` and `python3 tests/synchronous.py`.
 
 `bootstrap/mutations.rs` appends a string literal or a simple field rooted in a different binding by reference. An overlapping read such as `text_append(s, s)` or a computed argument still takes a snapshot before the final mutable borrow. Preserve the suffix span in the source map. `python3 tests/borrowed_reads.py` checks the generated calls and exercises self-appends, indexed destinations and closures that clear the buffer.
 
@@ -353,7 +353,7 @@ For `rows[i].label.title`, `Parser::subscript` can project through a checked `Rv
 
 ### Direct text loops
 
-After resolving the standard call, `bootstrap/reads.rs` can borrow an
+After resolving the standard call, `read_text_loop` in `compiler/reads.rv` can borrow an
 immutable place for a whole code point, word or line loop. The parser
 keeps the call's inferred element types and tells `for_loop` that the
 expression already supplies a Rust iterator. Paired loops enumerate
@@ -400,9 +400,9 @@ run independently before adding it to that set.
 
 `Parser::append_field` in `bootstrap/parser.rs` writes one field or tuple index and lends that suffix to the type checker for both reads and assignments. Keep the field token position for diagnostics. Run `python3 tests/index_writes.py` and `python3 tests/inference.py`.
 
-`Scope::comparison_operand` in `bootstrap/parser.rs` allows Rust to borrow simple operands directly. Require full expression boundaries. `Parser::subscript` can borrow a known list element via `RvList::element_ref` when the receiver is a simple place, `Scope::pure_offset` identifies a safe index and the other operand is also a simple read. Test both an index and another operand that mutate the list with `python3 tests/borrowed_reads.py`. Keep snapshots for calls and other computed values. Check generated code and mutation order with `python3 tests/binary_expressions.py` and `node tests/tuples.cjs`. The driver also caches the RustV representation of each file's imports after its header and skips callback discovery for headers without `fn`. Verify with `python3 tests/signatures.py`, `python3 tests/value_calls.py` and `make bench-frontend`.
+`read_comparison` in `compiler/places.rv` allows Rust to borrow simple operands directly. Require full expression boundaries. `Parser::subscript` can borrow a known list element via `RvList::element_ref` when the receiver is a simple place, `read_offset` identifies a safe index and the other operand is also a simple read. Test both an index and another operand that mutate the list with `python3 tests/borrowed_reads.py`. Keep snapshots for calls and other computed values. Check generated code and mutation order with `python3 tests/binary_expressions.py` and `node tests/tuples.cjs`. The driver also caches the RustV representation of each file's imports after its header and skips callback discovery for headers without `fn`. Verify with `python3 tests/signatures.py`, `python3 tests/value_calls.py` and `make bench-frontend`.
 
-`text_append` can share the checked `Reads::text_piece` path in `bootstrap/reads.rs`. Reject any suffix that mentions the destination root, including its index. For an indexed read, capture the reference before borrowing the destination mutably so bounds failures stay in order. Verify with `python3 tests/borrowed_reads.py` and inspect `rv_binary_expression` in the generated scanner.
+`text_append` can share the checked `read_text` path in `compiler/places.rv`. Reject any suffix that mentions the destination root, including its index. For an indexed read, capture the reference before borrowing the destination mutably so bounds failures stay in order. Verify with `python3 tests/borrowed_reads.py` and inspect `rv_binary_expression` in the generated scanner.
 
 ## Integer literals and widths
 

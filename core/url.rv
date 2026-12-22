@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Numeric literals only. Neither parsing nor formatting requires DNS.
+use std bytes as buf;
+use std text;
+
+struct Ip(text text, int version, bytes octets);
+
+fn _ipv4(text value) -> option<list<int>> {
+    let parts = text_split(value, ".");
+    if list_len(parts) != 4 { return none(); }
+    let mut octets = list<int>();
+    for part in parts {
+        let size = text.byte_len(part);
+        if size == 0 || size > 3 { return none(); }
+        if size > 1 && text_byte_at(part, 0) == 48 { return none(); }
+        let mut n = 0;
+        for i in 0..size {
+            let c = text_byte_at(part, i);
+            if c < 48 || c > 57 { return none(); }
+            n = n * 10 + (c - 48);
+        }
+        if n > 255 { return none(); }
+        push(octets, n);
+    }
+    some(octets)
+}
+
+// A dotted tail uses two words and is allowed only at the very end.
+fn _words(text side, bool tail) -> option<list<int>> {
+    let mut words = list<int>();
+    if side == "" { return some(words); }
+    let groups = text_split(side, ":");
+    let count = list_len(groups);
+    if count > 8 { return none(); }
+    for i in 0..count {
+        let group = groups[i];
+        if tail && i + 1 == count && text_contains(group, ".") {
+            let digits = _ipv4(group)?;
+            push(words, digits[0] * 256 + digits[1]);
+            push(words, digits[2] * 256 + digits[3]);
+        } else {
+            let size = text.byte_len(group);
+            if size == 0 || size > 4 { return none(); }
+            let mut word = 0;
+            for j in 0..size {
+                let c = text_byte_at(group, j);
+                let digit = if c >= 48 && c <= 57 { c - 48 }
+                    else if c >= 65 && c <= 70 { c - 55 }
+                    else if c >= 97 && c <= 102 { c - 87 }
+                    else { return none(); };
+                word = word * 16 + digit;
+            }
+            push(words, word);
+        }
+    }
+    some(words)
+}
+
+fn _ipv6(text value) -> option<list<int>> {
+    let sides = text_split(value, "::");
+    let count = list_len(sides);
+    if count > 2 { return none(); }
+    let mut words = _words(sides[0], count == 1)?;
+    if count == 2 {
+        let tail = _words(sides[1], true)?;
+        let used = list_len(words) + list_len(tail);
+        if used >= 8 { return none(); }
+        for _ in used..8 { push(words, 0); }
+        list_extend(words, tail);
+    }
+    if list_len(words) != 8 { return none(); }
+    some(words)
+}
+
+fn _canonical(list<int> words) -> text {
+    // Compress the leftmost longest run of two or more zero words.
+    let mut start = 8;
+    let mut width = 1;
+    let mut run = 0;
+    for i in 0..8 {
+        if words[i] == 0 {
+            run += 1;
+            if run > width {
+                width = run;
+                start = i + 1 - run;
+            }
+        } else { run = 0; }
+    }
+    if start == 0 && width == 5 && words[5] == 65535 {
+        let a = words[6] / 256;
+        let b = words[6] % 256;
+        let c = words[7] / 256;
+        let d = words[7] % 256;
+        return f"::ffff:{a}.{b}.{c}.{d}";
+    }
+    let mut out = "";
+    let mut i = 0;
+    while i < 8 {
+        if i == start {
+            out += "::";
+            i += width;
+        } else {
+            if i > 0 && i != start + width { out += ":"; }
+            let word = words[i];
+            out += f"{word:x}";
+            i += 1;
+        }
+    }
+    out
+}
+
+fn ip(text value) -> option<Ip> {
+    // The longest legal spelling has six four-digit words and a dotted tail.
+    if text.byte_len(value) > 45 { return none(); }
+    if !text_contains(value, ":") {
+        let octets = buf.from_octets(_ipv4(value)?)?;
+        return some(Ip(value, 4, octets));
+    }
+    let words = _ipv6(value)?;
+    let mut octets = list<int>();
+    for word in words {
+        push(octets, word >> 8);
+        push(octets, word & 255);
+    }
+    some(Ip(_canonical(words), 6, buf.from_octets(octets)?))
+}

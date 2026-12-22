@@ -11,9 +11,12 @@
 - The opt-in [`temp_space` SDK package](docs/api/temp_space.md) creates collision-resistant temporary files and directories; Unix directories request owner-only permissions. Cloneable handles keep paths alive and remove them when the last handle is dropped, unless an identity check detects that the original path was replaced or became a link. For replacement-based writers, use a file inside a retained temporary directory. Do not exchange paths concurrently with final cleanup.
 - Standard package checks include the `temp_space` unit tests.
 
+- Portable Rust hosts and program manifests can [select precompiled crates](docs/portable-sdk.md#compile-a-rust-host) by exact version or full archive suffix. Use `sdk-crates --versions` or `sdk-crates --variants` to list the choices.
+
 - Multiple synchronous modules in one Rust crate can [share a runtime](docs/embedded.md#share-a-runtime-across-modules) with `--export-runtime`, `--use-root-runtime` and `--use-runtime crate::group::rustv`. Lists, maps and sets pass between modules directly. Invalid paths and Rust keywords are rejected before writing output.
 
 - Synchronous modules can [parse numeric IPv4 and IPv6 addresses](docs/api/url.md#read-a-numeric-address) with `url.ip` and convert [UTF-16 text and positions](docs/api/unicode.md#convert-utf-16-positions). Both work in a standalone Rust host.
+- [`rustv1 project generate-lockfile`](docs/native-projects.md#pin-dependencies-before-building) resolves a Cargo-backed project's dependencies and writes its source `Cargo.lock` without compiling packages. Pass `-- --offline` to use the local Cargo cache.
 
 - Development checks compare compiler stages on pushes and pull requests. The six-host SDK suite verifies offline upgrades from both 0.0.4 and 0.0.9, including recovery from a corrupt download, project output and public signatures. The public installers continue to install 0.0.9. The source replay tool compares emitted code and lint reports with a reference compiler as well as across stages.
 
@@ -42,11 +45,32 @@
 
 ### Changed
 
+- CSV index creation, validation and row lookup now use RustV and retain the existing on-disk format. Rust hosts that directly import the removed `csv-index` crate should list it in their Cargo manifest.
+
+- Column extrema, means, population variances and their parallel merges now run in RustV. The SDK no longer bundles `streaming-stats`. Native Rust code importing that crate directly can declare it in its own Cargo manifest. RustV `stats` calls are unchanged.
+
+- The compiler now decides in RustV when to borrow values for comparisons, indexing, text loops, joins, buffer and JSON reads. The independent Rust bootstrap retains the same rules.
+
+- Repeated [native project builds](docs/native-projects.md) check both the editable source and the generated Rust against the current importer before reusing a translation. `project import SOURCE -o PORT --keep-lowered` optionally saves the checked output for build tools.
+
+- All targets parse and format `url.ip` literals in RustV, including IPv4-mapped IPv6 addresses, canonical zero-run compression and network-order octets.
+
+- Native, compiled web and playground programs now use the same RustV implementation of hexadecimal and Base64 encoding and decoding, including integer formatting and error positions. The browser builds no longer need the `hex` or `base64` crates. Run `python3 tools/stdlib_progress.py` to inspect remaining dependencies.
+
 - Direct loops over code points, lines and words can borrow immutable strings and fields. Mutable inputs keep their initial snapshot. `unicode.utf16_len` counts ASCII text in one pass.
 
 - Method calls share a typed RustV representation for checking and translation. The compiler reports `E0599` for missing methods and `E0061` for incorrect argument counts at the method name.
 
 - The editor and `watch check --fast` reuse unrelated functions across record, trait and method edits. The editor waits 2 ms for an isolated change and still groups bursts of typing. The [benchmark tools](docs/toolchain.md#replay-editor-changes) report maximum edit latency and compare 100-file native builds.
+
+### Fixed
+
+- Cached portable builds keep identical executables and their timestamps in place, including programs built together. Prebuilt Windows GNU links omit the current time. Edits to runtime source locations still refresh the executable.
+
+- New prebuilt Windows GNU runtimes include the synchronization imports requested by Rust 1.100.1. Regenerate and re-export the target if a build reports a missing `-lsynchronization` library.
+
+- Cargo-backed builds and lockfile generation now agree on local dependency paths, Cargo configuration and workspace membership when staging standalone projects in temporary directories. This covers hidden directories, non-UTF-8 project names on Unix and relative `TMPDIR` paths.
+- Lockfile publication checks for concurrent edits and avoids stale temporary names. It supports cross-filesystem staging and exclusive creation on supported filesystems without hard links, including Linux musl builds without a libc `renameat2` symbol.
 
 ## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-21
 

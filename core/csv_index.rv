@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The csv-index format stores one big-endian byte offset per physical
+// record, including a header when present. A final word holds their count.
+type Word = array<u8, 8>;
+
+fn encode(int value) -> Word {
+    let mut word = array[0u8; 8];
+    for i in 0..8 {
+        word[7 - i] = option_unwrap_or(to_u8((value >> (8 * i)) & 255), 0u8);
+    }
+    word
+}
+
+fn decode(Word word) -> int {
+    let mut value = 0;
+    for byte in word {
+        value = (value << 8) | option_unwrap_or(to_int(byte), 0);
+    }
+    value
+}
+
+// The host owns the record reader and output device. Stream offsets
+// immediately so indexing a file does not retain every row in memory.
+fn create(option<int> header, fn() -> result<option<int>> advance,
+          fn(Word) -> result<unit> write) -> result<unit> {
+    let mut count = 0;
+    if let some(offset) = header {
+        write(encode(offset))?;
+        count += 1;
+    }
+    loop {
+        let some(offset) = advance()? else { break; };
+        write(encode(offset))?;
+        count += 1;
+    }
+    write(encode(count))
+}
+
+copy struct Index(int count, bool header);
+copy struct Entry(int record, int offset);
+
+fn open(Word trailer, int length, int size, bool header) -> result<Index> {
+    let count = decode(trailer);
+    // Never multiply or add to an untrusted trailer to check its length.
+    if length < 8 || length % 8 != 0 || length / 8 - 1 != count || count > size {
+        return err("invalid CSV index length");
+    }
+    ok(Index(count, header))
+}
+
+fn rows(Index index) -> int {
+    if index.header && index.count != 0 { return index.count - 1; }
+    index.count
+}
+
+fn entry(Index index, int row) -> result<Entry> {
+    let count = rows(index);
+    if row >= count {
+        return err("invalid record index " + int_text(row) + " (there are " + int_text(count) + " records)");
+    }
+    let record = if index.header { row + 1 } else { row };
+    ok(Entry(record, record * 8))
+}
+
+fn position(Word word, int size) -> result<int> {
+    let offset = decode(word);
+    if offset >= size { return err("CSV index points outside the input file"); }
+    ok(offset)
+}

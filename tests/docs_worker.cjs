@@ -11,6 +11,21 @@ assert.equal(execute({binary: bytes, source: 'fn main() { print("ok"); }', args:
 
 const run = (source, args = [], stdin = "") => execute({binary, source, args, stdin});
 {
+    const checked = run(`use std encoding;
+        fn main() -> result<unit> {
+            let data = encoding.unhex("Ab00FF")?;
+            print(encoding.hex(data));
+            print(encoding.hex_upper(data));
+            print(encoding.hex_int(~0));
+            print(encoding.base64(data));
+            print(encoding.hex(encoding.decode64("qwD/")?));
+            if is_ok(encoding.decode64("AB==")) { return err("invalid padding bits accepted"); }
+            if is_ok(encoding.unhex("é")) { return err("invalid digit accepted"); }
+            ok(())
+        }`);
+    assert.equal(checked.stdout, "ab00ff\nAB00FF\nffffffffffffffff\nqwD/\nab00ff\n", checked.error || checked.stderr);
+}
+{
     const checked = run(fs.readFileSync(path.join(__dirname, "interpolation.rv"), "utf8"));
     assert.equal(checked.stdout, "mark 2\nmark 3\n{雪} 8/9 4 6\n", checked.error || checked.stderr);
 }

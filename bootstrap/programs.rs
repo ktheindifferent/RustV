@@ -160,7 +160,7 @@ impl Options {
                 Default::default()
             };
             for program in &programs {
-                for name in program.config.crates() {
+                for name in program.config.crates().values() {
                     if !matches!(crates.get(name), Some(Some(_))) {
                         return Err(format!(
                             "{} on {}: missing or ambiguous SDK crate {name}",
@@ -273,7 +273,7 @@ impl Options {
         }
         for file in files {
             let dest = out.join(&file);
-            fs::rename(stage.0.join(file), &dest)
+            crate::portable_reuse::publish(&stage.0.join(file), &dest, self.cache.is_some())
                 .map_err(|e| format!("{}: {e}", dest.display()))?;
             println!("{}", dest.display());
         }

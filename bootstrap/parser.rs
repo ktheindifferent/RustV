@@ -159,9 +159,20 @@ struct Scope {
 }
 
 impl Scope {
+    #[cfg(rv_scanner)]
+    fn comparison_operand(&self, before: &[String], after: &[String]) -> bool {
+        super::scanner::rv_read_comparison(
+            |i| before.len().checked_sub(i as usize + 1)
+                .map(|index| before[index].clone()).unwrap_or_default(),
+            |i| after.get(i as usize).cloned().unwrap_or_default(),
+            |name| self.bindings.contains_key(&name),
+        )
+    }
+
     // Rust comparisons read both places by reference. A call, indexing
     // operation with effects or larger expression can mutate a binding
     // before the comparison. Only elide snapshots for two complete reads.
+    #[cfg(not(rv_scanner))]
     fn comparison_operand(&self, before: &[String], after: &[String]) -> bool {
         let left = |s: &str| matches!(s, "(" | "{" | "if" | "while" | "return" | "break" | "=" | "&&" | "||" | ",");
         let right = |s: &str| matches!(s, ")" | "}" | "{" | "]" | ";" | "," | "&&" | "||");
@@ -214,8 +225,24 @@ impl Scope {
         matches!(lhs, [.., start, first] if left(start) && simple(first))
     }
 
+    #[cfg(rv_scanner)]
+    fn pure_offset(&self, key: &[String]) -> bool {
+        super::scanner::rv_read_offset(reads::tokens(self, None, key), 0, key.len() as u64)
+    }
+
+    #[cfg(rv_scanner)]
+    fn simple_place(&self, words: &[String]) -> Option<String> {
+        super::scanner::rv_read_place(reads::tokens(self, None, words), 0, words.len() as u64)
+    }
+
+    #[cfg(rv_scanner)]
+    fn list_read(&self, name: &str, place: &str, index: &str) -> String {
+        super::scanner::rv_read_list(self.local_list(name), place.to_owned(), index.to_owned())
+    }
+
     // Computing this offset cannot modify the receiver. Include the
     // common case of a cursor plus or minus a constant.
+    #[cfg(not(rv_scanner))]
     fn pure_offset(&self, key: &[String]) -> bool {
         let numeric = |s: &String| s.as_bytes().first().is_some_and(u8::is_ascii_digit);
         match key {
@@ -228,6 +255,7 @@ impl Scope {
 
     // A field path with no evaluation of its own. A value computed by a
     // function, subscript, or other expression still uses the normal call.
+    #[cfg(not(rv_scanner))]
     fn simple_place(&self, words: &[String]) -> Option<String> {
         let (root, fields) = words.split_first()?;
         if !self.bindings.contains_key(root) {
@@ -240,11 +268,13 @@ impl Scope {
         matches!(self.bindings.get(name), Some(Binding::LocalList { .. }))
     }
 
+    #[cfg(not(rv_scanner))]
     fn list_read(&self, name: &str, place: &str, index: &str) -> String {
         let method = if self.local_list(name) { "slice_ref" } else { "element_ref" };
         format!("RvList::{method}(&{place},{index})")
     }
 
+    #[cfg(not(rv_scanner))]
     fn field_path(mut place: String, fields: &[String]) -> Option<String> {
         let mut fields = match fields {
             [rest @ .., comma] if comma == "," => rest,

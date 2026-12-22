@@ -75,7 +75,7 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
                     .map(|row| {
                         Value::Array(
                             row.elements()
-                                .map(|v| Value::String(hex::encode(v)))
+                                .map(|v| Value::String(wire_hex(v)))
                                 .collect(),
                         )
                     })
@@ -96,7 +96,7 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
                         .map(RvList::new)
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            Ok(json!(hex::encode(
+            Ok(json!(wire_hex(
                 csv::rv_encode_rows(RvList::new(rows), dialect(b)?).await?
             )))
         }
@@ -113,7 +113,7 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
             if output.len() > MAX_TEXT {
                 return Err("table exceeds the playground limit".into());
             }
-            Ok(json!(hex::encode(output)))
+            Ok(json!(wire_hex(output)))
         }
         "regex.compile_bytes" => save(Object::BytePattern(
             regex::bytes::RegexBuilder::new(string(a)?)

@@ -1,0 +1,21 @@
+# Moving the standard library and compiler to RustV
+
+The development goal is to replace the standard library's external implementations one dependency at a time and run the compiler in RustV. Keep an independent Rust bootstrap. Preserve the 0.0.9 API, including argument names, errors and target behavior, while each replacement lands.
+
+## Measure the remaining work
+
+After `make build/vendor.toml`, run `python3 tools/stdlib_progress.py`. Use `--json` for each direct dependency's owners and all resolved external versions. The inventory includes optional features and platform dependencies in `stdlib/Cargo.toml` and workspace members. It excludes the compiler tools, separate browser manifests and SDK extension crates outside this workspace. Count the mirror separately with `python3 tools/vendor_sdk.py --prepare`. The initial inventory at `4552597f` had 96 distinct direct external names and 542 external versions in the full graph. A removed direct dependency may remain in a transitive graph. Check every lockfile before removing an archive and follow the [mirror guide](../stdlib/vendor/README.md).
+
+For the compiler run `make build/rustv2 && python3 tools/bootstrap_report.py`. The report checks generated code across stages. Compiler logic in `bootstrap/*.rs` still runs in later stages, so identical output alone does not establish self-hosting. Keep the seed independent of generated code. Place replacements in `compiler/*.rv`, invoke them under `cfg(rv_scanner)` and check failure diagnostics and successful output against the seed. The shared runtime path validator in `compiler/embedded.rv` has a seed in `bootstrap/synchronous.rs` and coverage in `tests/shared_sync.py`.
+
+## Standard library ports
+
+- `core/encoding.rv` implements hexadecimal text, integer formatting and strict padded Base64. Preserve invalid symbol offsets, padding priority and the final unused bits check. The native SDK, compiled WebAssembly and playground use that source. The standalone harness in `tests/encoding_core.py` uses a host oracle and a public RustV client. BSON still uses both crates transitively. The `hex` package remains a precompiled SDK binding.
+- `core/url.rv` parses and formats numeric IPv4 and IPv6 addresses, including IPv4-mapped addresses. `stdlib/modules/ip.rs` exports the generated type and parser. Keep `url.Ip` a read-only result in the signature tables. Compare with the host parser using `python3 tests/synchronous_ip.py`. General URL handling still depends on `url`.
+- `core/table_summary.rv` replaces `streaming-stats` in native table summaries. The Rust host retains file and worker handles. Keep the floating-point operation order for row updates and batch merges. The two SDK builders generate a synchronous module. The first removal of an entire vendored archive reduced the mirror to 603 versions and the standard library to 93 direct names and 541 external versions. Test old checkout upgrades and clean offline builds with `python3 tests/vendor_sources.py`.
+- `core/csv_index.rv` implements the csv-index disk format and checked lookups for file and memory cursors. It gets record offsets from the existing CSV parser. The native SDK embeds one shared synchronous runtime in `crate::native_core::rustv` with `--export-runtime` on the table summaries. New native-only modules use `--use-runtime` in both builders and the stage comparison in `make check-bootstrap`.
+- For generated standard modules keep non-API helpers prefixed with `_` and re-export the public functions explicitly from the enclosing Rust module. The API extractor in `tools/docs_api.py` skips these helpers. Verify the complete signature tables with `python3 tools/standard_signatures.py`. Update the generation lists in both `Makefile` and `tools/build_portable_sdk.py`.
+
+## Compiler ports
+
+- `compiler/places.rv` and `compiler/reads.rv` decide when to borrow fields, comparisons, list entries, buffers, JSON, joins and text loops. Later stages use `bootstrap/reads.rs` to provide binding and type facts. Keep comparison token access lazy since both sides can span the rest of a file. The seed implements the same rules in Rust. Check snapshots and the 64-piece join boundary with `python3 tests/borrowed_reads.py` and run `python3 tests/comparisons.py` for expression boundaries.
