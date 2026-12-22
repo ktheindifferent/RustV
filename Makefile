@@ -64,7 +64,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary collections csv cuid editing encoding geo glob graph grid history ids io iter matrix music numeric object_id option parallel pcm ranges resample result stats stats_table streams task test time tween unicode url uuid uuid_native))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary collections csv cuid editing encoding geo glob graph grid history ids io iter matrix music numeric object_id option parallel pcm ranges resample result stats stats_table streams task terminal test time tween unicode url uuid uuid_native))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -425,6 +425,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/stats.rs build/stats-stage2.rs
 	build/rustv2 emit-module core/stats_table.rv -o build/stats_table-stage2.rs
 	cmp build/stats_table.rs build/stats_table-stage2.rs
+	build/rustv2 emit-module core/terminal.rv -o build/terminal-stage2.rs
+	cmp build/terminal.rs build/terminal-stage2.rs
 	build/rustv2 emit-module core/test.rv -o build/test-stage2.rs
 	cmp build/test.rs build/test-stage2.rs
 	build/rustv2 emit-module core/grid.rv -o build/grid-stage2.rs
@@ -793,6 +795,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/data.py
 	python3 tests/csv_index.py
 	python3 tests/terminal.py
+	python3 tests/terminal_colors.py
 	build/rustv0 build tests/qr.rv -o build/test-qr-seed
 	build/test-qr-seed
 	build/rustv1 build tests/qr.rv -o build/test-qr

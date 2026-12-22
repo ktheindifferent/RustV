@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std encoding;
+use std text as utf8;
+
+fn _hex_color(text name) -> option<text> {
+    // Preserve the legacy two-byte channel parser's optional plus sign.
+    // Reject malformed non-ASCII input before slicing into any character.
+    let mut digits = "";
+    for i in 1..7 {
+        let byte = text_byte_at(name, i);
+        if byte > 127 { return none(); }
+        if byte == 43 && i % 2 == 1 { text_append(digits, "0"); }
+        else { text_push_codepoint(digits, byte); }
+    }
+    let ok(data) = encoding.unhex(digits) else { return none(); };
+    let red = byte_at(data, 0);
+    let green = byte_at(data, 1);
+    let blue = byte_at(data, 2);
+    some(f"\x1b[38;2;{red};{green};{blue}m")
+}
+
+fn foreground(text name) -> option<text> {
+    if utf8.byte_len(name) == 7 && text_byte_at(name, 0) == 35 { return _hex_color(name); }
+    let code = match name {
+        "black" { 30 }
+        "red" { 31 }
+        "green" { 32 }
+        "yellow" { 33 }
+        "blue" { 34 }
+        "purple" | "magenta" { 35 }
+        "cyan" { 36 }
+        "white" { 37 }
+        "bright black" { 90 }
+        "bright red" { 91 }
+        "bright green" { 92 }
+        "bright yellow" { 93 }
+        "bright blue" { 94 }
+        "bright magenta" { 95 }
+        "bright cyan" { 96 }
+        "bright white" { 97 }
+        _ { return none(); }
+    };
+    some(f"\x1b[{code}m")
+}
+
+fn reset_foreground() -> text { "\x1b[39m" }
+
+// The numeric API has always used three decimal positions per channel.
+fn rgb(int red, int green, int blue) -> result<text> {
+    if red > 255 || green > 255 || blue > 255 {
+        return err("terminal color channels must be in 0..=255");
+    }
+    ok(f"\x1b[38;2;{red:03};{green:03};{blue:03}m")
+}

@@ -72,6 +72,8 @@
 
 ### Changed
 
+- [Terminal foreground colors](docs/api/terminal.md#terminalforeground) now use RustV. Invalid hexadecimal colors containing a partial Unicode character return `none()`. Rust hosts importing the removed `owo-colors` binding should declare it in Cargo.
+
 - [Filesystem globs and in-memory filters](docs/api/glob.md) now run in RustV. The SDK drops its direct `glob` dependency. A question mark still matches a Unicode character in a filesystem pattern and a byte in a slash-separated filter.
 
 - Later compiler stages use RustV to recognize reserved names and find the end of expression fields and format suffixes in interpolated strings. The native console shares those rules.

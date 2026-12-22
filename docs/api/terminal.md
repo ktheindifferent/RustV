@@ -35,7 +35,11 @@ Inspect color support for standard error independently of stdout. Use this resul
 
 ### `terminal.foreground`
 
-Look up a color name and return its ANSI foreground escape sequence. Unknown names produce `none()`.
+Look up a color name and return its ANSI foreground escape sequence. Use
+`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan` or `white`.
+Prefix a name with `bright ` for a lighter shade. The name `purple` is
+an alias for `magenta`. You can also pass a six-digit hexadecimal color
+such as `#0080ff`. Unknown names and invalid colors produce `none()`.
 
 ### `terminal.reset_foreground`
 

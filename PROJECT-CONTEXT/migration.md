@@ -36,6 +36,15 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 - `core/uuid.rv` implements UUID text, bytes, namespaces and timestamps. Compile it with `core/uuid_native.rv` and `core/uuid_clock.rv` for the process-local clock and random generators. Only a shared slot and the call to the synchronous RustV name digest cross the host adapter. The [RFC 9562 layouts](https://www.rfc-editor.org/rfc/rfc9562.html#section-5) use the existing SHA-1 implementation and a private [RFC 1321](https://www.rfc-editor.org/rfc/rfc1321.html#section-3) digest for UUIDv3 in `core/uuid_digest.rv`. Keep the last-group error length including wrappers for compatibility. Check `python3 tests/uuid_values.py` against current stages or pass the 0.0.9 compiler path. Build `core/uuid_clock.rv tests/uuid_clock.rv` together for rollback and rollover. `tests/identifiers.rv` exercises shared generation across eight workers.
 - For generated standard modules keep non-API helpers prefixed with `_` and re-export the public functions explicitly from the enclosing Rust module. The API extractor in `tools/docs_api.py` skips these helpers. Verify the complete signature tables with `python3 tools/standard_signatures.py`. Update the generation lists in both `Makefile` and `tools/build_portable_sdk.py`.
 
+### Terminal
+
+`core/terminal.rv` formats ANSI foreground escapes. Keep unpadded channels
+for `foreground("#RRGGBB")`, three decimal positions per channel for `rgb`
+and the foreground-only reset. Check `python3 tests/terminal_colors.py`
+against the stages or give it a 0.0.9 SDK driver. The separate client in
+`tests/terminal.rv` includes malformed Unicode input. The `owo-colors`
+archive is retired.
+
 ### Path patterns
 
 `core/glob.rv` implements `matches_segments` for slash-separated names.

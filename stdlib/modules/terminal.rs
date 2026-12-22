@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Terminal capability detection and ANSI foreground sequences. An application
 //! chooses whether to emit them, even when output is redirected.
-use owo_colors::{colors, Color, DynColors, OwoColorize};
 use supports_color::Stream;
 
 #[derive(Clone)]
@@ -41,21 +40,10 @@ pub async fn rv_stderr_colors() -> Colors {
     colors_for(Stream::Stderr)
 }
 
-pub async fn rv_foreground(name: String) -> Option<String> {
-    let color = name.parse::<DynColors>().ok()?;
-    // Owo exposes a Display wrapper for dynamic colors. Extract its prefix
-    // using a marker which cannot occur in a foreground control sequence.
-    let display = "|".color(color).to_string();
-    display.split_once('|').map(|(prefix, _)| prefix.to_owned())
+#[allow(unused, non_snake_case)]
+mod generated {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/terminal.rs"));
 }
-
-pub async fn rv_reset_foreground() -> String {
-    colors::Default::ANSI_FG.to_owned()
-}
-
-pub async fn rv_rgb(red: u64, green: u64, blue: u64) -> Result<String, String> {
-    if red.max(green).max(blue) > 255 {
-        return Err("terminal color channels must be in 0..=255".into());
-    }
-    Ok(format!("\x1b[38;2;{red:03};{green:03};{blue:03}m"))
-}
+pub use generated::{rv_foreground, rv_reset_foreground, rv_rgb};

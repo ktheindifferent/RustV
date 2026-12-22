@@ -40,6 +40,8 @@ def main():
     assert set(functions["time"]["rustv"]) == {
         "time.now_rfc3339", "time.format_utc", "time.format_rfc3339", "time.parse_rfc3339"}
     assert "task.cpu_count" in functions["task"]["rustv"]
+    assert {"terminal.foreground", "terminal.rgb", "terminal.reset_foreground"} <= set(
+        functions["terminal"]["rustv"])
     assert not functions["binary"]["other"]
     print(f"Checked source attribution for {len(catalog)} functions in {len(functions)} std modules")
 
