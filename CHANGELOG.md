@@ -92,7 +92,7 @@
 
 - [Filesystem globs and in-memory filters](docs/api/glob.md) now run in RustV. On Windows [`cli.parse_args`](docs/api/cli.md#cliparse_args) uses RustV for quoting and wildcard expansion and runs directory searches on a worker. A question mark still matches a Unicode character in a filesystem pattern and a byte in a slash-separated filter. Rust hosts using the removed `glob` or `wild` bindings should declare them in Cargo.
 
-- Later compiler stages use RustV to recognize reserved names and find the end of expression fields and format suffixes in interpolated strings. The native console shares those rules.
+- Later compiler stages use RustV to generate typed CSV schemas, recognize reserved names and find the end of expression fields and format suffixes in interpolated strings. The native console shares those rules.
 
 - Portable native SDKs now include [`std process`](docs/api/process.md) for launching programs, capturing command output and exchanging lines with child processes. Executables and shells come from the host.
 

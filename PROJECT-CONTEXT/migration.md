@@ -274,6 +274,8 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+- `compiler/records.rv` renders typed CSV schemas for later stages and browser builds. The parser supplies resolved field types, default helpers, alias literals and distinct types in order. Keep the Rust seed in `bootstrap/parser.rs` independent. `python3 tests/syntax.py` compares generated code across stages.
+
 - `compiler/lengths.rv` indexes declarations and generic arguments using the spans in `compiler/parameter_spans.rv`. Keep the token vector shared during the walk through `scanner::with_words`. The host evaluates scalar lengths and supplies the slot lookup across files. See [the compiler notes](architecture.md#compiler) for the independent seed and tests.
 
 - `compiler/places.rv` and `compiler/reads.rv` decide when to borrow fields, comparisons, list entries, buffers, JSON, joins and text loops. Later stages use `bootstrap/reads.rs` to provide binding and type facts. Keep comparison token access lazy since both sides can span the rest of a file. The seed implements the same rules in Rust. Check snapshots and the 64-piece join boundary with `python3 tests/borrowed_reads.py` and run `python3 tests/comparisons.py` for expression boundaries.

@@ -2422,6 +2422,24 @@ mod scanner {
         Some(fields.elements().map(|index| index as usize).collect())
     }
 
+    pub fn render_csv_schema(
+        name: String,
+        declaration: String,
+        applied: String,
+        columns: Vec<(String, String, String)>,
+        types: Vec<String>,
+        aliases: Vec<String>,
+        strict: bool,
+    ) -> String {
+        let fields = columns.into_iter().map(|(name, kind, fallback)| {
+            rv_CsvField(name, kind, fallback)
+        }).collect();
+        rv_render_csv_schema(
+            name, declaration, applied, RvList::new(fields),
+            RvList::new(types), RvList::new(aliases), strict,
+        )
+    }
+
     pub fn render_record(
         name: String,
         attrs: String,

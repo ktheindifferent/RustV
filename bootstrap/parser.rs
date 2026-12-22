@@ -1120,6 +1120,7 @@ impl Parser {
                     self.words.metadata.entry(start).or_default().push(format!("@alias{old}"));
                 }
             }
+            let mut fallback = String::new();
             if let Some(tokens) = default {
                 let value = super::record_rules::default_value(tokens, &self.declarations)
                     .map_err(|error| format!("{name}.{field} needs a constant default ({error})"))?;
@@ -1146,6 +1147,7 @@ impl Parser {
                 let helper = format!("__rv_default_{}_{name}_{}", name.len(), fields.len());
                 defaults.push_str(&format!("fn {helper}() -> {result} {{ {code} }}\n"));
                 attr.push_str(&format!(", default = {helper:?}"));
+                fallback = helper;
             }
             if format == Some("csv") {
                 if ty.starts_with("RvArray<") || ty.starts_with("RvBox<") || ty.starts_with("RvList<") || ty.starts_with("RvSet<") || ty.starts_with("RvMap<")
@@ -1153,10 +1155,8 @@ impl Parser {
                 {
                     return Err(format!("CSV field {field} must be a scalar or optional scalar"));
                 }
-                cells.insert(format!("{ty}: rustv_modules::csv::Cell"));
-                let absent = if default.is_some() { "true".to_owned() }
-                    else { format!("<{ty} as rustv_modules::csv::Cell>::OPTIONAL") };
-                columns.push(format!("({field:?}, {absent})"));
+                cells.insert(ty.clone());
+                columns.push((field.clone(), ty.clone(), fallback));
             }
             let visibility = if rules.private.contains(&field) { "pub(crate)" } else { "pub" };
             let field = format!("p_{field}");
@@ -1210,14 +1210,32 @@ impl Parser {
         // serialize. Use the declared order and resolve aliases via Cell.
         let schema = if format == Some("csv") {
             if columns.is_empty() { return Err("a CSV record needs at least one column".into()); }
-            let bounds = cells.into_iter().collect::<Vec<_>>().join(",");
-            let columns = columns.join(",");
-            let mut input = String::new();
-            if !aliases.is_empty() {
-                input.push_str(&format!(" const ALIASES: &'static [(&'static str,&'static str)] = &[{}];", aliases.join(",")));
+            #[cfg(rv_scanner)]
+            {
+                super::scanner::render_csv_schema(
+                    name.clone(), declaration.clone(), applied.clone(), columns,
+                    cells.into_iter().collect(), aliases, rules.strict,
+                )
             }
-            if rules.strict { input.push_str(" const STRICT: bool = true;"); }
-            format!("impl{declaration} rustv_modules::csv::Record for rv_{name}{applied} where {bounds} {{ const COLUMNS: &'static [(&'static str,bool)] = &[{columns}];{input} }}\n")
+            #[cfg(not(rv_scanner))]
+            {
+                let bounds = cells.into_iter().map(|ty| format!("{ty}: rustv_modules::csv::Cell"))
+                    .collect::<Vec<_>>().join(",");
+                let columns = columns.into_iter().map(|(field, ty, fallback)| {
+                    let absent = if fallback.is_empty() {
+                        format!("<{ty} as rustv_modules::csv::Cell>::OPTIONAL")
+                    } else {
+                        "true".to_owned()
+                    };
+                    format!("({field:?}, {absent})")
+                }).collect::<Vec<_>>().join(",");
+                let mut input = String::new();
+                if !aliases.is_empty() {
+                    input.push_str(&format!(" const ALIASES: &'static [(&'static str,&'static str)] = &[{}];", aliases.join(",")));
+                }
+                if rules.strict { input.push_str(" const STRICT: bool = true;"); }
+                format!("impl{declaration} rustv_modules::csv::Record for rv_{name}{applied} where {bounds} {{ const COLUMNS: &'static [(&'static str,bool)] = &[{columns}];{input} }}\n")
+            }
         } else {
             String::new()
         };

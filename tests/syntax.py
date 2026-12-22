@@ -10,6 +10,13 @@ ROOT = Path(__file__).resolve().parents[1]
 stages = [ROOT / "build" / f"rustv{i}" for i in range(3)]
 programs = [
     """
+use std csv;
+type Note = option<text>;
+csv struct Pair<T>(T first, T second);
+csv strict struct Reading(alias("old") alias("v") i16 value, default("n/a") Note label,
+                          default(false) bool revised, option<i16> previous);
+""",
+    """
 fn compute(int n) -> option<int> {
     let mut total = 0;
     for i in 0..n {

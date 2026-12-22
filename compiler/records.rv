@@ -38,3 +38,30 @@ fn render_record(text name, text attributes, bool synchronous, bool restricted,
         text_join(fields, ","), " }\n ", visibility, prefix, " rv_", name, declaration, "(", text_join(parameters, ","),
         ") -> rv_", name, applied, " { rv_", name, " { ", text_join(names, ","), " } }\n"], "");
 }
+
+// Column order is part of the schema even for an empty data set. Keep the
+// resolved type for aliases and a helper name for each declared default.
+struct CsvField(text name, text kind, text fallback);
+
+fn render_csv_schema(text name, text declaration, text applied, list<CsvField> fields,
+                     list<text> types, list<text> aliases, bool strict) -> text {
+    let mut bounds = list<text>();
+    for kind in types {
+        push(bounds, text_join([kind, ": rustv_modules::csv::Cell"], ""));
+    }
+    let mut columns = list<text>();
+    for field in fields {
+        let absent = if field.fallback != "" { "true" } else {
+            text_join(["<", field.kind, " as rustv_modules::csv::Cell>::OPTIONAL"], "")
+        };
+        push(columns, text_join(["(\"", field.name, "\", ", absent, ")"], ""));
+    }
+    let accepted = if list_len(aliases) == 0 { "" } else {
+        text_join([" const ALIASES: &'static [(&'static str,&'static str)] = &[",
+                   text_join(aliases, ","), "];"], "")
+    };
+    let extra = if strict { " const STRICT: bool = true;" } else { "" };
+    return text_join(["impl", declaration, " rustv_modules::csv::Record for rv_", name,
+        applied, " where ", text_join(bounds, ","), " { const COLUMNS: &'static [(&'static str,bool)] = &[",
+        text_join(columns, ","), "];", accepted, extra, " }\n"], "");
+}
