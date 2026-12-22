@@ -18,6 +18,7 @@ TARGETS = {
 }
 WINDOWS_LIBS = (
     "bcrypt", "advapi32", "kernel32", "ntdll", "userenv", "ws2_32", "dbghelp",
+    "api-ms-win-core-synch-l1-2-0",
     "user32", "shell32", "ole32", "crypt32", "secur32", "iphlpapi", "gdi32", "psapi",
 )
 LINUX_LIBS = ("c", "dl", "m", "pthread", "resolv", "rt", "util")
@@ -52,7 +53,11 @@ def runtime_inputs(cache, trace, windows):
         raise RuntimeError("missing Zig linker inputs: " + ", ".join(missing))
     if windows and not any(name.startswith("api-ms-win-crt-runtime-") for name in paths):
         raise RuntimeError("missing Windows UCRT import libraries")
-    if not windows:
+    if windows:
+        # Rust requests -lsynchronization for address-based waits. Zig
+        # exposes these imports under the Windows API set name.
+        paths["synchronization.lib"] = paths.pop("api-ms-win-core-synch-l1-2-0.lib")
+    else:
         # rustc requests -lgcc_s. Zig's Linux driver resolves it to LLVM unwind.
         paths["libgcc_s.a"] = paths.pop("libunwind.a")
     return paths

@@ -60,6 +60,8 @@
 
 ### Fixed
 
+- New prebuilt Windows GNU runtimes include the synchronization imports requested by Rust 1.100.1. Regenerate and re-export the target if a build reports a missing `-lsynchronization` library.
+
 - Cargo-backed builds and lockfile generation now agree on local dependency paths, Cargo configuration and workspace membership when staging standalone projects in temporary directories. This covers hidden directories, non-UTF-8 project names on Unix and relative `TMPDIR` paths.
 - Lockfile publication checks for concurrent edits and avoids stale temporary names. It supports cross-filesystem staging and exclusive creation on supported filesystems without hard links, including Linux musl builds without a libc `renameat2` symbol.
 

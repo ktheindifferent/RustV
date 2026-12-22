@@ -59,6 +59,12 @@ from the final LLD command in Zig 0.14.1's verbose output. A different
 Zig trace or an incomplete runtime stops setup. Review component notices
 before distribution. The Apple SDK stays external.
 
+The Windows probe requests `api-ms-win-core-synch-l1-2-0.lib` and installs
+it as `synchronization.lib` for Rust's address-based waits. The bundled
+`kernel32.lib` in Zig 0.14.1 lacks these exports. Rust 1.100.1 failed
+to link `examples/word_count.rv` on the old pack. Reproduce with
+`python3 tools/build_portable_sdk.py --target x86_64-unknown-linux-gnu --target x86_64-pc-windows-gnu --prebuilt-runtime --headless --data-libs --output build/kit` on Linux.
+
 - `bootstrap/platform_runtime.rs` uses the native toolchain's LLD and
   the pack's startup files and runtime libraries. Windows GNU has a
   native argument adapter in `bootstrap/windows_lld.rs`. An explicit

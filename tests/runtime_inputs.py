@@ -114,7 +114,11 @@ class RuntimeInputs(unittest.TestCase):
         ucrt = "api-ms-win-crt-runtime-l1-1-0.lib"
         trace = self.trace(self.windows | {ucrt, "ignored.lib"}, True).replace("/", "\\")
         inputs = runtime.runtime_inputs(self.cache, trace, True)
-        self.assertEqual(set(inputs), self.windows | {ucrt})
+        sync = "api-ms-win-core-synch-l1-2-0.lib"
+        self.assertEqual(set(inputs), (self.windows - {sync}) | {ucrt, "synchronization.lib"})
+        self.assertEqual(inputs["synchronization.lib"], self.obj / sync)
+        with self.assertRaisesRegex(RuntimeError, "missing Zig linker inputs"):
+            runtime.runtime_inputs(self.cache, self.trace((self.windows - {sync}) | {ucrt}, True), True)
         with self.assertRaisesRegex(RuntimeError, "missing Windows UCRT"):
             runtime.runtime_inputs(self.cache, self.trace(self.windows, True), True)
 
