@@ -94,7 +94,7 @@
 
 - [Seeded random streams](docs/api/random.md) use RustV for little-endian seed encoding, the HC-128 generator and bounded sampling. They preserve 0.0.9 draws. Rust hosts importing the removed `rand_hc` or `byteorder` bindings should declare them in Cargo. Native `to_le_bytes` and `from_le_bytes` also cover fixed-width byte conversions.
 
-- CSV index creation, validation and row lookup now use RustV and retain the existing on-disk format. Rust hosts that directly import the removed `csv-index` crate should list it in their Cargo manifest.
+- CSV index creation, freshness checks, validation and row lookup now use RustV and retain the existing on-disk format. Rust hosts importing `csv-index` or `filetime` should list them in their Cargo manifest.
 
 - Column extrema, means, population variances and their parallel merges now run in RustV. The SDK no longer bundles `streaming-stats`. Native Rust code importing that crate directly can declare it in its own Cargo manifest. RustV `stats` calls are unchanged.
 

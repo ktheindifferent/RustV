@@ -5,7 +5,6 @@ use crate::csv_format::{fields, Dialect, Row, Rows};
 use crate::csv_typed::{check_header, decode_record, write_header, Record};
 use crate::io::{rv_commit, rv_stage, rv_stdout, Writer};
 use ::csv::{ByteRecord, Reader};
-use filetime::FileTime;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::any::TypeId;
 use std::cell::RefCell;
@@ -167,6 +166,15 @@ impl Input {
     }
 }
 
+fn modified(file: &std::fs::Metadata) -> Result<offsets::rv_Modified, String> {
+    let time = file.modified().map_err(|e| e.to_string())?;
+    let (before, span) = match time.duration_since(std::time::UNIX_EPOCH) {
+        Ok(span) => (false, span),
+        Err(error) => (true, error.duration()),
+    };
+    Ok((before, span.as_secs(), u64::from(span.subsec_nanos())))
+}
+
 fn open(file: Option<PathBuf>, dialect: Dialect, index: Option<PathBuf>) -> Result<Input, String> {
     let source = file
         .map(|p| File::open(&p).map_err(|e| format!("failed to open {}: {e}", p.display())))
@@ -181,14 +189,7 @@ fn open(file: Option<PathBuf>, dialect: Dialect, index: Option<PathBuf>) -> Resu
             .as_ref()
             .ok_or("Cannot use <stdin> with indexes")?;
         let data = input.metadata().map_err(|e| e.to_string())?;
-        if FileTime::from_last_modification_time(&data)
-            > FileTime::from_last_modification_time(&metadata)
-        {
-            return Err(
-                "The CSV file was modified after the index file. Please re-create the index."
-                    .into(),
-            );
-        }
+        offsets::rv_check_age(modified(&data)?, modified(&metadata)?)?;
         Some(Index::open(
             file,
             metadata.len(),

@@ -36,6 +36,22 @@ fn create(option<int> header, fn() -> result<option<int>> advance,
     write(encode(count))
 }
 
+// Store a duration from the Unix epoch as (before, seconds, nanoseconds).
+// Keep the seconds separate to preserve subsecond precision on long spans.
+type Modified = (bool, int, int);
+
+fn check_age(Modified data, Modified index) -> result<unit> {
+    let (before, seconds, nanos) = data;
+    let (index_before, index_seconds, index_nanos) = index;
+    let stale = if before != index_before { !before }
+        else if before { (seconds, nanos) < (index_seconds, index_nanos) }
+        else { (seconds, nanos) > (index_seconds, index_nanos) };
+    if stale {
+        return err("The CSV file was modified after the index file. Please re-create the index.");
+    }
+    ok(())
+}
+
 copy struct Index(int count, bool header);
 copy struct Entry(int record, int offset);
 

@@ -330,7 +330,7 @@ Write a staged, persistent record index to a separate path. Data and index must 
 
 ### `csv.indexed`
 
-Open a data file with a previously generated offset index. Use the same dialect as when building it. A newer data file or an invalid index length is rejected.
+Open a data file with a previously generated offset index. Use the same dialect as when building it. A newer data file or an invalid index length is rejected. Equal modification times are accepted. Rebuild the index after changing data, even if the filesystem reports the same timestamp.
 
 ### `csv.seek`
 
