@@ -35,10 +35,8 @@ def main():
     assert not functions["color"]["other"]
     assert len(functions["color"]["rustv"]) == 35
     assert not {"color.Named", "color.Value", "color.Gradient", "color.Components", "color.Iteration", "color.Palette"} & {item["name"] for item in api}
-    assert functions["random"]["other"] == [
-        "random.below", "random.bytes", "random.hc128", "random.int", "random.int_between",
-    ]
-    assert len(functions["random"]["rustv"]) == 10
+    assert not functions["random"]["other"]
+    assert len(functions["random"]["rustv"]) == 15
     assert functions["audio"]["rustv"] == ["audio.play_wav"]
     assert functions["wav"]["rustv"] == ["wav.encode_pcm16", "wav.info", "wav.read_pcm16"]
     assert "wav.Info" not in {item["name"] for item in api}

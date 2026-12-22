@@ -64,7 +64,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary collections csv cuid editing encoding geo glob graph grid history ids io iter matrix music numeric object_id option parallel pcm random ranges resample result stats stats_table streams task terminal test time toml tween unicode url uuid uuid_native))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary collections csv cuid editing encoding geo glob graph grid history ids io iter matrix music numeric object_id option parallel pcm random random_native ranges resample result stats stats_table streams task terminal test time toml tween unicode url uuid uuid_native))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -229,7 +229,10 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-$(SDK_ARTIFACTS) &: $(SDK_INPUTS) build/seeded.rs build/color.rs build/audio.rs build/file_time.rs build/http_retry.rs build/sdl_slices.rs build/bytes.rs build/checksum.rs build/digests.rs build/table_summary.rs $(NATIVE_CORE) $(CORE_MODULES) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+SDK_SUPPORT := build/seeded.rs build/color.rs build/audio.rs build/file_time.rs build/http_retry.rs
+SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/digests.rs build/table_summary.rs
+SDK_SUPPORT += $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+$(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
 	trap 'rm -f "$$started"' EXIT; \
 	python3 tools/build_std.py; \
@@ -448,6 +451,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/seeded.rs build/seeded-stage2.rs
 	build/rustv2 emit-module core/random.rv core/random_host.rv -o build/random-stage2.rs
 	cmp build/random.rs build/random-stage2.rs
+	build/rustv2 emit-module core/random_native.rv -o build/random_native-stage2.rs
+	cmp build/random_native.rs build/random_native-stage2.rs
 	build/rustv2 emit-module core/test.rv -o build/test-stage2.rs
 	cmp build/test.rs build/test-stage2.rs
 	build/rustv2 emit-module core/grid.rv -o build/grid-stage2.rs

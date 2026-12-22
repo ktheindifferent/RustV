@@ -170,11 +170,11 @@ fn main() -> result<unit> {
 
 ### `random.int_between`
 
-Draw a uniform integer from `minimum` inclusive to `maximum` exclusive. Equal or reversed bounds return an error.
+Draw a uniform integer from `minimum` inclusive to `maximum` exclusive. Equal or reversed bounds return an error. The call also returns an error if the operating system cannot supply a draw.
 
 ### `random.int`
 
-Draw a full-width unsigned 64-bit value from the default random number generator. Use `random.int_between` for a uniform draw in a smaller range.
+Draw a full-width unsigned 64-bit value from the operating system. This call has no error result. Use `random.int_between` for a uniform draw in a smaller range or `random.bytes(8)` to handle entropy errors explicitly.
 
 ### `random.bytes`
 

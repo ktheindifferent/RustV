@@ -290,6 +290,7 @@ pub mod xml {
 pub mod wav;
 pub mod encoding;
 pub mod log;
+mod entropy;
 mod random_stream;
 mod seeded;
 pub mod random;

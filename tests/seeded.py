@@ -3,8 +3,11 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from module_examples import ROOT, program
+from module_examples import ROOT, STAGES, program, run
 
 with TemporaryDirectory() as directory:
-    program(Path(directory), ROOT / "tests/seeded.rv", "seeded\n")
-    print("Seeded draws, sampling, shuffling and noise passed")
+    work = Path(directory)
+    for stage in STAGES:
+        assert run(work, ROOT / "tests/random_stream.rv", stage) == ""
+    program(work, ROOT / "tests/seeded.rv", "seeded\n")
+    print("Native entropy, bounded draws, shared cursors, sampling, shuffling and noise passed")

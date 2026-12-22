@@ -96,7 +96,7 @@
   Packages without development dependencies can reuse an existing
   application pack with `--test-from-build` and a new output directory.
 
-- [Seeded randomness](docs/api/random.md) uses RustV for indexed draws, sampling, shuffling, noise, little-endian seed encoding and HC-128 streams. It preserves 0.0.9 sequences. You can specify the item type in `pick`, `sample` and `shuffled`. Rust hosts importing the removed `rand_hc` or `byteorder` bindings should declare them in Cargo. Native `to_le_bytes` and `from_le_bytes` also cover fixed-width byte conversions.
+- All 15 [random functions](docs/api/random.md) use RustV, including indexed draws, sampling, shuffling, noise, range checks and HC-128 streams. Native calls get entropy directly from the operating system. Seeded calls preserve 0.0.9 sequences. You can specify the item type in `pick`, `sample` and `shuffled`. Rust hosts importing the removed `rand`, `rand_hc` or `byteorder` bindings should declare them in Cargo. Native `to_le_bytes` and `from_le_bytes` also cover fixed-width byte conversions.
 
 - CSV index creation, freshness checks, validation and row lookup now use RustV and retain the existing on-disk format. [Tab alignment](docs/api/csv.md#csvalign_tabs) checks the expanded size before allocating the output. The playground shares the SDK's RustV row quoting and alignment. Rust hosts importing `csv-index`, `filetime` or `tabwriter` should list them in their Cargo manifest.
 
@@ -120,6 +120,8 @@
 - The editor and `watch check --fast` reuse unrelated functions across record, trait and method edits. The editor waits 2 ms for an isolated change and still groups bursts of typing. The [benchmark tools](docs/toolchain.md#replay-editor-changes) report maximum edit latency and compare 100-file native builds.
 
 ### Fixed
+
+- The incremental SDK build test now isolates the graph module even when new RustV sources join the SDK.
 
 - The bootstrap accepts typed empty arrays such as `array<result<int, text>>[]` as default arguments. The compiler and editor now use RustV to find parameter names, skip defaults and identify generic length arguments.
 

@@ -85,9 +85,6 @@ for name in ("libcore.rlib", "sdk-deps.list"):
     dest.write_text(Path("build/graph.rs").read_text())
     os.utime(dest, (1, 1))  # Cargo can return an old library from its cache.
 """)
-    unrelated = ("sdl_slices.rs", "checksum.rs", "digests.rs", "table_summary.rs", "gitbox_training_text.rs")
-    for name in unrelated:
-        (root / "build" / name).touch()
     runtime = root / "runtime.rs"
     runtime.touch()
     output = root / "build/graph.rs"
@@ -98,9 +95,8 @@ for name in ("libcore.rlib", "sdk-deps.list"):
         log.write_text("")
         command = ["make", "-s", "-j2", "build/libcore.rlib", "build/sdk-deps.list",
                    "RUST_HOST=test", "COMPILER_SOURCES=", "SDK_INPUTS=runtime.rs", "CORE_MODULES=build/graph.rs",
-                   "SDK_ARTIFACTS=build/libcore.rlib build/sdk-deps.list", "GITBOX_STORAGE_RS=", "NATIVE_CORE="]
-        for name in ("toolchain.id", *unrelated):
-            command.extend(["-o", "build/" + name])
+                   "SDK_ARTIFACTS=build/libcore.rlib build/sdk-deps.list", "SDK_SUPPORT=",
+                   "-o", "build/toolchain.id"]
         result = subprocess.run(command, cwd=root, env=ENV, text=True, capture_output=True, timeout=30)
         assert bool(result.returncode) == fail, result
         assert log.read_text().split() == expected.split(), (log.read_text(), expected, result)

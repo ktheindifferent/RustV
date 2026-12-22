@@ -198,7 +198,7 @@ mod host {
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn rv_entropy() -> Result<u64, String> {
         let mut seed = [0; 8];
-        aws_lc_rs::rand::fill(&mut seed).map_err(|_| "random source unavailable")?;
+        crate::entropy::fill(&mut seed).map_err(|_| "random source unavailable")?;
         Ok(u64::from_le_bytes(seed))
     }
 

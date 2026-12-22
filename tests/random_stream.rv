@@ -1,7 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-only
 use std random;
+use std bytes as buf;
+
+fn native_draws() -> result<unit> {
+    for size in [0, 1, 7, 8, 32, 255, 256, 257, 4096, 16777216] {
+        if buf.len(random.bytes(size)?) != size { return err("random byte count"); }
+    }
+    for size in [16777217, ~0] {
+        let err(message) = random.bytes(size) else { return err("oversized buffer"); };
+        if message != "random byte request exceeds 16 MiB" { return err(message); }
+    }
+    if let ok(n) = random.int_between(7, 7) { return err("empty range"); }
+    if let ok(n) = random.int_between(8, 7) { return err("reversed range"); }
+    for start in [0, 7, 0x7fffffffffffffff, 0xfffffffffffffffe] {
+        if random.int_between(start, start + 1)? != start { return err("one element range"); }
+    }
+    for i in 0..128 {
+        let value = random.int_between(17, 0x8000000000000012)?;
+        if value < 17 || value >= 0x8000000000000012 { return err("half-open range"); }
+        let word = random.int();
+        if word != ~0 && random.int_between(word, ~0)? < word { return err("high start"); }
+    }
+    ok(())
+}
 
 // Keep all seed bytes and sample ordering compatible with 0.0.9.
 fn main() -> result<unit> {
+    native_draws()?;
     let upper = [1, 2, 3, 100000, 4294967296, 9223372036854775809, 18446744073709551615];
     let seeds = [0, 17, 81985529216486895, 18446744073709551615];
     let expected = [
