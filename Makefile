@@ -64,7 +64,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary collections csv editing encoding geo glob graph grid history ids io iter matrix music numeric object_id option parallel pcm ranges resample result stats stats_table streams task test time tween unicode url))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary collections csv cuid editing encoding geo glob graph grid history ids io iter matrix music numeric object_id option parallel pcm ranges resample result stats stats_table streams task test time tween unicode url))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -165,6 +165,7 @@ $(CORE_MODULES): build/%.rs: core/%.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^))
 
 build/music.rs: core/notes.rv
+build/cuid.rs: core/cuid_state.rv core/sha3.rv
 
 build/checksum.rs: core/checksum.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
@@ -395,6 +396,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/ids.rs build/ids-stage2.rs
 	build/rustv2 emit-module core/object_id.rv -o build/object_id-stage2.rs
 	cmp build/object_id.rs build/object_id-stage2.rs
+	build/rustv2 emit-module core/cuid.rv core/cuid_state.rv core/sha3.rv -o build/cuid-stage2.rs
+	cmp build/cuid.rs build/cuid-stage2.rs
 	build/rustv2 emit-module core/task.rv -o build/task-stage2.rs
 	cmp build/task.rs build/task-stage2.rs
 	build/rustv2 emit-module core/stats.rv -o build/stats-stage2.rs
@@ -761,6 +764,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/test-color
 	python3 tests/ulid.py
 	python3 tests/object_id.py
+	python3 tests/cuid.py
 	build/rustv1 build core/ids.rv tests/ulid_step.rv -o build/test-ulid
 	timeout 20 build/test-ulid
 	build/rustv1 build core/ids.rv tests/nanoid.rv -o build/test-nanoid

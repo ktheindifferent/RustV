@@ -125,6 +125,8 @@ def rustv_sources():
     for module in RUSTV_MODULES:
         yield module, ROOT / "core" / f"{module}.rv"
     yield "ids", ROOT / "core/object_id.rv"
+    yield "ids", ROOT / "core/cuid.rv"
+    yield "ids", ROOT / "core/cuid_state.rv"
     yield "stats", ROOT / "core/stats_table.rv"
 
 

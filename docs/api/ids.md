@@ -159,12 +159,12 @@ Generate a first-generation CUID string for compatibility with existing data. Us
 
 ### `ids.cuid2`
 
-Generate a new second-generation CUID string with the library’s default length.
+Generate a 24-character identifier beginning with a lowercase ASCII letter. Its remaining characters are lowercase ASCII letters and digits.
 
 ### `ids.is_cuid1`
 
-Test whether ASCII text matches the first-generation CUID format. Non-ASCII input returns false.
+Recognize saved identifiers with the original permissive check. An ASCII string of 25 or 26 bytes starting with `c` passes even if later bytes include punctuation.
 
 ### `ids.is_cuid2`
 
-Test a text value against the second-generation CUID format. Use the predicate corresponding to the stored generation.
+Accept 2 through 32 ASCII characters. The first must be a lowercase letter and the rest must be lowercase letters or digits.

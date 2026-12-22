@@ -26,9 +26,7 @@ def main():
     assert {"encoding.base64", "encoding.hex"} <= set(functions["encoding"]["rustv"])
     assert "csv.row" in functions["csv"]["rustv"]
     assert "csv.open" in functions["csv"]["other"]
-    assert {"ids.nanoid", "ids.nanoid_with", "ids.next", "ids.parse_ulid", "ids.ulid"} <= set(functions["ids"]["rustv"])
-    assert {"ids.object_id", "ids.parse_object", "ids.object_text", "ids.object_ms",
-            "ids.object_from_bytes", "ids.object_bytes"} <= set(functions["ids"]["rustv"])
+    assert len(functions["ids"]["rustv"]) == 21 and not functions["ids"]["other"]
     for record in ("ids.Ulid", "ids.Sequence", "ids.ObjectId"):
         assert not any(item["name"] == record for item in api)
     assert "stats.describe" in functions["stats"]["rustv"]

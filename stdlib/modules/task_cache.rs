@@ -68,8 +68,13 @@ pub struct ReadSlot<T> {
     pub p_revision: u64,
     pub p_value: Option<T>,
 }
+impl<T> Default for Slot<T> {
+    fn default() -> Self {
+        Slot(Arc::new(Mutex::new((0, None))))
+    }
+}
 pub async fn rv_slot<T>() -> Slot<T> {
-    Slot(Arc::new(Mutex::new((0, None))))
+    Slot::default()
 }
 pub async fn rv_slot_read<T: Clone>(slot: Slot<T>) -> ReadSlot<T> {
     let current = slot.0.lock().unwrap();

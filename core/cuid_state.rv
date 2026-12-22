@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std env;
+use std random;
+use std task;
+use std time;
+use std uuid;
+
+// The first counter is shared by the process. The second belongs to the
+// thread that started the call. Retain its handle across suspension.
+host fn machine_name() -> option<text>;
+host fn process_counter() -> task.Slot<(int, int, text)>;
+host fn thread_counter() -> (task.Slot<(int, int, text)>, int);
+
+fn _uniform(int bound) -> int {
+    let skip = ((~0 % bound) + 1) % bound;
+    loop {
+        let value = random.int();
+        if value >= skip { return value % bound; }
+    }
+}
+
+fn _machine_name() -> text {
+    if let some(name) = machine_name() { return name; }
+    uuid.hyphenated(uuid.v4())
+}
+
+fn _noise() -> bytes {
+    let mut data = b"";
+    for _ in 0..4 { data = buf.concat(data, _big_endian(random.int(), 8)); }
+    data
+}
+
+fn _counter(task.Slot<(int, int, text)> state, option<int> thread) -> (int, text) {
+    let process = env.process_id();
+    loop {
+        let prior = task.slot_read(state);
+        let mut count = 0;
+        let mut machine = "";
+        if let some(previous) = prior.value {
+            let (owner, next, cached) = previous;
+            if owner == process {
+                count = next;
+                machine = cached;
+            }
+        }
+        if machine == "" {
+            if let some(key) = thread {
+                count = _uniform(476782367);
+                machine = _fingerprint(_noise(), process, key);
+            } else {
+                machine = _machine(_machine_name(), process);
+            }
+        }
+        let mut next = if count == ~0 { 0 } else { count + 1 };
+        if is_none(thread) && next == 1679616 { next = 0; }
+        if task.slot_publish(state, prior.revision, (process, next, machine)) {
+            return (count, machine);
+        }
+    }
+}
+
+fn cuid1() -> result<text> {
+    let now = time.unix_ms()?;
+    let (count, machine) = _counter(process_counter(), none());
+    ok(_format_cuid1(now, count, machine, _uniform(1679616), _uniform(1679616)))
+}
+
+fn cuid2() -> text {
+    let now = match time.unix_ms() { ok(ms) { ms } err(_) { 0 } };
+    let (counter, thread) = thread_counter();
+    let (count, machine) = _counter(counter, some(thread));
+    // Three uniform draws of eight base-36 digits each.
+    let mut entropy = "";
+    for _ in 0..3 { entropy = entropy + _base36(_uniform(2821109907456), 8); }
+    _format_cuid2(now, entropy, count, machine, _uniform(26))
+}

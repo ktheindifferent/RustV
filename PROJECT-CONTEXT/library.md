@@ -11,7 +11,7 @@
 
 ## Identifier and QR dependencies
 
-The native identifier module uses `cuid` 2 to remove the older dependency on `base36` and the unmaintained [`failure` crate](https://rustsec.org/advisories/RUSTSEC-2020-0036.html). The generator returns a string directly. Keep the `result<text>` signature of `ids.cuid1` in [the adapter](../stdlib/modules/ids.rs) and test saved identifiers as well as new values with `build/rustv1 run tests/identifiers.rv`.
+All public `std ids` functions live in `core/*.rv`. The [adapter](../stdlib/modules/ids.rs) supplies process and thread state and the OS machine name. RustV code still calls clock, task and random services. Preserve the `result<text>` signature for `ids.cuid1` and the permissive shape checks for saved data. See [the migration notes](migration.md) and run `python3 tests/cuid.py` and `build/rustv1 run tests/identifiers.rv` after changes.
 
 The native and browser QR readers share [the decoder](../stdlib/modules/qr.rs). Update `rqrr` in both `stdlib/modules/Cargo.toml` and `playground/Cargo.toml` so their lockfiles both use [a corrected version of `lru`](https://rustsec.org/advisories/RUSTSEC-2026-0002.html). Follow the [mirror update procedure](../stdlib/vendor/README.md#updating-the-mirror), then run `make compiler docs`, `build/rustv1 run tests/qr.rv` and `python3 tests/docs.py`.
 
