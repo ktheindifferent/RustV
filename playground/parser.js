@@ -299,14 +299,16 @@ class Parser {
         }) : [];
         return this.parameters;
     }
-    functionItem(at, outer = []) {
+    functionItem(at, outer = [], host = false) {
         const name = (this.owner ? this.owner.name + "::" : "") + this.take();
         const generics = this.parameters = this.typeParameters().concat(outer);
         this.take("(");
         const params = this.items(")", () => this.parameter());
         let result = {name: "unit", args: []};
         if (this.eat("-")) { this.take(">"); result = this.type(); }
-        this.declare(this.functions, name, {at, generics, params, result, body: this.block()}, at);
+        if (host) this.take(";");
+        const body = host ? null : this.block();
+        this.declare(this.functions, name, {at, generics, params, result, body}, at);
     }
     parse(library = false) {
         let current;
@@ -342,6 +344,9 @@ class Parser {
                 this.declare(this.typeAliases, name, {parameters, target}, at);
             } else if (this.eat("fn")) {
                 this.functionItem(at);
+            } else if (this.prefix === "seq" && this.eat("host")) {
+                this.take("fn");
+                this.functionItem(at, [], true);
             } else if (this.eat("impl")) {
                 const outer = this.typeParameters();
                 this.owner = this.type();

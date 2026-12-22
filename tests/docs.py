@@ -518,7 +518,7 @@ extra = [
                    "options", "outcomes", "sorting", "iteration", "rectangles", "camera", "text_edit", "utf8_ranges", "constants",
                    "generic_functions", "generic_records", "history", "collections", "music", "spectrum", "filters", "storage", "list_patterns", "list_spread", "comprehensions",
                    "let_chains", "filter_loops", "qualified_updates", "block_values", "rhythm",
-                   "byte_search", "byte_runs", "byte_segments", "text_segments", "integer_fields", "ordered_search", "sparks",
+                   "byte_search", "byte_runs", "byte_segments", "text_segments", "integer_fields", "ordered_search", "sequence_groups", "sparks",
                    "scene_motion", "animation", "platformer"]),
     ("portable-sdl", (ROOT / "tests/sdl.rv").read_text()),
     ("sdl-streams", (ROOT / "tests/sdl_streams.rv").read_text()),

@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std seq;
+
+eq struct Sample(int row, text label);
+
+fn bucket(Sample value) -> (text, int) {
+    // Inside an outer key callback, run another SDK operation that also
+    // uses the browser's shared WebAssembly request and response buffers.
+    if value.row == 1 && seq.unique([7; 80]) != [7] { return ("bad", 0); }
+    (value.label, ~0 - value.row % 5)
+}
+
+fn main() -> result<unit> {
+    for n in [0, 1, 63, 64, 65, 1025] {
+        let items = seq.generate(n, |i| Sample(i, if i % 2 == 0 { "🌱" } else { "雨" }))?;
+        let groups = seq.group_by(items, bucket);
+        let counts = seq.count_by(items, bucket);
+        if map_keys(groups) != map_keys(counts) { return err("key order"); }
+        let first = seq.unique_by(items, bucket);
+        let expected = if n < 10 { n } else { 10 };
+        if first != items[..expected] || map_len(groups) != expected { return err("first occurrence"); }
+        let mut seen = 0;
+        for key, group in groups {
+            if map_get(counts, key) != some(list_len(group)) { return err("count"); }
+            for i, item in group {
+                if bucket(item) != key || item.row != group[0].row + i * 10 { return err("group order"); }
+                seen += 1;
+            }
+        }
+        if seen != n { return err("missing item"); }
+        if n >= 10 && map_keys(groups)[0] != ("雨", ~0 - 4) { return err("first key"); }
+    }
+    print("groups ok");
+    ok(())
+}

@@ -557,6 +557,46 @@ pub extern "C" fn emitter_points(
     })
 }
 
+// The worker evaluates arbitrary RustV keys and assigns ordered ranks.
+// Keep user records in the worker. Pass indices through the compiled seq
+// library and return group sizes and positions in little-endian u16s.
+#[no_mangle]
+pub extern "C" fn sequence_groups(mode: u32) -> i32 {
+    let Some(ranks) = REQUEST.with_borrow(|input| {
+        if input.len() > 2 * MAX_ITEMS || input.len() % 2 != 0 {
+            return None;
+        }
+        Some(input.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>())
+    }) else { return -1 };
+    let positions = RvList::from_vec((0..ranks.len() as u16).collect());
+    let key = async |i: u16| ranks[i as usize];
+    let Ok(bytes) = ready(async {
+        let mut out = Vec::new();
+        match mode {
+            0 => {
+                let first = crate::seq::rv_unique_by(positions, key).await;
+                for &i in first.as_slice() { out.extend_from_slice(&i.to_le_bytes()); }
+            }
+            1 => {
+                let counts = crate::seq::rv_count_by(positions, key).await;
+                for &n in counts.as_map().values() { out.extend_from_slice(&(n as u16).to_le_bytes()); }
+            }
+            2 => {
+                let groups = crate::seq::rv_group_by(positions, key).await;
+                for group in groups.as_map().values() {
+                    out.extend_from_slice(&(group.len() as u16).to_le_bytes());
+                    for &i in group.as_slice() { out.extend_from_slice(&i.to_le_bytes()); }
+                }
+            }
+            _ => return Err("unknown sequence operation".into()),
+        }
+        Ok(out)
+    }) else { return -1 };
+    let size = bytes.len();
+    RESPONSE.with_borrow_mut(|out| *out = bytes);
+    size as i32
+}
+
 // Both the neighbor count and the route search consume a row-major mask.
 // Any user callback has finished before we borrow the shared request.
 fn grid_mask(width: u32) -> Option<crate::grid::rv_Grid<bool>> {

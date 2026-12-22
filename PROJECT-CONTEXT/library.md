@@ -49,6 +49,16 @@ Run `build/rustv1 run tests/seq.rv` for bounds, snapshots and short circuits.
 spawned task. Use `python3 tests/standard.py` for search order and
 `python3 tests/library_functions.py` for stored callbacks.
 
+The interpreter runs the same source through `tools/build_docs.py`. Only
+bundled SDK fragments can declare a host function. `playground/seq.js`
+checks the playground size limit for `reserve`. For at least 64 elements
+it also maps ordered keys to ranks after invoking every callback once.
+`playground/bridge.rs` calls the compiled RustV implementations for grouping,
+counting and deduplication. Finish callbacks before acquiring the WebAssembly
+request buffer because nested SDK calls can overwrite it. Run
+`python3 tests/queue_values.py` for `tests/sequence_groups.rv` and
+`python3 tests/docs.py` to compare browser and native output.
+
 ## Boxed values
 
 `bootstrap/value_types.rs` defines `RvBox<T>` as a newtype over an immutable `Arc<T>`. Share its definition and the value operations in `bootstrap/pure.rs` across native, synchronous and compiled web output. The dedicated wrapper keeps field access explicit. The scalar-only native ABI has no allocator. Use flat indices for unbounded chains because dropping the final references can recurse.
@@ -415,7 +425,7 @@ The map operations in `core/collections.rv` use RustV comprehensions, typed call
 
 The playground parses a bundled library with its own prefix in `playground/worker.js`. Type annotations keep this prefix when a generic record crosses into an application. The same-named records in `tests/collections.rv` exercise the distinction.
 
-`collections.remember` and `rotate` also run in synchronous hosts. `seq.partition` and `zip_longest` take callbacks registered in `bootstrap/operations.rs` and `playground/seq.js`. Keep `text.iter_trimmed_lines` lazy and reusable in `text_segments.rs` and `playground/segments.js`. Test `tests/sequence_tools.rv` with `python3 tests/queue_values.py` and `tests/docs_worker.cjs`.
+`collections.remember` and `rotate` also run in synchronous hosts. `seq.partition` and `zip_longest` take callbacks registered in `bootstrap/operations.rs` and implemented in `core/seq.rv`. Keep `text.iter_trimmed_lines` lazy and reusable in `text_segments.rs` and `playground/segments.js`. Test `tests/sequence_tools.rv` with `python3 tests/queue_values.py` and `tests/docs_worker.cjs`.
 
 ## Typed JSON
 

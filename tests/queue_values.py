@@ -85,6 +85,7 @@ fn main() {
 
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
+    program(work, ROOT / "tests/sequence_groups.rv", "groups ok\n")
     program(work, ROOT / "tests/collections.rv", "Em, Ari, Mai, Teo\n")
     program(work, ROOT / "tests/pair_operations.rv",
             "seq.zip_exact needs equal lengths, got 3 and 2\n10 3\nduplicate key at entry 2\nb 2\n")

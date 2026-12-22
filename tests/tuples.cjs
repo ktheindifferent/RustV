@@ -42,9 +42,9 @@ for (const [pattern, problem] of [
     assert.notEqual(result.status, 0, pattern);
     assert.match(result.error || result.stderr, problem, pattern);
 }
-for (const input of ["[1]", "[(1,)]", "[(1, 2, 3)]"]) {
+for (const [input, actual] of [["[1]", "int"], ["[(1,)]", "1"], ["[(1, 2, 3)]", "3"]]) {
     const result = run("use std seq; fn main() { let pair = seq.unzip(" + input + "); }");
     assert.notEqual(result.status, 0, input);
-    assert.match(result.error || result.stderr, /seq.unzip expects a list of pairs/, input);
+    assert.ok(result.error.endsWith("expected a tuple with 2 fields, received " + actual), result.error);
 }
 console.log("Playground tuple types, patterns, updates, JSON and pair operations passed");

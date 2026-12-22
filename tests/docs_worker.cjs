@@ -159,6 +159,22 @@ require("./pearlight.cjs")(options => {
     const sorted = run(fs.readFileSync(path.join(__dirname, "ordered_search.rv"), "utf8"));
     assert.equal(sorted.status, 0, sorted.error || sorted.stderr);
     assert.equal(sorted.stdout, "a\nb\nc\nd\n8\n4\n6\n5\n");
+    for (const body of [
+        'let rows = seq.group_by(values, |n| n); if map_get(rows, 7) == some(values) { print("ok"); }',
+        'let counts = seq.count_by(values, |n| n); if map_get(counts, 7) == some(16384) { print("ok"); }',
+        'if seq.unique(values) == [7] { print("ok"); }',
+    ]) {
+        const full = run("use std seq; fn main() { let values = [7; 16384]; " + body + " }");
+        assert.equal(full.stdout, "ok\n", full.error || full.stderr);
+    }
+    const oversized = run(`use std seq;
+        fn main() {
+            let values = seq.generate(16385, |i| { print("unexpected callback"); i });
+            if let err(reason) = values { print(reason); }
+        }`);
+    assert.equal(oversized.stdout, "seq.generate cannot allocate the requested list\n");
+    assert.match(run("host fn reserve(int n) -> int; fn main() {}").error, /host fn requires an embedded module/);
+    assert.match(run("use std seq; fn main() { seq.reserve(1); }").error, /unknown sequence operation/);
     assert.match(run('fn total(int n) -> int {\n    n + 1;\n}\nfn main() { total(3); }').error,
         /2:10: remove this semicolon to return the value/);
     assert.match(run("use std seq; fn main() { seq.map([1], |n| -> int { n + 1; }); }").error,

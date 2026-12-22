@@ -460,9 +460,11 @@ A per-run weak map keeps the types of empty options, results, lists and
 maps across bindings and function returns. Never attach a payload type to
 the shared `none` sentinel. Check its tag in JSON and sparse records.
 
-In `playground/standard.js`, a skipped callback can change the type of
+In `playground/runtime.js`, a skipped callback can change the type of
 a result. Use available declarations or direct constructors without
-invoking the callback. Rewrap an early return from `?` so the enclosing
+invoking the callback. Allocate fresh slots for any generic constructor
+arguments. Include imported SDK records in the equality check, even if
+the user has declared no records of their own. Rewrap an early return from `?` so the enclosing
 function can supply its own success type. The interpreter cannot infer
 every unexecuted expression. Use `rustv check` for static checks.
 

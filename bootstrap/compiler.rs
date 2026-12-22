@@ -2493,8 +2493,8 @@ use self::interpolation::tokens;
 /// Return token positions as UTF-8 byte offsets together with the lowered
 /// module. The browser runtime never evaluates the generated Rust.
 #[cfg(browser_frontend)]
-pub(super) fn browser_module(source: &str, complete_types: bool) -> Result<String> {
-    browser_files(&[(Path::new("main.rv"), source)], complete_types)
+pub(super) fn browser_module(source: &str, program: bool) -> Result<String> {
+    browser_files(&[(Path::new("main.rv"), source)], program)
 }
 
 // One frontend invocation preserves cross-file declarations, constant folding,
@@ -2520,9 +2520,15 @@ pub(super) fn browser_project(data: &[u8]) -> Result<String> {
 }
 
 #[cfg(browser_frontend)]
-fn browser_files(sources: &[(&Path, &str)], complete_types: bool) -> Result<String> {
+fn browser_files(sources: &[(&Path, &str)], program: bool) -> Result<String> {
     use std::fmt::Write as _;
-    let mut libraries = Libraries { complete_types, ..Default::default() };
+    // Only the manual builder compiles embedded SDK declarations. User
+    // programs and multi-file projects still reject host functions.
+    let mut libraries = Libraries {
+        complete_types: program,
+        host_declarations: !program,
+        ..Default::default()
+    };
     let mut module = compile_sources(sources, &mut libraries)?;
     libraries.assets.append(&mut module, false);
     if libraries.external || !libraries.packages.is_empty() {

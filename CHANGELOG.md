@@ -72,7 +72,7 @@
 
 ### Changed
 
-- All 56 [sequence operations](docs/api/seq.md) now use RustV on native, synchronous and compiled WebAssembly targets. The SDK preserves ordered callbacks, first-match searches and stable merges. `seq.generate` checks that the entire list fits before calling user code.
+- All 56 [sequence operations](docs/api/seq.md) share RustV implementations across the native SDK, synchronous hosts, compiled WebAssembly and the playground. Large groups in the playground use compiled RustV while preserving callback order. `seq.generate` checks that the entire list fits before calling user code.
 
 - All 60 [option](docs/api/option.md) and [result](docs/api/result.md) functions share RustV implementations across the native SDK, synchronous hosts, compiled WebAssembly and the playground. The playground gains 31 operations and eight runnable guide examples. You can specialize every operation, including stored references such as `option.zip::<text, int>` and `result.err::<text, int>`.
 

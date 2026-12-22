@@ -186,7 +186,13 @@ function typeCheck(vm, value, type, at) {
     }
     const owner = type.prefix && sdkLibrary(type.prefix);
     const local = owner && (owner.records.has(type.name) || owner.enumNames.has(type.name));
-    requireType(value, local ? type.prefix + "." + type.name : type.name, at);
+    if (type.name === TUPLE) {
+        const received = kind(value);
+        const actual = received === TUPLE ? value.fields.size : received;
+        if (type.args.length !== actual) {
+            throw new Diagnostic(at, "expected a tuple with " + tupleSize(type.args.length) + ", received " + actual);
+        }
+    } else requireType(value, local ? type.prefix + "." + type.name : type.name, at);
     if (type.bound?.includes("ord") && ![TUPLE, "option", "result", "array", "list", "set"].includes(type.name) &&
         !ORDERED_SCALARS.has(type.name)) {
         throw new Diagnostic(at, "expected a totally ordered type, received " + type.name);
@@ -222,9 +228,6 @@ function typeCheck(vm, value, type, at) {
     // a generic parameter or a mutable binding. Resolve it against the expected
     // arguments on each check. An empty variant carries no evidence about T.
     if (type.name === TUPLE) {
-        if (type.args.length !== value.fields.size) {
-            throw new Diagnostic(at, "expected a tuple with " + tupleSize(type.args.length) + ", received " + value.fields.size);
-        }
         type.args.forEach((field, i) => typeCheck(vm, value.fields.get(String(i)), field, at));
     }
     if (value?.schema) {

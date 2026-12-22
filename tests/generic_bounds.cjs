@@ -113,6 +113,10 @@ for (const body of [
     assert.doesNotMatch(output.stdout || "", /unexpected callback/, body);
 }
 for (const [source, expected] of [
+    ['use std seq; fn main() { let p = seq.partition([7], |x| x > 2); let same = p == p; }',
+        /seq\.Partition needs an eq or copy/],
+    ['use std seq; fn main() { let p: option<seq.Partition<int>> = none(); let same = p == p; }',
+        /seq\.Partition needs an eq or copy/],
     [readings + 'fn main() { let a = some(Reading("x")); let same = a == a; }', /Reading needs an eq or copy/],
     [readings + 'fn main() { let a: option<Reading> = none(); let same = a == a; }', /Reading needs an eq or copy/],
     [readings + 'fn main() { let a: option<list<Reading>> = none(); let same = a != a; }', /Reading needs an eq or copy/],

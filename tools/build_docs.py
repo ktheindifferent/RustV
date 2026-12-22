@@ -435,6 +435,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "pcm": [(ROOT / "core/pcm.rv").read_text()],
                  "resample": [(ROOT / "core/resample.rv").read_text()],
                  "result": [(ROOT / "core/result.rv").read_text()],
+                 "seq": [(ROOT / "core/seq.rv").read_text()],
                  "tween": [(ROOT / "core/tween.rv").read_text()]}
     header.append("const RUSTV_LIBRARIES = " + helper_tokens(libraries, wasm) + ";")
     return "\n".join(header + [(ROOT / "playground" / (name + ".js")).read_text() for name in PARTS])

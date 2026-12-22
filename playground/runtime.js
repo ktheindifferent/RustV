@@ -13,7 +13,11 @@ class Runtime {
         this.checkedScalarLists = new WeakSet();
         // Empty options and collections cannot reveal their elements at run time.
         // Track declared types for this run without keeping the values alive.
-        this.noEquality = program.noEquality;
+        this.noEquality = new Set(program.noEquality);
+        for (const prefix of program.modules) {
+            if (!Object.hasOwn(RUSTV_LIBRARIES, prefix)) continue;
+            for (const type of sdkLibrary(prefix).noEquality) this.noEquality.add(prefix + "." + type);
+        }
         this.typeHints = this.noEquality.size ? new WeakMap() : null;
         this.depth = 0;
         this.stdout = "";
@@ -273,6 +277,8 @@ class Runtime {
                     }
                 });
                 if (this.program.prefix === "grid") value = gridTraversal(this, name, args, at);
+                if (this.program.prefix === "seq") value = sequenceOperation(this, name, args, scope, at);
+                if (value === undefined && !fn.body) throw new Diagnostic(at, "unavailable SDK helper " + name);
                 if (value === undefined) value = this.block(fn.body, scope, fn);
             } catch (signal) {
                 if (!(signal instanceof ReturnValue)) throw signal;
@@ -339,8 +345,11 @@ class Runtime {
     declaredResult(name, scope) {
         const local = scope.lookup(name);
         if (local?.type?.name === "fn") return local.type.result;
-        if (this.program.records.has(name)) return {name, args: []};
-        if (this.program.variants.has(name)) return {name: name.split("::")[0], args: []};
+        if (this.program.records.has(name) || this.program.variants.has(name)) {
+            const owner = name.split("::")[0];
+            const params = this.program.dataGenerics.get(owner) || [];
+            return {name: owner, args: params.map(({bound}) => typeVariable(bound))};
+        }
         const fn = this.program.functions.get(name);
         if (fn && !fn.generics.length) return fn.result;
     }

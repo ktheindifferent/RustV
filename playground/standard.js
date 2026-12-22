@@ -739,7 +739,6 @@ function standard(vm) {
     def("encoding.text", "bytes", bytes => {
         try { return ok(decode.decode(bytes)); } catch { return err("invalid UTF-8"); }
     });
-    sequenceBindings(vm, def);
     lanternBindings(vm, def);
     gameBindings(vm, def);
     fontBindings(vm, def);
