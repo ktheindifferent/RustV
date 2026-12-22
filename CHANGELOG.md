@@ -8,6 +8,8 @@
 
 ### Added
 
+- Portable Rust hosts and program manifests can [select precompiled crates](docs/portable-sdk.md#compile-a-rust-host) by exact version or full archive suffix. Use `sdk-crates --versions` or `sdk-crates --variants` to list the choices.
+
 - Multiple synchronous modules in one Rust crate can [share a runtime](docs/embedded.md#share-a-runtime-across-modules) with `--export-runtime`, `--use-root-runtime` and `--use-runtime crate::group::rustv`. Lists, maps and sets pass between modules directly. Invalid paths and Rust keywords are rejected before writing output.
 
 - Synchronous modules can [parse numeric IPv4 and IPv6 addresses](docs/api/url.md#read-a-numeric-address) with `url.ip` and convert [UTF-16 text and positions](docs/api/unicode.md#convert-utf-16-positions). Both work in a standalone Rust host.
