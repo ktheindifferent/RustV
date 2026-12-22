@@ -149,6 +149,8 @@
 
 ### Fixed
 
+- The optional [HTTP client](docs/portable-sdk.md#add-the-http-client) shares the SDK's runtime on macOS. This fixes a panic on the first download in development kits with ZIP support.
+
 - When a string ends before its closing quote, all three compiler stages report the first bad escape at the string’s source location. Later stages use RustV to decode ASCII and Unicode escapes in strings, byte literals and interpolated text.
 
 - The [gzip reader](docs/api/gzip.md) again enforces the 65,535-byte limits on filenames and comments. Errors distinguish truncated input, malformed headers and checksum failures. An invalid DEFLATE distance now returns `corrupt deflate stream` immediately. Check the error result if you previously matched a later checksum or end-of-file error.

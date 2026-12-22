@@ -235,7 +235,9 @@ values and the host clock. Hyper still needs the `httpdate` archive.
 Run `python3 tests/http_retry.py` for all compiler stages and the fixed-clock
 calendar and policy cases. For real waits against a local peer use
 `make build/gitbox && python3 tests/gitbox_discovery.py build/gitbox`.
-Also exercise the [optional HTTP client](portable-linking.md#optional-http-client).
+Also exercise the [optional HTTP client](portable-linking.md#optional-http-client)
+after changing portable dependencies. Cargo feature unification can change
+which Tokio runtime the transport uses even when its source is unchanged.
 
 ### Byte search
 

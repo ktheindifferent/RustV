@@ -106,6 +106,7 @@ def verify(kit, primary, dist, work):
         call("sdk", "add", "http", "--from", invalid, error="SHA-256 mismatch")
         assert not folder.exists() and not list(components.glob(".rustv-*"))
         call("sdk", "add", "http", "--from", dist)
+    assert not list((folder / "deps").glob("libtokio-*.rlib")), "HTTP must use the kit's Tokio runtime"
     assert "http  installed" in call("sdk", "list")
     call("sdk", "add", "http", "--from", work / "does not exist")
     assert "Verified installed HTTP" in call("sdk", "verify", "http")

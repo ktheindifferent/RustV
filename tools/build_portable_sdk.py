@@ -131,13 +131,8 @@ def portable_packages():
     yield from sorted(sdk_packages.PORTABLE)
 
 
-def install_libraries(sdk, target, env, packages, *, data_libs=False, headless=False):
-    directory = BUILD / "portable-target"
-    deps = sdk / "stdlib-deps"
-    deps.mkdir()
-    versions = {}
-    if packages:
-        (sdk / "packages").mkdir()
+def library_options(packages, *, data_libs=False, headless=False):
+    """Select the same base Cargo features for the kit and any runtime extensions."""
     selected = [arg for name in sorted(packages) for arg in ("-p", name)]
     if "zip_writer" in packages:
         selected.extend(["--features", "rustv_modules/portable-zip"])
@@ -145,6 +140,17 @@ def install_libraries(sdk, target, env, packages, *, data_libs=False, headless=F
         selected.extend(["--features", "rustv_modules/graphics"])
     if data_libs:
         selected.extend(["--features", "rustv_modules/portable-data"])
+    return selected
+
+
+def install_libraries(sdk, target, env, packages, *, data_libs=False, headless=False):
+    directory = BUILD / "portable-target"
+    deps = sdk / "stdlib-deps"
+    deps.mkdir()
+    versions = {}
+    if packages:
+        (sdk / "packages").mkdir()
+    selected = library_options(packages, data_libs=data_libs, headless=headless)
     # Cargo reports host build dependencies alongside the target's libraries.
     # Only proc macros run on the host when compiling applications.
     for event in cargo_events("stdlib/Cargo.toml", directory, env, "-p", "rustv_modules",

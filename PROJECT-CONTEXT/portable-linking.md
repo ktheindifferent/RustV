@@ -163,6 +163,11 @@ Rustls configuration of reqwest 0.13. `tools/build_http_component.py`
 collects Cargo's additional target artifacts by exact filename. Never
 replace a base library to install a component. The driver adds the extra
 search path and tracks it in the link cache only for HTTP imports.
+Keep the shared `library_options` in `tools/build_portable_sdk.py`. Dropping
+`portable-zip` from the HTTP build changed the macOS `libc` feature set
+and linked a second Tokio whose reactor was never entered. Check the
+target Tokio filename against the kit before packaging. Run
+`python3 tests/sdk_package_list.py` for a mismatched runtime fixture.
 `tools/target_matrix.py` extracts the client subset. The server remains
 full-only. Check `tests/capabilities.py` for target behavior and
 `tests/http_client.py` for streaming, cancellation, deadlines and limits.

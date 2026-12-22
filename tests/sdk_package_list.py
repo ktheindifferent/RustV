@@ -15,6 +15,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
+import build_http_component
 import check_staged_sdk
 from docs_api import SDK_PACKAGES
 from docs_guides import GROUPS
@@ -23,6 +24,25 @@ from sdk_packages import GUIDES, PORTABLE, RELEASE, WORKSPACE, declarations
 
 
 class PackageList(unittest.TestCase):
+    def test_http_keeps_base_features_and_rejects_a_second_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            host = "aarch64-apple-darwin"
+            generated = root / "portable-generated" / host
+            generated.mkdir(parents=True)
+            (generated / "scanner.rs").touch()
+            base = root / "stdlib-deps"
+            base.mkdir()
+            (base / "libtokio-base.rlib").touch()
+            other = root / "portable-target" / host / "debug/deps/libtokio-other.rlib"
+            event = dict(reason="compiler-artifact", target=dict(name="tokio"), filenames=[other])
+            with patch.object(build_http_component, "BUILD", root), \
+                 patch.object(build_http_component, "cargo_events", return_value=[event]) as build:
+                with self.assertRaisesRegex(ValueError, "libtokio-other.*libtokio-base"):
+                    build_http_component.libraries(root, host, root)
+            for feature in ("graphics", "portable-data", "portable-zip", "portable-http"):
+                self.assertIn(f"rustv_modules/{feature}", build.call_args.args)
+
     def test_lesson_runtime_uses_only_its_declared_files(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory).resolve()

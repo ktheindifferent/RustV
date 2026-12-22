@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from build_portable_sdk import BUILD, ROOT, cargo_events
+from build_portable_sdk import BUILD, ROOT, cargo_events, library_options
 from package_portable_release import HOSTS, add_notices
 from sdk_component import dependency, distribute
 import sdk_packages
@@ -25,11 +25,13 @@ def libraries(kit, host, stage):
     added = stage / "deps"
     added.mkdir()
     base = kit / "stdlib-deps"
-    selected = [arg for name in sorted(sdk_packages.RELEASE) for arg in ("-p", name)]
-    features = "rustv_modules/graphics,rustv_modules/portable-data,rustv_modules/portable-http"
+    # Even unrelated features can change Tokio's dependencies on one platform.
+    # A second Tokio would look for its own thread-local runtime at first use.
+    selected = library_options(sdk_packages.RELEASE, data_libs=True)
+    runtime = dependency(kit, "tokio").name
     extra = {}
     for event in cargo_events("stdlib/Cargo.toml", directory, env, "-p", "rustv_modules",
-                              *selected, "--no-default-features", "--features", features,
+                              *selected, "--no-default-features", "--features", "rustv_modules/portable-http",
                               "--target", host):
         if event["reason"] == "build-script-executed" and "-windows-" in host:
             for search in event["linked_paths"]:
@@ -45,6 +47,8 @@ def libraries(kit, host, stage):
             continue
         for file in map(Path, event["filenames"]):
             if file.suffix == ".rlib" and file.is_relative_to(directory / host):
+                if name == "tokio" and file.name != runtime:
+                    raise ValueError(f"HTTP client requires {file.name} but the kit has {runtime}")
                 if name in {"reqwest", "hyper"}:
                     extra[name] = file
             elif ("proc-macro" not in event["target"]["kind"]
