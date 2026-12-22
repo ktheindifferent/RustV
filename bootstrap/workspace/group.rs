@@ -88,6 +88,7 @@ impl Project {
         &self,
         library: bool,
         report: Option<&super::super::source_diagnostics::Report>,
+        target: Option<super::super::capabilities::Target>,
     ) -> Result<()> {
         let files: Vec<_> = self
             .files
@@ -100,6 +101,7 @@ impl Project {
             None,
             report,
             &self.packages,
+            target,
         )
     }
 }
@@ -199,13 +201,14 @@ impl Group {
         Ok(Some(current))
     }
 
-    pub fn check(&self, fast: bool, library: bool, cache: Option<&Path>) -> Result<()> {
+    pub fn check(&self, fast: bool, library: bool, cache: Option<&Path>,
+                 target: Option<super::super::capabilities::Target>) -> Result<()> {
         if fast && cache.is_some() {
             return Err("--incremental-dir applies to full checks. Omit it for --fast".into());
         }
         self.each("Checking", |project| {
             if fast {
-                return project.source_check(library, None);
+                return project.source_check(library, None, target);
             }
             let library = library || project.library_entry();
             let mut args = vec![OsString::from("check")];

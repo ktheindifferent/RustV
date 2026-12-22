@@ -16,28 +16,17 @@ def modules():
 
 
 def target_profiles(api):
-    """Read the driver's actual import lists for the offline project view."""
-    portable = (ROOT / "bootstrap/targets.rs").read_text()
-    web = (ROOT / "bootstrap/web.rs").read_text()
-    known = set(modules())
-
-    def names(source, start, end):
-        body = source.partition(start)[2].partition(end)[0]
-        found = re.findall(r'"([a-z_]+)"', body)
-        if not found or not set(found) <= known or len(set(found)) != len(found):
-            raise ValueError(f"check the SDK module list at {start}")
-        return sorted(found)
-
-    # The JSON module is portable. Only its optional zstd snapshots need full.
-    snapshots = ["json.read_zstd", "json.store_zstd"]
-    if not set(snapshots) <= {item["name"] for item in api}:
-        raise ValueError("check JSON snapshot call availability")
-    return {
-        "full": names(portable, "fn supports(module:", "\n}"),
-        "graphics": names(portable, "const GRAPHICS:", "];"),
-        "compiledWeb": names(web, "const MODULES:", "];"),
-        "fullCalls": snapshots,
-    }
+    """Attach the same target support the compiler reports for each call."""
+    from target_matrix import TARGETS, profiles, read
+    calls = {name: (mask, requirement) for kind, name, mask, requirement in read() if kind == "call"}
+    for item in api:
+        if item["name"] not in calls:
+            raise ValueError(f"update bootstrap/capabilities.api for {item['name']}")
+        mask, requirement = calls[item["name"]]
+        item["targets"] = [target for target, flag in zip(TARGETS, mask, strict=True) if flag != "-"]
+        if requirement != "-":
+            item["requires"] = requirement
+    return profiles()
 
 
 def split_args(args):

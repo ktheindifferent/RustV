@@ -59,6 +59,43 @@ The report uses constraints from the entire function. If `let pending = none();`
 
 Text output gives the path, line, column, name and type. JSON output has `format` set to `rustv-types-v1` and an array of `bindings`. Each binding contains `path`, `line`, `column`, `name`, `type`, `start` and `end`. Lines and Unicode character columns start at one. The byte offsets start at zero and exclude the end of the identifier. A failed check prints the diagnostic and returns no bindings.
 
+## Check a target before building
+
+Use `--for` to check imports, individual calls and language features. The
+compiler reports a source location and an alternative when a target lacks
+an operation. The check reads RustV sources without invoking the backend.
+Use `--json` with the same command for structured diagnostics.
+
+```sh
+rustv check --fast --for portable ./app
+rustv check --fast --for installed ./app
+rustv check --fast --for web --json ./app
+rustv capabilities url.ip
+rustv capabilities --json fixed-arrays
+```
+
+| Profile | What it checks |
+| --- | --- |
+| `installed` | This driver's SDK profile, installed packages and native Lantern engine |
+| `full` | Full native SDK with the Lantern component |
+| `portable` | Base portable SDK with graphics and without optional components |
+| `sync` | Synchronous host imports and calls for `emit-sync` |
+| `web` | Compiled WebAssembly calls, including the in-memory CSV operations |
+| `playground` | The interpreter's calls and syntax, including fixed arrays |
+
+For example, `url.ip` works on all five profiles. Use the full or portable
+native SDK for `url.parse`. Use `rustv capabilities --json` for the complete
+list. The `targets` field names compatible profiles, `requires` identifies
+additional components and `installed` reports support in this installation.
+A normal `check --fast` without a profile remains usable with a standalone
+compiler. A target check does not link the application, verify a custom
+Rust host or run the playground's resource limits.
+
+In the VS Code extension set `rustv.server.target` to a profile to check
+unsaved edits. Clear the setting to resume target-independent checking.
+Other clients can start `rustv lsp --stdio --for playground`. Hover over
+a library call for its targets, even when the manual is unavailable.
+
 ## RustV projects
 
 In 0.0.8, `rustv new garden` creates `RustV.toml` and `main.rv`. Choose `rustv new --lib music` for a library with `lib.rv` or `rustv new --lantern --template garden song` for a game. The commands below use the SDK on PATH. From a checkout, build with `make compiler` and add its `build` directory to PATH.

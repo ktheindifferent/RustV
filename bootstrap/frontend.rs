@@ -65,8 +65,11 @@ pub(super) fn source_check(
     buffers: Option<&Buffers>,
     report: Option<&Report>,
     ownership: &super::package_scope::Packages,
+    target: Option<super::capabilities::Target>,
 ) -> Result<()> {
     let mut libraries = options(library);
+    libraries.target = target;
+    libraries.synchronous = target.is_some_and(|t| t.sync());
     libraries.ownership = ownership.clone();
     compile_with_report(&load(args, buffers)?, &mut libraries, report)?;
     entry_point(library, &libraries)?;
@@ -261,6 +264,7 @@ impl Edit {
 
 #[derive(Default)]
 pub(super) struct Session {
+    pub target: Option<super::capabilities::Target>,
     clean: BTreeMap<PathBuf, Snapshot>,
     ownership: super::package_scope::Packages,
     pub reused: usize,
@@ -333,6 +337,8 @@ impl Session {
             tokens.push(file);
         }
         let mut libraries = options(library);
+        libraries.target = self.target;
+        libraries.synchronous = self.target.is_some_and(|t| t.sync());
         libraries.ownership = ownership.clone();
         compile_tokens(&files, &mut libraries, tokens, report)?;
         entry_point(library, &libraries)?;

@@ -158,6 +158,7 @@ fn compile(
         origins: super::diagnostics::Sources::enabled(),
         complete_types: true,
         compiled_web: true,
+        target: Some(super::capabilities::Target::named("web")?),
         ..Default::default()
     };
     let mut code = String::from(ENTRY);

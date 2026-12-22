@@ -533,6 +533,16 @@ function api(target = "", section = "", options = "") {
             breadcrumb(module) + '<h1>' + title + '</h1><div class="api-meta"><span>' + html(apiPlatform(entry)) + '</span>' +
             (entry.browser ? '<a href="#guide/playground/understand-the-browser-target">' + icon("play") +
                 'Playground</a>' : '') + '</div>' +
+            '<p class="api-note">Targets include ' + entry.targets.map(name => html(({
+                full: "full SDK", portable: "portable SDK", sync: "synchronous hosts",
+                web: "compiled WebAssembly", playground: "playground"
+            })[name])).join(", ") + '.' +
+            ({
+                lantern: ' Native builds need the Lantern component.',
+                graphics: ' Native builds need a graphics-enabled SDK.',
+                package: ' Choose an SDK containing this package.',
+                host: ' Supply this call in the host application.'
+            }[entry.requires] || '') + '</p>' +
             '<div class="api-intro">' + entry.description + '</div>' +
             '<div class="api-declaration"><div><code>' + (statement ? html(statement) : "No import required") + '</code>' +
             (statement ? '<button data-action="import" title="Copy import" aria-label="Copy import">' + icon("copy") + '</button>' : "") +

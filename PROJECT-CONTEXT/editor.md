@@ -119,9 +119,11 @@ installed SDK on every host.
 
 `docs/targets.js` scans current source tabs, including unsaved helper edits,
 without executing code. The catalog's `browser` flag comes from actual worker
-operations. `tools/docs_api.py` extracts module lists from the native and
-compiled web drivers. Keep those profiles separate. A browser interpreter
-call can exist outside the compiled Web SDK.
+operations. `tools/docs_api.py` reads `bootstrap/capabilities.api` through
+`tools/target_matrix.py`. A playground call can exist outside the compiled Web SDK.
+Use `rustv lsp --stdio --for MODE` to check unsaved edits against the same
+inventory. The VS Code setting is `rustv.server.target`. Leave it empty for
+ordinary fast source checks. Check hover text with `python3 tests/lsp.py --catalog`.
 
 `docs/highlight.js` resolves aliases per file and keeps UTF-16 positions
 for jumps. The panel shows recognized calls and imports, including dead

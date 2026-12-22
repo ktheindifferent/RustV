@@ -57,6 +57,16 @@ assert.equal(line, 3);
 assert.equal(helper.slice(start, end), "web.get");
 assert.deepEqual(commands(project), ["rustv doctor --quick", "rustv check", "rustv run"]);
 
+const arrays = inspect('fn main() { let a = array[4, 2]; print(int_text(a[0])); }');
+assert.ok(arrays.features.has("fixed-arrays") && !arrays.blockers.size);
+assert.ok(!inspect('fn main() { print("spawn submit();"); } // spawn work();').blockers.size);
+assert.ok(inspect('fn main() { spawn send(); }').blockers.has("spawn"));
+assert.ok(inspect('use std url as uri; fn main() { uri.parse("a"); }').excluded.has("url.parse"));
+assert.ok(!inspect('use std url; fn main() { url.ip("::1"); }').excluded.size);
+assert.ok(inspect('use std csv; csv struct Event(text name);').blockers.has("csv-records"));
+for (const [key, entry] of entries) {
+    assert.equal(entry.browser, entry.targets.includes("playground"), key);
+}
 const mixed = inspect([
     "use std json; use std qr; use std raster; use std sdl;",
     "use sdk zip_writer as box; use rust url as address;",

@@ -103,7 +103,7 @@ async function activate(context) {
         try {
             next = new Client(config.get('server.path'), text => output.append(text), (method, params) => {
                 if (id === serial) publish(method, params);
-            });
+            }, config.get('server.target'));
             const folders = workspace.workspaceFolders?.filter(f => f.uri.scheme === 'file')
                 .map(f => ({ name: f.name, uri: f.uri.toString() }));
             await next.start(folders?.[0]?.uri ?? null, folders);

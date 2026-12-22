@@ -8,6 +8,8 @@
 
 ### Added
 
+- Use `rustv capabilities [--json] [NAME]` to inspect calls, language features and installed modules. `rustv check --for MODE` and `rustv lsp --stdio --for MODE` locate incompatible uses and suggest alternatives. The manual, playground and VS Code extension share the same target information.
+
 - Portable Rust hosts and program manifests can [select precompiled crates](docs/portable-sdk.md#compile-a-rust-host) by exact version or full archive suffix. Use `sdk-crates --versions` or `sdk-crates --variants` to list the choices.
 
 - Multiple synchronous modules in one Rust crate can [share a runtime](docs/embedded.md#share-a-runtime-across-modules) with `--export-runtime`, `--use-root-runtime` and `--use-runtime crate::group::rustv`. Lists, maps and sets pass between modules directly. Invalid paths and Rust keywords are rejected before writing output.

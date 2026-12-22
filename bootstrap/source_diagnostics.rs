@@ -159,7 +159,8 @@ fn check(files: &[std::ffi::OsString]) -> Result<()> {
     let mut args = files.to_vec();
     let report = Report::default();
     let result = (|| {
-        if !take(&mut args, "--fast") || !take(&mut args, "--json") {
+        let target = super::capabilities::Target::take(&mut args)?;
+        if (!take(&mut args, "--fast") && target.is_none()) || !take(&mut args, "--json") {
             return Err("use rustv check --fast --json for structured source diagnostics".into());
         }
         let library = take(&mut args, "--lib");
@@ -171,7 +172,7 @@ fn check(files: &[std::ffi::OsString]) -> Result<()> {
                     package: Some(project.name.clone()),
                     ..Report::default()
                 };
-                let result = project.source_check(library, Some(&member));
+                let result = project.source_check(library, Some(&member), target);
                 if let Err(error) = result {
                     failed = true;
                     if member.entries.borrow().is_empty() {
@@ -199,7 +200,7 @@ fn check(files: &[std::ffi::OsString]) -> Result<()> {
         let packages = workspace::expand(&mut args, None)?
             .map(|p| p.packages)
             .unwrap_or_default();
-        frontend::source_check(&args, library, None, Some(&report), &packages)
+        frontend::source_check(&args, library, None, Some(&report), &packages, target)
     })();
     let diagnostics = report.take(result.as_ref().err().map(String::as_str));
     let required = if report.host.get() { r#","requires":["host"]"# } else { "" };

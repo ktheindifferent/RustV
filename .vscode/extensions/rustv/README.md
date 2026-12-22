@@ -15,6 +15,8 @@ Edit RustV applications and Lantern games in Visual Studio Code. Open any `.rv` 
 2. Open a trusted RustV project and a `.rv` file. Try [the local modules example](https://github.com/ktheindifferent/RustV/tree/main/examples/modules) and jump from `day.score` to its definition.
 3. After switching compilers choose **RustV: Restart Language Server**. Check the RustV output channel if the compiler is unavailable.
 
+Set `rustv.server.target` to `installed`, `full`, `portable`, `sync`, `web` or `playground` to highlight incompatible imports, calls and language features as you edit. Restart the language server after changing the target. The default empty value checks the source without selecting a target.
+
 Keep the SDK directory intact. The server uses local files, the manifest reader and the compiler to verify project edits. A matching SDK manual adds descriptions to standard calls. It does not run your program or Cargo build scripts. Check projects with external Rust imports explicitly from a terminal. Syntax highlighting works with the server disabled, including in restricted mode.
 
 ## Make a Lantern game

@@ -511,11 +511,24 @@ impl Declarations {
         &self,
         checks: Checks,
         native_core: Option<&std::collections::HashSet<String>>,
+        profile: Option<super::capabilities::Target>,
         mut report: impl FnMut(usize, String) -> bool,
     ) {
         for (mut offset, usage) in checks.0 {
             // A local definition, including one later in the file, can
             // share a name with a native-only prelude function.
+            if let Some(profile) = profile {
+                if let Usage::Value { target, fields: Fields::Positional(_), .. }
+                    | Usage::Callback(target, _) = &usage
+                {
+                    if !self.functions.contains_key(target) {
+                        if let Some(message) = profile.check("call", target) {
+                            report(offset, message);
+                            return;
+                        }
+                    }
+                }
+            }
             if let Some(native) = native_core {
                 if let Usage::Value { target, fields: Fields::Positional(_), .. }
                     | Usage::Callback(target, _) = &usage

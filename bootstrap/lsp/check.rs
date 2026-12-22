@@ -2,7 +2,7 @@
 //! Debounce diagnostics on a single worker. An isolated frontend process
 //! retains the most recent successful check. Verification of edits still
 //! uses a fresh full compiler. Neither process writes to the source tree.
-use super::super::{package_scope::Packages, EditorSnapshot};
+use super::super::{capabilities::Target, package_scope::Packages, EditorSnapshot};
 use super::{
     driver_path,
     index::{Document, Index},
@@ -170,9 +170,10 @@ pub(super) fn run_snapshot(body: &str, types: bool) -> Result<std::process::Outp
     Ok(output)
 }
 
-pub(super) fn stream() -> Result<()> {
+pub(super) fn stream(target: Option<Target>) -> Result<()> {
     let mut input = std::io::stdin().lock();
     let mut session = super::super::frontend::Session::default();
+    session.target = target;
     while let Some(data) = protocol::read_limit(&mut input, LIMIT)? {
         let snapshot = decode(&data)?;
         let args: Vec<_> = snapshot
@@ -207,9 +208,10 @@ struct Frontend {
 }
 
 impl Frontend {
-    fn start() -> Result<Self> {
+    fn start(target: Option<Target>) -> Result<Self> {
         let mut child = Command::new(driver_path()?)
             .args(["lsp", "--check-stream"])
+            .args(target.into_iter().flat_map(|t| ["--for", t.name()]))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -232,10 +234,11 @@ impl Drop for Frontend {
     }
 }
 
-fn check(index: &Index, frontend: &mut Option<Frontend>, reports: &mut Reports) -> Result<()> {
+fn check(index: &Index, frontend: &mut Option<Frontend>, reports: &mut Reports,
+         target: Option<Target>) -> Result<()> {
     // Standard packages travel in the same catalog as the editor. Keep
     // custom packages on the full check path and never start Cargo here.
-    if index.files.values().any(|doc| {
+    if target.is_none() && index.files.values().any(|doc| {
         doc.names.windows(3).any(|words| {
             words[0] == "use"
                 && (words[1] == "rust"
@@ -251,7 +254,7 @@ fn check(index: &Index, frontend: &mut Option<Frontend>, reports: &mut Reports) 
     }
     let body = encode(index)?;
     if frontend.is_none() {
-        *frontend = Some(Frontend::start()?);
+        *frontend = Some(Frontend::start(target)?);
     }
     let reply = frontend.as_mut().unwrap().request(&body);
     if reply.is_err() {
@@ -427,7 +430,7 @@ pub(super) struct Checker {
 }
 
 impl Checker {
-    pub fn start() -> Result<Self> {
+    pub fn start(target: Option<Target>) -> Result<Self> {
         let state = Arc::new(Updates::default());
         let shared = state.clone();
         let worker = std::thread::Builder::new()
@@ -450,7 +453,7 @@ impl Checker {
                         }
                         let index = Index::refresh(path, &open, &mut documents);
                         seen.extend(index.paths.iter().cloned());
-                        if let Err(e) = check(&index, &mut frontend, &mut reports) {
+                        if let Err(e) = check(&index, &mut frontend, &mut reports, target) {
                             eprintln!("rustv lsp: {e}");
                         }
                         refreshed.extend(index.files);
