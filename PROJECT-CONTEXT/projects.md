@@ -131,6 +131,23 @@ alias handling and failures before publication.
 - `bootstrap/testing.rs` discovers functions through the shared token scanner. The compiler accepts a generated entry point only through the internal `run_args` call. The harness runs one child per case at the package root. Keep ordinary build caches separate from test executables. Run `python3 tests/test_runner.py build/rustv1` for examples, process isolation, dependency selection and benchmarks. The installed SDK check also exercises the library starter.
 - Only test executables receive assertion locations. `bootstrap/parser.rs` records the original token before resolving an alias. `bootstrap/source_sites.rs` converts token offsets to Unicode columns per file for test assertions and explicit error sites. The installed panic hook in `bootstrap/test_assertions.rs` looks up the current assertion only while its future is polled. Keep the default panic report for other failures and `RUSTV_RAW_ERRORS=1`. Check `tests/test_runner.py` and `tests/lesson_checks.py` for cross-file assertions and downloaded exercises.
 
+### Cargo dependency locks
+
+The explicit `project generate-lockfile` command in `tools/rust-import/src/project.rs` resolves dependencies with the workspace staging guard held. It publishes only the generated root Cargo.lock into the source tree, including for projects without a RustV.toml. Pending files use the reserved `.rustv-Cargo.lock-` prefix in the project root so publication stays on the destination filesystem; Cargo staging excludes them. An initially absent lock is published without replacement using exclusive rename on Linux, macOS and Windows, with hard-link fallback on Unix; an existing lock is rechecked immediately before replacement (external writers are not locked). Temporary builds and reusable staging share manifest path rebasing and workspace boundaries, and all Cargo actions use the source working directory for Cargo configuration. Non-UTF-8 root names use synthetic staging names and relative Cargo paths; a temporary build needs a UTF-8 target directory. Keep the Cargo argument list narrow so callers cannot redirect the resolver to a different manifest. Run `python3 tests/native_project.py build/rustv1` for successful generation, resolution errors, native siblings and locked rebuilds. Include the lockfile tests in strict lint checks with `cargo clippy --locked --manifest-path tools/rust-import/Cargo.toml --target-dir build/rust-import-target --all-targets -- -D warnings`.
+
+On x86-64 and ARM64 Linux musl, exclusive publication invokes the kernel's
+`renameat2` syscall because musl may not export the libc wrapper. Other musl
+architectures use the no-replace hard-link fallback. Run `cargo test --locked
+--manifest-path tools/rust-import/Cargo.toml --target x86_64-unknown-linux-musl
+project::lockfile_tests` on an x86-64 host with that Rust target installed.
+
+For standalone packages without `RustV.toml` or a Cargo `[workspace]`, the
+generated boundary excludes local path dependencies. This preserves Cargo's
+implicit single-package membership, including duplicate package names and
+dependency dev-dependency resolution. Explicit Cargo and RustV workspaces
+retain their existing membership. `tests/native_project.py` compares a
+native-generated lockfile with standalone generation and locked builds.
+
 ### Mixed Cargo diagnostics
 
 Native project import, emission, verification and staging use
@@ -153,10 +170,10 @@ unit tests cover both paths, including changes in byte offsets and syntax
 errors after a different declaration. Run `cargo test --locked
 --manifest-path tools/rust-import/Cargo.toml`.
 
-Before matching a canonical generated file to its workspace, canonicalize
-the temporary root too. Otherwise short diagnostics on macOS can point at
-the generated Rust files when the system temporary path starts at `/var`.
-The POSIX temporary workspace case uses a directory alias explicitly.
+Canonicalize the temporary root before conversion and before matching a
+generated file to its workspace: a relative `TMPDIR` must survive Cargo's
+working-directory change, and macOS may alias `/var` to `/private/var`.
+`tests/native_project.py` covers relative and aliased temporary directories.
 
 The importer sends `emit-sync --for-cargo` only when staging ordinary RustV files for Cargo and rebuilding their source maps. Cargo checks all staged modules together so a type error in one file cannot mask errors in native siblings. Syntax and declaration failures still block staging. Record right operands in `bootstrap/parser.rs` even when skipping the binary operator loop. `tests/synchronous.py` checks the exact byte spans and verifies that maps leave generated modules unchanged. `project lower`, `verify`, `emit` and direct `emit-sync` keep the RustV inference checks. Run `python3 tests/native_project.py build/rustv1` for temporary and reusable workspaces, short diagnostics at original UTF-8 columns and raw Cargo output.
 

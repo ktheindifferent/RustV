@@ -11,6 +11,7 @@
 - Multiple synchronous modules in one Rust crate can [share a runtime](docs/embedded.md#share-a-runtime-across-modules) with `--export-runtime`, `--use-root-runtime` and `--use-runtime crate::group::rustv`. Lists, maps and sets pass between modules directly. Invalid paths and Rust keywords are rejected before writing output.
 
 - Synchronous modules can [parse numeric IPv4 and IPv6 addresses](docs/api/url.md#read-a-numeric-address) with `url.ip` and convert [UTF-16 text and positions](docs/api/unicode.md#convert-utf-16-positions). Both work in a standalone Rust host.
+- [`rustv1 project generate-lockfile`](docs/native-projects.md#pin-dependencies-before-building) resolves a Cargo-backed project's dependencies and writes its source `Cargo.lock` without compiling packages. Pass `-- --offline` to use the local Cargo cache.
 
 - Development checks compare compiler stages on pushes and pull requests. The six-host SDK suite verifies offline upgrades from both 0.0.4 and 0.0.9, including recovery from a corrupt download, project output and public signatures. The public installers continue to install 0.0.9. The source replay tool compares emitted code and lint reports with a reference compiler as well as across stages.
 
@@ -48,6 +49,11 @@
 - Method calls share a typed RustV representation for checking and translation. The compiler reports `E0599` for missing methods and `E0061` for incorrect argument counts at the method name.
 
 - The editor and `watch check --fast` reuse unrelated functions across record, trait and method edits. The editor waits 2 ms for an isolated change and still groups bursts of typing. The [benchmark tools](docs/toolchain.md#replay-editor-changes) report maximum edit latency and compare 100-file native builds.
+
+### Fixed
+
+- Cargo-backed builds and lockfile generation now agree on local dependency paths, Cargo configuration and workspace membership when staging standalone projects in temporary directories. This covers hidden directories, non-UTF-8 project names on Unix and relative `TMPDIR` paths.
+- Lockfile publication checks for concurrent edits and avoids stale temporary names. It supports cross-filesystem staging and exclusive creation on supported filesystems without hard links, including Linux musl builds without a libc `renameat2` symbol.
 
 ## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-21
 

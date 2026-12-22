@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Exercise the real driver, a native Cargo entry point and a RustV module."""
 from pathlib import Path
+import errno
 import json
 import os
 import shutil
@@ -10,7 +11,7 @@ import tempfile
 
 
 def main(compiler):
-    def project(*args, fail=False, raw=False, stderr=False, jobs=None, temp=None):
+    def project(*args, fail=False, raw=False, stderr=False, jobs=None, temp=None, cwd=None):
         env = os.environ.copy()
         env["RUSTV_RAW_ERRORS"] = "1" if raw else "0"
         if jobs is not None:
@@ -19,7 +20,7 @@ def main(compiler):
             env["TMPDIR"] = str(temp)
         if args[0] == "test":
             env["CARGO_TARGET_DIR"] = str(root / "unrelated cache")
-        run = subprocess.run([compiler, "project", *args], env=env, capture_output=True)
+        run = subprocess.run([compiler, "project", *args], env=env, cwd=cwd, capture_output=True)
         assert (run.returncode != 0) == fail, (args, run.stdout, run.stderr)
         return run.stderr if fail or stderr else run.stdout
 
@@ -27,6 +28,12 @@ def main(compiler):
         root = Path(tree)
         conversion_workers(root, project)
         workspace(root, project)
+        lockfile(root, project)
+        lockfile_paths(root, project)
+        lockfile_standalone(root, project)
+        lockfile_standalone_membership(root, project)
+        if os.name == "posix":
+            lockfile_non_utf8(root, project)
         diagnostics(root, project)
         original = root / "original"
         (original / "src").mkdir(parents=True)
@@ -228,6 +235,183 @@ def diagnostics(root, project):
     assert b"lib.rv:3:21: error[" in mapped and b"Missing" in mapped, mapped
 
 
+def lockfile(root, project):
+    app = root / ".portable app"
+    (app / "src").mkdir(parents=True)
+    manifest = app / "Cargo.toml"
+    package = '[package]\nname="portable"\nversion="0.1.0"\nedition="2021"\n'
+    manifest.write_text(package)
+    # Cargo should only resolve dependencies. A compile would fail immediately.
+    source = app / "src/lib.rv"
+    source.write_text('use rust native;\ncompile_error!("unexpected compilation");\n')
+    lock = app / "Cargo.lock"
+    command = ("generate-lockfile", app, "--", "--offline")
+    stale = app / ".rustv-Cargo.lock-123-0"
+    stale.write_text("stale")
+    project(*command)
+    before = lock.read_bytes()
+    assert b'name = "portable"' in before
+    assert stale.read_text() == "stale"
+    staged = Path(os.fsdecode(project("stage", app)).strip())
+    assert not (staged / stale.name).exists()
+    stamp = lock.stat().st_mtime_ns
+    project(*command)
+    assert lock.stat().st_mtime_ns == stamp
+    project("generate-lockfile", app, "--", "--manifest-path", manifest, fail=True)
+    assert lock.read_bytes() == before
+    # A resolver failure must not replace the source lockfile.
+    manifest.write_text(package + '[dependencies]\nmissing={path="../absent"}\n')
+    project(*command, fail=True)
+    assert lock.read_bytes() == before
+    manifest.write_text(package.replace("0.1.0", "0.2.0"))
+    source.write_text("use rust native;\npub fn count() -> int { 1 }\n")
+    project("generate-lockfile", app)
+    assert b'version = "0.2.0"' in lock.read_bytes()
+    shutil.rmtree(app / ".rustv")
+    project("check", app, "--", "--offline", "--locked")
+    if os.name != "nt":
+        original = root / "actual lockfile"
+        lock.rename(original)
+        lock.symlink_to(original)
+        assert b"regular lockfile" in project(*command, fail=True)
+        assert lock.is_symlink() and b'version = "0.2.0"' in original.read_bytes()
+
+
+def lockfile_paths(root, project):
+    app = root / ".path-app"
+    sibling = root / "native-sibling"
+    inner = app / "inner"
+    for folder, name in [(app, "path_app"), (sibling, "native_sibling"), (inner, "inner")]:
+        (folder / "src").mkdir(parents=True)
+        (folder / "Cargo.toml").write_text(
+            f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2021"\n'
+        )
+    (sibling / "src/lib.rs").write_text("pub const VALUE: u64 = 20;")
+    (inner / "src/lib.rs").write_text("pub const VALUE: u64 = 22;")
+    manifest = app / "Cargo.toml"
+    original = manifest.read_text() + (
+        '[dependencies]\nnative_sibling={path="../native-sibling"}\n'
+        'inner={path="../.path-app/inner"}\n'
+    )
+    manifest.write_text(original)
+    (app / "src/main.rv").write_text(
+        'use rust native;\nfn main() { println!("{}", native_sibling::VALUE + inner::VALUE); }\n'
+    )
+    project("generate-lockfile", app, "--", "--offline")
+    for action in ("check", "build", "test"):
+        project(action, app, "--", "--offline", "--locked")
+    assert project("run", app, "--", "--offline", "--locked", "--quiet") == b"42\n"
+    (app / "RustV.toml").write_text("[workspace]\n")
+    assert project("run", app, "--", "--offline", "--locked", "--quiet") == b"42\n"
+    assert manifest.read_text() == original
+
+
+def lockfile_standalone(root, project):
+    base = root / "standalone-config"
+    app = base / "app"
+    inner = app / "inner"
+    dev = inner / "dev"
+    patched = base / "patched"
+    for folder, name, version in [
+        (app, "standalone_app", "0.1.0"),
+        (inner, "inner_local", "0.1.0"),
+        (dev, "inner_dev", "0.1.0"),
+        (patched, "patched_local", "1.0.0"),
+    ]:
+        (folder / "src").mkdir(parents=True)
+        (folder / "Cargo.toml").write_text(
+            f'[package]\nname="{name}"\nversion="{version}"\nedition="2021"\n'
+        )
+    (base / ".cargo").mkdir()
+    (base / ".cargo/config.toml").write_text(
+        '[patch.crates-io]\npatched_local={path="patched"}\n'
+    )
+    (app / "Cargo.toml").write_text(
+        (app / "Cargo.toml").read_text()
+        + '[dependencies]\ninner_local={path="inner"}\npatched_local="1.0.0"\n[workspace]\n'
+    )
+    (inner / "Cargo.toml").write_text(
+        (inner / "Cargo.toml").read_text() + '[dev-dependencies]\ninner_dev={path="dev"}\n'
+    )
+    for folder in (inner, dev, patched):
+        (folder / "src/lib.rs").write_text("pub fn value() -> u32 { 1 }\n")
+    (app / "src/main.rv").write_text("use rust native;\nfn main() {}\n")
+    project("generate-lockfile", app, "--", "--offline")
+    lock = (app / "Cargo.lock").read_text()
+    assert 'name = "inner_dev"' in lock
+    assert 'name = "patched_local"' in lock
+    for action in ("check", "build", "test", "run"):
+        project(action, app, "--", "--offline", "--locked")
+    if os.name == "posix":
+        (root / "relative-temp").mkdir()
+        for action in ("check", "build", "test", "run"):
+            project(action, app, "--", "--offline", "--locked", temp="relative-temp", cwd=root)
+
+
+def lockfile_standalone_membership(root, project):
+    app = root / "standalone-membership"
+    for folder, name, version in [
+        (app, "membership_app", "0.1.0"),
+        (app / "vendor/one", "duplicate", "1.0.0"),
+        (app / "vendor/two", "duplicate", "2.0.0"),
+        (app / "vendor/dev", "only_dev", "0.1.0"),
+    ]:
+        (folder / "src").mkdir(parents=True)
+        (folder / "Cargo.toml").write_text(
+            f'[package]\nname="{name}"\nversion="{version}"\nedition="2021"\n'
+        )
+        (folder / "src/lib.rs").write_text("pub fn value() -> u32 { 1 }\n")
+    manifest = app / "Cargo.toml"
+    manifest.write_text(
+        manifest.read_text() + '[dependencies]\n'
+        'one={package="duplicate",path="vendor/one"}\n'
+        'two={package="duplicate",path="vendor/two"}\n'
+    )
+    with (app / "vendor/one/Cargo.toml").open("a") as source:
+        source.write('[dev-dependencies]\nonly_dev={path="../dev"}\n')
+    (app / "src/lib.rs").unlink()
+    (app / "src/main.rs").write_text("fn main() {}\n")
+    subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=app, check=True)
+    original = (app / "Cargo.lock").read_text()
+    assert 'name = "only_dev"' not in original
+    (app / "src/main.rs").unlink()
+    (app / "src/main.rv").write_text("use rust native;\nfn main() {}\n")
+    for action in ("check", "build", "test", "run"):
+        project(action, app, "--", "--offline", "--locked")
+    project("generate-lockfile", app, "--", "--offline")
+    assert (app / "Cargo.lock").read_text() == original
+    project("check", app, "--", "--offline", "--locked")
+
+
+def lockfile_non_utf8(root, project):
+    app = root / os.fsdecode(b"non-utf8-\xff")
+    try:
+        app.mkdir()
+    except OSError as err:
+        if err.errno == errno.EILSEQ:
+            return
+        raise
+    (app / "src").mkdir()
+    (app / "Cargo.toml").write_text(
+        '[package]\nname="non_utf8"\nversion="0.1.0"\nedition="2021"\n'
+    )
+    (app / "src/main.rv").write_text("use rust native;\nfn main() {}\n")
+    project("generate-lockfile", app, "--", "--offline")
+    assert b'name = "non_utf8"' in (app / "Cargo.lock").read_bytes()
+    project("check", app, "--", "--offline", "--locked", "--target-dir", root / "utf8-target")
+    sibling = root / "utf8-sibling"
+    (sibling / "src").mkdir(parents=True)
+    (sibling / "Cargo.toml").write_text(
+        '[package]\nname="utf8_sibling"\nversion="0.1.0"\nedition="2021"\n'
+    )
+    (sibling / "src/lib.rs").write_text("pub fn value() -> u32 { 1 }\n")
+    with (app / "Cargo.toml").open("a") as manifest:
+        manifest.write('[dependencies]\nutf8_sibling={path="../utf8-sibling"}\n')
+    project("generate-lockfile", app, "--", "--offline")
+    assert b'name = "utf8_sibling"' in (app / "Cargo.lock").read_bytes()
+    project("check", app, "--", "--offline", "--locked", "--target-dir", root / "utf8-target")
+
+
 def workspace(root, project):
     app = root / "app with spaces"
     library = root / "score"
@@ -262,6 +446,13 @@ def workspace(root, project):
     # A dependency resolution in the generated tree survives new stages.
     assert (first / "Cargo.lock").is_file()
     assert not (app / "Cargo.lock").exists()
+    project("generate-lockfile", app, "--", "--offline")
+    assert b'name = "score"' in (app / "Cargo.lock").read_bytes()
+    assert (app / "Cargo.lock").read_bytes() == (first / "Cargo.lock").read_bytes()
+    assert not (library / "Cargo.lock").exists()
+    assert manifest.read_text() == sibling
+    assert not (app / "src/main.rs").exists()
+    (app / "Cargo.lock").unlink()
     project("check", app, "--", "--offline", "--locked")
     lock_contents = (first / "Cargo.lock").read_bytes()
     (app / "Cargo.lock").write_bytes(b"# supplied by the project\n" + lock_contents)

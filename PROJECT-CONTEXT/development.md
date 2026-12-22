@@ -71,6 +71,8 @@ The following measurements used both source trees with rustc 1.99.0-nightly and 
 
 The executables measured 5,749,296 bytes on 0.0.9 and 6,267,960 bytes on development. The initial version of source tracing produced 6,944,736 bytes. For functions with no suspension point, keep the frame on the stack. When the generated body can suspend, pin the future at the call site and install a fresh frame for each poll. Recheck panic locations and task migration with `python3 tests/runtime_sites.py`.
 
+The development driver adds [Cargo dependency locks](projects.md#cargo-dependency-locks) for Cargo-backed projects. Check the importer tests and `python3 tests/native_project.py build/rustv1` when changing workspace staging or lockfile publication.
+
 ## 0.0.9 release
 
 The Unix installer and documented download command put `curl -q` first to ignore user curl configuration that could weaken transport verification. The installer also removes `TAR_OPTIONS` in its extraction subprocess. `python3 tests/installer_download.py` checks both without network access.

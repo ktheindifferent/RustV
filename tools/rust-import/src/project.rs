@@ -20,11 +20,13 @@ const HELP: &str = "rustv1 project import SOURCE -o NEW_DIRECTORY
 rustv1 project emit PROJECT -o NEW_DIRECTORY [--modules-only]
 rustv1 project verify PROJECT
 rustv1 project stage PROJECT
+rustv1 project generate-lockfile PROJECT [-- --offline]
 rustv1 project prepare PROJECT --pack DIR [PACK_OPTIONS]
 rustv1 project build PROJECT --pack DIR --target-dir OUTPUT [PACK_OPTIONS]
 rustv1 project build|check|test|run PROJECT [-- CARGO_ARGS...]
 rustv1 project translate FILE.rs
 rustv1 project lower FILE.rv";
+const LOCK_PENDING: &str = ".rustv-Cargo.lock-";
 
 pub fn run(args: Vec<OsString>) -> Result<(), String> {
     let action = args.first().and_then(|s| s.to_str()).unwrap_or("help");
@@ -66,6 +68,9 @@ pub fn run(args: Vec<OsString>) -> Result<(), String> {
             let staged = workspace::Stage::prepare(&project)?;
             println!("{}", staged.root.display());
             Ok(())
+        }
+        "generate-lockfile" if args.len() == 2 || args[2..] == ["--", "--offline"] => {
+            generate_lockfile(root, args.len() == 4)
         }
         "prepare" | "build"
             if args.len() > 2
@@ -227,6 +232,14 @@ fn convert(
     };
     let mut paths = Vec::new();
     files(root, Path::new(""), &mut paths)?;
+    if for_cargo {
+        paths.retain(|path| {
+            path.components().count() != 1
+                || !path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with(LOCK_PENDING))
+        });
+    }
     paths.sort();
     let mut translated = 0;
     let mut portable = 0;
@@ -335,6 +348,202 @@ fn convert(
     Ok(())
 }
 
+// Pin the graph that Cargo sees after lowering and rebasing path dependencies.
+// Keep the workspace guard until publication, even without a RustV.toml file.
+fn generate_lockfile(root: &Path, offline: bool) -> Result<(), String> {
+    let project = root
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", root.display()))?;
+    let source = project.join("Cargo.lock");
+    let before = lock_contents(&source)?;
+    let stage = workspace::Stage::prepare(&project)?;
+    let mut cargo = Command::new("cargo");
+    cargo
+        .current_dir(&project)
+        .arg("generate-lockfile")
+        .arg("--manifest-path")
+        .arg(
+            stage
+                .root
+                .strip_prefix(&project)
+                .unwrap_or(&stage.root)
+                .join("Cargo.toml"),
+        );
+    if offline {
+        cargo.arg("--offline");
+    }
+    let status = cargo
+        .status()
+        .map_err(|e| format!("cannot run Cargo: {e}"))?;
+    if !status.success() {
+        return Err(format!("Cargo exited with {status}"));
+    }
+    let resolved = lock_contents(&stage.root.join("Cargo.lock"))?
+        .filter(|data| !data.is_empty())
+        .ok_or("Cargo did not produce a lockfile")?;
+    if lock_contents(&source)? != before {
+        return Err("Cargo.lock changed during resolution. Try again.".into());
+    }
+    if before.as_deref() == Some(resolved.as_slice()) {
+        return Ok(());
+    }
+    publish_lockfile(&project, &source, before.as_deref(), &resolved)
+}
+
+fn publish_lockfile(
+    project: &Path,
+    source: &Path,
+    before: Option<&[u8]>,
+    resolved: &[u8],
+) -> Result<(), String> {
+    let (pending, mut file) = (0..10000)
+        .find_map(|index| {
+            let path = project.join(format!("{LOCK_PENDING}{}-{index}", std::process::id()));
+            match fs::File::create_new(&path) {
+                Ok(file) => Some(Ok((path, file))),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
+                Err(e) => Some(Err(format!("{}: {e}", path.display()))),
+            }
+        })
+        .unwrap_or_else(|| Err("cannot allocate a pending Cargo.lock file".into()))?;
+    let result = (|| -> Result<(), String> {
+        use std::io::Write;
+        if before.is_some() {
+            file.set_permissions(source.metadata().map_err(|e| e.to_string())?.permissions())
+                .map_err(|e| e.to_string())?;
+        }
+        file.write_all(resolved).map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        drop(file);
+        finish_lockfile(&pending, source, before)
+    })();
+    let _ = fs::remove_file(pending);
+    result
+}
+
+fn finish_lockfile(pending: &Path, source: &Path, before: Option<&[u8]>) -> Result<(), String> {
+    if lock_contents(source)?.as_deref() != before {
+        return Err("Cargo.lock changed during resolution. Try again.".into());
+    }
+    if before.is_some() {
+        fs::rename(pending, source)
+    } else {
+        rename_new(pending, source)
+    }
+    .map_err(|e| format!("{}: {e}", source.display()))
+}
+
+#[cfg(any(
+    all(target_os = "linux", not(target_env = "musl")),
+    all(
+        target_os = "linux",
+        target_env = "musl",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    target_os = "macos"
+))]
+fn rename_new(pending: &Path, source: &Path) -> std::io::Result<()> {
+    #[cfg(any(target_os = "macos", not(target_env = "musl")))]
+    use std::ffi::c_char;
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let path = |p: &Path| {
+        CString::new(p.as_os_str().as_bytes())
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL in path"))
+    };
+    let old = path(pending)?;
+    let new = path(source)?;
+    #[cfg(all(target_os = "linux", not(target_env = "musl")))]
+    unsafe extern "C" {
+        fn renameat2(
+            olddir: i32,
+            old: *const c_char,
+            newdir: i32,
+            new: *const c_char,
+            flags: u32,
+        ) -> i32;
+    }
+    #[cfg(all(target_os = "linux", target_env = "musl"))]
+    unsafe extern "C" {
+        fn syscall(number: std::ffi::c_long, ...) -> std::ffi::c_long;
+    }
+    #[cfg(target_os = "macos")]
+    unsafe extern "C" {
+        fn renamex_np(old: *const c_char, new: *const c_char, flags: u32) -> i32;
+    }
+    // Both paths are NUL-terminated and remain alive for the system call.
+    #[cfg(all(target_os = "linux", not(target_env = "musl")))]
+    let result = unsafe { renameat2(-100, old.as_ptr(), -100, new.as_ptr(), 1) };
+    #[cfg(all(target_os = "linux", target_env = "musl", target_arch = "x86_64"))]
+    let result = unsafe { syscall(316, -100, old.as_ptr(), -100, new.as_ptr(), 1u32) };
+    #[cfg(all(target_os = "linux", target_env = "musl", target_arch = "aarch64"))]
+    let result = unsafe { syscall(276, -100, old.as_ptr(), -100, new.as_ptr(), 1u32) };
+    #[cfg(target_os = "macos")]
+    let result = unsafe { renamex_np(old.as_ptr(), new.as_ptr(), 4) };
+    if result == 0 {
+        Ok(())
+    } else {
+        let error = std::io::Error::last_os_error();
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            Err(error)
+        } else {
+            fs::hard_link(pending, source)
+        }
+    }
+}
+
+#[cfg(windows)]
+fn rename_new(pending: &Path, source: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn MoveFileW(old: *const u16, new: *const u16) -> i32;
+    }
+    let path = |p: &Path| -> std::io::Result<Vec<u16>> {
+        let mut wide: Vec<_> = p.as_os_str().encode_wide().collect();
+        if wide.contains(&0) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "NUL in path",
+            ));
+        }
+        wide.push(0);
+        Ok(wide)
+    };
+    let old = path(pending)?;
+    let new = path(source)?;
+    // MoveFileW does not replace an existing destination.
+    if unsafe { MoveFileW(old.as_ptr(), new.as_ptr()) } != 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(any(
+    all(target_os = "linux", not(target_env = "musl")),
+    all(
+        target_os = "linux",
+        target_env = "musl",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    target_os = "macos",
+    windows
+)))]
+fn rename_new(pending: &Path, source: &Path) -> std::io::Result<()> {
+    fs::hard_link(pending, source)
+}
+
+fn lock_contents(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() => fs::read(path)
+            .map(Some)
+            .map_err(|e| format!("{}: {e}", path.display())),
+        Ok(_) => Err(format!("{}: expected a regular lockfile", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
 fn packed(action: &str, project: &Path, options: &[OsString]) -> Result<(), String> {
     let helper = env::current_exe()
         .map_err(|e| format!("cannot locate the native SDK: {e}"))?
@@ -386,23 +595,23 @@ fn cargo(action: &str, project: &Path, args: &[OsString]) -> Result<(), String> 
     let work = if let Some(stage) = &stage {
         stage.root.clone()
     } else {
-        let work = env::temp_dir().join(format!("rustv-cargo-{}", std::process::id()));
+        let temp = env::temp_dir();
+        let temp = temp
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", temp.display()))?;
+        let work = temp.join(format!("rustv-cargo-{}", std::process::id()));
         convert(&project, Some(&work), Conversion::Stage(None), false)?;
+        workspace::rebase_temporary(&project, &work)?;
         work
     };
     let mut cargo = Command::new("cargo");
     cargo.arg(action);
-    if action == "run" || stage.is_some() {
-        // Preserve the application's working directory. Staged projects also
-        // resolve local Cargo settings (e.g. relative CMake toolchain paths)
-        // from the same directory for all four actions.
-        cargo
-            .current_dir(&project)
-            .arg("--manifest-path")
-            .arg(work.join("Cargo.toml"));
-    } else {
-        cargo.current_dir(&work);
-    }
+    // Preserve the application's working directory and Cargo settings.
+    cargo.current_dir(&project).arg("--manifest-path").arg(
+        work.strip_prefix(&project)
+            .unwrap_or(&work)
+            .join("Cargo.toml"),
+    );
     // A test or app can build a separate Cargo project. Passing our cache
     // through the environment changes the child project's artifact paths
     // and can make nested invocations wait for the parent's build lock.
@@ -426,5 +635,34 @@ fn cargo(action: &str, project: &Path, args: &[OsString]) -> Result<(), String> 
             "Cargo exited with {status}, generated modules in {}",
             work.display()
         ))
+    }
+}
+
+#[cfg(test)]
+mod lockfile_tests {
+    use super::*;
+
+    #[test]
+    fn publication_checks_changes_and_skips_stale_pending() {
+        let project = env::temp_dir().join(format!("rustv-lockfile-test-{}", std::process::id()));
+        fs::create_dir(&project).unwrap();
+        let source = project.join("Cargo.lock");
+        let stale = project.join(format!("{LOCK_PENDING}{}-0", std::process::id()));
+        fs::write(&stale, b"stale").unwrap();
+        publish_lockfile(&project, &source, None, b"first").unwrap();
+        assert_eq!(fs::read(&source).unwrap(), b"first");
+        assert_eq!(fs::read(&stale).unwrap(), b"stale");
+
+        let pending = project.join("pending");
+        fs::write(&pending, b"new").unwrap();
+        assert!(rename_new(&pending, &source).is_err());
+        assert_eq!(fs::read(&source).unwrap(), b"first");
+        assert_eq!(fs::read(&pending).unwrap(), b"new");
+        assert!(finish_lockfile(&pending, &source, None).is_err());
+        assert!(finish_lockfile(&pending, &source, Some(b"old")).is_err());
+        assert_eq!(fs::read(&source).unwrap(), b"first");
+        finish_lockfile(&pending, &source, Some(b"first")).unwrap();
+        assert_eq!(fs::read(&source).unwrap(), b"new");
+        fs::remove_dir_all(project).unwrap();
     }
 }
