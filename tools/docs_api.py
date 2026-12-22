@@ -122,7 +122,7 @@ RUSTV_MODULES = ("algorithms", "audio", "binary", "bytes", "collections", "color
 
 # These RustV records replace read-only host results. Keep their fields
 # in the editor without exporting unchecked positional constructors.
-READ_ONLY = {"bytes": ("SplitPair",), "color": ("Components", "Named"), "terminal": ("Colors", "Size"),
+READ_ONLY = {"bytes": ("SplitPair",), "color": ("Components", "Named", "Iteration", "Palette"), "terminal": ("Colors", "Size"),
              "url": ("Ip",), "uuid": ("Timestamp",), "wav": ("Info",)}
 
 
@@ -137,6 +137,7 @@ def rustv_sources():
     yield "color", ROOT / "core/color_terminal.rv"
     yield "color", ROOT / "core/color_parse.rv"
     yield "color", ROOT / "core/color_format.rv"
+    yield "color", ROOT / "core/color_palette.rv"
     yield "uuid", ROOT / "core/uuid_native.rv"
     yield "encoding", ROOT / "core/sha1_api.rv"
     yield "encoding", ROOT / "core/sha256_api.rv"

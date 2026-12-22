@@ -60,6 +60,52 @@ fn palette_test() -> result<unit> {
     return ok(());
 }
 
+fn search_test() -> result<unit> {
+    let black = color.from_rgb(0);
+    let white = color.from_rgb(0xffffff);
+    let gray = color.from_rgb(0x808080);
+    let ordered = color.distinct(4, "ciede2000", [black, gray, white, black], true)?;
+    if ordered.colors != [black, white, gray, black] ||
+        ordered.minimum != 0f64 || list_len(ordered.history) != 0 {
+        return err("farthest first");
+    }
+    // Duplicated fixed colors must not pin the minimum to zero.
+    let adjusted = color.distinct(4, "cie76", [black, black], true)?;
+    if list_len(adjusted.history) != 60 || adjusted.minimum <= 0f64 ||
+        adjusted.colors[0] != black || adjusted.colors[3] != black {
+        return err("fixed duplicates");
+    }
+    for i in 0..60 {
+        let step = adjusted.history[i];
+        let expected = if i < 20 { i * 5000 } else { (i - 20) * 5000 };
+        if step.index != expected || list_len(step.colors) != 4 ||
+            step.colors[0] != black || step.colors[1] != black ||
+            step.first == step.second || step.first >= 4 || step.second >= 4 ||
+            (step.first < 2 && step.second < 2) || step.temperature <= 0f64 ||
+            (i == 0 && step.temperature != 3f64) || (i == 20 && step.temperature != 0.5f64) {
+            return err("history");
+        }
+        let pair = color.distance(step.colors[step.first], step.colors[step.second], "CIE76")?;
+        let a = color.distance(black, step.colors[2], "CIE76")?;
+        let b = color.distance(black, step.colors[3], "CIE76")?;
+        let c = color.distance(step.colors[2], step.colors[3], "CIE76")?;
+        let mean = (math.min64(a, c) + math.min64(b, c)) / 2f64;
+        if math.abs64(step.minimum - pair) > 1e-9f64 ||
+            math.abs64(step.mean - mean) > 1e-9f64 ||
+            math.abs64(step.minimum - math.min64(a, math.min64(b, c))) > 1e-9f64 {
+            return err("snapshot does not match palette");
+        }
+    }
+    let free = color.distinct(2, "CIEDE2000", list<color.Value>(), false)?;
+    let distance = color.distance(free.colors[0], free.colors[1], "CIEDE2000")?;
+    if list_len(free.history) != 0 || math.abs64(free.minimum - distance) > 1e-9f64 {
+        return err("uncaptured search");
+    }
+    if let ok(n) = color.distinct(2, "CIE76", [white, black, gray], false) { return err("excess fixed colors"); }
+    if let ok(n) = color.distinct(1, "CIE76", [white], true) { return err("undersized palette"); }
+    ok(())
+}
+
 fn invalid_inputs() -> result<unit> {
     let value = color.gray(0.5f64);
     let nan = 0.0f64 / 0.0f64;
@@ -106,6 +152,7 @@ fn command_test() -> result<unit> {
 
 fn main() -> result<unit> {
     palette_test()?;
+    search_test()?;
     invalid_inputs()?;
     return command_test();
 }

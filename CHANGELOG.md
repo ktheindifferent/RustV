@@ -72,7 +72,7 @@
 
 ### Changed
 
-- [Color values](docs/api/color.md), parsing, formatting, display conversions, gradient sampling, perceptual distances, named colors and terminal styles now share RustV code across native and web builds. The browser compiler and playground no longer require `pastel`. You can compare `color.Components` records for equality. The fast checker diagnoses access to private `color.Value` fields. Rust hosts should use the color module functions to convert opaque values.
+- All 35 [color functions](docs/api/color.md) now use RustV, including parsing, conversions, gradients, perceptual distances, terminal styles and palette optimization. Native and web builds share the conversions. Rust hosts importing `pastel` should declare it in Cargo. You can compare `color.Components` records for equality. The fast checker diagnoses access to private `color.Value` fields. Rust hosts should use the color module functions to convert opaque values.
 
 - All three [WAV functions](docs/api/wav.md) now use RustV. They accept word-aligned metadata chunks, preserve multichannel speaker masks and allow comparing `wav.Info` records for equality. [Audio playback](docs/api/audio.md) uses RustV for decoding, sample rate conversion and channel mapping. It reports truncated samples and unsupported widths. Rust hosts importing `hound` or `rodio` should declare them in Cargo.
 

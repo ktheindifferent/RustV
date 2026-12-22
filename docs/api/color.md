@@ -335,11 +335,13 @@ fn main() -> result<unit> {
 
 ### `color.random`
 
-Sample a color with the native `vivid`, `rgb`, `gray` or `lch_hue` strategy. An unknown strategy returns an error.
+Choose `vivid` for a saturated HSL swatch, `rgb` for uniform RGB bytes, `gray` for a random lightness or `lch_hue` for a random hue at lightness 70 and chroma 35. This native call returns an error for an unknown strategy or an unavailable random source.
 
 ### `color.distinct`
 
-Optimize a palette of 2 through 256 colors using `CIE76` or `CIEDE2000`. Fixed colors count toward the total. The result exposes `colors`, `minimum` separation and optional iteration snapshots in `history`. Too many fixed colors or an unsupported metric gives an error.
+Optimize a palette of 2 through 256 colors using `CIE76` or `CIEDE2000`. Fixed colors count toward the total. The result lists `colors` starting at the first swatch, then selects the color farthest from those already listed. Fixed colors can change position. The `minimum` measures the closest pair with at least one generated color. If you fix every color, the call measures the entire set and returns an empty `history`.
+
+With `history` enabled, a search saves a snapshot every 5,000 iterations. The first 20 snapshots cover the search for greater mean separation. The next 40 cover adjustments to the closest pair. The iteration index starts at zero in each phase. Each snapshot's `first` and `second` refer to its own `colors` list. Too many fixed colors or an unsupported metric gives an error.
 
 ## Format terminal labels
 

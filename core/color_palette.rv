@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Simulated annealing and farthest-first traversal adapted from pastel.
+// See LICENSE.color.txt. Only the initial seed comes from the host.
+use std math;
+
+host fn entropy() -> result<int>;
+
+struct Iteration(int index, f64 temperature, f64 mean, f64 minimum,
+                 int first, int second, list<Value> colors);
+struct Palette(list<Value> colors, f64 minimum, list<Iteration> history);
+
+fn _fraction(int seed, int index) -> f64 {
+    math.real(_draw(seed, index) >> 11) / 9007199254740992f64
+}
+
+fn random(text strategy) -> result<Value> {
+    match strategy {
+        "vivid" {
+            let seed = entropy()?;
+            ok(_hsl(360f64 * _fraction(seed, 0), 0.2f64 + 0.6f64 * _fraction(seed, 1),
+                    0.3f64 + 0.4f64 * _fraction(seed, 2), 1f64))
+        }
+        "rgb" { ok(from_rgb(entropy()?)) }
+        "gray" { ok(gray(_fraction(entropy()?, 0))) }
+        "lch_hue" { ok(_cylindrical(70f64, 35f64, 360f64 * _fraction(entropy()?, 0), 1f64, false)) }
+        _ { err("unknown random color strategy: " + strategy) }
+    }
+}
+
+copy struct _Neighbor(f64 distance, int index);
+copy struct _Score(f64 mean, f64 minimum, int first, int second);
+
+fn _nearest_lab(list<Components> labs, int i, bool weighted) -> _Neighbor {
+    let mut best = _Neighbor(1e30f64, 0);
+    let here = labs[i];
+    for j in 0..list_len(labs) {
+        if i == j { continue; }
+        let d = _delta(labs[j], here, weighted);
+        if d < best.distance { best = _Neighbor(d, j); }
+    }
+    best
+}
+
+fn _neighbors(list<Components> labs, bool weighted) -> list<_Neighbor> {
+    let mut result = list<_Neighbor>();
+    for i in 0..list_len(labs) { push(result, _nearest_lab(labs, i, weighted)); }
+    result
+}
+
+// Only points whose nearest swatch moved away can require a fresh
+// scan. All other rows need one distance to the candidate.
+fn _trial(list<Components> labs, list<_Neighbor> previous, int moved, bool weighted) -> list<_Neighbor> {
+    let mut next = previous;
+    let mut best = _Neighbor(1e30f64, 0);
+    let here = labs[moved];
+    for i in 0..list_len(labs) {
+        if i == moved { continue; }
+        let d = _delta(labs[i], here, weighted);
+        let old = next[i];
+        if d < old.distance { next[i] = _Neighbor(d, moved); }
+        else if old.index == moved { next[i] = _nearest_lab(labs, i, weighted); }
+        if d < best.distance { best = _Neighbor(d, i); }
+    }
+    next[moved] = best;
+    next
+}
+
+// Pairs of fixed colors cannot improve. Preserve the SDK's normalization
+// by the number of mutable colors, including contributions from fixed
+// colors whose closest neighbor can move.
+fn _score(list<_Neighbor> nearest, int fixed) -> _Score {
+    let mut sum = 0f64;
+    let mut minimum = 1e30f64;
+    let mut first = 0;
+    for i in 0..list_len(nearest) {
+        let n = nearest[i];
+        if i < fixed && n.index < fixed { continue; }
+        sum += n.distance;
+        if n.distance < minimum {
+            minimum = n.distance;
+            first = i;
+        }
+    }
+    _Score(sum / math.real(list_len(nearest) - fixed), minimum, first, nearest[first].index)
+}
+
+fn _shift_byte(int channel, int bits) -> int {
+    let step = (bits & 255) % 10;
+    if (bits & 256) != 0 { return _byte(channel + step); }
+    if channel > step { channel - step } else { 0 }
+}
+
+fn _nearby(Value value, int bits) -> Value {
+    let word = packed(value);
+    rgb(_shift_byte(word >> 16, bits), _shift_byte((word >> 8) & 255, bits >> 9),
+        _shift_byte(word & 255, bits >> 18))
+}
+
+fn _movable(_Score score, int fixed, int bits) -> int {
+    if score.first < fixed { return score.second; }
+    if score.second < fixed || (bits & 1) == 0 { return score.first; }
+    score.second
+}
+
+fn _arrange(mut list<Value> colors, mut list<Components> labs, bool weighted) -> list<Value> {
+    let count = list_len(colors);
+    let mut distances = list<int>();
+    for i in 0..count { push(distances, 0x7fffffff); }
+    for i in 1..count {
+        let mut farthest = i;
+        for j in i..count {
+            let d = math.saturating_int64(1000f64 * _delta(labs[j], labs[i - 1], weighted));
+            if d < distances[j] { distances[j] = d; }
+            if distances[j] > distances[farthest] { farthest = j; }
+        }
+        list_swap(colors, i, farthest);
+        list_swap(labs, i, farthest);
+        list_swap(distances, i, farthest);
+    }
+    colors
+}
+
+fn distinct(int count, text metric, list<Value> fixed, bool history) -> result<Palette> {
+    let locked = list_len(fixed);
+    if count < 2 || count > 256 || locked > count {
+        return err("expected 2 to 256 colors and at most that many fixed colors");
+    }
+    let weighted = _metric(metric)?;
+    let mut colors = fixed;
+    let mut labs = list<Components>();
+    for c in colors { push(labs, _lab(c)); }
+    let mut steps = list<Iteration>();
+    if count == locked {
+        let mut minimum = 1e30f64;
+        for i in 1..count {
+            for j in 0..i { minimum = math.min64(minimum, _delta(labs[i], labs[j], weighted)); }
+        }
+        return ok(Palette(_arrange(colors, labs, weighted), minimum, steps));
+    }
+    let seed = entropy()?;
+    for i in locked..count {
+        let c = from_rgb(_draw(seed, i));
+        push(colors, c);
+        push(labs, _lab(c));
+    }
+    let mut counter = count;
+    let mut minimum = 0f64;
+    // First maximize mean separation globally, then adjust a member
+    // of the closest pair to improve the minimum separation.
+    for phase in 0..2 {
+        let local = phase == 1;
+        let mut temperature = if local { 0.5f64 } else { 3f64 };
+        let cooling = if local { 0.98f64 } else { 0.95f64 };
+        let rounds = if local { 200000 } else { 100000 };
+        let mut nearest = _neighbors(labs, weighted);
+        let mut score = _score(nearest, locked);
+        for i in 0..rounds {
+            let index = if local { _movable(score, locked, _draw(seed, counter)) }
+                        else { locked + _below(seed, counter, count - locked) };
+            let bits = _draw(seed, counter + 1);
+            let c = if local { _nearby(colors[index], bits) } else { from_rgb(bits) };
+            let old = labs[index];
+            labs[index] = _lab(c);
+            let proposal = _trial(labs, nearest, index, weighted);
+            let next = _score(proposal, locked);
+            let gain = if local { next.minimum - score.minimum } else { next.mean - score.mean };
+            if gain > 0f64 || _fraction(seed, counter + 2) <= math.exp64(gain / temperature) {
+                score = next;
+                colors[index] = c;
+                nearest = proposal;
+            } else {
+                labs[index] = old;
+            }
+            counter += 3;
+            if history && i % 5000 == 0 {
+                push(steps, Iteration(i, temperature, score.mean, score.minimum, score.first, score.second, colors));
+            }
+            if i % 1000 == 0 { temperature *= cooling; }
+        }
+        minimum = score.minimum;
+    }
+    ok(Palette(_arrange(colors, labs, weighted), minimum, steps))
+}

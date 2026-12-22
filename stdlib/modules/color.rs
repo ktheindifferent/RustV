@@ -194,23 +194,23 @@ pub async fn rv_paint(
     )
 }
 
-#[cfg(not(target_family = "wasm"))]
-fn swatch(color: pastel::Color) -> Value {
-    let c = color.to_hsla();
-    Value(rustv::rv_Value(c.h, c.s, c.l, c.alpha))
+mod host {
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn rv_entropy() -> Result<u64, String> {
+        let mut seed = [0; 8];
+        aws_lc_rs::rand::fill(&mut seed).map_err(|_| "random source unavailable")?;
+        Ok(u64::from_le_bytes(seed))
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub(super) fn rv_entropy() -> Result<u64, String> {
+        Err("random colors require the native SDK".into())
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]
 pub async fn rv_random(strategy: String) -> Result<Value, String> {
-    use pastel::random::{strategies, RandomizationStrategy};
-    match strategy.as_str() {
-        "vivid" => Ok(strategies::Vivid.generate()),
-        "rgb" => Ok(strategies::UniformRGB.generate()),
-        "gray" => Ok(strategies::UniformGray.generate()),
-        "lch_hue" => Ok(strategies::UniformHueLCh.generate()),
-        _ => Err(format!("unknown random color strategy: {strategy}")),
-    }
-    .map(swatch)
+    rustv::rv_random(strategy).map(Value)
 }
 
 #[derive(Clone)]
@@ -231,8 +231,12 @@ pub struct Palette {
     pub p_history: RvList<Iteration>,
 }
 
-/// Optimize perceptual separation off the async executor. When every color
-/// is fixed there is no optimization score, so measure the fixed set itself.
+#[cfg(not(target_family = "wasm"))]
+fn swatches(values: rustv::RvList<rustv::rv_Value>) -> RvList<Value> {
+    RvList::new(values.into_vec().into_iter().map(Value).collect())
+}
+
+/// Keep the CPU-intensive palette search off the async executor.
 #[cfg(not(target_family = "wasm"))]
 pub fn rv_distinct(
     count: u64,
@@ -240,59 +244,26 @@ pub fn rv_distinct(
     fixed: RvList<Value>,
     history: bool,
 ) -> rustv_std::prelude::TaskFuture<Result<Palette, String>> {
-    use pastel::distinct::{self, DistanceMetric};
     Box::pin(rustv_std::worker(move || {
-        if !(2..=256).contains(&count) || fixed.len() > count as usize {
-            return Err("expected 2 to 256 colors and at most that many fixed colors".into());
-        }
-        let metric = match metric.to_ascii_uppercase().as_str() {
-            "CIE76" => DistanceMetric::CIE76,
-            "CIEDE2000" => DistanceMetric::CIEDE2000,
-            _ => return Err(format!("unknown distance metric: {metric}")),
-        };
-        let mut steps = Vec::new();
-        let mut colors: Vec<_> = fixed
-            .elements()
-            .map(|Value(v)| pastel::Color::from_hsla(v.p_h, v.p_s, v.p_l, v.p_a))
-            .collect();
-        let minimum = if colors.len() == count as usize {
-            let mut minimum = f64::INFINITY;
-            for (i, value) in colors.iter().enumerate() {
-                for other in &colors[..i] {
-                    let d = match metric {
-                        DistanceMetric::CIE76 => value.distance_delta_e_cie76(other),
-                        DistanceMetric::CIEDE2000 => value.distance_delta_e_ciede2000(other),
-                    };
-                    minimum = minimum.min(d);
-                }
-            }
-            minimum
-        } else {
-            let (values, result) =
-                distinct::distinct_colors(count as usize, metric, colors, &mut |step| {
-                    if history {
-                        let distances = step.distance_result;
-                        steps.push(Iteration {
-                            p_index: step.iteration as u64,
-                            p_temperature: step.temperature,
-                            p_mean: distances.mean_closest_distance,
-                            p_minimum: distances.min_closest_distance,
-                            p_first: distances.closest_pair.0 as u64,
-                            p_second: distances.closest_pair.1 as u64,
-                            p_colors: RvList::new(
-                                step.colors.iter().cloned().map(swatch).collect(),
-                            ),
-                        });
-                    }
-                });
-            colors = values;
-            result.min_closest_distance
-        };
-        distinct::rearrange_sequence(&mut colors, metric);
+        let fixed = rustv::RvList::new(fixed.elements().map(|v| v.0).collect());
+        let palette = rustv::rv_distinct(count, metric, fixed, history)?;
+        let steps = palette
+            .p_history
+            .into_vec()
+            .into_iter()
+            .map(|step| Iteration {
+                p_index: step.p_index,
+                p_temperature: step.p_temperature,
+                p_mean: step.p_mean,
+                p_minimum: step.p_minimum,
+                p_first: step.p_first,
+                p_second: step.p_second,
+                p_colors: swatches(step.p_colors),
+            });
         Ok(Palette {
-            p_colors: RvList::new(colors.into_iter().map(swatch).collect()),
-            p_minimum: minimum,
-            p_history: RvList::new(steps),
+            p_colors: swatches(palette.p_colors),
+            p_minimum: palette.p_minimum,
+            p_history: RvList::new(steps.collect()),
         })
     }))
 }

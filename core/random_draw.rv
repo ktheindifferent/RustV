@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Indexed SplitMix64. Each retry has its own counter so a bounded
+// draw never consumes the next index in the caller's sequence.
+use std math;
+
+fn _advance(int value) -> int { math.wrapping_add(value, 0x9e3779b97f4a7c15) }
+
+fn _scramble(int value) -> int {
+    let a = math.wrapping_mul(value ^ (value >> 30), 0xbf58476d1ce4e5b9);
+    let b = math.wrapping_mul(a ^ (a >> 27), 0x94d049bb133111eb);
+    b ^ (b >> 31)
+}
+
+fn _draw(int seed, int index) -> int {
+    let offset = math.wrapping_mul(math.wrapping_add(index, 1), 0x9e3779b97f4a7c15);
+    _scramble(math.wrapping_add(seed, offset))
+}
+
+// Compute the upper half of the product from 32-bit limbs.
+fn _high(int first, int second) -> int {
+    let lo = first & 0xffffffff;
+    let hi = first >> 32;
+    let a = second & 0xffffffff;
+    let b = second >> 32;
+    let mid = hi * a + ((lo * a) >> 32);
+    let carry = ((mid & 0xffffffff) + lo * b) >> 32;
+    hi * b + (mid >> 32) + carry
+}
+
+// The caller has already checked for a nonzero limit.
+fn _below(int seed, int index, int limit) -> int {
+    let mut word = _draw(seed, index);
+    let mut bits = word;
+    if math.wrapping_mul(bits, limit) < limit {
+        let threshold = math.wrapping_sub(0, limit) % limit;
+        while math.wrapping_mul(bits, limit) < threshold {
+            word = _advance(word);
+            bits = _scramble(word);
+        }
+    }
+    _high(bits, limit)
+}

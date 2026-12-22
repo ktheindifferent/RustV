@@ -53,11 +53,19 @@ the SDK, exported toolchains, application bundles and web notices.
 
 Use `core/color_parse.rv` and `core/color_format.rv` for the text
 interface. Preserve spacing, hue units, rounding and optional alpha.
-Neither WebAssembly graph needs `pastel`. Only the random and distinct
-palette adapters in `stdlib/modules/color.rs` still use it. Preserve hue when
-desaturating. Compare 8-bit RGB and the original alpha for equality.
+Preserve hue when desaturating. Compare 8-bit RGB and the original alpha for equality.
 Run `python3 tests/color_core.py` for the shared program and opaque
 fields. `tests/docs_worker.cjs` also runs it in the browser worker.
+
+`core/color_palette.rv` implements both native palette operations.
+The adapter in `stdlib/modules/color.rs` supplies one random seed
+and schedules optimization on a worker. All-fixed palettes skip
+both random generation and search. Use the indexed draws in
+`core/random_draw.rv` for trials. Keep the fixed prefix during both
+phases, skip fixed pairs when scoring and reorder only the final
+result. Run `build/rustv1 run tests/color.rv` to exercise the two
+phases, snapshot scores and fixed duplicates. Retiring `pastel` also
+removed `output_vt100` and the three `winapi` archives.
 
 ### WAV processing
 
@@ -93,7 +101,7 @@ steps. Both the SDK and the browser use `stdlib/modules/toml.rs` to supply
 the maximum native index. Check the limit before appending a numeric
 step so `toml_document.rs` can convert indexes to `usize` when accessing
 the host tree. Document edits and serialization still use `toml_edit`.
-`nom` stays in the graph through `pastel`, `cexpr` and `av1-grain`.
+`nom` stays in the graph through `cexpr` and `av1-grain`.
 
 Run `python3 tests/toml_queries.py` or pass an SDK driver. The native
 tests compare decoded names and errors, including the depth limit.
