@@ -55,6 +55,7 @@ SECTIONS = {
         ("system", "System interfaces"),
         ("host-metrics", "Memory and CPU counters"),
         ("toolchain", "Native toolchain"),
+        ("contract-tests", "Run contract tests"),
         ("portable-sdk", "Portable SDKs"),
         ("application-bundles", "Distribute a native application"),
         ("station-project", "Build and upgrade a station report"),

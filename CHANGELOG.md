@@ -8,7 +8,7 @@
 
 ### Added
 
-- The [RustV contract suite](docs/contract-tests.md) exercises compiler, language and standard library behavior with boundary inputs and repeatable generated trials. Inspect missing calls, review compiler line and branch coverage and replay a single failing input.
+- The [RustV contract suite](docs/contract-tests.md) exercises compiler, language and standard library behavior with boundary inputs and repeatable generated trials. The offline manual includes instructions for inspecting missing calls, reviewing compiler line and branch coverage and replaying a single failing input.
 
 - [URL path segments](docs/api/url.md#work-with-one-path-segment) can be encoded and decoded in embedded modules, compiled WebAssembly and the playground. All targets share the RustV implementation. The native SDK also checks continuation paths and credentials in RustV after resolving the target.
 

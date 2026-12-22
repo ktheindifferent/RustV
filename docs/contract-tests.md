@@ -12,7 +12,8 @@ python3 tools/contracts.py compiler language --stage 2
 python3 tools/contracts.py stdlib.bytes stdlib.encoding --seed 781273 --cases 1024
 ```
 
-Each suite lives under [tests/contracts](../tests/contracts). The native
+Each suite lives under `tests/contracts` and uses the
+[shared test helpers](../tests/contracts/support.rv). The native
 test runner starts every `test_` function in a fresh process. The suite
 runs in a temporary directory under `build/contracts`. A compile error,
 failed assertion, panic, timeout or missing case fails the command.
@@ -44,4 +45,4 @@ to run a module directly. Add `compiler/*.rv` when testing compiler code.
 - `--list --json` reports cases, source files, explicit function calls and missing names. The standard library denominator comes from the [migration inventory](../tools/stdlib_progress.py). It counts public `std` functions with RustV bodies, including those using host operations. Constructors, prelude built-ins, private helpers, engine bindings and SDK packages are outside that count.
 - Compiler suites link the current `compiler/*.rv` sources into the test program. The runner reads native LCOV data and reports executed compiler lines, branch outcomes and functions with no line hit. A direct call in a test file is a source reference. It does not measure the paths inside an installed library.
 - `--strict` checks the full inventory and fails on missing direct calls or compiler functions with no line hit. Use `--list --strict` for a source-only check. With `--json`, seeds and replay inputs are decimal strings to preserve all 64 bits.
-- Tests give evidence about specific behavior. Passing them cannot establish that all inputs are safe. Also run the [stage comparisons and randomized frontend checks](../PROJECT-CONTEXT/verification.md) and review contracts when a port changes.
+- Also run the [stage comparisons](toolchain.md#bootstrap) and the [randomized frontend checks](../tests/compiler_fuzz.py) with `python3 tests/compiler_fuzz.py --native --seed 0 --cases 5500`. Review contracts when a port changes. Passing tests cover the inputs exercised by the suite.

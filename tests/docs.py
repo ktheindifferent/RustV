@@ -162,6 +162,9 @@ assert not api["native.combine_words"]["browser"] and api["native.combine_words"
 assert api["write_bytes"]["browser"] and api["write_bytes"]["types"] == ["text", "bytes"]
 assert api["embed_bytes"]["browser"] and api["embed_text"]["returns"] == "text"
 assert "examples/embedded/glide.c" in manual["sources"]
+contracts = manual["pages"]["contract-tests"]["html"]
+for path in ("tests/contracts/support.rv", "tools/stdlib_progress.py", "tests/compiler_fuzz.py"):
+    assert f"#source/{path}" in contracts and path in manual["sources"], path
 assert api["cli.parse"]["returns"] == "result<cli.Matches, cli.Diagnostic>"
 assert api["hash.read"]["types"] == ["hash.Blake3", "io.Reader"]
 assert api["hash.update"]["browser"] and not api["hash.read"]["browser"]
