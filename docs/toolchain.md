@@ -306,6 +306,46 @@ The JSON entries have optional `implements`, `implemented_by`, `supertraits` and
 
 Use `rustv docs` to search the installed SDK manual.
 
+### Compare two library APIs
+
+Use `rustv api diff` before publishing a library. Each input can be a project
+directory, a RustV source or an earlier `rustv doc --json` export with a
+`.json` extension. Keep the old export outside the library's source tree.
+For example, export the API before editing, then compare after making a change.
+
+```sh
+rustv doc --json ./station -o before.json
+rustv api diff before.json ./station
+rustv api diff --locked --json before.json ./station
+```
+
+The command uses the same public declarations as `rustv doc`. It ignores
+file locations, comments, formatting and private edits. It flags removed
+declarations, changed parameter names, stronger generic bounds and newly
+required trait methods. For example, changing `fn offset(int value)` to
+`fn offset(int delta)` breaks calls written as `offset(value: 3)` even
+when positional calls still build. The JSON export includes a `required`
+boolean on trait methods so the checker can recognize a default body.
+
+| Exit | Result in the report | Meaning |
+| --- | --- | --- |
+| 0 | `compatible` | No known incompatibilities or uncertain comparisons |
+| 1 | `breaking` | At least one breaking change, possibly alongside unknown changes |
+| 2 | `unknown` | The checker needs help classifying a change or reading a saved export |
+
+With `--json`, the `rustv-api-diff-v1` report contains `status`, counts
+and a `changes` list. Each change gives a `code`, `symbol`, `message` and
+the `before` and `after` signatures. A command or build error can also
+exit unsuccessfully. Require a valid report before using the counts in CI.
+Review unknowns such as changed return types, unrelated trait bounds
+and older exports that omit the relevant method information. Run client
+tests to check behavior and dependencies outside the public signatures.
+
+The driver builds its bundled RustV comparison program in a private
+temporary directory using the installed SDK. It reads the selected
+libraries without running their code. `--locked` checks project locks
+for directory inputs. Saved exports need no original sources.
+
 ### Inspect and fix code
 
 ```sh

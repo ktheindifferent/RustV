@@ -29,6 +29,10 @@ pub(super) fn document(args: &[OsString]) -> Result<()> {
     documentation::run(args)
 }
 
+pub(super) fn snapshot(paths: &[OsString]) -> Result<String> {
+    documentation::snapshot(paths)
+}
+
 pub(super) fn inspect(args: &[OsString], fix: bool) -> Result<()> {
     lint::run(args, fix)
 }

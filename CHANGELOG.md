@@ -8,6 +8,8 @@
 
 ### Added
 
+- [Compare library APIs](docs/toolchain.md#compare-two-library-apis) with `rustv api diff OLD NEW`. Compare sources, projects or JSON references. Use `--json` in CI for breaking, compatible and unknown changes. `rustv doc --json` now identifies required trait methods.
+
 - After changing only local package versions, `rustv project prepare PROJECT --reuse-pack OLD --pack NEW --previous-version NAME=VERSION` can reuse verified native dependencies. Repeat `--previous-version` for each changed package. Other manifest or lockfile edits still require a full preparation.
 
 - Cargo projects can [export selected workspace libraries](docs/native-projects.md#precompile-workspace-libraries) with `--precompile`, `--export-pack` and `--library-key`. Use `--libraries-only` to skip the application, `--reuse-library-group` to retain unchanged dependencies or `--rebuild-libraries` after edits. Large pack inventories use up to four readers with `--jobs`.

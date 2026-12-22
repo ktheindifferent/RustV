@@ -214,10 +214,20 @@ fn json(name: &str, private: bool, items: &[Item<'_>], modules: &Modules) -> Str
         .map(|(ns, docs)| format!("{}:{}", quote(ns), quote(docs)))
         .collect::<Vec<_>>()
         .join(",");
+    let traits: BTreeSet<_> = items.iter()
+        .filter(|i| i.kind == "trait")
+        .map(|i| i.qualified.as_str())
+        .collect();
     let rows = items.iter().map(|i| {
         let def = i.def;
         let params = def.params.iter().map(|p| quote(p)).collect::<Vec<_>>().join(",");
         let mut links = String::new();
+        if matches!(i.kind, "method" | "associated function") && traits.contains(i.owner.as_str()) {
+            // Signature text deliberately omits method bodies. Library
+            // comparisons need to know when an implementor must supply one.
+            let required = i.doc.word(def.limit) == ";";
+            links.push_str(&format!(r#","required":{required}"#));
+        }
         let imported = i.doc.imports.iter().filter_map(|(alias, (local, target))| {
             (*local && def.detail.split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '.')
                 .any(|w| w.split_once('.').is_some_and(|(a, _)| a == alias)))
@@ -295,6 +305,35 @@ fn save(output: &Path, text: &str, marker: &str, check: bool) -> Result<()> {
     }
 }
 
+fn load(paths: &[OsString]) -> Result<(PathBuf, String, Project, Option<workspace::Project>)> {
+    let manifest = workspace::resolve(paths)?;
+    let (root, name, project) = if let Some(p) = &manifest {
+        let root = std::path::absolute(&p.root).map_err(|e| e.to_string())?;
+        (
+            root,
+            p.name.clone(),
+            Project::from_files(p.files.clone(), p.owned, p.packages.clone())?,
+        )
+    } else {
+        let project = Project::load(paths, false)?;
+        let file = &project.index.paths[0];
+        let root = file.parent().ok_or("missing source directory")?.to_owned();
+        let name = file
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .ok_or("expected a UTF-8 project name")?;
+        (root, name.to_owned(), project)
+    };
+    project.analyze()?;
+    Ok((root, name, project, manifest))
+}
+
+pub(super) fn snapshot(paths: &[OsString]) -> Result<String> {
+    let (root, name, project, _) = load(paths)?;
+    let items = items(&project.index, &root, false)?;
+    Ok(json(&name, false, &items, &modules(&items)))
+}
+
 pub(super) fn run(args: &[OsString]) -> Result<()> {
     let mut paths = vec![];
     let mut out = None;
@@ -320,25 +359,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     if stdout && (out.is_some() || check) || data && check && out.is_none() {
         return Err(USAGE.into());
     }
-    let manifest = workspace::resolve(&paths)?;
-    let (root, name, project) = if let Some(p) = &manifest {
-        let root = std::path::absolute(&p.root).map_err(|e| e.to_string())?;
-        (
-            root,
-            p.name.clone(),
-            Project::from_files(p.files.clone(), p.owned, p.packages.clone())?,
-        )
-    } else {
-        let project = Project::load(&paths, false)?;
-        let file = &project.index.paths[0];
-        let root = file.parent().ok_or("missing source directory")?.to_owned();
-        let name = file
-            .file_stem()
-            .and_then(|n| n.to_str())
-            .ok_or("expected a UTF-8 project name")?;
-        (root, name.to_owned(), project)
-    };
-    project.analyze()?;
+    let (root, name, project, manifest) = load(&paths)?;
     let items = items(&project.index, &root, private)?;
     let summaries = modules(&items);
     let content = if data {

@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compare the public surface of two rustv-doc-v1 exports. The driver
+// supplies the same scanner and bound rules used to compile a program.
+use std fs;
+use std json;
+use std bytes as buf;
+use std encoding;
+
+json struct Entry(text qualified, text kind, text owner, bool public, text signature,
+                  list<text> params, option<bool> required, option<map<text, text>> imports,
+                  alias("trait") default("") text contract,
+                  option<list<text>> implements, option<list<text>> supertraits);
+json struct Export(text format, list<Entry> items);
+json struct Change(text status, text code, text symbol, text message,
+                   text before, text after);
+json struct Report(text format, text status, int breaking, int unknown,
+                   int compatible, list<Change> changes);
+type Index = map<text, Entry>;
+
+fn read_api(path file) -> result<Index> {
+    let doc = json.decode::<Export>(fs.read_text_bounded(file, 67108864)?)?;
+    if doc.format != "rustv-doc-v1" { return err("unsupported API format " + doc.format); }
+    let mut entries = map<text, Entry>();
+    for item in doc.items {
+        if !item.public { continue; }
+        if item.qualified == "" || item.kind == "" || item.signature == "" {
+            return err("incomplete public declaration");
+        }
+        let key = item.qualified + " " + item.kind;
+        if map_contains(entries, key) { return err("duplicate public declaration " + item.qualified); }
+        map_set(entries, key, item);
+    }
+    ok(entries)
+}
+
+// Preserve literal content. Expand local module aliases only before a dot.
+fn words(text source, option<map<text, text>> imports) -> result<list<text>> {
+    let input = encoding.bytes(source);
+    let mut tokens = list<text>();
+    for span in scan_tokens(input) {
+        if span.start == span.end { return err("unrecognized signature token"); }
+        let word = buf.utf8_lossy(buf.index_range(input, span.start, some(span.end), false));
+        if word == "." {
+            if let some(aliases) = imports {
+                if list_len(tokens) > 0 {
+                    let last = list_len(tokens) - 1;
+                    if let some(module_name) = map_get(aliases, tokens[last]) {
+                        tokens[last] = module_name;
+                    }
+                }
+            }
+        }
+        push(tokens, word);
+    }
+    if list_len(tokens) == 0 { return err("empty signature"); }
+    ok(tokens)
+}
+
+type Constraints = map<text, list<text>>;
+struct Header(list<text> signature, Constraints bounds);
+
+fn at_word(list<text> tokens, int position) -> text {
+    option_unwrap_or(list_get(tokens, position), "")
+}
+
+// Compare simple conjunctions. Associated type arguments, higher-order
+// bounds and const expressions stay intact when signatures are identical.
+fn header(list<text> tokens, bool parameters) -> result<Header> {
+    let mut arguments = parameters;
+    let mut shape = list<text>();
+    let mut bounds = map<text, list<text>>();
+    let mut i = 0;
+    let end = list_len(tokens);
+    let mut predicates = false;
+    let mut generic = false;
+    let mut depth = 0;
+    while i < end {
+        let token = tokens[i];
+        if !generic && !predicates {
+            if token == "<" && i >= 2 && list_contains(["fn", "struct", "enum", "trait", "type"], tokens[i - 2]) && depth == 0 {
+                generic = true;
+            } else if token == "where" && depth == 0 {
+                predicates = true;
+                i += 1;
+                continue;
+            } else if token == "(" { depth += 1; }
+            else if token == ")" && depth > 0 {
+                depth -= 1;
+                if depth == 0 { arguments = false; }
+            }
+            // A comma after the final parameter is optional. Keep tuple
+            // commas in parameter types, default values and return types.
+            if arguments && depth == 1 && token == "," && at_word(tokens, i + 1) == ")" {
+                i += 1;
+                continue;
+            }
+            push(shape, token);
+            i += 1;
+            continue;
+        }
+        if generic && token == ">" {
+            generic = false;
+            push(shape, token);
+            i += 1;
+            continue;
+        }
+        if predicates && token == "=" {
+            predicates = false;
+            continue;
+        }
+        if !letter(text_byte_at(token, 0)) || token == "const" {
+            return err("unsupported generic declaration");
+        }
+        if generic {
+            if map_contains(bounds, token) { return err("duplicate type parameter"); }
+            push(shape, token);
+        } else if !map_contains(bounds, token) || at_word(tokens, i + 1) != ":" {
+            return err("unsupported where predicate");
+        }
+        let mut terms = option_unwrap_or(map_get(bounds, token), list<text>());
+        i += 1;
+        if at_word(tokens, i) == ":" {
+            loop {
+                i += 1;
+                let term = at_word(tokens, i);
+                if !letter(text_byte_at(term, 0)) { return err("unsupported generic bound"); }
+                if !list_contains(terms, term) { push(terms, term); }
+                i += 1;
+                if at_word(tokens, i) != "+" { break; }
+            }
+        }
+        map_set(bounds, token, terms);
+        let separator = at_word(tokens, i);
+        if separator == "," { i += 1; }
+        else if (generic && separator != ">") || (predicates && i < end && separator != "=") {
+            return err("unsupported generic declaration");
+        }
+    }
+    if generic { return err("unclosed generic declaration"); }
+    ok(Header(shape, bounds))
+}
+
+fn unproven(Constraints original, Constraints proposed) -> list<text> {
+    let mut changes = list<text>();
+    for name in map_keys(proposed) {
+        let given = option_unwrap_or(map_get(original, name), list<text>());
+        for term in option_unwrap_or(map_get(proposed, name), list<text>()) {
+            let mut implied = false;
+            for assumption in given {
+                if let BoundProof::Implied = bound_proof(assumption, term) {
+                    implied = true;
+                    break;
+                }
+            }
+            if !implied { push(changes, name + ": " + term); }
+        }
+    }
+    changes
+}
+
+fn argument_name(text param) -> result<text> {
+    let tokens = words(param, none())?;
+    let mut end = list_len(tokens);
+    for i in 0..end {
+        if tokens[i] == "=" { end = i; break; }
+    }
+    if end < 2 || !letter(text_byte_at(tokens[end - 1], 0)) {
+        return err("unsupported parameter declaration");
+    }
+    ok(tokens[end - 1])
+}
+
+fn changed(Entry before, Entry after, text status, text code, text message) -> Change {
+    Change(status, code, before.qualified, message, before.signature, after.signature)
+}
+
+fn callable(text kind) -> bool {
+    kind == "function" || kind == "method" || kind == "associated function"
+}
+
+fn check_pair(Entry before, Entry after, bool is_trait) -> result<option<Change>> {
+    if is_trait && after.required == some(true) && before.required != some(true) {
+        if before.required == none() { return err("old export omits trait requirement information"); }
+        return ok(some(changed(before, after, "breaking", "required-method", "default implementation removed")));
+    }
+    if before.contract != after.contract || before.implements != after.implements ||
+       before.supertraits != after.supertraits {
+        return err("trait relationships changed");
+    }
+    let left = words(before.signature, before.imports)?;
+    let right = words(after.signature, after.imports)?;
+    if left == right {
+        if is_trait && before.required == some(true) && after.required == some(false) {
+            return ok(some(changed(before, after, "compatible", "default-method", "method now has a default")));
+        }
+        return ok(none());
+    }
+    if callable(before.kind) {
+        let count = list_len(before.params);
+        if count != list_len(after.params) {
+            if count > list_len(after.params) {
+                return ok(some(changed(before, after, "breaking", "removed-argument", "fewer parameters")));
+            }
+            for i in count..list_len(after.params) {
+                if !list_contains(words(after.params[i], none())?, "=") {
+                    return ok(some(changed(before, after, "breaking", "required-argument", "added a required parameter")));
+                }
+            }
+            return err("optional arguments changed");
+        }
+        for i in 0..count {
+            let a = argument_name(before.params[i])?;
+            let b = argument_name(after.params[i])?;
+            if a != b {
+                return ok(some(changed(before, after, "breaking", "renamed-argument", f"named argument {a} changed to {b}")));
+            }
+        }
+    }
+    let params = callable(before.kind) || before.kind == "struct";
+    let a = header(left, params)?;
+    let b = header(right, params)?;
+    if a.signature != b.signature || map_keys(a.bounds) != map_keys(b.bounds) {
+        return err("signature changed outside the supported comparisons");
+    }
+    let extra = unproven(a.bounds, b.bounds);
+    let missing = unproven(b.bounds, a.bounds);
+    if list_len(extra) > 0 {
+        if list_len(missing) > 0 { return err("generic bounds are incomparable"); }
+        let details = text_join(extra, ", ");
+        return ok(some(changed(before, after, "breaking", "tighter-bound", "new requirement " + details)));
+    }
+    if list_len(missing) > 0 {
+        return ok(some(changed(before, after, "compatible", "weaker-bound", "relaxed generic requirements")));
+    }
+    ok(none())
+}
+
+fn addition(Index previous, Entry item) -> Change {
+    if callable(item.kind) && map_contains(previous, item.owner + " trait") {
+        if item.required == some(true) {
+            return Change("breaking", "required-method", item.qualified, "new required trait method", "", item.signature);
+        }
+        if item.required == none() {
+            return Change("unknown", "missing-requirement", item.qualified, "export omits trait requirement information", "", item.signature);
+        }
+    }
+    if item.kind == "variant" && map_contains(previous, item.owner + " enum") {
+        return Change("breaking", "added-variant", item.qualified, "new variant affects exhaustive matches", "", item.signature);
+    }
+    if item.kind == "field" && map_contains(previous, item.owner + " struct") {
+        return Change("unknown", "added-field", item.qualified, "check record construction", "", item.signature);
+    }
+    Change("compatible", "added", item.qualified, "new public declaration", "", item.signature)
+}
+
+fn compare(Index previous, Index current) -> Report {
+    let mut changes = list<Change>();
+    for key in map_keys(previous) {
+        let some(before) = map_get(previous, key) else { continue; };
+        let some(after) = map_get(current, key) else {
+            push(changes, Change("breaking", "removed", before.qualified,
+                                 "removed public " + before.kind, before.signature, ""));
+            continue;
+        };
+        let method = map_contains(previous, before.owner + " trait");
+        match check_pair(before, after, method) {
+            ok(change) {
+                if let some(value) = change { push(changes, value); }
+            }
+            err(reason) {
+                push(changes, changed(before, after, "unknown", "unclassified", reason));
+            }
+        }
+    }
+    for key in map_keys(current) {
+        if map_contains(previous, key) { continue; }
+        if let some(item) = map_get(current, key) {
+            push(changes, addition(previous, item));
+        }
+    }
+    let mut breaking = 0;
+    let mut unknown = 0;
+    let mut compatible = 0;
+    for change in changes {
+        if change.status == "breaking" { breaking += 1; }
+        else if change.status == "unknown" { unknown += 1; }
+        else { compatible += 1; }
+    }
+    let status = if breaking > 0 { "breaking" } else if unknown > 0 { "unknown" } else { "compatible" };
+    Report("rustv-api-diff-v1", status, breaking, unknown, compatible, changes)
+}
+
+fn analyze(path previous, path current) -> result<Report> {
+    ok(compare(read_api(previous)?, read_api(current)?))
+}
+
+fn main() -> result<int> {
+    let inputs = args();
+    if list_len(inputs) != 3 { return err("expected two API exports and output format"); }
+    let report = match analyze(inputs[0], inputs[1]) {
+        ok(value) { value }
+        err(reason) {
+            Report("rustv-api-diff-v1", "unknown", 0, 1, 0,
+                   [Change("unknown", "invalid-export", "", reason, "", "")])
+        }
+    };
+    if path_text(inputs[2])? == "json" {
+        print(json.encode_record(report)?);
+    } else {
+        for change in report.changes {
+            print(f"{change.status}  {change.symbol}  {change.message}");
+        }
+        print(f"{report.status}  {report.breaking} breaking, {report.unknown} unknown, {report.compatible} compatible changes");
+    }
+    if report.breaking > 0 { return ok(1); }
+    if report.unknown > 0 { return ok(2); }
+    ok(0)
+}

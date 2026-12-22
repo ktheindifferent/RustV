@@ -153,6 +153,10 @@ Collect trait links from `Document::implementations` and `Document::parents` aft
 
 Run `python3 tests/project_docs.py` across all three stages. With Playwright installed, run `node tests/project_docs.cjs build/rustv1` for offline navigation, search, narrow screens and script-free reading in Chromium and Firefox.
 
+### Library comparisons
+
+`bootstrap/api.rs` accepts either stored exports or in-memory snapshots from `lsp/documentation.rs`. The `required` flag distinguishes a semicolon from a body on a trait method. Keep this optional for reading older `rustv-doc-v1` files. The driver compiles `tools/api_diff.rv` with `compiler/scanner.rv`, `integers.rv` and `parameters.rv` in a temporary directory. This keeps classification and both reports in RustV on all compiler stages. Match public items by qualified name and kind. A changed relationship or signature outside the supported comparisons needs a review. Run `python3 tests/api_diff.py` and compare two actual exports with `rustv api diff --json OLD.json NEW.json`.
+
 ## Native language server
 
 For a generic receiver, `Index::trait_bounds` in `bootstrap/lsp/index.rs` follows module-qualified supertraits and tracks visited declarations. Editor buffers may contain incomplete headers or cycles. Keep the traversal independent of a successful compile. `bootstrap/lsp/features.rs` uses the inherited bounds for member completion and filters redundant, conflicting or cyclic choices at a bound. Quick fixes compare canonical names from the compiler suggestion against local aliases. Preserve the spelling of unrelated bounds and avoid deleting comments. Run `python3 tests/lsp.py --catalog`.
