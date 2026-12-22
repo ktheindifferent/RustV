@@ -796,6 +796,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/csv_index.py
 	python3 tests/terminal.py
 	python3 tests/terminal_colors.py
+	python3 tests/terminal_detection.py
 	build/rustv0 build tests/qr.rv -o build/test-qr-seed
 	build/test-qr-seed
 	build/rustv1 build tests/qr.rv -o build/test-qr

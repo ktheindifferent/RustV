@@ -33,6 +33,11 @@ Inspect standard output and return the `basic`, `palette` (256 colors) and `true
 
 Inspect color support for standard error independently of stdout. Use this result when styling warnings and progress reports.
 
+To request a color level even when a stream is redirected, set
+`FORCE_COLOR` to `1` for basic colors, `2` for a palette or `3` for true
+color. A positive level takes priority over `NO_COLOR`. A value of `0`
+restores automatic detection. Use `NO_COLOR=1` to request plain output.
+
 ### `terminal.foreground`
 
 Look up a color name and return its ANSI foreground escape sequence. Use

@@ -120,6 +120,12 @@ def module_sources(source, directory):
 RUSTV_MODULES = ("algorithms", "binary", "bytes", "collections", "editing", "encoding", "geo", "glob", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "option", "parallel", "pcm", "ranges", "resample", "result", "stats", "streams", "task", "terminal", "test", "time", "tween", "unicode", "url", "uuid")
 
 
+# These RustV records replace read-only host results. Keep their fields
+# in the editor without exporting unchecked positional constructors.
+READ_ONLY = {"bytes": ("SplitPair",), "terminal": ("Colors",),
+             "url": ("Ip",), "uuid": ("Timestamp",)}
+
+
 def rustv_sources():
     """A target-specific part can add declarations to a public module."""
     for module in RUSTV_MODULES:
@@ -336,10 +342,8 @@ def collect(*, records=None, rustv_functions=None):
             add_rustv(group, (entry for entry in rustv_exports(ROOT / "core/csv.rv") if entry[0] == "row"))
         for path in sources.get(group, ()):
             add_rustv(group, rustv_exports(path, group, records))
-        if group in ("bytes", "url", "uuid"):
-            # Retain fields of read-only results without advertising
-            # unchecked positional constructors.
-            del index[{"bytes": "bytes.SplitPair", "url": "url.Ip", "uuid": "uuid.Timestamp"}[group]]
+        for record in READ_ONLY.get(group, ()):
+            del index[f"{group}.{record}"]
         if group == "error":
             # The compiler inserts a source location at each call site.
             add(group, [("here", [], [], "Location"),

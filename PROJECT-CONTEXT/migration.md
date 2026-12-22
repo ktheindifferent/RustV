@@ -45,6 +45,13 @@ against the stages or give it a 0.0.9 SDK driver. The separate client in
 `tests/terminal.rv` includes malformed Unicode input. The `owo-colors`
 archive is retired.
 
+Read the stream and environment afresh for `stdout_colors` and
+`stderr_colors`. Positive force levels win over `NO_COLOR`. Zero and
+`false` return to automatic detection. Keep `Colors` read-only in
+`tools/docs_api.py`. Both `supports-color` and `is_ci` are retired.
+`python3 tests/terminal_detection.py` isolates environment hints and
+uses separate pseudo-terminals on Unix.
+
 ### Path patterns
 
 `core/glob.rv` implements `matches_segments` for slash-separated names.

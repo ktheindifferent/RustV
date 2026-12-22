@@ -72,7 +72,7 @@
 
 ### Changed
 
-- [Terminal foreground colors](docs/api/terminal.md#terminalforeground) now use RustV. Invalid hexadecimal colors containing a partial Unicode character return `none()`. Rust hosts importing the removed `owo-colors` binding should declare it in Cargo.
+- [Terminal colors](docs/api/terminal.md) now use RustV for escape sequences and per-stream detection, including environment overrides. Malformed hexadecimal colors containing non-ASCII text return `none()`. Rust hosts importing the removed `owo-colors` or `supports-color` bindings should declare them in Cargo.
 
 - [Filesystem globs and in-memory filters](docs/api/glob.md) now run in RustV. The SDK drops its direct `glob` dependency. A question mark still matches a Unicode character in a filesystem pattern and a byte in a slash-separated filter.
 

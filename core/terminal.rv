@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std encoding;
+use std env;
+use std io;
 use std text as utf8;
 
 fn _hex_color(text name) -> option<text> {
@@ -52,3 +54,67 @@ fn rgb(int red, int green, int blue) -> result<text> {
     }
     ok(f"\x1b[38;2;{red:03};{green:03};{blue:03}m")
 }
+
+struct Colors(bool basic, bool palette, bool truecolor);
+
+fn _enabled(text name) -> bool {
+    if let some(value) = env.get(name) { return value != "0"; }
+    false
+}
+
+fn _ci() -> bool {
+    let label = option_unwrap_or(env.get("CI"), "");
+    if label == "1" || label == "true" || label == "woodpecker" { return true; }
+    let node = option_unwrap_or(env.get("NODE"), "");
+    if utf8.ends_with(node, "//heroku/node/bin/node") { return true; }
+    // A service-specific marker is enough even if its value is empty.
+    for key in [
+        "APPVEYOR", "BITBUCKET_DEPLOYMENT", "BITRISE_IO", "BUDDY_WORKSPACE_ID",
+        "BUILDER_OUTPUT", "BUILDKITE", "CIRCLECI", "CIRRUS_CI", "CI_NAME",
+        "CODEBUILD_SRC_DIR", "DRONE", "DSARI", "GERRIT_PROJECT", "GITHUB_ACTION",
+        "GITLAB_CI", "GITLAB_DEPLOYMENT", "GO_PIPELINE_NAME", "HUDSON_URL",
+        "JENKINS_URL", "MAGNUM", "NETLIFY", "NEVERCODE", "NOW_BUILDER",
+        "NOW_GITHUB_DEPLOYMENT", "RENDER", "SAIL_CI", "SEMAPHORE", "SHIPPABLE",
+        "STRIDER", "SYSTEM_TEAMFOUNDATIONCOLLECTIONURI", "TASKCLUSTER_ROOT_URL",
+        "TDDIUM", "TRAVIS", "WERCKER", "bamboo.buildKey"
+    ] {
+        if env.get(key) != none() { return true; }
+    }
+    false
+}
+
+fn _forced() -> int {
+    if let some(value) = env.get("FORCE_COLOR") {
+        if value == "false" { return 0; }
+        if let ok(level) = parse_int(value) { return level; }
+        return 1;
+    }
+    if _enabled("CLICOLOR_FORCE") { return 1; }
+    0
+}
+
+fn _level(bool attached) -> int {
+    let forced = _forced();
+    if forced != 0 { return forced; }
+    let term = env.get("TERM");
+    if _enabled("NO_COLOR") || term == some("dumb") { return 0; }
+    if !attached && !_enabled("IGNORE_IS_TERMINAL") { return 0; }
+    let name = option_unwrap_or(term, "");
+    let color = env.get("COLORTERM");
+    let program = env.get("TERM_PROGRAM");
+    if color == some("24bit") || color == some("truecolor") || program == some("iTerm.app")
+        || utf8.ends_with(name, "direct") || utf8.ends_with(name, "truecolor") { return 3; }
+    if program == some("Apple_Terminal") || utf8.ends_with(name, "256")
+        || utf8.ends_with(name, "256color") { return 2; }
+    let ansi = if env.os() == "windows" { name != "cygwin" } else { term != none() };
+    if color != none() || ansi || _enabled("CLICOLOR") || _ci() { return 1; }
+    0
+}
+
+fn _colors(bool attached) -> Colors {
+    let level = _level(attached);
+    Colors(level > 0, level >= 2, level >= 3)
+}
+
+fn stdout_colors() -> Colors { _colors(io.stdout_terminal()) }
+fn stderr_colors() -> Colors { _colors(io.stderr_terminal()) }
