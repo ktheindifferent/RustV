@@ -77,15 +77,32 @@ fn _piece(utf8.View input, int start, int end) -> text {
     utf8.view_text(part)
 }
 
+// Each traversal starts at byte zero. No clusters are allocated until
+// the caller requests an element. Copies retain the same text view.
+struct Graphemes(private utf8.View input);
+
+fn iter_graphemes(text value) -> Graphemes {
+    Graphemes(utf8.view(value))
+}
+
+fn _read_cluster(Graphemes sequence, int start) -> option<(text, int)> {
+    let input = sequence.input;
+    if start >= utf8.view_len(input) { return none(); }
+    let end = _next(input, start);
+    some((_piece(input, start, end), end))
+}
+
 fn graphemes(text value) -> list<text> {
-    let input = utf8.view(value);
-    let size = utf8.view_len(input);
+    _collect_graphemes(iter_graphemes(value))
+}
+
+fn _collect_graphemes(Graphemes sequence) -> list<text> {
     let mut out = list<text>();
     let mut start = 0;
-    while start < size {
-        let end = _next(input, start);
-        push(out, _piece(input, start, end));
-        start = end;
+    while let some(step) = _read_cluster(sequence, start) {
+        let (part, next) = step;
+        push(out, part);
+        start = next;
     }
     out
 }

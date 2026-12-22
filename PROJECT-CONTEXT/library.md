@@ -221,9 +221,10 @@ Run `python3 tests/matrix.py` to compare all 512 binary matrices of order three 
 
 The native and compiled WebAssembly libraries share Unicode 18.0.0
 data. `core/unicode_grapheme.rv` handles extended clusters using
-[UAX #29](https://www.unicode.org/reports/tr29/). Both the RustV text
-operations and the lazy iterator in `stdlib/modules/unicode.rs` call
-`_advance`. Keep the suffix state for combining characters, Indic linkers,
+[UAX #29](https://www.unicode.org/reports/tr29/). Both eager and lazy
+traversal call `_read_cluster` on a shared view. The sequence adapter in
+`stdlib/modules/unicode.rs` keeps an independent byte cursor for each
+traversal. Keep the suffix state for combining characters, Indic linkers,
 emoji and regional indicators. The terminal boundary is always valid.
 `core/unicode_words.rv` and `core/unicode_sentences.rv` compute byte
 ranges before filtering for letters and numbers. Keep the raw and

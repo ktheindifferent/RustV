@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Extended grapheme clusters, normalization and terminal column formatting.
 use rustv_std::{RvList, RvSequence};
-use std::sync::Arc;
 
 pub async fn rv_normalize(value: String, normalization: String) -> Result<String, String> {
     shared::rv_normalize(value, normalization)
@@ -29,34 +28,22 @@ pub(crate) mod shared {
     }
 }
 
-// Share the RustV state machine with lazy iterators and borrowed views.
-// A trailing control forces the final boundary, including after a CR.
-fn clusters(value: &str) -> impl Iterator<Item = (usize, &str)> {
-    let mut state = shared::rv__start();
-    let mut start = 0;
-    value.char_indices().chain(std::iter::once((value.len(), '\0'))).filter_map(move |(at, c)| {
-        state = shared::rv__advance(state, c as u64);
-        if state.p_boundary && at != 0 {
-            let previous = std::mem::replace(&mut start, at);
-            Some((previous, &value[previous..at]))
-        } else {
-            None
-        }
-    })
-}
-
-#[derive(Clone)]
-pub struct Graphemes(Arc<String>);
+pub type Graphemes = shared::rv_Graphemes;
 
 impl RvSequence for Graphemes {
     type Item = String;
     fn elements(&self) -> impl Iterator<Item = String> + '_ {
-        clusters(&self.0).map(|(_, s)| s.to_owned())
+        let mut start = 0;
+        std::iter::from_fn(move || {
+            let (value, next) = shared::rv__read_cluster(self.clone(), start)?;
+            start = next;
+            Some(value)
+        })
     }
 }
 
 pub async fn rv_iter_graphemes(value: String) -> Graphemes {
-    Graphemes(Arc::new(value))
+    shared::rv_iter_graphemes(value)
 }
 
 pub async fn rv_graphemes(value: String) -> RvList<String> {
