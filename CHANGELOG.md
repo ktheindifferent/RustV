@@ -8,6 +8,8 @@
 
 ### Added
 
+- [`tools/stdlib_progress.py`](PROJECT-CONTEXT/migration.md#measure-the-remaining-work) now reports how many public `std` functions have RustV bodies. Use `--json` for per-module names alongside the dependency inventory.
+
 - Install the [portable HTTP client](docs/portable-sdk.md#add-the-http-client) with `rustv sdk add http` or `--from DIRECTORY`. Native kits can use the 24 `std http` client calls, including HTTPS, bounded streams and deadlines. Server calls require the full SDK.
 
 - Measure clean, unchanged and edited source SDK builds with [`tools/bench_sdk.py`](PROJECT-CONTEXT/verification.md#time-the-sdk-build-itself). The tool checks which edits change the compiler and reports elapsed and CPU seconds for each build.

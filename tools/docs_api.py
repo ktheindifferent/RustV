@@ -259,8 +259,8 @@ def rust_records(group, source, selected):
             yield type_name(group, name), fields
 
 
-def collect(*, records=None):
-    """Collect call signatures and optionally the fields of exported records."""
+def collect(*, records=None, rustv_functions=None):
+    """Collect signatures, optionally recording fields and std functions defined in RustV."""
     index = {}
     lib = (STDLIB / "lib.rs").read_text()
     inline = dict(re.findall(r"^pub mod (\w+) \{(.*?)^\}", lib, re.MULTILINE | re.DOTALL))
@@ -288,6 +288,12 @@ def collect(*, records=None):
             if records is not None:
                 records.update(rust_records(group, text, selected))
 
+    def add_rustv(group, entries):
+        entries = list(entries)
+        add(group, entries)
+        if rustv_functions is not None:
+            rustv_functions.update(f"{group}.{name}" for name, *_ in entries if name[0].islower())
+
     for group in SDK_PACKAGES:
         source = ROOT / "stdlib/packages" / group / "lib.rs"
         add_rust(group, source.read_text(), "sdk", prefix="")
@@ -303,9 +309,9 @@ def collect(*, records=None):
         add_rust(group, source, "standard", directory)
         if group in ("glob", "csv", "time"):
             selected = {"glob": "paths", "csv": "row", "time": "now_rfc3339"}[group]
-            add(group, (entry for entry in rustv_exports(ROOT / "core" / f"{group}.rv") if entry[0] == selected))
+            add_rustv(group, (entry for entry in rustv_exports(ROOT / "core" / f"{group}.rv") if entry[0] == selected))
         if group in RUSTV_MODULES:
-            add(group, rustv_exports(ROOT / "core" / f"{group}.rv"))
+            add_rustv(group, rustv_exports(ROOT / "core" / f"{group}.rv"))
         if group == "url":
             # Ip is a read-only result of parsing. Retain field information
             # without advertising an unchecked positional constructor.

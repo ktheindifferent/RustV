@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Keep source counts consistent with the standard-library call catalog."""
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import docs_api
+import stdlib_progress
+
+
+def main():
+    functions = stdlib_progress.functions()
+    catalog = {item["name"] for item in docs_api.collect()
+               if item["platform"] == "standard" and item["name"].split(".")[-1][0].islower()}
+    found = []
+    for module, kinds in functions.items():
+        for names in kinds.values():
+            assert all(name.startswith(module + ".") for name in names)
+            assert names == sorted(names)
+            found.extend(names)
+    assert len(found) == len(catalog) and set(found) == catalog
+    # Constructors, private helpers and host-only entry points do not
+    # inflate the count of functions defined in RustV.
+    assert "binary.Decoder" not in found and "encoding._hex" not in found
+    assert {"encoding.base64", "encoding.hex"} <= set(functions["encoding"]["rustv"])
+    assert "csv.row" in functions["csv"]["rustv"]
+    assert "csv.open" in functions["csv"]["other"]
+    assert not functions["binary"]["other"]
+    print(f"Checked source attribution for {len(catalog)} functions in {len(functions)} std modules")
+
+
+if __name__ == "__main__":
+    main()

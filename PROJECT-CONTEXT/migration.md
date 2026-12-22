@@ -6,6 +6,16 @@ The development goal is to replace the standard library's external implementatio
 
 After `make build/vendor.toml`, run `python3 tools/stdlib_progress.py`. Use `--json` for each direct dependency's owners and all resolved external versions. The inventory includes optional features and platform dependencies in `stdlib/Cargo.toml` and workspace members. It excludes the compiler tools, separate browser manifests and SDK extension crates outside this workspace. Count the mirror separately with `python3 tools/vendor_sdk.py --prepare`. The initial inventory at `4552597f` had 96 distinct direct external names and 542 external versions in the full graph. A removed direct dependency may remain in a transitive graph. Check every lockfile before removing an archive and follow the [mirror guide](../stdlib/vendor/README.md).
 
+The same tool counts public functions in `use std` modules, excluding
+record constructors, prelude built-ins, engine bindings and SDK packages.
+`tools/docs_api.py` records each declaration it actually exports from
+RustV. The JSON `functions` object lists `rustv` and `other` names by
+module. A RustV body can use host operations, and Rust entry points can
+delegate internal work to RustV. These counts describe where public
+functions are defined. Measure remaining dependencies separately. The
+baseline at `4552597f` had 545 RustV function bodies among 1,751 functions
+in 70 modules. Check catalog coverage with `python3 tests/stdlib_sources.py`.
+
 For the compiler run `make build/rustv2 && python3 tools/bootstrap_report.py`. The report checks generated code across stages. Compiler logic in `bootstrap/*.rs` still runs in later stages, so identical output alone does not establish self-hosting. Keep the seed independent of generated code. Place replacements in `compiler/*.rv`, invoke them under `cfg(rv_scanner)` and check failure diagnostics and successful output against the seed. The shared runtime path validator in `compiler/embedded.rv` has a seed in `bootstrap/synchronous.rs` and coverage in `tests/shared_sync.py`.
 
 The compiler checks target support in `compiler/targets.rv` with a Rust seed in `bootstrap/capabilities.rs`. The host reads installed pack metadata and builds diagnostic text. `python3 tests/capabilities.py` compares all three stages without an SDK.
