@@ -73,6 +73,8 @@
 
 ### Changed
 
+- [Unicode grapheme operations](docs/api/unicode.md) now use RustV with embedded Unicode 18 data. Iteration, indexing, edits and column formatting share the same cluster boundaries. SDKs and application bundles include the Unicode data notice.
+
 - All 57 [command-line functions](docs/api/cli.md) now have RustV implementations. The native SDK and playground share the parser, help layout, suggestions and diagnostics. Repeated values, defaults and explicit arguments stay distinct, and attached file options preserve native paths. The parser and [shell completion and manual page generators](docs/api/cli.md#clicompletion) validate the same command definitions. Regenerate completion scripts to follow nested commands and suggest visible choices. Manual pages keep the title on one line and omit hidden operands from the synopsis. Rust hosts that import `clap`, `clap_complete`, `clap_mangen` or `roff` should declare them in their own Cargo manifest.
 - [QR encoding, rendering, detection and decoding](docs/api/qr.md) now use the same RustV code in the native SDK and playground. The reader follows tilted and reflected grids and uses the encoder’s alignment positions to recover damaged version 21 symbols. Rust hosts that import `qrcode` or `rqrr` should declare them in their own Cargo manifest.
 

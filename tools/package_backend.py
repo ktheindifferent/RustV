@@ -92,6 +92,7 @@ files["rustv1"] = build / "rustv-linux-driver"
 files["rustv"] = files["rustv1"]
 sdl_pin = rustv_sdl.verify()
 files["LICENSE.color.txt"] = root / "core/LICENSE.color.txt"
+files["LICENSE.unicode.txt"] = root / "core/LICENSE.unicode.txt"
 files["stdlib/sdl.lock"] = rustv_sdl.LOCK
 files["stdlib/sdl/LICENSE.txt"] = rustv_sdl.PORT / "LICENSE.txt"
 files["stdlib/sdl/LICENSE.rotate.txt"] = rustv_sdl.PORT / "LICENSE.rotate.txt"

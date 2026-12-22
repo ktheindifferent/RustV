@@ -219,7 +219,26 @@ Run `python3 tests/matrix.py` to compare all 512 binary matrices of order three 
 
 ## Unicode boundaries
 
-`stdlib/modules/unicode.rs` shares pinned normalization, segmentation and width crates between the native and compiled WebAssembly libraries. Keep existing `text` scalar and byte operations available in freestanding synchronous embeds. A Unicode range is half-open and counts extended grapheme clusters. Byte conversion accepts the final boundary. For column formatting, measure clusters with the same rule used when splitting.
+The native and compiled WebAssembly libraries share Unicode 18.0.0
+data. `core/unicode_grapheme.rv` handles extended clusters using
+[UAX #29](https://www.unicode.org/reports/tr29/). Both the RustV text
+operations and the lazy iterator in `stdlib/modules/unicode.rs` call
+`_advance`. Keep the suffix state for combining characters, Indic linkers,
+emoji and regional indicators. The terminal boundary is always valid.
+Word and sentence breaks, normalization and display widths still use
+their pinned libraries.
+
+`tools/unicode_tables.py` reads a local
+[UCD.zip](https://www.unicode.org/Public/18.0.0/ucd/UCD.zip) and checks
+the version by digest. Run `python3 tools/unicode_tables.py build/UCD.zip`
+to verify the tables and add `--write` for intentional updates. Store
+the shared blocks in `core/unicode_graphemes.bin`. Compile them with
+`embed_bytes` so the SDK has no runtime data path. Keep the data license
+in `core/LICENSE.unicode.txt` with SDK and application notices.
+After rebuilding, run `python3 tests/unicode_conformance.py build/UCD.zip`
+to check the public API with the Unicode tests.
+
+Keep existing `text` scalar and byte operations available in freestanding synchronous embeds. A Unicode range is half-open and counts extended grapheme clusters. Byte conversion accepts the final boundary. For column formatting, measure clusters with the same rule used when splitting.
 
 Run `python3 tests/unicode.py` for grapheme boundaries, display width, reference examples and comparisons with Python normalization. `tests/lantern_component.py` checks the compiled web program. After changing dependency versions, update both lockfiles and the offline archive receipts, then run `python3 tests/vendor_sources.py`.
 

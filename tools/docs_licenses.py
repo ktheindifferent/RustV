@@ -19,6 +19,9 @@ def write_notices(compiled, package_dir="playground"):
     digests = {(item["name"], item["version"]): item["checksum"]
                for item in packages if "checksum" in item}
     texts, entries = {}, []
+    data = add_text(texts, (ROOT / "core/LICENSE.unicode.txt").read_text())
+    entries.append("Unicode Character Database 18.0.0    Unicode-3.0\n"
+                   f"https://www.unicode.org/Public/18.0.0/ucd/    LICENSE.unicode.txt [{data}]")
     if package_dir != "web/console":
         colors = add_text(texts, (ROOT / "core/LICENSE.color.txt").read_text())
         entries.append("RustV colors, adapted from pastel 0.12.0 and DeltaE    MIT\n"

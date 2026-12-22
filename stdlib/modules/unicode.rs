@@ -45,13 +45,35 @@ pub async fn rv_equivalent(left: String, right: String) -> bool {
     left == right || left.nfd().eq(right.nfd())
 }
 
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+mod breaks {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/unicode_breaks.rs"));
+}
+
+// Share the RustV state machine with lazy iterators and borrowed views.
+// A trailing control forces the final boundary, including after a CR.
+fn clusters(value: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut state = breaks::rv__start();
+    let mut start = 0;
+    value.char_indices().chain(std::iter::once((value.len(), '\0'))).filter_map(move |(at, c)| {
+        state = breaks::rv__advance(state, c as u64);
+        if state.p_boundary && at != 0 {
+            let previous = std::mem::replace(&mut start, at);
+            Some((previous, &value[previous..at]))
+        } else {
+            None
+        }
+    })
+}
+
 #[derive(Clone)]
 pub struct Graphemes(Arc<String>);
 
 impl RvSequence for Graphemes {
     type Item = String;
     fn elements(&self) -> impl Iterator<Item = String> + '_ {
-        self.0.graphemes(true).map(str::to_owned)
+        clusters(&self.0).map(|(_, s)| s.to_owned())
     }
 }
 
@@ -60,49 +82,32 @@ pub async fn rv_iter_graphemes(value: String) -> Graphemes {
 }
 
 pub async fn rv_graphemes(value: String) -> RvList<String> {
-    RvList::new(value.graphemes(true).map(str::to_owned).collect())
+    RvList::new(breaks::rv_graphemes(value).into_vec())
 }
 
 pub async fn rv_count(value: String) -> u64 {
-    value.graphemes(true).count() as u64
+    breaks::rv_count(value)
 }
 
 pub async fn rv_at(value: String, index: u64) -> Option<String> {
-    value
-        .graphemes(true)
-        .nth(index.try_into().ok()?)
-        .map(str::to_owned)
+    breaks::rv_at(value, index)
 }
 
 pub async fn rv_reverse(value: String) -> String {
-    value.graphemes(true).rev().collect()
-}
-
-// Include the boundary after the last cluster, even for empty input.
-fn boundaries(value: &str) -> impl Iterator<Item = usize> + '_ {
-    value
-        .grapheme_indices(true)
-        .map(|(i, _)| i)
-        .chain(std::iter::once(value.len()))
+    breaks::rv_reverse(value)
 }
 
 pub async fn rv_offset(value: String, index: u64) -> Option<u64> {
-    let mut offsets = boundaries(&value);
-    offsets.nth(index.try_into().ok()?).map(|n| n as u64)
+    breaks::rv_offset(value, index)
 }
 
 pub async fn rv_index(value: String, offset: u64) -> Option<u64> {
-    let byte = usize::try_from(offset).ok()?;
-    if !value.is_char_boundary(byte) {
-        return None;
-    }
-    let mut offsets = boundaries(&value).take_while(|&n| n <= byte);
-    offsets.position(|n| n == byte).map(|n| n as u64)
+    breaks::rv_index(value, offset)
 }
 
 fn span(value: &str, start: u64, end: u64) -> Option<std::ops::Range<usize>> {
     let count = end.checked_sub(start)?;
-    let mut offsets = boundaries(value);
+    let mut offsets = clusters(value).map(|(i, _)| i).chain(std::iter::once(value.len()));
     let first = offsets.nth(start.try_into().ok()?)?;
     let last = if count == 0 {
         first
@@ -113,17 +118,16 @@ fn span(value: &str, start: u64, end: u64) -> Option<std::ops::Range<usize>> {
 }
 
 pub async fn rv_slice(value: String, start: u64, end: u64) -> Option<String> {
-    Some(value[span(&value, start, end)?].to_owned())
+    breaks::rv_slice(value, start, end)
 }
 
 pub async fn rv_replace(
-    mut value: String,
+    value: String,
     start: u64,
     end: u64,
     replacement: String,
 ) -> Option<String> {
-    value.replace_range(span(&value, start, end)?, &replacement);
-    Some(value)
+    breaks::rv_replace(value, start, end, replacement)
 }
 
 pub async fn rv_words(value: String) -> RvList<String> {
@@ -151,7 +155,7 @@ pub async fn rv_sentences(value: String) -> RvList<String> {
 // Measure the very same units we can split. Width is an estimate, without
 // terminal escape processing, tab expansion or font shaping across clusters.
 fn width(value: &str) -> u64 {
-    value.graphemes(true).map(|g| g.width() as u64).sum()
+    clusters(value).map(|(_, g)| g.width() as u64).sum()
 }
 
 pub async fn rv_width(value: String) -> u64 {
@@ -159,11 +163,11 @@ pub async fn rv_width(value: String) -> u64 {
 }
 
 pub async fn rv_width_cjk(value: String) -> u64 {
-    value.graphemes(true).map(|g| g.width_cjk() as u64).sum()
+    clusters(&value).map(|(_, g)| g.width_cjk() as u64).sum()
 }
 
 fn prefix(value: &str, mut columns: u64) -> &str {
-    for (start, cluster) in value.grapheme_indices(true) {
+    for (start, cluster) in clusters(value) {
         let size = cluster.width() as u64;
         if size > columns {
             return &value[..start];
@@ -216,7 +220,7 @@ pub async fn rv_wrap(value: String, columns: u64) -> Result<RvList<String>, Stri
     let mut lines = Vec::new();
     let mut start = 0;
     let mut used = 0;
-    for (at, cluster) in value.grapheme_indices(true) {
+    for (at, cluster) in clusters(&value) {
         if matches!(cluster, "\r" | "\n" | "\r\n") {
             lines.push(value[start..at].to_owned());
             start = at + cluster.len();
@@ -238,7 +242,7 @@ pub async fn rv_wrap(value: String, columns: u64) -> Result<RvList<String>, Stri
 use super::text::View;
 
 pub async fn rv_grapheme_views(value: View) -> RvList<View> {
-    RvList::from_vec(value.as_str().grapheme_indices(true)
+    RvList::from_vec(clusters(value.as_str())
         .map(|(at, cluster)| value.part(at, at + cluster.len())).collect())
 }
 
@@ -256,7 +260,7 @@ pub async fn rv_split_columns(value: View, columns: u64) -> (View, View) {
     let data = value.as_str();
     let mut left = columns;
     let mut end = 0;
-    for cluster in data.graphemes(true) {
+    for (_, cluster) in clusters(data) {
         let needed = cluster.width() as u64;
         if needed > left { break; }
         left -= needed;
