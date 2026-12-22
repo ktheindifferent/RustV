@@ -236,7 +236,7 @@ impl Options {
                         .as_ref()
                         .map(|dir| dir.join("rust-hosts").join(&program.name));
                 }
-                compile_command(args, None, None, options)
+                compile_command(args, None, None, options, false)
                     .map_err(|e| format!("{}: build failed: {e}", program.name))?;
             }
             Ok(())

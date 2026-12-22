@@ -250,4 +250,4 @@ env -i PATH= HOME="$PWD/build/no-cargo" CARGO_HOME="$PWD/build/no-cargo" \
 printf abc | build/local-checksum -b
 ```
 
-Keep the SDK installation in that location while using its applications. For an application compiled with `use rust`, see [Cargo interoperability](toolchain.md).
+Keep the SDK installation in that location while using its applications. To distribute a movable folder or ZIP, [bundle the application](application-bundles.md) from source. For an application compiled with `use rust`, see [Cargo interoperability](toolchain.md).

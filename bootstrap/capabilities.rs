@@ -90,6 +90,7 @@ pub(super) struct Target {
     lantern: bool,
     http: bool,
     installed: bool,
+    bundle: bool,
 }
 
 impl Target {
@@ -105,6 +106,7 @@ impl Target {
                 column: usize::from(cfg!(portable_sdk)),
                 graphics,
                 installed: true,
+                bundle: false,
                 http: !cfg!(portable_sdk) || kit.join("components/http/librustv_http.rlib").is_file(),
                 lantern: super::lantern_target(kit, "lantern-engine")
                     .join("librustv_visual.rlib")
@@ -121,6 +123,7 @@ impl Target {
             lantern: column == 0,
             http: column == 0,
             installed: false,
+            bundle: false,
         })
     }
 
@@ -132,6 +135,7 @@ impl Target {
             lantern: true,
             http: super::targets::http_installed(),
             installed: false,
+            bundle: false,
         }
     }
 
@@ -153,6 +157,10 @@ impl Target {
         if self.installed { "installed" } else { TARGETS[self.column] }
     }
 
+    pub(super) fn for_bundle(self) -> Self {
+        Self { bundle: true, ..self }
+    }
+
     pub(super) fn sync(self) -> bool {
         self.column == 2
     }
@@ -167,6 +175,9 @@ impl Target {
     }
 
     pub(super) fn check(self, kind: &str, name: &str) -> Option<String> {
+        if self.bundle && kind == "call" && name == "sdk_path" {
+            return Some("sdk_path() requires an installed SDK. Use fs.application_dir() for bundled assets.".into());
+        }
         // A local SDK can include packages outside the public catalog.
         // Their imports still require a native host and an installed file.
         let rule = match inventory().get(kind)?.get(name) {

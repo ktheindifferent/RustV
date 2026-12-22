@@ -60,6 +60,27 @@ Convert a path to exact UTF-8 text, returning `none()` if conversion would lose 
 
 Compare the underlying native strings exactly. No filesystem lookup, case folding or component normalization occurs.
 
+## Locate an application asset
+
+Build the path to a file next to a native application. The file need not exist.
+
+```rustv
+use std fs;
+
+fn main() -> result<unit> {
+    let asset = fs.join(fs.application_dir()?, "stations.csv");
+    print(fs.display(asset));
+    ok(())
+}
+```
+
+### `fs.application_dir`
+
+Return the directory of the running native executable. Use it to find
+[bundled assets](../application-bundles.md) even when the working
+directory changes. Operating systems differ in how they resolve a
+launcher or a symbolic link. This location can be read-only.
+
 ## Split a filename
 
 For `out/report.tar.zst`, the stem is `report.tar` and the final extension is `zst`. Component extraction is lexical, so the file need not exist.

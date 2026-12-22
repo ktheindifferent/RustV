@@ -31,6 +31,8 @@ mod library;
 #[cfg(not(target_arch = "wasm32"))]
 mod api;
 #[cfg(not(target_arch = "wasm32"))]
+mod bundle;
+#[cfg(not(target_arch = "wasm32"))]
 mod format;
 #[cfg(not(target_arch = "wasm32"))]
 mod lsp;
@@ -895,11 +897,19 @@ fn bundled_compiler(root: &Path) -> Result<Command> {
 }
 
 #[cfg(all(not(portable_sdk), target_os = "linux"))]
-fn bundled_backend(root: &Path, runtime_root: &Path) -> Result<Command> {
+fn bundled_backend(root: &Path, runtime_root: &Path, distribute: bool) -> Result<Command> {
     let native = root.join("native");
-    let runtime_native = runtime_root.join("native");
     let mut command = bundled_compiler(root)?;
-    command.env("RUSTV_CA_BUNDLE", runtime_root.join("ca-certificates.crt"));
+    // The application launcher selects its own loader and CA bundle.
+    // Leave no runtime dependency on the SDK used for the link.
+    let (loader, search) = if distribute {
+        command.env_remove("RUSTV_CA_BUNDLE");
+        (Path::new("/lib64/ld-linux-x86-64.so.2").to_owned(), Path::new("$ORIGIN/lib").to_owned())
+    } else {
+        command.env("RUSTV_CA_BUNDLE", runtime_root.join("ca-certificates.crt"));
+        let native = runtime_root.join("native");
+        (native.join("ld-linux-x86-64.so.2"), native)
+    };
 
     let option = |prefix: &str, path: &Path| {
         let mut arg = std::ffi::OsString::from(prefix);
@@ -918,17 +928,14 @@ fn bundled_backend(root: &Path, runtime_root: &Path) -> Result<Command> {
             .arg("-C")
             .arg(option("link-arg=", &native.join(object)));
     }
-    command.arg("-C").arg(option(
-        "link-arg=--dynamic-linker=",
-        &runtime_native.join("ld-linux-x86-64.so.2"),
-    ));
+    command.arg("-C").arg(option("link-arg=--dynamic-linker=", &loader));
     command.args(["-C", "link-arg=--disable-new-dtags"]);
-    command.arg("-C").arg(option("link-arg=-rpath=", &runtime_native));
+    command.arg("-C").arg(option("link-arg=-rpath=", &search));
     Ok(command)
 }
 
 #[cfg(all(not(portable_sdk), any(target_os = "macos", windows)))]
-fn bundled_backend(root: &Path, _runtime_root: &Path) -> Result<Command> {
+fn bundled_backend(root: &Path, _runtime_root: &Path, _: bool) -> Result<Command> {
     let backend = root.join("bin").join(format!("rustc{}", env::consts::EXE_SUFFIX));
     let mut command = Command::new(&backend);
     command.arg("--sysroot").arg(root);
@@ -969,7 +976,7 @@ fn bundled_backend(root: &Path, _runtime_root: &Path) -> Result<Command> {
 }
 
 #[cfg(not(any(portable_sdk, target_os = "linux", target_os = "macos", windows)))]
-fn bundled_backend(_: &Path, _: &Path) -> Result<Command> {
+fn bundled_backend(_: &Path, _: &Path, _: bool) -> Result<Command> {
     Err(format!("no bundled backend for {}", env::consts::OS))
 }
 
@@ -1028,7 +1035,7 @@ fn run_compiler(
 ) -> Result<()> {
     #[cfg(portable_sdk)]
     let (args, options) = targets::Options::parse(args)?;
-    compile_command(args, harness, buffers, #[cfg(portable_sdk)] options)
+    compile_command(args, harness, buffers, #[cfg(portable_sdk)] options, false)
 }
 
 fn compile_command(
@@ -1036,6 +1043,7 @@ fn compile_command(
     harness: Option<&mut TestHarness>,
     buffers: Option<&EditorSnapshot>,
     #[cfg(portable_sdk)] options: targets::Options,
+    distribute: bool,
 ) -> Result<()> {
     #[cfg(portable_sdk)]
     if args.first().is_some_and(|a| a == "targets") {
@@ -1060,7 +1068,7 @@ fn compile_command(
         targets::help();
         #[cfg(not(portable_sdk))]
         launch::help();
-        println!("\nWatch and share\n  {}\n  rustv play [PROJECT] [--no-open] [--once] [--port N] [--native | --compiled | --tests]\n  rustv package [PROJECT] [--native | --compiled] [-o OUTPUT]", watch::USAGE);
+        println!("\nWatch and share\n  {}\n  rustv play [PROJECT] [--no-open] [--once] [--port N] [--native | --compiled | --tests]\n  rustv package [PROJECT] [--native | --compiled] [-o OUTPUT]\n  rustv bundle [PROJECT] [--locked] [--library FILE] [-O] -o DIRECTORY|APP.zip", watch::USAGE);
         println!("  {}", library::USAGE);
         println!("\nDevelopment SDK\n  rustv doctor [--quick]\n  rustv lsp [--stdio] [--for MODE]\n  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]\n  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path] [--lantern]");
         println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv types [--json] [--locked] [PROJECT | SOURCE...]\n  rustv tree [--json] [--locked] [PROJECT]\n  rustv check | test | lock | tree | sources --workspace [--package NAME] [DIRECTORY]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv api diff [--json] [--locked] OLD NEW\n  rustv doc [--private] [--json] [--check] [--locked] [--stdout | -o FILE] [PROJECT | SOURCE...]\n  rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]\n  rustv fix [--check | --dry-run] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--virtual-time] [--record-time FILE | --replay-time FILE [--repeat N]] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--min-branch-coverage PERCENT] [--bench [--iterations N]]\n  rustv bench [PROJECT] [--filter TEXT] [--iterations N] [--samples N] [--save NAME] [--compare NAME] [--history]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]\n  rustv capabilities [--json] [NAME]\n  rustv check --fast [--for installed|full|portable|sync|web|playground] [--json] [--lib] [--locked] [PROJECT]\n    Run RustV source checks without rustc or Cargo.\n  rustv build [-O] [--locked] [--incremental-dir DIR] [PROJECT] [-o PROGRAM]\n  rustv run [--tasks FILE] [PROJECT] [-- ARG...]\n  rustv tasks [--json] FILE\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
@@ -1085,6 +1093,7 @@ fn compile_command(
         Some("test") => return testing::run(&args[1..], false),
         Some("bench") => return testing::run(&args[1..], true),
         Some("api") => return api::run(&args[1..]),
+        Some("bundle") => return bundle::run(&args[1..]),
         Some("doc") => return lsp::document(&args[1..]),
         Some("lint") => return lsp::inspect(&args[1..], false),
         Some("fix") => return lsp::inspect(&args[1..], true),
@@ -1383,6 +1392,13 @@ fn compile_command(
         // portable restrictions here, then validate components per pack.
         libraries.target = Some(capabilities::Target::portable_build());
     }
+    if distribute {
+        let target = match libraries.target {
+            Some(target) => target,
+            None => capabilities::Target::named("full")?,
+        };
+        libraries.target = Some(target.for_bundle());
+    }
     libraries.test_harness = harness.is_some();
     // Emitted modules can be used with a separate host. Only executable
     // builds own the runtime hook and the matching source table.
@@ -1418,7 +1434,7 @@ fn compile_command(
     // A native host can include arbitrarily many Rust modules and assets.
     // Never reuse a receipt that has only captured the RustV source files.
     let receipt = |assets: &assets::Assets| {
-        if args[0] == "build" && host.is_none() && harness.is_none() && cache_dir.is_none() {
+        if !distribute && args[0] == "build" && host.is_none() && harness.is_none() && cache_dir.is_none() {
             build_reuse::BuildKey::capture(&sources, output, optimize, assets)
         } else { None }
     };
@@ -1590,7 +1606,7 @@ fn compile_command(
         link(&plan, library, staged, target)
     })?;
     #[cfg(not(portable_sdk))]
-    link(&plan, lib, output, #[cfg(bundled_driver)] key)?;
+    link(&plan, lib, output, distribute, #[cfg(bundled_driver)] key)?;
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(page) = page {
         return page.publish();
@@ -1622,6 +1638,7 @@ fn link(
     lib: &Path,
     output: &Path,
     #[cfg(portable_sdk)] target: &str,
+    #[cfg(not(portable_sdk))] distribute: bool,
     #[cfg(bundled_driver)] key: Option<build_reuse::BuildKey>,
 ) -> Result<()> {
     let LinkPlan {
@@ -1635,10 +1652,12 @@ fn link(
         incremental: _,
     } = *plan;
     let bundled = lib.join("backend");
+    #[cfg(portable_sdk)]
+    let distribute = false;
     let use_bundle = !cfg!(portable_sdk) && !libraries.external && bundled.is_dir();
     // The builder may stage a package before its deployment SDK is installed.
     let mut runtime_lib = lib.to_owned();
-    if use_bundle {
+    if use_bundle && !distribute {
         if let Some(path) = env::var_os("RUSTV_RUNTIME_SDK") {
             runtime_lib = path.into();
             if !runtime_lib.is_absolute() {
@@ -1651,7 +1670,7 @@ fn link(
     let mut backend = targets::backend(Some(lib))?;
     #[cfg(not(portable_sdk))]
     let mut backend = if use_bundle {
-        bundled_backend(&bundled, &runtime_backend)?
+        bundled_backend(&bundled, &runtime_backend, distribute)?
     } else {
         Command::new("rustc")
     };
@@ -1717,13 +1736,15 @@ fn link(
         let mut library = std::ffi::OsString::from("rustv_sdk=");
         library.push(bundled.join("lib/librustv_sdk.so"));
         backend.arg("--extern").arg(library).arg("-Cprefer-dynamic");
-        for path in [
-            runtime_backend.join("lib"),
-            runtime_backend.join("lib/rustlib/x86_64-unknown-linux-gnu/lib"),
-        ] {
-            let mut flag = std::ffi::OsString::from("link-arg=-rpath=");
-            flag.push(path);
-            backend.arg("-C").arg(flag);
+        if !distribute {
+            for path in [
+                runtime_backend.join("lib"),
+                runtime_backend.join("lib/rustlib/x86_64-unknown-linux-gnu/lib"),
+            ] {
+                let mut flag = std::ffi::OsString::from("link-arg=-rpath=");
+                flag.push(path);
+                backend.arg("-C").arg(flag);
+            }
         }
     } else {
         for name in [

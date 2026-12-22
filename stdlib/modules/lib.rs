@@ -615,6 +615,13 @@ pub mod fs {
     pub async fn rv_display(path: PathBuf) -> String {
         path.display().to_string()
     }
+    pub async fn rv_application_dir() -> Result<PathBuf, String> {
+        std::env::current_exe()
+            .map_err(|error| error.to_string())?
+            .parent()
+            .map(|parent| parent.to_owned())
+            .ok_or_else(|| "application has no parent directory".to_owned())
+    }
     pub async fn rv_parent(path: PathBuf) -> Option<PathBuf> {
         path.parent().map(|p| p.to_path_buf())
     }

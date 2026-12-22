@@ -210,3 +210,16 @@ Run `make bench-native` for the [native kernels](../docs/toolchain.md#native-exe
 ## Native coverage
 
 `bootstrap/parser.rs`, `bootstrap/patterns.rs` and `bootstrap/cleanup.rs` allocate distinct arm probes for conditional blocks, selected match bodies and both propagation exits. The hit array in `bootstrap/test_hits.rs` counts each path at most once per case. `bootstrap/test_coverage.rs` groups decisions by source token, so multiple decisions on one line retain separate LCOV block numbers. Merge only resolved counters across workspace members. Preserve earlier reports if collection is incomplete. Run `python3 tests/test_coverage.py` and `python3 tests/workspaces.py` for exact fractions, missed branches, line counts, package filters and output protection.
+
+
+### Native application bundles
+
+Run `python3 tests/application_images.py` and
+`python3 tests/application_bundle.py` after `make build/rustv2`. The
+second check moves a folder and an extracted ZIP, removes build inputs
+and runs a program with an external asset and a real shared library
+on an empty PATH. The installer suite passes an installed driver as an
+argument. On x86-64 Linux also run `make sdk-linux`, unpack the archive
+in a fresh directory and pass its `rustv1` to the same test. This checks
+the bundled loader separately and rejects absolute SDK search paths in
+a prebuilt executable.

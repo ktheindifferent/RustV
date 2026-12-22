@@ -1,0 +1,604 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! A private staging directory keeps compiler output, machine-local
+//! manifests and partial archives out of the delivered application.
+//! RustV reads the native dependencies, emits the report and writes ZIPs.
+use super::{
+    driver_path,
+    json::{self, quote},
+    launch::{option, Work},
+    library, run_args,
+    watch::take,
+    workspace::{self, Project},
+    Result,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env,
+    ffi::{OsStr, OsString},
+    fs,
+    io::{self, Read, Write},
+    path::{Component, Path, PathBuf},
+    process::Command,
+};
+
+const USAGE: &str = "usage: rustv bundle [PROJECT | SOURCE.rv] [--locked] [-O] -o DIRECTORY|APP.zip
+    [--executable FILE] [--library FILE] [--host-library NAME] [--notice FILE]
+    Supply --executable to package an existing native application.
+    Repeat --library and --notice for additional runtime files and notices.
+    Use --host-library to declare a dependency installed by the recipient.";
+const SOURCES: &[(&str, &str)] = &[
+    ("image.rv", include_str!("../tools/application_image.rv")),
+    (
+        "dependencies.rv",
+        include_str!("../tools/application_dependencies.rv"),
+    ),
+    (
+        "archive.rv",
+        include_str!("../tools/application_archive.rv"),
+    ),
+    ("zip.rv", include_str!("../core/zip_layout.rv")),
+];
+const LOADER: &str = "ld-linux-x86-64.so.2";
+
+fn error(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn text(name: &OsStr) -> Result<&str> {
+    name.to_str()
+        .ok_or_else(|| "application paths must be UTF-8".into())
+}
+
+fn list(values: impl IntoIterator<Item = impl AsRef<str>>) -> String {
+    let data: Vec<_> = values
+        .into_iter()
+        .map(|name| quote(name.as_ref()))
+        .collect();
+    format!("[{}]", data.join(","))
+}
+
+fn many(args: &mut Vec<OsString>, option: &str) -> Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    while let Some(i) = args.iter().position(|arg| arg == option) {
+        args.remove(i);
+        if i == args.len() || args[i].is_empty() || args[i].to_string_lossy().starts_with('-') {
+            return Err(format!("expected a value after {option}"));
+        }
+        paths.push(PathBuf::from(args.remove(i)));
+    }
+    Ok(paths)
+}
+
+fn tool(work: &Path) -> Result<PathBuf> {
+    let exe = work.join(format!("package{}", env::consts::EXE_SUFFIX));
+    let mut args = vec!["build".into(), "--sdk-only".into()];
+    for &(name, source) in SOURCES {
+        let file = work.join(name);
+        fs::write(&file, source).map_err(error)?;
+        args.push(file.into_os_string());
+    }
+    args.extend(["-o".into(), exe.clone().into_os_string()]);
+    run_args(args, None)?;
+    Ok(exe)
+}
+
+fn invoke(tool: &Path, inputs: &[&Path]) -> Result<Vec<u8>> {
+    let run = Command::new(tool).args(inputs).output().map_err(error)?;
+    if !run.status.success() {
+        return Err(format!(
+            "cannot package application: {}",
+            String::from_utf8_lossy(&run.stderr).trim()
+        ));
+    }
+    Ok(run.stdout)
+}
+
+fn component(name: &str) -> Result<()> {
+    let base = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_lowercase();
+    if name.is_empty()
+        || name.ends_with(['.', ' '])
+        || name.contains(['/', '\\', ':', '"', '*', '?', '<', '>', '|'])
+        || name.chars().any(char::is_control)
+        || matches!(
+            base.as_str(),
+            "con" | "prn" | "aux" | "nul" | "conin$" | "conout$"
+        )
+        || matches!(
+            base.as_bytes(),
+            [b'c', b'o', b'm', b'0'..=b'9'] | [b'l', b'p', b't', b'0'..=b'9']
+        )
+    {
+        return Err(format!("invalid application file name {name:?}"));
+    }
+    Ok(())
+}
+
+fn portable(relative: &Path) -> Result<String> {
+    let mut names = vec![];
+    for part in relative.components() {
+        let Component::Normal(part) = part else {
+            return Err(format!(
+                "expected a relative file name: {}",
+                relative.display()
+            ));
+        };
+        let item = text(part)?;
+        component(item)?;
+        names.push(item);
+    }
+    let name = names.join("/");
+    if name.is_empty() || name.len() > 240 {
+        return Err(format!("invalid application path {name:?}"));
+    }
+    Ok(name)
+}
+
+fn regular(source: &Path) -> Result<u64> {
+    let meta = source
+        .symlink_metadata()
+        .map_err(|e| format!("{}: {e}", source.display()))?;
+    if !meta.is_file() || meta.len() > 512 << 20 {
+        return Err(format!(
+            "expected a regular file up to 512 MiB: {}",
+            source.display()
+        ));
+    }
+    Ok(meta.len())
+}
+
+struct Stage {
+    root: PathBuf,
+    files: BTreeSet<String>,
+    executable: BTreeSet<String>,
+    seen: BTreeSet<String>,
+    size: u64,
+}
+
+impl Stage {
+    fn new(root: PathBuf) -> Result<Self> {
+        fs::create_dir(&root).map_err(error)?;
+        Ok(Self {
+            root,
+            files: BTreeSet::new(),
+            executable: BTreeSet::new(),
+            seen: BTreeSet::from(["sha256sums".to_owned()]),
+            size: 0,
+        })
+    }
+
+    fn put(&mut self, relative: &Path, source: impl Read, size: u64, run: bool) -> Result<String> {
+        let name = portable(relative)?;
+        if !self.seen.insert(name.to_lowercase()) {
+            return Err(format!("duplicate application file {name}"));
+        }
+        self.size += size;
+        if self.size > 2 << 30 || self.files.len() >= 4095 {
+            return Err("application exceeds 2 GiB or 4096 files".into());
+        }
+        let path = self.root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).map_err(error)?;
+        let mut file = fs::File::create_new(&path).map_err(|e| format!("{name}: {e}"))?;
+        if io::copy(&mut source.take(size + 1), &mut file).map_err(error)? != size {
+            return Err(format!("{name} changed during packaging"));
+        }
+        file.flush().map_err(error)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(if run { 0o755 } else { 0o644 }))
+                .map_err(error)?;
+        }
+        if run {
+            self.executable.insert(name.clone());
+        }
+        self.files.insert(name.clone());
+        Ok(name)
+    }
+
+    fn copy(&mut self, source: &Path, relative: &Path, run: bool) -> Result<String> {
+        let size = regular(source)?;
+        self.put(relative, fs::File::open(source).map_err(error)?, size, run)
+    }
+
+    fn write(&mut self, name: &str, bytes: &[u8], run: bool) -> Result<()> {
+        self.put(Path::new(name), bytes, bytes.len() as u64, run)
+            .map(|_| ())
+    }
+
+    fn notices(&mut self, folder: &Path, relative: &Path) -> Result<()> {
+        if !folder.is_dir() {
+            return Ok(());
+        }
+        for entry in fs::read_dir(folder).map_err(error)? {
+            let entry = entry.map_err(error)?;
+            let path = entry.path();
+            let target = relative.join(entry.file_name());
+            if entry.file_type().map_err(error)?.is_dir() {
+                self.notices(&path, &target)?;
+            } else {
+                self.copy(&path, &target, false)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn sdk_notices(&mut self, kit: &Path) -> Result<()> {
+        self.write("notices/sdk/LICENSE", include_bytes!("../LICENSE"), false)?;
+        for (source, dest) in [
+            ("licenses", "dependencies"),
+            ("backend/licenses", "backend"),
+            ("toolchain/rust/share/doc/rust/licenses", "rust"),
+            ("runtime-notices", "runtime"),
+            ("components/lantern/licenses", "lantern"),
+            ("components/http/licenses", "http"),
+        ] {
+            self.notices(&kit.join(source), &Path::new("notices/sdk").join(dest))?;
+        }
+        let library_notice = kit.join("toolchain/rust/share/doc/rust/COPYRIGHT-library.html");
+        if library_notice.is_file() {
+            self.copy(
+                &library_notice,
+                Path::new("notices/sdk/rust/COPYRIGHT-library.html"),
+                false,
+            )?;
+        }
+        // Source builds have an unpacked Cargo mirror instead of a release
+        // notice directory. Include the notices shipped by those packages.
+        if !kit.join("licenses").is_dir() && kit.join("registry").is_dir() {
+            for package in fs::read_dir(kit.join("registry")).map_err(error)? {
+                let package = package.map_err(error)?;
+                if !package.file_type().map_err(error)?.is_dir() {
+                    continue;
+                }
+                let target = Path::new("notices/sdk/dependencies").join(package.file_name());
+                for file in fs::read_dir(package.path()).map_err(error)? {
+                    let file = file.map_err(error)?;
+                    let name = file.file_name();
+                    let upper = name.to_string_lossy().to_ascii_uppercase();
+                    if ["LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT"]
+                        .iter()
+                        .any(|p| upper.starts_with(p))
+                        && file.file_type().map_err(error)?.is_file()
+                    {
+                        self.copy(&file.path(), &target.join(name), false)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn project(&mut self, project: &Project) -> Result<(Vec<String>, Vec<String>)> {
+        let root = project.root.canonicalize().map_err(error)?;
+        let mut units = project.units.iter().collect::<Vec<_>>();
+        units.sort_by_key(|(id, unit)| (**id != root, project.packages.owner(&unit.files[0])));
+        let mut assets = vec![];
+        let mut packages = vec![];
+        for (i, (id, unit)) in units.into_iter().enumerate() {
+            let label = if *id == root {
+                "application".to_owned()
+            } else {
+                format!("dep-{i:04}")
+            };
+            let version = unit
+                .resources
+                .version
+                .as_ref()
+                .map(|v| format!("@{v}"))
+                .unwrap_or_default();
+            packages.push(format!("{label} {}{version}", unit.name));
+            for asset in &unit.resources.assets {
+                let target = if *id == root {
+                    asset.clone()
+                } else {
+                    Path::new("dependencies").join(&label).join(asset)
+                };
+                assets.push(self.copy(&unit.resource(asset)?, &target, false)?);
+            }
+            for notice in library::notices(unit)? {
+                self.copy(
+                    &unit.resource(&notice)?,
+                    &Path::new("notices").join(&label).join(notice),
+                    false,
+                )?;
+            }
+        }
+        Ok((assets, packages))
+    }
+}
+
+// Linux first runs the loader from the application directory, so the
+// kernel never needs a path to a particular SDK installation. Keep the
+// loader beside the executable for process.executable().parent().
+fn launcher(runtime: bool) -> String {
+    let start = r#"#!/bin/sh
+set -eu
+case "$0" in */*) parent=${0%/*} ;; *) parent=. ;; esac
+case "$parent" in /*) ;; *) parent=./$parent ;; esac
+base=$(CDPATH= cd -P "$parent" && pwd -P)
+case "$base" in *:*|*';'*) echo "unsupported separator in application directory" >&2; exit 126 ;; esac
+program="$base/${0##*/}.bin"
+"#;
+    if runtime {
+        format!(
+            "{start}{}",
+            r#"if [ -z "${SSL_CERT_FILE+x}" ]; then
+    export SSL_CERT_FILE="$base/lib/ca-certificates.crt"
+fi
+exec "$base/ld-linux-x86-64.so.2" --inhibit-cache --library-path "$base/lib" "$program" "$@"
+"#
+        )
+    } else {
+        format!(
+            "{start}{}",
+            r#"export LD_LIBRARY_PATH="$base/lib"
+exec "$program" "$@"
+"#
+        )
+    }
+}
+
+fn automatic(kit: &Path, provided: &mut BTreeMap<String, PathBuf>) -> Result<()> {
+    for dir in [
+        "backend/native",
+        "backend/lib",
+        "backend/lib/rustlib/x86_64-unknown-linux-gnu/lib",
+    ] {
+        for item in fs::read_dir(kit.join(dir)).map_err(error)? {
+            let entry = item.map_err(error)?;
+            let name = text(&entry.file_name())?.to_owned();
+            if entry.file_type().map_err(error)?.is_file()
+                && ((dir == "backend/native" && name.contains(".so."))
+                    || name == "librustv_sdk.so"
+                    || (name.starts_with("libstd-") && name.ends_with(".so")))
+            {
+                if provided.insert(name.clone(), entry.path()).is_some() {
+                    return Err(format!("duplicate SDK library {name}"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn program(work: &Path, source: &Path, locked: bool, optimize: bool) -> Result<PathBuf> {
+    let output = work.join(format!("application{}", env::consts::EXE_SUFFIX));
+    let mut args = vec![OsString::from("build")];
+    if optimize {
+        args.push("-O".into());
+    }
+    if locked {
+        args.push("--locked".into());
+    }
+    args.extend([
+        source.as_os_str().to_owned(),
+        "-o".into(),
+        output.clone().into_os_string(),
+    ]);
+    #[cfg(portable_sdk)]
+    let (args, options) = super::targets::Options::parse(args)?;
+    super::compile_command(
+        args,
+        None,
+        None,
+        #[cfg(portable_sdk)]
+        options,
+        true,
+    )?;
+    Ok(output)
+}
+
+// io.stage uses private permissions for files under construction.
+fn readable(_path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(_path, fs::Permissions::from_mode(0o644)).map_err(error)?;
+    }
+    Ok(())
+}
+
+fn absent(output: &Path) -> Result<()> {
+    match output.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(error(e)),
+        Ok(_) => Err(format!("destination already exists: {}", output.display())),
+    }
+}
+
+pub(super) fn run(options: &[OsString]) -> Result<()> {
+    if options.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let mut args = options.to_vec();
+    let output = PathBuf::from(option(&mut args, "-o")?.ok_or(USAGE)?);
+    absent(&output)?;
+    let archive = output
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("zip"));
+    let existing = option(&mut args, "--executable")?.map(PathBuf::from);
+    let libraries = many(&mut args, "--library")?;
+    let notices = many(&mut args, "--notice")?;
+    let mut host = Vec::new();
+    for file in many(&mut args, "--host-library")? {
+        let name = text(file.as_os_str())?;
+        component(name)?;
+        host.push(if cfg!(windows) {
+            name.to_ascii_lowercase()
+        } else {
+            name.to_owned()
+        });
+    }
+    let locked = take(&mut args, "--locked");
+    let optimize = take(&mut args, "-O");
+    if args.len() > 1
+        || args.iter().any(|s| s.to_string_lossy().starts_with('-'))
+        || (existing.is_some() && optimize)
+    {
+        return Err(USAGE.into());
+    }
+    let project = if existing.is_some() && args.is_empty() {
+        None
+    } else {
+        workspace::resolve(&args)?
+    };
+    if locked {
+        super::lockfile::verify(project.as_ref().ok_or("--locked requires a project")?)?;
+    }
+    let (name, source) = if let Some(project) = &project {
+        (project.name.clone(), project.root.clone())
+    } else {
+        let file = match (existing.as_ref(), args.as_slice()) {
+            (Some(file), []) => file.clone(),
+            (None, [file]) if Path::new(file).extension().is_some_and(|p| p == "rv") => {
+                PathBuf::from(file)
+            }
+            _ => return Err(USAGE.into()),
+        };
+        (text(file.file_stem().ok_or(USAGE)?)?.to_owned(), file)
+    };
+    let entry = format!("{name}{}", env::consts::EXE_SUFFIX);
+    component(&entry)?;
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let work = Work::new(parent)?;
+    let mut stage = Stage::new(work.0.join("payload"))?;
+    let (assets, packages) = match project.as_ref() {
+        Some(p) => stage.project(p)?,
+        None => (vec![], vec![name]),
+    };
+    for path in notices {
+        let relative = Path::new("notices/extra").join(path.file_name().ok_or(USAGE)?);
+        stage.copy(&path, &relative, false)?;
+    }
+    let kit = driver_path()?
+        .parent()
+        .ok_or("missing SDK folder")?
+        .to_owned();
+    let runtime = cfg!(all(target_os = "linux", not(portable_sdk)))
+        && existing.is_none()
+        && kit.join("backend").is_dir();
+    let mut provided = BTreeMap::new();
+    if runtime {
+        automatic(&kit, &mut provided)?;
+    }
+    let mut extra = vec![];
+    let inputs = work.0.join("inputs");
+    fs::create_dir(&inputs).map_err(error)?;
+    for path in libraries {
+        let name = text(path.file_name().ok_or(USAGE)?)?.to_owned();
+        component(&name)?;
+        let file = inputs.join(&name);
+        if provided.insert(name.clone(), file.clone()).is_some() || file.exists() {
+            return Err(format!("duplicate library {name}"));
+        }
+        regular(&path)?;
+        fs::copy(&path, &file).map_err(error)?;
+        extra.push(name);
+    }
+    let executable = match existing {
+        Some(path) => {
+            regular(&path)?;
+            let exe = work.0.join("prebuilt");
+            fs::copy(path, &exe).map_err(error)?;
+            exe
+        }
+        None => program(&work.0, &source, locked, optimize)?,
+    };
+    let helper = tool(&work.0)?;
+    let candidates = provided
+        .iter()
+        .map(|(name, file)| {
+            Ok(format!(
+                "{}:{}",
+                quote(name),
+                quote(text(file.as_os_str())?)
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?
+        .join(",");
+    let request = format!(
+        r#"{{"platform":{},"architecture":{},"entry":{},"program":{},"runtime":{runtime},"provided":{{{candidates}}},"extra":{},"host":{},"assets":{},"packages":{}}}"#,
+        quote(env::consts::OS),
+        quote(env::consts::ARCH),
+        quote(&entry),
+        quote(text(executable.as_os_str())?),
+        list(extra),
+        list(host),
+        list(assets),
+        list(packages)
+    );
+    let manifest = work.0.join("request.json");
+    fs::write(&manifest, request).map_err(error)?;
+    let report = invoke(&helper, &[&manifest])?;
+    let data = json::parse(&report)?;
+    let files = data.field("bundled")?.list()?;
+    let launcher_needed = cfg!(target_os = "linux") && !files.is_empty();
+    if launcher_needed {
+        stage.write(&entry, launcher(runtime).as_bytes(), true)?;
+        stage.copy(&executable, Path::new(&format!("{entry}.bin")), true)?;
+    } else {
+        stage.copy(&executable, Path::new(&entry), true)?;
+    }
+    if runtime {
+        if !files.iter().any(|value| value.text() == Ok(LOADER)) {
+            return Err("missing bundled Linux loader".into());
+        }
+        stage.copy(
+            &kit.join("backend/ca-certificates.crt"),
+            Path::new("lib/ca-certificates.crt"),
+            false,
+        )?;
+    }
+    for value in files {
+        let name = value.text()?;
+        let file = provided.get(name).ok_or("missing application library")?;
+        let relative = if cfg!(windows) || (runtime && name == LOADER) {
+            PathBuf::from(name)
+        } else {
+            Path::new("lib").join(name)
+        };
+        stage.copy(file, &relative, true)?;
+    }
+    stage.sdk_notices(&kit)?;
+    stage.write("dependencies.json", &report, false)?;
+    fs::write(
+        &manifest,
+        format!(
+            r#"{{"files":{},"executable":{}}}"#,
+            list(&stage.files),
+            list(&stage.executable)
+        ),
+    )
+    .map_err(error)?;
+    if archive {
+        let zip = work.0.join("application.zip");
+        invoke(&helper, &[&manifest, &stage.root, &zip])?;
+        readable(&zip)?;
+        fs::hard_link(zip, &output).map_err(error)?;
+    } else {
+        invoke(&helper, &[&manifest, &stage.root])?;
+        readable(&stage.root.join("SHA256SUMS"))?;
+        absent(&output)?;
+        fs::rename(&stage.root, &output).map_err(error)?;
+    }
+    println!("Packaged {entry} in {}", output.display());
+    let needs = data
+        .field("host")?
+        .list()?
+        .iter()
+        .map(json::Value::text)
+        .collect::<Result<Vec<_>>>()?;
+    if !needs.is_empty() {
+        println!("Host requirements: {}", needs.join(", "));
+    }
+    Ok(())
+}

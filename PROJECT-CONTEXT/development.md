@@ -34,8 +34,13 @@ after SDK changes. Publication remains a separate decision.
 | 18 | Typed JSON and CSV migration | `tests/schema_migration.py` |
 | 19 | RustV API compatibility checker | `tests/api_diff.py` checks real clients and standard libraries |
 | 20 | Standalone console WebAssembly component | `tests/console_component.py`, `tests/web_console.cjs` and `tests/lantern_component.py` |
-| 21 | Planned native application bundles | Relocated binary, asset, library and dependency report |
+| 21 | [Native application folders and ZIPs](../docs/application-bundles.md) | `tests/application_images.py`, `tests/application_bundle.py`, installer relocation checks |
 | 22 | Planned native project console | State retention, side effects, recovery and saved tests |
+
+The console and HTTP component checks passed on both Linux and both
+Windows hosts in [the component run](https://github.com/ktheindifferent/RustV/actions/runs/50953802112).
+Both macOS hosts passed [the rerun](https://github.com/ktheindifferent/RustV/actions/runs/50956141897)
+after the detailed error test accounted for a local socket timing out.
 
 The [RustV migration](migration.md) adds two goals to this release. Replace
 the standard library dependencies individually and move the compiler

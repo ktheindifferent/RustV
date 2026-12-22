@@ -56,6 +56,7 @@ SECTIONS = {
         ("host-metrics", "Memory and CPU counters"),
         ("toolchain", "Native toolchain"),
         ("portable-sdk", "Portable SDKs"),
+        ("application-bundles", "Distribute a native application"),
         ("rust-import", "Rust interoperability"),
         ("native-projects", "Porting a Cargo project"),
     ],

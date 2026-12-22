@@ -287,6 +287,21 @@ same `SHA256SUMS` for the folder and archive. This format is separate
 from the pinned library ZIP. The same test verifies independent
 ZIP parsing, content, names, permissions and deterministic output.
 
+`bootstrap/bundle.rs` stages regular project assets, notices and native
+files in private directories before publishing either format. The helper
+reads the plan from a file so build paths never enter argument strings.
+`fs.application_dir()` uses the parent of the native executable, including
+when a Linux launcher starts a private loader. Keep the loader and real
+entry point in the same directory. For source builds, the bundle target
+rejects `sdk_path()`. Imported prebuilt code can still require an SDK.
+
+In `bootstrap/compiler.rs`, the distribution flag disables link reuse
+and absolute runtime paths for the bundled Linux backend. Keep normal
+builds and `RUSTV_RUNTIME_SDK` behavior independent. Use the matched
+loader, libraries and CA file from the building kit for distribution.
+Exercise both the default driver and an unpacked kit as described in
+[verification](verification.md#native-application-bundles).
+
 ### Exercise projects
 
 `rustv new --exercise --list` reads the same `compiled/manual.js` as the

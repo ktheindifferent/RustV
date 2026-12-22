@@ -8,7 +8,7 @@
 
 ### Added
 
-- The RustV [application dependency reader](PROJECT-CONTEXT/projects.md#native-application-dependencies) checks ELF64, PE32+ and thin 64-bit Mach-O binaries without executing them. It reports host libraries and identifies unsupported loader paths. A RustV ZIP writer preserves executable permissions and records checksums for the selected application files.
+- [`rustv bundle`](docs/application-bundles.md) builds a native application folder or ZIP with assets, libraries, notices, checksums and a report of host requirements. The RustV dependency reader checks ELF64, PE32+ and thin 64-bit Mach-O binaries without executing them. The Linux SDK can link against a relocatable runtime. Use [`fs.application_dir()`](docs/api/fs.md#locate-an-application-asset) to find files beside the executable.
 
 - Use [`rustv sdk add console`](docs/portable-sdk.md#compile-console-programs-for-the-web) to compile text programs to standalone HTML or raw WebAssembly without installing Lantern. Graphics imports still select the matching Lantern Web target.
 
