@@ -155,7 +155,10 @@ process-local CA and verifies rejection without that CA.
 
 `stdlib/http_component.rs` re-exports the kit's modules and compiles only
 the client side of `stdlib/modules/http.rs`. This keeps task and JSON type
-identity and the installed Tokio runtime. The transport uses the locked
+identity and the installed Tokio runtime. Build the kit and the component
+from the same sources. The separate rustc invocation needs `RUSTV_CORE_DIR`
+for the [generated retry policy](migration.md#request-retries) in
+`http_retry.rs`. The transport uses the locked
 Rustls configuration of reqwest 0.13. `tools/build_http_component.py`
 collects Cargo's additional target artifacts by exact filename. Never
 replace a base library to install a component. The driver adds the extra

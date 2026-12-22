@@ -201,15 +201,8 @@ pub fn rv_get_retry_all(
     )
 }
 
-fn retry_after_seconds(value: &str, now: SystemTime) -> Option<u64> {
-    let value = value.trim_matches([' ', '\t']);
-    if let Ok(deadline) = httpdate::parse_http_date(value) {
-        let at = deadline.duration_since(UNIX_EPOCH).ok()?.as_secs();
-        let current = now.duration_since(UNIX_EPOCH).ok()?.as_secs();
-        return Some(at.saturating_sub(current));
-    }
-    let end = value.bytes().take_while(u8::is_ascii_digit).count();
-    value[..end].parse::<i64>().ok().map(|n| n as u64)
+mod retry {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/http_retry.rs"));
 }
 
 fn retry_delay(
@@ -218,44 +211,38 @@ fn retry_delay(
     policy: &RequestPolicy,
     now: SystemTime,
 ) -> Option<Duration> {
-    let transient = matches!(status, 408 | 429 | 500 | 502 | 503 | 504);
-    if policy.all_errors {
-        if status < 400 {
-            return None;
-        }
-        let mut seconds = policy.delay_seconds;
-        if transient {
-            if let Some(after) = headers
-                .get_all("retry-after")
-                .iter()
-                .last()
-                .and_then(|h| h.to_str().ok())
-                .and_then(|v| retry_after_seconds(v, now))
-            {
-                // libcurl caps a server-supplied delay at six hours.
-                seconds = seconds.max(after.min(6 * 60 * 60));
-            }
-        }
-        return Some(Duration::from_secs(seconds));
-    }
-    let remaining = headers
-        .get("x-ratelimit-remaining")
-        .and_then(|v| v.to_str().ok());
-    let limited = status == 403 && remaining == Some("0");
-    if !limited && !transient {
-        return None;
-    }
-    let seconds = if let Some(after) = headers.get("retry-after") {
-        // This bounded policy keeps the published numeric-only behavior.
-        after.to_str().ok()?.parse::<u64>().ok()?
-    } else if let Some(reset) = headers.get("x-ratelimit-reset").filter(|_| limited) {
-        let at = reset.to_str().ok()?.parse::<u64>().ok()?;
-        let now = now.duration_since(UNIX_EPOCH).ok()?.as_secs();
-        at.saturating_sub(now)
-    } else {
-        policy.delay_seconds
+    // The bounded policy uses the first header and rejects invalid text.
+    // The all-errors policy takes the last value and trims HTTP whitespace.
+    let header = |name: &'static str| {
+        headers
+            .get(name)
+            .map(|value| value.to_str().unwrap_or("").to_owned())
     };
-    (seconds <= 30).then(|| Duration::from_secs(seconds))
+    let (after, remaining, reset) = if policy.all_errors {
+        let last = headers
+            .get_all("retry-after")
+            .iter()
+            .last()
+            .and_then(|value| value.to_str().ok())
+            .map(|value| value.trim_matches([' ', '\t']).to_owned());
+        (last, None, None)
+    } else {
+        (
+            header("retry-after"),
+            header("x-ratelimit-remaining"),
+            header("x-ratelimit-reset"),
+        )
+    };
+    retry::rustv::rv__retry_delay(
+        u64::from(status),
+        policy.all_errors,
+        policy.delay_seconds,
+        now.duration_since(UNIX_EPOCH).ok().map(|age| age.as_secs()),
+        after,
+        remaining,
+        reset,
+    )
+    .map(Duration::from_secs)
 }
 fn get(
     address: String,
@@ -423,5 +410,17 @@ mod tests {
         );
         headers.insert("retry-after", HeaderValue::from_static("31"));
         assert_eq!(retry_delay(429, &headers, &SINGLE_GET, now), None);
+        headers.append("retry-after", HeaderValue::from_static(" 12extra "));
+        assert_eq!(retry_delay(429, &headers, &SINGLE_GET, now), None);
+        assert_eq!(
+            retry_delay(429, &headers, &policy, now),
+            Some(Duration::from_secs(12))
+        );
+        headers.insert("retry-after", HeaderValue::from_bytes(b"\xff").unwrap());
+        assert_eq!(retry_delay(429, &headers, &SINGLE_GET, now), None);
+        assert_eq!(
+            retry_delay(429, &headers, &policy, now),
+            Some(Duration::from_secs(2))
+        );
     }
 }

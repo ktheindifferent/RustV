@@ -173,6 +173,9 @@ DIGEST_SOURCES := core/digest_blocks.rv core/sha1.rv core/sha1_api.rv core/uuid_
 build/digests.rs: $(DIGEST_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(DIGEST_SOURCES))
 
+build/http_retry.rs: core/calendar.rv core/http_retry.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync core/calendar.rv core/http_retry.rv)
+
 build/bytes.rs: core/bytes.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $<)
 
@@ -207,7 +210,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-$(SDK_ARTIFACTS) &: $(SDK_INPUTS) build/sdl_slices.rs build/bytes.rs build/checksum.rs build/digests.rs build/table_summary.rs $(NATIVE_CORE) $(CORE_MODULES) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+$(SDK_ARTIFACTS) &: $(SDK_INPUTS) build/http_retry.rs build/sdl_slices.rs build/bytes.rs build/checksum.rs build/digests.rs build/table_summary.rs $(NATIVE_CORE) $(CORE_MODULES) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
 	trap 'rm -f "$$started"' EXIT; \
 	python3 tools/build_std.py; \
@@ -537,6 +540,9 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/light_pass.rs build/light_pass-stage2.rs
 	rustc --edition=2021 --test tests/light_pass.rs -o build/test-light-pass
 	build/test-light-pass
+	build/rustv2 emit-sync core/calendar.rv core/http_retry.rv -o build/http_retry-stage2.rs
+	cmp build/http_retry.rs build/http_retry-stage2.rs
+	python3 tests/http_retry.py
 	build/rustv2 emit-sync core/bytes.rv -o build/bytes-stage2.rs
 	cmp build/bytes.rs build/bytes-stage2.rs
 	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 -O --test tests/byte_search.rs -o build/test-byte-search

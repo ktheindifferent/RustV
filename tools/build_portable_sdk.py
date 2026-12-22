@@ -66,6 +66,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         translate(name, sources, "emit-module")
     digests = ("digest_blocks", "sha1", "sha1_api", "uuid_digest", "sha256", "sha256_api")
     translate("digests", [ROOT / "core" / (name + ".rv") for name in digests], "emit-sync")
+    translate("http_retry", [ROOT / "core/calendar.rv", ROOT / "core/http_retry.rv"], "emit-sync")
     translate("bytes", [ROOT / "core/bytes.rv"], "emit-sync")
     translate("checksum", [ROOT / "core/checksum.rv"], "emit-sync", "--slices")
     translate("table_summary", [ROOT / "core/table_summary.rv"], "emit-sync", "--export-runtime")

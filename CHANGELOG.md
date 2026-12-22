@@ -98,6 +98,7 @@
 
 - All targets parse and format `url.ip` literals in RustV, including IPv4-mapped IPv6 addresses, canonical zero-run compression and network-order octets.
 
+- The full SDK and optional HTTP client now share a RustV implementation of [retry delays](docs/api/http.md#httpget_retry_all), including HTTP dates, rate-limit resets and server delay limits.
 - [Byte search](docs/api/bytes.md#bytesfind), splits, prefix and suffix checks, set membership and histograms now run in RustV in the SDK and standalone synchronous modules. File searches reuse the same matcher across read boundaries and can take [longer on large files](PROJECT-CONTEXT/migration.md#byte-search). The SDK and browser builds no longer depend directly on `memchr`.
 - Native, compiled web and playground programs share RustV implementations of hexadecimal, Base64, [SHA-1](docs/api/encoding.md#encodingsha1) and [SHA-256](docs/api/encoding.md#encodingsha256). The SDK uses the same code for file digests, GitBox storage, component verification and build cache records. Existing files and receipts remain compatible. Large files can take [longer to hash](PROJECT-CONTEXT/migration.md#file-digests). The browser builds no longer need the `hex`, `base64`, `sha1` or `sha2` crates. Run `python3 tools/stdlib_progress.py` to inspect remaining dependencies.
 

@@ -45,14 +45,14 @@ def libraries(kit, host, stage):
             continue
         for file in map(Path, event["filenames"]):
             if file.suffix == ".rlib" and file.is_relative_to(directory / host):
-                if name in {"reqwest", "hyper", "httpdate"}:
+                if name in {"reqwest", "hyper"}:
                     extra[name] = file
             elif ("proc-macro" not in event["target"]["kind"]
                   or file.suffix not in {".dll", ".so", ".dylib"}):
                 continue
             if not (base / file.name).is_file():
                 shutil.copy2(file, added)
-    if set(extra) != {"reqwest", "hyper", "httpdate"}:
+    if set(extra) != {"reqwest", "hyper"}:
         raise ValueError("missing HTTP client dependencies")
     return extra
 
@@ -67,7 +67,8 @@ def assemble(kit, host, stage, work):
     subprocess.run(["rustc", "--edition=2021", "--crate-type=rlib", "--crate-name=rustv_http",
                     "--target", host, "-Copt-level=2", "-L", kit, "-L", kit / "stdlib-deps",
                     "-L", stage / "deps", *args, ROOT / "stdlib/http_component.rs",
-                    "-o", stage / "librustv_http.rlib"], check=True, cwd=ROOT)
+                    "-o", stage / "librustv_http.rlib"], check=True, cwd=ROOT,
+                   env=dict(os.environ, RUSTV_CORE_DIR=str(BUILD / "portable-generated" / host)))
     add_notices(stage, ("stdlib",))
     shutil.copy2(ROOT / "LICENSE", stage)
     shutil.copy2(ROOT / "VERSION", stage)

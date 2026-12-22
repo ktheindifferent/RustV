@@ -36,6 +36,22 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 - `core/uuid.rv` implements UUID text, bytes, namespaces and timestamps. Compile it with `core/uuid_native.rv` and `core/uuid_clock.rv` for the process-local clock and random generators. Only a shared slot and the call to the synchronous RustV name digest cross the host adapter. The [RFC 9562 layouts](https://www.rfc-editor.org/rfc/rfc9562.html#section-5) use the existing SHA-1 implementation and a private [RFC 1321](https://www.rfc-editor.org/rfc/rfc1321.html#section-3) digest for UUIDv3 in `core/uuid_digest.rv`. Keep the last-group error length including wrappers for compatibility. Check `python3 tests/uuid_values.py` against current stages or pass the 0.0.9 compiler path. Build `core/uuid_clock.rv tests/uuid_clock.rv` together for rollback and rollover. `tests/identifiers.rv` exercises shared generation across eight workers.
 - For generated standard modules keep non-API helpers prefixed with `_` and re-export the public functions explicitly from the enclosing Rust module. The API extractor in `tools/docs_api.py` skips these helpers. Verify the complete signature tables with `python3 tools/standard_signatures.py`. Update the generation lists in both `Makefile` and `tools/build_portable_sdk.py`.
 
+### Request retries
+
+`core/calendar.rv` counts Gregorian days starting at year zero.
+`core/http_retry.rv` checks the three [HTTP date forms](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.7),
+including weekdays. Preserve the 1970–2069 two-digit year window and the
+old single-byte separator tolerance for RFC 850 responses. The bounded
+client takes the first numeric header. The all-errors policy takes the last
+header and accepts dates or signed-64-bit-range decimal prefixes. Only a
+server hint is capped at six hours. `stdlib/modules/http.rs` supplies header
+values and the host clock. Hyper still needs the `httpdate` archive.
+
+Run `python3 tests/http_retry.py` for all compiler stages and the fixed-clock
+calendar and policy cases. For real waits against a local peer use
+`make build/gitbox && python3 tests/gitbox_discovery.py build/gitbox`.
+Also exercise the [optional HTTP client](portable-linking.md#optional-http-client).
+
 ### Byte search
 
 `core/bytes.rv` uses two-way substring search with constant extra space.

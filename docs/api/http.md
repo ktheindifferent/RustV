@@ -91,11 +91,11 @@ fn main() -> result<unit> {
 
 ### `http.get_retry`
 
-Retry a bounded text request up to three times for transient failures. Eligible responses include 408, 429, 500, 502, 503, 504 and rate-limited 403. The client can use server timing hints, with a 30-second cap. Inspect the returned status after the last attempt.
+Retry a bounded text request up to three times for transient failures. Eligible responses include 408, 429, 500, 502, 503, 504 and rate-limited 403. This policy accepts numeric `Retry-After` seconds. It stops retrying when the wait would exceed 30 seconds. Inspect the returned status after the last attempt.
 
 ### `http.get_retry_all`
 
-Retry transport failures and any HTTP status of 400 or higher with explicit timing. `retries` counts extra attempts. A server retry hint can extend the delay. The final HTTP error response carries an empty body. Unresolved transport errors still propagate.
+Retry transport failures and any HTTP status of 400 or higher with explicit timing. `retries` counts extra attempts. For transient responses, the last `Retry-After` header can extend the delay. The client understands decimal seconds and HTTP dates. It caps the server hint at six hours and keeps the configured delay as a minimum. The final HTTP error response carries an empty body. Unresolved transport errors still propagate.
 
 ## Reuse a client
 
