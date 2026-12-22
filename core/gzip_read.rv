@@ -7,44 +7,57 @@ fn _read32(native.View src, int at) -> int {
     return _read16(src, at) | (_read16(src, at + 2) << 16);
 }
 
-fn _terminated(native.View src, mut int pos) -> int {
-    let size = native.length(src);
-    while pos < size && native.u8(src, pos) != 0 { pos += 1; }
+// File name and comment are independently limited to 65535 bytes.
+// Zero signals an oversized field. One beyond the input means EOF.
+fn _terminated(native.View src, int start) -> int {
+    let mut pos = start;
+    while pos < native.length(src) && native.u8(src, pos) != 0 {
+        if pos - start == 65535 { return 0; }
+        pos += 1;
+    }
     return pos + 1;
 }
 
-fn _gzip_header(native.View src, int start) -> int {
+fn _gzip_header(native.View src, int start) -> InflateResult {
     let size = native.length(src);
-    if start > size || size - start < 10 || _read16(src, start) != 0x8b1f ||
-       native.u8(src, start + 2) != 8 { return 0; }
+    if start > size || size - start < 10 { return _truncated(); }
     let flags = native.u8(src, start + 3);
-    if flags >= 32 { return 0; }
+    if _read16(src, start) != 0x8b1f || native.u8(src, start + 2) != 8 || flags >= 32 {
+        return InflateResult(3, 0, 0);
+    }
     let mut pos = start + 10;
     if (flags & 4) != 0 { pos += 2 + _read16(src, pos); }
-    if (flags & 8) != 0 { pos = _terminated(src, pos); }
-    if (flags & 16) != 0 { pos = _terminated(src, pos); }
-    if pos > size { return 0; }
+    if pos > size { return _truncated(); }
+    // File name followed by comment. Each ends with a NUL byte.
+    for bit in 3..5 {
+        if (flags & (1 << bit)) != 0 {
+            pos = _terminated(src, pos);
+            if pos == 0 { return InflateResult(6, 0, 0); }
+            if pos > size { return _truncated(); }
+        }
+    }
     if (flags & 2) != 0 {
-        if pos + 2 > size ||
-           (crc32(native.slice(src, start, pos - start)) & 65535) != _read16(src, pos) {
-            return 0;
+        if pos + 2 > size { return _truncated(); }
+        if (crc32(native.slice(src, start, pos - start)) & 65535) != _read16(src, pos) {
+            return InflateResult(4, 0, 0);
         }
         pos += 2;
     }
-    return pos;
+    return InflateResult(0, pos, 0);
 }
 
 // SVGZ consumes one member. The SDK gzip reader continues from the
 // returned byte offset and shares the output budget across all members.
 export fn gzip_member(native.View src, int at, int written, int limit,
                       native.Buffer output, native.Buffer work) -> InflateResult {
-    let start = _gzip_header(src, at);
-    if start == 0 { return InflateResult(3, 0, 0); }
-    let member = inflate(src, start, written, limit, output, work);
+    let header = _gzip_header(src, at);
+    if header.status != 0 { return header; }
+    let member = inflate(src, header.end, written, limit, output, work);
     if member.status != 0 { return member; }
     let count = member.written - written;
-    if member.end + 8 > native.length(src) || _read32(src, member.end + 4) != (count & 0xffffffff) {
-        return _broken();
+    if member.end + 8 > native.length(src) { return _truncated(); }
+    if _read32(src, member.end + 4) != (count & 0xffffffff) {
+        return InflateResult(4, 0, 0);
     }
     if member.written <= native.capacity(output) {
         let data = native.slice(native.view(output), written, count);
@@ -56,7 +69,7 @@ export fn gzip_member(native.View src, int at, int written, int limit,
 export fn gzip_decompress(native.View src, int limit, native.Buffer output,
                           native.Buffer work) -> InflateResult {
     let size = native.length(src);
-    if size == 0 { return _broken(); }
+    if size == 0 { return _truncated(); }
     let mut member = InflateResult(0, 0, 0);
     while member.end < size {
         member = gzip_member(src, member.end, member.written, limit, output, work);

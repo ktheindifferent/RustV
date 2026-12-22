@@ -95,6 +95,8 @@ fn _length_order(int i) -> int {
     return if (i & 1) == 0 { 6 + i / 2 } else { (19 - i) / 2 };
 }
 
+// The first tree starts after the three-bit block header. Positions
+// zero and one can therefore report invalid and incomplete trees.
 fn _dynamic(native.View src, mut int pos, native.Buffer sizes,
             native.Buffer literal, native.Buffer distance) -> int {
     let bits = _peek(src, pos);
@@ -103,7 +105,9 @@ fn _dynamic(native.View src, mut int pos, native.Buffer sizes,
     let codes = 4 + ((bits >> 10) & 15);
     pos += 14;
     let end = 8 * native.length(src);
-    if n > 286 || pos + 3 * codes > end { return 0; }
+    if pos > end { return 1; }
+    if n > 286 { return 0; }
+    if pos + 3 * codes > end { return 1; }
 
     // Borrow the first tree for the alphabet of code lengths. Repeat
     // codes can span the boundary between literal and distance lengths.
@@ -117,6 +121,7 @@ fn _dynamic(native.View src, mut int pos, native.Buffer sizes,
     let mut index = 0;
     let mut previous = 0;
     while index < n + m {
+        if pos >= end { return 1; }
         let pair = _symbol(native.view(literal), _peek(src, pos));
         if pair == 0 { return 0; }
         pos += pair & 15;
@@ -137,7 +142,8 @@ fn _dynamic(native.View src, mut int pos, native.Buffer sizes,
             count = 11 + (_peek(src, pos) & 127);
             pos += 7;
         }
-        if pos > end || count > n + m - index { return 0; }
+        if pos > end { return 1; }
+        if count > n + m - index { return 0; }
         native.fill_u8(sizes, index, count, previous);
         index += count;
     }
@@ -170,11 +176,14 @@ fn _expand(native.Buffer output, int written, int distance, int length) {
     }
 }
 
-// status 0 means success, 1 invalid input, 2 output limit. A short
-// allocation turns the remainder into a counting pass. Repeat with the
-// exact allocation to obtain the bytes. The limit applies to both passes.
+// Status 0 means success, 1 invalid DEFLATE, 2 output limit, 3 bad
+// gzip header, 4 checksum or size mismatch, 5 premature EOF and 6 an
+// oversized header field. A short allocation turns the rest into a
+// counting pass. Repeat with the exact allocation to obtain the bytes.
+// The limit applies to both passes.
 copy struct InflateResult(int status, int end, int written);
 
+fn _truncated() -> InflateResult { return InflateResult(5, 0, 0); }
 fn _broken() -> InflateResult { return InflateResult(1, 0, 0); }
 fn _over_limit() -> InflateResult { return InflateResult(2, 0, 0); }
 
@@ -186,7 +195,7 @@ fn _coded(native.View src, mut int pos, int origin, mut int written, int limit,
         let pair = _symbol(literal, _peek(src, pos));
         if pair == 0 { return _broken(); }
         pos += pair & 15;
-        if pos > end { return _broken(); }
+        if pos > end { return _truncated(); }
         let symbol = pair >> 4;
         if symbol < 256 {
             if written == limit { return _over_limit(); }
@@ -206,6 +215,7 @@ fn _coded(native.View src, mut int pos, int origin, mut int written, int limit,
             length = 3 + base + (_peek(src, pos) & ((1 << width) - 1));
             pos += width;
         }
+        if pos >= end { return _truncated(); }
         let back = _symbol(distance, _peek(src, pos));
         if back == 0 { return _broken(); }
         pos += back & 15;
@@ -218,18 +228,20 @@ fn _coded(native.View src, mut int pos, int origin, mut int written, int limit,
             age = 1 + base + (_peek(src, pos) & ((1 << width) - 1));
             pos += width;
         }
-        if pos > end || age > written - origin { return _broken(); }
+        if pos > end { return _truncated(); }
+        if age > written - origin { return _broken(); }
         if length > limit - written { return _over_limit(); }
         if written + length <= capacity { _expand(output, written, age, length); }
         written += length;
     }
-    return _broken();
+    return _truncated();
 }
 
 export fn inflate(native.View src, int start, int origin, int limit,
                   native.Buffer output, native.Buffer work) -> InflateResult {
     let size = native.length(src);
-    if start >= size || origin > limit || size > 0x1fffffffffffffff ||
+    if start >= size { return _truncated(); }
+    if origin > limit || size > 0x1fffffffffffffff ||
        native.capacity(work) < inflate_workspace() { return _broken(); }
     let mut pos = start * 8;
     let mut written = origin;
@@ -245,9 +257,9 @@ export fn inflate(native.View src, int start, int origin, int limit,
         if kind == 0 {
             let at = (pos + 7) / 8;
             let count = _read16(src, at);
-            if at + 4 + count > size || (count ^ _read16(src, at + 2)) != 65535 {
-                return _broken();
-            }
+            if at + 4 > size { return _truncated(); }
+            if (count ^ _read16(src, at + 2)) != 65535 { return _broken(); }
+            if at + 4 + count > size { return _truncated(); }
             if count > limit - written { return _over_limit(); }
             if written + count <= native.capacity(output) {
                 native.copy(output, written, src, at + 4, count);
@@ -259,6 +271,7 @@ export fn inflate(native.View src, int start, int origin, int limit,
                 fixed = false;
                 pos = _dynamic(src, pos, sizes, literal, distance);
                 if pos == 0 { return _broken(); }
+                if pos == 1 { return _truncated(); }
             } else if !fixed {
                 _fixed_trees(sizes, literal, distance);
                 fixed = true;
@@ -271,5 +284,5 @@ export fn inflate(native.View src, int start, int origin, int limit,
         }
         if (header & 1) != 0 { return InflateResult(0, (pos + 7) / 8, written); }
     }
-    return _broken();
+    return _truncated();
 }

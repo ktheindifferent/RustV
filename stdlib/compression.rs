@@ -58,7 +58,9 @@ pub(crate) fn expand(
             2 => return Err(too_large.into()),
             3 => return Err("invalid gzip header".into()),
             4 => return Err("corrupt gzip stream does not have a matching checksum".into()),
-            _ => return Err("invalid or truncated gzip data".into()),
+            5 => return Err("unexpected end of file".into()),
+            6 => return Err("gzip header field too long".into()),
+            _ => return Err("corrupt deflate stream".into()),
         }
     }
 }

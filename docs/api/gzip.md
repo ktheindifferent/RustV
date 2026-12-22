@@ -36,6 +36,10 @@ check that two compressed files have the same content.
 ### `gzip.decompress`
 
 Expand all gzip members within a single inclusive output byte limit.
+Each optional filename and comment can contain up to 65,535 bytes before
+the terminating zero. The limit applies to each field separately.
 Invalid headers, damaged trailers, truncated data, trailing junk and
 an expansion over the limit return errors. Zero allows only empty output.
-The compressed input and expanded output both reside in memory.
+The compressed input and expanded output both reside in memory. Check the
+result before using the bytes. An invalid reference to an earlier byte
+can fail before the reader reaches the checksum.

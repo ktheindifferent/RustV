@@ -631,7 +631,11 @@ back to stored blocks if fixed codes would expand the data further.
 share a scratch buffer with the code lengths. The reader validates a
 distance against the current member before expanding an overlapping copy.
 `core/gzip_read.rv` and `core/gzip_write.rv` use `core/checksum.rv`
-for the header and payload checksums. The SVGZ path in
+for the header and payload checksums. The reader bounds each filename
+and comment at 65,535 bytes before NUL. Keep the status codes in
+`core/inflate.rv` and the diagnostics in `stdlib/compression.rs` in
+sync. `tests/compression.rs` checks every prefix of an optional header
+and distinguishes short input from overlong fields. The SVGZ path in
 `stdlib/modules/raster.rs` deliberately reads only the first member,
 as the original single-member decoder did. Check exact and oversized
 documents and bad trailers with `python3 tests/raster_filters.py`.
