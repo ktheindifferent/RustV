@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Decimal fields round once at the destination precision. Work in the
+// same base 10^9 as the formatter when an exact short conversion fails.
+use std math;
+use std bytes as buf;
+
+fn _coefficient(list<int> digits, int zeros) -> list<int> {
+    let mut limbs = list<int>();
+    for j in 0..(zeros / 9) { push(limbs, 0); }
+    let mut place = _power10(zeros % 9);
+    let mut value = 0;
+    let mut i = list_len(digits);
+    while i > 0 {
+        i -= 1;
+        value += place * digits[i];
+        place *= 10;
+        if place == 1000000000 {
+            push(limbs, value);
+            value = 0;
+            place = 1;
+        }
+    }
+    if place > 1 { push(limbs, value); }
+    limbs
+}
+
+fn _compare(list<int> a, list<int> b) -> int {
+    let mut i = list_len(a);
+    if i != list_len(b) { return if i < list_len(b) { 0 } else { 2 }; }
+    while i > 0 {
+        i -= 1;
+        if a[i] != b[i] { return if a[i] < b[i] { 0 } else { 2 }; }
+    }
+    1
+}
+
+fn _subtract(mut list<int> a, list<int> b) -> list<int> {
+    let mut borrow = 0;
+    for i in 0..list_len(a) {
+        let amount = borrow + (if i < list_len(b) { b[i] } else { 0 });
+        borrow = if amount > a[i] { 1 } else { 0 };
+        a[i] = a[i] + borrow * 1000000000 - amount;
+    }
+    let mut n = list_len(a);
+    while n > 1 && a[n - 1] == 0 { n -= 1; }
+    list_truncate(a, n);
+    a
+}
+
+// The point is biased by 400 to allow negative powers in unsigned words.
+// Adjust a lower bound on the exponent using exact integer comparisons.
+fn _round_binary(list<int> digits, int point, bool small) -> int {
+    let width = if small { 23 } else { 52 };
+    let bias = if small { 127 } else { 1023 };
+    let limit = 2 * bias + 1;
+    let n = list_len(digits);
+    let mut exp = bias;
+    if point >= 401 {
+        exp += (point - 401) * 3321928 / 1000000;
+    } else {
+        let distance = ((401 - point) * 3321929 + 999999) / 1000000;
+        exp = if distance >= bias { 1 } else { bias - distance };
+    }
+    let mut top = _coefficient(digits, if point > 400 + n { point - 400 - n } else { 0 });
+    let mut bottom = _coefficient([1], if point < 400 + n { 400 + n - point } else { 0 });
+    if exp < bias { top = _multiply(top, bias - exp, false); }
+    if exp > bias { bottom = _multiply(bottom, exp - bias, false); }
+    loop {
+        let twice = _multiply(bottom, 1, false);
+        if _compare(top, twice) == 0 { break; }
+        bottom = twice;
+        exp += 1;
+        if exp >= limit { return limit << width; }
+    }
+    // Extract the implicit leading bit too. At the minimum exponent
+    // that bit can be zero. A carry from rounding can advance the exponent.
+    let mut bits = 0;
+    for j in 0..(width + 1) {
+        bits *= 2;
+        if _compare(top, bottom) > 0 {
+            bits += 1;
+            top = _subtract(top, bottom);
+        }
+        top = _multiply(top, 1, false);
+    }
+    let order = _compare(top, bottom);
+    if order == 2 || (order == 1 && bits % 2 == 1) { bits += 1; }
+    ((exp - 1) << width) + bits
+}
+
+fn _number_bits(list<int> digits, int point, bool small) -> int {
+    // If both operands fit exactly, the native arithmetic operation
+    // supplies the one rounding step. No intermediate change of precision.
+    let n = list_len(digits);
+    let multiply = point >= 400 + n;
+    let power = if multiply { point - 400 - n } else { 400 + n - point };
+    if n <= (if small { 7 } else { 15 }) && power <= (if small { 10 } else { 22 }) {
+        let mut value = 0;
+        for digit in digits { value = 10 * value + digit; }
+        if small {
+            let a = math.from_int(value);
+            let b = math.from_int(_power10(power));
+            return math.bits(if multiply { a * b } else { a / b });
+        }
+        let a = math.real(value);
+        let b = if power <= 18 { math.real(_power10(power)) }
+            else { math.real(_power10(11)) * math.real(_power10(power - 11)) };
+        return math.bits64(if multiply { a * b } else { a / b });
+    }
+    _round_binary(digits, point, small)
+}
+
+fn _decimal(bytes field, bool small) -> option<int> {
+    if !_numeric(field) { return none(); }
+    let size = buf.len(field);
+    let first = byte_at(field, 0);
+    let sign = if first == 45 { 1 << (if small { 31 } else { 63 }) } else { 0 };
+    let infinity = if small { 0x7f800000 } else { 0x7ff0000000000000 };
+    let mut i = if _sign(first) { 1 } else { 0 };
+    let start = byte_at(field, i);
+    if start == 78 || start == 110 {
+        return some(sign | (if small { 0x7fc00000 } else { 0x7ff8000000000000 }));
+    }
+    if start == 73 || start == 105 { return some(sign | infinity); }
+
+    // Every binary64 rounding midpoint has fewer than 780 significant
+    // decimal digits. Keep one sticky digit after that bounded prefix.
+    let mut digits = list<int>();
+    let mut before = 0;
+    let mut skip = 0;
+    let mut point = false;
+    let mut tail = false;
+    while i < size {
+        let c = byte_at(field, i);
+        i += 1;
+        if c == 69 || c == 101 { break; }
+        if c == 46 { point = true; continue; }
+        if !point { before += 1; }
+        if c == 48 && list_len(digits) == 0 { skip += 1; }
+        else if list_len(digits) < 780 { push(digits, c - 48); }
+        else if c != 48 { tail = true; }
+    }
+    if list_len(digits) == 0 { return some(sign); }
+    if tail { push(digits, 1); }
+    else {
+        let mut n = list_len(digits);
+        while digits[n - 1] == 0 { n -= 1; }
+        list_truncate(digits, n);
+    }
+    if i < size {
+        let direction = byte_at(field, i);
+        if _sign(direction) { i += 1; }
+        let mut amount = 0;
+        while i < size && amount <= size + 400 {
+            amount = amount * 10 + (byte_at(field, i) - 48);
+            i += 1;
+        }
+        if direction == 45 { skip += amount; } else { before += amount; }
+    }
+    if before > skip + (if small { 39 } else { 309 }) { return some(sign | infinity); }
+    if skip > before + (if small { 45 } else { 323 }) { return some(sign); }
+    some(sign | _number_bits(digits, 400 + before - skip, small))
+}

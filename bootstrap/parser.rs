@@ -1224,20 +1224,26 @@ impl Parser {
                 let writes = columns.iter().map(|(name, _, _)| {
                     format!("rustv_modules::csv::Cell::encode(&self.p_{name})")
                 }).collect::<Vec<_>>().join(",");
-                let columns = columns.into_iter().map(|(field, ty, fallback)| {
-                    let absent = if fallback.is_empty() {
-                        format!("<{ty} as rustv_modules::csv::Cell>::OPTIONAL")
+                let reads = columns.iter().map(|(name, _, fallback)| {
+                    if fallback.is_empty() {
+                        format!("p_{name}: row.read()?")
                     } else {
-                        "true".to_owned()
-                    };
-                    format!("({field:?}, {absent})")
+                        format!("p_{name}: row.read_or({fallback})?")
+                    }
+                }).collect::<Vec<_>>().join(",");
+                let columns = columns.into_iter().map(|(field, ty, fallback)| {
+                    let defaulted = !fallback.is_empty();
+                    format!("rustv_modules::csv::column::<{ty}>({field:?},{defaulted})")
                 }).collect::<Vec<_>>().join(",");
                 let mut input = String::new();
                 if !aliases.is_empty() {
                     input.push_str(&format!(" const ALIASES: &'static [(&'static str,&'static str)] = &[{}];", aliases.join(",")));
                 }
                 if rules.strict { input.push_str(" const STRICT: bool = true;"); }
-                format!("impl{declaration} rustv_modules::csv::Record for rv_{name}{applied} where {bounds} {{ const COLUMNS: &'static [(&'static str,bool)] = &[{columns}];{input} fn csv_fields(&self) -> rustv_modules::csv::Encoded {{ vec![{writes}] }} }}\n")
+                format!("impl{declaration} rustv_modules::csv::Record for rv_{name}{applied} where {bounds} {{ \
+                    const COLUMNS: &'static [rustv_modules::csv::Column] = &[{columns}];{input} \
+                    fn csv_fields(&self) -> rustv_modules::csv::Encoded {{ vec![{writes}] }} \
+                    fn csv_record(mut row: rustv_modules::csv::Decoded) -> std::result::Result<Self,String> {{ Ok(Self {{ {reads} }}) }} }}\n")
             }
         } else {
             String::new()

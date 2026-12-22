@@ -51,12 +51,16 @@ fn render_csv_schema(text name, text declaration, text applied, list<CsvField> f
     }
     let mut columns = list<text>();
     let mut writes = list<text>();
+    let mut reads = list<text>();
     for field in fields {
         push(writes, text_join(["rustv_modules::csv::Cell::encode(&self.p_", field.name, ")"], ""));
-        let absent = if field.fallback != "" { "true" } else {
-            text_join(["<", field.kind, " as rustv_modules::csv::Cell>::OPTIONAL"], "")
+        let defaulted = if field.fallback == "" { "false" } else { "true" };
+        push(columns, text_join(["rustv_modules::csv::column::<", field.kind, ">(\"",
+            field.name, "\",", defaulted, ")"], ""));
+        let read = if field.fallback == "" { "row.read()?" } else {
+            text_join(["row.read_or(", field.fallback, ")?"], "")
         };
-        push(columns, text_join(["(\"", field.name, "\", ", absent, ")"], ""));
+        push(reads, text_join(["p_", field.name, ": ", read], ""));
     }
     let accepted = if list_len(aliases) == 0 { "" } else {
         text_join([" const ALIASES: &'static [(&'static str,&'static str)] = &[",
@@ -64,7 +68,9 @@ fn render_csv_schema(text name, text declaration, text applied, list<CsvField> f
     };
     let extra = if strict { " const STRICT: bool = true;" } else { "" };
     return text_join(["impl", declaration, " rustv_modules::csv::Record for rv_", name,
-        applied, " where ", text_join(bounds, ","), " { const COLUMNS: &'static [(&'static str,bool)] = &[",
+        applied, " where ", text_join(bounds, ","), " { const COLUMNS: &'static [rustv_modules::csv::Column] = &[",
         text_join(columns, ","), "];", accepted, extra,
-        " fn csv_fields(&self) -> rustv_modules::csv::Encoded { vec![", text_join(writes, ","), "] } }\n"], "");
+        " fn csv_fields(&self) -> rustv_modules::csv::Encoded { vec![", text_join(writes, ","), "] }",
+        " fn csv_record(mut row: rustv_modules::csv::Decoded) -> std::result::Result<Self,String> { Ok(Self { ",
+        text_join(reads, ","), " }) } }\n"], "");
 }

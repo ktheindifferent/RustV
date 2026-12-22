@@ -2,9 +2,8 @@
 //! Buffered binary-safe CSV I/O and csv-index random access. The shared
 //! handles serialize operations, and all device access runs off the executor.
 use crate::csv_format::{codec, from_rows, Dialect, Row, Rows};
-use crate::csv_typed::{check_header, column_names, decode_record, Record};
+use crate::csv_typed::{column_names, decode_record, schema, Record};
 use crate::io::{rv_commit, rv_stage, rv_stdout, Writer};
-use ::csv::ByteRecord;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::any::TypeId;
 use std::cell::RefCell;
@@ -173,7 +172,7 @@ struct Cursor {
     reader: Records<Source>,
     index: Option<Index>,
     pending: Option<String>,
-    checked: Option<TypeId>,
+    checked: Option<(TypeId, codec::rv__Layout)>,
 }
 
 impl Cursor {
@@ -333,29 +332,29 @@ pub fn rv_seek(input: Input, row: u64) -> TaskFuture<Result<(), String>> {
     input.with(move |c| c.seek(row))
 }
 
-pub fn rv_read_record<T: Record + serde::de::DeserializeOwned + Send + 'static>(
+pub fn rv_read_record<T: Record + Send + 'static>(
     input: Input,
 ) -> TaskFuture<Result<Option<T>, String>> {
     input.with(|c| {
-        let header = if c.reader.has_headers() {
-            let fields = c.reader.headers()?;
-            let labels = ByteRecord::from_iter(fields.as_slice());
-            if c.checked != Some(TypeId::of::<T>()) {
-                check_header::<T>(&labels)?;
-                c.checked = Some(TypeId::of::<T>());
+        let id = TypeId::of::<T>();
+        let layout = match &c.checked {
+            Some((checked, layout)) if *checked == id => layout.clone(),
+            _ => {
+                let header = if c.reader.has_headers() {
+                    Some(c.reader.headers()?)
+                } else {
+                    None
+                };
+                let layout = codec::rv__layout(schema::<T>(), header)?;
+                c.checked = Some((id, layout.clone()));
+                layout
             }
-            Some(labels)
-        } else {
-            None
         };
         let Some(fields) = c.advance()? else {
             return Ok(None);
         };
-        let mut row = ByteRecord::from_iter(fields.as_slice());
-        let mut position = ::csv::Position::new();
-        position.set_record(c.reader.position().p_record);
-        row.set_position(Some(position));
-        decode_record(&row, header.as_ref()).map(Some)
+        let values = codec::rv__cells(layout, fields, c.reader.position().p_record)?;
+        decode_record(values).map(Some)
     })
 }
 

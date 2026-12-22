@@ -202,7 +202,7 @@ COLOR_SOURCES := core/color.rv core/color_spaces.rv core/color_gradient.rv core/
 build/color.rs: $(COLOR_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(COLOR_SOURCES))
 
-CSV_SOURCES := core/csv.rv core/csv_cursor.rv core/csv_float.rv core/csv_input.rv core/csv_output.rv
+CSV_SOURCES := core/csv.rv core/csv_columns.rv core/csv_cursor.rv core/csv_decimal.rv core/csv_float.rv core/csv_input.rv core/csv_output.rv
 build/csv.rs: $(CSV_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(CSV_SOURCES))
 

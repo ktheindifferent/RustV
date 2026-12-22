@@ -75,4 +75,46 @@ fn main() -> result<unit> {
     subprocess.run([app], cwd=work, check=True, timeout=30)
     with (work / "result.csv").open(encoding="utf-8", newline="") as out:
         assert list(csv.reader(out)) == [["name", "amount", "note"], *rows]
-print("CSV schemas, diagnostics, indexed streams, failed writes and 512 cross-language rows passed")
+
+    # Choose consecutive values at every finite exponent, including
+    # subnormals and the overflow boundary. An exact rational midpoint
+    # and one decimal unit either side avoid double rounding via Python.
+    cases = 0
+    for width, bias, path in ((23, 127, "single.csv"), (52, 1023, "double.csv")):
+        with (work / path).open("w", encoding="ascii", newline="") as out:
+            out.write("value,want\n")
+            mask = (1 << width) - 1
+            for exponent in range(2 * bias + 1):
+                fraction = mask if exponent == 2 * bias else (0, 1, mask - 1, mask)[exponent % 4]
+                lower = (exponent << width) | fraction
+                significand = fraction + ((1 << width) if exponent else 0)
+                power = max(1, exponent) - bias - width - 1
+                midpoint = (2 * significand + 1) * (1 << max(0, power)) * 5 ** max(0, -power)
+                sign = "-" if exponent % 3 == 0 else ""
+                sign_bit = (2 * bias + 2) << width if sign else 0
+                for offset in (-1, 0, 1):
+                    upper = offset > 0 or (offset == 0 and lower % 2 == 1)
+                    want = sign_bit | (lower + int(upper))
+                    out.write(f"{sign}{10 * midpoint + offset}e{min(0, power) - 1},{want}\n")
+                    cases += 1
+    rounding = work / "rounding.rv"
+    rounding.write_text("""use std csv;
+use std fs;
+use std math;
+csv struct Check<T>(T value, int want);
+fn main() -> result<unit> {
+    let a = csv.decode::<Check<f32>>(fs.read_text_bounded(path("single.csv"), 8000000)?)?;
+    let b = csv.decode::<Check<f64>>(fs.read_text_bounded(path("double.csv"), 8000000)?)?;
+    for row in csv.decode::<Check<f32>>(csv.encode(a)?)? {
+        if math.bits(row.value) != row.want { return err("f32 " + int_text(row.want)); }
+    }
+    for row in csv.decode::<Check<f64>>(csv.encode(b)?)? {
+        if math.bits64(row.value) != row.want { return err("f64 " + int_text(row.want)); }
+    }
+    print(int_text(list_len(a) + list_len(b)));
+    ok(())
+}
+""", encoding="utf-8")
+    subprocess.run([STAGES[-1], "build", rounding, "-o", app], check=True, timeout=180)
+    assert subprocess.check_output([app], cwd=work, text=True, timeout=60) == f"{cases}\n"
+print(f"CSV schemas, diagnostics, streams, failed writes, 512 Python rows and {cases} rounding cases passed")

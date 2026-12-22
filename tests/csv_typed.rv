@@ -32,9 +32,29 @@ fn decimals() -> result<unit> {
             return err("decimal precision");
         }
     }
+    // Halfway values round to even. A digit beyond the retained prefix
+    // can still change the rounding direction.
+    let half = "1.000000059604644775390625";
+    let wide = "1.00000000000000011102230246251565404236316680908203125";
+    let tail = text.repeat("0", 1100) + "1";
+    let ties = c.decode::<Floats>("small,large\n" + half + "," + wide + "\n" +
+        half + tail + "," + wide + tail + "\n-1e-9999,+1e9999\n")?;
+    if math.bits(ties[0].small) != 0x3f800000 || math.bits64(ties[0].large) != 0x3ff0000000000000 ||
+       math.bits(ties[1].small) != 0x3f800001 || math.bits64(ties[1].large) != 0x3ff0000000000001 ||
+       math.bits(ties[2].small) != 0x80000000 || math.bits64(ties[2].large) != 0x7ff0000000000000 {
+        return err("rounding boundary");
+    }
     let extreme = [Floats(math.from_bits(0xff800000), math.from_bits64(0x7ff0000000000000)),
                    Floats(math.from_bits(0x7fc00001), math.from_bits64(0xfff8000000000001))];
-    if c.encode(extreme)? != "small,large\n-inf,inf\nNaN,NaN\n" { return err("non-finite"); }
+    let special = "small,large\n-inf,inf\nNaN,NaN\n";
+    if c.encode(extreme)? != special || c.encode(c.decode::<Floats>(special)?)? != special {
+        return err("non-finite");
+    }
+    for invalid in [".", "+", "-1x", "1e", "1.2.3", "1e-2e+3", " 3.4", "nann"] {
+        if let ok(_) = c.decode::<Floats>("small,large\n" + invalid + ",1\n") {
+            return err("invalid decimal");
+        }
+    }
     if c.encode([Measure(-9223372036854775808i64, 0.0f64)])? != "delta,mean\n-9223372036854775808,0.0\n" {
         return err("signed minimum");
     }
@@ -74,6 +94,16 @@ fn main() -> result<unit> {
     if numbers[0].mean != 3.25f64 || c.encode_with(numbers, dialect)? != b"-7;3.25\r\n" {
         return err("signed or decimal");
     }
+    let narrow = c.decode::<Pair<i8>>("right,left\n0x+7f,0x-80\n")?;
+    if narrow[0].left != -128i8 || narrow[0].right != 127i8 { return err("narrow signed values"); }
+    for invalid in ["-129", "128", "0x80", "-0x1", "0X7f", "1_2", "0x", "+"] {
+        if let ok(_) = c.decode::<Pair<i8>>("left,right\n" + invalid + ",1\n") { return err("integer range"); }
+    }
+    if let ok(_) = c.decode::<Pair<int>>("left,right\n18446744073709551616,0\n") {
+        return err("wide overflow");
+    }
+    let err(first) = c.decode::<Item>("ready,label,count\nno,tea,x\n") else { return err("invalid"); };
+    if first != "CSV record 2 field \"ready\": expected true or false" { return err("input order"); }
     let err(invalid) = c.decode::<Item>("ready,label,count\ntrue,\"a\nb\",3\nfalse,tea,x\n")
         else { return err("bad count accepted"); };
     print(invalid);

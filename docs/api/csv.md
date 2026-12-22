@@ -27,7 +27,9 @@ Return the field names of a `csv struct` in order. Specify the type as in `csv.c
 
 ### `csv.decode`
 
-Decode UTF-8 text into a list. Match column names exactly and ignore extra columns. The header must contain every required column and no duplicates. An optional field becomes `none()` for a missing column or an empty cell. A present empty string in an optional column therefore reads back as `none()`. Record numbers start at 1 and include the header. A newline inside a quoted cell stays in the same record.
+Decode UTF-8 text into a list. Match column names exactly, including any declared [aliases](../language.md#migrate-json-and-csv-records). Extra columns are ignored unless the record is strict. The header must contain every required column and no duplicates. A missing column uses its declared default, or `none()` for an optional field without a default. An empty cell in an optional column always reads back as `none()` even if the field has a default. Record numbers start at 1 and include the header. A newline inside a quoted cell stays in the same record.
+
+Integer fields accept decimal or hexadecimal with a `0x` prefix and must fit their declared width. Boolean cells accept `true` and `false`. Decimal values round directly to `f32` or `f64`. The floating-point fields also accept `inf`, `-inf` and `NaN`. Whitespace in a cell is significant.
 
 ### `csv.encode`
 
