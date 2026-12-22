@@ -2,42 +2,18 @@
 #![forbid(unsafe_code)]
 //! Gzip byte buffers on the SDK's blocking pool.
 
-use flate2::{read::MultiGzDecoder, Compression, GzBuilder};
+#[path = "../../compression.rs"]
+mod compression;
+use compression::{decode, encode};
 use rustv_std::{prelude::TaskFuture, worker};
-use std::{
-    io::{Read, Write},
-    sync::Arc,
-};
-
-fn encode(input: &[u8], level: u64) -> Result<Arc<[u8]>, String> {
-    if level > 9 {
-        return Err("gzip compression level must be in 0..=9".into());
-    }
-    let mut writer = GzBuilder::new()
-        .mtime(0)
-        .write(Vec::new(), Compression::new(level as u32));
-    writer.write_all(input).map_err(|e| e.to_string())?;
-    writer.finish().map(Arc::from).map_err(|e| e.to_string())
-}
-
-fn decode(input: &[u8], limit: u64) -> Result<Arc<[u8]>, String> {
-    // Read one extra byte. An exact fit still checks the trailer, CRC and
-    // any subsequent member, even for a zero-length output.
-    let mut reader = MultiGzDecoder::new(input).take(limit.saturating_add(1));
-    let mut output = Vec::new();
-    reader.read_to_end(&mut output).map_err(|e| e.to_string())?;
-    if output.len() as u64 > limit {
-        return Err("gzip output exceeds the byte limit".into());
-    }
-    Ok(output.into())
-}
+use std::sync::Arc;
 
 pub fn compress(data: Arc<[u8]>, level: u64) -> TaskFuture<Result<Arc<[u8]>, String>> {
-    Box::pin(worker(move || encode(&data, level)))
+    Box::pin(worker(move || encode(&data, level).map(Arc::from)))
 }
 
 pub fn decompress(data: Arc<[u8]>, limit: u64) -> TaskFuture<Result<Arc<[u8]>, String>> {
-    Box::pin(worker(move || decode(&data, limit)))
+    Box::pin(worker(move || decode(&data, limit).map(Arc::from)))
 }
 
 #[cfg(test)]

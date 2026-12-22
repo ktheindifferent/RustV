@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Raw DEFLATE for gzip and ZIP. The caller supplies the destination and
+// a bounded hash chain. Offsets in the compressed stream count bytes.
+// Within a coded block they count bits, least significant bit first.
+use native;
+
+fn _stored_blocks(int size) -> int {
+    return if size == 0 { 1 } else { 1 + (size - 1) / 65535 };
+}
+
+export fn deflate_bound(int size) -> int {
+    return size + 5 * _stored_blocks(size);
+}
+
+fn _buckets(int size) -> int {
+    let mut n = 64;
+    while n < size && n < 32768 { n *= 2; }
+    return n;
+}
+
+// A head and one predecessor per slot, both 16 bits. Small files use
+// a smaller table. The maximum distance in DEFLATE is 32768 bytes.
+export fn deflate_workspace(int size, int level) -> int {
+    if level == 0 || size < 3 { return 0; }
+    return 4 * _buckets(size);
+}
+
+fn _little16(native.Buffer output, int at, int value) {
+    native.put_u8(output, at, value);
+    native.put_u8(output, at + 1, value >> 8);
+}
+
+fn _stored(native.View data, native.Buffer output) -> int {
+    let size = native.length(data);
+    let mut pos = 0;
+    let mut at = 0;
+    for block in 0.._stored_blocks(size) {
+        let last = size - pos <= 65535;
+        let n = if last { size - pos } else { 65535 };
+        native.put_u8(output, at, if last { 1 } else { 0 });
+        _little16(output, at + 1, n);
+        _little16(output, at + 3, n ^ 65535);
+        native.copy(output, at + 5, data, pos, n);
+        pos += n;
+        at += n + 5;
+    }
+    return at;
+}
+
+// Emit up to 18 bits. Each store clears unused bits above the new end.
+// A tentative fixed-code block can run past the stored bound. Native
+// stores are checked and the caller replaces that block before returning.
+fn _bits(native.Buffer output, int pos, int value, int width) -> int {
+    let at = pos >> 3;
+    let shift = pos & 7;
+    let previous = if shift == 0 { 0 } else { native.u8(native.view(output), at) };
+    let bits = previous | (value << shift);
+    native.put_u8(output, at, bits);
+    if shift + width > 8 { native.put_u8(output, at + 1, bits >> 8); }
+    if shift + width > 16 { native.put_u8(output, at + 2, bits >> 16); }
+    if shift + width > 24 { native.put_u8(output, at + 3, bits >> 24); }
+    return pos + width;
+}
+
+fn _reverse_code(mut int code, int width) -> int {
+    code = ((code & 0x5555) << 1) | ((code >> 1) & 0x5555);
+    code = ((code & 0x3333) << 2) | ((code >> 2) & 0x3333);
+    code = ((code & 0x0f0f) << 4) | ((code >> 4) & 0x0f0f);
+    return (((code & 255) << 8) | (code >> 8)) >> (16 - width);
+}
+
+fn _literal(native.Buffer output, int pos, int value) -> int {
+    if value < 144 { return _bits(output, pos, _reverse_code(value + 48, 8), 8); }
+    return _bits(output, pos, _reverse_code(value + 256, 9), 9);
+}
+
+copy struct _DeflateCode(int number, int extra, int width);
+
+// After the eight shortest lengths each group of four codes gets one
+// more extra bit. Distances use pairs instead. See RFC 1951 section 3.2.5.
+fn _length_code(int length) -> _DeflateCode {
+    if length == 258 { return _DeflateCode(285, 0, 0); }
+    let n = length - 3;
+    if n < 8 { return _DeflateCode(257 + n, 0, 0); }
+    let mut width = 1;
+    while n >= (8 << width) { width += 1; }
+    return _DeflateCode(257 + 4 * width + (n >> width), n & ((1 << width) - 1), width);
+}
+
+fn _distance_code(int distance) -> _DeflateCode {
+    let n = distance - 1;
+    if n < 4 { return _DeflateCode(n, 0, 0); }
+    let mut width = 1;
+    while n >= (4 << width) { width += 1; }
+    return _DeflateCode(2 * width + (n >> width), n & ((1 << width) - 1), width);
+}
+
+fn _reference(native.Buffer output, mut int pos, int length, int distance) -> int {
+    let a = _length_code(length);
+    if a.number < 280 {
+        let code = _reverse_code(a.number - 256, 7);
+        pos = _bits(output, pos, code | (a.extra << 7), 7 + a.width);
+    } else {
+        let code = _reverse_code(a.number - 88, 8);
+        pos = _bits(output, pos, code | (a.extra << 8), 8 + a.width);
+    }
+    let b = _distance_code(distance);
+    return _bits(output, pos, _reverse_code(b.number, 5) | (b.extra << 5), 5 + b.width);
+}
+
+// Store the low 16 bits of position + 1. A stale head after wrapping
+// can only suggest a candidate. Verify its bytes and the distance before use.
+fn _remember(native.View data, int at, native.Buffer table, int buckets) -> int {
+    let key = (native.u8(data, at) * 251 + native.u8(data, at + 1)) * 251 +
+              native.u8(data, at + 2);
+    let head = 2 * ((key ^ (key >> 11)) & (buckets - 1));
+    let previous = native.u16(native.view(table), head);
+    let age = (at + 65537 - previous) & 65535;
+    let link = if previous != 0 && age <= buckets && age <= at { age } else { 0 };
+    native.put_u16(table, head, at + 1);
+    native.put_u16(table, 2 * (buckets + (at & (buckets - 1))), link);
+    return link;
+}
+
+copy struct _DeflateMatch(int length, int distance);
+
+fn _longest(native.View data, int at, native.View table, int buckets,
+            mut int age, int attempts) -> _DeflateMatch {
+    let remaining = native.length(data) - at;
+    let limit = if remaining < 258 { remaining } else { 258 };
+    let mut best = 2;
+    let mut distance = 0;
+    for step in 0..attempts {
+        if age == 0 || age > buckets || age > at { break; }
+        let prior = at - age;
+        if native.u8(data, prior + best) == native.u8(data, at + best) &&
+           native.u16(data, prior) == native.u16(data, at) {
+            let mut length = 2;
+            while length < limit && native.u8(data, prior + length) == native.u8(data, at + length) {
+                length += 1;
+            }
+            if length > best {
+                best = length;
+                distance = age;
+                if best == limit { break; }
+            }
+        }
+        let next = native.u16(table, 2 * (buckets + (prior & (buckets - 1))));
+        if next == 0 { break; }
+        age += next;
+    }
+    return _DeflateMatch(best, distance);
+}
+
+fn _fixed(native.View data, native.Buffer output, native.Buffer table, int level, int bound) -> int {
+    let size = native.length(data);
+    let buckets = _buckets(size);
+    let attempts = 1 << (level - 1);
+    native.fill_u8(table, 0, native.capacity(table), 0);
+    let mut at = 0;
+    let mut pos = _bits(output, 0, 3, 3);
+    while at < size {
+        if pos / 8 >= bound { return bound; }
+        if size - at >= 3 {
+            let age = _remember(data, at, table, buckets);
+            if age > 0 {
+                let found = _longest(data, at, native.view(table), buckets, age, attempts);
+                if found.length > 3 || (found.length == 3 && found.distance <= 4096) {
+                    pos = _reference(output, pos, found.length, found.distance);
+                    let next = at + found.length;
+                    if level >= 3 {
+                        at += 1;
+                        while at < next && size - at >= 3 {
+                            _remember(data, at, table, buckets);
+                            at += 1;
+                        }
+                    }
+                    at = next;
+                    continue;
+                }
+            }
+        }
+        pos = _literal(output, pos, native.u8(data, at));
+        at += 1;
+    }
+    return (_bits(output, pos, 0, 7) + 7) / 8;
+}
+
+export fn deflate(native.View data, int level, native.Buffer output, native.Buffer table) -> int {
+    let size = native.length(data);
+    let bound = deflate_bound(size);
+    if level > 9 || native.capacity(output) < bound ||
+       native.capacity(table) < deflate_workspace(size, level) { return 0; }
+    if level != 0 {
+        let written = _fixed(data, output, table, level, bound);
+        if written < bound { return written; }
+    }
+    return _stored(data, output);
+}

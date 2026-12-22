@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 import tomllib
 
+import sdk_packages
+
 ROOT = Path(__file__).resolve().parents[1]
 SUFFIX = ".exe" if os.name == "nt" else ""
 
@@ -88,6 +90,12 @@ def extend(pack, compiler, identity, packages, driver, work):
             if not calendar.exists():
                 subprocess.run([driver, "emit-sync", ROOT / "core/calendar.rv",
                                 ROOT / "core/utc.rv", "-o", calendar], check=True)
+            env["RUSTV_CORE_DIR"] = str(work)
+        if name == "gzip":
+            codec = work / "compression.rs"
+            if not codec.exists():
+                subprocess.run([driver, "emit-sync", "--slices", *sdk_packages.COMPRESSION_SOURCES,
+                                "-o", codec], check=True)
             env["RUSTV_CORE_DIR"] = str(work)
         subprocess.run([*args, source, "-o", output], check=True, env=env)
         with output.open("rb") as file:

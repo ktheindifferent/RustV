@@ -29,7 +29,9 @@ fn main() -> result<unit> {
 Write one gzip member at level 0 through 9. Level 0 stores the data,
 6 is the usual default and 9 spends more time on compression. The header
 omits the filename and sets the modification time to zero. With the same
-SDK, input and level, repeated calls produce identical output.
+SDK, input and level, repeated calls produce identical output. Encoded
+bytes can change between SDK versions. Compare the expanded bytes to
+check that two compressed files have the same content.
 
 ### `gzip.decompress`
 

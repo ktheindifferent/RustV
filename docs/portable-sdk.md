@@ -458,9 +458,10 @@ and check a native archive with an independent reader.
 
 The 0.0.8 portable releases already include the twelve packages selected by `--release-packages`. These include gzip, SQLite reads and transactions, ZIP writing, local HTTP and all the metrics bindings below. Use this section for a custom kit that omits a package or an older compatible kit. Adding an installed binding a second time fails.
 
-Some packages use only libraries already compiled into the portable
-SDK. For example, [gzip](api/gzip.md) reuses the same flate2 library as
-the image module. When preparing a kit from source, add `--package gzip`.
+Some packages can be built offline with an installed kit. For example,
+the extension tool compiles the [gzip](api/gzip.md) codec from RustV
+sources using the kit's own compiler and links it with the installed runtime.
+When preparing a kit from source, add `--package gzip`.
 To extend an existing 0.0.2 portable kit from a matching source checkout
 that includes the binding, use a fresh output directory.
 

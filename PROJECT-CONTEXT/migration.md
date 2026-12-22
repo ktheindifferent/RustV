@@ -22,6 +22,8 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
+- `stdlib/packages/gzip` uses RustV DEFLATE, gzip framing and CRC through `stdlib/compression.rs`. Its only Cargo dependency is the SDK runtime. Other packages and image codecs still resolve `flate2`. See [gzip](library.md#gzip) for the reader bounds and compatibility checks.
+
 - `core/archive.rv` replaces `tar` and defines all five archive operations. `stdlib/modules/archive.rs` owns the shared Zstandard stream, temporary file and commit. `notify` still depends on `filetime`. Compare decompressed records and failed writes with `python3 tests/archive_writer.py` and repository snapshots with `python3 tests/gitbox.py build/gitbox`.
 
 - `core/xml.rv` replaces `quick-xml` for text and file inputs. The private native runtime in `core/table_summary.rv` exports byte operations to the cursor. Keep the named fill callback in `_step` and the direct reader assignment in `elements` so the compiler transfers the open-tag stack. See [XML events](library.md#xml-events) and run `python3 tests/xml_stream.py`.

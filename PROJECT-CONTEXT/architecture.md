@@ -512,8 +512,9 @@ The standard module registry lives in `bootstrap/compiler.rs`. See `stdlib/modul
 rlibs already in the kit. Only enable `precompiled-deps` for packages
 without a build script or target-specific dependency selection. List
 earlier compatible SDK versions explicitly after testing them. The
-first binding, `stdlib/packages/gzip`, reuses flate2 from the image
-module. On a kit without gzip run
+gzip and file metadata packages translate their RustV sources with the
+installed driver before invoking the kit's Rust compiler. Keep the sources
+compatible with the oldest listed compiler. On a kit without gzip run
 `python3 tests/extend_portable_sdk.py "$SDK"` to check both drivers,
 the manifest hashes, an incompatible kit and failed publication.
 

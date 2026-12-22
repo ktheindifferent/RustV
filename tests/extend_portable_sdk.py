@@ -13,7 +13,7 @@ import tempfile
 from portable_sdk import ROOT, SUFFIX, check_directory_reader, check_file_metadata, check_target
 
 
-DEPENDENCIES = {"gzip": "flate2", "clock_metrics": "libc", "pressure_metrics": "libc",
+DEPENDENCIES = {"gzip": "rustv_std", "clock_metrics": "libc", "pressure_metrics": "libc",
                 "directory_reader": "libc", "file_metadata": "rustv_std"}
 
 

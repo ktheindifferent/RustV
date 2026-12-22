@@ -6,6 +6,8 @@ import re
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
+COMPRESSION_SOURCES = [ROOT / f"core/{name}.rv"
+                       for name in ("checksum", "deflate", "inflate", "gzip_write", "gzip_read")]
 
 
 def declarations(directory):

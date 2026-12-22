@@ -73,6 +73,8 @@
 
 ### Changed
 
+- The [gzip package](docs/api/gzip.md) uses RustV for compression, decompression and checksums. The byte limit covers all concatenated members. Compressed bytes can differ from earlier SDKs. Compare decompressed content when checking archives across SDK versions.
+
 - The [archive writer](docs/api/archive.md) builds GNU tar records in RustV and streams them to Zstandard. It rejects embedded NUL bytes in member names and link targets, including long names. An invalid member closes every copy of the writer and leaves the destination unchanged. Remove NUL bytes from generated names before exporting.
 
 - [XML element and event readers](docs/api/xml.md) now use one RustV parser. File readers keep their shared cursor across partial tags, comments and references. The SDK no longer depends on `quick-xml`.

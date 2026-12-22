@@ -622,6 +622,25 @@ Check `tests/volume_metrics.rv` with both installed SDK drivers for each
 target, then run the native build. `tests/portable_sdk.py` includes this
 check whenever the package is installed.
 
+## gzip
+
+`core/deflate.rv` uses bounded match chains over the last 32 KiB. Level
+zero writes stored blocks. Other levels vary the search depth and fall
+back to stored blocks if fixed codes would expand the data further.
+`core/inflate.rv` accepts stored, fixed and dynamic blocks. The two trees
+share a scratch buffer with the code lengths. The reader validates a
+distance against the current member before expanding an overlapping copy.
+`core/gzip_read.rv` and `core/gzip_write.rv` use `core/checksum.rv`
+for the header and payload checksums.
+
+The host in `stdlib/compression.rs` starts with at most 64 KiB for
+decoding. If the buffer fills, the reader keeps counting, checks all
+block lengths against the inclusive limit and returns the exact size.
+The second pass verifies every CRC. Never allocate from the trailer's
+32-bit size. It wraps for large inputs. Generate the codec with
+`make build/compression.rs` and run `python3 tests/compression.py`.
+Also check the older kit as described in [architecture](architecture.md).
+
 ## ZIP output
 
 [zip_writer](../stdlib/packages/zip_writer/lib.rs) uses zip 9.4.1 with

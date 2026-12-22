@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Concatenated RFC 1952 members share the output limit. Each starts a
+// fresh history window, even when the previous member ended mid-byte.
+use native;
+
+fn _read32(native.View src, int at) -> int {
+    return _read16(src, at) | (_read16(src, at + 2) << 16);
+}
+
+fn _terminated(native.View src, mut int pos) -> int {
+    let size = native.length(src);
+    while pos < size && native.u8(src, pos) != 0 { pos += 1; }
+    return pos + 1;
+}
+
+fn _gzip_header(native.View src, int start) -> int {
+    let size = native.length(src);
+    if start + 10 > size || _read16(src, start) != 0x8b1f ||
+       native.u8(src, start + 2) != 8 { return 0; }
+    let flags = native.u8(src, start + 3);
+    if flags >= 32 { return 0; }
+    let mut pos = start + 10;
+    if (flags & 4) != 0 { pos += 2 + _read16(src, pos); }
+    if (flags & 8) != 0 { pos = _terminated(src, pos); }
+    if (flags & 16) != 0 { pos = _terminated(src, pos); }
+    if pos > size { return 0; }
+    if (flags & 2) != 0 {
+        if pos + 2 > size ||
+           (crc32(native.slice(src, start, pos - start)) & 65535) != _read16(src, pos) {
+            return 0;
+        }
+        pos += 2;
+    }
+    return pos;
+}
+
+export fn gzip_decompress(native.View src, int limit, native.Buffer output,
+                          native.Buffer work) -> InflateResult {
+    let size = native.length(src);
+    if size == 0 { return _broken(); }
+    let mut at = 0;
+    let mut written = 0;
+    while at < size {
+        let start = _gzip_header(src, at);
+        if start == 0 { return InflateResult(3, 0, 0); }
+        let member = inflate(src, start, written, limit, output, work);
+        if member.status != 0 { return member; }
+        let count = member.written - written;
+        if member.end + 8 > size || _read32(src, member.end + 4) != (count & 0xffffffff) {
+            return _broken();
+        }
+        if member.written <= native.capacity(output) {
+            let data = native.slice(native.view(output), written, count);
+            if crc32(data) != _read32(src, member.end) { return InflateResult(4, 0, 0); }
+        }
+        at = member.end + 8;
+        written = member.written;
+    }
+    return InflateResult(0, at, written);
+}

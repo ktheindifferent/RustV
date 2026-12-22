@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Exercise the SDK buffers with the independent streams from compression.py.
+#![forbid(unsafe_code)]
+
+#[path = "../stdlib/compression.rs"]
+mod compression;
+use compression::{decode, encode, rustv};
+use std::fs;
+
+#[test]
+fn gzip_interchange() {
+    let input = fs::read("plain").unwrap();
+    let n = input.len() as u64;
+    for level in 0..=9 {
+        let coded = encode(&input, level).unwrap();
+        assert_eq!(coded, encode(&input, level).unwrap());
+        assert!(coded.len() as u64 <= rustv::rv_gzip_bound(n));
+        if level > 0 {
+            assert!(coded.len() < input.len() / 2);
+        }
+        fs::write(format!("level-{level}"), coded).unwrap();
+    }
+    for file in ["stored", "fixed", "dynamic", "mixed", "optional", "members"] {
+        let data = fs::read(file).unwrap();
+        assert_eq!(decode(&data, n).unwrap(), input, "{file}");
+        assert_eq!(
+            decode(&data, n - 1).unwrap_err(),
+            "gzip output exceeds the byte limit",
+            "{file}"
+        );
+    }
+}
+
+#[test]
+fn check_every_member() {
+    let member = fs::read("tiny").unwrap();
+    assert_eq!(decode(&member, u64::MAX).unwrap(), b"abc");
+    for n in 0..member.len() {
+        assert!(decode(&member[..n], 3).is_err());
+    }
+    for i in [0, 1, 2, 3, 10, 16, member.len() - 8, member.len() - 4] {
+        let mut broken = member.clone();
+        broken[i] ^= 128;
+        let pair = [member.as_slice(), &broken].concat();
+        assert!(decode(&pair, 6).is_err(), "accepted change at {i}");
+    }
+    // A back reference at the start of a second member must never
+    // borrow from the first, even when the combined output would fit.
+    let cross = fs::read("cross").unwrap();
+    assert!(decode(&cross, 6).is_err());
+    assert!(decode(&[], 0).is_err());
+}
+
+#[test]
+fn invalid_blocks_and_short_buffers() {
+    let mut table = vec![0xa5; rustv::rv_inflate_workspace() as usize];
+    let mut out = [0; 16];
+    for bytes in [
+        &[7][..],              // reserved block type
+        &[1, 1, 0, 0, 0, 65],  // bad stored complement
+        &[1, 1, 0, 254, 255],  // truncated stored block
+        &[5, 0, 0, 0, 0],      // no code length tree
+        &[5, 0, 146, 4, 0, 0], // oversubscribed code lengths
+        &[3, 2, 0],            // match before any literal
+        &[27, 3, 0],           // reserved literal/length
+    ] {
+        let result = rustv::rv_inflate(bytes, 0, 0, 16, &mut out, &mut table);
+        assert_ne!(result.p_status, 0, "accepted {bytes:?}");
+    }
+    let empty = [3, 0];
+    assert_ne!(
+        rustv::rv_inflate(&empty, 0, 0, 0, &mut [], &mut []).p_status,
+        0
+    );
+    assert_eq!(rustv::rv_deflate(b"xyz", 6, &mut out, &mut []), 0);
+    assert_eq!(rustv::rv_deflate(b"xyz", 0, &mut [], &mut []), 0);
+}
