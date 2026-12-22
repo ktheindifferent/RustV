@@ -203,8 +203,11 @@ build/color.rs: $(COLOR_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(COLOR_SOURCES))
 
 UNICODE_SOURCES := core/utf8_decode.rv core/unicode_properties.rv core/unicode_grapheme.rv \
-    core/unicode_words.rv core/unicode_sentences.rv core/unicode_views.rv core/unicode_width.rv core/unicode_columns.rv
-build/unicode_breaks.rs: $(UNICODE_SOURCES) core/unicode_graphemes.bin core/unicode_words.bin core/unicode_widths.bin build/rustv0 Makefile
+    core/unicode_words.rv core/unicode_sentences.rv core/unicode_views.rv core/unicode_width.rv core/unicode_columns.rv \
+    core/unicode_normalize.rv
+UNICODE_TABLES := core/unicode_graphemes.bin core/unicode_words.bin core/unicode_widths.bin \
+    core/unicode_forms.bin core/unicode_mappings.bin
+build/unicode_text.rs: $(UNICODE_SOURCES) $(UNICODE_TABLES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(UNICODE_SOURCES))
 
 CSV_SOURCES := core/csv.rv core/csv_columns.rv core/csv_cursor.rv core/csv_decimal.rv core/csv_float.rv core/csv_input.rv core/csv_output.rv
@@ -249,7 +252,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-SDK_SUPPORT := build/seeded.rs build/color.rs build/csv.rs build/unicode_breaks.rs build/qr.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_retry.rs
+SDK_SUPPORT := build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_retry.rs
 SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/digests.rs build/table_summary.rs
 SDK_SUPPORT += $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
@@ -306,7 +309,7 @@ docs-toolchain:
 
 WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,cli.rs color.rs csv_format.rs decimal.rs docopt.rs hash.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_draw.rs sdl_index.rs sdl_pixels.rs sdl_stamp.rs stats.rs stats_series.rs storage.rs toml.rs toml_document.rs uuid.rs) bootstrap/texture.rs
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs byte_runs.rs byte_segments.rs ip.rs seq.rs seq_types.rs) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
-WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_breaks.rs build/toml.rs build/color.rs build/qr.rs
+WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/toml.rs build/color.rs build/qr.rs
 WEB_SDK_SOURCES += stdlib/modules/seeded.rs build/random.rs build/seeded.rs
 build/light_pass.rs: core/light_pass.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
@@ -417,8 +420,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/tween.rs build/tween-stage2.rs
 	build/rustv2 emit-module core/unicode.rv -o build/unicode-stage2.rs
 	cmp build/unicode.rs build/unicode-stage2.rs
-	build/rustv2 emit-sync --inline $(UNICODE_SOURCES) -o build/unicode_breaks-stage2.rs
-	cmp build/unicode_breaks.rs build/unicode_breaks-stage2.rs
+	build/rustv2 emit-sync --inline $(UNICODE_SOURCES) -o build/unicode_text-stage2.rs
+	cmp build/unicode_text.rs build/unicode_text-stage2.rs
 	build/rustv2 emit-module core/url.rv -o build/url-stage2.rs
 	cmp build/url.rs build/url-stage2.rs
 	build/rustv2 emit-module core/encoding.rv -o build/encoding-stage2.rs

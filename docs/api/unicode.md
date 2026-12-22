@@ -2,6 +2,8 @@
 
 Use `std unicode` to slice, edit and format user-visible text. An extended grapheme cluster can contain several Unicode scalar values, such as a letter with a combining mark or a sequence of emoji joined into a single picture. [Text search](text.md) and [byte operations](bytes.md) still use UTF-8 byte positions.
 
+RustV uses Unicode 18.0.0 for normalization and text boundaries. It embeds the data in the SDK, so these operations also work offline.
+
 ## Compare different spellings
 
 The accent in the first value is a separate mark following the letter. The second value stores a single scalar. Normalizing names before insertion gives them the same key in a map.

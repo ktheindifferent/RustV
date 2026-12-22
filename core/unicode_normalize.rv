@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Unicode 18 normalization, UAX #15. Each form selects one quick-check
+// bit. Decomposition and canonical ordering precede optional composition.
+use std text as utf8;
+
+const NFC = 1;
+const NFD = 2;
+const NFKC = 4;
+const NFKD = 8;
+const NO_STARTER = 0x110000;
+const HANGUL = 0xac00;
+const LEADING = 0x1100;
+const VOWEL = 0x1161;
+const TRAILING = 0x11a7;
+const SYLLABLES = 19 * 21 * 28;
+
+fn _form(text name) -> result<int> {
+    let lower = utf8.ascii_lower(name);
+    if lower == "nfc" { return ok(NFC); }
+    if lower == "nfd" { return ok(NFD); }
+    if lower == "nfkc" { return ok(NFKC); }
+    if lower == "nfkd" { return ok(NFKD); }
+    err("expected normalization form NFC, NFD, NFKC or NFKD")
+}
+
+fn _form_entry(bytes table, int cp) -> int {
+    _page(table, cp) + (cp & 63) * 4
+}
+
+fn _mapped_point(bytes mappings, int pos) -> int {
+    _word(mappings, pos) | (byte_at(mappings, pos + 2) << 16)
+}
+
+// A Maybe needs a full composition check. A No or descending pair of
+// combining classes rules out the requested form immediately.
+const YES = 0;
+const MAYBE = 1;
+const NO = 2;
+
+fn _quick(text value, int form) -> int {
+    let table = embed_bytes("unicode_forms.bin");
+    let mut last = 0;
+    let mut status = YES;
+    for cp in utf8.iter_codepoints(value) {
+        if cp < 128 { last = 0; continue; }
+        let pos = _form_entry(table, cp);
+        let order = byte_at(table, pos);
+        let flags = byte_at(table, pos + 1);
+        if (flags & form) != 0 || (order != 0 && order < last) { return NO; }
+        if (flags & (form << 4)) != 0 { status = MAYBE; }
+        last = order;
+    }
+    status
+}
+
+fn _compose(int base, int cp) -> option<int> {
+    if cp < 128 { return none(); }
+    if base >= LEADING && base < LEADING + 19 && cp >= VOWEL && cp < VOWEL + 21 {
+        return some(HANGUL + ((base - LEADING) * 21 + (cp - VOWEL)) * 28);
+    }
+    if base >= HANGUL && base < HANGUL + SYLLABLES && (base - HANGUL) % 28 == 0 &&
+       cp > TRAILING && cp < TRAILING + 28 {
+        return some(base + (cp - TRAILING));
+    }
+    let table = embed_bytes("unicode_forms.bin");
+    let index = _word(table, _form_entry(table, base) + 2);
+    if index == 0 { return none(); }
+    let mappings = embed_bytes("unicode_mappings.bin");
+    let pairs = index + 2 + (byte_at(mappings, index) & 127) * 3;
+    let mut low = 0;
+    let mut high = byte_at(mappings, index + 1);
+    while low < high {
+        let mid = (low + high) / 2;
+        let at = pairs + mid * 6;
+        let key = _mapped_point(mappings, at);
+        if cp == key { return some(_mapped_point(mappings, at + 3)); }
+        if cp < key { high = mid; } else { low = mid + 1; }
+    }
+    none()
+}
+
+copy struct _Mark(int order, int code);
+
+fn _convert(text value, int form) -> text {
+    let compatibility = form == NFKC || form == NFKD;
+    let compose = form == NFC || form == NFKC;
+    let input = utf8.view(value);
+    let table = embed_bytes("unicode_forms.bin");
+    let mappings = embed_bytes("unicode_mappings.bin");
+    let mut pos = 0;
+    let mut pending = list<int>();
+    let mut base = NO_STARTER;
+    let mut marks = list<_Mark>();
+    let mut ordered = true;
+    let mut out = "";
+    loop {
+        // Expand direct mappings depth-first. A final sentinel flushes
+        // the pending sequence, including a leading run of non-starters.
+        let mut cp = NO_STARTER;
+        if let some(next) = list_pop(pending) {
+            cp = next;
+        } else if let some(point) = utf8.view_scalar(input, pos) {
+            cp = option_unwrap_or(to_int(point), 0);
+            pos += _size(cp);
+        }
+        if cp >= HANGUL && cp < HANGUL + SYLLABLES {
+            let syllable = cp - HANGUL;
+            let tail = syllable % 28;
+            if tail != 0 { push(pending, TRAILING + tail); }
+            push(pending, VOWEL + (syllable / 28) % 21);
+            cp = LEADING + syllable / (21 * 28);
+        }
+        if cp >= 128 && cp != NO_STARTER {
+            let entry = _form_entry(table, cp);
+            let index = _word(table, entry + 2);
+            if index != 0 {
+                let header = byte_at(mappings, index);
+                let mut count = header & 127;
+                if count > 0 && (compatibility || header < 128) {
+                    while count > 0 {
+                        count -= 1;
+                        push(pending, _mapped_point(mappings, index + 2 + count * 3));
+                    }
+                    continue;
+                }
+            }
+            let order = byte_at(table, entry);
+            if order != 0 {
+                let n = list_len(marks);
+                if n != 0 && marks[n - 1].order > order { ordered = false; }
+                push(marks, _Mark(order, cp));
+                continue;
+            }
+        }
+
+        // Stable ordering preserves equal classes. Only uncombined
+        // marks block another composition at their class.
+        if !ordered {
+            marks = sorted_by(marks, |mark| mark.order);
+            ordered = true;
+        }
+        let mut kept = 0;
+        let mut blocked = 0;
+        for i in 0..list_len(marks) {
+            let mark = marks[i];
+            if compose && base != NO_STARTER && mark.order > blocked {
+                if let some(combined) = _compose(base, mark.code) {
+                    base = combined;
+                    continue;
+                }
+            }
+            if kept != i { marks[kept] = mark; }
+            kept += 1;
+            blocked = mark.order;
+        }
+        if kept == 0 && compose && base != NO_STARTER && cp != NO_STARTER {
+            if let some(combined) = _compose(base, cp) {
+                base = combined;
+                list_truncate(marks, 0);
+                continue;
+            }
+        }
+        if base != NO_STARTER { text_push_codepoint(out, base); }
+        for i in 0..kept { text_push_codepoint(out, marks[i].code); }
+        list_truncate(marks, 0);
+        if cp == NO_STARTER { break; }
+        base = cp;
+    }
+    out
+}
+
+fn normalize(text value, text normalization) -> result<text> {
+    let form = _form(normalization)?;
+    if _quick(value, form) == YES { return ok(value); }
+    ok(_convert(value, form))
+}
+
+fn is_normalized(text value, text normalization) -> result<bool> {
+    let form = _form(normalization)?;
+    let status = _quick(value, form);
+    if status != MAYBE { return ok(status == YES); }
+    ok(_convert(value, form) == value)
+}
+
+fn equivalent(text left, text right) -> bool {
+    if left == right { return true; }
+    if _quick(left, NFC) == YES && _quick(right, NFC) == YES { return false; }
+    _convert(left, NFD) == _convert(right, NFD)
+}

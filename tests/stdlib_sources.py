@@ -35,13 +35,8 @@ def main():
     assert not any(item["name"] == "csv.Dialect" for item in api)
     assert {"csv.open", "csv.open_flexible", "csv.next"} <= set(functions["csv"]["rustv"])
     assert not any(item["name"] == "csv.Reader" for item in api)
-    assert {"unicode.graphemes", "unicode.count", "unicode.at", "unicode.index",
-            "unicode.offset", "unicode.reverse", "unicode.replace",
-            "unicode.slice", "unicode.grapheme_views", "unicode.grapheme_view",
-            "unicode.words", "unicode.word_spans", "unicode.word_views",
-            "unicode.sentences", "unicode.width", "unicode.width_cjk", "unicode.pad",
-            "unicode.ellipsize", "unicode.truncate", "unicode.wrap",
-            "unicode.split_columns"} <= set(functions["unicode"]["rustv"])
+    assert functions["unicode"]["other"] == ["unicode.iter_graphemes"]
+    assert len(functions["unicode"]["rustv"]) == 29
     assert not functions["color"]["other"]
     assert len(functions["color"]["rustv"]) == 35
     assert not {"color.Named", "color.Value", "color.Gradient", "color.Components", "color.Iteration", "color.Palette"} & {item["name"] for item in api}

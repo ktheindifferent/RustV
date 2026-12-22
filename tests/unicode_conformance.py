@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Check raw boundaries and RustV's public APIs against the local Unicode test data."""
+"""Check normalization, raw boundaries and public results against Unicode test data."""
 import argparse
 import hashlib
 import json
@@ -24,6 +24,18 @@ def emoji_cases(data):
         codes, kind = body.split(";")
         yield {"line": number, "value": "".join(chr(int(cp, 16)) for cp in codes.split()),
                "wide": kind.strip() in ("fully-qualified", "component")}
+
+
+def normalization_cases(archive):
+    text = archive.read("NormalizationTest.txt").decode("utf-8")
+    for number, line in enumerate(text.splitlines(), 1):
+        body = line.partition("#")[0].strip()
+        if not body or body.startswith("@"):
+            continue
+        values = ["".join(chr(int(cp, 16)) for cp in field.split())
+                  for field in body.removesuffix(";").split(";")]
+        assert len(values) == 5, number
+        yield {"line": number, "values": values}
 
 
 def alphanumeric(archive):
@@ -64,7 +76,9 @@ use std json;
 
 json struct Sample(int line, list<text> parts, list<text> kept);
 json struct Emoji(int line, text value, bool wide);
-json struct Tests(list<Sample> graphemes, list<Sample> words, list<Sample> sentences, list<Emoji> emoji);
+json struct Forms(int line, list<text> values);
+json struct Tests(list<Sample> graphemes, list<Sample> words, list<Sample> sentences,
+                  list<Emoji> emoji, list<Forms> normalization);
 
 fn positions(list<text> parts) -> list<(int, int)> {
     let mut spans = list<(int, int)>();
@@ -128,6 +142,23 @@ fn main() -> result<unit> {
             return err(f"emoji-test line {item.line}");
         }
     }
+    for sample in tests.normalization {
+        let values = sample.values;
+        // UAX #15 conformance invariants for source, NFC, NFD, NFKC and NFKD.
+        for i, value in values {
+            for j, form in ["NFC", "NFD", "NFKC", "NFKD"] {
+                let target = if i >= 3 && j < 2 { j + 3 } else { j + 1 };
+                let expected = values[target];
+                if u.normalize(value, form)? != expected ||
+                   u.is_normalized(value, form)? != (value == expected) {
+                    return err(f"NormalizationTest line {sample.line} column {i + 1} {form}");
+                }
+            }
+            if u.equivalent(value, values[0]) != (i < 3 || values[2] == values[4]) {
+                return err(f"NormalizationTest line {sample.line} column {i + 1} equivalence");
+            }
+        }
+    }
     ok(())
 }
 """
@@ -145,6 +176,7 @@ def main():
         chars = alphanumeric(archive)
         data = {kind.lower() + "s": breaks(archive, kind, chars)
                 for kind in ("Grapheme", "Word", "Sentence")}
+        data["normalization"] = list(normalization_cases(archive))
     data["emoji"] = []
     if args.emoji:
         raw = args.emoji.read_bytes()
@@ -159,8 +191,10 @@ def main():
         helpers = [ROOT / f"core/unicode_{part}.rv"
                    for part in ("properties", "grapheme", "words", "sentences")]
         subprocess.run([args.compiler, "run", source, *helpers], check=True, timeout=180)
-    counts = ", ".join(f"{len(samples):,} {name}" for name, samples in data.items() if samples)
-    print(f"Unicode {VERSION} passed {counts}")
+    labels = {"normalization": "normalization rows", "emoji": "emoji sequences"}
+    counts = ", ".join(f"{len(samples):,} {labels.get(name, name)}"
+                       for name, samples in data.items() if samples)
+    print(f"Unicode {VERSION} passed checks for {counts}")
 
 
 if __name__ == "__main__":

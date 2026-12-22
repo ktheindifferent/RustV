@@ -236,19 +236,27 @@ cluster. `core/unicode_columns.rv` reuses that measurement when fitting
 or wrapping text. The native and browser CLI call the same RustV code.
 CSV tab stops measure each printable scalar instead. If `_utf8_point`
 in `core/utf8_decode.rv` rejects a sequence, the whole cell counts by
-bytes. Run `python3 tests/csv_tabs.py` for that distinction. Normalization
-still uses its pinned library.
+bytes. Run `python3 tests/csv_tabs.py` for that distinction.
+
+`core/unicode_normalize.rv` implements all four normalization forms
+from [UAX #15](https://www.unicode.org/reports/tr15/). Use quick-check
+properties and combining order to recognize normalized input. Fall
+back to comparison for a possible composition. Expand direct mappings
+on a stack and sort each out-of-order run stably before recomposing.
+An uncombined mark blocks composition at its own class. Hangul uses
+the arithmetic rules. The mapping pool skips composition exclusions
+and groups eligible pairs by their first scalar.
 
 `tools/unicode_tables.py` reads a local
 [UCD.zip](https://www.unicode.org/Public/18.0.0/ucd/UCD.zip) and checks
 the version by digest. Run `python3 tools/unicode_tables.py build/UCD.zip`
 to verify the tables and add `--write` for intentional updates. Store
-the shared blocks in `core/unicode_graphemes.bin`, `core/unicode_words.bin`
-and `core/unicode_widths.bin`. Compile them with
-`embed_bytes` so the SDK has no runtime data path. Keep the data license
+the shared blocks and mapping records in `core/unicode_*.bin`. Compile
+them into `build/unicode_text.rs` with `embed_bytes` so the SDK has no runtime data path. Keep the data license
 in `core/LICENSE.unicode.txt` with SDK and application notices.
 After rebuilding, run `python3 tests/unicode_conformance.py build/UCD.zip`
-to check all three kinds of raw boundaries and filtered public results.
+to check raw boundaries, filtered public results and the normalization
+invariants for all five columns of each test case.
 Pass `--emoji build/emoji-test.txt` with the matching [emoji test data](https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt)
 to check cluster counts and truncation for every entry, plus width in
 both modes for fully qualified emoji and components.

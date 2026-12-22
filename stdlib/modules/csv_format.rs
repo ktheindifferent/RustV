@@ -58,7 +58,7 @@ pub(crate) mod codec {
 
 mod host {
     use std::sync::Arc;
-    pub(super) use crate::unicode::breaks::rv__tab_width as rv_cell_width;
+    pub(super) use crate::unicode::shared::rv__tab_width as rv_cell_width;
 
     pub(super) fn rv_text_data(input: String) -> Arc<[u8]> {
         input.into_bytes().into()

@@ -184,6 +184,64 @@ def widths(ucd):
     return trie(bytes(data), 2)
 
 
+def normalization(ucd):
+    # Four bytes per scalar before compression. Store combining class,
+    # quick-check bits (No in low nibble and Maybe in high nibble) and a
+    # little-endian index into the variable-length mapping records.
+    props = bytearray(4 * LIMIT)
+    excluded = set()
+    checks = ("NFC_QC", "NFD_QC", "NFKC_QC", "NFKD_QC")
+    for points, fields in records(ucd, "DerivedNormalizationProps"):
+        if fields[0] == "Full_Composition_Exclusion":
+            excluded.update(points)
+        elif fields[0] in checks:
+            bit = checks.index(fields[0])
+            flag = 1 << (bit + {"N": 0, "M": 4}[fields[1]])
+            for cp in points:
+                props[4 * cp + 1] |= flag
+    mapping = {}
+    pairs = {}
+    for points, fields in records(ucd, "UnicodeData"):
+        cp = points.start
+        props[4 * cp] = int(fields[2])
+        parts = fields[4].split()
+        if not parts:
+            continue
+        compatibility = parts[0].startswith("<")
+        if compatibility:
+            parts.pop(0)
+        codes = [int(p, 16) for p in parts]
+        mapping[cp] = (compatibility, codes)
+        if not compatibility and len(codes) == 2 and cp not in excluded:
+            first, second = codes
+            pairs.setdefault(first, []).append((second, cp))
+
+    # Keep direct decompositions. RustV recursively expands them and
+    # computes Hangul syllables arithmetically. Store each starter's
+    # composition pairs in order of their second scalar.
+    pool = bytearray([0, 0])
+    for cp in sorted(mapping.keys() | pairs.keys()):
+        struct.pack_into("<H", props, 4 * cp + 2, len(pool))
+        compatibility, codes = mapping.get(cp, (False, []))
+        followers = sorted(pairs.get(cp, ()))
+        pool.extend((len(codes) | (128 if compatibility else 0), len(followers)))
+        for code in codes:
+            pool.extend(code.to_bytes(3, "little"))
+        for second, result in followers:
+            pool.extend(second.to_bytes(3, "little"))
+            pool.extend(result.to_bytes(3, "little"))
+    return trie(bytes(props), 4), pool
+
+
+def tables(ucd):
+    yield "graphemes", graphemes(ucd)
+    yield "words", words(ucd)
+    yield "widths", widths(ucd)
+    forms, mappings = normalization(ucd)
+    yield "forms", forms
+    yield "mappings", mappings
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ucd", type=Path)
@@ -192,8 +250,7 @@ def main():
     if hashlib.sha256(args.ucd.read_bytes()).hexdigest() != SHA256:
         parser.error(f"expected Unicode {VERSION} UCD.zip (SHA-256 {SHA256})")
     with zipfile.ZipFile(args.ucd) as ucd:
-        for name, generate in (("graphemes", graphemes), ("words", words), ("widths", widths)):
-            table = generate(ucd)
+        for name, table in tables(ucd):
             output = CORE / f"unicode_{name}.bin"
             if args.write:
                 output.write_bytes(table)

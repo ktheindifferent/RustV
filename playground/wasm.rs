@@ -67,12 +67,12 @@ mod art {
 mod unicode {
     #[allow(unused, nonstandard_style)]
     #[forbid(unsafe_code)]
-    pub(crate) mod breaks {
-        include!(concat!(env!("RUSTV_CORE_DIR"), "/unicode_breaks.rs"));
+    pub(crate) mod shared {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/unicode_text.rs"));
     }
 
     pub async fn rv_width(value: String) -> u64 {
-        breaks::rv_width(value)
+        shared::rv_width(value)
     }
 }
 
