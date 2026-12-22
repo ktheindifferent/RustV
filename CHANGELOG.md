@@ -121,6 +121,8 @@
 
 ### Fixed
 
+- Multi-file code generation skips empty Rust import groups for source files containing only host declarations. The web module inventory test now distinguishes the internal runner from standard imports.
+
 - The incremental SDK build test now isolates the graph module even when new RustV sources join the SDK.
 
 - The bootstrap accepts typed empty arrays such as `array<result<int, text>>[]` as default arguments. The compiler and editor now use RustV to find parameter names, skip defaults and identify generic length arguments.

@@ -866,19 +866,7 @@ fn compile_file(
     let unit = if libraries.frontend_only {
         String::new()
     } else if let Some(index) = unit {
-        let names = parser.exports.join(", ");
-        let private = if parser.host_exports.is_empty() {
-            String::new()
-        } else {
-            format!("pub(crate) use self::source_{index}::{{{}}};\n", parser.host_exports.join(", "))
-        };
-        format!(
-            "mod source_{index} {{ use super::*;
-{items}
-}}
-pub use self::source_{index}::{{{names}}};
-{private}"
-        )
+        source_unit(index, items, parser.exports, parser.host_exports)
     } else {
         items
     };
@@ -886,6 +874,24 @@ pub use self::source_{index}::{{{names}}};
         origins.add(input, source, starts, trace, &unit);
     }
     Ok((unit, checks, issues))
+}
+
+#[cfg(rv_scanner)]
+fn source_unit(index: u64, items: String, exports: Vec<String>, bindings: Vec<String>) -> String {
+    scanner::rv_source_unit(index, items, scanner::RvList::new(exports), scanner::RvList::new(bindings))
+}
+
+// Keep the seed independent of the generated compiler components.
+#[cfg(not(rv_scanner))]
+fn source_unit(index: u64, items: String, exports: Vec<String>, bindings: Vec<String>) -> String {
+    let mut unit = format!("mod source_{index} {{ use super::*;\n{items}\n}}\n");
+    if !exports.is_empty() {
+        unit.push_str(&format!("pub use self::source_{index}::{{{}}};\n", exports.join(", ")));
+    }
+    if !bindings.is_empty() {
+        unit.push_str(&format!("pub(crate) use self::source_{index}::{{{}}};\n", bindings.join(", ")));
+    }
+    unit
 }
 
 // The full Linux SDK carries matched native startup objects and linker inputs.

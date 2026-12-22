@@ -6,13 +6,7 @@ mod arithmetic {
 }
 pub(crate) use arithmetic::rustv as draws;
 
-#[allow(
-    non_camel_case_types,
-    non_snake_case,
-    unused_imports,
-    unused_parens,
-    unused_braces
-)]
+#[allow(non_camel_case_types, non_snake_case, unused_parens, unused_braces)]
 mod choices {
     use crate as rustv_modules;
     #[cfg(target_family = "wasm")]

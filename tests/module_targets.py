@@ -28,6 +28,8 @@ def dependencies(name):
         sources = [ROOT / "core" / (item + ".rv")]
         if item == "music":
             sources.append(ROOT / "core/notes.rv")
+        if item == "random":
+            sources.extend([ROOT / "core/random_draw.rv", ROOT / "core/seeded.rv"])
         for path in sources:
             if path.exists():
                 needed.update(re.findall(r"^use std (\w+)", path.read_text(), re.M))
@@ -45,7 +47,8 @@ guide = (ROOT / "docs/embedded.md").read_text(encoding="utf-8")
 table = guide.split("| Task | Available imports |", 1)[1].split("\n\n", 1)[0]
 documented = sorted(re.findall(r"\(api/(\w+)\.md", table))
 web = (ROOT / "web/lib.rs").read_text(encoding="utf-8")
-exports = sorted(set(re.findall(r"^pub mod (\w+)", web, re.M)) - {"prelude", "lantern"})
+# The runner routes console or Lantern entry points outside use std.
+exports = sorted(set(re.findall(r"^pub mod (\w+)", web, re.M)) - {"prelude", "lantern", "runner"})
 with TemporaryDirectory(prefix="RustV module inventories ") as tmp:
     work = Path(tmp)
     path = work / "imports.rv"

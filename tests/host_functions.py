@@ -137,6 +137,13 @@ with tempfile.TemporaryDirectory(prefix="RustV typed host ") as folder:
                 subprocess.run([stage, *flags, *inputs, "-o", generated], check=True, timeout=45)
                 encoded = generated.read_bytes()
                 assert b"pub(crate) " in encoded and b"host::rv_sum" in encoded
+                if not single:
+                    # One file defines only host functions. Neither kind of
+                    # re-export should produce an empty import group.
+                    for index in (0, 1):
+                        assert f"use self::source_{index}::{{}};".encode() not in encoded
+                    assert b"pub(crate) use self::source_" in encoded
+                    assert b"pub use self::source_" in encoded
                 outputs.append(encoded)
             assert len(set(outputs)) == 1, (single, mode)
             verify_host(work, mode, single)
