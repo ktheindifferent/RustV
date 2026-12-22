@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std navigation as nav;
+use std grid;
+use std math;
+use std random;
+
+// Repeated relaxation over all pairs supplies an independent shortest-path
+// oracle. It charges the destination of each move in the forward direction.
+fn navigation_oracle(grid.Grid<int> board, bool diagonal, int start) -> list<int> {
+    let n = list_len(board.cells);
+    let mut prices = [~0; n];
+    prices[start] = 0;
+    for _ in 1..n {
+        let mut changed = false;
+        for i, entry in board.cells {
+            if entry == 0 || prices[i] == ~0 {
+                continue;
+            }
+            for j, target in board.cells {
+                if target == 0 || i == j {
+                    continue;
+                }
+                let dx = math.abs_diff(i % board.width, j % board.width);
+                let dy = math.abs_diff(i / board.width, j / board.width);
+                if dx > 1 || dy > 1 {
+                    continue;
+                }
+                let corner = dx == 1 && dy == 1;
+                if corner && (!diagonal ||
+                    board.cells[i / board.width * board.width + j % board.width] == 0 ||
+                    board.cells[j / board.width * board.width + i % board.width] == 0) {
+                    continue;
+                }
+                let price = prices[i] + (if corner {
+                    14
+                } else {
+                    10
+                }) * target;
+                if price < prices[j] {
+                    prices[j] = price;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    prices
+}
+
+fn test_navigation_shortest_paths() -> result<unit> {
+    for seed in 0..80 {
+        let w = 2 + seed % 4;
+        let h = 2 + (seed / 4) % 4;
+        let mut cells = [for i in 0..w * h {
+            random.int_at(seed, i) % 6
+        }];
+        cells[0] = 7;
+        cells[w * h - 1] = 2;
+        let board = grid.Grid(w, h, cells);
+        let diagonal = seed % 7 < 4;
+        let area = nav.terrain(board, diagonal)?;
+        let start = grid.Cell(0, 0);
+        let target = grid.Cell(w - 1, h - 1);
+        let field = nav.field(area, [target, target])?;
+        let expected = navigation_oracle(board, diagonal, 0);
+        let budget = seed * 3;
+        let reachable = nav.reachable(area, start, budget)?;
+        for i, v in cells {
+            let p = grid.Cell(i % w, i / w);
+            if list_contains(reachable, p) != (expected[i] <= budget) {
+                return err(f"budget {seed}");
+            }
+            if v == 0 {
+                continue;
+            }
+            let price = navigation_oracle(board, diagonal, i)[w * h - 1];
+            let option_path = nav.astar(area, p, target)?;
+            if price == ~0 {
+                if is_some(option_path) || is_some(nav.distance(field, p)) {
+                    return err("unreachable");
+                }
+                continue;
+            }
+            let path = option_ok_or(option_path, "A* missed a path")?;
+            let other = option_ok_or(nav.route(field, p), "flow field missed a path")?;
+            if path.cost != price || other.cost != price || nav.distance(field, p) != some(price) ||
+                nav.cost(area, path.cells)? != price || nav.cost(area, other.cells)? != price ||
+                list_first(path.cells) != some(p) || list_last(path.cells) != some(target) ||
+                nav.next_step(field, p) != list_get(other.cells, 1) {
+                return err(f"shortest path {seed}, cell {i}");
+            }
+        }
+    }
+    ok(())
+}
+
+fn test_navigation_costs_and_corner_rules() -> result<unit> {
+    let board = grid.from_rows([[2, 9, 1], [1, 1, 1]])?;
+    let area = nav.terrain(board, false)?;
+    let a = grid.Cell(0, 0);
+    let b = grid.Cell(2, 0);
+    let path = option_ok_or(nav.astar(area, a, b)?, "missing route")?;
+    if path.cost != 40 || list_len(path.cells) != 5 || nav.distance(nav.field(area, [a])?, b) != some(50) {
+        return err("entry costs");
+    }
+    let flow = nav.field(area, [a, b])?;
+    if nav.next_step(flow, grid.Cell(1, 0)) != some(b) || is_some(nav.next_step(flow, a)) ||
+        is_some(nav.distance(flow, grid.Cell(~0, 1))) {
+        return err("several exits");
+    }
+    let corners = nav.terrain(grid.from_rows([[1, 0], [0, 1]])?, true)?;
+    if is_some(nav.astar(corners, a, grid.Cell(1, 1))?) || nav.line_clear(corners, a, grid.Cell(1, 1)) ||
+        is_ok(nav.cost(corners, [a, grid.Cell(1, 1)])) {
+        return err("blocked corner");
+    }
+    if is_ok(nav.terrain(grid.Grid(2, 2, [0]), true)) ||
+        is_ok(nav.terrain(grid.Grid(1, 1, [~0]), false)) || is_ok(nav.field(area, list<grid.Cell>())) ||
+        is_ok(nav.astar(corners, a, grid.Cell(0, 1))) || is_ok(nav.astar(corners, grid.Cell(~0, 1), a)) ||
+        is_ok(nav.cost(area, [a, b])) || is_ok(nav.cost(area, [a, a])) {
+        return err("invalid inputs");
+    }
+    ok(())
+}
+
+fn test_navigation_vision_and_footprint() -> result<unit> {
+    let origin = grid.Cell(0, 2);
+    let end = grid.Cell(4, 2);
+    let obstacle = grid.Cell(2, 2);
+    let base = grid.filled(5, 5, 1)?;
+    let board = option_ok_or(grid.with_cell(base, 2, 2, 0), "board")?;
+    let area = nav.terrain(board, true)?;
+    if nav.first_wall(area, origin, end)? != some(obstacle) || is_ok(nav.first_wall(area, obstacle, end)) ||
+        is_ok(nav.visible(area, origin, 257)) {
+        return err("wall hit");
+    }
+    let mask = nav.visible(area, origin, 4)?;
+    if !mask.cells[12] || mask.cells[14] || mask.cells[4] || !mask.cells[0] {
+        return err("first wall visible");
+    }
+    let wide = nav.clearance(area, 1);
+    let empty = nav.clearance(nav.terrain(base, true)?, 1);
+    let huge = nav.clearance(area, ~0);
+    for i in 0..25 {
+        let p = grid.Cell(i % 5, i / 5);
+        if nav.walkable(wide, p) || nav.walkable(huge, p) ||
+            nav.walkable(empty, p) != (p.x >= 1 && p.x <= 3 && p.y >= 1 && p.y <= 3) {
+            return err("footprint");
+        }
+        for j in 0..25 {
+            let q = grid.Cell(j % 5, j / 5);
+            if nav.line_clear(area, p, q) != nav.line_clear(area, q, p) {
+                return err("symmetry");
+            }
+        }
+    }
+    let path = option_ok_or(nav.astar(area, origin, end)?, "detour")?;
+    let corners = nav.waypoints(area, path.cells)?;
+    if list_first(corners) != some(origin) || list_last(corners) != some(end) ||
+        list_len(corners) >= list_len(path.cells) {
+        return err("smoothing");
+    }
+    for i in 1..list_len(corners) {
+        if !nav.line_clear(area, corners[i - 1], corners[i]) {
+            return err("blocked waypoint");
+        }
+    }
+    ok(())
+}

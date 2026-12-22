@@ -8,6 +8,10 @@
 
 ### Added
 
+- [Form models](docs/api/forms.md) share field definitions and validation between editable drafts and complete submissions. [Layout](docs/api/layout.md) divides panels into weighted tracks, wraps items and finds the visible rows in a scrolling list.
+
+- [Navigation](docs/api/navigation.md) adds weighted A*, shared routes to several exits, movement budgets, wall visibility and clearance for large actors. Play [Night Ferry](examples/lantern/night_ferry.rv) with Lantern or replay the [recorded voyage](examples/lantern/night_ferry.json).
+
 - [Tensors](docs/api/tensor.md) support broadcasting, batched products, image filters and causal attention. [Dense networks](docs/api/neural.md) can learn from batches, report gradients, save a predictor or resume Adam from a checkpoint. The [shape classifier](examples/shape_classifier.rv) trains and evaluates a small model without a download.
 
 - The [RustV contract suite](docs/contract-tests.md) exercises the core language and calls every tracked public RustV standard library function and RustV compiler function. Boundary cases and repeatable generated trials cover invalid input, output limits and behavior against reference models. The offline manual explains how to check for missing calls, review compiler line and branch coverage and replay a failing input.

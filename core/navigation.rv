@@ -1,0 +1,434 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Integer entry costs for tile games. Cardinal moves cost ten units and
+// diagonals fourteen. A diagonal needs both adjacent side cells open.
+use std grid;
+use std math;
+
+eq struct Terrain(private grid.Grid<int> board, private bool diagonal, private int minimum);
+eq struct Field(private int width, private int height, private list<int> costs, private list<int> links);
+eq struct Route(int cost, list<grid.Cell> cells);
+
+fn terrain(grid.Grid<int> board, bool diagonal) -> result<Terrain> {
+    if !grid.valid(board) || list_len(board.cells) > 1_048_576 {
+        return err("navigation needs a rectangular grid of at most 1048576 cells");
+    }
+    let mut low = ~0;
+    for entry in board.cells {
+        if entry > 1_000_000 {
+            return err("terrain cost exceeds 1000000");
+        }
+        if entry > 0 && entry < low {
+            low = entry;
+        }
+    }
+    ok(Terrain(board, diagonal, if low == ~0 {
+        1
+    } else {
+        low
+    }))
+}
+
+fn walkable(Terrain area, grid.Cell at) -> bool {
+    at.x < area.board.width && at.y < area.board.height &&
+        area.board.cells[at.y * area.board.width + at.x] != 0
+}
+
+fn _point(int width, int i) -> grid.Cell {
+    grid.Cell(i % width, i / width)
+}
+
+fn _edge(Terrain area, grid.Cell a, grid.Cell b) -> int {
+    if a.x == b.x || a.y == b.y {
+        return 10;
+    }
+    if !area.diagonal || area.board.cells[a.y * area.board.width + b.x] == 0 ||
+        area.board.cells[b.y * area.board.width + a.x] == 0 {
+        return 0;
+    }
+    14
+}
+
+fn cost(Terrain area, list<grid.Cell> cells) -> result<int> {
+    let some(first) = list_first(cells) else {
+        return err("empty route");
+    };
+    if !walkable(area, first) {
+        return err("blocked route origin");
+    }
+    let mut total = 0;
+    for i in 1..list_len(cells) {
+        let a = cells[i - 1];
+        let b = cells[i];
+        if !walkable(area, b) || a == b || math.abs_diff(a.x, b.x) > 1 || math.abs_diff(a.y, b.y) > 1 {
+            return err(f"invalid route step {i}");
+        }
+        let factor = _edge(area, a, b);
+        if factor == 0 {
+            return err(f"blocked diagonal at step {i}");
+        }
+        let price = factor * area.board.cells[b.y * area.board.width + b.x];
+        total = option_ok_or(math.checked_add(total, price), "route cost overflow")?;
+    }
+    ok(total)
+}
+
+// A* is a reverse search with one destination. A multi-source field
+// has a zero heuristic. Its links can serve many actors without replanning.
+fn _estimate(Terrain area, grid.Cell a, option<grid.Cell> destination) -> int {
+    let some(b) = destination else {
+        return 0;
+    };
+    let x = math.abs_diff(a.x, b.x);
+    let y = math.abs_diff(a.y, b.y);
+    let diagonal = if !area.diagonal {
+        0
+    } else if x < y {
+        x
+    } else {
+        y
+    };
+    area.minimum * ((x + y) * 10 - 6 * diagonal)
+}
+
+// Each open cell owns one heap slot. Decrease the key in place, with
+// the row-major position as a stable tie breaker across all targets.
+fn _before(list<int> scores, int a, int b) -> bool {
+    scores[a] < scores[b] || (scores[a] == scores[b] && a < b)
+}
+
+fn _search(Terrain area, list<grid.Cell> roots, option<grid.Cell> stop,
+    bool reverse, int limit) -> result<Field> {
+    if list_len(roots) == 0 {
+        return err("missing navigation goal");
+    }
+    let w = area.board.width;
+    let h = area.board.height;
+    let n = list_len(area.board.cells);
+    let mut open = list<int>();
+    let mut positions = [~0; n];
+    let mut distances = [~0; n];
+    let mut links = [~0; n];
+    let mut scores = [~0; n];
+    for root in roots {
+        if !walkable(area, root) {
+            return err("navigation endpoint is blocked or out of range");
+        }
+        let index = root.y * w + root.x;
+        if distances[index] == 0 {
+            continue;
+        }
+        distances[index] = 0;
+        scores[index] = _estimate(area, root, stop);
+        links[index] = index;
+        push(open, index);
+    }
+    // Multiple roots only occur with a zero heuristic.
+    list_sort_unstable(open);
+    for i, id in open {
+        positions[id] = i;
+    }
+    while list_len(open) != 0 {
+        let current = list_swap_remove(open, 0);
+        positions[current] = ~0;
+        let cell = _point(w, current);
+        if stop == some(cell) {
+            break;
+        }
+        let mut parent = 0;
+        while parent < list_len(open) {
+            positions[open[parent]] = parent;
+            let mut child = parent * 2 + 1;
+            if child >= list_len(open) {
+                break;
+            }
+            if child + 1 < list_len(open) && _before(scores, open[child + 1], open[child]) {
+                child += 1;
+            }
+            if !_before(scores, open[child], open[parent]) {
+                break;
+            }
+            list_swap(open, child, parent);
+            positions[open[parent]] = parent;
+            parent = child;
+        }
+        let neighbors = if area.diagonal {
+            grid.neighbors8(area.board, cell.x, cell.y)
+        } else {
+            grid.neighbors4(area.board, cell.x, cell.y)
+        };
+        for neighbor in neighbors {
+            let index = neighbor.y * w + neighbor.x;
+            if area.board.cells[index] == 0 {
+                continue;
+            }
+            let factor = _edge(area, cell, neighbor);
+            if factor == 0 {
+                continue;
+            }
+            // Charge the cell entered by the actor, even when searching
+            // backwards. Shape and cost caps bound all shortest paths.
+            let entry = if reverse {
+                current
+            } else {
+                index
+            };
+            let next = distances[current] + factor * area.board.cells[entry];
+            if next > limit || next >= distances[index] {
+                continue;
+            }
+            distances[index] = next;
+            links[index] = current;
+            scores[index] = next + _estimate(area, neighbor, stop);
+            let mut pos = positions[index];
+            if pos == ~0 {
+                pos = list_len(open);
+                push(open, index);
+            }
+            while pos > 0 {
+                let up = (pos - 1) / 2;
+                if !_before(scores, index, open[up]) {
+                    break;
+                }
+                list_swap(open, pos, up);
+                positions[open[pos]] = pos;
+                pos = up;
+            }
+            positions[index] = pos;
+        }
+    }
+    ok(Field(w, h, distances, links))
+}
+
+fn field(Terrain area, list<grid.Cell> goals) -> result<Field> {
+    _search(area, goals, none(), true, ~0)
+}
+
+fn distance(Field field, grid.Cell from) -> option<int> {
+    if from.x >= field.width || from.y >= field.height {
+        return none();
+    }
+    let value = field.costs[from.y * field.width + from.x];
+    if value == ~0 {
+        none()
+    } else {
+        some(value)
+    }
+}
+
+fn next_step(Field field, grid.Cell from) -> option<grid.Cell> {
+    let price = distance(field, from)?;
+    if price == 0 {
+        return none();
+    }
+    some(_point(field.width, field.links[from.y * field.width + from.x]))
+}
+
+fn route(Field field, grid.Cell from) -> option<Route> {
+    let price = distance(field, from)?;
+    let mut path = [from];
+    let mut index = from.y * field.width + from.x;
+    while field.links[index] != index {
+        index = field.links[index];
+        push(path, _point(field.width, index));
+    }
+    some(Route(price, path))
+}
+
+fn astar(Terrain area, grid.Cell from, grid.Cell to) -> result<option<Route>> {
+    if !walkable(area, from) {
+        return err("navigation origin is blocked or out of range");
+    }
+    let search = _search(area, [to], some(from), true, ~0)?;
+    ok(route(search, from))
+}
+
+fn reachable(Terrain area, grid.Cell from, int budget) -> result<list<grid.Cell>> {
+    let search = _search(area, [from], none(), false, budget)?;
+    let mut cells = list<grid.Cell>();
+    for i, price in search.costs {
+        if price != ~0 {
+            push(cells, _point(search.width, i));
+        }
+    }
+    ok(cells)
+}
+
+// The next vertical crossing is at (2*ix + 1)/(2*dx) along the segment.
+// Compare the rational crossing times exactly. At a tie the ray touches
+// both side tiles, so neither movement nor vision slips through a corner.
+fn _hit(Terrain area, grid.Cell from, grid.Cell to) -> option<grid.Cell> {
+    let dx = math.abs_diff(from.x, to.x);
+    let dy = math.abs_diff(from.y, to.y);
+    let mut x = from.x;
+    let mut y = from.y;
+    let mut ix = 0;
+    let mut iy = 0;
+    while ix < dx || iy < dy {
+        let a = (2 * ix + 1) * dy;
+        let b = (2 * iy + 1) * dx;
+        let old_x = x;
+        let old_y = y;
+        if a <= b {
+            if x < to.x {
+                x += 1;
+            } else {
+                x -= 1;
+            }
+            ix += 1;
+        }
+        if b <= a {
+            if y < to.y {
+                y += 1;
+            } else {
+                y -= 1;
+            }
+            iy += 1;
+        }
+        if a == b {
+            if area.board.cells[old_y * area.board.width + x] == 0 {
+                return some(grid.Cell(x, old_y));
+            }
+            if area.board.cells[y * area.board.width + old_x] == 0 {
+                return some(grid.Cell(old_x, y));
+            }
+        }
+        if area.board.cells[y * area.board.width + x] == 0 {
+            return some(grid.Cell(x, y));
+        }
+    }
+    none()
+}
+
+fn first_wall(Terrain area, grid.Cell from, grid.Cell to) -> result<option<grid.Cell>> {
+    if !walkable(area, from) || to.x >= area.board.width || to.y >= area.board.height {
+        return err("invalid sight line");
+    }
+    ok(_hit(area, from, to))
+}
+
+fn line_clear(Terrain area, grid.Cell from, grid.Cell to) -> bool {
+    walkable(area, from) && walkable(area, to) && is_none(_hit(area, from, to))
+}
+
+fn visible(Terrain area, grid.Cell origin, int radius) -> result<grid.Grid<bool>> {
+    if radius > 256 || !walkable(area, origin) {
+        return err("invalid origin or sight radius above 256");
+    }
+    let w = area.board.width;
+    let h = area.board.height;
+    let mut mask = [false; list_len(area.board.cells)];
+    let left = if origin.x > radius {
+        origin.x - radius
+    } else {
+        0
+    };
+    let top = if origin.y > radius {
+        origin.y - radius
+    } else {
+        0
+    };
+    let right = if origin.x + radius < w {
+        origin.x + radius
+    } else {
+        w - 1
+    };
+    let bottom = if origin.y + radius < h {
+        origin.y + radius
+    } else {
+        h - 1
+    };
+    for y in top..=bottom {
+        for x in left..=right {
+            let dx = math.abs_diff(origin.x, x);
+            let dy = math.abs_diff(origin.y, y);
+            if dx * dx + dy * dy > radius * radius {
+                continue;
+            }
+            let target = grid.Cell(x, y);
+            let hit = _hit(area, origin, target);
+            mask[y * w + x] = is_none(hit) || hit == some(target);
+        }
+    }
+    ok(grid.Grid(w, h, mask))
+}
+
+// Greedily drop successive visible intermediate cells. This is for
+// smooth visual movement after planning, not for recomputing travel cost.
+fn waypoints(Terrain area, list<grid.Cell> cells) -> result<list<grid.Cell>> {
+    let _ = cost(area, cells)?;
+    let mut result_points = [cells[0]];
+    let mut anchor = cells[0];
+    for i in 2..list_len(cells) {
+        if is_some(_hit(area, anchor, cells[i])) {
+            anchor = cells[i - 1];
+            push(result_points, anchor);
+        }
+    }
+    if list_len(cells) > 1 {
+        push(result_points, cells[list_len(cells) - 1]);
+    }
+    ok(result_points)
+}
+
+// The horizontal pass computes the nearest blocked column on each row.
+// A second pass in the other direction gives a square footprint, including
+// the outside of the board, in linear time for every requested radius.
+fn _expand(list<bool> blocked, int lines, int width, int radius, bool columns) -> list<bool> {
+    let mut out = blocked;
+    for i in 0..lines {
+        let mut run = 0;
+        for j in 0..width {
+            let k = if columns {
+                j * lines + i
+            } else {
+                i * width + j
+            };
+            if blocked[k] {
+                run = 0;
+            } else {
+                run += 1;
+            }
+            if run <= radius {
+                out[k] = true;
+            }
+        }
+        run = 0;
+        for step in 0..width {
+            let j = width - 1 - step;
+            let k = if columns {
+                j * lines + i
+            } else {
+                i * width + j
+            };
+            if blocked[k] {
+                run = 0;
+            } else {
+                run += 1;
+            }
+            if run <= radius {
+                out[k] = true;
+            }
+        }
+    }
+    out
+}
+
+fn clearance(Terrain area, int radius) -> Terrain {
+    if radius == 0 {
+        return area;
+    }
+    let w = area.board.width;
+    let h = area.board.height;
+    let walls = [for value in area.board.cells {
+        value == 0
+    }];
+    let horizontal = _expand(walls, h, w, radius, false);
+    let blocked = _expand(horizontal, w, h, radius, true);
+    let mut board = area.board;
+    for i, hit in blocked {
+        if hit {
+            board.cells[i] = 0;
+        }
+    }
+    Terrain(board, area.diagonal, area.minimum)
+}

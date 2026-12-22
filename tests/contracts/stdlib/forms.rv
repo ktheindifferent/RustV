@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std forms as f;
+
+fn forms_sample() -> result<f.Form> {
+    f.create([
+        f.required(f.input("artist", "Artist", "", 3)),
+        f.hint(f.memo("notes", "Notes", "hi\r\n", 8), "Optional"),
+        f.integer("guests", "Guests", 2, 1, 12),
+        f.slider("volume", "Volume", 30, 10, 90, 10),
+        f.required(f.choice("size", "Room", "", [("S", "Studio"), ("L", "Hall")])),
+        f.toggle("light", "Lighting", true),
+        f.required(f.toggle("terms", "Terms", false)),
+        f.date("day", "Day", "")
+    ])
+}
+
+fn test_forms_drafts() -> result<unit> {
+    let original = forms_sample()?;
+    if f.dirty(original) || f.valid(original) || list_len(f.issues(original)) != 3 ||
+        f.message(original, "artist") != none() || is_ok(f.commit(original)) ||
+        is_ok(f.pairs(original)) {
+        return err("initial validation");
+    }
+    let notes = option_ok_or(f.field(original, "notes"), "missing")?;
+    if notes.hint != "Optional" || notes.kind != f.Kind::Memo || list_len(f.fields(original)) != 8 ||
+        f.value(original, "notes")? != "hi\n" || f.field(original, "other") != none() {
+        return err("field metadata");
+    }
+    let touched = f.touch(original, "artist")?;
+    if is_none(f.message(touched, "artist")) || is_some(f.message(touched, "size")) ||
+        is_none(f.message(f.submit(touched), "size")) {
+        return err("touch");
+    }
+    let mut current = f.edit(touched, "artist", "雪🦊a")?;
+    if is_some(f.message(current, "artist")) || !f.dirty(current) ||
+        f.changes(current) != ["artist"] || f.reset(current) != original {
+        return err("reset");
+    }
+    current = f.edit(current, "size", "L")?;
+    current = f.edit(current, "terms", "1")?;
+    if !f.valid(current) || !f.checked(current, "terms")? || f.number(current, "guests")? != 2 ||
+        !f.checked(current, "light")? || is_ok(f.checked(current, "guests")) ||
+        is_ok(f.number(current, "artist")) {
+        return err("typed draft");
+    }
+    let saved = f.commit(current)?;
+    let stale = f.reject(saved, "size", "Hall fully booked")?;
+    if f.valid(stale) || f.message(stale, "size") != some("Hall fully booked") ||
+        f.dirty(stale) || f.valid(f.edit(stale, "guests", "2")?) {
+        return err("application errors");
+    }
+    let changed = f.edit(stale, "guests", "5")?;
+    if !f.valid(changed) || f.reset(changed) != saved || f.dirty(saved) ||
+        f.value(original, "artist")? != "" {
+        return err("cross-field change");
+    }
+    ok(())
+}
+
+fn test_forms_submissions() -> result<unit> {
+    let initial = forms_sample()?;
+    let enabled = f.enable(initial, "terms", false)?;
+    let parts = [("artist", "💡"), ("notes", "a\r\nb\rc"), ("size", "S"), ("volume", "80"), ("guests", "4")];
+    let bound = f.bind(enabled, parts)?;
+    if f.enabled(bound, "terms") || !f.enabled(bound, "size") || f.checked(bound, "light")? ||
+        f.value(bound, "notes")? != "a\nb\nc" || !f.valid(bound) || f.number(bound, "volume")? != 80 ||
+        f.pairs(bound)? != [("artist", "💡"), ("notes", "a\nb\nc"), ("guests", "4"), ("volume", "80"),
+        ("size", "S"), ("day", "")] {
+        return err("field order and omitted checkbox");
+    }
+    if f.valid(f.enable(bound, "terms", true)?) || !f.valid(f.bind(enabled, f.pairs(bound)?)?) {
+        return err("round trip");
+    }
+    let empty = f.bind(initial, list<(text, text)>())?;
+    if list_len(f.issues(empty)) != 5 || is_none(f.message(empty, "guests")) ||
+        f.checked(empty, "light")? {
+        return err("missing required controls");
+    }
+    if is_ok(f.bind(enabled, [("terms", "1")])) || is_ok(f.bind(enabled, [("extra", "1")])) ||
+        is_ok(f.bind(enabled, [("size", "S"), ("size", "L")])) ||
+        is_ok(f.edit(enabled, "terms", "1")) || is_ok(f.value(enabled, "x")) ||
+        is_ok(f.reject(enabled, "terms", "warning")) || is_ok(f.reject(enabled, "size", "")) ||
+        is_ok(f.touch(enabled, "terms")) || is_ok(f.enable(enabled, "x", false)) {
+        return err("untrusted keys");
+    }
+    for (name, value) in [("artist", "    "), ("artist", "  "), ("artist", "a\nb"), ("artist", "猫猫猫猫"),
+        ("size", "studio"), ("volume", "81"), ("volume", "91"), ("guests", "-1"),
+        ("guests", "+1"), ("guests", "1.0"), ("guests", "18446744073709551616"),
+        ("light", "on"), ("notes", "123456789")] {
+        let wrong = f.edit(bound, name, value)?;
+        if f.valid(wrong) || is_none(f.message(wrong, name)) || f.value(wrong, name)? != value {
+            return err(f"accepted {name} {value}");
+        }
+    }
+    ok(())
+}
+
+fn test_forms_schema_and_dates() -> result<unit> {
+    let box_field = f.input("a", "Name", "", 4);
+    if is_ok(f.create([box_field, box_field])) {
+        return err("duplicate field");
+    }
+    for bad in [f.integer("2x", "Guests", 2, 1, 10), f.integer("x", "Guests", 0, 1, 3),
+        f.input("x", "Name", "too long", 1), f.input("a.b", "Name", "", 1),
+        f.choice("x", "Room", "S", [("S", "1"), ("S", "2")]),
+        f.choice("x", "Room", "X", [("S", "1")]), f.toggle("x", "", false),
+        f.slider("x", "Volume", 10, 0, 10, 0), f.slider("x", "Volume", 10, 0, 10, 4),
+        f.slider("x", "Volume", 0, 4, 4, 1), f.date("x", "Booking", "2030-02-29")] {
+        if is_ok(f.create([bad])) {
+            return err(f"accepted invalid field {bad.name}");
+        }
+    }
+    let calendar = f.create([f.date("d", "Day", "")])?;
+    for day in ["", "0001-01-01", "2000-02-29", "2024-02-29", "9999-12-31", "2100-02-28"] {
+        if !f.valid(f.edit(calendar, "d", day)?) {
+            return err(f"rejected {day}");
+        }
+    }
+    for day in ["1900-02-29", "0000-01-01", "2019-04-31", "2024-00-01", "2024-10-00",
+        "2018-13-01", "2024-2-28", "2024-01-01T", "year-01-01", "2024🦊02"] {
+        if f.valid(f.edit(calendar, "d", day)?) {
+            return err(f"accepted {day}");
+        }
+    }
+    let all = f.create([f.integer("n", "Unsigned", ~0, 0, ~0)])?;
+    if f.number(all, "n")? != ~0 {
+        return err("full range number");
+    }
+    ok(())
+}

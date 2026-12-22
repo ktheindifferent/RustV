@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std layout as l;
+use std random;
+
+fn test_layout_bounds() -> result<unit> {
+    let a = l.Rect(10, 15, 20, 20);
+    let b = l.Rect(20, 30, 20, 20);
+    let overflow = l.Rect(~0, 0, 1, 10);
+    if !l.valid(a) || l.valid(overflow) || l.contains(overflow, ~0, 1) ||
+        l.contains(a, 30, 15) || !l.contains(a, 10, 15) || l.contains(a, 12, 35) ||
+        l.hit([a, b], 21, 31) != some(1) || l.hit([a, b], 10, 15) != some(0) ||
+        l.hit([a, b], 40, 50) != none() || l.intersect(a, b) != some(l.Rect(20, 30, 10, 5)) ||
+        l.intersect(a, l.Rect(0, 0, 10, 15)) != none() || l.intersect(a, overflow) != none() {
+        return err("bounds");
+    }
+    if l.inset(a, 3, 4, 5, 6)? != l.Rect(13, 19, 12, 10) || is_ok(l.inset(a, 1, 1, ~0, 1)) ||
+        l.place(a, l.Size(3, 4), l.Align::Center, l.Align::End)? != l.Rect(18, 31, 3, 4) ||
+        is_ok(l.place(a, l.Size(21, 0), l.Align::Start, l.Align::Center)) ||
+        l.fit(a, l.Size(16, 9))? != l.Rect(10, 19, 20, 11) ||
+        l.fit(a, l.Size(1, ~0))? != l.Rect(20, 15, 0, 20) ||
+        is_ok(l.fit(a, l.Size(0, 1))) {
+        return err("fit");
+    }
+    let boxes = l.wrap(a, [l.Size(9, 4), l.Size(10, 6), l.Size(18, 5)], 1, 2)?;
+    if boxes != [l.Rect(10, 15, 9, 4), l.Rect(20, 15, 10, 6), l.Rect(10, 23, 18, 5)] ||
+        is_ok(l.wrap(a, [l.Size(15, 14), l.Size(6, 7)], 1, 1)) ||
+        is_ok(l.wrap(a, [l.Size(1, 1), l.Size(1, 1)], ~0, ~0)) {
+        return err("wrap");
+    }
+    ok(())
+}
+
+fn test_layout_tracks() -> result<unit> {
+    let tracks = [l.fixed(12), l.Track(8, 10, 2), l.flex(10, 1)];
+    if l.sizes(71, tracks, 2)? != [12, 10, 45] ||
+        l.sizes(10, [l.flex(0, 1); 3], 0)? != [3, 3, 4] ||
+        l.sizes(100, [l.fixed(3), l.Track(1, 2, 1)], 1)? != [3, 2] ||
+        l.sizes(~0, [l.flex(0, 1), l.flex(0, ~0 - 1)], 0)? != [1, ~0 - 1] ||
+        is_ok(l.sizes(12, tracks, 2)) || is_ok(l.sizes(100, tracks, ~0)) ||
+        is_ok(l.sizes(12, [l.Track(1, 0, 1)], 0)) ||
+        is_ok(l.sizes(0, [l.flex(0, ~0), l.flex(0, 1)], 0)) {
+        return err("track bounds");
+    }
+    let box = l.Rect(10, 50, 71, 101);
+    let c = l.columns(box, tracks, 2)?;
+    let r = l.rows(box, [l.flex(0, 1); 2], 1)?;
+    if c != [l.Rect(10, 50, 12, 101), l.Rect(24, 50, 10, 101), l.Rect(36, 50, 45, 101)] ||
+        r != [l.Rect(10, 50, 71, 50), l.Rect(10, 101, 71, 50)] ||
+        l.grid(box, tracks, [l.flex(0, 1); 2], 2, 1)?[4] != l.Rect(24, 101, 10, 50) {
+        return err("grid edges");
+    }
+    for trial in 0..400 {
+        let mut spec = list<l.Track>();
+        let mut low = 0;
+        let mut high = 0;
+        for i in 0..(2 + trial % 11) {
+            let base = random.int_at(trial, 3 * i) % 8;
+            let cap = base + random.int_at(trial, 3 * i + 1) % 14;
+            let weight = random.int_at(trial, 3 * i + 2) % 10;
+            push(spec, l.Track(base, cap, weight));
+            low += base;
+            high += if weight == 0 {
+                base
+            } else {
+                cap
+            };
+        }
+        let room = low + trial % 63;
+        let spans = l.sizes(room, spec, 0)?;
+        let mut total = 0;
+        for i, w in spans {
+            if w < spec[i].minimum || w > spec[i].maximum ||
+                spec[i].weight == 0 && w != spec[i].minimum {
+                return err(f"track size {trial}");
+            }
+            total += w;
+        }
+        if total != (if high < room {
+            high
+        } else {
+            room
+        }) {
+            return err(f"sum {trial}");
+        }
+    }
+    ok(())
+}
+
+fn test_layout_scrolling() -> result<unit> {
+    let port = l.Rect(10, 8, 59, 31);
+    let view = l.scroll(31, 10000000, 15, 14)?;
+    if view.offset != 14 || view.maximum != 149999969 || view.first != 0 ||
+        view.end != 3 || view.clipped != 14 || l.reveal(31, 100, 15, 50, 2)?.offset != 30 ||
+        l.reveal(31, 100, 15, 50, 4)?.offset != 50 || l.reveal(31, 100, 15, 50, 5)?.offset != 59 ||
+        is_ok(l.scroll(4, ~0, 2, 0)) || is_ok(l.scroll(4, 10, 0, 0)) ||
+        is_ok(l.reveal(4, 10, 2, 0, 10)) || l.scroll(0, 3, 1, ~0)?.first != 3 ||
+        list_len(l.visible_rows(port, 0, 1, 0)?) != 0 {
+        return err("viewport");
+    }
+    for stride in [1, 2, 7, 15, 31, 50, 99] {
+        for at in [0, 1, 13, 21, 34, 90, 102, ~0] {
+            let rows = l.visible_rows(port, 7, stride, at)?;
+            let maximum = if stride * 7 < 31 {
+                0
+            } else {
+                stride * 7 - 31
+            };
+            let offset = if at > maximum {
+                maximum
+            } else {
+                at
+            };
+            for y in 7..40 {
+                let n = if y < 8 {
+                    0
+                } else {
+                    (offset + y - 8) / stride
+                };
+                let mut expected: option<int> = none();
+                if y >= 8 && y < 39 && n < 7 {
+                    expected = some(n);
+                }
+                let hit = l.row_at(port, 7, stride, at, 10, y);
+                if hit != expected {
+                    return err(f"hit {y}");
+                }
+                let mut count = 0;
+                for row in rows {
+                    if l.contains(row.bounds, 10, y) {
+                        count += 1;
+                        if hit != some(row.index) ||
+                            row.index * stride + row.clipped != offset + row.bounds.y - 8 {
+                            return err("clipped row");
+                        }
+                    }
+                }
+                if count != (if is_none(expected) {
+                    0
+                } else {
+                    1
+                }) {
+                    return err("gap or overlap");
+                }
+            }
+        }
+    }
+    ok(())
+}

@@ -10,13 +10,13 @@ from sdk_packages import GUIDES
 DIRECTORY = ROOT / "docs/api"
 TYPE_NAME = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?")
 GROUPS = {
-    "Language and tasks": ["core", "algorithms", "collections", "error", "graph", "grid", "history", "iter", "log", "math", "matrix", "neural", "numeric", "option", "parallel", "random", "ranges", "result",
+    "Language and tasks": ["core", "algorithms", "collections", "error", "graph", "grid", "history", "iter", "log", "math", "matrix", "navigation", "neural", "numeric", "option", "parallel", "random", "ranges", "result",
                            "seq", "task", "tensor", "test", "time", "tween"],
-    "Text and data": ["binary", "bytes", "crypto", "csv", "editing", "encoding", "hash", "ids", "json", "parquet",
+    "Text and data": ["binary", "bytes", "crypto", "csv", "editing", "encoding", "forms", "hash", "ids", "json", "parquet",
                       "regex", "stats", "syntax", "text", "toml", "unicode", "uuid", "xml"],
     "Files and commands": ["archive", "cli", "docopt", "env", "fs", "glob", "io", "process", "storage", "streams", "terminal"],
     "Network and repositories": ["git", "http", "lfs", "net", "url"],
-    "Graphics and sound": ["audio", "color", "engine", "geo", "lantern", "music", "pcm", "qr", "raster", "resample", "sdl", "wav"],
+    "Graphics and sound": ["audio", "color", "engine", "geo", "lantern", "layout", "music", "pcm", "qr", "raster", "resample", "sdl", "wav"],
     "System integration": ["desktop", "document", "native", "service", "system", "vault"],
 }
 for package, category in GUIDES.items():

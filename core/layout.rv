@@ -1,0 +1,347 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Integer layout in logical pixels. Rectangles are half-open. Divide
+// whole pixels using cumulative shares so adjacent edges meet exactly.
+use std math;
+
+copy ord struct Rect(int x, int y, int width, int height);
+copy ord struct Size(int width, int height);
+copy ord struct Track(int minimum, int maximum, int weight);
+copy enum Align {
+    Start, Center, End
+}
+copy struct Scroll(int offset, int maximum, int first, int end, int clipped);
+copy struct Row(int index, Rect bounds, int clipped);
+
+fn valid(Rect box) -> bool {
+    box.width <= ~0 - box.x && box.height <= ~0 - box.y
+}
+
+fn contains(Rect box, int x, int y) -> bool {
+    valid(box) && x >= box.x && y >= box.y && x - box.x < box.width && y - box.y < box.height
+}
+
+fn hit(list<Rect> boxes, int x, int y) -> option<int> {
+    let mut i = list_len(boxes);
+    while i > 0 {
+        i -= 1;
+        if contains(boxes[i], x, y) {
+            return some(i);
+        }
+    }
+    none()
+}
+
+fn intersect(Rect a, Rect b) -> option<Rect> {
+    if !valid(a) || !valid(b) {
+        return none();
+    }
+    let x = if a.x > b.x {
+        a.x
+    } else {
+        b.x
+    };
+    let y = if a.y > b.y {
+        a.y
+    } else {
+        b.y
+    };
+    let right = if a.x + a.width < b.x + b.width {
+        a.x + a.width
+    } else {
+        b.x + b.width
+    };
+    let bottom = if a.y + a.height < b.y + b.height {
+        a.y + a.height
+    } else {
+        b.y + b.height
+    };
+    if x >= right || y >= bottom {
+        return none();
+    }
+    some(Rect(x, y, right - x, bottom - y))
+}
+
+fn inset(Rect box, int left, int top, int right, int bottom) -> result<Rect> {
+    if !valid(box) || left > box.width || top > box.height ||
+        right > box.width - left || bottom > box.height - top {
+        return err("insets exceed the container");
+    }
+    ok(Rect(box.x + left, box.y + top, box.width - left - right, box.height - top - bottom))
+}
+
+fn _offset(int spare, Align edge) -> int {
+    match edge {
+        Align::Start {
+            0
+        }
+        Align::Center {
+            spare / 2
+        }
+        Align::End {
+            spare
+        }
+    }
+}
+
+fn place(Rect box, Size size, Align across, Align down) -> result<Rect> {
+    if !valid(box) || size.width > box.width || size.height > box.height {
+        return err("item does not fit");
+    }
+    ok(Rect(box.x + _offset(box.width - size.width, across), box.y + _offset(box.height - size.height, down),
+        size.width, size.height))
+}
+
+fn fit(Rect box, Size natural) -> result<Rect> {
+    if !valid(box) || natural.width == 0 || natural.height == 0 {
+        return err("invalid aspect ratio");
+    }
+    // A missing product is larger than any possible extent on this axis.
+    if let some(h) = math.mul_div(box.width, natural.height, natural.width) {
+        if h <= box.height {
+            return place(box, Size(box.width, h), Align::Center, Align::Center);
+        }
+    }
+    let w = option_ok_or(math.mul_div(box.height, natural.width, natural.height), "invalid fit")?;
+    place(box, Size(w, box.height), Align::Center, Align::Center)
+}
+
+fn fixed(int pixels) -> Track {
+    Track(pixels, pixels, 0)
+}
+
+fn flex(int minimum, int weight) -> Track {
+    Track(minimum, ~0, weight)
+}
+
+fn sizes(int extent, list<Track> tracks, int gap) -> result<list<int>> {
+    let n = list_len(tracks);
+    if n == 0 {
+        return ok(list<int>());
+    }
+    if n > 4096 {
+        return err("too many tracks");
+    }
+    let gutter = option_ok_or(math.checked_mul(n - 1, gap), "gap overflow")?;
+    if gutter > extent {
+        return err("insufficient room for gaps");
+    }
+    let mut spare = extent - gutter;
+    let mut total = 0;
+    let mut values = list<int>();
+    let mut weights = list<int>();
+    for track in tracks {
+        if track.minimum > track.maximum || track.minimum > spare ||
+            track.weight > ~0 - total {
+            return err("invalid or overflowing track");
+        }
+        push(values, track.minimum);
+        spare -= track.minimum;
+        total += track.weight;
+        push(weights, track.weight);
+    }
+    // Remove saturated tracks before assigning any fractional remainder.
+    // Their unused shares go to the remaining weighted tracks.
+    while spare > 0 && total > 0 {
+        let amount = spare;
+        let basis = total;
+        for i in 0..n {
+            if weights[i] == 0 {
+                continue;
+            }
+            let cap = tracks[i].maximum - values[i];
+            let share = option_ok_or(math.mul_div(amount, weights[i], basis), "share overflow")?;
+            if share >= cap {
+                values[i] += cap;
+                spare -= cap;
+                total -= weights[i];
+                weights[i] = 0;
+            }
+        }
+        if total != basis {
+            continue;
+        }
+        let mut prefix = 0;
+        let mut used = 0;
+        for i in 0..n {
+            prefix += weights[i];
+            let edge = option_ok_or(math.mul_div(spare, prefix, total), "edge overflow")?;
+            values[i] += edge - used;
+            used = edge;
+        }
+        break;
+    }
+    ok(values)
+}
+
+fn _divide(Rect box, list<Track> tracks, int gap, bool vertical) -> result<list<Rect>> {
+    if !valid(box) {
+        return err("rectangle overflow");
+    }
+    let spans = sizes(if vertical {
+        box.height
+    } else {
+        box.width
+    }, tracks, gap)?;
+    let mut out = list<Rect>();
+    let mut pos = 0;
+    for i, span in spans {
+        if i != 0 {
+            pos += gap;
+        }
+        if vertical {
+            push(out, Rect(box.x, box.y + pos, box.width, span));
+        }
+        else {
+            push(out, Rect(box.x + pos, box.y, span, box.height));
+        }
+        pos += span;
+    }
+    ok(out)
+}
+
+fn columns(Rect box, list<Track> tracks, int gap) -> result<list<Rect>> {
+    _divide(box, tracks, gap, false)
+}
+
+fn rows(Rect box, list<Track> tracks, int gap) -> result<list<Rect>> {
+    _divide(box, tracks, gap, true)
+}
+
+fn grid(Rect box, list<Track> across, list<Track> down, int column_gap, int row_gap) -> result<list<Rect>> {
+    if list_len(across) > 4096 || list_len(down) > 4096 ||
+        list_len(across) * list_len(down) > 1048576 {
+        return err("grid too large");
+    }
+    let xs = columns(box, across, column_gap)?;
+    let ys = rows(box, down, row_gap)?;
+    let mut items = list<Rect>();
+    for y in ys {
+        for x in xs {
+            push(items, Rect(x.x, y.y, x.width, y.height));
+        }
+    }
+    ok(items)
+}
+
+fn wrap(Rect box, list<Size> items, int column_gap, int row_gap) -> result<list<Rect>> {
+    if !valid(box) {
+        return err("rectangle overflow");
+    }
+    let mut x = 0;
+    let mut y = 0;
+    let mut row = 0;
+    let mut out = list<Rect>();
+    for i, size in items {
+        if size.width > box.width {
+            return err(f"item {i} too wide");
+        }
+        if i > 0 {
+            if column_gap <= box.width - x && size.width <= box.width - x - column_gap {
+                x += column_gap;
+            } else {
+                y += row;
+                if row_gap > box.height - y {
+                    return err(f"item {i} below container");
+                }
+                y += row_gap;
+                x = 0;
+                row = 0;
+            }
+        }
+        if size.height > box.height - y {
+            return err(f"item {i} too tall");
+        }
+        push(out, Rect(box.x + x, box.y + y, size.width, size.height));
+        x += size.width;
+        if size.height > row {
+            row = size.height;
+        }
+    }
+    ok(out)
+}
+
+fn scroll(int height, int count, int stride, int requested) -> result<Scroll> {
+    if stride == 0 {
+        return err("row height must be positive");
+    }
+    let extent = option_ok_or(math.checked_mul(count, stride), "list height overflow")?;
+    let maximum = math.saturating_sub(extent, height);
+    let offset = if requested > maximum {
+        maximum
+    } else {
+        requested
+    };
+    let first = offset / stride;
+    let mut end = first;
+    if height != 0 {
+        let last = if height > extent {
+            extent
+        } else {
+            offset + height
+        };
+        end = if last == 0 {
+            0
+        } else {
+            1 + (last - 1) / stride
+        };
+    }
+    ok(Scroll(offset, maximum, first, end, offset % stride))
+}
+
+fn reveal(int height, int count, int stride, int offset, int index) -> result<Scroll> {
+    if index >= count {
+        return err("row outside list");
+    }
+    let current = scroll(height, count, stride, offset)?;
+    let start = index * stride;
+    let mut at = current.offset;
+    if start < at || stride > height {
+        at = start;
+    }
+    else if start - at > height - stride {
+        at = start + stride - height;
+    }
+    scroll(height, count, stride, at)
+}
+
+fn visible_rows(Rect viewport, int count, int stride, int offset) -> result<list<Row>> {
+    if !valid(viewport) {
+        return err("rectangle overflow");
+    }
+    let view = scroll(viewport.height, count, stride, offset)?;
+    if view.end - view.first > 1048576 {
+        return err("too many visible rows");
+    }
+    let mut out = list<Row>();
+    let mut used = 0;
+    for i in view.first..view.end {
+        let clipped = if i == view.first {
+            view.clipped
+        } else {
+            0
+        };
+        let left = viewport.height - used;
+        let h = if stride - clipped > left {
+            left
+        } else {
+            stride - clipped
+        };
+        push(out, Row(i, Rect(viewport.x, viewport.y + used, viewport.width, h), clipped));
+        used += h;
+    }
+    ok(out)
+}
+
+fn row_at(Rect viewport, int count, int stride, int offset, int x, int y) -> option<int> {
+    if !contains(viewport, x, y) {
+        return none();
+    }
+    let ok(view) = scroll(viewport.height, count, stride, offset) else {
+        return none();
+    };
+    let index = (view.offset + (y - viewport.y)) / stride;
+    if index >= count {
+        return none();
+    }
+    some(index)
+}

@@ -238,6 +238,58 @@ An [adaptive integration result](api/numeric.md#integrate-a-function). The absol
 
 `f64 value` · `f64 error` · `int evaluations`
 
+### `navigation.Terrain`
+
+A [weighted tile map](api/navigation.md) created with `navigation.terrain`. Zero cells are walls. Use `navigation.clearance` to allow for an actor's width.
+
+### `navigation.Field`
+
+Costs and next steps toward a set of goals. Use `navigation.distance`, `navigation.next_step` and `navigation.route` on the same field for different actors.
+
+### `navigation.Route`
+
+The minimum `int cost` and `list<grid.Cell> cells` from the starting cell through the destination.
+
+### `forms.Kind`
+
+Control types `Input`, `Memo`, `Integer`, `Slider`, `Choice`, `Toggle` and `Date`. Use names such as `forms.Kind::Input`.
+
+### `forms.Field`
+
+A [field description](api/forms.md) with `text name`, `text label`, `forms.Kind kind`, `text initial`, `bool required`, `int minimum`, `int maximum`, `int step`, `list<(text, text)> choices` and `text hint`. Each choice pairs a stored value with its caption.
+
+### `forms.Issue`
+
+A field's `text name` and its `text message`. See `forms.issues` for validation in declaration order.
+
+### `forms.Form`
+
+An editable snapshot with validated field definitions, saved and draft values, disabled controls, visited fields and application errors. Use `forms.create`.
+
+### `layout.Rect`
+
+A [rectangle](api/layout.md) with `int x`, `int y`, `int width` and `int height` in logical pixels. Right and bottom edges are exclusive.
+
+### `layout.Size`
+
+An item's `int width` and `int height`.
+
+### `layout.Track`
+
+A row or column with `int minimum`, `int maximum` and `int weight`. Weight zero keeps the minimum.
+
+### `layout.Align`
+
+Position an item at `layout.Align::Start`, `Center` or `End` on either axis.
+
+### `layout.Scroll`
+
+The clamped `int offset`, `int maximum`, half-open visible range `int first` to `int end` and `int clipped` pixels above the viewport in the first row.
+
+### `layout.Row`
+
+The source `int index`, visible `layout.Rect bounds` and `int clipped` pixels to skip at the top of this item.
+
 ### `neural.Network`
 
 A [dense predictor](api/neural.md) with validated widths, activation and finite parameters. Use `neural.initialize`, `neural.from_parameters` or `neural.decode`.

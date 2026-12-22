@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Chart a course through the reefs and light all three buoys before
+// the ferry runs out of fuel. Deep water (~) costs four times as much.
+use lantern as art;
+use std grid;
+use std navigation as nav;
+use std math;
+use std text;
+
+const FUEL = 330;
+const PAPER = 0xffedbf;
+const GOLD = 0xffbf57;
+const MINT = 0x95f5cc;
+
+struct Sea(nav.Terrain area, art.TileGrid tiles, art.Sprite chart, art.Sprite ferry);
+struct Voyage(grid.Cell at, list<grid.Cell> course, int index, f32 progress,
+    int fuel, list<grid.Cell> unlit, text notice);
+
+fn channels() -> result<grid.Grid<int>> {
+    let chart = [
+        "...##.....~....",
+        "....#...#.~....",
+        ".~~.#..##...##.",
+        ".##...~...~..#.",
+        ".##..~~~..~....",
+        "....##....##.~.",
+        "....##..~....~.",
+        "..~....###....."
+    ];
+    grid.generate(15, 8, |x, y| {
+        let tile = text.codepoints(chart[y])[x];
+        if tile == 35 {
+            0
+        } else if tile == 126 {
+            4
+        } else {
+            1
+        }
+    })
+}
+
+fn start() -> Voyage {
+    Voyage(grid.Cell(2, 6), list<grid.Cell>(), 0, 0.0, FUEL,
+        [grid.Cell(2, 1), grid.Cell(12, 1), grid.Cell(11, 6)], "")
+}
+
+fn boat() -> result<art.Sprite> {
+    let picture = art.pixel_art([
+        ".......00.......",
+        ".......033330...",
+        "......10220.....",
+        ".....1401.......",
+        "....1440160.....",
+        "...144401660....",
+        "..14444016660...",
+        ".1444440166660..",
+        ".......01.......",
+        "0555533533555550",
+        ".03333333333330.",
+        "..022222222220..",
+        "...0000000000..."
+    ], [0x0c2739, 0xeda258, 0xce5847, 0xfc9160, 0xfff4ce, 0xffca71, 0xc5e6e3])?;
+    ok(art.sprite(picture))
+}
+
+fn center(art.TileGrid tiles, grid.Cell p) -> art.Vec2 {
+    art.tile_center(tiles, art.GridPoint(p.x, p.y))
+}
+
+fn paint_chart(grid.Grid<int> board, art.TileGrid tiles) -> result<art.Sprite> {
+    let p = art.frame(400, 288)?;
+    art.backdrop(p, 0x131d38, 0x18283e)?;
+    art.rounded_rect(p, 14.0, 38.0, 372, 204, 9, 0x0b142a)?;
+    art.rounded_rect(p, 16.0, 39.0, 368, 200, 8, 0x376878)?;
+    art.rect(p, 20.0, 43.0, 360, 192, 0x15546b)?;
+    for i, value in board.cells {
+        let cell = grid.Cell(i % 15, i / 15);
+        let point = center(tiles, cell);
+        let x = point.x;
+        let y = point.y;
+        if value == 0 {
+            continue;
+        }
+        let deep = value == 4;
+        let shade = if deep {
+            0x203659
+        } else if (cell.y + cell.x) % 2 == 0 {
+            0x196477
+        } else {
+            0x1c697b
+        };
+        art.rect(p, x - 12.0, y - 12.0, 24, 24, shade)?;
+        let wave = if deep {
+            0x677eaa
+        } else {
+            0x318494
+        };
+        let left = x - 9.0 + math.from_int(i * 7 % 11);
+        let top = y - 8.0 + math.from_int(i * 23 % 13);
+        art.rect(p, left, top, 5, 1, wave)?;
+        art.rect(p, left + 4.0, top - 1.0, 3, 1, wave)?;
+        if deep {
+            art.rect(p, left - 1.0, top + 4.0, 4, 1, wave)?;
+            art.rect(p, left + 3.0, top + 3.0, 4, 1, wave)?;
+        }
+    }
+    for i, value in board.cells {
+        if value != 0 {
+            continue;
+        }
+        let point = center(tiles, grid.Cell(i % 15, i / 15));
+        let x = point.x;
+        let y = point.y;
+        art.rounded_rect(p, x - 12.0, y - 10.0, 24, 23, 7, 0x8adcc0)?;
+        art.rounded_rect(p, x - 11.0, y - 11.0, 22, 23, 6, 0xab7c56)?;
+        art.rounded_rect(p, x - 11.0, y - 11.0, 22, 20, 6, 0xf4ca82)?;
+        art.rounded_rect(p, x - 9.0, y - 10.0, 17, 15, 5, 0x5eab74)?;
+        art.rect(p, x - 1.0, y - 5.0, 3, 8, 0x4b5148)?;
+        for row in 0..10 {
+            let span = row / 2 + 1;
+            art.rect(p, x - math.from_int(span), y - 14.0 + math.from_int(row), span * 2 + 1, 1, 0x175448)?;
+            art.rect(p, x - math.from_int(span), y - 14.0 + math.from_int(row), span, 1, 0x96cf7d)?;
+        }
+        art.rect(p, x + 5.0, y + 4.0, 3, 2, 0xffe1a0)?;
+    }
+    art.star(p, art.Vec2(25.0, 20.0), 4, 9.0, 0.0, GOLD)?;
+    art.text(p, 41.0, 13.0, 2, "NIGHT FERRY", PAPER)?;
+    art.text(p, 20.0, 270.0, 1, "CLICK TO SAIL   SPACE  NEAREST   R  RESTART", 0x83adbd)?;
+    art.freeze(p)
+}
+
+fn launch(mut Voyage s, nav.Route route) -> Voyage {
+    if route.cost > s.fuel {
+        s.notice = "NOT ENOUGH FUEL";
+    } else if list_len(route.cells) > 1 {
+        s.course = route.cells;
+        s.index = 1;
+        s.fuel -= route.cost;
+        s.progress = 0.0;
+        s.notice = "";
+    }
+    s
+}
+
+fn advance(mut Voyage s, f32 dt) -> Voyage {
+    if s.index >= list_len(s.course) {
+        return s;
+    }
+    s.progress += dt * 6.0;
+    while s.index < list_len(s.course) && s.progress >= 1.0 {
+        s.at = s.course[s.index];
+        s.index += 1;
+        s.progress -= 1.0;
+        if list_contains(s.unlit, s.at) {
+            s.unlit = [for p in s.unlit if p != s.at {
+                p
+            }];
+        }
+    }
+    s
+}
+
+fn shine(art.Frame page, art.Vec2 at, bool lit, f32 time) -> result<unit> {
+    let color = if lit {
+        MINT
+    } else {
+        GOLD
+    };
+    let x = at.x;
+    let y = at.y + math.sin(time * 3.0 + at.x);
+    art.circle(page, x, y, 8.0, 0x11374d)?;
+    art.circle(page, x, y, 6.5, color)?;
+    art.circle(page, x, y, 5.0, 0x133346)?;
+    art.star(page, art.Vec2(x, y), 4, 4.0, time, color)?;
+    if !lit {
+        let halo = 10.0 + math.sin(time * 4.0);
+        for i in 0..4 {
+            let star = art.orbit(art.Vec2(x, y), halo, time + math.from_int(i) * 1.5708);
+            art.circle(page, star.x, star.y, 1.0, PAPER)?;
+        }
+    }
+    ok(())
+}
+
+fn frame(art.Frame page, art.Input e, Voyage previous, Sea sea) -> result<option<Voyage>> {
+    if art.pressed(e, "Escape") {
+        return ok(none());
+    }
+    let mut s = advance(previous, e.dt);
+    if art.pressed(e, "R") {
+        s = start();
+    }
+    let mut preview = list<grid.Cell>();
+    let mut price = 0;
+    let mut hint = "";
+    if list_len(s.unlit) > 0 && s.index >= list_len(s.course) {
+        let mut target = none::<grid.Cell>();
+        if let some(at) = art.tile_at(sea.tiles, art.pointer(e)) {
+            let point = grid.Cell(at.x, at.y);
+            if nav.walkable(sea.area, point) {
+                target = some(point);
+            }
+        }
+        let nearest = art.pressed(e, "Space");
+        let lights = nav.field(sea.area, s.unlit)?;
+        let mut route = nav.route(lights, s.at);
+        let stranded = option_unwrap_or(nav.distance(lights, s.at), ~0) > s.fuel;
+        if !nearest && !stranded {
+            if let some(dest) = target {
+                route = nav.astar(sea.area, s.at, dest)?;
+            }
+        }
+        if stranded {
+            s.notice = "OUT OF RANGE!  R TO RESTART";
+        } else if let some(plan) = route {
+            price = plan.cost;
+            preview = plan.cells;
+            if nearest || e.left_pressed && is_some(target) {
+                s = launch(s, plan);
+            }
+        }
+        hint = if price == 0 {
+            "PICK A DESTINATION"
+        } else {
+            f"COURSE  {price} FUEL"
+        };
+    }
+    let sailing = s.index < list_len(s.course);
+    if sailing {
+        preview = s.course[s.index - 1..];
+        hint = "UNDER WAY";
+    } else if s.notice != "" {
+        hint = s.notice;
+    }
+    let won = list_len(s.unlit) == 0;
+    if won {
+        hint = "ALL LIGHTS ON!  R TO PLAY AGAIN";
+        if list_len(previous.unlit) > 0 {
+            print("Harbor lit");
+        }
+    }
+    art.stamp(page, sea.chart, 0.0, 0.0, 1)?;
+    let route_color = if price > s.fuel && !sailing {
+        0xff9279
+    } else {
+        MINT
+    };
+    let points = [for cell in preview {
+        center(sea.tiles, cell)
+    }];
+    if list_len(points) > 1 {
+        art.stroke(page, points, false, route_color)?;
+        for point in points {
+            art.circle(page, point.x, point.y, 2.0, route_color)?;
+        }
+        let end = points[list_len(points) - 1];
+        art.rounded_outline(page, end.x - 10.0, end.y - 10.0, 21, 21, 5, route_color)?;
+    }
+    for lamp in start().unlit {
+        shine(page, center(sea.tiles, lamp), !list_contains(s.unlit, lamp), e.elapsed)?;
+    }
+    let mut ship = center(sea.tiles, s.at);
+    if sailing {
+        let target = center(sea.tiles, s.course[s.index]);
+        let dx = (target.x - ship.x) / 24.0;
+        let dy = (target.y - ship.y) / 24.0;
+        ship = art.lerp(ship, target, s.progress);
+        for i in 0..3 {
+            let d = 5.0 + math.from_int(i) * 3.0 + s.progress * 2.0;
+            let w = 2.5 + d * 0.2;
+            let x = ship.x - dx * d;
+            let y = ship.y - dy * d;
+            art.circle(page, x + w * dy, y - w * dx, 1.0, 0x8fd9d0)?;
+            art.circle(page, x - w * dy, y + w * dx, 1.0, 0x8fd9d0)?;
+        }
+    }
+    art.stamp(page, sea.ferry, ship.x - 8.0, ship.y - 9.0 + 1.5 * math.sin(e.elapsed * 4.0), 1)?;
+    art.text(page, 202.0, 16.0, 1, f"LIGHTS  {3-list_len(s.unlit)}/3", GOLD)?;
+    art.rounded_rect(page, 292.0, 9.0, 88, 22, 5, 0x264259)?;
+    art.text(page, 302.0, 16.0, 1, f"FUEL  {s.fuel}", MINT)?;
+    art.text(page, 20.0, 252.0, 1, hint, if won {
+        GOLD
+    } else {
+        PAPER
+    })?;
+    art.text(page, 293.0, 252.0, 1, "DEEP SEA  X4", 0x9ac3de)?;
+    ok(some(s))
+}
+
+fn test_nearest_lights() -> result<unit> {
+    let area = nav.terrain(channels()?, true)?;
+    let mut state = start();
+    for _ in 0..3 {
+        let exits = nav.field(area, state.unlit)?;
+        let path = option_ok_or(nav.route(exits, state.at), "unreachable light")?;
+        if path.cost != nav.cost(area, path.cells)? {
+            return err("fuel cost");
+        }
+        state = advance(launch(state, path), 10.0);
+    }
+    if list_len(state.unlit) != 0 {
+        return err("fuel budget");
+    }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let board = channels()?;
+    let tiles = art.tiles_for(board, art.Vec2(20.0, 43.0), 24, 24)?;
+    let sea = Sea(nav.terrain(board, true)?, tiles, paint_chart(board, tiles)?, boat()?);
+    let mut window = art.window("Night Ferry", 400, 288);
+    window.scale = 2;
+    art.run(window, start(), |p, e, s| frame(p, e, s, sea))
+}

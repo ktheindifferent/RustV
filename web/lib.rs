@@ -70,6 +70,12 @@ pub mod json;
 pub mod math;
 #[path = "../stdlib/modules/matrix.rs"]
 pub mod matrix;
+#[path = "../stdlib/modules/layout.rs"]
+pub mod layout;
+#[path = "../stdlib/modules/forms.rs"]
+pub mod forms;
+#[path = "../stdlib/modules/navigation.rs"]
+pub mod navigation;
 #[path = "../stdlib/modules/neural.rs"]
 pub mod neural;
 #[path = "../stdlib/modules/tensor.rs"]

@@ -1,0 +1,452 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One editable snapshot for native controls and web requests. Keep invalid
+// drafts so the user can fix them. Only extract validated submissions.
+use std text;
+
+copy enum Kind {
+    Input, Memo, Integer, Slider, Choice, Toggle, Date
+}
+
+eq struct Field(text name, text label, Kind kind, text initial, bool required,
+    int minimum, int maximum, int step, list<(text, text)> choices, text hint);
+eq struct Issue(text name, text message);
+eq struct Form(private list<Field> fields, private map<text, int> index,
+    private list<text> saved, private list<text> draft, private set<text> inactive,
+    private set<text> visited, private map<text, text> faults);
+
+fn input(text name, text label, text initial, int limit) -> Field {
+    Field(name, label, Kind::Input, initial, false, 0, limit, 1, list<(text, text)>(), "")
+}
+
+fn memo(text name, text label, text initial, int limit) -> Field {
+    Field(name, label, Kind::Memo, initial, false, 0, limit, 1, list<(text, text)>(), "")
+}
+
+fn integer(text name, text label, int initial, int minimum, int maximum) -> Field {
+    Field(name, label, Kind::Integer, int_text(initial), true, minimum, maximum, 1, list<(text, text)>(), "")
+}
+
+fn slider(text name, text label, int initial, int minimum, int maximum, int step) -> Field {
+    Field(name, label, Kind::Slider, int_text(initial), true, minimum, maximum, step, list<(text, text)>(), "")
+}
+
+fn choice(text name, text label, text initial, list<(text, text)> choices) -> Field {
+    Field(name, label, Kind::Choice, initial, false, 0, 0, 1, choices, "")
+}
+
+fn toggle(text name, text label, bool initial) -> Field {
+    Field(name, label, Kind::Toggle, if initial {
+        "1"
+    } else {
+        "0"
+    }, false, 0, 1, 1, list<(text, text)>(), "")
+}
+
+fn date(text name, text label, text initial) -> Field {
+    Field(name, label, Kind::Date, initial, false, 0, 10, 1, list<(text, text)>(), "")
+}
+
+fn required(mut Field field) -> Field {
+    field.required = true;
+    field
+}
+
+fn hint(mut Field field, text help) -> Field {
+    field.hint = help;
+    field
+}
+
+fn _key(text value) -> bool {
+    let n = text.byte_len(value);
+    if n == 0 || n > 128 {
+        return false;
+    }
+    for i, c in text.codepoints(value) {
+        if c == 95 || c >= 65 && c <= 90 || c >= 97 && c <= 122 {
+            continue;
+        }
+        if i == 0 || (c != 45 && (c < 48 || c > 57)) {
+            return false;
+        }
+    }
+    true
+}
+
+fn _clean(text value, bool multiline) -> bool {
+    for c in text.codepoints(value) {
+        if c < 32 && !(multiline && (c == 9 || c == 10)) || c == 127 {
+            return false;
+        }
+    }
+    true
+}
+
+fn _decimal(text value) -> option<int> {
+    if text.byte_len(value) == 0 || text.byte_len(value) > 20 {
+        return none();
+    }
+    for c in text.codepoints(value) {
+        if c < 48 || c > 57 {
+            return none();
+        }
+    }
+    if let ok(n) = parse_int(value) {
+        return some(n);
+    }
+    none()
+}
+
+// Exactly YYYY-MM-DD, including the Gregorian century exception.
+fn _day(text value) -> bool {
+    if text.byte_len(value) != 10 {
+        return false;
+    }
+    let parts = text_split(value, "-");
+    if list_len(parts) != 3 || text.byte_len(parts[0]) != 4 ||
+        text.byte_len(parts[1]) != 2 || text.byte_len(parts[2]) != 2 {
+        return false;
+    }
+    let some(y) = _decimal(parts[0]) else {
+        return false;
+    };
+    let some(m) = _decimal(parts[1]) else {
+        return false;
+    };
+    let some(d) = _decimal(parts[2]) else {
+        return false;
+    };
+    if y == 0 || m == 0 || m > 12 || d == 0 {
+        return false;
+    }
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let days = [31, if leap {
+        29
+    } else {
+        28
+    }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    d <= days[m - 1]
+}
+
+fn _normalize(Field field, text value) -> text {
+    if field.kind == Kind::Memo && text_contains(value, "\r") {
+        return text_replace(text_replace(value, "\r\n", "\n"), "\r", "\n");
+    }
+    value
+}
+
+fn _problem(Field f, text value) -> text {
+    if f.kind == Kind::Toggle {
+        if value != "1" && value != "0" {
+            return "Expected a checkbox value.";
+        }
+        if f.required && value != "1" {
+            return "Check this box to continue.";
+        }
+        return "";
+    }
+    if value == "" {
+        if f.required || f.kind == Kind::Integer || f.kind == Kind::Slider {
+            return "Required.";
+        }
+        return "";
+    }
+    if f.kind == Kind::Integer || f.kind == Kind::Slider {
+        let some(n) = _decimal(value) else {
+            return "Enter a whole number.";
+        };
+        if n < f.minimum || n > f.maximum {
+            return f"Use a number from {f.minimum} to {f.maximum}.";
+        }
+        if (n - f.minimum) % f.step != 0 {
+            return f"Use steps of {f.step} from {f.minimum}.";
+        }
+    } else if f.kind == Kind::Choice {
+        for (key, _) in f.choices {
+            if value == key {
+                return "";
+            }
+        }
+        return "Pick a listed option.";
+    } else if f.kind == Kind::Date {
+        if !_day(value) {
+            return "Use a real date in YYYY-MM-DD format.";
+        }
+    } else {
+        if !_clean(value, f.kind == Kind::Memo) {
+            return "Remove control characters.";
+        }
+        if f.required && text.trim(value) == "" {
+            return "Required.";
+        }
+        if text.char_count(value) > f.maximum {
+            return f"Use at most {f.maximum} characters.";
+        }
+    }
+    ""
+}
+
+fn _check_field(Field f) -> result<unit> {
+    if !_key(f.name) || !_clean(f.label, false) || text.trim(f.label) == "" ||
+        !_clean(f.hint, false) {
+        return err("invalid form name, label or hint");
+    }
+    if (f.kind == Kind::Input || f.kind == Kind::Memo) && (f.maximum == 0 || f.maximum > 262144) {
+        return err(f"invalid length for {f.name}");
+    }
+    if f.kind == Kind::Integer || f.kind == Kind::Slider {
+        if !f.required || f.minimum > f.maximum || f.step == 0 ||
+            (f.maximum - f.minimum) % f.step != 0 ||
+            f.kind == Kind::Slider && f.minimum == f.maximum {
+            return err(f"invalid number range for {f.name}");
+        }
+    }
+    if f.kind == Kind::Choice {
+        if list_len(f.choices) == 0 || list_len(f.choices) > 4096 {
+            return err(f"invalid choice count for {f.name}");
+        }
+        let mut seen = set<text>();
+        for (key, label) in f.choices {
+            if text.trim(key) == "" || text.trim(label) == "" || !_clean(key, false) ||
+                !_clean(label, false) || set_contains(seen, key) {
+                return err(f"empty, invalid or repeated choice for {f.name}");
+            }
+            set_insert(seen, key);
+        }
+    }
+    let mut optional = f;
+    optional.required = false;
+    if _problem(optional, f.initial) != "" {
+        return err(f"invalid initial value for {f.name}");
+    }
+    ok(())
+}
+
+fn create(mut list<Field> fields) -> result<Form> {
+    if list_len(fields) > 4096 {
+        return err("a form holds at most 4096 fields");
+    }
+    let mut index = map<text, int>();
+    let mut saved = list<text>();
+    for i in 0..list_len(fields) {
+        let mut f = fields[i];
+        f.initial = _normalize(f, f.initial);
+        _check_field(f)?;
+        if map_contains(index, f.name) {
+            return err(f"duplicate field {f.name}");
+        }
+        put(index, f.name, i);
+        push(saved, f.initial);
+        fields[i] = f;
+    }
+    ok(Form(fields, index, saved, saved, set<text>(), set<text>(), map<text, text>()))
+}
+
+fn fields(Form form) -> list<Field> {
+    form.fields
+}
+
+fn field(Form form, text name) -> option<Field> {
+    some(form.fields[map_get(form.index, name)?])
+}
+
+fn _index(Form form, text name) -> result<int> {
+    option_ok_or(map_get(form.index, name), f"unknown form field {name}")
+}
+
+fn enabled(Form form, text name) -> bool {
+    map_contains(form.index, name) && !set_contains(form.inactive, name)
+}
+
+fn enable(mut Form form, text name, bool active) -> result<Form> {
+    let _ = _index(form, name)?;
+    if active == enabled(form, name) {
+        return ok(form);
+    }
+    if active {
+        set_remove(form.inactive, name);
+    } else {
+        set_insert(form.inactive, name);
+    }
+    set_remove(form.visited, name);
+    form.faults = map<text, text>();
+    ok(form)
+}
+
+fn value(Form form, text name) -> result<text> {
+    ok(form.draft[_index(form, name)?])
+}
+
+fn number(Form form, text name) -> result<int> {
+    let i = _index(form, name)?;
+    let f = form.fields[i];
+    if f.kind != Kind::Integer && f.kind != Kind::Slider {
+        return err("expected a numeric field");
+    }
+    let warning = _problem(f, form.draft[i]);
+    if warning != "" {
+        return err(warning);
+    }
+    parse_int(form.draft[i])
+}
+
+fn checked(Form form, text name) -> result<bool> {
+    let i = _index(form, name)?;
+    if form.fields[i].kind != Kind::Toggle {
+        return err("expected a checkbox");
+    }
+    if form.draft[i] != "1" && form.draft[i] != "0" {
+        return err("invalid checkbox value");
+    }
+    ok(form.draft[i] == "1")
+}
+
+fn edit(mut Form form, text name, text value) -> result<Form> {
+    let i = _index(form, name)?;
+    if !enabled(form, name) {
+        return err(f"field {name} is disabled");
+    }
+    let next = _normalize(form.fields[i], value);
+    if next != form.draft[i] {
+        form.draft[i] = next;
+        // Application rules can depend on any field.
+        form.faults = map<text, text>();
+    }
+    ok(form)
+}
+
+fn touch(mut Form form, text name) -> result<Form> {
+    if !enabled(form, name) {
+        return err(f"no active field {name}");
+    }
+    set_insert(form.visited, name);
+    ok(form)
+}
+
+fn submit(mut Form form) -> Form {
+    for f in form.fields {
+        if enabled(form, f.name) {
+            set_insert(form.visited, f.name);
+        }
+    }
+    form
+}
+
+fn reject(mut Form form, text name, text message) -> result<Form> {
+    if !enabled(form, name) || text.trim(message) == "" {
+        return err("invalid field error");
+    }
+    put(form.faults, name, message);
+    set_insert(form.visited, name);
+    ok(form)
+}
+
+fn _message(Form form, int i) -> text {
+    let f = form.fields[i];
+    if !enabled(form, f.name) {
+        return "";
+    }
+    let built_in = _problem(f, form.draft[i]);
+    if built_in != "" {
+        return built_in;
+    }
+    option_unwrap_or(map_get(form.faults, f.name), "")
+}
+
+fn message(Form form, text name) -> option<text> {
+    if !set_contains(form.visited, name) {
+        return none();
+    }
+    let problem = _message(form, map_get(form.index, name)?);
+    if problem == "" {
+        return none();
+    }
+    some(problem)
+}
+
+fn issues(Form form) -> list<Issue> {
+    let mut out = list<Issue>();
+    for i, f in form.fields {
+        let problem = _message(form, i);
+        if problem != "" {
+            push(out, Issue(f.name, problem));
+        }
+    }
+    out
+}
+
+fn valid(Form form) -> bool {
+    for i in 0..list_len(form.fields) {
+        if _message(form, i) != "" {
+            return false;
+        }
+    }
+    true
+}
+
+fn changes(Form form) -> list<text> {
+    [for i, f in form.fields if form.draft[i] != form.saved[i] {
+        f.name
+    }]
+}
+
+fn dirty(Form form) -> bool {
+    form.saved != form.draft
+}
+
+fn reset(mut Form form) -> Form {
+    form.draft = form.saved;
+    form.visited = set<text>();
+    form.faults = map<text, text>();
+    form
+}
+
+fn commit(mut Form form) -> result<Form> {
+    if !valid(form) {
+        return err("cannot save an invalid form");
+    }
+    form.saved = form.draft;
+    ok(reset(form))
+}
+
+fn pairs(Form form) -> result<list<(text, text)>> {
+    let mut out = list<(text, text)>();
+    for i, f in form.fields {
+        if !enabled(form, f.name) {
+            continue;
+        }
+        let problem = _message(form, i);
+        if problem != "" {
+            return err(f"{f.name} {problem}");
+        }
+        if f.kind != Kind::Toggle || form.draft[i] == "1" {
+            push(out, (f.name, form.draft[i]));
+        }
+    }
+    ok(out)
+}
+
+fn bind(mut Form form, list<(text, text)> values) -> result<Form> {
+    let mut seen = set<text>();
+    form.faults = map<text, text>();
+    for i, f in form.fields {
+        if enabled(form, f.name) {
+            form.draft[i] = if f.kind == Kind::Toggle {
+                "0"
+            } else {
+                ""
+            };
+        }
+    }
+    for (name, value) in values {
+        if set_contains(seen, name) {
+            return err(f"duplicate submitted field {name}");
+        }
+        let i = _index(form, name)?;
+        if !enabled(form, name) {
+            return err(f"submitted disabled field {name}");
+        }
+        set_insert(seen, name);
+        form.draft[i] = _normalize(form.fields[i], value);
+    }
+    ok(submit(form))
+}

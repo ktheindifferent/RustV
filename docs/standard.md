@@ -11,6 +11,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | Module | Public operations and behavior |
 | --- | --- |
 | [`cli`](api/cli.md) | Declare arguments, parse native paths, inspect diagnostics and generate [completion scripts](cli.md#declare-the-interface). |
+| [`forms`](api/forms.md) | Define reusable fields, validate editable drafts and bind submitted values in declaration order. |
 | [`editing`](api/editing.md) | [Move a caret and edit a selection](api/editing.md) with Unicode scalar positions and a size limit. |
 | [`graph`](api/graph.md) | Construct directed or undirected graphs. Find shortest paths, [schedule dependencies](api/graph.md#schedule-dependencies) and [explain cycles](api/graph.md#explain-circular-dependencies). |
 | [`ranges`](api/ranges.md) | Combine half-open spans, [find available slots](api/ranges.md#find-time-for-a-task), count overlaps and index sparse selections. |
@@ -18,6 +19,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`algorithms`](api/algorithms.md) | Search sequences, sort by integer keys, select a rank and generate combinations, permutations, products and subsets on demand. |
 | [`collections`](api/collections.md) | Work with stacks, deques, priority queues, ring buffers, bitsets, ordered maps, multimaps and [hash maps and sets](api/collections.md#keep-keys-in-insertion-order). |
 | [`iter`](api/iter.md) | Pull values on demand. Transform a stream, stop early or collect a finite result. |
+| [`navigation`](api/navigation.md) | Plan paths with A*, guide crowds toward exits, budget moves and calculate visibility and clearance. |
 | [`history`](api/history.md) | [Undo and redo edits](api/history.md) to text, collections or a complete game state. Set a limit on saved versions. |
 | [`docopt`](api/docopt.md) | [Parse usage strings](data.md#parse-a-usage-string), repeatable flags and positional arguments. |
 | [`stats`](api/stats.md) | Compute [quantiles and sample statistics](api/stats.md#describe-a-distribution), [track rolling percentiles](api/stats.md#track-moving-percentiles), [fit a trend](api/stats.md#fit-a-trend-line) or collect [column summaries and frequencies](data.md#summarize-observations). |
@@ -33,6 +35,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`matrix`](api/matrix.md) | Combine real matrices, solve linear systems and fit overdetermined data using `f64`. |
 | [`math`](api/math.md) | All integer types share [checked division](api/math.md#divide-negative-values), [overflow policies](api/math.md#choose-an-overflow-policy) and [bit operations](api/math.md#shift-and-rotate-a-word). [Calculate a percentage](api/math.md#calculate-a-percentage-with-large-totals) with `math.mul_div` when the intermediate product could overflow. `floor_int(f64)` accepts finite nonnegative values below 2⁶⁴. `integer(x)` requires an exact integer in that range. Use `integer(round64(x))` to round explicitly. `sin`, `cos`, `atan2(y, x)` and `pi()` use `f32` and radians. `real(n)` converts an unsigned integer to `f64`. `log2_64(x)` and `ln64(x)` compute the base-two and natural logarithms of an `f64`. Both return negative infinity for zero and NaN for negative inputs. |
 | [`color`](api/color.md) | [Parse, compare, mix and display colors](color.md) in the terminal or on a Lantern frame. |
+| [`layout`](api/layout.md) | Divide space into fixed and flexible tracks, wrap items and scroll through visible rows. |
 | [`geo`](api/geo.md) | [Project geographic coordinates](api/geo.md), pan or zoom a viewport, and locate Web Mercator XYZ tiles. |
 | [`uuid`](api/uuid.md) | [Generate, name, format and inspect UUIDs](identifiers.md). |
 | [`ids`](api/ids.md) | Work with [ULIDs, ObjectIds, NanoIDs and CUIDs](identifiers.md#sortable-ulids). |
