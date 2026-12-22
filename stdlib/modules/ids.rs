@@ -1,35 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Typed sortable identifiers and short text identifiers.
-pub use bson::oid::ObjectId;
-use std::sync::Arc;
+mod objects {
+    #![allow(dead_code, unused_braces, unused_parens, non_snake_case, non_camel_case_types)]
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    mod host {
+        use crate::task;
+        use std::sync::OnceLock;
 
-pub async fn rv_object_id() -> ObjectId {
-    ObjectId::new()
+        pub(super) async fn rv_object_state() -> task::Slot<(u64, u64)> {
+            static STATE: OnceLock<task::Slot<(u64, u64)>> = OnceLock::new();
+            if let Some(slot) = STATE.get() {
+                return slot.clone();
+            }
+            let first = task::rv_slot().await;
+            STATE.get_or_init(|| first).clone()
+        }
+    }
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/object_id.rs"));
 }
-
-pub async fn rv_parse_object(text: String) -> Result<ObjectId, String> {
-    ObjectId::parse_str(text).map_err(|e| e.to_string())
-}
-
-pub async fn rv_object_text(value: ObjectId) -> String {
-    value.to_hex()
-}
-
-pub async fn rv_object_ms(value: ObjectId) -> u64 {
-    value.timestamp().timestamp_millis() as u64
-}
-
-pub async fn rv_object_bytes(value: ObjectId) -> Arc<[u8]> {
-    Arc::from(value.bytes().as_slice())
-}
-
-pub async fn rv_object_from_bytes(bytes: Arc<[u8]>) -> Result<ObjectId, String> {
-    let array = bytes
-        .as_ref()
-        .try_into()
-        .map_err(|_| "expected a 12-byte ObjectId")?;
-    Ok(ObjectId::from_bytes(array))
-}
+pub type ObjectId = objects::rv_ObjectId;
+pub use objects::{
+    rv_object_bytes, rv_object_from_bytes, rv_object_id, rv_object_ms, rv_object_text,
+    rv_parse_object,
+};
 
 mod generated {
     #![allow(dead_code, unused_braces, unused_parens, non_snake_case, non_camel_case_types)]

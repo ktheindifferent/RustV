@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std encoding;
+use std env;
+use std random;
+use std task;
+use std text as utf8;
+use std time;
+
+// Network order makes comparison match the 12-byte representation.
+copy ord struct ObjectId(private int seconds, private int suffix);
+
+// All threads of a process must share the same counter.
+host fn object_state() -> task.Slot<(int, int)>;
+
+fn _suffix(int process, option<(int, int)> prior) -> int {
+    if let some(pair) = prior {
+        let (owner, last) = pair;
+        if owner == process {
+            // Wrap the counter without carrying into the five process bytes.
+            return (last & 0xffffffffff000000) | (((last & 0xffffff) + 1) & 0xffffff);
+        }
+    }
+    // Initialize both fields at once. Reseed if the process changed.
+    random.int()
+}
+
+fn object_id() -> ObjectId {
+    let slot = object_state();
+    let process = env.process_id();
+    loop {
+        let current = task.slot_read(slot);
+        let value = _suffix(process, current.value);
+        if task.slot_publish(slot, current.revision, (process, value)) {
+            let seconds = match time.unix_ms() {
+                ok(now) { (now / 1000) & 0xffffffff }
+                err(_) { 0 }
+            };
+            return ObjectId(seconds, value);
+        }
+    }
+}
+
+fn object_bytes(ObjectId value) -> bytes {
+    let mut octets = list<int>();
+    for i in 0..4 { push(octets, (value.seconds >> (24 - 8 * i)) & 255); }
+    for i in 0..8 { push(octets, (value.suffix >> (56 - 8 * i)) & 255); }
+    option_unwrap_or(buf.from_octets(octets), b"")
+}
+
+fn object_from_bytes(bytes bytes) -> result<ObjectId> {
+    if buf.len(bytes) != 12 { return err("expected a 12-byte ObjectId"); }
+    let mut seconds = 0;
+    let mut suffix = 0;
+    for i in 0..4 { seconds = (seconds << 8) | byte_at(bytes, i); }
+    for i in 4..12 { suffix = (suffix << 8) | byte_at(bytes, i); }
+    ok(ObjectId(seconds, suffix))
+}
+
+fn object_ms(ObjectId value) -> int { value.seconds * 1000 }
+
+fn object_text(ObjectId value) -> text { encoding.hex(object_bytes(value)) }
+
+fn parse_object(text text) -> result<ObjectId> {
+    let size = utf8.byte_len(text);
+    let prefix = "BSON error. Kind: An ObjectId-related error occurred: ";
+    // Preserve the original decoder's error order. Odd lengths are in
+    // input bytes. Complete pairs count as one decoded byte.
+    if size % 2 != 0 { return err(prefix + f"invalid hex string length {size}."); }
+    if size == 24 {
+        if let ok(data) = encoding.unhex(text) { return object_from_bytes(data); }
+    }
+    for i in 0..size {
+        let c = text_byte_at(text, i);
+        if (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102) { continue; }
+        let mut symbol = "";
+        text_push_codepoint(symbol, c);
+        return err(prefix + f"invalid character '{symbol}' encountered at index {i}.");
+    }
+    err(prefix + "invalid hex string length " + int_text(size / 2) + ".")
+}

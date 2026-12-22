@@ -93,7 +93,7 @@ fn main() -> result<unit> {
 
 ### `ids.object_id`
 
-Create a BSON ObjectId containing a timestamp, a process-specific random value and a counter.
+Create a BSON ObjectId with four bytes of Unix seconds, five random bytes shared by the process and a three-byte counter. The counter starts at a random value and wraps after 16,777,216 steps.
 
 ### `ids.object_text`
 

@@ -95,6 +95,32 @@ fn shared_sequence() -> result<unit> {
     ok(())
 }
 
+fn object_batch(int count) -> list<bytes> {
+    let mut objects = list<bytes>();
+    for i in 0..count { push(objects, ids.object_bytes(ids.object_id())); }
+    objects
+}
+
+fn counter(bytes data) -> int {
+    (data[9] << 16) | (data[10] << 8) | data[11]
+}
+
+fn shared_objects() -> result<unit> {
+    let batches = task.map_limit([256, 256, 256, 256, 256, 256, 256, 256], 8, object_batch)?;
+    let last = ids.object_bytes(ids.object_id());
+    let mut deltas = set<int>();
+    for batch in batches {
+        for value in batch {
+            if value[4..9] != last[4..9] { return err("ObjectId process bytes"); }
+            let distance = (counter(last) + 0x1000000 - counter(value)) & 0xffffff;
+            if distance == 0 || distance > 2048 { return err("ObjectId counter gap"); }
+            set_insert(deltas, distance);
+        }
+    }
+    if set_len(deltas) != 2048 { return err("duplicate ObjectId counter"); }
+    ok(())
+}
+
 fn other_ids() -> result<unit> {
     let stamp = ids.ulid_from_parts(1, hex"00000000000000000000")?;
     if ids.ulid_ms(stamp) != 1 || ids.ulid_text(stamp) != "00000000010000000000000000" ||
@@ -166,5 +192,6 @@ fn main() -> result<unit> {
     generated()?;
     other_ids()?;
     shared_sequence()?;
+    shared_objects()?;
     return check_cli();
 }
