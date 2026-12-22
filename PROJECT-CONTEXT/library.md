@@ -300,7 +300,10 @@ missing, replaced or a link (including Windows reparse points). Verification
 and removal are not atomic; callers must not exchange paths during final drop.
 Regression tests in `stdlib/packages/temp_space/lib.rs` cover replacement
 entries and links back to moved originals. Unix directories request owner-only
-permissions at creation to protect scratch contents. Run `cargo test --locked --offline
+permissions at creation to protect scratch contents. Replacement writers such as
+`fs.replace_text` and `io.stage`/`io.commit` install a new file, so a `File`
+handle skips cleanup; use a path inside a retained `Directory` instead.
+Run `cargo test --locked --offline
 --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir
 build/cargo -p temp_space` after preparing the source mirror, then check the
 `temp_space` guide and API catalog. `make check-standard` includes its unit tests.

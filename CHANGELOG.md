@@ -8,7 +8,7 @@
 
 ### Added
 
-- The opt-in [`temp_space` SDK package](docs/api/temp_space.md) creates collision-resistant temporary files and directories; Unix directories request owner-only permissions. Cloneable handles keep paths alive and remove them when the last handle is dropped, unless an identity check detects that the original path was replaced or became a link. Do not exchange paths concurrently with final cleanup.
+- The opt-in [`temp_space` SDK package](docs/api/temp_space.md) creates collision-resistant temporary files and directories; Unix directories request owner-only permissions. Cloneable handles keep paths alive and remove them when the last handle is dropped, unless an identity check detects that the original path was replaced or became a link. For replacement-based writers, use a file inside a retained temporary directory. Do not exchange paths concurrently with final cleanup.
 - Standard package checks include the `temp_space` unit tests.
 
 - Multiple synchronous modules in one Rust crate can [share a runtime](docs/embedded.md#share-a-runtime-across-modules) with `--export-runtime`, `--use-root-runtime` and `--use-runtime crate::group::rustv`. Lists, maps and sets pass between modules directly. Invalid paths and Rust keywords are rejected before writing output.

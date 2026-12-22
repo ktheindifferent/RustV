@@ -36,7 +36,13 @@ Return a copy of the directory path. This does not transfer cleanup ownership; r
 
 ### `temp_space.file`
 
-Create a unique, empty temporary file. Its handle removes the file when the last copy is dropped. Use the returned path with RustV filesystem APIs while retaining the handle.
+Create a unique, empty temporary file. Its handle removes the original file when the last copy is dropped, provided it still occupies the path.
+
+Replacement-based writers such as `fs.replace_text` and `io.stage` followed by
+`io.commit` publish a different file at that path. The identity check then skips
+cleanup, leaving the replacement behind even if the handle is retained. For
+these writers, create the destination inside a retained temporary directory
+instead; the directory handle removes its contents when it is dropped.
 
 ### `temp_space.file_path`
 
