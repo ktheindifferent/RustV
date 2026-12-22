@@ -158,7 +158,7 @@ Encode the supplied byte rows, including any header you provide. Choose `necessa
 
 ### `csv.decode_rows`
 
-Parse all records as byte fields and skip the first row when `headers` is true. Use `flexible` to allow varying widths. This preserves non-UTF-8 fields.
+Parse all records as byte fields and skip the first row when `headers` is true. Use `flexible` to allow varying widths. This preserves non-UTF-8 fields. For a width error, the diagnostic gives the zero-based record and byte offset and a one-based line number. Each line feed advances the physical line even inside a quoted field or with a custom record end.
 
 ## Align a table for display
 

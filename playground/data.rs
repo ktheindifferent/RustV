@@ -84,11 +84,12 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
         "stats.median" => Ok(json!(stats::rv_median(reals(a)?).await?.to_string())),
         "csv.row" => Ok(json!(csv::rv_row(RvList::new(strings(a)?)).await)),
         "csv.dialect" => Ok(wire_dialect(csv::rv_dialect().await)),
+        "csv.parse" => {
+            let rows = csv::codec::rv__parse(text(a)?, 16384)?;
+            Ok(Value::Array(rows.elements().map(|row| json!(row.as_slice())).collect()))
+        }
         "csv.decode_rows" => {
-            let rows = csv::rv_decode_rows(bytes(a)?, dialect(b)?).await?;
-            if rows.elements().map(|row| row.len()).sum::<usize>() > 16384 {
-                return Err("CSV input exceeds the playground limit".into());
-            }
+            let rows = csv::codec::rv__decode_rows(bytes(a)?, dialect(b)?, 16384)?;
             Ok(Value::Array(
                 rows.elements()
                     .map(|row| {

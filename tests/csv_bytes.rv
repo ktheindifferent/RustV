@@ -4,6 +4,20 @@ use std csv;
 fn main() -> result<unit> {
     let mut format = csv.dialect();
     format.headers = false;
+    if csv.parse("a,b\r\n\"x\ny\",\"茶\"\r\n")? != [["a", "b"], ["x\ny", "茶"]] {
+        return err("text parser");
+    }
+    if csv.decode_rows(hex"efbbbf0d0a612c620a22ff222c", format)? !=
+        [[b"a", b"b"], [hex"ff", b""]] { return err("signature and final field"); }
+    if csv.decode_rows(b"\"a\"more,\"b\"\"c", format)? != [[b"amore", b"b\"c"]] {
+        return err("quoted field suffix and unterminated quote");
+    }
+    let mut custom = format;
+    custom.record_end = some(124);
+    let err(location) = csv.decode_rows(b"a\nx,b|one|", custom) else { return err("width"); };
+    if location != "CSV error: record 1 (line: 2, byte: 6): found record with 1 fields, but the previous record has 2 fields" {
+        return err(location);
+    }
     let binary = [[b"a,b", b"\"", hex"ff00"], [b"\n", b"", b"\r"]];
     let data = csv.encode_rows(binary, format)?;
     if data != hex"22612c62222c222222222cff000a220a222c2c220d220a" ||

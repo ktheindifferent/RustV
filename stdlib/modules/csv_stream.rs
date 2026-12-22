@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Buffered binary-safe CSV I/O and csv-index random access. The shared
 //! handles serialize operations, and all device access runs off the executor.
-use crate::csv_format::{fields, Dialect, Row, Rows};
+use crate::csv_format::{Dialect, Row, Rows};
 use crate::csv_typed::{check_header, decode_record, write_header, Record};
 use crate::io::{rv_commit, rv_stage, rv_stdout, Writer};
 use ::csv::{ByteRecord, Reader};
@@ -12,6 +12,10 @@ use std::fs::File;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+
+fn fields(record: &ByteRecord) -> Row {
+    RvList::new(record.iter().map(Arc::from).collect())
+}
 
 struct Source(Option<File>);
 

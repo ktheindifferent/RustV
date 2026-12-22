@@ -853,7 +853,7 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
         _ if op.starts_with("text.") => text_calls::dispatch(op, v).await,
         _ if op.starts_with("stats.")
             || op.starts_with("docopt.")
-            || op.starts_with("csv.") && op != "csv.parse"
+            || op.starts_with("csv.")
             || matches!(op, "regex.compile_bytes" | "regex.matches_bytes") =>
         {
             extended::dispatch(op, v).await
@@ -1250,23 +1250,6 @@ fn data(op: &str, v: &Value) -> Reply {
             }
             output.push_str(&input[end..]);
             Ok(json!(output))
-        }
-        "csv.parse" => {
-            let mut rows = Vec::new();
-            let mut fields = 0;
-            for row in csv::ReaderBuilder::new()
-                .has_headers(false)
-                .from_reader(string(a)?.as_bytes())
-                .records()
-            {
-                let row = row.map_err(|e| e.to_string())?;
-                fields += row.len();
-                if fields > 16384 {
-                    return Err("CSV input exceeds the playground limit".into());
-                }
-                rows.push(json!(row.iter().collect::<Vec<_>>()));
-            }
-            Ok(Value::Array(rows))
         }
         _ => Err("unknown SDK call".into()),
     }

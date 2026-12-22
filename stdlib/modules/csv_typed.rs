@@ -1,11 +1,68 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Fixed-column records for native streams and in-memory WebAssembly programs.
 use crate::csv_format::{rv_dialect, Dialect};
-use ::csv::{ByteRecord, DeserializeErrorKind, ErrorKind};
-use rustv_std::{prelude::TaskFuture, RvList};
+use ::csv::{
+    ByteRecord, DeserializeErrorKind, ErrorKind, QuoteStyle, ReaderBuilder, Terminator,
+    WriterBuilder,
+};
+use rustv_std::RvList;
 use serde::{de::DeserializeOwned, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
+
+fn byte(value: u64) -> Result<u8, String> {
+    value
+        .try_into()
+        .map_err(|_| format!("CSV control byte {value} exceeds 255"))
+}
+
+impl Dialect {
+    pub(crate) fn reader(&self) -> Result<ReaderBuilder, String> {
+        let mut builder = ReaderBuilder::new();
+        builder
+            .has_headers(self.p_headers)
+            .flexible(self.p_flexible)
+            .delimiter(byte(self.p_delimiter)?)
+            .quote(byte(self.p_quote)?)
+            .quoting(self.p_quoting)
+            .double_quote(self.p_double_quote)
+            .escape(self.p_escape.map(byte).transpose()?);
+        if let Some(end) = self.p_record_end {
+            builder.terminator(Terminator::Any(byte(end)?));
+        }
+        Ok(builder)
+    }
+
+    pub(crate) fn writer(&self) -> Result<WriterBuilder, String> {
+        let style = match self.p_quote_style.as_str() {
+            "necessary" => QuoteStyle::Necessary,
+            "always" => QuoteStyle::Always,
+            "never" => QuoteStyle::Never,
+            "non_numeric" => QuoteStyle::NonNumeric,
+            _ => return Err("unknown CSV quote style".into()),
+        };
+        let terminator = match self.p_record_end {
+            Some(end) => Terminator::Any(byte(end)?),
+            None if self.p_crlf => Terminator::CRLF,
+            None => Terminator::Any(b'\n'),
+        };
+        let mut builder = WriterBuilder::new();
+        builder
+            .buffer_capacity(32768)
+            .flexible(self.p_flexible)
+            .delimiter(byte(self.p_delimiter)?)
+            .quote(byte(self.p_quote)?)
+            .quote_style(if self.p_quoting {
+                style
+            } else {
+                QuoteStyle::Never
+            })
+            .double_quote(self.p_double_quote)
+            .escape(byte(self.p_escape.unwrap_or(92))?)
+            .terminator(terminator);
+        Ok(builder)
+    }
+}
 
 /// A header name and whether its field is optional, in declaration order.
 pub trait Record {
@@ -179,23 +236,4 @@ pub async fn rv_encode_with<T: Record + Serialize>(
     dialect: Dialect,
 ) -> Result<Arc<[u8]>, String> {
     encode(records, dialect).map(Arc::from)
-}
-
-pub fn rv_parse(input: String) -> TaskFuture<Result<RvList<RvList<String>>, String>> {
-    Box::pin(async move {
-        let mut rows = Vec::new();
-        for row in ::csv::ReaderBuilder::new()
-            .has_headers(false)
-            .from_reader(input.as_bytes())
-            .records()
-        {
-            rows.push(RvList::new(
-                row.map_err(|e| e.to_string())?
-                    .iter()
-                    .map(str::to_owned)
-                    .collect(),
-            ));
-        }
-        Ok(RvList::new(rows))
-    })
 }

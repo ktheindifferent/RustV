@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The same record machine consumes an in-memory buffer or successive
+// blocks of a stream. A partial field owns one slice per block.
+use std bytes as buf;
+
+copy enum _Phase { Empty, First, Plain, Quoted, Escaped, Closed }
+copy struct _Input(int delimiter, int quote, int escape, int end, bool crlf,
+                   bool double_quote, bool flexible, bool headers);
+copy struct _Location(int offset, int line, int record);
+
+struct _Decoder(_Input format, _Location position, _Location start, option<int> width,
+                bytes data, int at, bool final, _Phase phase, list<bytes> parts,
+                list<bytes> fields, bool ready, option<text> error);
+
+fn _input(Dialect dialect) -> result<_Input> {
+    let delimiter = _control(dialect.delimiter)?;
+    let quote = _control(dialect.quote)?;
+    let mut escape = 256;
+    if let some(value) = dialect.escape { escape = _control(value)?; }
+    let end = _control(option_unwrap_or(dialect.record_end, 10))?;
+    ok(_Input(delimiter, if dialect.quoting { quote } else { 256 }, escape,
+        end, dialect.record_end == none(), dialect.double_quote, dialect.flexible, dialect.headers))
+}
+
+fn _at(_Input format, _Location position, option<int> width) -> _Decoder {
+    _Decoder(format, position, position, width, b"", 0, false, _Phase::Empty,
+        list<bytes>(), list<bytes>(), false, none())
+}
+
+fn _decoder(_Input format) -> _Decoder {
+    _at(format, _Location(0, 1, 0), none())
+}
+
+fn _supply(mut _Decoder state, bytes block, bool final) -> _Decoder {
+    // A UTF-8 signature can be split across the first reads of a pipe.
+    if state.position.offset == 0 && state.at == 0 && buf.len(state.data) > 0 {
+        state.data = buf.concat(state.data, block);
+    } else { state.data = block; }
+    state.at = 0;
+    state.final = final;
+    state
+}
+
+fn _terminator(int c, _Input format) -> bool {
+    c == format.end || (format.crlf && c == 13)
+}
+
+// Only the initial quoted run is special. Preserve bytes after a
+// closing quote, including additional quotes in an unquoted suffix.
+fn _unquote(mut bytes raw, _Input format) -> bytes {
+    let n = buf.len(raw);
+    if n == 0 || byte_at(raw, 0) != format.quote { return raw; }
+    let mut i = 1;
+    let mut to = 0;
+    let mut quoted = true;
+    while i < n {
+        let mut c = byte_at(raw, i);
+        i += 1;
+        if quoted && c == format.quote {
+            if format.double_quote && i < n && byte_at(raw, i) == format.quote {
+                i += 1;
+            } else {
+                quoted = false;
+                continue;
+            }
+        } else if quoted && c == format.escape {
+            if i == n { break; }
+            c = byte_at(raw, i);
+            i += 1;
+        }
+        raw[to] = c;
+        to += 1;
+    }
+    raw[0..to]
+}
+
+fn _location(_Location start) -> text {
+    "record " + int_text(start.record) + " (line: " + int_text(start.line) +
+        ", byte: " + int_text(start.offset) + "): "
+}
+
+// Stop immediately after a terminator. In CRLF mode the LF belongs
+// to the next scan, since older indexes point just past the CR.
+fn _scan(mut _Decoder state) -> _Decoder {
+    let format = state.format;
+    let data = state.data;
+    let n = buf.len(data);
+    let before = state.at;
+    let mut i = before;
+    if state.ready {
+        state.fields = list<bytes>();
+        state.ready = false;
+        state.error = none();
+        state.start = state.position;
+    }
+    if state.position.offset == 0 {
+        let marker = hex"efbbbf";
+        if !state.final && n < 3 && buf.starts_with(marker, data) { return state; }
+        if buf.starts_with(data, marker) { i = 3; }
+    }
+    let mut mark = i;
+    let mut phase = state.phase;
+    while i < n || (state.final && phase != _Phase::Empty) {
+        let last = i == n;
+        let end = i;
+        if !last {
+            let c = byte_at(data, i);
+            i += 1;
+            if c == 10 { state.position.line += 1; }
+            if phase == _Phase::Empty {
+                if _terminator(c, format) {
+                    mark = i;
+                    continue;
+                }
+                phase = _Phase::First;
+            }
+            if phase == _Phase::Quoted {
+                if c == format.quote { phase = _Phase::Closed; }
+                else if c == format.escape { phase = _Phase::Escaped; }
+                continue;
+            }
+            if phase == _Phase::Escaped {
+                phase = _Phase::Quoted;
+                continue;
+            }
+            if c == format.quote &&
+                (phase == _Phase::First || (phase == _Phase::Closed && format.double_quote)) {
+                phase = _Phase::Quoted;
+                continue;
+            }
+            if c == format.delimiter { phase = _Phase::First; }
+            else if _terminator(c, format) { phase = _Phase::Empty; }
+            else {
+                phase = _Phase::Plain;
+                continue;
+            }
+        } else { phase = _Phase::Empty; }
+
+        let mut field = data[mark..end];
+        if list_len(state.parts) > 0 {
+            push(state.parts, field);
+            field = buf.join(state.parts, b"");
+            state.parts = list<bytes>();
+        }
+        push(state.fields, _unquote(field, format));
+        mark = i;
+        if phase == _Phase::Empty {
+            state.ready = true;
+            state.position.record += 1;
+            break;
+        }
+    }
+    if mark < i { push(state.parts, data[mark..i]); }
+    state.phase = phase;
+    state.position.offset += i - before;
+    state.at = i;
+    if state.ready {
+        let count = list_len(state.fields);
+        let where = if !format.flexible && option_unwrap_or(state.width, count) != count {
+            _location(state.start)
+        } else { "" };
+        match _width(state.width, count, format.flexible, where) {
+            ok(first) { state.width = first; }
+            err(problem) { state.error = some(problem); }
+        }
+    }
+    state
+}
+
+fn _as_text(list<bytes> row) -> list<text> {
+    let mut cells = list<text>();
+    for cell in row { push(cells, buf.utf8_lossy(cell)); }
+    cells
+}
+
+fn _as_bytes(list<bytes> row) -> list<bytes> { row }
+
+fn _parse(text input, int limit) -> result<list<list<text>>> {
+    let mut spec = dialect();
+    spec.headers = false;
+    _rows(text_data(input), spec, limit, _as_text)
+}
+
+fn _decode_rows(bytes data, Dialect spec, int limit) -> result<list<list<bytes>>> {
+    _rows(data, spec, limit, _as_bytes)
+}
+
+fn _rows<T>(bytes data, Dialect spec, int limit, fn(list<bytes>) -> T convert) -> result<list<T>> {
+    let mut state = _supply(_decoder(_input(spec)?), data, true);
+    let mut rows = list<T>();
+    let mut count = 0;
+    loop {
+        state = _scan(state);
+        if !state.ready { break; }
+        if let some(problem) = state.error { return err(problem); }
+        if spec.headers && state.start.record == 0 { continue; }
+        count += list_len(state.fields);
+        if count > limit { return err("CSV input exceeds the playground limit"); }
+        push(rows, convert(state.fields));
+    }
+    ok(rows)
+}

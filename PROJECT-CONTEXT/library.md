@@ -263,12 +263,20 @@ In `core/graph.rv`, `reachable` includes zero steps. Transitive `closure` requir
 
 ## Typed CSV
 
-Both SDK builders generate one synchronous codec from `core/csv.rv`
-and `core/csv_output.rv` so workers can process rows without an async
-runtime. `stdlib/modules/csv_format.rs` adapts lists and native workers.
+Both SDK builders generate a synchronous codec from `core/csv.rv`,
+`core/csv_input.rv` and `core/csv_output.rv` so workers can process
+rows without an async runtime. `stdlib/modules/csv_format.rs` adapts lists and native workers.
 Keep the playground's dialect field names in `playground/data.rs` in
 sync with `playground/sdk.js`. `csv.Dialect` fields stay mutable and
 `csv.dialect()` remains the way to construct the defaults.
+
+`_scan` in `core/csv_input.rv` returns one record or requests another
+block. At EOF, supply a final block even if it is empty. It counts every
+LF, including those inside a field with a custom record end. In CRLF
+mode the next record starts just past the CR to keep existing index
+offsets valid. The browser uses the same parser with a 16,384-field
+limit in `playground/data.rs`. Run
+`printf '[]' | node tests/docs_worker.cjs` to check both limits.
 
 `tests/csv_bytes.rv` checks byte fields and all four quote policies on
 the three targets in `tests/language_programs.py`. Use `--playground`

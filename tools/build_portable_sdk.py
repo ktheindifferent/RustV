@@ -74,7 +74,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         if name == "music":
             sources.append(ROOT / "core/notes.rv")
         translate(name, sources, "emit-module")
-    translate("csv", [ROOT / "core/csv.rv", ROOT / "core/csv_output.rv"], "emit-sync", "--inline")
+    csv_sources = ("csv", "csv_input", "csv_output")
+    translate("csv", [ROOT / f"core/{name}.rv" for name in csv_sources], "emit-sync", "--inline")
     digests = ("digest_blocks", "sha1", "sha1_api", "uuid_digest", "sha256", "sha256_api")
     translate("digests", [ROOT / "core" / (name + ".rv") for name in digests], "emit-sync")
     translate("http_retry", [ROOT / "core/calendar.rv", ROOT / "core/http_retry.rv"], "emit-sync")

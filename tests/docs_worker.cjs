@@ -46,6 +46,20 @@ const run = (source, args = [], stdin = "") => execute({binary, source, args, st
 {
     const checked = run(fs.readFileSync(path.join(__dirname, "csv_tabs.rv"), "utf8"));
     assert.equal(checked.status, 0, checked.error || checked.stderr);
+    const tooMany = run(`use std csv;
+        use std text;
+        use std encoding;
+        fn main() -> result<unit> {
+            let input = "x" + text.repeat(",x", 16384);
+            let mut format = csv.dialect();
+            format.headers = false;
+            let err(a) = csv.parse(input) else { return err("text limit"); };
+            let err(b) = csv.decode_rows(encoding.bytes(input), format) else { return err("byte limit"); };
+            if a != b { return err(b); }
+            print(a);
+            ok(())
+        }`);
+    assert.equal(tooMany.stdout, "CSV input exceeds the playground limit\n", tooMany.error || tooMany.stderr);
     const wide = run(`use std csv;
         use std text;
         use std encoding;
