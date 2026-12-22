@@ -69,6 +69,35 @@ to link `examples/word_count.rv` on the old pack. Reproduce with
   the pack's startup files and runtime libraries. Windows GNU has a
   native argument adapter in `bootstrap/windows_lld.rs`. An explicit
   target linker takes precedence and disables cache reuse for that link.
+- Native libraries built against newer MinGW headers can require
+  `nanosleep64`. The Zig 0.14.1 winpthreads runtime supplies `nanosleep`.
+  On Windows x86-64, `bootstrap/windows_time.c` checks the two time
+  layouts at setup and emits an LLD fallback directive. A real definition
+  still takes priority. Verify the exported runtime with
+  `python3 tests/native_pack_export.py KIT x86_64-pc-windows-gnu`.
+- Windows resource build scripts could still fail on a host without
+  `windres` despite having a prebuilt linker. For embedded Cargo builds,
+  `tools/platform_runtime.py` compiles the host's resinator from Zig's
+  installation once and ships the executable with
+  `bootstrap/windows_windres.rs`. Both tools are in the runtime inventory.
+  `tools/native_pack.py` selects them for an exported Windows GNU target
+  unless the caller specifies a resource compiler. The export test above
+  checks a header, a macro, the linked payload and rejection of a changed
+  resource compiler. Run `rustc --edition=2021 --test bootstrap/windows_windres.rs -o build/resource-tests`
+  and `build/resource-tests` for the argument translations.
+- In one Windows GNU project preparation the system GNU dlltool split
+  the assembler's path at a space. The embedded Cargo runtime now
+  includes [a host adapter](../bootstrap/windows_dlltool.rs) for the
+  small set of dlltool options rustc emits for x86-64. It writes a
+  separate definition containing the DLL name and passes both paths
+  directly to LLD's library driver. The temporary definition is removed
+  after linking. In `tools/native_pack.py`, `windows_imports` selects
+  this adapter only when the verified inventory records it and no
+  explicit DLL tool was selected. The final linker override is independent.
+  Run `rustc --edition=2021 --test bootstrap/windows_dlltool.rs -o build/dll-tests`,
+  `build/dll-tests` and `python3 tests/runtime_inputs.py`. The Windows
+  export test checks imports from an external library and the project
+  binary and rejects changes to either host tool on warm builds.
 - `bootstrap/portable_reuse.rs` includes runtime files and LLD in the
   link input stamps. `rustv doctor` checks recorded runtime digests,
   links every installed pack and only runs an exact host target.
@@ -126,6 +155,63 @@ and re-export with an incomplete neighbor. Selection must happen before
 opening unrelated packs. `tests/portable_release.py` checks the setup hint
 on ordinary host kits. Also run `tests/prebuilt_runtime.py` and
 `tests/portable_programs.py` on the original prebuilt kit.
+
+The native pack helper uses the portable driver's private
+`project --pack-target ROOT TRIPLE` interface. It checks the selected pack
+and prebuilt runtime before emitting the Windows LLD setting and compiler
+options as NUL-separated fields. Forward these through Cargo's encoded
+target flags only when an explicit target is selected. Applying the target
+sysroot to host tools breaks build scripts and procedural macros.
+
+The first implementation required an export even when the same kit
+already had the target standard library and runtime. For a prebuilt
+pack without `target-std`, `bootstrap/targets.rs` now checks that the
+pack directory matches the selected target in the running driver's
+installation. Validate the bundled standard library before returning
+its root. A pack from a different kit still requires a proper export.
+Only the selected target's library directory enters the installed
+fingerprint. See `tools/native_pack.py` and `bootstrap/target_export.rs`.
+
+When a user selected a bundled Linux target on macOS, Cargo passed
+GNU flags to the host linker unless the caller repeated the kit path.
+`installed_platform` in `tools/native_pack.py` now discovers a foreign
+prebuilt runtime in the running kit for `--bundled --target`. An
+explicit `--sdk-root` wins. Use the same directory overlap, compiler,
+standard library and runtime checks in both paths. Keep host targets,
+kits marked `host-toolchain` and ordinary backend installations on
+the normal Cargo path. The target linker override still applies.
+This selection does not supply a C compiler for dependency build scripts.
+
+Run `python3 tests/native_pack_export.py KIT x86_64-unknown-linux-gnu` on
+a different host with a prebuilt kit that embeds Cargo. Pass additional
+foreign target names to exercise the other backends. The test removes
+the selected standard libraries from a separate copy and checks a host
+build script, flag precedence, relocation, warm reuse and stale inputs.
+It also prepares against the original kit and checks both directions of
+reuse between the installed and exported layouts.
+
+### Native pack compatibility
+
+Rebuilding only the RustV libraries can change `sdk.version` and prevent
+a native project from reusing the same external dependency archives.
+The portable driver's `project_target` selects the engine's Rust sysroot
+and prebuilt runtime. It does not link the standalone RustV archives.
+
+In [native_pack.py](../tools/native_pack.py), `prepare` saves the exported
+form of the original platform manifest as `target-sdk.version`. On an
+exact match the existing fast path still works without this file.
+Otherwise, `checked_target_manifest` reconstructs the recorded target stamp
+from that manifest and the full active Rust standard library inventory.
+It compares headers and every file name and digest, ignoring only file
+order and changed contents of `librustv_std.rlib`, `librustv_modules.rlib`
+and `packages/libNAME.rlib`. Unknown entries and runtime tools stay pinned.
+The driver still verifies the active runtime and target version. Output
+directories use the active stamp and runtime path.
+
+The [export fixture](../tests/native_pack_export.py) checks installed
+and detached proofs, reordered entries, an isolated output, stale inputs,
+and rejection of changed compiler, target, flags, library lists, sysroot
+and runtime. Keep the captured reference separate from the active target.
 
 ### Adding packages after export
 

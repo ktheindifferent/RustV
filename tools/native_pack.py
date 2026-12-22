@@ -71,8 +71,27 @@ def files(root, excluded=(), base=""):
                 raise ValueError(f"expected regular file: {item.path}")
 
 
-def inventory(root):
-    return {p: digest(root / p) for p, _ in files(root)}
+def hashes(root, pending, jobs):
+    """Read each pending library once, keeping small and cached checks serial."""
+    def batch(names):
+        return {name: digest(root / name) for name in names}
+
+    workers = min(jobs or 1, 4, len(pending))
+    if workers < 2 or sum(pending.values()) < 8 * 1024 * 1024:
+        return batch(pending)
+
+    from concurrent.futures import ThreadPoolExecutor
+    # Distribute the largest archives first. Submit one batch per reader
+    # even when an SDK contains thousands of small libraries.
+    ordered = sorted(pending, key=pending.get, reverse=True)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = pool.map(batch, (ordered[i::workers] for i in range(workers)))
+        values = {name: value for group in results for name, value in group.items()}
+    return {name: values[name] for name in pending}
+
+
+def inventory(root, jobs=None):
+    return hashes(root, {p: info.st_size for p, info in files(root)}, jobs)
 
 
 def signature(info):
@@ -84,14 +103,18 @@ def signature(info):
     return [info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
-def verify_libraries(root, expected, previous):
-    current = {name: signature(info) for name, info in files(root)}
+def verify_libraries(root, expected, previous, excluded=(), jobs=None):
+    current = {}
+    pending = {}
+    for name, info in files(root, excluded):
+        key = signature(info)
+        current[name] = key
+        if not key or key != previous.get(name):
+            pending[name] = info.st_size
     if current.keys() != expected.keys():
         raise ValueError("native pack library inventory mismatch")
-    for name, key in current.items():
-        if key and key == previous.get(name):
-            continue
-        if digest(root / name) != expected[name]:
+    for name, value in hashes(root, pending, jobs).items():
+        if value != expected[name]:
             raise ValueError(f"native pack library inventory mismatch: {name}")
     return current
 
@@ -213,10 +236,10 @@ def inline(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
-def local_manifest(path, members, member):
+def local_manifest(path, members, member, precompiled=()):
     """Retain edges between workspace members and their Cargo feature graph."""
     data = tomllib.loads(path.read_text(encoding="utf-8"))
-    local = {m["name"] for m in members.values()}
+    local = {m["name"] for m in members.values()} - set(precompiled)
     data.pop("patch", None)
     data.pop("replace", None)
     tables = [data, *data.get("target", {}).values()]
@@ -411,12 +434,45 @@ def system_root(env, target):
     return None
 
 
-def check_system(units, target, env):
-    paths = {value.split("=", 1)[1] for unit in units.values() for value in unit[2::2]
-             if value.startswith("sysroot=")}
+def selected_units(source, plan, packages):
+    """Conservatively include local build and target dependencies of these roots."""
+    manifests = {meta["name"]: relative(name) for name, meta in plan["members"].items()}
+    workspace = tomllib.loads((source / "Cargo.toml").read_text(encoding="utf-8"))
+    inherited = workspace.get("workspace", {}).get("dependencies", {})
+    pending = set(packages)
+    needed = set()
+    while pending:
+        manifest = manifests[pending.pop()]
+        if manifest.parent in needed:
+            continue
+        needed.add(manifest.parent)
+        data = tomllib.loads((source / manifest).read_text(encoding="utf-8"))
+        for table in (data, *data.get("target", {}).values()):
+            for group in ("dependencies", "build-dependencies"):
+                for name, spec in table.get(group, {}).items():
+                    if isinstance(spec, dict) and spec.get("workspace"):
+                        spec = inherited[name]
+                    package = spec.get("package", name) if isinstance(spec, dict) else name
+                    if package in manifests:
+                        pending.add(package)
+    return {key: unit for key, unit in plan["units"].items() if relative(key).parent in needed}
+
+
+def check_system(plan, options, env):
+    def directories(units):
+        return {value.split("=", 1)[1] for unit in units.values() for value in unit[2::2]
+                if value.startswith("sysroot=")}
+
+    paths = directories(plan["units"])
     if not paths:
         return None
-    root = system_root(env, target)
+    root = system_root(env, options.target)
+    if options.subset:
+        paths = directories(selected_units(options.source, plan, options.package))
+        if not paths:
+            # Preserve the full build's output identity when its root is
+            # supplied, but a headless selection may not need a root at all.
+            return root
     if not root:
         raise ValueError("this native pack requires PKG_CONFIG_SYSROOT_DIR for the target")
     for name in sorted(paths):
@@ -427,7 +483,7 @@ def check_system(units, target, env):
     return root
 
 
-def bind_records(records, objects, pack, libraries, root):
+def bind_records(records, objects, pack, libraries, root, runtime=None):
     local, externs, folders, archives = libraries
     native = {}
     units = {}
@@ -450,6 +506,10 @@ def bind_records(records, objects, pack, libraries, root):
                     raise ValueError(f"unresolved external crate {key} in {name}")
                 result.extend(["--extern", key + "=" + externs[path]])
             elif key == "native":
+                # The driver supplies this directory again from the selected
+                # export. Never copy its runtime into the application pack.
+                if path == runtime:
+                    continue
                 if not path.is_relative_to(objects) and path not in archives:
                     if not root or not path.is_relative_to(root) or not path.is_dir():
                         raise ValueError("native search path must belong to its dependency, "
@@ -477,8 +537,172 @@ def bind_records(records, objects, pack, libraries, root):
     return units, native
 
 
+def windows_resources(pack, env):
+    """Select the verified host tools from a Windows GNU target export."""
+    key = "RC_x86_64_pc_windows_gnu"
+    keys = ("RC_x86_64-pc-windows-gnu", key, "RC")
+    if any(name in env or (os.name == "nt" and name.upper() in env) for name in keys):
+        return
+    # The portable driver already checked the digest of every listed runtime
+    # file. Never pick up an unlisted executable from an older export.
+    manifest = (pack / "sdk.version").read_text(encoding="utf-8")
+    recorded = {line.partition("  runtime/")[2] for line in manifest.splitlines()}
+    if not {"windres" + EXE, "resinator" + EXE} <= recorded:
+        return
+    runtime = pack / "runtime"
+    env[key] = str(runtime / ("windres" + EXE))
+    if os.name == "nt":
+        # GNU-hosted embed-resource looks up windres.exe directly.
+        if os.pathsep in str(runtime):
+            raise ValueError("Windows resource path contains a PATH separator")
+        env["PATH"] = os.pathsep.join(filter(None, (env.get("PATH"), str(runtime))))
+
+
+def windows_imports(pack, kit, env, original):
+    """Use LLD for rustc raw-dylib inputs, including with a custom final linker."""
+    if any(arg.startswith(("-Cdlltool=", "dlltool=")) for arg in original.split("\x1f")):
+        return []
+    lines = (pack / "sdk.version").read_text(encoding="utf-8").splitlines()
+    name = "dlltool" + EXE
+    if not any(line.partition("  runtime/")[2] == name for line in lines):
+        return []
+    # The verified platform can be a detached export. Its compiler and
+    # linker always belong to the receiving kit, even on a different path.
+    host = next((line[6:] for line in lines if line.startswith("host: ")), "")
+    if not re.fullmatch(r"[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)+", host):
+        raise ValueError("missing compiler host in Windows GNU platform")
+    linker = kit / "toolchain/rust/lib/rustlib" / host / "bin" / ("rust-lld" + EXE)
+    if not linker.is_file():
+        raise ValueError(f"missing SDK linker for Windows import libraries: {linker}")
+    tool = pack / "runtime" / name
+    if "\x1f" in str(tool):
+        raise ValueError("Windows import tool path contains a Cargo argument separator")
+    env["RUSTV_PACK_DLL_LLD"] = str(linker)
+    return ["-C", "dlltool=" + str(tool)]
+
+
+def exported_manifest(manifest):
+    """Spell an installed manifest exactly as targets --export would."""
+    lines = manifest.decode("utf-8").splitlines()
+    if "target-std" in lines:
+        return manifest
+    return "".join(("target-std\n" if line == "portable" else "") + line + "\n"
+                   for line in lines).encode()
+
+
+def target_stamp(manifest, libraries):
+    # Keep the format used by the first SDK-root packs.
+    info = [hashlib.sha256(manifest).hexdigest(), libraries]
+    return hashlib.sha256(json.dumps(info, sort_keys=True).encode()).hexdigest()
+
+
+def native_inputs(manifest):
+    """The native project linker consumes the sysroot and runtime, not RustV modules."""
+    header, files = [], {}
+    for line in manifest.decode("utf-8").splitlines():
+        entry = re.fullmatch(r"([0-9a-f]{64})  (.+)", line)
+        if not entry:
+            header.append(line)
+            continue
+        checksum, name = entry.groups()
+        if name in files:
+            raise ValueError("duplicate entry in target SDK manifest")
+        # Keep filenames, all flags and unknown inputs. Only these RustV
+        # archive contents can vary independently of a native Cargo build.
+        if name in {"librustv_modules.rlib", "librustv_std.rlib"} or re.fullmatch(
+                r"packages/lib[A-Za-z0-9_]+\.rlib", name):
+            checksum = None
+        files[name] = checksum
+    return header, files
+
+
+def checked_target_manifest(pack, manifest, libraries, recorded):
+    """Require proof of the original inputs before admitting a library-only update."""
+    prior = pack / "target-sdk.version"
+    if prior.is_file() and not prior.is_symlink():
+        original = exported_manifest(prior.read_bytes())
+        # Authenticate the entire old manifest against the recorded stamp
+        # using the *current* inventory of Rust standard libraries.
+        if (target_stamp(original, libraries) == recorded
+                and native_inputs(original) == native_inputs(manifest)):
+            return original
+    raise ValueError("this native pack requires a matching --sdk-root")
+
+
+def target_inputs(options, sysroot):
+    """Identify the same platform before and after targets --export."""
+    if sysroot.name == "target-std":
+        return sysroot.parent, (sysroot.parent / "sdk.version").read_bytes(), inventory(sysroot)
+    # The driver accepts an installed target only from the running kit.
+    # Mirror target_export.rs without copying the platform and without
+    # hashing the host compiler or unrelated target standard libraries.
+    if not sysroot.samefile(options.kit / "toolchain/rust"):
+        raise ValueError("unexpected standard library root for the installed target")
+    pack = options.sdk_root
+    if not (pack / "sdk.version").is_file():
+        pack = pack / options.target
+    exported = exported_manifest((pack / "sdk.version").read_bytes())
+    prefix = f"lib/rustlib/{options.target}/lib/"
+    libraries = {prefix + name: value for name, value in inventory(sysroot / prefix).items()}
+    return pack, exported, libraries
+
+
+def installed_platform(kit, target):
+    """Discover a bundled foreign runtime. Leave host and plain Cargo targets alone."""
+    targets = kit / "targets"
+    directory = targets / target if targets.is_dir() else kit
+    manifest = directory / "sdk.version"
+    if not manifest.is_file():
+        return None
+    flags = manifest.read_text(encoding="utf-8").splitlines()
+    if directory == kit and "target: " + target not in flags:
+        return None
+    if "host: " + target in flags or "prebuilt-runtime" not in flags or "host-toolchain" in flags:
+        return None
+    # Only discover the path here. The portable compiler checks the
+    # platform, toolchain, installed standard library and runtime hashes.
+    return directory
+
+
+def project_target(options, env, recorded=None):
+    """Add the portable driver's platform options after recording user flags."""
+    if not options.sdk_root:
+        return None, None
+    driver = options.kit / ("rustv1" + EXE)
+    data = subprocess.check_output([driver, "project", "--pack-target", options.sdk_root,
+                                    options.target], env=env)
+    fields = data.decode("utf-8").split("\0")
+    if len(fields) < 4 or fields[1] != "--sysroot" or fields[-1] or not Path(fields[2]).is_absolute():
+        raise ValueError("expected target options from the portable driver")
+    lld, *flags = fields[:-1]
+    if lld:
+        env["RUSTV_NATIVE_LLD"] = lld
+    prefix = "CARGO_TARGET_" + options.target.replace("-", "_").upper()
+    # Cargo passes these arguments only to target units with explicit --target.
+    # Keep the caller's flag precedence, including already encoded paths.
+    original = env.get("CARGO_ENCODED_RUSTFLAGS")
+    if original is None:
+        keys = ("RUSTFLAGS", prefix + "_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS")
+        original = "\x1f".join(next((env[key] for key in keys if key in env), "").split())
+    # A warm Cargo build would otherwise skip a library replaced in place.
+    pack, manifest, libraries = target_inputs(options, Path(flags[1]))
+    if options.target == "x86_64-pc-windows-gnu":
+        windows_resources(pack, env)
+        flags.extend(windows_imports(pack, options.kit, env, original))
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(filter(None, [original, *flags]))
+    stamp = target_stamp(manifest, libraries)
+    if recorded is not None and stamp != recorded:
+        manifest = checked_target_manifest(options.pack, manifest, libraries, recorded)
+    # Exports must retain the proof for the original dependency archives.
+    # The output cache always uses the active target stamp.
+    options.pack_target_manifest = manifest
+    return pack / "runtime", stamp
+
+
 def recipe(options, env):
-    return {"format": FORMAT, "toolchain": identity(env), "packages": options.package,
+    consuming = options.library_key and (not options.export_pack or options.reuse_library_group)
+    version = 3 if consuming else FORMAT
+    return {"format": version, "toolchain": identity(env), "packages": options.package,
             "target": options.target, "release": options.release, "features": options.features}
 
 
@@ -529,6 +753,10 @@ def prepare(options, env):
         (pack / "lib").mkdir(parents=True)
         members, inputs = placeholders(options.source, stubs, env)
         data = recipe(options, env)
+        runtime, sdk = project_target(options, env)
+        if sdk:
+            data["toolchain"]["target_sdk"] = sdk
+            (pack / "target-sdk.version").write_bytes(options.pack_target_manifest)
         root = system_root(env, options.target)
         objects = object_directory(options, work, data, inputs, root)
         env.update(RUSTC_WORKSPACE_WRAPPER=adapter(options.kit, work, env),
@@ -541,9 +769,9 @@ def prepare(options, env):
             subprocess.run(args, cwd=stubs, env=env, check=True, stdout=events)
             events.seek(0)
             built = libraries(map(json.loads, events), stubs, objects, pack / "lib", members, options.target, roots)
-        units, native = bind_records(work / "records", objects, pack, built, root)
+        units, native = bind_records(work / "records", objects, pack, built, root, runtime)
         data["scripts"] = script_inputs(work / "scripts", pack / "lib", roots, native)
-        data.update(members=members, source=inputs, units=units, files=inventory(pack / "lib"))
+        data.update(members=members, source=inputs, units=units, files=inventory(pack / "lib", options.jobs))
         if source_id(options.source, members) != inputs:
             raise ValueError("project dependencies changed during preparation")
         (pack / "pack.json").write_text(json.dumps(data, sort_keys=True, indent=2) + "\n", encoding="utf-8")
@@ -551,7 +779,7 @@ def prepare(options, env):
         print(f"Prepared {len(data['files'])} libraries for {len(units)} units in {output}")
 
 
-def refresh(source, work, members, previous):
+def refresh(source, work, members, previous, precompiled=()):
     """Keep asset paths and stable mtimes, including files used by sibling packages."""
     work.mkdir(exist_ok=True)
     old = dict(files(work))
@@ -567,7 +795,7 @@ def refresh(source, work, members, previous):
             continue
         original = source / name
         if name in manifests:
-            data = local_manifest(original, members, members.get(name))
+            data = local_manifest(original, members, members.get(name), precompiled)
         else:
             data = original.read_bytes()
         put(work, name, data)
@@ -579,24 +807,77 @@ def refresh(source, work, members, previous):
     return current
 
 
+def select_subset(expected, plan):
+    """Allow a smaller local build against the original external feature graph."""
+    available = set(plan["packages"])
+    chosen = set(expected["packages"])
+    members = {item["name"] for item in plan["members"].values()}
+    if not chosen or not chosen <= available <= members:
+        raise ValueError("--subset requires explicitly prepared workspace package names")
+
+    def features(config):
+        return set((config or "").replace(",", " ").split())
+
+    # An unqualified feature has no unambiguous owner when dropping roots.
+    # The compiler adapter still checks every local unit, including shared
+    # dependencies whose features may come from multiple packages.
+    selected = set()
+    for feature in features(plan["features"]):
+        owner, _, name = feature.partition("/")
+        if owner not in available or not name or "/" in name:
+            raise ValueError("prepare the pack with package/feature names for --subset")
+        if owner in chosen:
+            selected.add(feature)
+    if selected != features(expected["features"]):
+        raise ValueError("native pack mismatch: features for the selected packages")
+    expected.update(packages=plan["packages"], features=plan["features"])
+
+
 def build(options, env):
     pack = options.pack
     plan = pack / "pack.json"
+    if options.library_key or options.rebuild_libraries:
+        try:
+            import native_libraries
+        except ModuleNotFoundError as exc:
+            raise ValueError("workspace libraries require native_libraries.py beside native_pack.py") from exc
+        if options.rebuild_libraries:
+            plan = native_libraries.dependencies(pack, digest)
     data = json.loads(plan.read_bytes())
-    for k, v in recipe(options, env).items():
+    expected = recipe(options, env)
+    if options.subset:
+        select_subset(expected, data)
+    recorded = data["toolchain"].get("target_sdk")
+    runtime, sdk = project_target(options, env, recorded)
+    if "target_sdk" in data["toolchain"]:
+        if not sdk or not recorded:
+            raise ValueError("this native pack requires a matching --sdk-root")
+        expected["toolchain"]["target_sdk"] = recorded
+    for k, v in expected.items():
         if data.get(k) != v:
+            if k == "format" and data.get("format") == 3:
+                raise ValueError("workspace library packs require --library-key and cannot be re-exported")
             raise ValueError(f"native pack mismatch: {k}")
     members = data["members"]
+    precompiled = ()
+    export_inputs = None
+    if options.library_key:
+        precompiled, export_inputs = native_libraries.validate(options, data, inventory, relative)
     if data["source"] != source_id(options.source, members):
         raise ValueError("project manifests, lockfile or vendor sources changed")
-    root = check_system(data["units"], options.target, env)
+    root = check_system(data, options, env)
     output = options.target_dir
     output.mkdir(parents=True, exist_ok=True)
     cache = output / ".native-pack"
     stamp = cache / "identity"
     pack_id = digest(plan)
+    if sdk:
+        pack_id += "\n" + sdk + "\n" + hashlib.sha256(os.fsencode(runtime)).hexdigest()
     if root:
         pack_id += "\n" + hashlib.sha256(os.fsencode(root)).hexdigest()
+    binding = options.reuse_library_group if options.export_pack else options.library_key
+    if binding and binding != data["workspace_libraries"]["key"]:
+        pack_id += "\ngroup=" + binding
     if cache.is_symlink():
         raise ValueError("unexpected link in the native pack cache")
     snapshot = cache / "verified.json"
@@ -606,14 +887,18 @@ def build(options, env):
             raise ValueError("use a separate target directory for a different pack or system root")
         if snapshot.is_file():
             previous = json.loads(snapshot.read_bytes())
-    checked = verify_libraries(pack / "lib", data["files"], previous.get("libraries", {}))
+    # The original recipe has no search path or direct bindings into
+    # lib/workspace. Source builds should never need the old local rlibs.
+    excluded = ("workspace",) if options.rebuild_libraries else ()
+    checked = verify_libraries(pack / "lib", data["files"], previous.get("libraries", {}),
+                               excluded, options.jobs)
     if not stamp.exists():
         if any(output.iterdir()):
             raise ValueError("choose an empty target directory for the first packed build")
         cache.mkdir()
         stamp.write_text(pack_id, encoding="ascii")
     work = cache / "workspace"
-    sources = refresh(options.source, work, members, previous.get("sources", {}))
+    sources = refresh(options.source, work, members, previous.get("sources", {}), precompiled)
     verified = {"libraries": checked, "sources": sources}
     if verified != previous:
         with tempfile.NamedTemporaryFile(dir=cache, delete=False) as f:
@@ -635,7 +920,13 @@ def build(options, env):
     names = {pkg["name"] for pkg in members.values()}
     if any("source" in p or p["name"] not in names for p in resolved["package"]):
         raise ValueError("packed build must contain only local workspace packages")
-    subprocess.run(command(options, env), cwd=work, env=env, check=True)
+    if options.export_pack:
+        args = native_libraries.producer(options, command, env, precompiled)
+        with exclusive(options.export_pack):
+            native_libraries.export(options, data, args, work, env, inventory, relative,
+                                    export_inputs, tomllib.loads)
+    else:
+        subprocess.run(command(options, env), cwd=work, env=env, check=True)
 
 
 def parse():
@@ -644,29 +935,83 @@ def parse():
     parser.add_argument("source", type=Path, help="staged native project with Cargo.lock")
     parser.add_argument("--pack", type=Path, required=True)
     parser.add_argument("--kit", type=Path, default=HERE, help="directory containing rustv1 and rustv-import")
+    parser.add_argument("--export-pack", type=Path,
+                        help="after building, write a new pack including the selected local libraries")
+    parser.add_argument("--libraries-only", action="store_true",
+                        help="export only the selected library targets without linking the application")
+    parser.add_argument("--precompile", action="append", default=[], metavar="PACKAGE",
+                        help="include this workspace library in --export-pack (repeat for local dependencies)")
+    parser.add_argument("--library-group", action="append", default=[], metavar="SHA256=PACKAGE,...",
+                        help="export an alternate selection of workspace libraries with its own input key")
+    parser.add_argument("--reuse-library-group", metavar="SHA256",
+                        help="refresh a library-only export keeping this previously exported group")
+    parser.add_argument("--library-key", metavar="SHA256",
+                        help="identify additional inputs to exported workspace libraries")
+    parser.add_argument("--rebuild-libraries", action="store_true",
+                        help="use only the external dependencies in a workspace library pack")
     parser.add_argument("--bundled", action="store_true", help="use the kit's embedded Cargo and Rust compiler")
+    parser.add_argument("--sdk-root", type=Path,
+                        help="choose a prebuilt platform explicitly (--bundled auto-selects an installed cross runtime)")
     parser.add_argument("--target-dir", type=Path, help="build output directory or optional separate prepare cache")
-    parser.add_argument("--target", help="one installed backend target triple")
+    parser.add_argument("--target", help="one installed or exported backend target triple")
     parser.add_argument("--package", action="append", default=[])
+    parser.add_argument("--subset", action="store_true",
+                        help="build selected packages using a larger pack's dependency graph")
     parser.add_argument("--features")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--jobs", type=int)
     args = parser.parse_args()
+    if bool(args.precompile) != bool(args.export_pack) or (args.export_pack and not args.library_key):
+        parser.error("supply --export-pack, --precompile and --library-key together")
+    if args.reuse_library_group is not None:
+        if args.rebuild_libraries or not args.libraries_only:
+            parser.error("--reuse-library-group requires --libraries-only without --rebuild-libraries")
+        if not re.fullmatch("[a-f0-9]{64}", args.reuse_library_group):
+            parser.error("--reuse-library-group requires a SHA-256 digest in lowercase hex")
+    if args.library_group and not args.export_pack:
+        parser.error("--library-group requires --export-pack")
+    if args.libraries_only and not args.export_pack:
+        parser.error("--libraries-only requires --export-pack")
+    if args.export_pack and args.action != "build":
+        parser.error("--export-pack requires build")
+    if args.rebuild_libraries and (args.action == "prepare" or (args.library_key and not args.export_pack)):
+        parser.error("--rebuild-libraries consumes a pack and accepts --library-key only for a new export")
+    if args.library_key is not None and (args.action == "prepare" or
+                                         not re.fullmatch("[a-f0-9]{64}", args.library_key)):
+        parser.error("--library-key requires a pack consumer and a SHA-256 digest in lowercase hex")
+    if args.export_pack:
+        args.export_pack = args.export_pack.resolve()
     if args.action == "build" and not args.target_dir:
         parser.error("provide --target-dir for build")
     if args.jobs is not None and args.jobs < 1:
         parser.error("jobs must be positive")
+    if args.subset and (args.action == "prepare" or not args.package):
+        parser.error("--subset requires a pack consumer with an explicit --package")
+    if args.sdk_root:
+        if not args.target:
+            parser.error("--sdk-root requires an explicit --target")
+        args.bundled = True
     if args.target and not re.fullmatch(r"[a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)+", args.target):
         parser.error("expected a target triple")
     paths = []
-    for key in ("source", "kit", "pack", "target_dir"):
+    for key in ("source", "kit", "pack", "target_dir", "sdk_root"):
         value = getattr(args, key)
+        if key == "sdk_root" and value is None and args.bundled and args.target:
+            # The kit and target have already been checked. Subject inferred
+            # platforms to the same directory checks as explicit ones.
+            try:
+                value = installed_platform(args.kit, args.target)
+            except (OSError, UnicodeError) as exc:
+                parser.error(f"cannot inspect the installed target: {exc}")
         if value is None:
             continue
         path = value.resolve()
+        if args.export_pack and key != "kit" and (
+                path.is_relative_to(args.export_pack) or args.export_pack.is_relative_to(path)):
+            parser.error("use a separate directory for --export-pack")
         if key != "kit":
             if any(path.is_relative_to(p) or p.is_relative_to(path) for p in paths):
-                parser.error("use separate project, pack and output directories")
+                parser.error("use separate project, pack and output directories and a separate SDK root")
             paths.append(path)
         setattr(args, key, path)
     return args

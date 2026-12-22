@@ -78,7 +78,7 @@ build/rustv-import: $(IMPORT_INPUTS) build/toolchain.id build/vendor.toml
 
 .PHONY: bootstrap compiler sdk bench check-bootstrap FORCE
 .DEFAULT_GOAL := bootstrap
-SDK_HELPERS := build/cargo_build.py build/native_pack.py build/native_pack.rv
+SDK_HELPERS := build/cargo_build.py build/native_pack.py build/native_pack.rv build/native_libraries.py
 bootstrap: build/rustv0 build/rustv-import build/sdk.version $(SDK_HELPERS)
 compiler: build/rustv build/rustv-import build/sdk.version $(SDK_HELPERS)
 
@@ -710,6 +710,8 @@ check-standard: compiler build/rustv0 build/rustv2
 		build/test-pressure-metrics; \
 		build/rustv$$stage build --sdk-only tests/windows_metrics.rv -o build/test-windows-metrics; \
 		build/test-windows-metrics; \
+		build/rustv$$stage build --sdk-only tests/temp_space.rv -o build/test-temp-space; \
+		build/test-temp-space; \
 		build/rustv$$stage build --sdk-only tests/gzip.rv -o build/test-gzip; \
 		build/test-gzip; \
 	done
@@ -768,6 +770,9 @@ check-standard: compiler build/rustv0 build/rustv2
 check-interop: compiler
 	python3 tests/native_project.py build/rustv1
 	python3 tests/native_pack.py build
+	python3 tests/native_libraries.py build
+	python3 tests/native_pack_verification.py build
+	python3 tests/native_library_copies.py build
 	python3 tests/sdk_only.py build/rustv0 build/rustv1
 	python3 tests/rust_import.py build/rustv-import build/rustv1
 	python3 tests/rust_import_numeric.py build/rustv-import build/rustv1

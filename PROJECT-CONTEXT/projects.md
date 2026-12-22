@@ -285,7 +285,8 @@ for the browser checks.
 
 In [the project driver](../tools/rust-import/src/project.rs), route
 `prepare` and `build` with an explicit `--pack` through the installed
-`native_pack.py` and `native_pack.rv` helpers. Hold the workspace
+`native_pack.py` and `native_pack.rv` helpers. Exporting or consuming
+workspace libraries also uses `native_libraries.py`. Hold the workspace
 lock through the helper's exit. Keep the caller's working directory
 for relative options. Arguments after the Cargo separator still pass
 to Cargo. A missing helper must stop the command without a Cargo build.
@@ -299,6 +300,23 @@ metadata. Cargo's JSON artifacts identify transitive libraries. Use these
 records across Cargo versions with different layouts. Never copy an
 entire cache or retain raw compiler commands, environment dumps or
 application source in a pack.
+
+Pack builds check the original package list by default. With `--subset`,
+`select_subset` accepts only explicitly prepared package names and the
+corresponding qualified features. External features remain unified for
+the prepared suite. The native adapter rejects different local feature
+sets even for transitive dependencies. `selected_units` follows normal
+and build dependencies including aliases and inherited workspace entries
+before checking platform paths. This conservatively includes conditional
+dependencies. A headless selection can omit a graphical SDK when none of
+its reachable units use that SDK. Keep output directories separate when
+changing system roots. Run `python3 tests/native_pack_subset.py KIT`
+with and without `RUSTV_TEST_BUNDLED=1` to check the feature guards,
+system paths and repeat compilation. When a kit offers
+`--test-from-build`, the same fixture verifies a filtered host test
+from the larger pack without the unselected graphical dependencies.
+Only consumers can request a subset. Preparation always records the
+full selection.
 
 The optional preparation `--target-dir` owns a separate cache. Reject a
 nonempty directory without its marker. Separate source roots, compilers,
@@ -353,15 +371,111 @@ same-size edits with the original mtime and replacement by a symlink.
 The [commands and limits](../docs/native-projects.md#reuse-compiled-dependencies)
 apply to a single staged root and one backend target at a time.
 
+For parallel checks, [the helper](../tools/native_pack.py) splits the
+remaining archives into at most four batches. Hash each file separately
+and retain the original inventory order. Check the complete set of names
+before trusting a match. Use `python3 tests/native_pack_verification.py tools`
+to cover first use, cached entries, ambiguous signatures, extra files,
+corruption and intentional exclusions without a compiler.
+
 Run `python3 tests/native_pack.py build` with the compiler and importer.
 An optional second argument selects a cross target. Set
 `RUSTV_TEST_BUNDLED=1` for a kit containing both Rust and Cargo. The fixture
 relocates a pack, exercises an external proc macro and a build dependency,
-edits an ordinary RustV function and rejects stale inputs. Keep the two
-helper files together in portable and full native SDKs. A kit with the
+edits an ordinary RustV function and rejects stale inputs. Keep the
+pack helpers together in portable and full native SDKs. A kit with the
 helpers exercises both project commands as well as the staged workflow.
-Set `RUSTV_TEST_HELPER_ONLY=1` when testing the two helper files copied
+Set `RUSTV_TEST_HELPER_ONLY=1` when testing the helper files copied
 to an older kit without the new project commands.
+
+An explicit `build --export-pack` can add featureless workspace libraries
+to a new format 3 archive. [The exporter](../tools/native_libraries.py)
+requires a closed set of unconditional local dependencies. Pass it the
+pack driver's TOML reader so it sees the same dependency graph when the
+host interpreter has no built-in TOML support. Capture only
+the rlibs in Cargo's JSON messages from this build. Check all files in
+the selected package trees before and after compilation and on use.
+Callers identify external build inputs with `--library-key`. The original
+format 2 pack and its adapter remain unchanged. On consumption remove the
+precompiled edges from the local manifests, bind direct libraries by name
+and provide a transitive search directory.
+
+For dependencies and fresh or retained workspace archives, use
+`/bin/cp -cR` on macOS or `/bin/cp -R --reflink=auto` on Linux if the
+installed command advertises reflink support. These modes allow a
+regular copy when the filesystem cannot share blocks. Use Python's
+copy functions without a compatible tool. Never hard-link a pack to
+producer outputs. The [copy checks](../tests/native_library_copies.py)
+cover tool selection, the fallback, duplicate names and independent
+writes. The [application fixture](../tests/native_libraries.py) also
+edits Cargo outputs and an earlier export after a new pack is created.
+
+Use `--libraries-only` with `--export-pack` to skip application linking.
+Keep recipe validation, the closed dependency check and archive
+verification identical to an ordinary export. The exporter selects
+featureless library packages only in the final Cargo command. The
+application feature flags still identify the pack. The
+[fixture](../tests/native_libraries.py) fails the application build
+script if it runs in this mode, then links the consumer independently.
+Check the emitted files without assuming a `debug/deps` directory.
+On Intel macOS, Cargo 1.94 used that layout and 1.99 nightly placed
+the primary archives directly in `debug` without that directory.
+The fixture also passed for a bundled test pack and in cross builds
+for Windows GNU x86-64, Linux GNU x86-64 and ARM64, and ARM64 macOS.
+Run `python3 tests/native_libraries.py KIT [TRIPLE]` with
+`RUSTV_TEST_BUNDLED=1` for a kit with an embedded toolchain.
+
+With `--library-group`, changing a dependent library can preserve the
+archives below it. In a format 3 export `workspace_libraries.groups`
+maps each additional input key to the retained package names and their
+compiler argument lists. Start every group from the original external
+units. Otherwise a newly editable local crate could bind an obsolete
+copy of itself. Check closure with `edges` before running Cargo. All
+groups share the archive inventory. The selected key also participates
+in the target directory identity so switching graphs cannot reuse old
+Cargo fingerprints. Existing exports with no groups retain their
+original identity. The library fixture changes an intermediate package,
+checks the result on the host and rejects changes to a retained input.
+Set `RUSTV_TEST_SDK_ROOT` to a compatible platform root when cross-testing
+that fixture with a kit that supports `--sdk-root`.
+
+For a library-only refresh, `--reuse-library-group` identifies one
+existing closed group. `select` chooses its recorded units for the
+producer and checks package names and current inputs. Preserve its
+consumer cache identity. The Cargo request selects only the remaining
+libraries. `retained` checks the original dependency recipe, reconstructs
+the bindings and uses the Cargo filenames in `workspace_libraries.archives`.
+Older packs can reuse direct, unambiguous bindings. For a transitive
+dependency with no direct binding, the entire workspace inventory must
+match the primary `lib<crate>.rlib` names from the original manifests,
+including custom library names. Never scan for a likely filename. Rebuild every exported set of bindings
+from the original external units and verify the copied archives before
+publishing. `tests/native_libraries.py` exercises a clean producer, an
+independent consumer, an older pack, modified sources and damaged files.
+
+Keeping a separate format 2 pack for library edits duplicates the external
+archives on the build machine. Store its exact manifest in
+`dependencies.json` with the digest in the format 3 manifest.
+When the target helper verifies a previous platform manifest, copy the
+verified bytes from `pack_target_manifest` to `target-sdk.version` during
+export. The stamp still describes the original dependencies after an
+update. The cross-target library fixture checks both generations.
+`--rebuild-libraries` uses that recipe and its own output identity.
+It verifies the original external inventory, excluding the top-level
+`lib/workspace` directory from verification, binding and re-export.
+The fixture removes the original pack, tests a changed library, rejects
+a damaged recipe and dependency, rebuilds the local graph and exports it
+again. See the
+[command limits](../docs/native-projects.md#precompile-workspace-libraries)
+and `python3 tests/native_libraries.py build`.
+
+With the native unit test adapter installed, the same fixture exports a
+test pack and checks the development-only edge to a local library.
+In `tools/native_libraries.py` keep those edges separate until adding
+bindings to the selected `.test` unit. A filtered test can consume a
+matching library key or rebuild local dependencies from the saved
+recipe. Exporting stays on the compile-only path so a test runner
+cannot be mistaken for Cargo's artifact stream.
 
 Use the absolute SDK paths for every bundled Cargo and rustc invocation.
 Windows does not use a child's PATH for Python subprocess selection.
@@ -375,6 +489,25 @@ debug information, but rustc returned success with a warning. The
 for child processes when the library exists. The bundled test clears
 inherited loader paths, requests stripping and checks stderr as well as
 the exit status.
+
+`--sdk-root` on a native pack command selects one prebuilt platform
+from the driver's installation or a compatible export. Without this
+option, `--bundled --target` can [discover an installed cross runtime](portable-linking.md).
+Both selections identify the same target cache.
+`tools/native_pack.py` captures the caller's compiler flags for the pack
+recipe before appending target options. The original recipe stays valid
+for ordinary Cargo targets. A prebuilt target used during preparation
+binds the pack to its manifest and standard library digests. For an
+installed platform, `target_inputs` constructs the exported file names
+and manifest in memory. This lets a kit reuse a dependency pack prepared
+with the same target in either layout. A native build also accepts a
+[verified change to the RustV archives](portable-linking.md#native-pack-compatibility)
+when native inputs are identical. Avoid capturing the
+runtime's `-L native` directory as a project dependency. The driver
+supplies that path again after relocation. Output caches include the
+selected platform path to avoid keeping old link inputs. See
+[exported targets](portable-linking.md#exported-targets) for the driver
+boundary and regression test.
 
 ## Browser files
 

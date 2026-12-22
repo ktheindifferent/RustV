@@ -9,7 +9,11 @@
 ### Added
 
 - The opt-in [`temp_space` SDK package](docs/api/temp_space.md) creates collision-resistant temporary files and directories; Unix directories request owner-only permissions. Cloneable handles keep paths alive and remove them when the last handle is dropped, unless an identity check detects that the original path was replaced or became a link. For replacement-based writers, use a file inside a retained temporary directory. Do not exchange paths concurrently with final cleanup.
-- Standard package checks include the `temp_space` unit tests.
+- Standard package checks include the `temp_space` unit tests. Native and portable SDK runners also compile and execute its RustV fixture on matching hosts.
+
+- Cargo projects can [export selected workspace libraries](docs/native-projects.md#precompile-workspace-libraries) with `--precompile`, `--export-pack` and `--library-key`. Use `--libraries-only` to skip the application, `--reuse-library-group` to retain unchanged dependencies or `--rebuild-libraries` after edits. Large pack inventories use up to four readers with `--jobs`.
+
+- Cargo-backed projects can use [prebuilt dependencies](docs/native-projects.md#reuse-compiled-dependencies) with installed targets or a matching `--sdk-root` export. Reuse packs for a subset of applications and through compatible library updates. Windows GNU platforms built with `--prebuilt-runtime --embed-cargo` include resource and import library tools.
 
 - Use `rustv capabilities [--json] [NAME]` to inspect calls, language features and installed modules. `rustv check --for MODE` and `rustv lsp --stdio --for MODE` locate incompatible uses and suggest alternatives. The manual, playground and VS Code extension share the same target information.
 
@@ -47,6 +51,8 @@
 
 ### Changed
 
+- Seeded random streams use [RustV binary encoding](docs/api/binary.md) for their little-endian seeds and preserve 0.0.9 draws. Rust hosts that used the precompiled `byteorder` binding can use native `to_le_bytes` and `from_le_bytes` or declare the crate in Cargo.
+
 - CSV index creation, validation and row lookup now use RustV and retain the existing on-disk format. Rust hosts that directly import the removed `csv-index` crate should list it in their Cargo manifest.
 
 - Column extrema, means, population variances and their parallel merges now run in RustV. The SDK no longer bundles `streaming-stats`. Native Rust code importing that crate directly can declare it in its own Cargo manifest. RustV `stats` calls are unchanged.
@@ -66,6 +72,8 @@
 - The editor and `watch check --fast` reuse unrelated functions across record, trait and method edits. The editor waits 2 ms for an isolated change and still groups bursts of typing. The [benchmark tools](docs/toolchain.md#replay-editor-changes) report maximum edit latency and compare 100-file native builds.
 
 ### Fixed
+
+- Bundled cross-builds select the matching prebuilt linker and runtime automatically. Rebuild and re-export prebuilt Windows GNU targets for compatibility with newer MinGW `nanosleep64` references.
 
 - Cached portable builds keep identical executables and their timestamps in place, including programs built together. Prebuilt Windows GNU links omit the current time. Edits to runtime source locations still refresh the executable.
 

@@ -307,7 +307,10 @@ handle skips cleanup; use a path inside a retained `Directory` instead.
 Run `cargo test --locked --offline
 --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir
 build/cargo -p temp_space` after preparing the source mirror, then check the
-`temp_space` guide and API catalog. `make check-standard` includes its unit tests.
+`temp_space` guide and API catalog. `make check-standard` includes its unit tests
+and runs `tests/temp_space.rv` across all three compiler stages.
+`tests/portable_sdk.py` links that fixture when the package is installed and
+executes it when the target matches the host.
 
 ## Generated tests
 

@@ -11,7 +11,7 @@ for stage in ("rustv0", "rustv1"):
         app = work / "test"
         (work / "bad").write_bytes(b'v,x\n1,"x\ny"\n2\n')
         (work / "saved").write_bytes(b"safe")
-        for fixture in ("data", "csv_stream"):
+        for fixture in ("data", "csv_stream", "random_stream"):
             subprocess.run([ROOT / "build" / stage, "build", ROOT / f"tests/{fixture}.rv",
                             "-o", app], check=True)
             output = subprocess.check_output([app], cwd=work, timeout=20)
