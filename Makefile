@@ -201,7 +201,8 @@ build/color.rs: $(COLOR_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(COLOR_SOURCES))
 
 QR_SOURCES := core/qr.rv core/qr_data.rv core/qr_ecc.rv core/qr_grid.rv \
-	core/qr_repair.rv core/qr_decode.rv
+	core/qr_repair.rv core/qr_decode.rv core/qr_threshold.rv core/qr_finder.rv \
+	core/qr_groups.rv core/qr_project.rv core/qr_scan.rv
 build/qr.rs: $(QR_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(QR_SOURCES))
 

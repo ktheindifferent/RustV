@@ -12,9 +12,7 @@ mod rustv {
 }
 
 mod host {
-    use super::{raster, rustv, Arc, Image};
-    use image::DynamicImage;
-    use rqrr::BitGrid;
+    use super::{raster, Arc, Image};
 
     pub(super) fn rv_dimensions(edge: u64) -> Result<(), String> {
         raster::size(edge, edge).map(|_| ())
@@ -30,23 +28,11 @@ mod host {
             .map_err(|e| e.to_string())
     }
 
-    pub(super) fn rv_grids(source: Image) -> Result<rustv::RvList<(u64, Arc<[u8]>)>, String> {
-        let gray = DynamicImage::ImageRgba8(raster::pixels(source)?).into_luma8();
-        let mut grids = Vec::new();
-        if gray.width() >= 21 && gray.height() >= 21 {
-            let mut scanner = rqrr::PreparedImage::prepare(gray);
-            for symbol in scanner.detect_grids() {
-                let n = symbol.grid.size();
-                let mut cells = Vec::with_capacity(n * n);
-                for y in 0..n {
-                    for x in 0..n {
-                        cells.push(symbol.grid.bit(y, x) as u8);
-                    }
-                }
-                grids.push((n as u64, Arc::from(cells)));
-            }
-        }
-        Ok(rustv::RvList::from_vec(grids))
+    pub(super) fn rv_rgb(source: Image) -> Result<(u64, u64, Arc<[u8]>), String> {
+        let (width, height) = source.dimensions();
+        let (width, height) = (width as u64, height as u64);
+        raster::size(width, height)?;
+        Ok((width, height, source.rgb_bytes()))
     }
 }
 

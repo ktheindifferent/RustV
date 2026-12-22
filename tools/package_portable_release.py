@@ -78,8 +78,6 @@ def add_notices(stage, workspaces=("stdlib", "tools/portable-driver", "tools/rus
             raise ValueError(f"unverified archive {name}")
         files = sorted(path for path in directory.rglob("*")
                        if path.name.upper().startswith(LICENSE_NAMES) and path.is_file())
-        if name == "g2p-1.1.0" and not files:
-            files = [directory / "src/lib.rs"]
         content = bytearray()
         for path in files:
             content.extend((path.relative_to(directory).as_posix() + "\n\n").encode())

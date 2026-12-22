@@ -53,6 +53,10 @@ fn main() -> result<unit> {
 
 Run the reader with `./reader < hello.png`. A blank picture gives an empty list. A detected symbol with unreadable data produces an error. `qr.read` expects UTF-8. Use `qr.read_bytes(picture)?` for arbitrary payloads, which returns `list<bytes>`. For a light-on-dark source, try `qr.read(raster.invert(picture)?)?`.
 
+The reader can handle tilted, rotated and mirrored symbols. For a photo,
+keep the three corner markers in view. If the reader misses a small
+symbol, try the original image at full resolution before resizing it.
+
 ## Decode, transform and export
 
 `raster.decode(data)?` guesses a bitmap format from its header. `raster.decode_as(data, "tga")?` supplies a known format. Pass an extension without a leading dot. `raster.encode(picture, "png")?` returns bytes suitable for [staged file writes](cli.md#stream-bytes). The browser supports PNG, [BMP](sdl.md#keep-a-transparent-bitmap) and QOI. On desktop, PNG, JPEG, BMP, GIF, TIFF, TGA, WebP and QOI are among the supported still-image formats. JPEG discards alpha and may change pixel values. The GIF decoder reads a single frame.

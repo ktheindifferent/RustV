@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std encoding;
+use std qr;
+use std raster;
+
+fn label(text name) -> result<image> {
+    qr.image(qr.encode(encoding.bytes(name), "M")?, 4, 4, false)
+}
+
+// Shear horizontally without rounding any module to a different shade.
+fn shear(image source) -> result<image> {
+    let width = image_width(source);
+    let height = image_height(source);
+    let pad = buf.join([hex"ffffffff"; height / 4], b"");
+    let rgba = image_bytes(source);
+    let mut rows = list<bytes>();
+    for y in 0..height {
+        let x = 4 * (y / 4);
+        let start = 4 * y * width;
+        push(rows, pad[0..x]);
+        push(rows, rgba[start..start + 4 * width]);
+        push(rows, pad[x..buf.len(pad)]);
+    }
+    image_rgba(width + height / 4, height, buf.join(rows, b""))
+}
+
+fn main() -> result<unit> {
+    for blank in [0x000000ff, 0xffffffff] {
+        let image = image_from_pixels(31, 35, [blank; 31 * 35])?;
+        if list_len(qr.read_bytes(image)?) != 0 { return err("blank image"); }
+    }
+    let small = qr.image(qr.encode(b"small", "L")?, 0, 1, false)?;
+    if qr.read(small)? != ["small"] { return err("unbordered symbol"); }
+    if list_len(qr.read(raster.crop(small, 0, 0, 20, 21)?)?) != 0 { return err("too narrow"); }
+
+    let top = label("first")?;
+    let bottom = label("second")?;
+    let both = buf.concat(image_bytes(top), image_bytes(bottom));
+    let page = image_rgba(image_width(top), 2 * image_height(top), both)?;
+    if qr.read(page)? != ["first", "second"] { return err("scan order"); }
+    let tilted = shear(raster.rotate(shear(top)?, 90)?)?;
+    if qr.read(tilted)? != ["first"] { return err("skewed finder patterns"); }
+    let blurred = raster.resize(bottom, 87, 87, "gaussian")?;
+    if qr.read(blurred)? != ["second"] { return err("blurred edges"); }
+    ok(())
+}

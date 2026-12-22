@@ -55,13 +55,7 @@ def write_notices(compiled, package_dir="playground"):
             key = add_text(texts, path.read_text())
             notices.append(f"{path.relative_to(directory)} [{key}]")
         if not notices:
-            # This archive publishes the declaration at the top of the library.
-            if (name, version) != ("g2p", "1.1.0"):
-                raise ValueError(f"review the license for {name} {version}")
-            header = (directory / "src/lib.rs").read_text().split("\n\n", 1)[0]
-            if "Apache License" not in header:
-                raise ValueError("expected the g2p notice")
-            notices.append(header)
+            raise ValueError(f"review the license for {name} {version}")
         entries.append("\n".join([*lines, *notices]))
     rustc = subprocess.check_output(["rustc", "-V"], text=True).strip()
     prefix = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())

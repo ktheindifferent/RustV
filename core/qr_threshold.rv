@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Row-aligned words allow fast horizontal searches. One bit per pixel
+// keeps the scan independent of the size of the SDK's RGBA output.
+struct _Bitmap(int width, int height, int stride, list<int> ink);
+
+fn _threshold(int width, int height, bytes rgb) -> _Bitmap {
+    let stride = (width + 63) / 64;
+    let span = if width < 8 { 1 } else { width / 8 };
+    let mut ink = [0; height * stride];
+    let mut left = 0;
+    let mut right = 0;
+    for y in 0..height {
+        // Estimate the local light level along two opposing paths. The
+        // end of each pass feeds the next row at the same side.
+        let mut luma = list<int>();
+        let mut sums = list<int>();
+        for x in 0..width {
+            let at = 3 * (y * width + x);
+            let value = (2126 * byte_at(rgb, at) + 7152 * byte_at(rgb, at + 1)
+                + 722 * byte_at(rgb, at + 2)) / 10000;
+            push(luma, value);
+            left = left * (span - 1) / span + value;
+            push(sums, left);
+        }
+        let mut word = 0;
+        for offset in 0..width {
+            let x = width - 1 - offset;
+            let value = luma[x];
+            right = right * (span - 1) / span + value;
+            word = word << 1;
+            // Pure black remains ink at an unbordered image edge.
+            if value == 0 || value < (sums[x] + right) * 95 / (200 * span) { word = word | 1; }
+            if x % 64 == 0 {
+                list_replace(ink, y * stride + x / 64, word);
+                word = 0;
+            }
+        }
+        let swap = left;
+        left = right;
+        right = swap;
+    }
+    _Bitmap(width, height, stride, ink)
+}
+
+fn _black(_Bitmap map, int x, int y) -> bool {
+    if x >= map.width || y >= map.height { return false; }
+    ((map.ink[y * map.stride + x / 64] >> (x % 64)) & 1) != 0
+}

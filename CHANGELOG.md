@@ -72,7 +72,7 @@
 
 ### Changed
 
-- [QR encoding, rendering and decoding](docs/api/qr.md) now use the same RustV code in the native SDK and playground. The reader recovers damaged version 21 symbols using the same alignment positions as the encoder. Image, SVG and terminal output retain the existing margins, scale and inversion rules. Rust hosts that import `qrcode` should declare it in their own Cargo manifest.
+- [QR encoding, rendering, detection and decoding](docs/api/qr.md) now use the same RustV code in the native SDK and playground. The reader follows tilted and reflected grids and uses the encoder’s alignment positions to recover damaged version 21 symbols. Rust hosts that import `qrcode` or `rqrr` should declare them in their own Cargo manifest.
 
 - All six [usage-string parser functions](docs/api/docopt.md) now use RustV in the native SDK and playground. Unicode short options can take attached values without a panic. Rust hosts that import `docopt`, `lazy_static` or `strsim` 0.10 should declare them in their own Cargo manifest.
 

@@ -43,15 +43,22 @@ scaling. The last terminal row has an unused lower half even on a light
 background. Run `python3 tests/qr.py` and `python3 tests/docs.py` to check
 the native and browser fixtures.
 
-The [QR adapter](../stdlib/modules/qr.rs) uses `rqrr` to locate and sample
-grids. Read each grid in row-major order. `core/qr_decode.rv` reuses
-the encoder's format bits and data positions. `core/qr_repair.rv` restores
-interleaved blocks and verifies every corrected syndrome. Retry a reflected
-grid on format or block failure before interpreting payloads. The version
-21 case in `tests/qr_read.rv` needs an alignment center at 94, as in the
-encoder, to recover a partially erased message.
+The [QR adapter](../stdlib/modules/qr.rs) shares the immutable RGB plane
+from `bootstrap/texture.rs`. `core/qr_threshold.rv` applies a two-way moving
+average and stores one bit per pixel. The finder traces four-connected
+contours along pixel boundaries. Keep centers on this coordinate system
+so a single-pixel module covers the interval from 0 to 1. The spatial
+index in `core/qr_groups.rv` limits each arm of a possible symbol to two
+neighbors. `core/qr_project.rv` uses timing lines to choose a size, then
+alignment marks to refine the projection. Check skew, blur, scan order
+and unbordered images with `build/rustv1 run tests/qr_scan.rv`.
 
-Update `rqrr` in both `stdlib/modules/Cargo.toml` and `playground/Cargo.toml` so their lockfiles both use [a corrected version of `lru`](https://rustsec.org/advisories/RUSTSEC-2026-0002.html). Follow the [mirror update procedure](../stdlib/vendor/README.md#updating-the-mirror), then run `make compiler docs`, `build/rustv1 run tests/qr.rv` and `python3 tests/docs.py`.
+`core/qr_decode.rv` reuses the encoder's format bits and data positions.
+`core/qr_repair.rv` restores interleaved blocks and verifies every corrected
+syndrome. Retry a reflected grid on format or block failure before
+interpreting payloads. The version 21 case in `tests/qr_read.rv` needs
+an alignment center at 94, as in the encoder, to recover a partially
+erased message.
 
 ## Integer arithmetic
 

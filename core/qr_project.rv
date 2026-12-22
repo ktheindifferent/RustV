@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+
+// Coordinates start at the center of the top left finder. The other
+// two centers are at (gap, 0) and (0, gap), measured in modules.
+copy struct _Frame(_Point origin, _Point across, _Point down, f64 gap, f64 skew_x, f64 skew_y);
+
+fn _project(_Frame frame, f64 x, f64 y) -> _Point {
+    let z = frame.gap + frame.skew_x * x + frame.skew_y * y;
+    let dx = (1f64 + frame.skew_x) * x / z;
+    let dy = (1f64 + frame.skew_y) * y / z;
+    _sum(frame.origin, _sum(_times(frame.across, dx), _times(frame.down, dy)))
+}
+
+fn _spot(_Bitmap map, _Point point) -> bool {
+    let some(x) = math.floor_int(point.x) else { return false; };
+    let some(y) = math.floor_int(point.y) else { return false; };
+    _black(map, x, y)
+}
+
+// Estimate the distance in modules along an edge from the projected
+// widths at both ends. A projective line has a varying scale, with
+// geometric mean equal to the average scale over that edge.
+fn _extent(_Marker marker, _Point axis) -> f64 {
+    let mut sum = 0f64;
+    for corner in marker.corners {
+        sum += math.abs64(_dot(_delta(corner, marker.center), axis));
+    }
+    sum / (2f64 * _squared(axis))
+}
+
+fn _estimate(_Marker origin, _Marker right, _Marker bottom) -> option<_Frame> {
+    let x = _delta(right.center, origin.center);
+    let y = _delta(bottom.center, origin.center);
+    let cross = _cross(x, y);
+    if cross <= 0f64 || cross * cross < 0.69f64 * _squared(x) * _squared(y) {
+        return none();
+    }
+    let a = _extent(origin, x);
+    let b = _extent(right, x);
+    let c = _extent(origin, y);
+    let d = _extent(bottom, y);
+    if a <= 0f64 || b <= 0f64 || c <= 0f64 || d <= 0f64 { return none(); }
+    let horizontal = 7f64 / math.sqrt64(a * b);
+    let vertical = 7f64 / math.sqrt64(c * d);
+    let gap = (horizontal + vertical) * 0.5f64;
+    if gap < 10f64 || gap > 210f64 ||
+        math.abs64(horizontal - vertical) > 0.3f64 * gap { return none(); }
+    // Area under a planar projection is inversely proportional to
+    // the cube of the homogeneous denominator.
+    let sx = math.pow64(origin.pitch / right.pitch, 2f64 / 3f64) - 1f64;
+    let sy = math.pow64(origin.pitch / bottom.pitch, 2f64 / 3f64) - 1f64;
+    if sx < -0.48f64 || sx > 0.9f64 || sy < -0.48f64 || sy > 0.9f64 ||
+        sx + sy < -0.7f64 { return none(); }
+    some(_Frame(origin.center, x, y, gap, sx, sy))
+}
+
+fn _timing(_Bitmap map, _Frame frame, int gap, bool horizontal) -> int {
+    let mut mistakes = 0;
+    for i in 5..gap - 4 {
+        let v = math.real(i);
+        let point = if horizontal { _project(frame, v, 3f64) } else { _project(frame, 3f64, v) };
+        if _spot(map, point) != (i % 2 == 1) { mistakes += 1; }
+    }
+    mistakes
+}
+
+// Moving one perspective coefficient by 1 / gap shifts the middle of
+// its timing line by about a quarter module while fixing its ends.
+fn _tune(_Bitmap map, mut _Frame frame, int gap, bool horizontal) -> (_Frame, int) {
+    let mut best = frame;
+    let mut errors = _timing(map, frame, gap, horizontal);
+    let mut step = 1f64 / frame.gap;
+    let start = if horizontal { frame.skew_x } else { frame.skew_y };
+    while errors != 0 && step <= 0.15f64 {
+        for offset in [step, -step] {
+            if horizontal { frame.skew_x = start + offset; }
+            else { frame.skew_y = start + offset; }
+            if frame.skew_x + frame.skew_y < -0.7f64 { continue; }
+            let count = _timing(map, frame, gap, horizontal);
+            if count < errors {
+                best = frame;
+                errors = count;
+            }
+        }
+        step += 1f64 / frame.gap;
+    }
+    (best, errors)
+}
+
+copy struct _Fit(_Frame frame, int version, f64 cost);
+
+fn _fit(_Bitmap map, _Frame guess) -> option<_Fit> {
+    let mut best = _Fit(guess, 0, 1f64);
+    for version in 1..41 {
+        let gap = version * 4 + 10;
+        let error = math.abs64(math.real(gap) - guess.gap) / guess.gap;
+        if error > 0.16f64 || error * 0.4f64 >= best.cost { continue; }
+        let mut frame = guess;
+        frame.gap = math.real(gap);
+        let (along, x_errors) = _tune(map, frame, gap, true);
+        if x_errors * 3 > gap - 9 { continue; }
+        let (tuned, y_errors) = _tune(map, along, gap, false);
+        if y_errors * 3 > gap - 9 { continue; }
+        let cost = math.real(x_errors + y_errors) / math.real(2 * (gap - 9)) + error * 0.4f64;
+        if cost < best.cost { best = _Fit(tuned, version, cost); }
+    }
+    if best.cost > 0.24f64 { return none(); }
+    some(best)
+}
+
+// Check the concentric 5 by 5 alignment marks. Unlike the timing lines,
+// these constrain the far side of the symbol in both directions.
+copy struct _Probe(f64 x, f64 y, bool ink);
+
+fn _alignment(int version) -> list<_Probe> {
+    let centers = _centers(version);
+    let last = version * 4 + 10;
+    let mut probes = list<_Probe>();
+    for y in centers {
+        for x in centers {
+            if x == 6 || y == 6 { continue; }
+            if x != last && y != last { continue; }
+            for dy in 0..5 {
+                for dx in 0..5 {
+                    let dark = _ring(dx, dy, 2) != 1;
+                    push(probes, _Probe(math.real(x + dx - 5), math.real(y + dy - 5), dark));
+                }
+            }
+        }
+    }
+    probes
+}
+
+fn _misses(_Bitmap map, _Frame frame, list<_Probe> probes, int limit) -> int {
+    let mut count = 0;
+    for test in probes {
+        if _spot(map, _project(frame, test.x, test.y)) != test.ink {
+            count += 1;
+            if count >= limit { break; }
+        }
+    }
+    count
+}
+
+fn _calibrate(_Bitmap map, _Fit fit) -> _Frame {
+    let probes = _alignment(fit.version);
+    let mut best = fit.frame;
+    let mut errors = _misses(map, best, probes, list_len(probes));
+    if errors == 0 { return best; }
+    for step in [0.5f64, 0.125f64] {
+        let origin = best;
+        let mut offsets = [0f64];
+        let count = if step == 0.5f64 { 8 } else { 3 };
+        for i in 1..count + 1 {
+            let value = math.real(i) * step / origin.gap;
+            push(offsets, value);
+            push(offsets, -value);
+        }
+        for x in offsets {
+            for y in offsets {
+                let mut frame = origin;
+                frame.skew_x += x;
+                frame.skew_y += y;
+                if frame.skew_x + frame.skew_y < -0.7f64 { continue; }
+                let n = _misses(map, frame, probes, errors);
+                if n < errors {
+                    best = frame;
+                    errors = n;
+                    if errors == 0 { return best; }
+                }
+            }
+        }
+    }
+    best
+}

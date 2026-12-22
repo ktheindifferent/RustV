@@ -91,10 +91,10 @@ def check_profile(driver, packs, work, env):
     headless = []
     for pack in packs:
         lines = (pack / "sdk.version").read_text(encoding="utf-8").splitlines()
-        excluded = ["docopt", "qrcode"]
+        excluded = ["docopt", "qrcode", "rqrr", "g2p", "g2gen", "g2poly", "lru"]
         if "headless" in lines:
             headless.append(pack)
-            excluded.extend(["image", "resvg", "rqrr", "rav1e"])
+            excluded.extend(["image", "resvg", "rav1e"])
         for crate in excluded:
             assert not list((pack / "stdlib-deps").glob(f"lib{crate}-*.rlib")), crate
         for name in ("librustv_lantern.rlib", "librustv_visual_check.rmeta", "librustv_visual_check.rlib"):

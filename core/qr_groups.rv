@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+
+// Index marker centers in 32-pixel squares. Each square contains the
+// head of a linked list of marker indices.
+struct _Index(int cols, int rows, list<int> heads, list<int> next, list<_Marker> marks);
+
+fn _tile(f64 coord) -> int { option_unwrap_or(math.floor_int(coord / 32f64), 0) }
+
+fn _index(_Bitmap map) -> _Index {
+    let marks = _finders(map);
+    let cols = (map.width + 31) / 32;
+    let rows = (map.height + 31) / 32;
+    let mut heads = [list_len(marks); cols * rows];
+    let mut next = list<int>();
+    for i in 0..list_len(marks) {
+        let point = marks[i].center;
+        let slot = _tile(point.y) * cols + _tile(point.x);
+        push(next, heads[slot]);
+        list_replace(heads, slot, i);
+    }
+    _Index(cols, rows, heads, next, marks)
+}
+
+// Rank neighbors separately along the four outward axes. Retaining a
+// second candidate lets the timing check reject a nearby unrelated mark.
+fn _neighbors(_Index index, int source, list<bool> used) -> list<int> {
+    let origin = index.marks[source];
+    let count = list_len(index.marks);
+    let mut ids = [count; 8];
+    let mut scores = [0f64; 8];
+    let mut axes = list<_Point>();
+    for i in 0..4 {
+        let midpoint = _times(_sum(origin.corners[i], origin.corners[(i + 1) % 4]), 0.5f64);
+        let axis = _delta(midpoint, origin.center);
+        let length = math.sqrt64(_squared(axis));
+        if length <= 0f64 { return ids; }
+        push(axes, _times(axis, 1f64 / length));
+    }
+    // The largest symbol has 170 modules between centers. Allow for
+    // perspective and unequal scale on the two axes.
+    let radius = origin.pitch * 360f64;
+    let first = _tile(origin.center.x - radius);
+    let top = _tile(origin.center.y - radius);
+    let end = _tile(origin.center.x + radius) + 1;
+    let bottom = _tile(origin.center.y + radius) + 1;
+    for y in top..bottom {
+        if y >= index.rows { break; }
+        for x in first..end {
+            if x >= index.cols { break; }
+            let mut cursor = index.heads[y * index.cols + x];
+            while cursor < count {
+                let id = cursor;
+                cursor = index.next[id];
+                if id == source || used[id] { continue; }
+                let other = index.marks[id];
+                if other.pitch < origin.pitch * 0.35f64 || other.pitch > origin.pitch * 3f64 {
+                    continue;
+                }
+                let delta = _delta(other.center, origin.center);
+                let length = _squared(delta);
+                if length < origin.pitch * other.pitch * 64f64 { continue; }
+                for direction in 0..4 {
+                    let along = _dot(delta, axes[direction]);
+                    if along <= 0f64 || along * along < 0.78f64 * length { continue; }
+                    let score = length + 24f64 * (length - along * along);
+                    let at = 2 * direction;
+                    if ids[at] == count || score < scores[at] {
+                        list_replace(ids, at + 1, ids[at]);
+                        list_replace(scores, at + 1, scores[at]);
+                        list_replace(ids, at, id);
+                        list_replace(scores, at, score);
+                    } else if ids[at + 1] == count || score < scores[at + 1] {
+                        list_replace(ids, at + 1, id);
+                        list_replace(scores, at + 1, score);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    ids
+}

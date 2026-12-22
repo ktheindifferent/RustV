@@ -136,13 +136,17 @@ fn unicode(Code code, int margin, bool invert) -> result<text> {
 }
 
 // Grid detection runs on the same worker as symbol and text decoding.
-host fn grids(image source) -> result<list<(int, bytes)>>;
+host fn rgb(image source) -> result<(int, int, bytes)>;
 host fn as_text(bytes data) -> result<text>;
 
 fn read_bytes(image source) -> result<list<bytes>> {
+    let (width, height, pixels) = rgb(source)?;
     let mut messages = list<bytes>();
-    for (width, cells) in grids(source)? {
-        push(messages, _decode(width, cells)?);
+    if width < 21 || height < 21 { return ok(messages); }
+    let map = _threshold(width, height, pixels);
+    for fit in _locate(map) {
+        let cells = _cells(map, fit);
+        push(messages, _decode(fit.version * 4 + 17, cells)?);
     }
     ok(messages)
 }

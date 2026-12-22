@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std math;
+
+fn _locate(_Bitmap map) -> list<_Fit> {
+    let index = _index(map);
+    let markers = index.marks;
+    let count = list_len(markers);
+    let mut used = [false; count];
+    let mut fits = list<_Fit>();
+    for i in 0..count {
+        if used[i] { continue; }
+        let mut chosen = none::<_Fit>();
+        let mut cost = 1f64;
+        let mut right = 0;
+        let mut bottom = 0;
+        let neighbors = _neighbors(index, i, used);
+        for arm in 0..8 {
+            let j = neighbors[arm];
+            if j == count { continue; }
+            let turn = (arm / 2 + 1) % 4;
+            for offset in 0..2 {
+                let k = neighbors[2 * turn + offset];
+                if k == count { continue; }
+                let some(frame) = _estimate(markers[i], markers[j], markers[k]) else { continue; };
+                let some(fit) = _fit(map, frame) else { continue; };
+                if fit.cost < cost {
+                    chosen = some(fit);
+                    cost = fit.cost;
+                    right = j;
+                    bottom = k;
+                }
+            }
+        }
+        let some(fit) = chosen else { continue; };
+        list_replace(used, i, true);
+        list_replace(used, right, true);
+        list_replace(used, bottom, true);
+        push(fits, fit);
+    }
+    fits
+}
+
+fn _cells(_Bitmap map, _Fit fit) -> bytes {
+    let width = 4 * fit.version + 17;
+    let frame = _calibrate(map, fit);
+    let mut cells = list<int>();
+    for y in 0..width {
+        for x in 0..width {
+            let p = _project(frame, math.real(x) - 3f64, math.real(y) - 3f64);
+            push(cells, if _spot(map, p) { 1 } else { 0 });
+        }
+    }
+    option_unwrap_or(buf.from_octets(cells), b"")
+}

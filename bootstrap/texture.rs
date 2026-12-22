@@ -13,6 +13,11 @@ impl Image {
         (self.width, self.height)
     }
 
+    /// Borrow the packed RGB plane without allocating a second full image.
+    pub fn rgb_bytes(&self) -> Arc<[u8]> {
+        self.rgb.clone()
+    }
+
     fn check_region(&self, [x, y, w, h]: [usize; 4]) -> Result<(), String> {
         if w == 0 || h == 0 || x > self.width || y > self.height
             || w > self.width - x || h > self.height - y
