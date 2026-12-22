@@ -84,5 +84,30 @@ fn main() -> result<unit> {
     if let ok(c) = color.paint("x", none(), none(), "other", false, false, false) {
         return err("invalid terminal mode");
     }
+    for pair in [("#abc", "#aabbcc"), ("abc4", "#aabbcc44"), ("gray(50%)", "#808080"),
+                 ("255, 128, 0", "#ff8000"), ("hsla(.5turn 100% 50% 25%)", "#00ffff40"),
+                 ("CIELab(60 -10 20)", "#8c956d"), ("OkLab(0.3 0 0)", "#2e2e2e"),
+                 ("OKLCH(.6 0.1 200grad)", "#239382"), ("lch(20 30 1rad)", "#4d2609"),
+                 ("ansi_8bit(3)", "#808000"), ("hsl(123° 60% 30%)", "#1f7a23"),
+                 ("rgb(NaN,0,0)", "#ff0000"), ("0 1e500 0", "#00ff00"),
+                 ("rgb(4.5,2.5,1.5,.23)", "#0503023b"), ("  TeAL\t", "#008080")] {
+        let (source, expected) = pair;
+        if color.hex(color.parse(source)?) != expected { return err("parse " + source); }
+    }
+    for bad in ["", "#ab", "🍎", "RGB(1,2,3)", "rgb(1,2,3,)", "1,,3", "1% 2% 3", "(1 2 3)",
+                "rgb(1 2 3 4 5)", "hsl(1 50% 90)", "gray(-0.1)", "ansi_8bit(256)", "lab(1.2.3 4 5)"] {
+        let err(reason) = color.parse(bad) else { return err("accepted " + bad); };
+        if reason != "invalid color: " + bad { return err("changed error"); }
+    }
+    for pair in [("hex", "143f8580"), ("RGB", "rgba(20,63,133,0.502)"),
+                 ("rgb-float", "rgba(0.078,0.247,0.522,0.502)"), ("hsl", "hsla(217,73.9%,30.0%,0.502)"),
+                 ("hsv", "hsva(217,85.0%,52.2%,0.502)"), ("Lab", "Lab(28,13,-43,0.502)"),
+                 ("lch", "LCh(28,45,287,0.502)"), ("oklab", "OkLab(0.3823,-0.0222,-0.1250,0.502)"),
+                 ("oklch", "OkLCh(0.3823,0.1269,259.9433,0.502)"), ("cmyk", "cmyk(85,53,0,48)")] {
+        let (model, expected) = pair;
+        if color.format(paint, model, true)? != expected { return err("format " + model); }
+    }
+    if color.format(paint, "rgb", false)? != "rgba(20, 63, 133, 0.502)" { return err("spacing"); }
+    if let ok(c) = color.format(paint, "xyz", false) { return err("unsupported format"); }
     ok(())
 }

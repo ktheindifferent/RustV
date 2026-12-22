@@ -51,8 +51,10 @@ Keep CSS names ordered by thousandths of a CIEDE2000 unit and fixed
 terminal entries by whole units. Ship `core/LICENSE.color.txt` with
 the SDK, exported toolchains, application bundles and web notices.
 
-The Rust adapter in `stdlib/modules/color.rs` still exchanges HSL values
-with the parser and palette functions in `pastel`. Preserve hue when
+Use `core/color_parse.rv` and `core/color_format.rv` for the text
+interface. Preserve spacing, hue units, rounding and optional alpha.
+Neither WebAssembly graph needs `pastel`. Only the random and distinct
+palette adapters in `stdlib/modules/color.rs` still use it. Preserve hue when
 desaturating. Compare 8-bit RGB and the original alpha for equality.
 Run `python3 tests/color_core.py` for the shared program and opaque
 fields. `tests/docs_worker.cjs` also runs it in the browser worker.

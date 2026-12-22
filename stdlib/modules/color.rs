@@ -2,131 +2,121 @@
 //! Colors for terminal output, textures and Lantern frames. Keep the source
 //! color until conversion to a specific display format is requested.
 use super::RvList;
-pub use pastel::Color as Value;
-use pastel::Format;
-
 include!(concat!(env!("RUSTV_CORE_DIR"), "/color.rs"));
 
-// Preserve the original HSL and alpha coordinates across calls to
-// operations which still share the parser's native value.
-fn coordinates(value: Value) -> rustv::rv_Value {
-    let c = value.to_hsla();
-    rustv::rv_Value(c.h, c.s, c.l, c.alpha)
+/// Equality uses displayed RGB bytes but keeps the original alpha.
+#[derive(Clone, Copy)]
+pub struct Value(rustv::rv_Value);
+
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        rustv::rv__equal(self.0, other.0)
+    }
 }
 
-fn color(value: rustv::rv_Value) -> Value {
-    Value::from_hsla(value.p_h, value.p_s, value.p_l, value.p_a)
+impl std::fmt::Debug for Value {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let rgb = rustv::rv_format(self.0, "rgb".to_string(), true).map_err(|_| std::fmt::Error)?;
+        write!(f, "Color::from_{rgb}")
+    }
+}
+
+impl std::fmt::Display for Value {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let v = self.0;
+        write!(f, "hsl({}, {}, {})", v.p_h, v.p_s, v.p_l)
+    }
 }
 
 pub async fn rv_parse(text: String) -> Result<Value, String> {
-    text.parse().map_err(|_| format!("invalid color: {text}"))
+    rustv::rv_parse(text).map(Value)
 }
 
 pub async fn rv_rgb(red: u64, green: u64, blue: u64) -> Value {
-    color(rustv::rv_rgb(red, green, blue))
+    Value(rustv::rv_rgb(red, green, blue))
 }
 
 pub async fn rv_gray(lightness: f64) -> Value {
-    color(rustv::rv_gray(lightness))
+    Value(rustv::rv_gray(lightness))
 }
 
 pub async fn rv_from_rgb(rgb: u64) -> Value {
-    color(rustv::rv_from_rgb(rgb))
+    Value(rustv::rv_from_rgb(rgb))
 }
 
 pub async fn rv_from_rgba(rgba: u64) -> Value {
-    color(rustv::rv_from_rgba(rgba))
+    Value(rustv::rv_from_rgba(rgba))
 }
 
 pub async fn rv_packed(value: Value) -> u64 {
-    rustv::rv_packed(coordinates(value))
+    rustv::rv_packed(value.0)
 }
 
 pub async fn rv_packed_rgba(value: Value) -> u64 {
-    rustv::rv_packed_rgba(coordinates(value))
+    rustv::rv_packed_rgba(value.0)
 }
 
 pub type Components = rustv::rv_Components;
 
 pub async fn rv_components(value: Value, space: String) -> Result<Components, String> {
-    rustv::rv_components(coordinates(value), space)
+    rustv::rv_components(value.0, space)
 }
 
 pub async fn rv_make(space: String, x: f64, y: f64, z: f64, alpha: f64) -> Result<Value, String> {
-    rustv::rv_make(space, x, y, z, alpha).map(color)
+    rustv::rv_make(space, x, y, z, alpha).map(Value)
 }
 
 pub async fn rv_hex(value: Value) -> String {
-    rustv::rv_hex(coordinates(value))
+    rustv::rv_hex(value.0)
 }
 
 pub async fn rv_format(value: Value, space: String, compact: bool) -> Result<String, String> {
-    let style = if compact {
-        Format::NoSpaces
-    } else {
-        Format::Spaces
-    };
-    Ok(match space.to_ascii_lowercase().as_str() {
-        "hex" => value.to_rgb_hex_string(!compact),
-        "rgb" => value.to_rgb_string(style),
-        "rgb-float" => value.to_rgb_float_string(style),
-        "hsl" => value.to_hsl_string(style),
-        "hsv" => value.to_hsv_string(style),
-        "lab" => value.to_lab_string(style),
-        "lch" => value.to_lch_string(style),
-        "oklab" => value.to_oklab_string(style),
-        "oklch" => value.to_oklch_string(style),
-        "cmyk" => value.to_cmyk_string(style),
-        _ => return Err(format!("unknown color format: {space}")),
-    })
+    rustv::rv_format(value.0, space, compact)
 }
 
 pub async fn rv_luminance(value: Value) -> f64 {
-    rustv::rv_luminance(coordinates(value))
+    rustv::rv_luminance(value.0)
 }
 pub async fn rv_brightness(value: Value) -> f64 {
-    rustv::rv_brightness(coordinates(value))
+    rustv::rv_brightness(value.0)
 }
 pub async fn rv_contrast(first: Value, second: Value) -> f64 {
-    rustv::rv_contrast(coordinates(first), coordinates(second))
+    rustv::rv_contrast(first.0, second.0)
 }
 pub async fn rv_text_color(background: Value) -> Value {
-    color(rustv::rv_text_color(coordinates(background)))
+    Value(rustv::rv_text_color(background.0))
 }
 pub async fn rv_composite(backdrop: Value, source: Value) -> Value {
-    color(rustv::rv_composite(
-        coordinates(backdrop),
-        coordinates(source),
-    ))
+    Value(rustv::rv_composite(backdrop.0, source.0))
 }
 pub async fn rv_rotate(value: Value, degrees: f64) -> Value {
-    color(rustv::rv_rotate(coordinates(value), degrees))
+    Value(rustv::rv_rotate(value.0, degrees))
 }
 pub async fn rv_complement(value: Value) -> Value {
-    color(rustv::rv_complement(coordinates(value)))
+    Value(rustv::rv_complement(value.0))
 }
 pub async fn rv_grayscale(value: Value) -> Value {
-    color(rustv::rv_grayscale(coordinates(value)))
+    Value(rustv::rv_grayscale(value.0))
 }
 pub async fn rv_lighten(value: Value, amount: f64) -> Value {
-    color(rustv::rv_lighten(coordinates(value), amount))
+    Value(rustv::rv_lighten(value.0, amount))
 }
 pub async fn rv_darken(value: Value, amount: f64) -> Value {
-    color(rustv::rv_darken(coordinates(value), amount))
+    Value(rustv::rv_darken(value.0, amount))
 }
 pub async fn rv_saturate(value: Value, amount: f64) -> Value {
-    color(rustv::rv_saturate(coordinates(value), amount))
+    Value(rustv::rv_saturate(value.0, amount))
 }
 pub async fn rv_desaturate(value: Value, amount: f64) -> Value {
-    color(rustv::rv_desaturate(coordinates(value), amount))
+    Value(rustv::rv_desaturate(value.0, amount))
 }
 
 pub async fn rv_simulate(value: Value, kind: String) -> Result<Value, String> {
-    rustv::rv_simulate(coordinates(value), kind).map(color)
+    rustv::rv_simulate(value.0, kind).map(Value)
 }
 
 pub async fn rv_distance(first: Value, second: Value, metric: String) -> Result<f64, String> {
-    rustv::rv_distance(coordinates(first), coordinates(second), metric)
+    rustv::rv_distance(first.0, second.0, metric)
 }
 
 #[derive(Clone)]
@@ -142,7 +132,7 @@ fn names(items: rustv::RvList<rustv::rv_Named>) -> RvList<Named> {
             .into_iter()
             .map(|item| Named {
                 p_name: item.p_name,
-                p_value: color(item.p_value),
+                p_value: Value(item.p_value),
             })
             .collect(),
     )
@@ -153,7 +143,7 @@ pub async fn rv_named() -> RvList<Named> {
 }
 
 pub async fn rv_nearest(value: Value, limit: u64) -> RvList<Named> {
-    names(rustv::rv_nearest(coordinates(value), limit))
+    names(rustv::rv_nearest(value.0, limit))
 }
 
 pub async fn rv_mix(
@@ -162,26 +152,26 @@ pub async fn rv_mix(
     amount: f64,
     space: String,
 ) -> Result<Value, String> {
-    rustv::rv_mix(coordinates(first), coordinates(second), amount, space).map(color)
+    rustv::rv_mix(first.0, second.0, amount, space).map(Value)
 }
 
 pub type Gradient = rustv::rv_Gradient;
 
 pub async fn rv_gradient(colors: RvList<Value>, space: String) -> Result<Gradient, String> {
-    let values = colors.elements().map(coordinates).collect();
+    let values = colors.elements().map(|v| v.0).collect();
     rustv::rv_gradient(rustv::RvList::new(values), space)
 }
 
 pub async fn rv_sample(gradient: Gradient, position: f64) -> Result<Value, String> {
-    rustv::rv_sample(gradient, position).map(color)
+    rustv::rv_sample(gradient, position).map(Value)
 }
 
 pub async fn rv_ansi_index(value: Value) -> u64 {
-    rustv::rv_ansi_index(coordinates(value))
+    rustv::rv_ansi_index(value.0)
 }
 
 pub async fn rv_ansi(value: Value, truecolor: bool) -> String {
-    rustv::rv_ansi(coordinates(value), truecolor)
+    rustv::rv_ansi(value.0, truecolor)
 }
 
 pub async fn rv_paint(
@@ -195,13 +185,19 @@ pub async fn rv_paint(
 ) -> Result<String, String> {
     rustv::rv_paint(
         text,
-        fg.map(coordinates),
-        bg.map(coordinates),
+        fg.map(|v| v.0),
+        bg.map(|v| v.0),
         mode,
         bold,
         italic,
         underline,
     )
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn swatch(color: pastel::Color) -> Value {
+    let c = color.to_hsla();
+    Value(rustv::rv_Value(c.h, c.s, c.l, c.alpha))
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -214,6 +210,7 @@ pub async fn rv_random(strategy: String) -> Result<Value, String> {
         "lch_hue" => Ok(strategies::UniformHueLCh.generate()),
         _ => Err(format!("unknown random color strategy: {strategy}")),
     }
+    .map(swatch)
 }
 
 #[derive(Clone)]
@@ -254,7 +251,10 @@ pub fn rv_distinct(
             _ => return Err(format!("unknown distance metric: {metric}")),
         };
         let mut steps = Vec::new();
-        let mut colors: Vec<_> = fixed.elements().collect();
+        let mut colors: Vec<_> = fixed
+            .elements()
+            .map(|Value(v)| pastel::Color::from_hsla(v.p_h, v.p_s, v.p_l, v.p_a))
+            .collect();
         let minimum = if colors.len() == count as usize {
             let mut minimum = f64::INFINITY;
             for (i, value) in colors.iter().enumerate() {
@@ -279,7 +279,9 @@ pub fn rv_distinct(
                             p_minimum: distances.min_closest_distance,
                             p_first: distances.closest_pair.0 as u64,
                             p_second: distances.closest_pair.1 as u64,
-                            p_colors: RvList::new(step.colors.clone()),
+                            p_colors: RvList::new(
+                                step.colors.iter().cloned().map(swatch).collect(),
+                            ),
                         });
                     }
                 });
@@ -288,7 +290,7 @@ pub fn rv_distinct(
         };
         distinct::rearrange_sequence(&mut colors, metric);
         Ok(Palette {
-            p_colors: RvList::new(colors),
+            p_colors: RvList::new(colors.into_iter().map(swatch).collect()),
             p_minimum: minimum,
             p_history: RvList::new(steps),
         })

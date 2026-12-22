@@ -71,7 +71,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     digests = ("digest_blocks", "sha1", "sha1_api", "uuid_digest", "sha256", "sha256_api")
     translate("digests", [ROOT / "core" / (name + ".rv") for name in digests], "emit-sync")
     translate("http_retry", [ROOT / "core/calendar.rv", ROOT / "core/http_retry.rv"], "emit-sync")
-    colors = ("color", "color_spaces", "color_gradient", "color_distance", "color_names", "color_terminal")
+    colors = ("color", "color_spaces", "color_gradient", "color_distance", "color_names", "color_terminal", "color_parse", "color_format")
     translate("color", [ROOT / "core" / (name + ".rv") for name in colors], "emit-sync")
     translate("bytes", [ROOT / "core/bytes.rv"], "emit-sync")
     translate("checksum", [ROOT / "core/checksum.rv"], "emit-sync", "--slices")

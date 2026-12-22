@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+use std text as utf8;
+
+fn _ink(f64 light, f64 key, f64 peak) -> text {
+    if peak == 0f64 { return "0"; }
+    utf8.decimal(math.round64((1f64 - light - key) / peak * 100f64))
+}
+
+fn _cmyk(Value value, text sep) -> text {
+    let rgb = _components(value, _Space::RGB);
+    let r = rgb.first / 255f64;
+    let g = rgb.second / 255f64;
+    let b = rgb.third / 255f64;
+    let peak = math.max64(r, math.max64(g, b));
+    let key = 1f64 - peak;
+    let inks = [_ink(r, key, peak), _ink(g, key, peak), _ink(b, key, peak),
+                utf8.decimal(math.round64(key * 100f64))];
+    "cmyk(" + text_join(inks, sep) + ")"
+}
+
+fn format(Value value, text space, bool compact) -> result<text> {
+    let code = utf8.ascii_lower(space);
+    let sep = if compact { "," } else { ", " };
+    if code == "hex" {
+        let label = hex(value);
+        if compact { return ok(option_unwrap_or(utf8.strip_prefix(label, "#"), label)); }
+        return ok(label);
+    }
+    if code == "cmyk" { return ok(_cmyk(value, sep)); }
+    let mut tag = match code {
+        "rgb" | "rgb-float" { "rgb" }
+        "hsl" | "hsv" { code }
+        "lab" { "Lab" }
+        "lch" { "LCh" }
+        "oklab" { "OkLab" }
+        "oklch" { "OkLCh" }
+        _ { return err("unknown color format: " + space); }
+    };
+    let c = components(value, code)?;
+    let x = c.first;
+    let y = c.second;
+    let z = c.third;
+    let mut fields = match code {
+        "rgb" { [f"{x:.0}", f"{y:.0}", f"{z:.0}"] }
+        "rgb-float" { [f"{x:.3}", f"{y:.3}", f"{z:.3}"] }
+        "hsl" | "hsv" {
+            let saturation = y * 100f64;
+            let level = z * 100f64;
+            [f"{x:.0}", f"{saturation:.1}%", f"{level:.1}%"]
+        }
+        "lab" | "lch" { [f"{x:.0}", f"{y:.0}", f"{z:.0}"] }
+        _ { [f"{x:.4}", f"{y:.4}", f"{z:.4}"] }
+    };
+    // Unlike the fixed-precision components, alpha has at most three
+    // places. Keep an explicit alpha even when rounding gives one.
+    if value.a != 1f64 {
+        if tag == "rgb" || tag == "hsl" || tag == "hsv" { tag += "a"; }
+        push(fields, utf8.decimal(math.round64(value.a * 1000f64) / 1000f64));
+    }
+    ok(tag + "(" + text_join(fields, sep) + ")")
+}

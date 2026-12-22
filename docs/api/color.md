@@ -26,7 +26,7 @@ rgb(0,128,128)
 
 ### `color.parse`
 
-Read a named, hexadecimal or functional color spelling. Accepted forms include `teal`, `#abc`, `#11223380`, `rgb(10, 20, 30)` and `hsl(120, 60%, 45%)`. Unrecognized text returns an error.
+Read a named, hexadecimal or functional color spelling. Accepted forms include `teal`, `#abc`, `#11223380`, `rgb(10, 20, 30)` and `hsl(120, 60%, 45%)`. For HSL, HSV and LCh angles, use degrees, `rad`, `grad` or `turn`. For example, `hsla(.5turn 100% 50% 25%)` is translucent cyan. Unrecognized text returns an error.
 
 ### `color.hex`
 

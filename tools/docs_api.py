@@ -135,6 +135,8 @@ def rustv_sources():
     yield "color", ROOT / "core/color_distance.rv"
     yield "color", ROOT / "core/color_names.rv"
     yield "color", ROOT / "core/color_terminal.rv"
+    yield "color", ROOT / "core/color_parse.rv"
+    yield "color", ROOT / "core/color_format.rv"
     yield "uuid", ROOT / "core/uuid_native.rv"
     yield "encoding", ROOT / "core/sha1_api.rv"
     yield "encoding", ROOT / "core/sha256_api.rv"
