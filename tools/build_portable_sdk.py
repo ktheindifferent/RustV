@@ -56,7 +56,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("scanner", sorted((ROOT / "compiler").glob("*.rv")), "emit-sync", "--inline")
     calendar = [ROOT / "core/calendar.rv", ROOT / "core/utc.rv"]
     translate("file_time", calendar, "emit-sync")
-    translate("file_identity", [ROOT / "core/file_identity.rv"], "emit-sync")
+    for name in ("file_identity", "tree_walk"):
+        translate(name, [ROOT / "core" / (name + ".rv")], "emit-sync")
     for name in ("algorithms", "binary", "collections", "csv", "cuid", "editing", "encoding", "geo", "glob", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "object_id", "option", "parallel", "pcm", "random", "random_native", "ranges",
                  "resample", "result", "stats", "stats_table", "streams", "task", "terminal", "test", "time", "toml", "tween", "unicode", "url", "uuid", "uuid_native"):
         sources = [ROOT / "core" / (name + ".rv")]

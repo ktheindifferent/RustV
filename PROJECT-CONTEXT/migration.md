@@ -169,7 +169,24 @@ identity and changing the path remain separate filesystem operations.
 Run `python3 tests/file_ops.py` after building all three stages and
 [check the package guards](library.md#temporary-files-and-directories).
 The portable workflow sets `RUSTV_CORE_DIR` to the host's generated
-sources for the package tests. `walkdir` still needs the archive.
+sources for the package tests.
+
+### Walking directory trees
+
+`core/tree_walk.rv` replaces direct uses of `walkdir` in `directory_tree`
+and `fs.copy_tree`. Traverse in native order, parent first. Rebind with
+`cursor = _advance(cursor)` so the stack can move intact. At ten open
+streams, buffer the oldest ancestor's remaining entries and errors before
+descending. The package counts a failed observation against the batch
+limit and reports completion only after reading past the last entry.
+Copies stop on the first error. RustV enforces both copy limits and
+counts files, folders and bytes. The host checks each path and transfers
+the file data. The locked `jni` and `notify` dependencies still require
+`walkdir`, which uses `same-file`.
+
+Run [the package tests](library.md#recursive-directory-traversal) for
+deep traversal, links and exact batch boundaries. `python3 tests/file_ops.py`
+also checks rejection of a Unix source link with trailing separators.
 
 ### Timestamps
 

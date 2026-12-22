@@ -28,8 +28,8 @@ fn main() -> result<unit> {
 
 ### `directory_tree.open`
 
-Open a native directory path on a worker. A missing path, a regular file or a final symbolic link returns an error. Errors encountered during traversal increment `skipped`. Nested symbolic links are reported as entries but never traversed. The reader does not take a snapshot. Concurrent filesystem changes may affect later batches.
+Open a native directory path on a worker. A missing path, a regular file or a final symbolic link returns an error. Errors encountered during traversal increment `skipped`. Nested symbolic links and Windows reparse points are reported as links and left unexpanded. The reader does not take a snapshot. Concurrent filesystem changes may affect later batches.
 
 ### `directory_tree.next`
 
-Pass a limit from 1 to 4096. Entries include the root at depth zero. Each batch counts failed traversal observations in `skipped`. Check `finished` even when `entries` is empty. If the final entry exactly fills a batch, one more call observes the end. Copies of the reader share one cursor, and a new reader starts again.
+Pass a limit from 1 to 4096. Entries include the root at depth zero. Each batch counts failed traversal observations in `skipped`. Check `finished` even when `entries` is empty. If the final entry exactly fills a batch, one more call observes the end. Copies of the reader share one cursor, and a new reader starts again. A reader keeps at most ten directory streams open. On deeper paths it saves unread siblings in memory.

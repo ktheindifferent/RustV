@@ -358,6 +358,8 @@ pub mod process;
 
 pub mod bytes;
 
+#[path = "../tree_walk.rs"]
+mod tree_walk;
 mod fs_copy;
 mod fs_directory;
 #[path = "../file_identity.rs"]

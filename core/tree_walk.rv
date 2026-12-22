@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A pre-order walk in the filesystem's own order. Both clients use the
+// same cursor. A failed observation consumes one slot in a reader batch.
+use host;
+
+struct Node(path name, bool folder, bool regular, bool link);
+host fn label(path name) -> text;
+host fn status(path name) -> result<Node>;
+host fn open_folder(path name) -> result<host.Reader>;
+host fn child(host.Reader reader) -> result<option<Node>>;
+
+enum Layer {
+    Reading(host.Reader),
+    Buffered(list<result<Node>>, int),
+    Failure(text)
+}
+struct Walk(option<path> root, list<Layer> stack, int closed, result<option<Entry>> current);
+struct Entry(path name, int depth, text kind);
+struct Batch(list<Entry> entries, int skipped, bool finished);
+
+fn start(path name) -> result<Walk> {
+    let root = status(name)?;
+    if root.link || !root.folder {
+        return err("expected a directory that is not a symbolic link");
+    }
+    ok(Walk(some(name), list<Layer>(), 0, ok(none())))
+}
+
+// At most ten active directory streams. Before opening a deeper folder,
+// save the unread siblings of the oldest ancestor in their original order.
+fn _buffer(Layer layer) -> Layer {
+    let Layer::Reading(reader) = layer else { return layer; };
+    let mut items = list<result<Node>>();
+    loop {
+        match child(reader) {
+            err(reason) { push(items, err(reason)); }
+            ok(value) {
+                let some(entry) = value else { break; };
+                push(items, ok(entry));
+            }
+        }
+    }
+    Layer::Buffered(items, 0)
+}
+
+fn _descend(mut Walk state, path name) -> Walk {
+    if list_len(state.stack) - state.closed == 10 {
+        state.stack[state.closed] = _buffer(state.stack[state.closed]);
+        state.closed += 1;
+    }
+    let layer = match open_folder(name) {
+        ok(reader) { Layer::Reading(reader) }
+        err(reason) { Layer::Failure(reason) }
+    };
+    push(state.stack, layer);
+    state
+}
+
+fn _pull(Layer layer) -> (option<Layer>, result<option<Node>>) {
+    match layer {
+        Layer::Reading(reader) {
+            let item = child(reader);
+            if let ok(value) = item {
+                if is_none(value) { return (none(), ok(none())); }
+            }
+            (some(layer), item)
+        }
+        Layer::Buffered(items, index) {
+            if index == list_len(items) { return (none(), ok(none())); }
+            let item = match items[index] {
+                ok(node) { ok(some(node)) }
+                err(reason) { err(reason) }
+            };
+            (some(Layer::Buffered(items, index + 1)), item)
+        }
+        Layer::Failure(reason) { (none(), err(reason)) }
+    }
+}
+
+// Keep the result with the cursor. Rebinding the entire cursor lets the
+// compiler move the stack without copying it for each observed entry.
+fn _advance(mut Walk state) -> Walk {
+    let mut observed: result<option<Node>> = ok(none());
+    if let some(root) = state.root {
+        state.root = none();
+        observed = match status(root) {
+            ok(entry) { ok(some(entry)) }
+            err(reason) { err(reason) }
+        };
+    } else {
+        while let some(layer) = list_pop(state.stack) {
+            let (rest, item) = _pull(layer);
+            if let some(more) = rest {
+                push(state.stack, more);
+            } else if state.closed > list_len(state.stack) {
+                state.closed = list_len(state.stack);
+            }
+            if let ok(value) = item {
+                if is_none(value) { continue; }
+            }
+            observed = item;
+            break;
+        }
+    }
+    let node = match observed {
+        err(reason) {
+            state.current = err(reason);
+            return state;
+        }
+        ok(value) {
+            let some(entry) = value else {
+                state.current = ok(none());
+                return state;
+            };
+            entry
+        }
+    };
+    let depth = list_len(state.stack);
+    let kind = if node.link { "symlink" } else if node.folder { "directory" }
+        else if node.regular { "file" } else { "other" };
+    if kind == "directory" {
+        let name = node.name;
+        state = _descend(state, name);
+    }
+    state.current = ok(some(Entry(node.name, depth, kind)));
+    state
+}
+
+fn batch(mut Walk cursor, int limit) -> (Walk, result<Batch>) {
+    if limit == 0 || limit > 4096 {
+        return (cursor, err("directory tree batch limit must be between 1 and 4096"));
+    }
+    let mut entries = list<Entry>();
+    let mut skipped = 0;
+    for i in 0..limit {
+        cursor = _advance(cursor);
+        let item = cursor.current;
+        match item {
+            err(reason) { skipped += 1; }
+            ok(value) {
+                let some(entry) = value else {
+                    return (cursor, ok(Batch(entries, skipped, true)));
+                };
+                push(entries, entry);
+            }
+        }
+    }
+    // Only a read past the last entry establishes the end of the walk.
+    (cursor, ok(Batch(entries, skipped, false)))
+}
+
+fn copy_tree(path source, int maximum_entries, int maximum_bytes,
+    fn(path) -> result<unit> make_folder,
+    fn(path, int) -> result<int> copy_file) -> result<(int, int, int)> {
+    let mut cursor = start(source)?;
+    let mut files = 0;
+    let mut folders = 0;
+    let mut total = 0;
+    loop {
+        cursor = _advance(cursor);
+        let item = cursor.current;
+        let some(entry) = item? else { break; };
+        if entry.depth == 0 {
+            if entry.kind != "directory" { return err("copy source changed"); }
+            continue;
+        }
+        if files + folders >= maximum_entries { return err("copy exceeds entry limit"); }
+        if entry.kind == "directory" {
+            make_folder(entry.name)?;
+            folders += 1;
+        } else if entry.kind == "file" {
+            let remaining = maximum_bytes - total;
+            let size = copy_file(entry.name, remaining)?;
+            if size > remaining { return err("copy exceeds byte limit"); }
+            total += size;
+            files += 1;
+        } else {
+            let name = label(entry.name);
+            return err(f"cannot copy link or special file {name}");
+        }
+    }
+    ok((files, folders, total))
+}

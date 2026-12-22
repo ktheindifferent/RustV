@@ -306,11 +306,14 @@ for a public API guide. The full SDK collects all workspace packages.
 Run `python3 tests/sdk_package_list.py` and rebuild the manual after
 changing the declarations. Check the actual binding on all intended targets.
 
-`directory_tree` exposes the already locked `walkdir` dependency as a
-recursive SDK cursor. Keep traversal bounded per call, preserve native paths,
-and report but do not follow symbolic links. On Unix, trim trailing separators
+### Recursive directory traversal
+
+`directory_tree` shares the [RustV tree cursor](migration.md#walking-directory-trees)
+with `fs.copy_tree`. Bound each batch, preserve native paths and report
+links without following them. On Unix, trim trailing separators
 before validating or traversing a root, so a link spelled with a slash is rejected.
-Run `cargo test --locked
+Run `make build/tree_walk.rs build/vendor.toml` and
+`RUSTV_CORE_DIR="$PWD/build" cargo test --locked
 --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml
 --target-dir build/cargo -p directory_tree`, then build the manual and check
 the selected portable package. `tests/directory_tree.rv` checks traversal in
@@ -448,7 +451,7 @@ The TCP read half owns a queue of incomplete bytes. Drain only when an exact rea
 
 [`core/streams.rv`](../core/streams.rv) defines native `Reader` and `Writer` traits and the file, memory and buffered implementations. Readers return the next state with each chunk. A short read leaves the pipeline open. An empty chunk ends it. `pump` preserves prefetched bytes and queued writes across limits. `transfer` flushes to the underlying writer. The caller retains responsibility for `io.commit` or `io.discard`. File handles share state even in a memory snapshot. Run `python3 tests/stream_traits.py` for custom implementations, copies, error paths and the [reference](../docs/api/streams.md).
 
-`stdlib/modules/fs_directory.rs` shares the no-overwrite directory rename with Git checkout. A temporary handle checks directory identity before cleanup. Keep the handle alive for as long as its path is in use. `fs_copy.rs` rejects links, streams regular files with a stamp check and counts every descendant and byte before publishing. Use the original workspace handle when comparing each `walkdir` directory with the destination. Source trees need to stay stable for a consistent snapshot.
+`stdlib/modules/fs_directory.rs` shares the no-overwrite directory rename with Git checkout. A temporary handle checks directory identity before cleanup. Keep the handle alive for as long as its path is in use. `fs_copy.rs` rejects links, streams regular files with a stamp check and counts every descendant and byte before publishing. Use the original workspace handle when comparing each source directory with the destination. Source trees need to stay stable for a consistent snapshot.
 
 `staged_text.rs` takes an optimistic snapshot before invoking the `fs.update_text` callback. A process-local commit lock covers the final check and publication for staged writes. Use external coordination for other writers. The callback must run outside that lock. `AsyncFnOnce` also permits captured closures inside submitted jobs. The operation checks both the original stamp and its bytes. On Unix a directory sync can fail after publication.
 

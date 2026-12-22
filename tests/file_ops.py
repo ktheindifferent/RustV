@@ -23,6 +23,7 @@ def check(app, root):
     (root / "mode").write_bytes(b"before")
     (root / "mode").chmod(0o640)
     if os.name == "posix":
+        (root / "tree-link").symlink_to(source)
         (root / "bad").mkdir()
         (root / "bad" / "alias").symlink_to(source / "script")
         (root / "pipes").mkdir()
@@ -39,7 +40,7 @@ def check(app, root):
     assert (root / "text").read_bytes() == b"concurrent"
     for file in ("new-race", "existing-race"):
         assert (root / file).read_bytes() in (b"writer 1", b"writer 2")
-    for path in ("leak", "pipe", "forbidden", "source/child", "again"):
+    for path in ("leak", "pipe", "forbidden", "link-copy", "source/child", "again"):
         assert not (root / path).exists(), path
     retained = list(root.rglob(".rustv-*"))
     assert len(retained) == 1 and retained[0].is_dir() and not list(retained[0].iterdir()), retained

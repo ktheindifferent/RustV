@@ -648,7 +648,7 @@ Copy a regular file to a new name, returning its size in bytes. A link, a specia
 
 ### `fs.copy_tree`
 
-Recursively copy regular files and directories, including empty directories. Return a [copy report](../api-types.md#fscopyreport) after publishing the finished tree. The entry limit counts files and directories below the root. The byte limit covers all file contents combined. Reject links, special files and a destination inside the source. The copy checks individual files as it reads them. Pause writers for a consistent snapshot of the whole tree.
+Recursively copy regular files and directories, including empty directories. Return a [copy report](../api-types.md#fscopyreport) after publishing the finished tree. The entry limit counts files and directories below the root. The byte limit covers all file contents combined. Reject links, special files and a destination inside the source. On Unix, trailing slashes on the source leave the final link check in effect. The copy checks individual files as it reads them. Pause writers for a consistent snapshot of the whole tree.
 
 ## Edit a text file transactionally
 

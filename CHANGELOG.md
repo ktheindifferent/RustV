@@ -22,7 +22,7 @@
 
 - Measure clean, unchanged and edited source SDK builds with [`tools/bench_sdk.py`](PROJECT-CONTEXT/verification.md#time-the-sdk-build-itself). The tool checks which edits change the compiler and reports elapsed and CPU seconds for each build.
 
-- The [`directory_tree` SDK package](docs/api/directory_tree.md) walks directories in bounded batches with a shared cursor. It reports depth, entry kind and skipped items, and leaves symbolic links unexpanded.
+- The [`directory_tree` SDK package](docs/api/directory_tree.md) walks directories in bounded batches with a shared cursor. It reports depth, entry kind and skipped items, and leaves symbolic links unexpanded. The package and `fs.copy_tree` share a RustV walker that limits open directory streams to ten.
 
 - The opt-in [`temp_space` SDK package](docs/api/temp_space.md) creates temporary files and directories with unique names. Unix directories request owner-only permissions. Cloneable handles keep each entry alive until the final handle is dropped. RustV checks the full entry identity before cleanup in both this package and [temporary directories](docs/api/fs.md#fstemporary_in). If identity capture fails, creation reports an error and leaves the unverified entry alone.
 
@@ -120,6 +120,8 @@
 - The editor and `watch check --fast` reuse unrelated functions across record, trait and method edits. The editor waits 2 ms for an isolated change and still groups bursts of typing. The [benchmark tools](docs/toolchain.md#replay-editor-changes) report maximum edit latency and compare 100-file native builds.
 
 ### Fixed
+
+- On Unix, [`fs.copy_tree`](docs/api/fs.md#fscopy_tree) rejects a final source symlink even when its path ends in slashes.
 
 - `make check-bootstrap` runs the [scheduler example](docs/api/test.md#control-a-scheduler-clock) with its documented `--virtual-time` flag. Ordinary fixture tests and benchmarks still use the real clock.
 

@@ -6,6 +6,7 @@ use super::{
     fs_directory::{destination, link, Workspace},
     output_file,
     scoped_fs::confined_file,
+    tree_walk,
 };
 use rustv_std::{prelude::TaskFuture, worker};
 use std::{
@@ -74,6 +75,49 @@ pub fn rv_copy_file(
     }))
 }
 
+fn make_folder(source: &Path, stage: &Workspace, path: &Path) -> io::Result<()> {
+    let name = path.strip_prefix(source).map_err(io::Error::other)?;
+    let meta = fs::symlink_metadata(path)?;
+    if link(&meta) || !meta.is_dir() {
+        return Err(io::Error::other(format!(
+            "{} changed while copying",
+            path.display()
+        )));
+    }
+    // A case-insensitive alias or a bind mount can defeat a path-prefix test.
+    if stage.is_same_directory(path)? {
+        return Err(io::Error::other("cannot copy a directory inside itself"));
+    }
+    let dir = &mut fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        dir.mode(0o700);
+    }
+    dir.create(stage.path().join(name))
+}
+
+fn transfer(source: &Path, stage: &Workspace, path: &Path, remaining: u64) -> io::Result<u64> {
+    let name = path.strip_prefix(source).map_err(io::Error::other)?;
+    let meta = fs::symlink_metadata(path)?;
+    if link(&meta) || !meta.is_file() {
+        return Err(io::Error::other(format!(
+            "{} changed while copying",
+            path.display()
+        )));
+    }
+    let input = confined_file(source, name)?;
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(stage.path().join(name))?;
+    copy_contents(path, input, &mut file, remaining)
+}
+
 fn copy_tree(
     source: PathBuf,
     target: PathBuf,
@@ -81,6 +125,7 @@ fn copy_tree(
     maximum_bytes: u64,
 ) -> io::Result<CopyReport> {
     let target = destination(target)?;
+    let source = tree_walk::root_name(source);
     let root = fs::symlink_metadata(&source)?;
     if !root.is_dir() || link(&root) {
         return Err(io::Error::other(
@@ -96,59 +141,20 @@ fn copy_tree(
         return Err(io::Error::other("cannot copy a directory inside itself"));
     }
     let mut stage = Workspace::new(&parent)?;
-    let mut stats = CopyReport {
-        p_files: 0,
-        p_directories: 0,
-        p_bytes: 0,
-    };
-    let walk = walkdir::WalkDir::new(&source)
-        .min_depth(1)
-        .follow_root_links(false)
-        .follow_links(false);
-    for entry in walk {
-        let entry = entry?;
-        if stats.p_files + stats.p_directories >= maximum_entries {
-            return Err(io::Error::other("copy exceeds entry limit"));
-        }
-        let path = entry.path();
-        let name = path.strip_prefix(&source).map_err(io::Error::other)?;
-        let output = stage.path().join(name);
-        let meta = fs::symlink_metadata(path)?;
-        if link(&meta) || !(meta.is_file() || meta.is_dir()) {
-            return Err(io::Error::other(format!(
-                "cannot copy link or special file {}",
-                path.display()
-            )));
-        }
-        if meta.is_dir() {
-            // A case-insensitive alias or a bind mount can defeat a path-prefix test.
-            if stage.is_same_directory(path)? {
-                return Err(io::Error::other("cannot copy a directory inside itself"));
-            }
-            let mut dir = fs::DirBuilder::new();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                dir.mode(0o700);
-            }
-            dir.create(output)?;
-            stats.p_directories += 1;
-        } else {
-            let input = confined_file(&source, name)?;
-            let mut options = File::options();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            let mut file = options.open(output)?;
-            stats.p_bytes += copy_contents(path, input, &mut file, maximum_bytes - stats.p_bytes)?;
-            stats.p_files += 1;
-        }
-    }
+    let (p_files, p_directories, p_bytes) = tree_walk::rustv::rv_copy_tree(
+        source.clone(),
+        maximum_entries,
+        maximum_bytes,
+        |path| make_folder(&source, &stage, &path).map_err(|e| e.to_string()),
+        |path, remaining| transfer(&source, &stage, &path, remaining).map_err(|e| e.to_string()),
+    )
+    .map_err(io::Error::other)?;
     stage.publish(&target)?;
-    Ok(stats)
+    Ok(CopyReport {
+        p_files,
+        p_directories,
+        p_bytes,
+    })
 }
 
 pub fn rv_copy_tree(

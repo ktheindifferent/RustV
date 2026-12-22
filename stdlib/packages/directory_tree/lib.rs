@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Traverse directory trees in bounded batches without following symbolic links.
 
+#[path = "../../tree_walk.rs"]
+mod tree_walk;
 use rustv_std::{prelude::TaskFuture, RvList};
 use std::{
-    fs,
     path::PathBuf,
     sync::{Arc, Mutex},
 };
-use walkdir::IntoIter;
+use tree_walk::rustv as tree;
 
 #[derive(Clone)]
-pub struct Reader(Arc<Mutex<Option<IntoIter>>>);
+pub struct Reader(Arc<Mutex<Option<tree::rv_Walk>>>);
 
 #[derive(Clone)]
 pub struct Entry {
@@ -27,27 +28,7 @@ pub struct Batch {
 }
 
 fn open_reader(root: PathBuf) -> Result<Reader, String> {
-    #[cfg(unix)]
-    let root = {
-        use std::{
-            ffi::OsString,
-            os::unix::ffi::{OsStrExt, OsStringExt},
-        };
-        let bytes = root.as_os_str().as_bytes();
-        let end = bytes
-            .iter()
-            .rposition(|&byte| byte != b'/')
-            .map_or(bytes.len(), |i| i + 1);
-        PathBuf::from(OsString::from_vec(bytes[..end].to_vec()))
-    };
-    let metadata = fs::symlink_metadata(&root).map_err(|error| error.to_string())?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err("expected a directory that is not a symbolic link".into());
-    }
-    let entries = walkdir::WalkDir::new(root)
-        .follow_links(false)
-        .follow_root_links(false)
-        .into_iter();
+    let entries = tree::rv_start(tree_walk::root_name(root))?;
     Ok(Reader(Arc::new(Mutex::new(Some(entries)))))
 }
 
@@ -62,46 +43,31 @@ pub fn next(reader: Reader, limit: u64) -> TaskFuture<Result<Batch, String>> {
 }
 
 fn read_batch(reader: Reader, limit: u64) -> Result<Batch, String> {
-    if !(1..=4096).contains(&limit) {
-        return Err("directory tree batch limit must be between 1 and 4096".into());
-    }
     let mut cursor = reader
         .0
         .lock()
         .map_err(|_| "directory tree reader unavailable")?;
-    let mut entries = Vec::new();
-    let mut skipped = 0;
-    for _ in 0..limit {
-        let Some(item) = cursor.as_mut().and_then(Iterator::next) else {
-            *cursor = None;
-            break;
-        };
-        match item {
-            Ok(entry) => {
-                let kind = entry.file_type();
-                let depth = entry.depth() as u64;
-                let p_kind = if kind.is_symlink() {
-                    "symlink"
-                } else if kind.is_dir() {
-                    "directory"
-                } else if kind.is_file() {
-                    "file"
-                } else {
-                    "other"
-                };
-                entries.push(Entry {
-                    p_path: entry.into_path(),
-                    p_depth: depth,
-                    p_kind: p_kind.into(),
-                });
-            }
-            Err(_) => skipped += 1,
-        }
-    }
+    // Move the whole cursor while holding the lock. A rejected limit
+    // returns the original cursor, including any buffered siblings.
+    let walk = cursor.take().ok_or("directory tree reader unavailable")?;
+    let (next, result) = tree::rv_batch(walk, limit);
+    *cursor = Some(next);
+    drop(cursor);
+    let batch = result?;
+    let entries = batch
+        .p_entries
+        .into_vec()
+        .into_iter()
+        .map(|item| Entry {
+            p_path: item.p_name,
+            p_depth: item.p_depth,
+            p_kind: item.p_kind,
+        })
+        .collect();
     Ok(Batch {
         p_entries: RvList::new(entries),
-        p_skipped: skipped,
-        p_finished: cursor.is_none(),
+        p_skipped: batch.p_skipped,
+        p_finished: batch.p_finished,
     })
 }
 
@@ -157,7 +123,63 @@ mod tests {
         assert!(open_reader(file).is_err());
         let reader = open_reader(root.path().to_path_buf()).unwrap();
         assert!(read_batch(reader.clone(), 0).is_err());
-        assert!(read_batch(reader, 4097).is_err());
+        assert!(read_batch(reader.clone(), 4097).is_err());
+        let first = read_batch(reader, 1).unwrap();
+        assert_eq!(first.p_entries.as_slice()[0].p_path, root.path());
+    }
+
+    #[test]
+    fn deep_batches_resume_buffered_siblings_and_observe_the_end() {
+        let root = tempfile::tempdir().unwrap();
+        let mut parent = root.path().to_owned();
+        let mut expected = HashMap::from([(parent.clone(), (0, "directory"))]);
+        for depth in 1..=23 {
+            let child = parent.join("d");
+            let first = parent.join("a");
+            let last = parent.join("z");
+            fs::write(&first, b"first").unwrap();
+            fs::create_dir(&child).unwrap();
+            fs::write(&last, b"last").unwrap();
+            expected.insert(first, (depth, "file"));
+            expected.insert(child.clone(), (depth, "directory"));
+            expected.insert(last, (depth, "file"));
+            parent = child;
+        }
+        let reader = open_reader(root.path().to_owned()).unwrap();
+        // The 70th entry fills the tenth batch exactly.
+        for _ in 0..10 {
+            let batch = read_batch(reader.clone(), 7).unwrap();
+            assert!(!batch.p_finished);
+            assert_eq!(batch.p_skipped, 0);
+            assert_eq!(batch.p_entries.len(), 7);
+            for item in batch.p_entries.as_slice() {
+                assert_eq!(
+                    expected.remove(&item.p_path),
+                    Some((item.p_depth, item.p_kind.as_str()))
+                );
+            }
+        }
+        assert!(expected.is_empty());
+        for _ in 0..2 {
+            let end = read_batch(reader.clone(), 4096).unwrap();
+            assert!(end.p_finished);
+            assert_eq!(end.p_skipped, 0);
+            assert_eq!(end.p_entries.len(), 0);
+        }
+    }
+
+    #[test]
+    fn missing_root_uses_one_observation_and_then_finishes() {
+        let root = tempfile::tempdir().unwrap();
+        let reader = open_reader(root.path().to_owned()).unwrap();
+        root.close().unwrap();
+        let first = read_batch(reader.clone(), 1).unwrap();
+        assert_eq!(first.p_entries.len(), 0);
+        assert_eq!(first.p_skipped, 1);
+        assert!(!first.p_finished);
+        let last = read_batch(reader, 1).unwrap();
+        assert_eq!(last.p_skipped, 0);
+        assert!(last.p_finished);
     }
 
     #[cfg(unix)]
