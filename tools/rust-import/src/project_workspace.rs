@@ -417,13 +417,14 @@ impl Stage {
         private_dir(&fresh).map_err(|e| format!("{}: {e}", fresh.display()))?;
         let result = (|| -> Result<(), String> {
             fs::write(fresh.join(MARKER), FORMAT).map_err(|e| e.to_string())?;
+            let index = super::cache::Index::open(&live);
             for (source, relative) in &layout {
                 let last = live.join(relative);
                 let output = fresh.join(relative);
                 convert(
                     source,
                     Some(&output),
-                    Conversion::Stage(exists.then_some(last.as_path())),
+                    Conversion::Stage(exists.then_some(last.as_path()), index.as_ref()),
                     false,
                 )?;
                 // Stop Cargo before it tries to parse the .rv-only ancestor
@@ -454,6 +455,10 @@ impl Stage {
                     }
                 }
             }
+            let reused = match index {
+                Some(index) => index.save(&fresh).map_err(|e| e.to_string())?,
+                None => 0,
+            };
             if exists {
                 fs::rename(&live, &old).map_err(|e| e.to_string())?;
             }
@@ -465,6 +470,9 @@ impl Stage {
             }
             if exists {
                 fs::remove_dir_all(&old).map_err(|e| e.to_string())?;
+            }
+            if reused > 0 {
+                eprintln!("reused {reused} native translations");
             }
             Ok(())
         })();

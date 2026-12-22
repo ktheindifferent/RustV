@@ -40,6 +40,8 @@
 
 ### Changed
 
+- Repeated [native project builds](docs/native-projects.md) check both the editable source and the generated Rust against the current importer before reusing a translation. `project import SOURCE -o PORT --keep-lowered` optionally saves the checked output for build tools.
+
 - All targets parse and format `url.ip` literals in RustV, including IPv4-mapped IPv6 addresses, canonical zero-run compression and network-order octets.
 
 - Native, compiled web and playground programs now use the same RustV implementation of hexadecimal and Base64 encoding and decoding, including integer formatting and error positions. The browser builds no longer need the `hex` or `base64` crates. Run `python3 tools/stdlib_progress.py` to inspect remaining dependencies.
