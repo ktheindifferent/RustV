@@ -201,6 +201,11 @@ function sdkBindings(vm, def) {
     bind("encoding.hex_int", "int");
     fallible("encoding.unhex", "text", byteReply);
     fallible("encoding.decode64", "text", byteReply);
+    bind("encoding.decode_utf16", "bytes bool int", (text, at) =>
+        text === null ? none : some(vm.track(text, at)));
+    bind("encoding.u64_le", "int", byteReply);
+    fallible("encoding.uint_le encoding.uint_be", "int int", byteReply);
+    bind("encoding.read_uint_le encoding.read_uint_be", "bytes int int", optional(BigInt));
     const hasher = handle("hash.Blake3");
     bind("hash.crc32 hash.adler32", "bytes", BigInt);
     bind("hash.crc32_append hash.adler32_append", "int bytes", BigInt);
@@ -345,7 +350,7 @@ function sdkBindings(vm, def) {
     bind("json.int", "json.Value", optional(BigInt));
     fallible("json.with_field", "json.Value text json.Value", json);
     fallible("json.array", "json.Value", items => items.map(json));
-    bind("csv.row", "list");
+    bind("csv.row", "list<text>");
     fallible("csv.parse", "text");
     const controls = ["delimiter", "quote"];
     const optionalControls = ["escape", "record_end"];

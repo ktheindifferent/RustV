@@ -191,6 +191,7 @@ use std text;
 use std raster;
 use std sdl;
 use std bytes;
+use std csv;
 use std encoding;
 use std grid as tiles;
 use std history as edits;
@@ -213,6 +214,11 @@ fn ink() -> result<int> {
     let some(filled) = tiles.flood_fill(sea, 1, 0, false) else { return err("missing tile"); };
     for let true in filled.cells { return err("grid fill"); }
     if tiles.rotated(chart, 1)?.cells != [3, 0, 4, 1, 5, 2] { return err("grid rotation"); }
+    if csv.align_tabs(hex"4109310a42420932", 1, 1)? != b"A  1\\nBB 2" ||
+       encoding.decode_utf16(hex"3dd842de", true, 4) != some("🙂") ||
+       encoding.decode_utf16(hex"d83dde42", false, 3) != none() {
+        return err("web tab stops and UTF-16");
+    }
     let badge = encoding.uint_be(0x80ff00, 3)?;
     if badge != hex"80ff00" || encoding.read_uint_le(badge, 0, 2) != some(0xff80) ||
        encoding.read_uint_be(badge, 0x100000000, 3) != none() {

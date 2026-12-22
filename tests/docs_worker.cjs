@@ -163,7 +163,7 @@ require("./pearlight.cjs")(options => {
         /2:10: remove this semicolon to return the value/);
     assert.match(run("use std seq; fn main() { seq.map([1], |n| -> int { n + 1; }); }").error,
         /remove this semicolon/);
-    for (const file of ["byte_runs.rv", "byte_segments.rv", "text_segments.rv", "byte_search.rv", "integer_fields.rv", "sparks.rv"]) {
+    for (const file of ["byte_runs.rv", "byte_segments.rv", "text_segments.rv", "byte_search.rv", "integer_fields.rv", "utf8_ranges.rv", "sparks.rv"]) {
         const program = run(fs.readFileSync(path.join(__dirname, file), "utf8"));
         assert.equal(program.status, 0, program.error || program.stderr || file);
     }
@@ -771,6 +771,7 @@ const failures = [
     ['fn main() { let n = -9223372036854775808i64 % -1i64; }', "i64 overflow"],
     ['fn main() { let n = 1i64 + 1; }', "expected i64"],
     ['fn main() { let n = -1i64 << 1i64; }', "expected int"],
+    ['use std csv; fn main() { csv.row([1]); }', "expected text"],
     ['use std csv; fn main() { csv.encode_rows([["x"]], csv.dialect()); }', "expected bytes"],
     ['use std docopt; fn main() { docopt.parse("Usage: x", [1], false, none()); }', "expected text"],
     ['use std sdl; fn main() { sdl.tell(b"file"); }', "expected sdl.Stream"],

@@ -134,3 +134,77 @@ fn decode64(text text) -> result<bytes> {
     }
     ok(option_unwrap_or(buf.from_octets(out), b""))
 }
+
+// All unsigned field widths use the same significance order. Validate
+// the requested width before multiplying it or subtracting from a size.
+fn _field(int value, int width, bool little) -> bytes {
+    let mut field = hex"0000000000000000";
+    for i in 0..width {
+        let shift = if little { i } else { width - 1 - i };
+        field[i] = (value >> (8 * shift)) & 255;
+    }
+    if width == 8 { field } else { field[0..width] }
+}
+
+fn u64_le(int value) -> bytes { _field(value, 8, true) }
+
+fn _uint(int value, int width, bool little) -> result<bytes> {
+    if width == 0 || width > 8 { return err("integer width must be 1 to 8 bytes"); }
+    if width < 8 && (value >> (8 * width)) != 0 {
+        return err("integer does not fit the requested width");
+    }
+    ok(_field(value, width, little))
+}
+
+fn uint_le(int value, int width) -> result<bytes> { _uint(value, width, true) }
+fn uint_be(int value, int width) -> result<bytes> { _uint(value, width, false) }
+
+fn _read_uint(bytes data, int offset, int width, bool little) -> option<int> {
+    let size = buf.len(data);
+    if width == 0 || width > 8 || offset > size || width > size - offset { return none(); }
+    let mut value = 0;
+    for i in 0..width {
+        let group = if little { width - 1 - i } else { i };
+        value = (value << 8) | byte_at(data, offset + group);
+    }
+    some(value)
+}
+
+fn read_uint_le(bytes data, int offset, int width) -> option<int> {
+    _read_uint(data, offset, width, true)
+}
+
+fn read_uint_be(bytes data, int offset, int width) -> option<int> {
+    _read_uint(data, offset, width, false)
+}
+
+// Decode one scalar at a time without allocating a list of all code
+// units. A BOM is data. The limit counts bytes of the UTF-8 result.
+fn decode_utf16(bytes data, bool little, int limit) -> option<text> {
+    let size = buf.len(data);
+    if size % 2 != 0 || size / 2 > limit { return none(); }
+    let mut out = "";
+    let mut high = 0;
+    let mut i = 0;
+    while i < size {
+        let a = byte_at(data, i);
+        let b = byte_at(data, i + 1);
+        let unit = if little { a | (b << 8) } else { (a << 8) | b };
+        i += 2;
+        let mut code = unit;
+        if high != 0 {
+            if unit < 0xdc00 || unit >= 0xe000 { return none(); }
+            code = 0x10000 + ((high - 0xd800) << 10) + (unit - 0xdc00);
+            high = 0;
+        } else if unit >= 0xd800 && unit < 0xdc00 {
+            high = unit;
+            continue;
+        } else if unit >= 0xdc00 && unit < 0xe000 { return none(); }
+        let n = if code < 0x80 { 1 } else if code < 0x800 { 2 }
+            else if code < 0x10000 { 3 } else { 4 };
+        if n > limit - utf8.byte_len(out) { return none(); }
+        text_push_codepoint(out, code);
+    }
+    if high != 0 { return none(); }
+    some(out)
+}

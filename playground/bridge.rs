@@ -726,6 +726,18 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
         "encoding.sha256" => Ok(json!(crate::encoding::digests::rustv::rv_sha256(bytes(a)?))),
         "encoding.hex" => Ok(json!(crate::encoding::rv_hex(bytes(a)?).await)),
         "encoding.hex_upper" => Ok(json!(crate::encoding::rv_hex_upper(bytes(a)?).await)),
+        "encoding.decode_utf16" => Ok(json!(crate::encoding::rv_decode_utf16(
+            bytes(a)?, flag(b)?, number(c)?
+        ).await)),
+        "encoding.u64_le" => byte_reply(crate::encoding::rv_u64_le(number(a)?).await),
+        "encoding.uint_le" => byte_reply(crate::encoding::rv_uint_le(number(a)?, number(b)?).await?),
+        "encoding.uint_be" => byte_reply(crate::encoding::rv_uint_be(number(a)?, number(b)?).await?),
+        "encoding.read_uint_le" => Ok(json!(crate::encoding::rv_read_uint_le(
+            bytes(a)?, number(b)?, number(c)?
+        ).await.map(|n| n.to_string()))),
+        "encoding.read_uint_be" => Ok(json!(crate::encoding::rv_read_uint_be(
+            bytes(a)?, number(b)?, number(c)?
+        ).await.map(|n| n.to_string()))),
         "encoding.hex_int" => Ok(json!(crate::encoding::rv_hex_int(number(a)?).await)),
         "encoding.unhex" => byte_reply(crate::encoding::rv_unhex(text(a)?).await?),
         "encoding.base64" => Ok(json!(crate::encoding::rv_base64(bytes(a)?).await)),

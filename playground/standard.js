@@ -861,41 +861,6 @@ function standard(vm) {
     def("encoding.text", "bytes", bytes => {
         try { return ok(decode.decode(bytes)); } catch { return err("invalid UTF-8"); }
     });
-    def("encoding.decode_utf16", "bytes bool int", (bytes, little, limit, at) => {
-        if (bytes.length % 2 || bytes.length / 2 > limit) return none;
-        let text;
-        try {
-            // An initial U+FEFF is data. The caller selects the byte order.
-            text = new TextDecoder(little ? "utf-16le" : "utf-16be", {fatal: true, ignoreBOM: true}).decode(bytes);
-        } catch { return none; }
-        return utf8.encode(text).length > limit ? none : some(vm.track(text, at));
-    });
-    def("encoding.u64_le", "int", value => {
-        const out = new Uint8Array(8);
-        new DataView(out.buffer).setBigUint64(0, value, true);
-        return out;
-    });
-    for (const order of ["le", "be"]) {
-        const little = order === "le";
-        def("encoding.uint_" + order, "int int", (value, width, at) => {
-            if (width < 1n || width > 8n) return err("integer width must be 1 to 8 bytes");
-            if (value >> (width * 8n)) return err("integer does not fit the requested width");
-            const out = new Uint8Array(Number(width));
-            for (let i = 0; i < out.length; i++) {
-                out[little ? i : out.length - 1 - i] = Number(value & 255n);
-                value >>= 8n;
-            }
-            return ok(vm.track(out, at));
-        });
-        def("encoding.read_uint_" + order, "bytes int int", (data, offset, width) => {
-            if (width < 1n || width > 8n || offset + width > data.length) return none;
-            const start = Number(offset), n = Number(width);
-            let value = 0n;
-            for (let i = 0; i < n; i++)
-                value = (value << 8n) | BigInt(data[start + (little ? n - 1 - i : i)]);
-            return some(value);
-        });
-    }
     sequenceBindings(vm, def);
     lanternBindings(vm, def);
     gameBindings(vm, def);
