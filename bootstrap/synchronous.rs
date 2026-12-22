@@ -144,7 +144,7 @@ fn synchronous_values(source: &str) -> String {
 macro_rules! embedded_modules {
     ($($name:literal => $types:expr),* $(,)?) => {
         pub(super) fn supports(name: &str) -> bool {
-            matches!(name, "error" | "math" | "seq" | "text" $(| $name)*)
+            matches!(name, "error" | "math" | "text" $(| $name)*)
         }
 
         const EMBEDDED: &[(&str, &str, &str)] = &[
@@ -173,6 +173,7 @@ embedded_modules! {
     "ranges" => include_str!("../stdlib/modules/ranges_types.rs"),
     "resample" => include_str!("../stdlib/modules/resample_types.rs"),
     "result" => "",
+    "seq" => include_str!("../stdlib/modules/seq_types.rs"),
     "stats" => include_str!("../stdlib/modules/stats_series.rs"),
     "tween" => "",
     "unicode" => "",
@@ -296,17 +297,9 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         Some(code)
     } else { None };
     let mut embedded = compile_imports(&mut imports)?;
-    for (name, source) in [
-        ("error", include_str!("../stdlib/modules/error.rs")),
-        ("seq", include_str!("../stdlib/modules/seq.rs")),
-    ] {
-        if !imports.contains(name) { continue; }
-        code.push_str(&format!("pub mod {name} {{\n"));
-        code.push_str(&synchronous_values(source));
-        // Keep the SDK file's inner documentation at the top of the module.
-        if name == "seq" {
-            code.push_str("\nuse std::convert::TryFrom as _;\n");
-        }
+    if imports.contains("error") {
+        code.push_str("pub mod error {\n");
+        code.push_str(&synchronous_values(include_str!("../stdlib/modules/error.rs")));
         code.push_str("\n}\n");
     }
     let text = imports.contains("text");
@@ -333,7 +326,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
             code.push_str("pub type Line = rv_Line;\n");
         } else if name == "bytes" {
             code.push_str(&bytes_module());
-        } else if name == "iter" {
+        } else if matches!(name, "iter" | "seq") {
             code.push_str(&synchronous_values(types));
         } else {
             code.push_str(types);

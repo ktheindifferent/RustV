@@ -35,7 +35,19 @@ Synchronous hosts can import the five UTF-16 conversions from `core/unicode.rv`.
 
 ## Ordered sequence callbacks
 
-All 56 `std seq` exports declare type parameters. Use their declaration order for explicit calls and stored references. `seq.merge_by` stores the left and right keys in one vector, keeping one callback alive and evaluating it once per element from left to right. Check the native and synchronous forms with `python3 tests/library_functions.py` and `python3 tests/standard_calls.py`.
+`core/seq.rv` defines 56 operations. Keep generic parameters in declaration
+order for explicit calls and stored references. `seq.merge_by` computes every
+left key before any right key and takes the left item first on ties.
+`seq.group_by` takes a group out of the map during an append to keep the list
+uniquely owned. `seq.generate` obtains an empty list from the private
+`reserve` host in `stdlib/modules/seq_types.rs`. A second live copy would
+lose the reservation on the first append. Keep the target index limit even
+for zero-sized elements. `seq.Partition` is read-only in `tools/docs_api.py`.
+
+Run `build/rustv1 run tests/seq.rv` for bounds, snapshots and short circuits.
+`build/rustv1 run tests/seq_async.rv` checks callbacks that suspend in a
+spawned task. Use `python3 tests/standard.py` for search order and
+`python3 tests/library_functions.py` for stored callbacks.
 
 ## Boxed values
 

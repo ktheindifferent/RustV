@@ -69,7 +69,13 @@ fn segments() -> result<unit> {
     if seq.generate(5, |i| i + 1)? != values || seq.generate(0, |i| values[i + 5])? != empty {
         return err("generation order");
     }
-    if let ok(_) = seq.generate(~0, |i| i) { return err("length overflow"); }
+    // Even zero-sized elements must fit the target's index range. The
+    // second length fits a 64-bit index but overflows a list of ints.
+    let too_large = "seq.generate cannot allocate the requested list";
+    if seq.generate(~0, |_| { print("unexpected generation"); }) != err(too_large) ||
+       seq.generate(1 << 62, |i| { print("unexpected generation"); i }) != err(too_large) {
+        return err("length overflow");
+    }
     if seq.reduce(values, add) != some(15) || seq.reduce(empty, add) != none() ||
        seq.reduce([8], |a, b| a / b) != some(8) ||
        seq.reduce([24, 4, 2], |a, b| a / b) != some(3) { return err("reduction"); }

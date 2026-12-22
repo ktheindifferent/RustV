@@ -13,12 +13,12 @@ TYPES = DESTINATION.parent / "library_types.api"
 
 
 def native_parameters():
-    # Use declaration order for native helpers and sequence callbacks.
+    # Use declaration order for native helpers.
     # Mutating operations and constructors have their own parser paths.
     bounds = {"Clone": "", "Ord": "ord", "PartialEq": "eq", "RvInteger": "integer", "RvHash": "hash"}
     parts = ("scalar", "pure", "collections", "maps", "sets", "sorting")
     sources = [("core", ROOT / "bootstrap" / f"{part}.rs") for part in parts]
-    sources.extend((name, ROOT / "stdlib/modules" / f"{name}.rs") for name in ("math", "seq"))
+    sources.append(("math", ROOT / "stdlib/modules/math.rs"))
     for module, path in sources:
         source = path.read_text(encoding="utf-8")
         for match in re.finditer(r"(?m)^pub async fn rv_(\w+)<([^>]+)>\(", source):

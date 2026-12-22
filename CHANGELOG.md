@@ -72,6 +72,8 @@
 
 ### Changed
 
+- All 56 [sequence operations](docs/api/seq.md) now use RustV on native, synchronous and compiled WebAssembly targets. The SDK preserves ordered callbacks, first-match searches and stable merges. `seq.generate` checks that the entire list fits before calling user code.
+
 - All 60 [option](docs/api/option.md) and [result](docs/api/result.md) functions share RustV implementations across the native SDK, synchronous hosts, compiled WebAssembly and the playground. The playground gains 31 operations and eight runnable guide examples. You can specialize every operation, including stored references such as `option.zip::<text, int>` and `result.err::<text, int>`.
 
 - All 35 [color functions](docs/api/color.md) now use RustV, including parsing, conversions, gradients, perceptual distances, terminal styles and palette optimization. Native and web builds share the conversions. Rust hosts importing `pastel` should declare it in Cargo. You can compare `color.Components` records for equality. The fast checker diagnoses access to private `color.Value` fields. Rust hosts should use the color module functions to convert opaque values.
