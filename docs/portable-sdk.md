@@ -660,6 +660,13 @@ build/kit/rustv1 build --cache-dir build/links --all-targets \
 python3 tests/portable_reuse.py build/kit
 ```
 
+With `--cache-dir`, an existing executable with the same bytes and
+permissions can keep its modification time. This applies to `--programs`
+as well. Changed or missing executables are restored. Mixed Rust hosts
+still relink so changes to included files take effect. The prebuilt
+Windows GNU linker omits the build time from the executable. Set
+`RUSTV_FORCE_REBUILD=1` to replace even unchanged outputs.
+
 For repeated edits to a larger application, add `--incremental` to the
 same command. It requires `--cache-dir DIR` and also works with `--programs`.
 Unchanged applications still restore their executables. When a source
@@ -701,7 +708,9 @@ With `--incremental`, an ordinary application can also restore a link
 after a comment or formatting edit. The compiler reads and translates
 the edited files first. Reuse requires identical generated code,
 resolved module and package sets, source paths, embedded assets and
-other link inputs. Adding an unused import can still cause a rebuild.
+other link inputs. Moving a function or a traced operation can change the locations in a
+panic report and trigger a rebuild. Adding an unused import can also
+change the link.
 A syntax error is reported even when a previous executable exists.
 
 An explicit source list on the command line still uses the set of paths

@@ -166,7 +166,9 @@ An unused import can change the libraries passed to the backend even
 when no call occurs in the generated code. The driver translates before
 looking up a link. The complete generated source and embedded assets
 remain inputs, so a formatting edit can hit and a changed string with
-a comment marker must miss. If a new source-derived setting influences
+a comment marker must miss. Runtime frames also use the original
+function and operation positions. Moving these must miss to preserve
+correct failure locations. If a new source-derived setting influences
 `link` in `bootstrap/compiler.rs`, include it here or exclude that mode
 from translation reuse. Other modes, including Lantern and ordinary
 non-incremental builds, keep the source contents in the key.
@@ -218,6 +220,23 @@ finish the header before renaming. A missing or empty payload, failed
 read or mismatched digest causes a relink. Run
 `python3 tests/portable_reuse.py KIT` with two or more targets to check
 both stages, the byte layout, corrupted entries and failed-link staging.
+
+Both `bootstrap/targets.rs` and the outer `--programs` stage publish
+through `portable_reuse::publish`. When a cache is requested, compare the
+staged executable with the destination after all links succeed. Compare
+the contents in chunks even if size and mtime agree. Skip replacement
+only for matching regular files with matching permissions. Unix hosts
+also check ownership and reject multiple hard links to the destination.
+An error comparing files falls through to the usual rename. Force builds
+always publish. Run `python3 tests/portable_reuse.py KIT` for repairs,
+mode changes, forced replacement and time preservation.
+
+The Windows GNU prebuilt adapter in `bootstrap/platform_runtime.rs`
+passes `--no-insert-timestamp` to MinGW LLD. A mixed Rust host still
+relinks to pick up include changes, but the clock alone no longer makes
+the PE image differ. Run `python3 tests/portable_programs.py KIT` with
+a prebuilt Windows GNU target to check both PE headers and final output
+times for a multi-program build.
 
 ## Compiled web exports on macOS
 
