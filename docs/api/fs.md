@@ -580,6 +580,8 @@ Create a uniquely named directory under the system temporary directory and retur
 
 Create a temporary directory in an existing parent. Use a parent you control, particularly when preparing a result for publication. On Unix the directory requests owner-only permissions.
 
+Both constructors record the directory’s identity. If that fails, creation returns an error and the unverified directory may remain. Before keeping, publishing or removing the directory, RustV checks the original handle against the current entry. A changed or unverifiable path is left alone. Keep the parent stable during these operations because the check and the filesystem change happen separately.
+
 ### `fs.keep_dir`
 
 Stop automatic cleanup and return the permanent path. Success consumes ownership across all copies of the handle.

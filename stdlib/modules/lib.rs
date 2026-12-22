@@ -360,6 +360,8 @@ pub mod bytes;
 
 mod fs_copy;
 mod fs_directory;
+#[path = "../file_identity.rs"]
+mod file_identity;
 mod scoped_fs;
 mod file_stream;
 mod watch;

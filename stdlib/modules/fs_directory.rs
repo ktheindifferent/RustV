@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Temporary ownership and single-step publication of complete directories.
+use super::file_identity::rustv as id;
 use rustv_std::{prelude::TaskFuture, worker};
 use std::{
     fs, io,
@@ -72,19 +73,9 @@ pub(super) fn link(metadata: &fs::Metadata) -> bool {
     metadata.is_symlink()
 }
 
-fn directory_id(path: &Path) -> io::Result<same_file::Handle> {
-    let info = fs::symlink_metadata(path)?;
-    if !info.is_dir() || link(&info) {
-        return Err(io::Error::other(
-            "expected a directory, found a link or another entry",
-        ));
-    }
-    same_file::Handle::from_path(path)
-}
-
 pub(super) struct Workspace {
     owned: Option<tempfile::TempDir>,
-    identity: same_file::Handle,
+    identity: id::rv_Identity,
 }
 
 impl Workspace {
@@ -96,8 +87,10 @@ impl Workspace {
             use std::os::unix::fs::PermissionsExt;
             builder.permissions(fs::Permissions::from_mode(0o700));
         }
-        let dir = builder.tempdir_in(parent)?;
-        let identity = directory_id(dir.path())?;
+        // A failed capture leaves us no way to prove which entry to remove.
+        let mut dir = builder.disable_cleanup(true).tempdir_in(parent)?;
+        let identity = id::rv_capture(dir.path().to_owned(), true).map_err(io::Error::other)?;
+        dir.disable_cleanup(false);
         Ok(Self {
             owned: Some(dir),
             identity,
@@ -108,8 +101,12 @@ impl Workspace {
         self.owned.as_ref().unwrap().path()
     }
 
+    pub(super) fn is_same_directory(&self, path: &Path) -> io::Result<bool> {
+        id::rv_matches(self.identity.clone(), path.to_owned()).map_err(io::Error::other)
+    }
+
     fn verify(&self) -> io::Result<()> {
-        if directory_id(self.path())? != self.identity {
+        if !self.is_same_directory(self.path())? {
             return Err(io::Error::other("temporary directory changed"));
         }
         Ok(())

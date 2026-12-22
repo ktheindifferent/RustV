@@ -155,6 +155,22 @@ case only for this use of `core/glob_walk.rv`. Run `python3 tests/windows_argume
 for three-stage quoting tests on any host and installed command-line
 behavior on Windows. Keep explicit `cli.parse` paths literal.
 
+### Temporary entry ownership
+
+`core/file_identity.rv` replaces direct uses of `same-file` in `temp_space`,
+`fs_directory.rs` and `fs_copy.rs`. Keep open handles for the full guard
+lifetime to prevent identifier reuse. `stdlib/file_identity.rs` opens the
+final component without following links and queries its metadata.
+Compare the full volume and file identifier, including the high half on
+Windows. A missing entry, a link or a failed lookup never authorizes
+cleanup. Enable cleanup only after a successful capture. Checking the
+identity and changing the path remain separate filesystem operations.
+
+Run `python3 tests/file_ops.py` after building all three stages and
+[check the package guards](library.md#temporary-files-and-directories).
+The portable workflow sets `RUSTV_CORE_DIR` to the host's generated
+sources for the package tests. `walkdir` still needs the archive.
+
 ### Timestamps
 
 `core/time.rv` parses [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339.html#section-5.6)

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Collision-resistant temporary paths with cleanup tied to the last live handle.
 
+#[path = "../../file_identity.rs"]
+mod file_identity;
+use file_identity::rustv as id;
 use rustv_std::prelude::TaskFuture;
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone)]
 pub struct Directory(Arc<DirectoryEntry>);
@@ -16,33 +15,17 @@ pub struct File(Arc<FileEntry>);
 
 struct DirectoryEntry {
     owned: tempfile::TempDir,
-    identity: same_file::Handle,
+    identity: id::rv_Identity,
 }
 
 struct FileEntry {
     owned: tempfile::NamedTempFile,
-    identity: same_file::Handle,
-}
-
-fn entry_identity(path: &Path, directory: bool) -> io::Result<same_file::Handle> {
-    let metadata = fs::symlink_metadata(path)?;
-    #[cfg(windows)]
-    let link = {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    };
-    #[cfg(not(windows))]
-    let link = metadata.is_symlink();
-    if link || (directory && !metadata.is_dir()) || (!directory && !metadata.is_file()) {
-        return Err(io::Error::other("temporary entry changed"));
-    }
-    same_file::Handle::from_path(path)
+    identity: id::rv_Identity,
 }
 
 impl Drop for DirectoryEntry {
     fn drop(&mut self) {
-        if entry_identity(self.owned.path(), true).ok().as_ref() != Some(&self.identity) {
+        if !id::rv_owned(self.identity.clone(), self.owned.path().to_owned()) {
             self.owned.disable_cleanup(true);
         }
     }
@@ -50,7 +33,7 @@ impl Drop for DirectoryEntry {
 
 impl Drop for FileEntry {
     fn drop(&mut self) {
-        if entry_identity(self.owned.path(), false).ok().as_ref() != Some(&self.identity) {
+        if !id::rv_owned(self.identity.clone(), self.owned.path().to_owned()) {
             self.owned.disable_cleanup(true);
         }
     }
@@ -64,27 +47,24 @@ fn create_directory() -> Result<Directory, String> {
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
-    // On identity-capture failure, leave the unverified path rather than deleting it.
+    // Leave the path alone if we cannot capture its identity.
     let mut owned = builder
         .disable_cleanup(true)
         .tempdir()
         .map_err(|error| error.to_string())?;
-    let identity = entry_identity(owned.path(), true).map_err(|error| error.to_string())?;
+    let identity = id::rv_capture(owned.path().to_owned(), true)?;
     owned.disable_cleanup(false);
     Ok(Directory(Arc::new(DirectoryEntry { owned, identity })))
 }
 
 fn create_file() -> Result<File, String> {
-    // On identity-capture failure, leave the unverified path rather than deleting it.
+    // Leave the path alone if we cannot capture its identity.
     let mut owned = tempfile::Builder::new()
         .disable_cleanup(true)
         .tempfile()
         .map_err(|error| error.to_string())?;
-    let identity = owned
-        .as_file()
-        .try_clone()
-        .and_then(same_file::Handle::from_file)
-        .map_err(|error| error.to_string())?;
+    let handle = owned.as_file().try_clone().map_err(|e| e.to_string())?;
+    let identity = id::rv_identify(Arc::new(handle), false)?;
     owned.disable_cleanup(false);
     Ok(File(Arc::new(FileEntry { owned, identity })))
 }
@@ -112,6 +92,7 @@ pub fn file_path(file: File) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn directory_is_removed_after_its_last_handle_drops() {
@@ -147,6 +128,41 @@ mod tests {
         assert!(path.is_file());
         drop(copy);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn identity_follows_a_hard_link_but_owns_only_the_original_name() {
+        let holding = tempfile::tempdir().unwrap();
+        let file = create_file().unwrap();
+        let original = file_path(file.clone());
+        let alias = holding.path().join("alias");
+        fs::hard_link(&original, &alias).unwrap();
+        assert!(id::rv_owned(file.0.identity.clone(), alias.clone()));
+        assert!(id::rv_capture(original.clone(), true).is_err());
+        assert!(id::rv_capture(holding.path().to_owned(), false).is_err());
+        drop(file);
+        assert!(!original.exists());
+        assert!(alias.is_file());
+    }
+
+    #[test]
+    fn ownership_requires_the_entire_identifier_and_a_live_path() {
+        let directory = create_directory().unwrap();
+        let original = directory_path(directory.clone());
+        let identity = &directory.0.identity;
+        assert!(id::rv_owned(identity.clone(), original.clone()));
+        assert!(!id::rv_owned(identity.clone(), original.join("missing")));
+        for field in 0..4 {
+            let mut changed = identity.clone();
+            let info = &mut changed.p_info;
+            match field {
+                0 => info.p_volume ^= 1,
+                1 => info.p_low ^= 1,
+                2 => info.p_high ^= 1,
+                _ => info.p_wide = !info.p_wide,
+            }
+            assert!(!id::rv_owned(changed, original.clone()));
+        }
     }
 
     #[test]

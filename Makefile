@@ -177,6 +177,9 @@ build/time.rs: $(UTC_SOURCES)
 build/file_time.rs: $(UTC_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(UTC_SOURCES))
 
+build/file_identity.rs: core/file_identity.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync $<)
+
 build/cuid.rs: core/cuid_state.rv core/sha3.rv
 build/uuid_native.rs: core/uuid.rv core/uuid_clock.rv
 
@@ -229,7 +232,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-SDK_SUPPORT := build/seeded.rs build/color.rs build/audio.rs build/file_time.rs build/http_retry.rs
+SDK_SUPPORT := build/seeded.rs build/color.rs build/audio.rs build/file_time.rs build/file_identity.rs build/http_retry.rs
 SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/digests.rs build/table_summary.rs
 SDK_SUPPORT += $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
@@ -577,6 +580,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/time.rs build/time-stage2.rs
 	build/rustv2 emit-sync $(UTC_SOURCES) -o build/file_time-stage2.rs
 	cmp build/file_time.rs build/file_time-stage2.rs
+	build/rustv2 emit-sync core/file_identity.rv -o build/file_identity-stage2.rs
+	cmp build/file_identity.rs build/file_identity-stage2.rs
 	python3 tests/calendar_time.py
 	python3 tests/glob_paths.py
 	python3 tests/windows_arguments.py

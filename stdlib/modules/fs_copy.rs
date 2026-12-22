@@ -122,7 +122,7 @@ fn copy_tree(
         }
         if meta.is_dir() {
             // A case-insensitive alias or a bind mount can defeat a path-prefix test.
-            if same_file::is_same_file(path, stage.path())? {
+            if stage.is_same_directory(path)? {
                 return Err(io::Error::other("cannot copy a directory inside itself"));
             }
             let mut dir = fs::DirBuilder::new();

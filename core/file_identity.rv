@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the original handle alive while checking an entry. A numeric
+// identifier alone can be reused as soon as the last handle is closed.
+use host;
+
+copy struct Info(bool directory, bool regular, bool link, int volume, int low, int high, bool wide);
+struct Identity(host.Handle handle, Info info);
+
+host fn open_entry(path name) -> result<host.Handle>;
+host fn information(host.Handle handle) -> result<Info>;
+
+fn identify(host.Handle handle, bool directory) -> result<Identity> {
+    let info = information(handle)?;
+    let expected = if directory { info.directory } else { info.regular };
+    if info.link || !expected {
+        return err("temporary entry changed");
+    }
+    ok(Identity(handle, info))
+}
+
+fn capture(path name, bool directory) -> result<Identity> {
+    identify(open_entry(name)?, directory)
+}
+
+fn matches(Identity original, path name) -> result<bool> {
+    let first = original.info;
+    let now = capture(name, first.directory)?;
+    let second = now.info;
+    // An older filesystem can supply a narrow index. Never compare it
+    // with only the low half of a wide identifier.
+    ok(first.volume == second.volume && first.wide == second.wide &&
+        first.low == second.low && first.high == second.high)
+}
+
+// Failed opens and metadata queries both leave the name unowned.
+fn owned(Identity original, path name) -> bool {
+    let ok(same) = matches(original, name) else { return false; };
+    same
+}
