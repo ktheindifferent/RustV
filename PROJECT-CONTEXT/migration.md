@@ -49,8 +49,11 @@ Read the stream and environment afresh for `stdout_colors` and
 `stderr_colors`. Positive force levels win over `NO_COLOR`. Zero and
 `false` return to automatic detection. Keep `Colors` read-only in
 `tools/docs_api.py`. Both `supports-color` and `is_ci` are retired.
-`python3 tests/terminal_detection.py` isolates environment hints and
-uses separate pseudo-terminals on Unix.
+`stdlib/modules/terminal.rs` provides the OS query for one stream.
+`terminal.size` tries stdout, stderr and stdin in order and skips zero
+dimensions. `terminal_size` remains in the Clap graph. Run
+`python3 tests/terminal_detection.py` for isolated environment hints and
+independent pseudo-terminals on Unix. The installer also runs this suite.
 
 ### Path patterns
 

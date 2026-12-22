@@ -56,4 +56,7 @@ Build an ANSI truecolor foreground sequence from three integers in the range 0 t
 
 ### `terminal.size`
 
-Read the terminal dimensions in character cells as `columns` and `rows`. Return `none()` when the size cannot be detected.
+Read the terminal dimensions in character cells as `columns` and `rows`.
+The first usable size wins. RustV checks stdout, stderr and stdin in
+that order and skips zero dimensions. If all three checks fail, the
+result is `none()`.

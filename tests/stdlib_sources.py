@@ -40,8 +40,8 @@ def main():
     assert set(functions["time"]["rustv"]) == {
         "time.now_rfc3339", "time.format_utc", "time.format_rfc3339", "time.parse_rfc3339"}
     assert "task.cpu_count" in functions["task"]["rustv"]
-    assert functions["terminal"]["other"] == ["terminal.size"]
-    assert not any(item["name"] == "terminal.Colors" for item in api)
+    assert len(functions["terminal"]["rustv"]) == 6 and not functions["terminal"]["other"]
+    assert not any(item["name"] in {"terminal.Colors", "terminal.Size"} for item in api)
     assert not functions["binary"]["other"]
     print(f"Checked source attribution for {len(catalog)} functions in {len(functions)} std modules")
 
