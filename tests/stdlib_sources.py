@@ -32,6 +32,7 @@ def main():
     assert "bytes.SplitPair" not in {item["name"] for item in api}
     assert {"csv.row", "csv.align_tabs"} <= set(functions["csv"]["rustv"])
     assert "csv.open" in functions["csv"]["other"]
+    assert {"color.packed_rgba", "color.composite", "color.hex", "color.contrast"} <= set(functions["color"]["rustv"])
     assert functions["audio"]["rustv"] == ["audio.play_wav"]
     assert functions["wav"]["rustv"] == ["wav.encode_pcm16", "wav.info", "wav.read_pcm16"]
     assert "wav.Info" not in {item["name"] for item in api}

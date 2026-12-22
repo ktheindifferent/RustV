@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std color;
+use std math;
+
+fn main() -> result<unit> {
+    let red = color.rgb(~0, 0, 0);
+    let blue = color.from_rgb(0x120000ff);
+    if color.hex(red) != "#ff0000" || color.hex(blue) != "#0000ff" { return err("RGB bounds"); }
+    if color.rotate(red, -120f64) != blue || color.complement(blue) != color.rgb(255, 255, 0) {
+        return err("hue wrapping");
+    }
+    let gray = color.desaturate(blue, 1f64);
+    if gray != color.gray(0.5f64) || color.saturate(gray, 1f64) != blue {
+        return err("neutral color lost its hue");
+    }
+    let clear = color.from_rgba(0);
+    if color.hex(color.composite(clear, clear)) != "#00000000" { return err("zero alpha"); }
+    let faint = color.make("hsl", 0f64, 1f64, 0.5f64, 0.001f64)?;
+    if faint == color.from_rgba(0xff000000) || color.packed_rgba(faint) != 0xff000000 {
+        return err("equality rounded alpha");
+    }
+    if color.hex(color.composite(color.gray(1f64), color.from_rgba(0xff000080))) != "#ff7f7f" {
+        return err("composite");
+    }
+    if color.hex(color.lighten(blue, 1f64)) != "#ffffff" ||
+        color.hex(color.darken(red, 1f64)) != "#000000" { return err("lightness"); }
+    if color.contrast(color.gray(0f64), color.gray(1f64)) != 21f64 ||
+        color.text_color(blue) != color.gray(1f64) || color.text_color(red) != color.gray(0f64) ||
+        math.abs64(color.luminance(red) - 0.2126f64) > 0.000001f64 ||
+        math.abs64(color.brightness(red) - 0.299f64) > 0.000001f64 { return err("light"); }
+    for i in 0..256 {
+        let word = (i << 24) | ((255 - i) << 16) | ((i ^ 0xaa) << 8) | i;
+        let value = color.from_rgba(word);
+        if color.packed_rgba(value) != word || color.packed(value) != word >> 8 ||
+            color.parse(color.hex(value))? != value { return err("channel round trip"); }
+    }
+    ok(())
+}

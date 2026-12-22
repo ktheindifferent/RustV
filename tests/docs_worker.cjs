@@ -163,7 +163,7 @@ require("./pearlight.cjs")(options => {
         /2:10: remove this semicolon to return the value/);
     assert.match(run("use std seq; fn main() { seq.map([1], |n| -> int { n + 1; }); }").error,
         /remove this semicolon/);
-    for (const file of ["byte_runs.rv", "byte_segments.rv", "text_segments.rv", "byte_search.rv", "integer_fields.rv", "utf8_ranges.rv", "sparks.rv"]) {
+    for (const file of ["byte_runs.rv", "byte_segments.rv", "text_segments.rv", "byte_search.rv", "integer_fields.rv", "utf8_ranges.rv", "color_core.rv", "sparks.rv"]) {
         const program = run(fs.readFileSync(path.join(__dirname, file), "utf8"));
         assert.equal(program.status, 0, program.error || program.stderr || file);
     }

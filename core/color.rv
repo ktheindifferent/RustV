@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep HSL and opacity until the caller asks for a display color. In
+// particular, changing saturation can bring back a gray swatch's hue.
+use std math;
+
+copy struct Value(private f64 h, private f64 s, private f64 l, private f64 a);
+copy struct _Channels(f64 r, f64 g, f64 b);
+
+fn _unit(f64 x) -> f64 {
+    math.max64(0f64, math.min64(1f64, x))
+}
+
+fn _wrap(f64 x, f64 period) -> f64 {
+    (x % period + period) % period
+}
+
+fn _hsl(f64 hue, f64 saturation, f64 lightness, f64 alpha) -> Value {
+    let h = if hue == 360f64 { hue } else { _wrap(hue, 360f64) };
+    Value(h, _unit(saturation), _unit(lightness), _unit(alpha))
+}
+
+fn _byte(int x) -> int { if x > 255 { 255 } else { x } }
+fn _rounded(f64 x) -> int { _byte(math.saturating_int64(math.round64(x * 255f64))) }
+
+fn _rgb(int r, int g, int b, f64 alpha) -> Value {
+    let red = math.real(r);
+    let green = math.real(g);
+    let blue = math.real(b);
+    let hi = math.max64(red, math.max64(green, blue));
+    let lo = math.min64(red, math.min64(green, blue));
+    let light = (hi + lo) / 510f64;
+    if hi == lo { return _hsl(0f64, 0f64, light, alpha); }
+    let span = (hi - lo) / 255f64;
+    let saturation = span / (1f64 - math.abs64(2f64 * light - 1f64));
+    let mut hue = 0f64;
+    if red == hi {
+        hue = _wrap((green / 255f64 - blue / 255f64) / span, 6f64);
+    } else if green == hi {
+        hue = 2f64 + (blue / 255f64 - red / 255f64) / span;
+    } else {
+        hue = 4f64 + (red / 255f64 - green / 255f64) / span;
+    }
+    _hsl(hue * 60f64, saturation, light, alpha)
+}
+
+fn rgb(int red, int green, int blue) -> Value {
+    _rgb(_byte(red), _byte(green), _byte(blue), 1f64)
+}
+
+fn gray(f64 lightness) -> Value { _hsl(0f64, 0f64, lightness, 1f64) }
+
+fn _unpack(int word, f64 alpha) -> Value {
+    _rgb((word >> 16) & 255, (word >> 8) & 255, word & 255, alpha)
+}
+
+fn from_rgb(int rgb) -> Value { _unpack(rgb, 1f64) }
+fn from_rgba(int rgba) -> Value { _unpack(rgba >> 8, math.real(rgba & 255) / 255f64) }
+
+fn _channels(Value value) -> _Channels {
+    let sector = value.h / 60f64;
+    let width = (1f64 - math.abs64(2f64 * value.l - 1f64)) * value.s;
+    let lo = value.l - width / 2f64;
+    let hi = lo + width;
+    let mid = lo + width * (1f64 - math.abs64(sector % 2f64 - 1f64));
+    if sector < 1f64 { return _Channels(hi, mid, lo); }
+    if sector < 2f64 { return _Channels(mid, hi, lo); }
+    if sector < 3f64 { return _Channels(lo, hi, mid); }
+    if sector < 4f64 { return _Channels(lo, mid, hi); }
+    if sector < 5f64 { return _Channels(mid, lo, hi); }
+    _Channels(hi, lo, mid)
+}
+
+fn packed(Value value) -> int {
+    let c = _channels(value);
+    (_rounded(c.r) << 16) | (_rounded(c.g) << 8) | _rounded(c.b)
+}
+
+fn packed_rgba(Value value) -> int { (packed(value) << 8) | _rounded(value.a) }
+
+fn _equal(Value first, Value second) -> bool {
+    first.a == second.a && packed(first) == packed(second)
+}
+
+fn hex(Value value) -> text {
+    let word = packed(value);
+    if value.a == 1f64 { return f"#{word:06x}"; }
+    let alpha = _rounded(value.a);
+    f"#{word:06x}{alpha:02x}"
+}
+
+fn rotate(Value value, f64 degrees) -> Value {
+    _hsl(value.h + degrees, value.s, value.l, value.a)
+}
+
+fn complement(Value value) -> Value { rotate(value, 180f64) }
+
+fn lighten(Value value, f64 amount) -> Value {
+    _hsl(value.h, value.s, value.l + amount, value.a)
+}
+
+fn darken(Value value, f64 amount) -> Value { lighten(value, -amount) }
+
+fn saturate(Value value, f64 amount) -> Value {
+    _hsl(value.h, value.s + amount, value.l, value.a)
+}
+
+fn desaturate(Value value, f64 amount) -> Value { saturate(value, -amount) }
+
+fn brightness(Value value) -> f64 {
+    let c = _channels(value);
+    (299f64 * c.r + 587f64 * c.g + 114f64 * c.b) / 1000f64
+}
+
+fn _linear(f64 x, f64 cutoff) -> f64 {
+    if x <= cutoff { return x / 12.92f64; }
+    math.pow64((x + 0.055f64) / 1.055f64, 2.4f64)
+}
+
+fn luminance(Value value) -> f64 {
+    let c = _channels(value);
+    0.2126f64 * _linear(c.r, 0.03928f64) + 0.7152f64 * _linear(c.g, 0.03928f64) +
+        0.0722f64 * _linear(c.b, 0.03928f64)
+}
+
+fn contrast(Value first, Value second) -> f64 {
+    let a = luminance(first);
+    let b = luminance(second);
+    (math.max64(a, b) + 0.05f64) / (math.min64(a, b) + 0.05f64)
+}
+
+fn text_color(Value background) -> Value {
+    if luminance(background) > 0.179f64 { gray(0f64) } else { gray(1f64) }
+}
+
+fn _over(f64 back, f64 behind, f64 front, f64 above, f64 alpha) -> int {
+    let blend = math.real(_rounded(front)) * above + math.real(_rounded(back)) * behind * (1f64 - above);
+    _byte(math.saturating_int64(blend / alpha))
+}
+
+fn composite(Value backdrop, Value source) -> Value {
+    let back = _channels(backdrop);
+    let front = _channels(source);
+    let a = source.a + backdrop.a * (1f64 - source.a);
+    _rgb(_over(back.r, backdrop.a, front.r, source.a, a),
+         _over(back.g, backdrop.a, front.g, source.a, a),
+         _over(back.b, backdrop.a, front.b, source.a, a), a)
+}

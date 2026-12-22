@@ -74,7 +74,7 @@ Convert the RGB channels to an integer in `0xRRGGBB` order, discarding alpha. Us
 
 ### `color.packed_rgba`
 
-Pack all four channels as `0xRRGGBBAA` for image pixels. Zero alpha means fully transparent.
+Pack all four channels as `0xRRGGBBAA` for image pixels. Zero alpha means fully transparent. Equality compares the displayed RGB bytes and the original alpha value. Two close alpha values can round to the same byte while the colors still compare unequal.
 
 ## Edit one coordinate
 

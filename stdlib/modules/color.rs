@@ -11,41 +11,45 @@ use std::sync::Arc;
 
 pub use pastel::Color as Value;
 
+include!(concat!(env!("RUSTV_CORE_DIR"), "/color.rs"));
+
+// Preserve the original HSL and alpha coordinates across calls to
+// operations which still share the parser's native value.
+fn coordinates(value: Value) -> rustv::rv_Value {
+    let c = value.to_hsla();
+    rustv::rv_Value(c.h, c.s, c.l, c.alpha)
+}
+
+fn color(value: rustv::rv_Value) -> Value {
+    Value::from_hsla(value.p_h, value.p_s, value.p_l, value.p_a)
+}
+
 pub async fn rv_parse(text: String) -> Result<Value, String> {
     text.parse().map_err(|_| format!("invalid color: {text}"))
 }
 
 pub async fn rv_rgb(red: u64, green: u64, blue: u64) -> Value {
-    Value::from_rgb(
-        red.min(255) as u8,
-        green.min(255) as u8,
-        blue.min(255) as u8,
-    )
+    color(rustv::rv_rgb(red, green, blue))
 }
 
 pub async fn rv_gray(lightness: f64) -> Value {
-    Value::graytone(lightness)
+    color(rustv::rv_gray(lightness))
 }
 
 pub async fn rv_from_rgb(rgb: u64) -> Value {
-    Value::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+    color(rustv::rv_from_rgb(rgb))
 }
 
 pub async fn rv_from_rgba(rgba: u64) -> Value {
-    Value::from_rgba(
-        (rgba >> 24) as u8,
-        (rgba >> 16) as u8,
-        (rgba >> 8) as u8,
-        (rgba & 255) as f64 / 255.0,
-    )
+    color(rustv::rv_from_rgba(rgba))
 }
 
 pub async fn rv_packed(value: Value) -> u64 {
-    u64::from(value.to_u32())
+    rustv::rv_packed(coordinates(value))
 }
 
 pub async fn rv_packed_rgba(value: Value) -> u64 {
-    u64::from(value.to_u32()) << 8 | (255.0 * value.to_rgba().alpha).round() as u64
+    rustv::rv_packed_rgba(coordinates(value))
 }
 
 #[derive(Clone)]
@@ -128,7 +132,7 @@ pub async fn rv_make(space: String, x: f64, y: f64, z: f64, alpha: f64) -> Resul
 }
 
 pub async fn rv_hex(value: Value) -> String {
-    value.to_rgb_hex_string(true)
+    rustv::rv_hex(coordinates(value))
 }
 
 pub async fn rv_format(value: Value, space: String, compact: bool) -> Result<String, String> {
@@ -153,40 +157,43 @@ pub async fn rv_format(value: Value, space: String, compact: bool) -> Result<Str
 }
 
 pub async fn rv_luminance(value: Value) -> f64 {
-    value.luminance()
+    rustv::rv_luminance(coordinates(value))
 }
 pub async fn rv_brightness(value: Value) -> f64 {
-    value.brightness()
+    rustv::rv_brightness(coordinates(value))
 }
 pub async fn rv_contrast(first: Value, second: Value) -> f64 {
-    first.contrast_ratio(&second)
+    rustv::rv_contrast(coordinates(first), coordinates(second))
 }
 pub async fn rv_text_color(background: Value) -> Value {
-    background.text_color()
+    color(rustv::rv_text_color(coordinates(background)))
 }
 pub async fn rv_composite(backdrop: Value, source: Value) -> Value {
-    backdrop.composite(&source)
+    color(rustv::rv_composite(
+        coordinates(backdrop),
+        coordinates(source),
+    ))
 }
 pub async fn rv_rotate(value: Value, degrees: f64) -> Value {
-    value.rotate_hue(degrees)
+    color(rustv::rv_rotate(coordinates(value), degrees))
 }
 pub async fn rv_complement(value: Value) -> Value {
-    value.complementary()
+    color(rustv::rv_complement(coordinates(value)))
 }
 pub async fn rv_grayscale(value: Value) -> Value {
     value.to_gray()
 }
 pub async fn rv_lighten(value: Value, amount: f64) -> Value {
-    value.lighten(amount)
+    color(rustv::rv_lighten(coordinates(value), amount))
 }
 pub async fn rv_darken(value: Value, amount: f64) -> Value {
-    value.darken(amount)
+    color(rustv::rv_darken(coordinates(value), amount))
 }
 pub async fn rv_saturate(value: Value, amount: f64) -> Value {
-    value.saturate(amount)
+    color(rustv::rv_saturate(coordinates(value), amount))
 }
 pub async fn rv_desaturate(value: Value, amount: f64) -> Value {
-    value.desaturate(amount)
+    color(rustv::rv_desaturate(coordinates(value), amount))
 }
 
 pub async fn rv_simulate(value: Value, kind: String) -> Result<Value, String> {

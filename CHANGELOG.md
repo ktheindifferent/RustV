@@ -72,6 +72,8 @@
 
 ### Changed
 
+- [Color packing](docs/api/color.md#colorpacked), hex output, hue, saturation and lightness edits, brightness, contrast and alpha compositing now share RustV code across native and web builds. The fast checker diagnoses attempts to access private fields on `color.Value`.
+
 - All three [WAV functions](docs/api/wav.md) now use RustV. They accept word-aligned metadata chunks, preserve multichannel speaker masks and allow comparing `wav.Info` records for equality. [Audio playback](docs/api/audio.md) uses RustV for decoding, sample rate conversion and channel mapping. It reports truncated samples and unsupported widths. Rust hosts importing `hound` or `rodio` should declare them in Cargo.
 
 - The SDK and browser playground now share a RustV parser for [TOML queries](docs/api/toml.md#tomlquery). It handles dotted and quoted keys, escaped characters and array indexes without a direct dependency on `nom`.
