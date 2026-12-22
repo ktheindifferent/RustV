@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The driver supplies selected files. Only library names and relative
+// paths cross the distribution boundary in the dependency report.
+use std fs;
+use std json;
+use std text as strings;
+
+json struct Inputs(text platform, text architecture, text entry, text program, bool runtime,
+                   map<text, text> provided, list<text> extra, list<text> host,
+                   list<text> assets, list<text> packages);
+json struct Dependencies(text format, text platform, text architecture, text entry,
+                         list<text> packages, list<text> assets, list<text> bundled,
+                         list<text> host, map<text, Image> images);
+
+fn basename(text name) -> bool {
+    name != "" && name != "." && name != ".." &&
+        !strings.contains_any(name, [0, 10, 13, 47, 58, 92])
+}
+
+fn system_dll(text name) -> bool {
+    strings.starts_with(name, "api-ms-win-") || strings.starts_with(name, "ext-ms-win-") ||
+    list_contains(["advapi32.dll", "bcrypt.dll", "bcryptprimitives.dll", "cabinet.dll",
+        "cfgmgr32.dll", "comctl32.dll", "comdlg32.dll", "crypt32.dll", "cryptbase.dll",
+        "d3d11.dll", "dbghelp.dll", "dnsapi.dll", "dwmapi.dll", "dxgi.dll",
+        "gdi32.dll", "hid.dll", "imm32.dll", "iphlpapi.dll", "kernel32.dll",
+        "kernelbase.dll", "msvcrt.dll", "ncrypt.dll", "netapi32.dll", "normaliz.dll",
+        "ntdll.dll", "ole32.dll", "oleaut32.dll", "opengl32.dll", "powrprof.dll",
+        "propsys.dll", "psapi.dll", "rpcrt4.dll", "secur32.dll", "setupapi.dll",
+        "shell32.dll", "shlwapi.dll", "user32.dll", "userenv.dll", "ucrtbase.dll",
+        "version.dll", "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll",
+        "winhttp.dll", "winmm.dll", "winspool.drv", "wintrust.dll", "ws2_32.dll",
+        "wtsapi32.dll"], name)
+}
+
+fn linux_loader(text arch) -> text {
+    if arch == "x86_64" { "ld-linux-x86-64.so.2" } else { "ld-linux-aarch64.so.1" }
+}
+
+fn linux_system(text name, text arch) -> bool {
+    name == linux_loader(arch) ||
+    list_contains(["libc.so.6", "libdl.so.2", "libgcc_s.so.1", "libm.so.6", "libpthread.so.0",
+        "librt.so.1", "libstdc++.so.6", "libutil.so.1", "libresolv.so.2", "libz.so.1",
+        "libssl.so.3", "libcrypto.so.3", "libasound.so.2", "libzstd.so.1"], name)
+}
+
+fn mac_system(text name) -> bool {
+    (strings.starts_with(name, "/usr/lib/") || strings.starts_with(name, "/System/Library/")) &&
+        !text_contains(name, "/../") && !strings.ends_with(name, "/..")
+}
+
+fn validate_image(Image image, text platform, text architecture, bool primary) -> result<unit> {
+    let required = if platform == "linux" { "elf" } else if platform == "windows" { "pe" } else { "mach-o" };
+    if image.architecture != architecture || image.format != required {
+        return err(f"expected {required} for {architecture}, found {image.format} for {image.architecture}");
+    }
+    if primary && image.library { return err("expected an executable, found a shared library"); }
+    if platform == "linux" {
+        let directory = if architecture == "x86_64" { "/lib64/" } else { "/lib/" };
+        if image.interpreter != "" && image.interpreter != directory + linux_loader(architecture) {
+            return err("unsupported ELF interpreter " + image.interpreter + ". Rebuild from the project to relocate SDK paths");
+        }
+        for value in image.search {
+            if value != "$ORIGIN" && value != "$ORIGIN/lib" && (primary || value != "$ORIGIN/../lib") {
+                return err("unsupported ELF runtime search path " + value);
+            }
+        }
+    } else if platform == "macos" {
+        if image.interpreter != "" && image.interpreter != "/usr/lib/dyld" {
+            return err("unsupported Mach-O interpreter " + image.interpreter);
+        }
+        for value in image.search {
+            if value != "@loader_path" && value != "@executable_path" &&
+               value != "@executable_path/lib" && value != "@loader_path/lib" && !mac_system(value) {
+                return err("unsupported Mach-O runtime search path " + value);
+            }
+        }
+    }
+    ok(())
+}
+
+// macOS libraries are placed in lib/ beside the executable. An indirect
+// dependency can also use a search directory inherited from the executable.
+fn dylib_name(text raw, list<text> search, bool inherited, bool primary) -> result<text> {
+    if let some(name) = strings.strip_prefix(raw, "@executable_path/lib/") { return ok(name); }
+    let relative = if primary { "@loader_path/lib/" } else { "@loader_path/" };
+    if let some(name) = strings.strip_prefix(raw, relative) { return ok(name); }
+    if let some(name) = strings.strip_prefix(raw, "@rpath/") {
+        let folder = if primary { "@loader_path/lib" } else { "@loader_path" };
+        if inherited || list_contains(search, folder) || list_contains(search, "@executable_path/lib") {
+            return ok(name);
+        }
+    }
+    err("unsupported Mach-O library path " + raw)
+}
+
+fn inspect_file(text source) -> result<Image> {
+    inspect_image(fs.read_bounded(path(source), 536870912)?)
+}
+
+fn dependencies(Inputs plan) -> result<Dependencies> {
+    let linux = plan.platform == "linux";
+    let windows = plan.platform == "windows";
+    let apple = plan.platform == "macos";
+    if !linux && !windows && !apple { return err("unsupported application platform"); }
+    let mut candidates = map<text, text>();
+    for name in map_keys(plan.provided) {
+        let key = if windows { strings.ascii_lower(name) } else { name };
+        if !basename(name) || map_contains(candidates, key) { return err("ambiguous library " + name); }
+        map_set(candidates, key, name);
+    }
+    let mut queue = [plan.entry];
+    let mut queued = set_from(queue);
+    let mut host = set<text>();
+    let mut images = map<text, Image>();
+    let mut inherited = false;
+    for name in plan.extra {
+        if !set_insert(queued, name) { return err("duplicate application file " + name); }
+        push(queue, name);
+    }
+    let mut index = 0;
+    while index < list_len(queue) {
+        if list_len(queue) > 512 { return err("application exceeds 512 binary files"); }
+        let primary = index == 0;
+        let file = queue[index];
+        index += 1;
+        let source = if primary {
+            plan.program
+        } else {
+            let some(found) = map_get(plan.provided, file) else { return err("missing file " + file); };
+            found
+        };
+        let image = match inspect_file(source) {
+            ok(v) { v }
+            err(problem) { return err(file + " - " + problem); }
+        };
+        if let err(problem) = validate_image(image, plan.platform, plan.architecture, primary) {
+            return err(file + " - " + problem);
+        }
+        if !primary && list_contains(plan.extra, file) && !image.library {
+            return err(file + " is not a shared library");
+        }
+        if primary && apple {
+            inherited = list_contains(image.search, "@executable_path/lib") ||
+                        list_contains(image.search, "@loader_path/lib");
+        }
+        let mut imports = image.needed;
+        if image.interpreter != "" {
+            if plan.runtime {
+                push(imports, linux_loader(plan.architecture));
+            } else {
+                set_insert(host, image.interpreter);
+            }
+        }
+        for raw in imports {
+            if apple && mac_system(raw) { set_insert(host, raw); continue; }
+            let key = if windows { strings.ascii_lower(raw) } else if apple {
+                dylib_name(raw, image.search, inherited, primary)?
+            } else { raw };
+            if !basename(key) { return err(file + " requires unsupported library path " + raw); }
+            if let some(name) = map_get(candidates, key) {
+                if set_insert(queued, name) { push(queue, name); }
+            } else if (windows && system_dll(key)) ||
+                      (linux && !plan.runtime && linux_system(key, plan.architecture)) ||
+                      (!apple && list_contains(plan.host, key)) {
+                set_insert(host, raw);
+            } else {
+                return err(file + " requires " + raw + ". Supply the matching file with --library");
+            }
+        }
+        map_set(images, file, image);
+    }
+    let mut included = list<text>();
+    for name in set_values(queued) {
+        if name != plan.entry { push(included, name); }
+    }
+    if linux && list_len(included) > 0 { set_insert(host, "/bin/sh"); }
+    ok(Dependencies("rustv-application-v1", plan.platform, plan.architecture, plan.entry,
+                    plan.packages, plan.assets, included, set_values(host), images))
+}
+
+fn main() -> result<unit> {
+    let inputs = args();
+    if list_len(inputs) != 1 { return err("expected an application manifest"); }
+    let plan = json.decode::<Inputs>(fs.read_text_bounded(inputs[0], 8388608)?)?;
+    print(json.encode_record_pretty(dependencies(plan)?)?);
+    ok(())
+}

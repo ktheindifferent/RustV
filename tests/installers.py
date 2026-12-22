@@ -173,7 +173,7 @@ def exercise(dist, target, *, language_only=False, previous=()):
         check_profile(primary, [kit], work, os.environ)
         subprocess.run([sys.executable, ROOT / "tests/lsp.py", primary], cwd=work,
                        check=True, timeout=180)
-        for suite in ("package_namespaces", "library_archive"):
+        for suite in ("package_namespaces", "library_archive", "application_images"):
             subprocess.run([sys.executable, ROOT / f"tests/{suite}.py", primary], cwd=work,
                            check=True, timeout=420)
         subprocess.run([sys.executable, ROOT / "tests/task_channels.py", primary], cwd=work,

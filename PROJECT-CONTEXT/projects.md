@@ -268,6 +268,18 @@ The previous version remains untouched on upgrade. For relocation,
 edited inputs, damaged archives and rollback run
 `python3 tests/library_archive.py`. [User guide](../docs/toolchain.md#share-a-library-offline).
 
+### Native application dependencies
+
+`tools/application_image.rv` reads file-backed ELF64 segments, PE32+
+ordinary and delayed imports, and thin 64-bit Mach-O load commands.
+`tools/application_dependencies.rv` follows selected libraries once per
+file, checks architecture and path rules and reports host requirements.
+Do not inspect applications with a command that can execute them. The
+input plan may contain local paths. Only the resulting report belongs
+in the distribution. Unrecognised loader paths and missing libraries
+must fail before publication. Run `python3 tests/application_images.py`
+for a native image and all three fixture formats on each stage.
+
 ### Exercise projects
 
 `rustv new --exercise --list` reads the same `compiled/manual.js` as the

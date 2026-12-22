@@ -8,6 +8,8 @@
 
 ### Added
 
+- The RustV [application dependency reader](PROJECT-CONTEXT/projects.md#native-application-dependencies) checks ELF64, PE32+ and thin 64-bit Mach-O binaries without executing them. It reports host libraries and identifies unsupported loader paths.
+
 - Use [`rustv sdk add console`](docs/portable-sdk.md#compile-console-programs-for-the-web) to compile text programs to standalone HTML or raw WebAssembly without installing Lantern. Graphics imports still select the matching Lantern Web target.
 
 - [`tools/stdlib_progress.py`](PROJECT-CONTEXT/migration.md#measure-the-remaining-work) now reports how many public `std` functions have RustV bodies. Use `--json` for per-module names alongside the dependency inventory.
