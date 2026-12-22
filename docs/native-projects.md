@@ -200,10 +200,113 @@ Pass `--bundled` to both steps to select a kit's embedded Rust compiler
 and Cargo. On macOS, the helper also locates the kit's LLVM library for
 the compiler's linker and symbol tools. The setting is local to the build.
 Without `--bundled` both tools come from the environment. Add `--target TRIPLE`
-for one installed backend target. Supply its normal linker, SDK and native
-tools. Repeat `--package` for multiple packages. Use the same package order,
+for one installed backend target. With `--bundled`, the helper looks for
+a matching prebuilt cross runtime in the running kit. In its absence,
+supply the target's normal linker, SDK and native tools.
+Repeat `--package` for multiple packages. Use the same package order,
 `--features`, `--target` and `--release` selections in both commands.
 `--jobs` can change independently.
+
+To build just one application from a larger dependency pack, add
+`--subset` to the build. Prepare with explicit workspace member names.
+Qualify each feature with its package name and repeat the features for
+the packages you keep.
+
+```sh
+rustv1 project prepare port --pack ./suite --package reader --package chart \
+    --features reader/view,chart/view
+rustv1 project build port --pack ./suite --subset --package reader \
+    --features reader/view --target-dir ./output
+```
+
+The external libraries retain the features compiled for the whole suite.
+If you need the dependencies resolved for just one package, prepare a
+separate pack. RustV checks each local unit's features, including those
+of shared workspace libraries. A selection that changes them fails.
+Only the selected applications and their local dependencies need their
+system library directories. Use a separate `--target-dir` if you omit a
+platform sysroot used by the full build.
+
+With a kit prepared using `--prebuilt-runtime --embed-cargo`, select an
+installed foreign platform using `--bundled` and its target triple.
+Start a fresh output directory when switching from a system linker
+to a prebuilt runtime. The following example runs on another host
+such as macOS.
+
+```sh
+target=x86_64-unknown-linux-gnu
+kit/rustv1 project prepare example --package example --pack ./libraries \
+    --target "$target" --bundled
+kit/rustv1 project build example --package example --pack ./libraries \
+    --target "$target" --bundled --target-dir ./cross-output
+```
+
+You can also choose `--sdk-root kit/targets` in a multi-target kit or
+`--sdk-root kit` when `sdk.version` is beside the driver. An explicit
+root takes precedence. Keep the project, libraries and output outside
+that directory. A host build keeps its ordinary linker.
+
+For a target missing from the receiving kit, use
+[`targets --export`](portable-sdk.md#export-prebuilt-targets) on a producer
+with a prebuilt runtime. The receiving kit must match its host, Rust
+compiler and RustV version. This alternative starts in a parent directory
+containing the project and the two kits.
+
+```sh
+target=x86_64-unknown-linux-gnu
+producer/rustv1 targets --export ./platforms --target "$target"
+kit/rustv1 project prepare example --package example --pack ./libraries \
+    --target "$target" --sdk-root ./platforms
+kit/rustv1 project build example --package example --pack ./libraries \
+    --target "$target" --sdk-root ./platforms --target-dir ./cross-output
+```
+
+`--sdk-root` implies `--bundled` and requires an explicit target. Keep the
+platform export and project libraries in separate directories. Both can
+move between preparation and the first build. Subsequent builds at a new
+platform path need a fresh output directory. A pack prepared with
+`--sdk-root` requires the same platform inputs at build time. The original
+kit and its export can use each other's packs. A library pack prepared
+with an ordinary installed Cargo target can also use a matching export.
+
+A native pack can survive a RustV library update. Keep the new
+`target-sdk.version` beside `pack.json`. This copy of the original
+platform manifest lets the driver verify a replacement with the same
+compiler, flags, Rust standard libraries, runtime and file names. Only
+the contents of the RustV module, standard and package archives may
+differ. Use a fresh output directory for the changed platform.
+
+For an older pack, copy the **original** target's `sdk.version` into the
+pack as `target-sdk.version` before upgrading. Both installed and exported
+manifests work. The file must reproduce the original pack fingerprint.
+If you no longer have that manifest, keep the original SDK or prepare a
+new pack with the updated SDK. Exact matches do not need the copy.
+
+The host still builds and runs the project's build scripts and procedural
+macros. The target uses the selected standard library and runtime with the
+kit's LLD unless you set `CARGO_TARGET_<TRIPLE>_LINKER`. A project with C
+sources can still need a C toolchain during preparation. Supply any other
+platform headers and libraries required by your project, including the
+Apple SDK for Apple targets.
+
+Windows GNU targets prepared with `--prebuilt-runtime --embed-cargo` also
+carry a small host resource compiler. Native pack commands set
+`RC_x86_64_pc_windows_gnu` for Cargo build scripts such as `embed-resource`.
+The adapter accepts the input, output, include directories, defines and
+code page used to create x86-64 COFF resources. Scripts can use project
+headers, icons, version data and application manifests. The export does
+not contain the Windows SDK headers. Set `RC` or a target-specific
+`RC_<triple>` to select a different compiler. Older exports keep using
+the host tools until regenerated.
+
+The same setup supplies the x86-64 Windows GNU import tool for
+[`raw-dylib`](https://doc.rust-lang.org/reference/items/external-blocks.html#the-link-attribute).
+When using `--sdk-root`, the adapter passes definitions to the
+receiving kit's LLD with paths intact. This works for dependencies
+and local packages even when the pack directory contains spaces.
+Set [`-C dlltool=PATH`](https://doc.rust-lang.org/rustc/codegen-options/index.html#dlltool)
+in your target Rust flags to keep using a specific tool. Selecting
+a custom final linker alone leaves this import step in place.
 
 To prepare several packs from the same staged workspace, pass an
 optional `--target-dir ./prepare-cache` to each `prepare` command.

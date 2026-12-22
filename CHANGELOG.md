@@ -8,6 +8,8 @@
 
 ### Added
 
+- Cargo-backed projects can use [prebuilt dependencies](docs/native-projects.md#reuse-compiled-dependencies) with installed targets or a matching `--sdk-root` export. Reuse packs for a subset of applications and through compatible library updates. Windows GNU platforms built with `--prebuilt-runtime --embed-cargo` include resource and import library tools.
+
 - Use `rustv capabilities [--json] [NAME]` to inspect calls, language features and installed modules. `rustv check --for MODE` and `rustv lsp --stdio --for MODE` locate incompatible uses and suggest alternatives. The manual, playground and VS Code extension share the same target information.
 
 - Portable Rust hosts and program manifests can [select precompiled crates](docs/portable-sdk.md#compile-a-rust-host) by exact version or full archive suffix. Use `sdk-crates --versions` or `sdk-crates --variants` to list the choices.
@@ -63,6 +65,8 @@
 - The editor and `watch check --fast` reuse unrelated functions across record, trait and method edits. The editor waits 2 ms for an isolated change and still groups bursts of typing. The [benchmark tools](docs/toolchain.md#replay-editor-changes) report maximum edit latency and compare 100-file native builds.
 
 ### Fixed
+
+- Bundled cross-builds select the matching prebuilt linker and runtime automatically. Rebuild and re-export prebuilt Windows GNU targets for compatibility with newer MinGW `nanosleep64` references.
 
 - Cached portable builds keep identical executables and their timestamps in place, including programs built together. Prebuilt Windows GNU links omit the current time. Edits to runtime source locations still refresh the executable.
 
