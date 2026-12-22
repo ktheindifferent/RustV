@@ -37,7 +37,12 @@ also work on the intended destination filesystem.
 Compress a list of entries with DEFLATE and return the ZIP bytes in
 input order. Each member has a fixed 1980 timestamp and the same Unix
 file mode (`0644`) on every platform, including Windows. An empty
-archive takes 22 bytes. The sum of the UTF-8 name and content lengths
+archive takes 22 bytes. The writer uses ZIP64 records for large sizes,
+offsets or directories with at least 65,535 members. ZIP readers must
+support ZIP64 for these archives. The compressed representation may change
+between SDK versions.
+
+The sum of the UTF-8 name and content lengths
 must fit the limit, even for highly compressible data. The writer also
 checks the finished ZIP size before returning the bytes. Both the
 original buffers and the compressed archive occupy memory during this

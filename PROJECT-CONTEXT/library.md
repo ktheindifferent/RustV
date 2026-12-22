@@ -646,15 +646,22 @@ Also check the older kit as described in [architecture](architecture.md).
 
 ## ZIP output
 
-[zip_writer](../stdlib/packages/zip_writer/lib.rs) uses zip 9.4.1 with
-`deflate-flate2` and the Rust backend shared with gzip. Its
-[portable test](../tests/zip_writer.py) checks timestamp, byte contents,
-member order, CRC, file mode and compression using Python. Set the ZIP
-creator system explicitly. Its default changes the central directory
-between Linux and Windows for otherwise identical buffers. The unit tests
-exercise inclusive limits, empty entries and invalid paths. Keep its
-dependency in the locked mirror. The 0.0.2 SDK has no precompiled zip
-crate, so this package requires a new kit.
+`core/zip_writer.rv` checks every UTF-8 member name and the total input
+before compression. A set compares the exact bytes. The output budget
+covers local records, compressed bytes, the directory and end records.
+The host adapts each buffer to the borrowed-slice kernels in
+`core/checksum.rv` and `core/deflate.rv`. `core/zip_layout.rv` is shared
+with application bundles. Keep creator system 3, the fixed date and Unix
+permissions on every host. ZIP64 offsets appear only in directory records.
+
+Use `make build/zip_writer.rs build/compression.rs` before a standalone
+Cargo test. Run `RUSTV_CORE_DIR="$PWD/build" cargo test --offline --locked --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p zip_writer`
+for synthetic 64-bit fields, limits and names. Run
+`python3 tests/zip_writer.py KIT` to verify both drivers, Python
+interoperability, the ZIP64 member threshold and the independent Rust
+host reader. The latter consumes `zip` through `--sdk-crate zip`. Select
+`rustv_modules/portable-zip` when packaging the writer to preserve this
+host interface. The standalone package needs only `rustv_std`.
 
 ## Collections
 

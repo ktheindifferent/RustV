@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// ZIP32 records with UTF-8 names, deterministic timestamps and Unix
-// permissions. Reject truncation instead of writing an invalid offset.
+// ZIP records with UTF-8 names, deterministic timestamps and Unix modes.
+// ZIP64 replaces only fields that need a wider value.
 use std binary;
 use std bytes as buf;
 
@@ -11,23 +11,80 @@ fn zip_field(int value, int width) -> result<bytes> {
     ok(data)
 }
 
+fn zip_large(ZipEntry entry) -> bool {
+    entry.stored >= 0xffffffff || entry.size >= 0xffffffff
+}
+
 fn zip_header(ZipEntry entry, bool directory) -> result<bytes> {
-    let local = if directory { hex"504b01021403" } else { hex"504b0304" };
-    let mut pieces = [local, hex"14000008", zip_field(entry.method, 2)?, hex"00002100",
-        zip_field(entry.check, 4)?, zip_field(entry.stored, 4)?, zip_field(entry.size, 4)?,
-        zip_field(buf.len(entry.name), 2)?, hex"0000"];
+    let wide = zip_large(entry);
+    let far = directory && entry.offset >= 0xffffffff;
+    let mut extra = b"";
+    let mut stored = entry.stored;
+    let mut size = entry.size;
+    let mut offset = entry.offset;
+    if wide || far {
+        let mut values = list<bytes>();
+        // The local ZIP64 extension needs both sizes. Keep the same
+        // pair in the directory, followed by the offset when required.
+        if wide {
+            push(values, zip_field(size, 8)?);
+            push(values, zip_field(stored, 8)?);
+            size = 0xffffffff;
+            stored = 0xffffffff;
+        }
+        if far {
+            push(values, zip_field(offset, 8)?);
+            offset = 0xffffffff;
+        }
+        let length = 8 * list_len(values);
+        extra = buf.join([hex"0100", zip_field(length, 2)?, buf.join(values, b"")], b"");
+    }
+    let version = if wide || far { 45 } else { 20 };
+    let mut pieces = list<bytes>();
+    if directory {
+        push(pieces, hex"504b0102");
+        push(pieces, zip_field(0x0300 + version, 2)?);
+    } else {
+        push(pieces, hex"504b0304");
+    }
+    push(pieces, zip_field(version, 2)?);
+    push(pieces, hex"0008");
+    push(pieces, zip_field(entry.method, 2)?);
+    push(pieces, hex"00002100");
+    push(pieces, zip_field(entry.check, 4)?);
+    push(pieces, zip_field(stored, 4)?);
+    push(pieces, zip_field(size, 4)?);
+    push(pieces, zip_field(buf.len(entry.name), 2)?);
+    push(pieces, zip_field(buf.len(extra), 2)?);
     if directory {
         push(pieces, hex"000000000000");
         let mode = if entry.executable { 0x81ed } else { 0x81a4 };
         push(pieces, zip_field(mode << 16, 4)?);
-        push(pieces, zip_field(entry.offset, 4)?);
+        push(pieces, zip_field(offset, 4)?);
     }
     push(pieces, entry.name);
+    push(pieces, extra);
     ok(buf.join(pieces, b""))
 }
 
+fn zip_directory(int count, int length, int offset, bool large_file) -> result<bytes> {
+    let n = if count < 65535 { count } else { 65535 };
+    let size = if length < 0xffffffff { length } else { 0xffffffff };
+    let start = if offset < 0xffffffff { offset } else { 0xffffffff };
+    let files = zip_field(n, 2)?;
+    let end = buf.join([hex"504b050600000000", files, files, zip_field(size, 4)?,
+                        zip_field(start, 4)?, hex"0000"], b"");
+    if !large_file && n < 65535 && size < 0xffffffff && start < 0xffffffff { return ok(end); }
+    if length > ~offset { return err("ZIP field overflow"); }
+    let total = zip_field(count, 8)?;
+    let wide = buf.join([hex"504b0606", zip_field(44, 8)?, hex"2d032d00",
+                         zip_field(0, 8)?, total, total, zip_field(length, 8)?,
+                         zip_field(offset, 8)?], b"");
+    let locator = buf.join([hex"504b060700000000", zip_field(offset + length, 8)?,
+                            hex"01000000"], b"");
+    ok(buf.join([wide, locator, end], b""))
+}
+
 fn zip_end(int count, int length, int offset) -> result<bytes> {
-    let files = zip_field(count, 2)?;
-    ok(buf.join([hex"504b050600000000", files, files, zip_field(length, 4)?,
-                 zip_field(offset, 4)?, hex"0000"], b""))
+    zip_directory(count, length, offset, false)
 }

@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// In-memory ZIP creation. The host passes borrowed slices to the RustV
+// compression and checksum kernels and supplies the destination buffers.
+use host;
+use std bytes as buf;
+
+host fn zip_name(text name) -> bytes;
+host fn compress_file(bytes data) -> result<bytes>;
+host fn check_file(bytes data) -> int;
+
+struct ZipFile(bytes name, bytes data);
+
+fn entry(text name, bytes data) -> ZipFile {
+    ZipFile(zip_name(name), data)
+}
+
+fn valid_name(bytes name) -> bool {
+    let size = buf.len(name);
+    if size == 0 || size > 65535 { return false; }
+    let mut start = 0;
+    for i in 0..size + 1 {
+        let c = byte_at(name, i);
+        if i == size || c == 47 {
+            if i == start { return false; }
+            if byte_at(name, start) == 46 &&
+               (i == start + 1 || (i == start + 2 && byte_at(name, start + 1) == 46)) {
+                return false;
+            }
+            start = i + 1;
+        } else {
+            if c < 32 || c == 127 || c == 58 || c == 92 { return false; }
+            // C1 controls have a two-byte UTF-8 encoding.
+            if c == 194 && byte_at(name, i + 1) < 160 { return false; }
+        }
+    }
+    true
+}
+
+// Validate everything before compressing the first payload. The input
+// budget and the final archive budget are independent and inclusive.
+fn check_directory(int count, int available) -> result<unit> {
+    if available < 22 || count > (available - 22) / 76 {
+        return err("ZIP directory exceeds byte limit");
+    }
+    ok(())
+}
+
+fn _check_inputs(list<ZipFile> entries, mut int available) -> result<unit> {
+    check_directory(list_len(entries), available)?;
+    let mut names = set<bytes>();
+    for file in entries {
+        if !valid_name(file.name) {
+            return err("expected a relative ZIP file name with forward slashes");
+        }
+        let size = buf.len(file.name) + buf.len(file.data);
+        if size > available { return err("ZIP input exceeds byte limit"); }
+        available -= size;
+        if !set_insert(names, file.name) { return err("duplicate ZIP file name"); }
+    }
+    ok(())
+}
+
+fn _room(int remaining, int count) -> result<int> {
+    if count > remaining { return err("ZIP output exceeds byte limit"); }
+    ok(remaining - count)
+}
+
+fn create(list<ZipFile> entries, int limit) -> result<bytes> {
+    _check_inputs(entries, limit)?;
+    let mut parts = list<bytes>();
+    let mut directory = list<bytes>();
+    let mut remaining = limit;
+    let mut offset = 0;
+    let mut index_size = 0;
+    let mut large = false;
+    for file in entries {
+        let body = compress_file(file.data)?;
+        let info = ZipEntry(file.name, 8, check_file(file.data), buf.len(body),
+                            buf.len(file.data), offset, false);
+        let header = zip_header(info, false)?;
+        let record = zip_header(info, true)?;
+        let size = buf.len(header) + buf.len(body);
+        remaining = _room(remaining, size)?;
+        remaining = _room(remaining, buf.len(record))?;
+        offset += size;
+        index_size += buf.len(record);
+        large = large || zip_large(info);
+        push(parts, header);
+        push(parts, body);
+        push(directory, record);
+    }
+    let end = zip_directory(list_len(directory), index_size, offset, large)?;
+    _room(remaining, buf.len(end))?;
+    for record in directory { push(parts, record); }
+    push(parts, end);
+    ok(buf.join(parts, b""))
+}

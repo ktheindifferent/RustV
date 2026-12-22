@@ -39,6 +39,21 @@ def inspect(data):
             assert archive.read(member) == expected[member.filename]
 
 
+def inspect_directory(program, work, count):
+    data = subprocess.check_output([program, str(count)], cwd=work, timeout=90)
+    if count < 65535:
+        assert data[-42:-38] != b"PK\x06\x07"
+    else:
+        assert data[-42:-38] == b"PK\x06\x07"
+        assert data[-98:-94] == b"PK\x06\x06"
+    with ZipFile(BytesIO(data)) as archive:
+        assert len(archive.infolist()) == count
+        assert archive.read("d/0") == b""
+        assert archive.read(f"d/{count-1}") == b""
+        if count == 65536:
+            assert archive.testzip() is None
+
+
 def exercise(sdk, work):
     source = Path(__file__).resolve().with_suffix(".rv")
     reader = work / "reader.rs"
@@ -67,6 +82,9 @@ def exercise(sdk, work):
                 if previous is not None:
                     assert previous == data
                 previous = data
+                if stage == "rustv1":
+                    for count in (65534, 65535, 65536, 65540):
+                        inspect_directory(program, work, count)
         print(f"{stage} checked zip_writer on {len(targets)} targets")
 
 

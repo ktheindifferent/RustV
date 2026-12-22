@@ -22,7 +22,9 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
-- `stdlib/packages/gzip` uses RustV DEFLATE, gzip framing and CRC through `stdlib/compression.rs`. Its only Cargo dependency is the SDK runtime. The native raster module reads SVGZ through the same decoder. `zip_writer` and transitive image dependencies still resolve `flate2`. See [gzip](library.md#gzip) for the reader bounds and compatibility checks.
+- `core/zip_writer.rv` validates and assembles archives through `core/zip_layout.rv` and the RustV checksum and DEFLATE kernels. The SDK package now has only the runtime as a dependency. The optional `portable-zip` feature in `stdlib/modules` keeps the precompiled host library in full kits and portable kits with the package. See [ZIP output](library.md#zip-output).
+
+- `stdlib/packages/gzip` uses RustV DEFLATE, gzip framing and CRC through `stdlib/compression.rs`. Its only Cargo dependency is the SDK runtime. The native raster module reads SVGZ through the same decoder. The Rust host ZIP binding and transitive image dependencies still resolve `flate2`. See [gzip](library.md#gzip) for the reader bounds and compatibility checks.
 
 - `core/archive.rv` replaces `tar` and defines all five archive operations. `stdlib/modules/archive.rs` owns the shared Zstandard stream, temporary file and commit. `notify` still depends on `filetime`. Compare decompressed records and failed writes with `python3 tests/archive_writer.py` and repository snapshots with `python3 tests/gitbox.py build/gitbox`.
 

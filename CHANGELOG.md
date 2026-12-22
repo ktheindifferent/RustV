@@ -73,6 +73,8 @@
 
 ### Changed
 
+- The [ZIP writer](docs/api/zip_writer.md) validates file names, compresses data and writes ZIP and ZIP64 records in RustV. Applications and the SDK share the record layout. Packages still expose the precompiled Rust `zip` library to host programs. ZIP bytes can change across SDKs. Compare member names and contents when checking older archives.
+
 - The [gzip package](docs/api/gzip.md) uses RustV for compression, decompression and checksums. The byte limit covers all concatenated members. [SVGZ images](docs/api/raster.md#rasterdecode_svg) use the same reader for the first member with an 8 MiB limit. Compressed bytes can differ from earlier SDKs. Compare decompressed content when checking archives across SDK versions.
 
 - The [archive writer](docs/api/archive.md) builds GNU tar records in RustV and streams them to Zstandard. It rejects embedded NUL bytes in member names and link targets, including long names. An invalid member closes every copy of the writer and leaves the destination unchanged. Remove NUL bytes from generated names before exporting.

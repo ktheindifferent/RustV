@@ -299,7 +299,7 @@ in the distribution. Unrecognised loader paths and missing libraries
 must fail before publication. Run `python3 tests/application_images.py`
 for a native image and all three fixture formats on each stage.
 
-`core/zip_layout.rv` writes the ZIP32 fields and fixed timestamp. The
+`core/zip_layout.rv` writes the ZIP32 fields and fixed timestamp. The SDK shares this code and uses its ZIP64 extensions for larger archives. The
 application writer in `tools/application_archive.rv` stores UTF-8 names
 and Unix file modes. It hashes one staged file at a time and writes the
 same `SHA256SUMS` for the folder and archive. This format is separate

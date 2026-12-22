@@ -89,6 +89,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("bytes", [ROOT / "core" / (name + ".rv")
                         for name in ("bytes", "byte_runs", "byte_segments", "utf8_decode")], "emit-sync")
     translate("checksum", [ROOT / "core/checksum.rv"], "emit-sync", "--slices")
+    translate("zip_writer", [ROOT / "core/zip_layout.rv", ROOT / "core/zip_writer.rv"], "emit-sync")
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")
     translate("table_summary", [ROOT / "core/table_summary.rv"], "emit-sync", "--export-runtime")
     for name in ("archive", "csv_index", "glob_walk", "random_stream", "wav", "windows_arguments", "xml"):
@@ -138,6 +139,8 @@ def install_libraries(sdk, target, env, packages, *, data_libs=False, headless=F
     if packages:
         (sdk / "packages").mkdir()
     selected = [arg for name in sorted(packages) for arg in ("-p", name)]
+    if "zip_writer" in packages:
+        selected.extend(["--features", "rustv_modules/portable-zip"])
     if not headless:
         selected.extend(["--features", "rustv_modules/graphics"])
     if data_libs:

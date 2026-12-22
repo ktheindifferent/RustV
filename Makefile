@@ -196,6 +196,10 @@ build/http_retry.rs: core/calendar.rv core/http_retry.rv build/rustv0 Makefile
 build/bytes.rs: $(BYTE_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(BYTE_SOURCES))
 
+ZIP_SOURCES := core/zip_layout.rv core/zip_writer.rv
+build/zip_writer.rs: $(ZIP_SOURCES) build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync $(ZIP_SOURCES))
+
 COMPRESSION_SOURCES := core/checksum.rv core/deflate.rv core/inflate.rv core/gzip_write.rv core/gzip_read.rv
 build/compression.rs: $(COMPRESSION_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $(COMPRESSION_SOURCES))
@@ -259,7 +263,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
 SDK_SUPPORT := build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_retry.rs
 SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/compression.rs build/digests.rs build/table_summary.rs
-SDK_SUPPORT += $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+SDK_SUPPORT += build/zip_writer.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
 	trap 'rm -f "$$started"' EXIT; \
@@ -632,6 +636,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	build/rustv2 emit-sync --slices $(COMPRESSION_SOURCES) -o build/compression-stage2.rs
 	cmp build/compression.rs build/compression-stage2.rs
 	python3 tests/compression.py
+	build/rustv2 emit-sync $(ZIP_SOURCES) -o build/zip_writer-stage2.rs
+	cmp build/zip_writer.rs build/zip_writer-stage2.rs
 	build/rustv2 emit-sync $(DIGEST_SOURCES) -o build/digests-stage2.rs
 	cmp build/digests.rs build/digests-stage2.rs
 	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 --cfg rv_scanner --test tests/digest_driver.rs -o build/test-digest-driver
