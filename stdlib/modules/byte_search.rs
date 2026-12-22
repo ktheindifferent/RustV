@@ -1,12 +1,80 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Asynchronous SDK entry points for the shared synchronous implementation.
-use super::Arc;
+use super::{Chunks, Lines, Windows};
+use rustv_std::RvList;
+use std::sync::Arc;
 
 mod generated {
     use super::super::host;
     include!(concat!(env!("RUSTV_CORE_DIR"), "/bytes.rs"));
 }
-use generated::rustv;
+pub(super) use generated::rustv;
+
+pub type AsciiRun = rustv::rv_AsciiRun;
+
+#[derive(Clone)]
+pub struct AsciiRuns {
+    pub p_total: u64,
+    pub p_entries: RvList<AsciiRun>,
+}
+
+pub async fn rv_ascii_runs(
+    data: Arc<[u8]>,
+    encoding: String,
+    minimum: u64,
+    min_alnum: u64,
+    preview: u64,
+    limit: u64,
+    require_nonblank_preview: bool,
+) -> Result<AsciiRuns, String> {
+    let report = rustv::rv_ascii_runs(
+        data, encoding, minimum, min_alnum, preview, limit, require_nonblank_preview,
+    )?;
+    Ok(AsciiRuns {
+        p_total: report.p_total,
+        p_entries: RvList::new(report.p_entries.into_vec()),
+    })
+}
+
+pub async fn rv_from_octets(values: RvList<u64>) -> Option<Arc<[u8]>> {
+    rustv::rv_from_octets(rustv::RvList::new(values.into_vec()))
+}
+
+pub async fn rv_concat(a: Arc<[u8]>, b: Arc<[u8]>) -> Arc<[u8]> {
+    rustv::rv_concat(a, b)
+}
+
+pub async fn rv_join(parts: RvList<Arc<[u8]>>, separator: Arc<[u8]>) -> Arc<[u8]> {
+    rustv::rv_join(rustv::RvList::new(parts.into_vec()), separator)
+}
+
+pub async fn rv_chunks(data: Arc<[u8]>, width: u64) -> Chunks {
+    rustv::rv_chunks(data, width)
+}
+
+pub async fn rv_chunks_exact(data: Arc<[u8]>, width: u64) -> Chunks {
+    rustv::rv_chunks_exact(data, width)
+}
+
+pub async fn rv_windows(data: Arc<[u8]>, width: u64) -> Windows {
+    rustv::rv_windows(data, width)
+}
+
+pub async fn rv_iter_first_lines(data: Arc<[u8]>, count: u64) -> Lines {
+    rustv::rv_iter_first_lines(data, count)
+}
+
+pub async fn rv_iter_line_range(data: Arc<[u8]>, first: u64, last: u64) -> Lines {
+    rustv::rv_iter_line_range(data, first, last)
+}
+
+pub async fn rv_first_lines(data: Arc<[u8]>, count: u64) -> RvList<Arc<[u8]>> {
+    RvList::new(rustv::rv_first_lines(data, count).into_vec())
+}
+
+pub async fn rv_line_range(data: Arc<[u8]>, first: u64, last: u64) -> RvList<Arc<[u8]>> {
+    RvList::new(rustv::rv_line_range(data, first, last).into_vec())
+}
 
 pub type SplitPair = rustv::rv_SplitPair;
 

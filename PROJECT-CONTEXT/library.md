@@ -388,13 +388,14 @@ Run `python3 tests/json_stream.py` after `make compiler build/rustv2`. `tests/la
 ## Embedded byte buffers
 
 [The synchronous backend](../bootstrap/synchronous.rs) compiles
-[`core/bytes.rv`](../core/bytes.rv) together with the shared decoder in
-[`core/utf8_decode.rv`](../core/utf8_decode.rv) when a program or library imports
-`bytes`. It supplies the storage and iterator operations from
-`stdlib/modules/bytes.rs`, `byte_runs.rs` and `byte_segments.rs`.
-Keep those files in `COMPILER_SOURCES`. The inline module supplies
-`SplitPair` as an alias of the generated record. It has value equality
-and remains a read-only result.
+[`core/bytes.rv`](../core/bytes.rv), `core/byte_runs.rv`,
+`core/byte_segments.rv` and the shared `core/utf8_decode.rv` when a
+program or library imports `bytes`. `stdlib/modules/byte_storage.rs`
+supplies buffer allocation, bulk copies, length and panic boundaries.
+`stdlib/modules/byte_segments.rs` adapts each RustV reader to
+`RvSequence`. Keep these files and `stdlib/modules/bytes.rs` in
+`COMPILER_SOURCES`. The inline module aliases the generated result
+types. `SplitPair` retains value equality. The records remain read-only.
 
 [Native and browser adapters](../stdlib/modules/byte_search.rs) include
 the same RustV operations from `build/bytes.rs`. Keep empty-needle

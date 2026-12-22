@@ -230,6 +230,15 @@ Also exercise the [optional HTTP client](portable-linking.md#optional-http-clien
 
 ### Byte search
 
+All 35 byte functions have RustV definitions. The assembly code in
+`core/bytes.rv` calculates the output size before copying spans. Keep
+`out = copy_bytes(out, pos, part)` a direct assignment so the compiler
+can move the allocation. `core/byte_runs.rv` counts matches past the
+preview limit and checks both UTF-16 alignments. `core/byte_segments.rv`
+provides lazy chunk, window and line steps. Keep each traversal independent.
+Use `tests/byte_search.rs` to compare slices against Rust iterators and
+`tests/byte_segments.rv` for early exit, repeated reads and wide limits.
+
 `core/bytes.rv` uses the same scalar decoder as CSV for validation and
 lossy conversion. Invalid sequences consume just their valid prefix so
 a following ASCII character is still read. Check inclusive bounds before

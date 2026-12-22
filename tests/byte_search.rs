@@ -2,19 +2,8 @@
 //! Independent byte and window oracles for the generated scanner.
 use std::{cell::Cell, sync::Arc};
 
-mod host {
-    pub fn rv_length(data: super::Arc<[u8]>) -> u64 {
-        data.len() as u64
-    }
-
-    pub fn rv_checked_range(range: Option<super::Arc<[u8]>>) -> super::Arc<[u8]> {
-        range.expect("byte range out of bounds")
-    }
-
-    pub fn rv_check_width(width: u64) {
-        assert_ne!(width, 0);
-    }
-}
+#[path = "../stdlib/modules/byte_storage.rs"]
+mod host;
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/bytes.rs"));
 
@@ -131,5 +120,69 @@ fn repetitive_input_has_linear_work() {
         let plan = rustv::rv__prepare(width, part);
         assert_eq!(rustv::rv__scan(plan, size, data, data, part), None);
         assert!(reads.get() < 20 * (size + width), "{} reads", reads.get());
+    }
+}
+
+#[test]
+fn segment_edges() {
+    let alphabet = [b'\n', b'\r', 0xff];
+    for n in 0..=6 {
+        for mut pattern in 0..3u32.pow(n) {
+            let input: Arc<[u8]> = (0..n).map(|_| {
+                let value = alphabet[(pattern % 3) as usize];
+                pattern /= 3;
+                value
+            }).collect();
+            let lines: Vec<_> = input.split_inclusive(|&b| b == b'\n').collect();
+            for (first, last) in [(1, 1), (1, 4), (2, 2), (2, 8), (4, 6)] {
+                let expected = lines.iter().skip(first - 1).take(last - first + 1)
+                    .map(|line| match line.strip_suffix(b"\n") {
+                        Some(part) => part.strip_suffix(b"\r").unwrap_or(part),
+                        None => *line,
+                    }).collect::<Vec<_>>();
+                let actual = rustv::rv_line_range(input.clone(), first as u64, last as u64);
+                assert_eq!(actual.as_slice().iter().map(AsRef::as_ref).collect::<Vec<_>>(), expected);
+            }
+            let all = rustv::rv_first_lines(input.clone(), u64::MAX);
+            assert_eq!(all.as_slice().iter().map(AsRef::as_ref).collect::<Vec<_>>(), lines);
+            for width in 1..=7 {
+                let chunks = rustv::rv_chunks(input.clone(), width);
+                let exact = rustv::rv_chunks_exact(input.clone(), width);
+                let windows = rustv::rv_windows(input.clone(), width);
+                let read = |plan: rustv::rv_Chunks| {
+                    let mut pos = 0;
+                    std::iter::from_fn(move || {
+                        let (part, next) = rustv::rv__next_chunk(plan.clone(), pos)?;
+                        pos = next;
+                        Some(part)
+                    })
+                };
+                let taken: Vec<_> = read(chunks).collect();
+                let full: Vec<_> = read(exact).collect();
+                assert!(taken.iter().map(AsRef::as_ref).eq(input.chunks(width as usize)));
+                assert!(full.iter().map(AsRef::as_ref).eq(input.chunks_exact(width as usize)));
+                let mut pos = 0;
+                for expected in input.windows(width as usize) {
+                    let (part, next) = rustv::rv__next_window(windows.clone(), pos).unwrap();
+                    assert_eq!(part.as_ref(), expected);
+                    pos = next;
+                }
+                assert!(rustv::rv__next_window(windows, pos).is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn buffer_assembly() {
+    let all: Vec<u64> = (0..=255).collect();
+    let raw = rustv::rv_from_octets(rustv::RvList::new(all)).unwrap();
+    assert!(raw.iter().copied().eq(0..=255));
+    assert!(rustv::rv_from_octets(rustv::RvList::new(vec![255, 256])).is_none());
+    for width in 1..=258 {
+        let parts: Vec<Arc<[u8]>> = raw.chunks(width).map(Arc::from).collect();
+        let expected = parts.join(b"\n\0".as_slice());
+        let joined = rustv::rv_join(rustv::RvList::new(parts), b"\n\0".as_slice().into());
+        assert_eq!(joined.as_ref(), expected);
     }
 }

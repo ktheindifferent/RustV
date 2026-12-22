@@ -86,7 +86,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     colors = ("color", "color_spaces", "color_gradient", "color_distance", "color_names", "color_terminal", "color_parse", "color_format", "random_draw", "color_palette")
     translate("color", [ROOT / "core" / (name + ".rv") for name in colors], "emit-sync")
     translate("seeded", [ROOT / "core/random_draw.rv", ROOT / "core/seeded.rv"], "emit-sync")
-    translate("bytes", [ROOT / "core/bytes.rv", ROOT / "core/utf8_decode.rv"], "emit-sync")
+    translate("bytes", [ROOT / "core" / (name + ".rv")
+                        for name in ("bytes", "byte_runs", "byte_segments", "utf8_decode")], "emit-sync")
     translate("checksum", [ROOT / "core/checksum.rv"], "emit-sync", "--slices")
     translate("table_summary", [ROOT / "core/table_summary.rv"], "emit-sync", "--export-runtime")
     for name in ("csv_index", "glob_walk", "random_stream", "wav", "windows_arguments"):

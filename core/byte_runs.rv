@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Count runs in source order within each alignment. Byte offsets and
+// lengths always refer to the source, even when a preview is shorter.
+struct AsciiRun(int offset, int length, text text);
+struct AsciiRuns(int total, list<AsciiRun> entries);
+
+fn _preview(bytes data, int start, int width, int low, int count) -> text {
+    let mut value = "";
+    for i in 0..count {
+        text_push_codepoint(value, byte_at(data, start + i * width + low));
+    }
+    value
+}
+
+fn ascii_runs(bytes data, text encoding, int minimum, int min_alnum, int preview,
+              int limit, bool require_nonblank_preview) -> result<AsciiRuns> {
+    let (width, low) = match encoding {
+        "ascii" { (1, 0) }
+        "utf-16le" { (2, 0) }
+        "utf-16be" { (2, 1) }
+        _ { return err("expected ascii, utf-16le or utf-16be"); }
+    };
+    let size = length(data);
+    let mut total = 0;
+    let mut entries = list<AsciiRun>();
+    for alignment in 0..width {
+        let mut start = alignment;
+        let mut end = alignment;
+        let mut alnum = 0;
+        let mut nonblank = false;
+        loop {
+            let complete = end + width <= size;
+            if complete {
+                let byte = byte_at(data, end + low);
+                if (byte == 9 || (byte >= 32 && byte <= 126)) &&
+                   (width == 1 || byte_at(data, end + (1 - low)) == 0) {
+                    if (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) ||
+                       (byte >= 97 && byte <= 122) { alnum += 1; }
+                    if require_nonblank_preview && !nonblank && byte > 32 &&
+                       (end - start) / width < preview { nonblank = true; }
+                    end += width;
+                    continue;
+                }
+            }
+            let chars = (end - start) / width;
+            if chars != 0 && chars >= minimum && alnum >= min_alnum &&
+               (!require_nonblank_preview || nonblank) {
+                total += 1;
+                if list_len(entries) < limit {
+                    let kept = if preview < chars { preview } else { chars };
+                    let value = _preview(data, start, width, low, kept);
+                    push(entries, AsciiRun(start, end - start, value));
+                }
+            }
+            if !complete { break; }
+            end += width;
+            start = end;
+            alnum = 0;
+            nonblank = false;
+        }
+    }
+    ok(AsciiRuns(total, entries))
+}

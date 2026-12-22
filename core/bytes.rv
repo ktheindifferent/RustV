@@ -4,6 +4,41 @@ use std math;
 
 host fn length(bytes data) -> int;
 
+// The host supplies a contiguous allocation and a bulk copy. The RustV
+// plan computes the exact size before filling it in source order.
+host fn allocate(int size) -> bytes;
+host fn copy_bytes(bytes target, int at, bytes data) -> bytes;
+
+fn from_octets(list<int> values) -> option<bytes> {
+    let mut out = allocate(list_len(values));
+    for i, value in values {
+        if value > 255 { return none(); }
+        out[i] = value;
+    }
+    some(out)
+}
+
+fn join(list<bytes> parts, bytes separator) -> bytes {
+    if list_len(parts) == 0 { return b""; }
+    if list_len(parts) == 1 { return parts[0]; }
+    let gap = length(separator);
+    let mut size = gap * (list_len(parts) - 1);
+    for part in parts { size += length(part); }
+    let mut out = allocate(size);
+    let mut pos = 0;
+    for i, part in parts {
+        if i != 0 && gap != 0 {
+            out = copy_bytes(out, pos, separator);
+            pos += gap;
+        }
+        out = copy_bytes(out, pos, part);
+        pos += length(part);
+    }
+    out
+}
+
+fn concat(bytes a, bytes b) -> bytes { join([a, b], b"") }
+
 fn len(bytes value) -> int {
     length(value)
 }

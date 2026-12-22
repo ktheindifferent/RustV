@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The immutable plan is reusable. Each traversal keeps its own offsets.
+struct Chunks(private bytes data, private int width, private int end);
+struct Windows(private bytes data, private int width);
+struct Lines(private bytes data, private int skip, private int count, private bool keep);
+
+host fn segment_width(int width) -> int;
+
+fn chunks(bytes data, int width) -> Chunks {
+    Chunks(data, segment_width(width), length(data))
+}
+
+fn chunks_exact(bytes data, int width) -> Chunks {
+    let step = segment_width(width);
+    let size = length(data);
+    Chunks(data, step, size - size % step)
+}
+
+fn windows(bytes data, int width) -> Windows {
+    Windows(data, segment_width(width))
+}
+
+fn _next_chunk(Chunks view, int pos) -> option<(bytes, int)> {
+    if pos >= view.end { return none(); }
+    let stop = if view.width >= view.end - pos { view.end } else { pos + view.width };
+    some((view.data[pos..stop], stop))
+}
+
+fn _next_window(Windows view, int pos) -> option<(bytes, int)> {
+    let size = length(view.data);
+    if pos >= size || view.width > size - pos { return none(); }
+    some((view.data[pos..pos + view.width], pos + 1))
+}
+
+fn iter_first_lines(bytes data, int count) -> Lines {
+    Lines(data, 0, count, true)
+}
+
+fn iter_line_range(bytes data, int first, int last) -> Lines {
+    if first == 0 || last < first { return Lines(data, 0, 0, false); }
+    Lines(data, first - 1, last - (first - 1), false)
+}
+
+// Skip directly to the requested line on the first read. Only strip a
+// carriage return paired with LF. An unterminated last line stays intact.
+fn _next_line(Lines view, mut int pos, int taken) -> option<(bytes, int)> {
+    if taken >= view.count { return none(); }
+    let data = view.data;
+    if taken == 0 {
+        for i in 0..view.skip {
+            pos = find_byte(data, pos, 10)? + 1;
+        }
+    }
+    let size = length(data);
+    if pos >= size { return none(); }
+    if let some(lf) = find_byte(data, pos, 10) {
+        let mut stop = lf + 1;
+        if !view.keep {
+            stop = lf;
+            if stop > pos && byte_at(data, stop - 1) == 13 { stop -= 1; }
+        }
+        return some((data[pos..stop], lf + 1));
+    }
+    some((data[pos..], size))
+}
+
+fn _lines(Lines view) -> list<bytes> {
+    let mut parts = list<bytes>();
+    let mut pos = 0;
+    while let some(step) = _next_line(view, pos, list_len(parts)) {
+        let (part, next) = step;
+        push(parts, part);
+        pos = next;
+    }
+    parts
+}
+
+fn first_lines(bytes data, int count) -> list<bytes> {
+    _lines(iter_first_lines(data, count))
+}
+
+fn line_range(bytes data, int first, int last) -> list<bytes> {
+    _lines(iter_line_range(data, first, last))
+}

@@ -27,11 +27,10 @@ def main():
             "encoding.sha1_parts", "encoding.sha1_bucket", "encoding.sha256",
             "encoding.sha256_parts", "encoding.u64_le", "encoding.uint_le", "encoding.uint_be",
             "encoding.read_uint_le", "encoding.read_uint_be", "encoding.decode_utf16"} <= set(functions["encoding"]["rustv"])
-    assert {"bytes.find", "bytes.rfind", "bytes.find_byte", "bytes.histogram",
-            "bytes.split_once", "bytes.rsplit_once", "bytes.contains_window",
-            "bytes.plain_utf8", "bytes.valid_utf8", "bytes.utf8_lossy", "bytes.len",
-            "bytes.get", "bytes.index", "bytes.get_range", "bytes.index_range"} <= set(functions["bytes"]["rustv"])
-    assert "bytes.SplitPair" not in {item["name"] for item in api}
+    assert not functions["bytes"]["other"]
+    assert len(functions["bytes"]["rustv"]) == 35
+    assert not {"bytes.SplitPair", "bytes.AsciiRun", "bytes.AsciiRuns", "bytes.Chunks",
+                "bytes.Windows", "bytes.Lines"} & {item["name"] for item in api}
     assert {"csv.row", "csv.dialect", "csv.parse", "csv.decode_rows",
             "csv.encode_rows", "csv.align_tabs"} <= set(functions["csv"]["rustv"])
     assert not any(item["name"] == "csv.Dialect" for item in api)

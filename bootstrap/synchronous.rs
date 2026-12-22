@@ -110,26 +110,18 @@ fn text_module() -> String {
 // Share the SDK byte operations, including lazy iterators. Standalone
 // callers have no package dependencies or relative source files.
 fn bytes_module() -> String {
-    let mut module = include_str!("../stdlib/modules/bytes.rs")
+    let storage = include_str!("../stdlib/modules/byte_storage.rs");
+    let segments = include_str!("../stdlib/modules/byte_segments.rs")
+        .replace("rustv_std::", "super::super::super::")
+        .replace("super::search::rustv::", "super::");
+    include_str!("../stdlib/modules/bytes.rs")
         .replace("\r\n", "\n")
-        .replace("rustv_std::", "super::super::")
+        .replace("#[path = \"byte_storage.rs\"]\nmod host;", &format!("mod host {{\n{storage}\n}}"))
+        .replace("#[path = \"byte_segments.rs\"]\nmod segments;", &format!("mod segments {{\n{segments}\n}}"))
         .replace(
             "#[path = \"byte_search.rs\"]\nmod search;\npub use search::*;",
-            "pub type SplitPair = rv_SplitPair;",
-        );
-    for (name, source) in [
-        ("runs", include_str!("../stdlib/modules/byte_runs.rs")),
-        ("segments", include_str!("../stdlib/modules/byte_segments.rs")),
-    ] {
-        let nested = source.replace("rustv_std::", "super::super::super::");
-        module = module.replace(
-            &format!("#[path = \"byte_{name}.rs\"]\nmod {name};"),
-            &format!("mod {name} {{\n{nested}\nuse std::convert::TryFrom as _;\n}}"),
-        );
-    }
-    format!("use std::convert::TryFrom as _;\n{module}")
-        .replace("pub async fn ", "pub fn ")
-        .replace(".await", "")
+            "pub type SplitPair = rv_SplitPair;\npub type AsciiRun = rv_AsciiRun;\npub type AsciiRuns = rv_AsciiRuns;",
+        )
 }
 
 fn synchronous_values(source: &str) -> String {
@@ -199,6 +191,8 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             };
             let mut inputs = vec![(Path::new(&filename), source)];
             if name == "bytes" {
+                inputs.push((Path::new("core/byte_runs.rv"), include_str!("../core/byte_runs.rv")));
+                inputs.push((Path::new("core/byte_segments.rv"), include_str!("../core/byte_segments.rv")));
                 inputs.push((Path::new("core/utf8_decode.rv"), include_str!("../core/utf8_decode.rv")));
             }
             if name == "random" {

@@ -73,7 +73,7 @@
 
 ### Changed
 
-- [Byte buffers](docs/api/bytes.md) now use RustV for length, indexing, range checks and UTF-8 decoding. Native, embedded and browser builds preserve a leading byte order mark and replace malformed prefixes without losing the following character.
+- All 35 [byte buffer functions](docs/api/bytes.md) have RustV implementations. Lazy and eager line reads share the same range rules. Printable runs retain the original byte offsets in both UTF-16 alignments. Native, embedded and browser builds preserve a leading byte order mark and replace malformed prefixes without losing the following character.
 
 - A returned standard library call such as `text.view(value)` can take ownership of its final input without copying the string. This also works inside positional constructors and through module aliases. Earlier reads still retain their snapshots.
 

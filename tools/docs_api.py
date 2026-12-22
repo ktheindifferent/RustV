@@ -122,7 +122,7 @@ RUSTV_MODULES = ("algorithms", "audio", "binary", "bytes", "cli", "collections",
 
 # These RustV records replace read-only host results. Keep their fields
 # in the editor without exporting unchecked positional constructors.
-READ_ONLY = {"bytes": ("SplitPair",), "cli": ("Diagnostic",), "csv": ("Dialect",),
+READ_ONLY = {"bytes": ("SplitPair", "AsciiRun", "AsciiRuns"), "cli": ("Diagnostic",), "csv": ("Dialect",),
              "color": ("Components", "Named", "Iteration", "Palette"), "seq": ("Partition",),
              "terminal": ("Colors", "Size"),
              "url": ("Ip",), "uuid": ("Timestamp",), "wav": ("Info",)}
@@ -132,6 +132,8 @@ def rustv_sources():
     """A target-specific part can add declarations to a public module."""
     for module in RUSTV_MODULES:
         yield module, ROOT / "core" / f"{module}.rv"
+    yield "bytes", ROOT / "core/byte_runs.rv"
+    yield "bytes", ROOT / "core/byte_segments.rv"
     yield "csv", ROOT / "core/csv_file.rv"
     for part in ("grapheme", "words", "sentences", "views", "width", "columns", "normalize"):
         yield "unicode", ROOT / f"core/unicode_{part}.rv"
