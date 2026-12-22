@@ -72,6 +72,8 @@
 
 ### Changed
 
+- [In-memory glob filters](docs/api/glob.md#filter-a-list-of-names) now run in RustV. A question mark still matches one byte and a complete `**` matches zero or more components.
+
 - Later compiler stages use RustV to recognize reserved names and find the end of expression fields and format suffixes in interpolated strings. The native console shares those rules.
 
 - Portable native SDKs now include [`std process`](docs/api/process.md) for launching programs, capturing command output and exchanging lines with child processes. Executables and shells come from the host.

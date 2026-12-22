@@ -1,4 +1,68 @@
-// The host iterator preserves platform-native paths and traversal errors.
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// In-memory filters use byte wildcards. A later star can consume any
+// extension of a match made by an earlier one, so only keep one retry.
+fn _segment(text pattern, text value) -> bool {
+    let width = utf8.byte_len(pattern);
+    let size = utf8.byte_len(value);
+    let mut p = 0;
+    let mut v = 0;
+    let mut resume = 0;
+    let mut retry = 0;
+    while v < size {
+        if p < width && text_byte_at(pattern, p) == 42 {
+            p += 1;
+            resume = p;
+            retry = v;
+        } else if p < width && (text_byte_at(pattern, p) == 63
+            || text_byte_at(pattern, p) == text_byte_at(value, v)) {
+            p += 1;
+            v += 1;
+        } else if resume != 0 {
+            retry += 1;
+            v = retry;
+            p = resume;
+        } else { return false; }
+    }
+    while p < width && text_byte_at(pattern, p) == 42 { p += 1; }
+    p == width
+}
+
+fn matches_segments(text pattern, text path) -> bool {
+    let parts = text_split(path, "/");
+    let filters = text_split(pattern, "/");
+    if list_len(filters) == 1 {
+        for part in parts {
+            if _segment(pattern, part) { return true; }
+        }
+        return false;
+    }
+
+    // Only a complete ** can consume multiple components. Keep empty
+    // components on both sides, including leading and trailing slashes.
+    let mut i = 0;
+    let mut j = 0;
+    let mut resume = 0;
+    let mut retry = 0;
+    while j < list_len(parts) {
+        if i < list_len(filters) && filters[i] == "**" {
+            i += 1;
+            resume = i;
+            retry = j;
+        } else if i < list_len(filters) && _segment(filters[i], parts[j]) {
+            i += 1;
+            j += 1;
+        } else if resume != 0 {
+            retry += 1;
+            j = retry;
+            i = resume;
+        } else { return false; }
+    }
+    while i < list_len(filters) && filters[i] == "**" { i += 1; }
+    i == list_len(filters)
+}
+
 fn paths(text pattern) -> result<list<path>> {
     let entries = open(pattern)?;
     let mut found = list<path>();

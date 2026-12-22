@@ -31,6 +31,7 @@ def main():
     assert "bytes.SplitPair" not in {item["name"] for item in api}
     assert "csv.row" in functions["csv"]["rustv"]
     assert "csv.open" in functions["csv"]["other"]
+    assert functions["glob"]["rustv"] == ["glob.matches_segments", "glob.paths"]
     assert len(functions["ids"]["rustv"]) == 21 and not functions["ids"]["other"]
     assert len(functions["uuid"]["rustv"]) == 25 and not functions["uuid"]["other"]
     for record in ("ids.Ulid", "ids.Sequence", "ids.ObjectId", "uuid.Value", "uuid.Timestamp"):

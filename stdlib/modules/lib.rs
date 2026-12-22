@@ -54,7 +54,6 @@ pub mod numeric;
 pub mod parallel;
 #[cfg(feature = "full")]
 pub mod syntax;
-mod path_pattern;
 mod replace;
 pub mod regex {
     pub use super::replace::*;
@@ -225,7 +224,6 @@ pub mod csv {
     pub use writer::rv_row;
 }
 pub mod glob {
-    pub use super::path_pattern::rv_matches_segments;
     pub type Paths = Arc<std::sync::Mutex<::glob::Paths>>;
     pub fn rv_open(pattern: String) -> TaskFuture<Result<Paths, String>> {
         Box::pin(async move {
@@ -251,13 +249,13 @@ pub mod glob {
         })
     }
     use super::*;
-    #[allow(unused)]
+    #[allow(unused, non_snake_case)]
     mod collect {
         use super::{rv_next, rv_open};
         use rustv_std::*;
         include!(env!("RUSTV_GLOB_RS"));
     }
-    pub use collect::rv_paths;
+    pub use collect::{rv_matches_segments, rv_paths};
 }
 pub mod xml {
     use super::RvList;
