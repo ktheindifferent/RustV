@@ -48,3 +48,39 @@ fn closure_signature(list<text> patterns, list<text> inputs, bool tupled) -> tex
     }
     text_join(args, ",")
 }
+
+// A callback argument that itself takes a function receives an owned
+// function value. Convert that value into the callee's callback at the
+// point of use, whether the outer function was passed directly or stored.
+fn reference_arguments(int count, list<(int, int, bool)> slots, bool synchronous, bool stored)
+    -> (list<text>, list<text>, list<text>) {
+    let mut params = list<text>();
+    let mut args = list<text>();
+    let mut inputs = list<text>();
+    for index in 0..count {
+        let name = "arg" + int_text(index);
+        push(params, name);
+        push(args, name);
+        push(inputs, "_");
+    }
+    for (position, arity, writable) in slots {
+        let mut names = list<text>();
+        let mut fields = list<text>();
+        for i in 0..arity {
+            push(names, "item" + int_text(i));
+            push(fields, "_");
+        }
+        push(fields, "_");
+        let ty = closure_input("fn", "", fields, synchronous);
+        let name = params[position];
+        if synchronous || !stored { params[position] = name + ": " + ty; }
+        if !synchronous { inputs[position] = ty; }
+        let items = text_join(names, ",");
+        if synchronous {
+            args[position] = "move |" + items + "| " + name + "(" + items + ")";
+        } else if !writable {
+            args[position] = "move |" + items + "| " + name + ".rv_call(" + tuple_type(names) + ")";
+        }
+    }
+    (params, args, inputs)
+}

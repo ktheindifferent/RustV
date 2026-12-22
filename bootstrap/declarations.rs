@@ -380,6 +380,16 @@ impl Declarations {
         Some(CallbackSlot { position, arity, writable: true })
     }
 
+    pub(super) fn reference_slots(&self, target: &str) -> Vec<CallbackSlot> {
+        if let Some(item) = self.signatures.get(target) {
+            return item.layout.slots.clone();
+        }
+        let Some((_, slots)) = super::semantic_types::operation_layout(target) else { return Vec::new() };
+        slots.iter().map(|&(position, arity)| CallbackSlot {
+            position, arity, writable: self.callback_slot(target, position).is_some_and(|s| s.writable),
+        }).collect()
+    }
+
     pub(super) fn same_parameters(&self, left: &str, right: &str) -> bool {
         self.signatures.get(left).map(|s| &s.layout) == self.signatures.get(right).map(|s| &s.layout)
     }

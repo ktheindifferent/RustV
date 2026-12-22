@@ -11,6 +11,7 @@ with TemporaryDirectory(prefix="RustV functions ") as folder:
     work = Path(folder)
     source = ROOT / "tests/function_values.rv"
     program(work, source, "42 start increment 7\n")
+    program(work, ROOT / "tests/nested_callbacks.rv", "nested callbacks\n")
     sample = work / "main.rv"
     funcs = work / "helpers.rv"
     funcs.write_text("""module numbers;
@@ -47,6 +48,8 @@ fn main() {
         subprocess.run([stage, "build", sample, funcs, "-o", app], check=True)
         assert subprocess.check_output([app], text=True) == "function\nargument\n12 true 9\njob 9\n"
     for fragment, error in [
+        ("fn run(fn(fn() -> int) -> int op) {} fn wrong(fn(text) -> int f) -> int { f(\"x\") } "
+         "fn bad() { run(wrong); }", "expected `fn() -> int`, found `fn(text) -> int`"),
         ("fn bad(fn() -> int f) -> fn() -> int { || f() }", "cannot capture borrowed callback f"),
         ("fn bad() { let mut n = 3; let f = || { n += 1; n }; }", "cannot modify immutable binding n"),
         ("fn bad() { let f: fn(int) -> int = |x| x; f(); }", "1 argument"),

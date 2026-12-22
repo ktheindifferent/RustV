@@ -1529,7 +1529,7 @@ impl Parser {
                 let call = self.site_value(pos, &args);
                 return Ok(format!("|{}| {call}", args.join(",")));
             }
-            return Ok(callback + &suffix);
+            return Ok(self.direct_reference(callback, &suffix, arity));
         }
         if !inline {
             return Err("this call requires a named callback".into());

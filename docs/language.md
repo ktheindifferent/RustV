@@ -808,6 +808,11 @@ requires the same runtime as an ordinary call.
 For `error.here` and `error.trace`, the location is the place where
 the function name appears, including when another function calls it later.
 
+A callback can itself accept a function. For example, a parameter of
+type `fn(list<int>, fn(int) -> int) -> list<int>` can receive
+`seq.map::<int, int>` directly. Pass a stored transform to that callback
+when you call it.
+
 If a local and a declared function share a name, a direct call such
 as `double(2)` or a bare callback argument such as `apply(2, double)`
 uses the declared function. Parenthesize the local to choose its value,

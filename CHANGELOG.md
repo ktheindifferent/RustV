@@ -139,6 +139,8 @@
 
 ### Fixed
 
+- Named functions that take callbacks now work as arguments to other [higher-order functions](docs/language.md#function-values). This includes local generic functions and standard operations such as `seq.map` in native programs, embedded modules and compiled WebAssembly.
+
 - [CSV byte-row diagnostics](docs/api/csv.md#csvdecode_rows) now count line feeds inside fields even when a custom byte terminates each record.
 
 - On Unix, [`fs.copy_tree`](docs/api/fs.md#fscopy_tree) rejects a final source symlink even when its path ends in slashes.

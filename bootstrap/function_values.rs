@@ -10,6 +10,37 @@ fn arguments(n: usize) -> Vec<String> {
     (0..n).map(|i| format!("arg{i}")).collect()
 }
 
+#[cfg(rv_scanner)]
+use super::super::scanner::reference_arguments;
+
+// Independent seed for compiler/closure_types.rv.
+#[cfg(not(rv_scanner))]
+fn reference_arguments(
+    count: usize, slots: &[super::super::signatures::CallbackSlot], synchronous: bool, stored: bool,
+) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let mut params = arguments(count);
+    let mut args = params.clone();
+    let mut inputs = vec![String::from("_"); count];
+    for slot in slots {
+        let index = slot.position;
+        let names = (0..slot.arity).map(|j| format!("item{j}")).collect::<Vec<_>>();
+        let items = names.join(",");
+        let types = vec![String::from("_"); slot.arity];
+        let param = &mut params[index];
+        if synchronous {
+            args[index] = format!("move |{items}| {param}({items})");
+            write!(param, ": std::sync::Arc<dyn Fn({}) -> _ + Send + Sync>", types.join(",")).unwrap();
+        } else {
+            inputs[index] = format!("RvFunction<{},_>", super::tuple_code(types));
+            if !slot.writable {
+                args[index] = format!("move |{items}| {param}.rv_call({})", super::tuple_code(names));
+            }
+            if !stored { write!(param, ": {}", inputs[index]).unwrap(); }
+        }
+    }
+    (params, args, inputs)
+}
+
 // Native handlers and host declarations accept a normal async closure.
 pub(super) fn native_callback(name: &str, arity: usize) -> String {
     let args = arguments(arity);
@@ -113,6 +144,16 @@ impl Parser {
         format!("{{ {setup}RvFunction(std::sync::Arc::new(move |{args}| -> {future} {{ {each}Box::pin(async move {body}) }})) }}")
     }
 
+    pub(super) fn direct_reference(&self, target: String, suffix: &str, arity: usize) -> String {
+        let callbacks = self.declarations.reference_slots(&target);
+        // The normal arity diagnostic owns malformed calls.
+        if callbacks.is_empty() || callbacks.iter().any(|s| s.position >= arity) {
+            return target + suffix;
+        }
+        let (params, args, _) = reference_arguments(arity, &callbacks, self.synchronous, false);
+        format!("|{}| {target}{suffix}({})", params.join(","), args.join(","))
+    }
+
     pub(super) fn stored_reference(
         &mut self, first: usize, target: String, suffix: &str, slots: &[Id],
     ) -> Result<String> {
@@ -121,11 +162,11 @@ impl Parser {
         }
         self.runtime_use(&target)?;
         let local = self.declarations.is_function(&target);
-        let (arity, callbacks) = if local {
+        let arity = if local {
             self.deferred_calls.insert(target.clone());
-            (self.declarations.parameter_names(&target).unwrap().len(), &[][..])
+            self.declarations.parameter_names(&target).unwrap().len()
         } else {
-            semantic_types::reference_layout(&target)?
+            semantic_types::reference_layout(&target)?.0
         };
         let ty = self.declarations.typing.function_reference(&target, first, self.words.pos, slots);
         if !self.synchronous {
@@ -136,28 +177,8 @@ impl Parser {
                 }
             }
         }
-        let mut params = arguments(arity);
-        let mut args = params.clone();
-        let mut inputs = vec![String::from("_"); arity];
-        for (i, param) in params.iter_mut().enumerate() {
-            let declared = self.declarations.callback_slot(&target, i);
-            let slot = declared.map(|slot| slot.arity)
-                .or_else(|| callbacks.iter().find(|(index, _)| *index == i).map(|(_, n)| *n));
-            if let Some(n) = slot {
-                let names = (0..n).map(|j| format!("item{j}")).collect::<Vec<_>>();
-                let items = names.join(",");
-                let types = vec![String::from("_"); n];
-                if self.synchronous {
-                    args[i] = format!("move |{items}| {param}({items})");
-                    write!(param, ": std::sync::Arc<dyn Fn({}) -> _ + Send + Sync>", types.join(",")).unwrap();
-                } else {
-                    inputs[i] = format!("RvFunction<{},_>", super::tuple_code(types));
-                    if !declared.is_some_and(|slot| slot.writable) {
-                        args[i] = format!("move |{items}| {param}.rv_call({})", super::tuple_code(names));
-                    }
-                }
-            }
-        }
+        let callbacks = self.declarations.reference_slots(&target);
+        let (params, args, mut inputs) = reference_arguments(arity, &callbacks, self.synchronous, true);
         let call = if Self::uses_site(&target) {
             self.site_value(first, &args)
         } else {

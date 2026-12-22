@@ -190,6 +190,16 @@ Box the selected asynchronous function's future directly so borrowed
 inputs live through the call. Synchronous hosts keep direct calls. In
 engine callbacks give `Canvas` and `Input` fresh lifetimes for each call.
 
+A callback can take a function value as one of its inputs. A named
+function in this position receives the owned value and must adapt it
+to its own callback parameter. `reference_slots` uses the local layout
+or library signature. `reference_arguments` in `compiler/closure_types.rv`
+generates the adapter for both direct and stored references. Synchronous
+calls invoke the shared function, native read-only calls return its
+future and native writable slots accept the function value directly.
+Plain function references keep the direct path. Check the cases in
+`tests/nested_callbacks.rv` and the error cases in `tests/function_values.py`.
+
 `callback_once` recognizes single-use, read-only parameters passed to
 another callback. Moving them into that call lets the native backend
 prove that a suspended grid or sequence operation can run on another

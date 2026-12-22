@@ -40,6 +40,7 @@ FIXTURES = {
     "boxed_json": '{"value":1,"next":{"value":2,"next":null}}\n',
     "closure_types": "fern a fern\n",
     "function_values": "42 start increment 7\n",
+    "nested_callbacks": "nested callbacks\n",
     "library_functions": "library functions ok\n",
     "mutable_functions": "mutable callbacks ok\n",
     "pattern_coverage": "3 4\n4 10 11\n",
@@ -94,7 +95,7 @@ PEAKS = "freezer -14 above limit\nhumidity 45 within limit\n"
 
 def playground():
     # Use the exact transcripts from the native and compiled WebAssembly runs.
-    names = ("arrays", "const_lengths", "methods", "default_arguments", "function_values",
+    names = ("arrays", "const_lengths", "methods", "default_arguments", "function_values", "nested_callbacks",
              "widths", "bit_updates", "integer_math", "numeric_bounds", "csv_bytes")
     programs = {str(ROOT / "tests" / f"{name}.rv"): FIXTURES[name] for name in names}
     programs[str(SENSOR)] = PEAKS

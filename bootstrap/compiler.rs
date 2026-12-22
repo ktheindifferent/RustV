@@ -1964,6 +1964,14 @@ mod scanner {
         rv_closure_signature(RvList::new(patterns), RvList::new(inputs), tupled)
     }
 
+    pub(super) fn reference_arguments(
+        count: usize, slots: &[super::signatures::CallbackSlot], synchronous: bool, stored: bool,
+    ) -> (Vec<String>, Vec<String>, Vec<String>) {
+        let slots = slots.iter().map(|s| (s.position as u64, s.arity as u64, s.writable)).collect();
+        let (params, args, inputs) = rv_reference_arguments(count as u64, RvList::new(slots), synchronous, stored);
+        (params.into_vec(), args.into_vec(), inputs.into_vec())
+    }
+
     pub(super) fn cleanup_plan(exit: &super::ir::Exit, active: Arc<Vec<u64>>) -> super::ir::ExitPlan {
         let plan = rv_cleanup_plan(exit.kind, RvList(active), exit.block as u64, exit.iteration as u64,
             exit.attempt as u64, exit.value.is_some());

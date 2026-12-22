@@ -293,6 +293,8 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+- `reference_arguments` in `compiler/closure_types.rv` builds callback parameters, invocation arguments and stored input types for named functions. The Rust seed stays in `bootstrap/function_values.rs`. Exercise local, generic, writable and standard callbacks with `python3 tests/function_values.py`.
+
 - `compiler/transfers.rv` recognizes simple returns and selects the last inputs to positional calls, including nested standard module calls. The parser supplies the import and binding test. Keep `bootstrap/syntax_seed.rs` in sync and compare emitted calls with `python3 tests/value_transfers.py`. See [native call planning](architecture.md#native-call-planning).
 
 - `compiler/syntax.rv` validates and emits hex and UTF-8 byte literals for later stages. `bootstrap/syntax_seed.rs` keeps an independent implementation. Native modules need static views, standard ones use shared bytes. Compare `python3 tests/syntax.py`, `python3 tests/literals.py` and `python3 tests/native_library.py`.
