@@ -1,4 +1,89 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Read from left to right so paired failures preserve the first error.
+fn zip<T, U, E>(result<T, E> left, result<U, E> right) -> result<(T, U), E> {
+    ok((left?, right?))
+}
+
+fn zip_with<T, U, V, E>(result<T, E> left, result<U, E> right, fn(T, U) -> V combine) -> result<V, E> {
+    ok(combine(left?, right?))
+}
+
+fn collect<T, E>(list<result<T, E>> items) -> result<list<T>, E> {
+    let mut values = list<T>();
+    for item in items { push(values, item?); }
+    ok(values)
+}
+
+fn partition<T, E>(list<result<T, E>> items) -> (list<T>, list<E>) {
+    let mut values = list<T>();
+    let mut errors = list<E>();
+    for item in items {
+        match item {
+            ok(value) { push(values, value); }
+            err(problem) { push(errors, problem); }
+        }
+    }
+    (values, errors)
+}
+
+fn map<T, U, E>(result<T, E> value, fn(T) -> U transform) -> result<U, E> {
+    ok(transform(value?))
+}
+
+fn map_err<T, E, F>(result<T, E> value, fn(E) -> F transform) -> result<T, F> {
+    match value {
+        ok(item) { ok(item) }
+        err(problem) { err(transform(problem)) }
+    }
+}
+
+fn and_then<T, U, E>(result<T, E> value, fn(T) -> result<U, E> next) -> result<U, E> {
+    next(value?)
+}
+
+fn or_else<T, E, F>(result<T, E> value, fn(E) -> result<T, F> recover) -> result<T, F> {
+    match value {
+        ok(item) { ok(item) }
+        err(problem) { recover(problem) }
+    }
+}
+
+fn unwrap_or_else<T, E>(result<T, E> value, fn(E) -> T recover) -> T {
+    match value {
+        ok(item) { item }
+        err(problem) { recover(problem) }
+    }
+}
+
+fn is_ok_and<T, E>(result<T, E> value, fn(T) -> bool test) -> bool {
+    if let ok(item) = value { return test(item); }
+    false
+}
+
+fn is_err_and<T, E>(result<T, E> value, fn(E) -> bool test) -> bool {
+    if let err(problem) = value { return test(problem); }
+    false
+}
+
+fn ok<T, E>(result<T, E> value) -> option<T> {
+    if let ok(item) = value { return some(item); }
+    none()
+}
+
+fn err<T, E>(result<T, E> value) -> option<E> {
+    if let err(problem) = value { return some(problem); }
+    none()
+}
+
+fn flatten<T, E>(result<result<T, E>, E> value) -> result<T, E> { value? }
+
+fn transpose<T, E>(result<option<T>, E> value) -> option<result<T, E>> {
+    match value {
+        ok(item) { some(ok(item?)) }
+        err(problem) { some(err(problem)) }
+    }
+}
+
 fn fold<T, E, U>(result<T, E> value, fn(T) -> U success, fn(E) -> U failure) -> U {
     match value {
         ok(item) { success(item) }

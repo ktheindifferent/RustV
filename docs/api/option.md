@@ -130,13 +130,14 @@ Move a result outside an option. `none()` becomes `ok(none())`. A present succes
 
 ## Pairs and lists
 
-These operations require every input to be present. They preserve the order and types of the contained values.
+These operations require every input to be present. They preserve the order and types of the contained values. Use explicit type arguments to save a specialized function for reuse.
 
 ```rustv playground
 use std option;
 
 fn main() {
-    let pair = option.zip(some("size"), some(8));
+    let pair_values = option.zip::<text, int>;
+    let pair = pair_values(some("size"), some(8));
     let (label, size) = option.unzip(pair);
     let some(name) = label else { return; };
     let some(values) = option.collect([size, some(12)]) else { return; };

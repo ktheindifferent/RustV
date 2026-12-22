@@ -167,12 +167,12 @@ embedded_modules! {
     "matrix" => include_str!("../stdlib/modules/matrix_types.rs"),
     "music" => include_str!("../stdlib/modules/music_types.rs"),
     "numeric" => include_str!("../stdlib/modules/numeric_types.rs"),
-    "option" => include_str!("../stdlib/modules/option_values.rs"),
+    "option" => "",
     "pcm" => include_str!("../stdlib/modules/pcm_types.rs"),
     "random" => "",
     "ranges" => include_str!("../stdlib/modules/ranges_types.rs"),
     "resample" => include_str!("../stdlib/modules/resample_types.rs"),
-    "result" => include_str!("../stdlib/modules/result_values.rs"),
+    "result" => "",
     "stats" => include_str!("../stdlib/modules/stats_series.rs"),
     "tween" => "",
     "unicode" => "",
@@ -326,13 +326,11 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
             "pub mod {name} {{ use super::super::{{__rustv_prelude::*, rustv_modules}};\n"
         ));
         // Keep the inner docs of the host helpers inside their own module.
-        if matches!(name, "option" | "result" | "stats") {
+        if name == "stats" {
             code.push_str("mod host {\n");
             code.push_str(&synchronous_values(types).replace("use super::super::RvList;", "use super::RvList;"));
             code.push_str("\n}\npub use self::host::*;\n");
-            if name == "stats" {
-                code.push_str("pub type Line = rv_Line;\n");
-            }
+            code.push_str("pub type Line = rv_Line;\n");
         } else if name == "bytes" {
             code.push_str(&bytes_module());
         } else if name == "iter" {

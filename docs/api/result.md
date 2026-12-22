@@ -1,6 +1,6 @@
 # Handle success and failure
 
-`result<T>` carries either a value or a text error. Use `result<T, E>` to choose your own error type. Import `std result` for the operations below. A branch callback runs only for its matching outcome. Batch operations visit inputs in order.
+`result<T>` carries either a value or a text error. Use `result<T, E>` to choose your own error type. Import `std result` for the operations below. A branch callback runs only for its matching outcome. Batch operations visit inputs in order. You can store a specialized operation such as `let error_code = result.err::<text, int>;` to extract the integer error from a `result<text, int>`.
 
 ## Label a bad input
 
