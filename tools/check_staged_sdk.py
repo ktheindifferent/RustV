@@ -16,10 +16,10 @@ import lantern_package
 
 def check_sdk(sdk, work):
     env = {"HOME": str(work), "PATH": ""}
-    for notice in ("stdlib/sdl/LICENSE.txt", "stdlib/sdl/LICENSE.rotate.txt",
+    for notice in ("LICENSE.color.txt", "stdlib/sdl/LICENSE.txt", "stdlib/sdl/LICENSE.rotate.txt",
                    "stdlib/sdl/LICENSE.yuv2rgb.txt", "stdlib/sdl.lock"):
         if not (sdk / notice).is_file():
-            raise RuntimeError(f"missing RustV-SDL attribution file {notice}")
+            raise RuntimeError(f"missing attribution file {notice}")
     for module in ("pressure_metrics/scope", "windows_metrics/sample"):
         path = sdk / "stdlib/packages" / module
         if path.with_suffix(".rs").is_file() and not (path / "tests.rs").is_file():

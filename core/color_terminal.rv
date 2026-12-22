@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+
+fn _cube_level(int cell) -> int {
+    if cell == 0 { 0 } else { 55 + 40 * cell }
+}
+
+fn _swatch(int index) -> Value {
+    if index >= 232 {
+        let tone = 8 + (index - 232) * 10;
+        return rgb(tone, tone, tone);
+    }
+    let cube = index - 16;
+    rgb(_cube_level(cube / 36), _cube_level((cube / 6) % 6), _cube_level(cube % 6))
+}
+
+fn ansi_index(Value value) -> int {
+    // Slots below 16 are configurable. Among the fixed slots the first
+    // match in a whole Delta E unit wins, even for near-neutral colors.
+    let target = _lab(value);
+    let mut index = 16;
+    let mut best = ~0;
+    for i in 16..256 {
+        let score = math.saturating_int64(_delta(target, _lab(_swatch(i)), true));
+        if score < best {
+            index = i;
+            best = score;
+            if score == 0 { break; }
+        }
+    }
+    index
+}
+
+fn _sequence(Value value, int layer, bool full) -> text {
+    if !full {
+        let code = ansi_index(value);
+        return f"{layer};5;{code}";
+    }
+    let word = packed(value);
+    let r = word >> 16;
+    let g = (word >> 8) & 255;
+    let b = word & 255;
+    f"{layer};2;{r};{g};{b}"
+}
+
+fn ansi(Value value, bool truecolor) -> text {
+    "\x1b[" + _sequence(value, 38, truecolor) + "m"
+}
+
+fn paint(text text, option<Value> fg, option<Value> bg, text mode, bool bold, bool italic, bool underline) -> result<text> {
+    if mode == "off" { return ok(text); }
+    let full = mode == "24bit" || mode == "truecolor";
+    if !full && mode != "8bit" { return err("unknown color mode: " + mode); }
+    let mut codes = list<text>();
+    if let some(front) = fg { push(codes, _sequence(front, 38, full)); }
+    if let some(back) = bg { push(codes, _sequence(back, 48, full)); }
+    if bold { push(codes, "1"); }
+    if italic { push(codes, "3"); }
+    if underline { push(codes, "4"); }
+    if list_len(codes) == 0 { push(codes, "0"); }
+    ok("\x1b[" + text_join(codes, ";") + "m" + text + "\x1b[0m")
+}

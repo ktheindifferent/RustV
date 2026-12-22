@@ -366,7 +366,7 @@ Ready
 
 ### `color.ansi_index`
 
-Map a color to an index in the terminal’s 256-color palette.
+Choose a fixed color from entries 16 to 255 of the terminal palette. The first 16 entries can vary with the theme.
 
 ### `color.ansi`
 
@@ -374,4 +374,4 @@ Return a foreground escape sequence. True selects 24-bit color and false selects
 
 ### `color.paint`
 
-Return styled text with optional foreground and background plus bold, italic and underline flags. Use `24bit`, `8bit` or `off`. An unsupported mode yields an error.
+Return styled text with optional foreground and background plus bold, italic and underline flags. Use `24bit` (also called `truecolor`), `8bit` or `off`. An unsupported mode yields an error.

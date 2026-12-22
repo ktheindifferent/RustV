@@ -46,7 +46,8 @@ def verify(folder):
     assert names == {path.relative_to(folder).as_posix() for path in folder.rglob("*")
                      if path.is_file()} - {"SHA256SUMS"}
     assert {"notices/application/LICENSE", "notices/application/ATTRIBUTION.txt",
-            "notices/dep-0001/LICENSE", "notices/sdk/LICENSE", "data/station.txt",
+            "notices/dep-0001/LICENSE", "notices/sdk/LICENSE", "notices/sdk/LICENSE.color.txt",
+            "data/station.txt",
             "dependencies/dep-0001/cal.bin", NAME} <= names, names
     assert all(not name.endswith((".rv", ".env", ".rlib")) for name in names)
     report = (folder / "dependencies.json").read_text(encoding="utf-8")

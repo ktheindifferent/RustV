@@ -71,7 +71,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     digests = ("digest_blocks", "sha1", "sha1_api", "uuid_digest", "sha256", "sha256_api")
     translate("digests", [ROOT / "core" / (name + ".rv") for name in digests], "emit-sync")
     translate("http_retry", [ROOT / "core/calendar.rv", ROOT / "core/http_retry.rv"], "emit-sync")
-    translate("color", [ROOT / "core" / (name + ".rv") for name in ("color", "color_spaces", "color_gradient")], "emit-sync")
+    colors = ("color", "color_spaces", "color_gradient", "color_distance", "color_names", "color_terminal")
+    translate("color", [ROOT / "core" / (name + ".rv") for name in colors], "emit-sync")
     translate("bytes", [ROOT / "core/bytes.rv"], "emit-sync")
     translate("checksum", [ROOT / "core/checksum.rv"], "emit-sync", "--slices")
     translate("table_summary", [ROOT / "core/table_summary.rv"], "emit-sync", "--export-runtime")
@@ -370,6 +371,7 @@ def main():
         for name in ("native_pack.py", "native_pack.rv", "native_libraries.py", "native_test.rv"):
             shutil.copy2(ROOT / "tools" / name, sdk / name)
         shutil.copy2(ROOT / "LICENSE", sdk)
+        shutil.copy2(ROOT / "core/LICENSE.color.txt", sdk)
         if many:
             shutil.copy2(ROOT / "VERSION", sdk)
         if use_zig:

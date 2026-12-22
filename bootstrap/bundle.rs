@@ -229,6 +229,11 @@ impl Stage {
 
     fn sdk_notices(&mut self, kit: &Path) -> Result<()> {
         self.write("notices/sdk/LICENSE", include_bytes!("../LICENSE"), false)?;
+        self.write(
+            "notices/sdk/LICENSE.color.txt",
+            include_bytes!("../core/LICENSE.color.txt"),
+            false,
+        )?;
         for (source, dest) in [
             ("licenses", "dependencies"),
             ("backend/licenses", "backend"),

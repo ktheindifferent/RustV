@@ -2,13 +2,8 @@
 //! Colors for terminal output, textures and Lantern frames. Keep the source
 //! color until conversion to a specific display format is requested.
 use super::RvList;
-use pastel::{
-    ansi::{AnsiColor, Brush, Mode, Style},
-    named::NAMED_COLORS,
-    Format,
-};
-
 pub use pastel::Color as Value;
+use pastel::Format;
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/color.rs"));
 
@@ -131,11 +126,7 @@ pub async fn rv_simulate(value: Value, kind: String) -> Result<Value, String> {
 }
 
 pub async fn rv_distance(first: Value, second: Value, metric: String) -> Result<f64, String> {
-    match metric.to_ascii_uppercase().as_str() {
-        "CIE76" => Ok(first.distance_delta_e_cie76(&second)),
-        "CIEDE2000" => Ok(first.distance_delta_e_ciede2000(&second)),
-        _ => Err(format!("unknown distance metric: {metric}")),
-    }
+    rustv::rv_distance(coordinates(first), coordinates(second), metric)
 }
 
 #[derive(Clone)]
@@ -144,33 +135,25 @@ pub struct Named {
     pub p_value: Value,
 }
 
-pub async fn rv_named() -> RvList<Named> {
+fn names(items: rustv::RvList<rustv::rv_Named>) -> RvList<Named> {
     RvList::new(
-        NAMED_COLORS
-            .iter()
+        items
+            .into_vec()
+            .into_iter()
             .map(|item| Named {
-                p_name: item.name.into(),
-                p_value: item.color.clone(),
+                p_name: item.p_name,
+                p_value: color(item.p_value),
             })
             .collect(),
     )
 }
 
+pub async fn rv_named() -> RvList<Named> {
+    names(rustv::rv_named())
+}
+
 pub async fn rv_nearest(value: Value, limit: u64) -> RvList<Named> {
-    let mut choices: Vec<_> = NAMED_COLORS.iter().collect();
-    choices
-        .sort_by_cached_key(|item| (1000.0 * item.color.distance_delta_e_ciede2000(&value)) as u64);
-    choices.dedup_by(|a, b| a.color == b.color);
-    RvList::new(
-        choices
-            .into_iter()
-            .take(limit.min(NAMED_COLORS.len() as u64) as usize)
-            .map(|item| Named {
-                p_name: item.name.into(),
-                p_value: item.color.clone(),
-            })
-            .collect(),
-    )
+    names(rustv::rv_nearest(coordinates(value), limit))
 }
 
 pub async fn rv_mix(
@@ -194,15 +177,13 @@ pub async fn rv_sample(gradient: Gradient, position: f64) -> Result<Value, Strin
 }
 
 pub async fn rv_ansi_index(value: Value) -> u64 {
-    u64::from(value.to_ansi_8bit())
+    rustv::rv_ansi_index(coordinates(value))
 }
+
 pub async fn rv_ansi(value: Value, truecolor: bool) -> String {
-    value.to_ansi_sequence(if truecolor {
-        Mode::TrueColor
-    } else {
-        Mode::Ansi8Bit
-    })
+    rustv::rv_ansi(coordinates(value), truecolor)
 }
+
 pub async fn rv_paint(
     text: String,
     fg: Option<Value>,
@@ -212,16 +193,15 @@ pub async fn rv_paint(
     italic: bool,
     underline: bool,
 ) -> Result<String, String> {
-    let mode = Mode::from_mode_str(&mode).map_err(|_| format!("unknown color mode: {mode}"))?;
-    let mut style = Style::default();
-    if let Some(c) = fg {
-        style.foreground(&c);
-    }
-    if let Some(c) = bg {
-        style.on(c);
-    }
-    style.bold(bold).italic(italic).underline(underline);
-    Ok(Brush::from_mode(mode).paint(text, style))
+    rustv::rv_paint(
+        text,
+        fg.map(coordinates),
+        bg.map(coordinates),
+        mode,
+        bold,
+        italic,
+        underline,
+    )
 }
 
 #[cfg(not(target_family = "wasm"))]

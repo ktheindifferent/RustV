@@ -1,7 +1,7 @@
 COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/source_diagnostics.rs bootstrap/json.rs bootstrap/assets.rs bootstrap/launch.rs bootstrap/web.rs web/entry.rs docs/tutorials/glow.rv bootstrap/synchronous.rs bootstrap/abi.rs bootstrap/abi_runtime.rs bootstrap/abi_bytes.rs bootstrap/abi_arrays.rs bootstrap/abi_memory.rs bootstrap/abi_slices.rs bootstrap/scalar.rs bootstrap/pure.rs bootstrap/exit_status.rs native/engine.rs native/canvas.rs core/lantern_math.rv stdlib/modules/math.rs stdlib/modules/text.rs stdlib/modules/decimal.rs stdlib/modules/text_segments.rs stdlib/modules/text_storage.rs bootstrap/parser.rs bootstrap/reads.rs bootstrap/signatures.rs bootstrap/tables.rs bootstrap/mutations.rs bootstrap/runtime.rs bootstrap/value_types.rs bootstrap/collections.rs bootstrap/maps.rs bootstrap/map_serde.rs bootstrap/slices.rs bootstrap/sorting.rs bootstrap/seed_executor.rs VERSION
 COMPILER_SOURCES += bootstrap/capabilities.rs bootstrap/capabilities.api
 COMPILER_SOURCES += bootstrap/console.rs tools/console.rv compiler/names.rv compiler/fields.rv
-COMPILER_SOURCES += bootstrap/bundle.rs tools/application_image.rv tools/application_dependencies.rv tools/application_archive.rv core/zip_layout.rv LICENSE
+COMPILER_SOURCES += bootstrap/bundle.rs tools/application_image.rv tools/application_dependencies.rv tools/application_archive.rv core/zip_layout.rv LICENSE core/LICENSE.color.txt
 COMPILER_SOURCES += bootstrap/api.rs tools/api_diff.rv compiler/scanner.rv compiler/integers.rv compiler/parameters.rv
 COMPILER_SOURCES += bootstrap/declarations.rs bootstrap/flow.rs bootstrap/calls.rs bootstrap/literals.rs bootstrap/interpolation.rs bootstrap/patterns.rs bootstrap/pattern_types.rs bootstrap/list_patterns.rs bootstrap/pattern_matrix.rs bootstrap/coverage.rs bootstrap/inference.rs bootstrap/semantic_types.rs bootstrap/collection_literals.rs bootstrap/sets.rs stdlib/modules/seq.rs
 COMPILER_SOURCES += core/lantern_collision.rv core/lantern_rect.rv core/lantern_grid.rv core/lantern_mesh.rv core/lantern_movement.rv core/tween.rv
@@ -46,7 +46,7 @@ STAGE1 := build/scanner.rs
 STAGE2 := build/scanner-stage2.rs
 LIBRARIES := librustv_std.rlib librustv_modules.rlib librustv_audio.rlib librustv_parquet.rlib
 SDK_LIBS := $(LIBRARIES) librustv_lantern.rlib librustv_visual_check.rmeta librustv_visual_check.rlib
-SDK_GUIDES := stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) $(sort $(wildcard docs/*.md docs/api/*.md docs/assets/*.png docs/tutorials/*.rv docs/tutorials/*/* docs/tutorials/*.json examples/*.rv examples/embedded/*.rv examples/embedded/*.rs examples/embedded/*.c examples/lantern/*.rv examples/lantern/*.json))
+SDK_GUIDES := core/LICENSE.color.txt stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) $(sort $(wildcard docs/*.md docs/api/*.md docs/assets/*.png docs/tutorials/*.rv docs/tutorials/*/* docs/tutorials/*.json examples/*.rv examples/embedded/*.rv examples/embedded/*.rs examples/embedded/*.c examples/lantern/*.rv examples/lantern/*.json))
 STD_FLAGS := --extern rustv_std=build/librustv_std.rlib -L build -L build/stdlib-deps
 GITBOX_PORT_FILES := $(wildcard ports/gitbox/*.rv ports/gitbox/examples/*.rv ports/gitbox/gui/*.rv ports/gitbox/gui/*.desktop ports/gitbox/gui/icons/hicolor/*/apps/*.png ports/gitbox/storage/*.rs ports/gitbox/storage/*.rv ports/gitbox/compat/src/*.rs ports/gitbox/compat/tests/*.rs) ports/gitbox/compat/build.rs ports/gitbox/compat/Cargo.toml ports/gitbox/compat/Cargo.lock ports/gitbox/compat/README.md ports/gitbox/LICENSE stdlib/packages/gitbox_storage/Cargo.toml
 # Track only the bootstrap files included by stdlib/lib.rs and runtime.rs.
@@ -187,7 +187,7 @@ build/bytes.rs: core/bytes.rv build/rustv0 Makefile
 build/checksum.rs: core/checksum.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
 
-COLOR_SOURCES := core/color.rv core/color_spaces.rv core/color_gradient.rv
+COLOR_SOURCES := core/color.rv core/color_spaces.rv core/color_gradient.rv core/color_distance.rv core/color_names.rv core/color_terminal.rv
 build/color.rs: $(COLOR_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(COLOR_SOURCES))
 

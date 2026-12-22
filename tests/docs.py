@@ -399,7 +399,7 @@ with zipfile.ZipFile(BUILD / "rustv-docs.zip") as archive:
     assert not api["lantern.line_layout"]["browser"]
     notices = archive.read("compiled/third-party.txt")
     assert b"blake3 1.8.9" in notices and b"qrcode 0.14.1" in notices
-    assert b"pastel 0.12.0" in notices
+    assert (ROOT / "core/LICENSE.color.txt").read_bytes() in notices
     assert b"RustV-SDL" in notices and (ROOT / "stdlib/sdl/LICENSE.txt").read_bytes() in notices
     assert (ROOT / "stdlib/sdl/LICENSE.rotate.txt").read_bytes() in notices
     assert (ROOT / "stdlib/sdl/LICENSE.yuv2rgb.txt").read_bytes() in notices

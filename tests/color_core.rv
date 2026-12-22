@@ -61,5 +61,28 @@ fn main() -> result<unit> {
     if let ok(c) = color.components(paint, "hlsa") { return err("invalid space"); }
     if let ok(c) = color.mix(red, blue, 0.5f64, "rgb-float") { return err("invalid mix"); }
     if let ok(c) = color.gradient([red], "hsl") { return err("one stop"); }
+    if math.abs64(color.distance(red, blue, "cie76")? - 176.3327237580414f64) > 0.0000001f64 ||
+        math.abs64(color.distance(red, blue, "CIEDE2000")? - 52.87867414046133f64) > 0.0000001f64 {
+        return err("color distance");
+    }
+    let names = color.nearest(paint, 200);
+    if list_len(names) != 139 || names[0].name != "darkslateblue" ||
+        names[1].name != "midnightblue" || names[2].name != "mediumblue" ||
+        list_len(color.named()) != 148 || list_len(color.nearest(red, 0)) != 0 {
+        return err("ranked names");
+    }
+    if color.ansi_index(red) != 196 || color.ansi_index(blue) != 21 || color.ansi_index(gray) != 244 ||
+        color.ansi(red, true) != "\x1b[38;2;255;0;0m" || color.ansi(blue, false) != "\x1b[38;5;21m" {
+        return err("terminal color");
+    }
+    if color.paint("x", some(red), some(blue), "8bit", true, true, true)? !=
+            "\x1b[38;5;196;48;5;21;1;3;4mx\x1b[0m" ||
+        color.paint("x", none(), none(), "truecolor", false, false, false)? != "\x1b[0mx\x1b[0m" ||
+        color.paint("x", some(red), none(), "off", true, false, false)? != "x" {
+        return err("terminal styles");
+    }
+    if let ok(c) = color.paint("x", none(), none(), "other", false, false, false) {
+        return err("invalid terminal mode");
+    }
     ok(())
 }

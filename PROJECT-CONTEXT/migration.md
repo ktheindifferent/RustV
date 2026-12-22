@@ -45,6 +45,12 @@ compositing, brightness and contrast. Compile it together with
 and web targets. Interpolate RGB before rounding and borrow the other
 endpoint's hue for neutral colors. Keep the numeric precision of the
 D65 matrices to preserve the byte results of earlier SDKs.
+For distance and naming, compile `core/color_distance.rv`,
+`core/color_names.rv` and `core/color_terminal.rv` in the same module.
+Keep CSS names ordered by thousandths of a CIEDE2000 unit and fixed
+terminal entries by whole units. Ship `core/LICENSE.color.txt` with
+the SDK, exported toolchains, application bundles and web notices.
+
 The Rust adapter in `stdlib/modules/color.rs` still exchanges HSL values
 with the parser and palette functions in `pastel`. Preserve hue when
 desaturating. Compare 8-bit RGB and the original alpha for equality.

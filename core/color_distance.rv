@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// CIE Lab distances, matching pastel's DeltaE conventions. See LICENSE.color.txt.
+use std math;
+use std text as utf8;
+
+fn _square(f64 x) -> f64 { x * x }
+fn _length(f64 x, f64 y) -> f64 { math.sqrt64(x * x + y * y) }
+
+fn _metric(text name) -> result<bool> {
+    match utf8.ascii_lower(name) {
+        "cie76" { ok(false) }
+        "ciede2000" { ok(true) }
+        _ { err("unknown distance metric: " + name) }
+    }
+}
+
+fn _chroma_scale(f64 c) -> f64 {
+    let square = c * c;
+    let seventh = (c * square) * (square * square);
+    // The reference chroma is 25.
+    math.sqrt64(seventh / (seventh + 6103515625f64))
+}
+
+fn _direction(f64 a, f64 b) -> f64 {
+    if a == 0f64 && b == 0f64 { return 0f64; }
+    let h = math.atan2_64(b, a) * (180f64 / math.pi64());
+    if h < 0f64 { h + 360f64 } else { h }
+}
+
+fn _rad(f64 angle) -> f64 { angle * (math.pi64() / 180f64) }
+
+fn _hue_weight(f64 h) -> f64 {
+    1f64 - 0.17f64 * math.cos64(_rad(h - 30f64)) +
+        0.24f64 * math.cos64(_rad(2f64 * h)) + 0.32f64 * math.cos64(_rad(3f64 * h + 6f64)) -
+        0.20f64 * math.cos64(_rad(4f64 * h - 63f64))
+}
+
+fn _delta(Components p, Components q, bool weighted) -> f64 {
+    let dl = q.first - p.first;
+    if !weighted {
+        return math.sqrt64(dl * dl + _square(q.second - p.second) + _square(q.third - p.third));
+    }
+    // CIEDE2000 adjusts the red-green axis most at low chroma.
+    let u = _length(p.second, p.third);
+    let v = _length(q.second, q.third);
+    let correction = 1f64 - _chroma_scale((u + v) / 2f64);
+    let a = p.second + p.second / 2f64 * correction;
+    let b = q.second + q.second / 2f64 * correction;
+    let ca = _length(a, p.third);
+    let cb = _length(b, q.third);
+    let c = (ca + cb) / 2f64;
+    let ha = _direction(a, p.third);
+    let hb = _direction(b, q.third);
+    let mut angle = hb - ha;
+    let mut sum = ha + hb;
+    if math.abs64(angle) > 180f64 {
+        sum += 360f64;
+        angle += if angle < 0f64 { 360f64 } else { -360f64 };
+    }
+    if u == 0f64 || v == 0f64 { angle = 0f64; }
+    let h = sum / 2f64;
+    let dh = 2f64 * math.sqrt64(ca * cb) * math.sin64(_rad(angle) / 2f64);
+    let offset = _square((p.first + q.first) / 2f64 - 50f64);
+    let light = dl / (1f64 + 0.015f64 * offset / math.sqrt64(20f64 + offset));
+    let chroma = (cb - ca) / (1f64 + 0.045f64 * c);
+    let hue = dh / (1f64 + 0.015f64 * c * _hue_weight(h));
+    let blue = 60f64 * math.exp64(-_square((h - 275f64) / 25f64));
+    let rotation = -2f64 * _chroma_scale(c) * math.sin64(_rad(blue));
+    math.sqrt64(light * light + chroma * chroma + hue * hue + rotation * chroma * hue)
+}
+
+fn distance(Value first, Value second, text metric) -> result<f64> {
+    ok(_delta(_lab(first), _lab(second), _metric(metric)?))
+}

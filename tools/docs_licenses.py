@@ -20,6 +20,9 @@ def write_notices(compiled, package_dir="playground"):
                for item in packages if "checksum" in item}
     texts, entries = {}, []
     if package_dir != "web/console":
+        colors = add_text(texts, (ROOT / "core/LICENSE.color.txt").read_text())
+        entries.append("RustV colors, adapted from pastel 0.12.0 and DeltaE    MIT\n"
+                       f"LICENSE.color.txt [{colors}]")
         pin = tomllib.loads((ROOT / "stdlib/sdl.lock").read_text())
         notice = add_text(texts, (ROOT / "stdlib/sdl/LICENSE.txt").read_text())
         entries.append(f"RustV-SDL, an independent port of SDL {pin['sdl']}    Zlib\n"

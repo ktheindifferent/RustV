@@ -72,7 +72,7 @@
 
 ### Changed
 
-- [Color packing](docs/api/color.md#colorpacked), hex output, hue, saturation and lightness edits, brightness, contrast, alpha compositing, all ten component spaces, color vision simulations and six gradient modes now share RustV code across native and web builds. You can compare `color.Components` records for equality. The fast checker diagnoses attempts to access private fields on `color.Value`.
+- [Color packing](docs/api/color.md#colorpacked), hex output, hue, saturation and lightness edits, brightness, contrast, alpha compositing, all ten component spaces, color vision simulations, six gradient modes, color distance, CSS names and terminal styles now share RustV code across native and web builds. You can compare `color.Components` records for equality. The fast checker diagnoses attempts to access private fields on `color.Value`.
 
 - All three [WAV functions](docs/api/wav.md) now use RustV. They accept word-aligned metadata chunks, preserve multichannel speaker masks and allow comparing `wav.Info` records for equality. [Audio playback](docs/api/audio.md) uses RustV for decoding, sample rate conversion and channel mapping. It reports truncated samples and unsupported widths. Rust hosts importing `hound` or `rodio` should declare them in Cargo.
 
