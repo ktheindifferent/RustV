@@ -117,7 +117,7 @@ def module_sources(source, directory):
         yield with_includes(path.read_text(), directory), selected
 
 
-RUSTV_MODULES = ("algorithms", "audio", "binary", "bytes", "collections", "color", "csv", "editing", "encoding", "geo", "glob", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "option", "parallel", "pcm", "random", "ranges", "resample", "result", "seq", "stats", "streams", "task", "terminal", "test", "time", "toml", "tween", "unicode", "url", "uuid", "wav")
+RUSTV_MODULES = ("algorithms", "audio", "binary", "bytes", "collections", "color", "csv", "docopt", "editing", "encoding", "geo", "glob", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "option", "parallel", "pcm", "random", "ranges", "resample", "result", "seq", "stats", "streams", "task", "terminal", "test", "time", "toml", "tween", "unicode", "url", "uuid", "wav")
 
 
 # These RustV records replace read-only host results. Keep their fields
@@ -261,8 +261,6 @@ def type_name(group, raw):
         return word.replace("::", ".")
     if group == "unicode" and word == "View":
         return "text.View"
-    if group == "docopt" and word == "Diagnostic":
-        return "cli.Diagnostic"
     if group in ("csv", "stats") and word in ("Row", "Rows"):
         return "list<bytes>" if word == "Row" else "list<list<bytes>>"
     word = word.removeprefix("rv_")

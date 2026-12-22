@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std docopt;
+use std text as utf8;
+
+fn main() -> result<unit> {
+    let usage = "Usage: db [options] (add | rm) <file name>...\n       db --help\n       db --version\n";
+    let doc = usage + "\nOptions:\n -v, --verbose ...  More detail.\n -n --number=N  [default: 3]\n" +
+        " --tag=TAG ...  [default: a b]\n -h --help\n --version\n";
+    let ok(added) = docopt.parse(doc, ["-vvn42", "add", "a", "b"], false, none())
+        else { return err("grouped short options"); };
+    if docopt.count(added, "--verbose") != 2 || docopt.count(added, "-v") != 2 ||
+        !docopt.flag(added, "add") || docopt.flag(added, "rm") ||
+        docopt.number(added, "--number")? != some(42) || docopt.values(added, "-n") != ["42"] ||
+        docopt.values(added, "<file name>") != ["a", "b"] ||
+        docopt.values(added, "--tag") != ["a", "b"] { return err("aliases or defaults"); }
+
+    let ok(removed) = docopt.parse(doc, ["-n", "x", "rm", "z", "--tag=x", "--tag="], false, none())
+        else { return err("inline value"); };
+    if docopt.number(removed, "-n") != err("Could not deserialize 'x' to u64 for '-n'.") ||
+        docopt.value(removed, "<file name>") != none() ||
+        docopt.values(removed, "--tag") != ["x", ""] { return err("value shape"); }
+
+    let err(help) = docopt.parse(doc, ["-h"], false, none()) else { return err("help"); };
+    if help.status != 0 || help.stderr || help.message != doc { return err("help text"); }
+    let err(typo) = docopt.parse(doc, ["--nuber=1"], false, none()) else { return err("typo"); };
+    if typo.status != 1 || !typo.stderr ||
+        typo.message != "Unknown flag: '--nuber'. Did you mean '--number'?\n\n" + usage {
+        return err("flag suggestion");
+    }
+    let err(missing) = docopt.parse(doc, ["add", "--help"], false, none()) else { return err("incomplete"); };
+    if missing.message != "Invalid arguments.\n\n" + usage { return err("help before match"); }
+
+    let ok(stopped) = docopt.parse("Usage: p [--limit=N] [N...]", ["a", "--limit=4", "--", "--"], true, none())
+        else { return err("options first"); };
+    if docopt.values(stopped, "N") != ["a", "--limit=4", "--"] { return err("end of options"); }
+    let ok(pairs) = docopt.parse("usage: p [(<one> <two>)...] [<name>]", ["a", "b", "c", "d", "e"], false, none())
+        else { return err("pairs"); };
+    if docopt.values(pairs, "<one>") != ["a", "c"] || docopt.values(pairs, "<two>") != ["b", "d"] ||
+        docopt.value(pairs, "<name>") != some("e") { return err("ordered captures"); }
+
+    // The first line permits one -f even though the second accepts many.
+    let lines = "Usage: x [options]\n  x -fN... -a\n\n-f, --foo N  Count.\n-a";
+    if let ok(_) = docopt.parse(lines, ["--foo=3", "-f4"], false, none()) { return err("line scope"); }
+    let ok(both) = docopt.parse(lines, ["--foo=3", "-f4", "-a"], false, none())
+        else { return err("second pattern"); };
+    if docopt.values(both, "-f") != ["3", "4"] { return err("repeat order"); }
+    let nested = "Usage: t " + utf8.repeat("(x | ", 128) + "A" + utf8.repeat(")", 128);
+    let ok(choice) = docopt.parse(nested, ["y"], false, none()) else { return err("nesting"); };
+    if docopt.value(choice, "A") != some("y") { return err("choice"); }
+    // Short options consume a Unicode scalar before reading an attached
+    // value. A byte offset of one would split the flag itself.
+    let labels = "Usage: t [options] 𝔄\n\nOptions: -é, --name NAME";
+    let ok(named) = docopt.parse(labels, ["-é雨", "field"], false, none())
+        else { return err("Unicode short flag"); };
+    if docopt.value(named, "--name") != some("雨") || docopt.value(named, "𝔄") != some("field") {
+        return err("Unicode option value");
+    }
+    let ok(lines_arg) = docopt.parse("Usage: t <text>", ["--x=a\nb"], false, none())
+        else { return err("multiline value"); };
+    if docopt.value(lines_arg, "<text>") != some("--x=a\nb") { return err("multiline capture"); }
+    let ok(repeated) = docopt.parse("Usage: t (A B)...", ["x"; 512], false, none())
+        else { return err("long input"); };
+    if docopt.count(repeated, "A") != 256 || docopt.count(repeated, "B") != 256 {
+        return err("long captures");
+    }
+    let err(bad) = docopt.parse("Usage: p (x]", list<text>(), false, none()) else { return err("bad group"); };
+    if bad.message != "Expected ')' but got ']'.\n" { return err("grammar"); }
+    ok(())
+}

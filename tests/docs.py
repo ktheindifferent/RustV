@@ -607,6 +607,7 @@ fn main() -> result<unit> {
     ("signed", (ROOT / "tests/signed.rv").read_text()),
     ("geometry", (ROOT / "tests/geometry.rv").read_text()),
     ("data", (ROOT / "tests/data.rv").read_text()),
+    ("usage_patterns", (ROOT / "tests/usage_patterns.rv").read_text()),
     ("json-ordered", r"""
 use std json;
 json struct Row(text z, option<int> a, f32 ratio, f64 total);

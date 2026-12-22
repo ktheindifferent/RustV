@@ -72,6 +72,8 @@
 
 ### Changed
 
+- All six [usage-string parser functions](docs/api/docopt.md) now use RustV in the native SDK and playground. Unicode short options can take attached values without a panic. Rust hosts that import `docopt`, `lazy_static` or `strsim` 0.10 should declare them in their own Cargo manifest.
+
 - All 56 [sequence operations](docs/api/seq.md) share RustV implementations across the native SDK, synchronous hosts, compiled WebAssembly and the playground. Large groups in the playground use compiled RustV while preserving callback order. `seq.generate` checks that the entire list fits before calling user code.
 
 - All 60 [option](docs/api/option.md) and [result](docs/api/result.md) functions share RustV implementations across the native SDK, synchronous hosts, compiled WebAssembly and the playground. The playground gains 31 operations and eight runnable guide examples. You can specialize every operation, including stored references such as `option.zip::<text, int>` and `result.err::<text, int>`.

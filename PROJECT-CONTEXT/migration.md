@@ -22,6 +22,7 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
+- `core/docopt.rv` reads usage text, matches arguments and implements all six lookups and parsing calls. The [parser notes](library.md#usage-patterns) cover alias resolution, ordering and capture storage. The Rust adapter only constructs a read-only `cli.Diagnostic`.
 - `core/seq.rv` supplies all 56 list operations for native and synchronous programs, compiled WebAssembly and the playground. The [sequence notes](library.md#ordered-sequence-callbacks) cover the allocation boundary, key order, snapshots and tests.
 - Native, synchronous and web targets share all 60 `option` and `result` operations with the browser interpreter. The 29 former host calls gained explicit type parameters. Check [optional and fallible values](library.md#optional-and-fallible-values) for error ordering and tests.
 

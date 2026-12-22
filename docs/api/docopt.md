@@ -31,6 +31,8 @@ b.csv
 
 Interpret a usage string against text arguments excluding the executable name. Set `options_first` to stop option parsing at the first positional argument. Pass a version string for version requests. The diagnostic branch carries help, version or error output and a status without exiting.
 
+Use `[options]` to allow the options declared in the document and omitted from that usage line. For example, a declaration of `-n, --number=N` lets you pass `-n42` or `--number=42` and query either spelling. Repeating a value with `...` makes it a list even when only one value matches. The first complete pattern wins.
+
 ### `docopt.flag`
 
 Test whether a flag, command or matched value is active. A positive repetition count is true.

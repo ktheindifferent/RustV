@@ -1,0 +1,801 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Parse a usage document and an explicit list of arguments. Keep effects
+// such as reporting a diagnostic and exiting in the caller.
+use std cli;
+use std text as utf8;
+
+host fn diagnostic(text message, int status, bool stderr) -> cli.Diagnostic;
+
+struct Matches(private map<text, text> aliases, private map<text, int> counts,
+               private map<text, list<text>> entries, private set<text> repeated);
+
+fn _resolve(map<text, text> aliases, text key) -> text {
+    option_unwrap_or(map_get(aliases, key), key)
+}
+
+fn _count(map<text, int> counts, text key) -> int {
+    option_unwrap_or(map_get(counts, key), 0)
+}
+
+fn count(Matches args, text key) -> int { _count(args.counts, _resolve(args.aliases, key)) }
+
+fn flag(Matches args, text key) -> bool { count(args, key) != 0 }
+
+fn values(Matches args, text key) -> list<text> {
+    option_unwrap_or(map_get(args.entries, _resolve(args.aliases, key)), list<text>())
+}
+
+fn value(Matches args, text key) -> option<text> {
+    let name = _resolve(args.aliases, key);
+    if set_contains(args.repeated, name) { return none(); }
+    let items = map_get(args.entries, name)?;
+    list_get(items, 0)
+}
+
+fn number(Matches args, text key) -> result<option<int>> {
+    let some(raw) = value(args, key) else { return ok(none()); };
+    let some(n) = utf8.parse_u64(raw)
+        else { return err("Could not deserialize '" + raw + "' to u64 for '" + key + "'."); };
+    ok(some(n))
+}
+
+struct _Flag(bool takes, option<text> fallback);
+struct _Spec(map<text, _Flag> flags, map<text, text> aliases, set<text> described,
+             set<text> repeated, set<text> commands);
+
+fn _between(text line, int first, int end) -> text {
+    option_unwrap_or(utf8.get_range(line, first, some(end), false), "")
+}
+
+fn _tail(text line, int first) -> text {
+    option_unwrap_or(utf8.get_range(line, first, none(), false), "")
+}
+
+// Bare operands use the Unicode 16 uppercase-letter category. Names inside
+// angle brackets also drop their brackets for other uppercase scalars.
+// Mathematical capitals generally have no lowercase mapping.
+fn _capital(int cp, bool bracketed) -> bool {
+    if cp < 128 { return cp >= 65 && cp <= 90; }
+    if cp >= 0x1d400 && cp < 0x1d6a4 {
+        // Thirteen Latin alphabets of 26 upper and 26 lower letters.
+        // Unassigned positions use the older letterlike symbols below.
+        if (cp - 0x1d400) % 52 >= 26 { return false; }
+        return match cp {
+            0x1d49d | 0x1d4a0 | 0x1d4a1 | 0x1d4a3 | 0x1d4a4 | 0x1d4a7 | 0x1d4a8 | 0x1d4ad |
+            0x1d506 | 0x1d50b | 0x1d50c | 0x1d515 | 0x1d51d | 0x1d53a | 0x1d53f | 0x1d545 |
+            0x1d547 | 0x1d548 | 0x1d549 | 0x1d551 { false }
+            _ { true }
+        };
+    }
+    if cp >= 0x1d6a8 && cp <= 0x1d7c9 { return (cp - 0x1d6a8) % 58 < 25; }
+    if cp == 0x1d7ca { return true; }
+    if cp >= 0x2160 && cp <= 0x216f || cp >= 0x24b6 && cp <= 0x24cf ||
+        cp >= 0x1f130 && cp <= 0x1f149 || cp >= 0x1f150 && cp <= 0x1f169 ||
+        cp >= 0x1f170 && cp <= 0x1f189 { return bracketed; }
+    if !bracketed && (cp == 0xa7ce || cp == 0xa7d2 || cp == 0xa7d4 ||
+        cp >= 0x16ea0 && cp <= 0x16eb8) { return false; }
+    let ch = option_unwrap_or(utf8.from_codepoint(cp), "");
+    text_contains("ϒϓϔℂℇℋℌℍℐℑℒℕℙℚℛℜℝℤℨℬℭℰℱℳℾℿⅅ", ch) ||
+        utf8.lower(ch) != ch && utf8.upper(ch) == ch
+}
+
+fn _uppercase(text name, bool bracketed) -> bool {
+    if name == "" { return false; }
+    for cp in utf8.codepoints(name) {
+        if !_capital(cp, bracketed) { return false; }
+    }
+    true
+}
+
+fn _argument(text token) -> bool {
+    if !utf8.starts_with(token, "<") { return _uppercase(token, false); }
+    utf8.byte_len(token) > 2 && utf8.find(token, ">") == some(utf8.byte_len(token) - 1)
+}
+
+fn _positional(text token) -> text {
+    if utf8.starts_with(token, "<") {
+        let inner = _between(token, 1, utf8.byte_len(token) - 1);
+        if _uppercase(inner, true) { return inner; }
+    }
+    token
+}
+
+// Description lines allow one short and one long form. Two spaces
+// separate the signature from free text, including a default value.
+fn _describe(mut _Spec spec, text line) -> result<(_Spec, text)> {
+    let signature = utf8.trim(text_replace(utf8.first_segment(line, "  "), ", -", " -"));
+    let n = utf8.byte_len(signature);
+    let mut short = "";
+    let mut long = "";
+    let mut takes = false;
+    let mut many = false;
+    let mut i = 0;
+    while i < n {
+        let previous = i;
+        while i < n && text_byte_at(signature, i) != 45 { i += 1; }
+        if i + 1 >= n || text_byte_at(signature, i + 1) == 61 {
+            return err("Extraneous text '" + _tail(signature, previous) +
+                       "' in option description '" + signature + "'.");
+        }
+        let start = i;
+        i += 1;
+        while i < n {
+            let c = text_byte_at(signature, i);
+            if c == 32 || c == 9 || c == 61 { break; }
+            i += 1;
+        }
+        let key = _between(signature, start, i);
+        if utf8.starts_with(key, "--") && key != "--" {
+            if long != "" {
+                return err("Only one long flag is allowed in an option description, but found '" +
+                           long + "' and '" + key + "'.");
+            }
+            long = key;
+        } else {
+            if short != "" {
+                return err("Only one short flag is allowed in an option description, but found '" +
+                           short + "' and '" + key + "'.");
+            }
+            short = key;
+        }
+        if i + 1 < n && (text_byte_at(signature, i) == 32 || text_byte_at(signature, i) == 61)
+            && text_byte_at(signature, i + 1) != 45 && text_byte_at(signature, i + 1) != 46 {
+            i += 1;
+            let begin = i;
+            while i < n && text_byte_at(signature, i) != 32 && text_byte_at(signature, i) != 9 { i += 1; }
+            let arg = _between(signature, begin, i);
+            if !_argument(arg) { return err("Argument '" + arg + "' is not of the form ARG or <arg>."); }
+            takes = true;
+        }
+        if i + 4 <= n && _between(signature, i, i + 4) == " ..." {
+            many = true;
+            i += 4;
+        }
+    }
+    if short != "" && utf8.char_count(short) != 2 { return ok((spec, "")); }
+    let name = if long == "" { short } else { long };
+    if short != "" && long != "" { put(spec.aliases, short, long); }
+    put(spec.flags, name, _Flag(takes, none()));
+    set_insert(spec.described, name);
+    if many { set_insert(spec.repeated, name); } else { set_remove(spec.repeated, name); }
+    ok((spec, name))
+}
+
+fn _descriptions(list<text> lines) -> result<_Spec> {
+    let mut spec = _Spec(map<text, _Flag>(), map<text, text>(), set<text>(), set<text>(), set<text>());
+    let mut last = "";
+    for raw in lines {
+        let mut line = utf8.trim(raw);
+        let heading = utf8.ascii_lower(line);
+        if utf8.starts_with(heading, "options:") { line = utf8.trim_start(_tail(line, 8)); }
+        else if utf8.starts_with(heading, "optionſ:") { line = utf8.trim_start(_tail(line, 9)); }
+        if utf8.starts_with(line, "-") && utf8.byte_len(line) > 1 &&
+                !utf8.is_whitespace(utf8.codepoints(line)[1]) {
+            let (updated, name) = _describe(spec, line)?;
+            spec = updated;
+            if name != "" { last = name; }
+        }
+        let some(begin) = utf8.find(utf8.ascii_lower(raw), "[default:") else { continue; };
+        let some(end) = utf8.rfind(raw, "]") else { continue; };
+        if end < begin + 9 { continue; }
+        let val = utf8.trim(_between(raw, begin + 9, end));
+        let some(rule) = map_get(spec.flags, last) else {
+            return err("Found default value '" + val + "' in '" + raw + "' before first option description.");
+        };
+        if !rule.takes {
+            return err("Cannot assign default value '" + val + "' to flag '" + last + "' that has no arguments.");
+        }
+        if let some(old) = rule.fallback {
+            return err("Flag '" + last + "' already has a default value of '" +
+                       old + "' (second default value: '" + val + "').");
+        }
+        put(spec.flags, last, _Flag(true, some(val)));
+    }
+    ok(spec)
+}
+
+// Split the first usage block at a blank line. Save its original spelling
+// for diagnostics. Descriptions can precede the block as well as follow it.
+fn _document(text doc) -> result<(_Spec, text, list<text>)> {
+    let absent = "Could not find usage patterns in doc string.";
+    // Simple case folding also equates a long s with ASCII s. Keep byte
+    // offsets in the original document so diagnostics preserve the text.
+    let lower = utf8.ascii_lower(doc);
+    let usual = option_unwrap_or(utf8.find(lower, "usage:"), utf8.byte_len(doc));
+    let folded = option_unwrap_or(utf8.find(lower, "uſage:"), utf8.byte_len(doc));
+    let begin = if folded < usual { folded } else { usual };
+    if begin == utf8.byte_len(doc) { return err(absent); }
+    let body = utf8.trim_start(_tail(doc, begin + if folded < usual { 7 } else { 6 }));
+    let program = option_ok_or(list_get(text_words(body), 0), absent)?;
+    let mut end = utf8.byte_len(body);
+    let mut after = end;
+    let mut i = utf8.byte_len(program);
+    while i < end {
+        if text_byte_at(body, i) == 10 {
+            let mut j = i + 1;
+            while j < end && text_byte_at(body, j) != 10 { j += 1; }
+            if j < end && utf8.trim(_between(body, i + 1, j)) == "" {
+                end = i;
+                after = j + 1;
+                break;
+            }
+        }
+        i += 1;
+    }
+    let mut descriptions = utf8.lines(_between(doc, 0, begin));
+    list_extend(descriptions, utf8.lines(_tail(body, after)));
+    let spec = _descriptions(descriptions)?;
+    let usage = utf8.trim(_between(doc, begin, utf8.byte_len(doc) - utf8.byte_len(body) + end));
+    let pattern = _between(body, utf8.byte_len(program), end);
+    let mut lines = list<text>();
+    if pattern == "" { push(lines, ""); }
+    for line in utf8.lines(pattern) {
+        let clean = utf8.trim(line);
+        push(lines, utf8.trim(option_unwrap_or(utf8.strip_prefix(clean, program), clean)));
+    }
+    ok((spec, usage, lines))
+}
+
+fn _tokens(mut text pattern) -> list<text> {
+    for mark in ["...", "[", "]", "(", ")", "|"] {
+        pattern = text_replace(pattern, mark, " " + mark + " ");
+    }
+    // Angle brackets can quote spaces, including in --file=<file name>.
+    let chars = utf8.codepoints(pattern);
+    let mut tokens = list<text>();
+    let mut word = "";
+    let mut i = 0;
+    while i < list_len(chars) {
+        let c = chars[i];
+        if c == 60 && (word == "" || utf8.starts_with(word, "--") && utf8.ends_with(word, "=")) {
+            let mut end = i + 1;
+            while end < list_len(chars) && chars[end] != 62 { end += 1; }
+            if end < list_len(chars) && end > i + 1 {
+                while i <= end {
+                    text_push_codepoint(word, chars[i]);
+                    i += 1;
+                }
+                push(tokens, word);
+                word = "";
+                continue;
+            }
+        }
+        if utf8.is_whitespace(c) {
+            if word != "" { push(tokens, word); word = ""; }
+        } else { text_push_codepoint(word, c); }
+        i += 1;
+    }
+    if word != "" { push(tokens, word); }
+    tokens
+}
+
+// Store children before their parents. Group references are indices so
+// parsing, matching and dropping a nested grammar need no recursion.
+enum _Pattern { Flag(text), Command(text), Operand(text), Group(int), Options }
+struct _Part(_Pattern pattern, bool many);
+struct _Group(list<_Part> items, bool optional, bool choices);
+struct _Frame(text close, list<_Part> sequence, list<_Part> alternatives);
+
+fn _group(mut _Frame frame, int base) -> list<_Group> {
+    let mut groups = list<_Group>();
+    if list_len(frame.alternatives) != 0 {
+        push(groups, _Group(frame.sequence, false, false));
+        push(frame.alternatives, _Part(_Pattern::Group(base), false));
+        push(groups, _Group(frame.alternatives, false, true));
+        frame.sequence = [_Part(_Pattern::Group(base + 1), false)];
+    }
+    push(groups, _Group(frame.sequence, frame.close == "]", false));
+    groups
+}
+
+fn _flag_arg(text name, list<text> tokens, int index, text suffix) -> result<int> {
+    let mut arg = suffix;
+    let mut next = index;
+    if arg == "" {
+        arg = option_ok_or(list_get(tokens, index),
+            "Expected argument for flag '" + name + "' but reached end of usage pattern.")?;
+        next += 1;
+    }
+    if !_argument(arg) {
+        return err("Expected argument for flag '" + name + "', but found malformed argument '" + arg + "'.");
+    }
+    ok(next)
+}
+
+fn _long(mut _Spec spec, list<text> tokens, int i) -> result<(_Spec, int, list<_Part>)> {
+    let token = tokens[i];
+    let mut next = i + 1;
+    let mut name = token;
+    let mut takes = false;
+    if let ok(pair) = utf8.split_once(token, "=") {
+        if pair[1] != "" {
+            if !_argument(pair[1]) {
+                return err("Argument '" + token + "' for flag '" + pair[1] + "' is not in the form ARG or <arg>.");
+            }
+            name = pair[0];
+            takes = true;
+        }
+    }
+    if let some(rule) = map_get(spec.flags, name) {
+        if takes && !rule.takes { return err("Flag '" + name + "' does not take any arguments."); }
+        if !takes && rule.takes { next = _flag_arg(name, tokens, next, "")?; }
+    } else { put(spec.flags, name, _Flag(takes, none())); }
+    ok((spec, next, [_Part(_Pattern::Flag(name), set_contains(spec.repeated, name))]))
+}
+
+fn _short(mut _Spec spec, list<text> tokens, int i) -> result<(_Spec, int, list<_Part>)> {
+    let mut next = i + 1;
+    let mut parts = list<_Part>();
+    let chars = utf8.codepoints(tokens[i]);
+    for j in 1..list_len(chars) {
+        let key = "-" + option_unwrap_or(utf8.from_codepoint(chars[j]), "");
+        let name = _resolve(spec.aliases, key);
+        push(parts, _Part(_Pattern::Flag(name), set_contains(spec.repeated, name)));
+        if let some(rule) = map_get(spec.flags, name) {
+            if rule.takes {
+                next = _flag_arg(name, tokens, next, utf8.drop_chars(tokens[i], j + 1))?;
+                break;
+            }
+        } else { put(spec.flags, name, _Flag(false, none())); }
+    }
+    ok((spec, next, parts))
+}
+
+fn _word(mut _Spec spec, list<text> tokens, int i) -> result<(_Spec, int, list<_Part>)> {
+    let token = tokens[i];
+    if token != "-" && token != "--" && utf8.starts_with(token, "-") {
+        if utf8.starts_with(token, "--") { return _long(spec, tokens, i); }
+        return _short(spec, tokens, i);
+    }
+    if _argument(token) {
+        return ok((spec, i + 1, [_Part(_Pattern::Operand(_positional(token)), false)]));
+    }
+    set_insert(spec.commands, token);
+    ok((spec, i + 1, [_Part(_Pattern::Command(token), false)]))
+}
+
+// [options] expands to the declared flags absent from this usage line.
+// Later lines can change the returned value shape but never this expansion.
+struct _Usage(list<_Group> groups, set<text> extra, set<text> extra_repeated);
+fn _pattern(mut _Spec spec, text line) -> result<(_Spec, _Usage)> {
+    let tokens = _tokens(line);
+    let mut frame = _Frame("", list<_Part>(), list<_Part>());
+    let mut stack = list<_Frame>();
+    let mut groups = list<_Group>();
+    let mut extra = spec.described;
+    let mut i = 0;
+    while i < list_len(tokens) {
+        let token = tokens[i];
+        let mut parts = list<_Part>();
+        if token == "..." {
+            return err("'...' must appear directly after a group, argument, flag or command.");
+        } else if token == "|" {
+            if list_len(frame.sequence) == 0 { return err("Unexpected '|'. Not in form 'a | b | c'."); }
+            push(frame.alternatives, _Part(_Pattern::Group(list_len(groups)), false));
+            push(groups, _Group(frame.sequence, false, false));
+            frame.sequence = list<_Part>();
+            i += 1;
+            if i == list_len(tokens) { return err("Expected pattern but reached end of usage pattern."); }
+            continue;
+        } else if token == "[" && list_get(tokens, i + 1) == some("options") && list_get(tokens, i + 2) == some("]") {
+            push(parts, _Part(_Pattern::Options, false));
+            i += 3;
+        } else if token == "[" || token == "(" {
+            push(stack, frame);
+            let close = if token == "[" { "]" } else { ")" };
+            frame = _Frame(close, list<_Part>(), list<_Part>());
+            i += 1;
+            if i == list_len(tokens) { return err("Expected pattern but reached end of usage pattern."); }
+            continue;
+        } else if token == "]" || token == ")" {
+            if list_len(frame.sequence) == 0 {
+                return err("Unexpected '" + token + "'. Empty groups are not allowed.");
+            }
+            let some(outer) = list_pop(stack)
+                else { return err("Unexpected '" + token + "'. No open bracket found."); };
+            if frame.close != token { return err("Expected '" + frame.close + "' but got '" + token + "'."); }
+            list_extend(groups, _group(frame, list_len(groups)));
+            push(parts, _Part(_Pattern::Group(list_len(groups) - 1), false));
+            frame = outer;
+            i += 1;
+        } else {
+            let (updated, next, items) = _word(spec, tokens, i)?;
+            spec = updated;
+            parts = items;
+            i = next;
+        }
+        let many = list_get(tokens, i) == some("...");
+        if many { i += 1; }
+        for part in parts {
+            if let _Pattern::Flag(name) = part.pattern { set_remove(extra, name); }
+            push(frame.sequence, _Part(part.pattern, many || part.many));
+        }
+    }
+    if frame.close != "" { return err("Unclosed group. Expected '" + frame.close + "'."); }
+    list_extend(groups, _group(frame, list_len(groups)));
+    ok((spec, _Usage(groups, extra, spec.repeated)))
+}
+
+// An operand or switch is repeated if it can occur twice on one path.
+// Mutually exclusive appearances alone never change a value into a list.
+fn _tag(_Usage pattern) -> set<text> {
+    let mut repeated = pattern.extra_repeated;
+    let mut members = list<set<text>>();
+    for group in pattern.groups {
+        let mut seen = set<text>();
+        for part in group.items {
+            let names = match part.pattern {
+                _Pattern::Flag(key) { set_from([key]) }
+                _Pattern::Operand(key) { set_from([key]) }
+                _Pattern::Command(key) { set_from([key]) }
+                _Pattern::Options { pattern.extra }
+                _Pattern::Group(index) { members[index] }
+            };
+            for name in names {
+                let duplicate = !set_insert(seen, name);
+                if part.many || duplicate && !group.choices { set_insert(repeated, name); }
+            }
+        }
+        push(members, seen);
+    }
+    repeated
+}
+
+fn _grammar(text doc) -> result<(_Spec, text, list<_Usage>)> {
+    let (initial, usage, lines) = _document(doc)?;
+    let mut spec = initial;
+    let mut patterns = list<_Usage>();
+    for line in lines {
+        let (updated, pattern) = _pattern(spec, line)?;
+        spec = updated;
+        spec.repeated = _tag(pattern);
+        push(patterns, pattern);
+    }
+    ok((spec, usage, patterns))
+}
+
+// Suggestions need only distances 0..2. Keep a five-cell diagonal band
+// rather than a matrix proportional to the product of the name lengths.
+fn _distance(list<int> a, list<int> b) -> int {
+    let width = list_len(b);
+    if list_len(a) > width + 2 || width > list_len(a) + 2 { return 3; }
+    let mut row = [0, 1, 2];
+    let mut left = 0;
+    for i in 1..list_len(a) + 1 {
+        let start = if i > 2 { i - 2 } else { 0 };
+        let stop = if width < i + 2 { width } else { i + 2 };
+        let mut next = list<int>();
+        let mut prior = 3;
+        for j in start..stop + 1 {
+            let mut best = prior + 1;
+            let above = option_unwrap_or(list_get(row, j - left), 3) + 1;
+            if above < best { best = above; }
+            if j > 0 {
+                let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
+                let diagonal = row[j - 1 - left] + cost;
+                if diagonal < best { best = diagonal; }
+            }
+            push(next, best);
+            prior = best;
+        }
+        row = next;
+        left = start;
+    }
+    row[width - left]
+}
+
+fn _unknown(_Spec spec, text key) -> text {
+    let message = "Unknown flag: '" + key + "'";
+    if !utf8.starts_with(key, "--") { return message; }
+    let chars = utf8.codepoints(key);
+    let mut candidates = spec.commands;
+    for name in map_keys(spec.flags) {
+        if utf8.starts_with(name, "--") { set_insert(candidates, name); }
+    }
+    let mut distance = 3;
+    let mut best = "";
+    for name in candidates {
+        let score = _distance(chars, utf8.codepoints(name));
+        if score < distance {
+            best = name;
+            distance = score;
+        }
+    }
+    if best == "" { return message; }
+    message + ". Did you mean '" + best + "'?"
+}
+
+// Keep the original order for values, but match flags by multiplicity.
+// A required argument consumes the next word even if it looks like a flag.
+struct _Input(list<text> words, map<text, int> flags, map<text, list<text>> entries);
+struct _Given(text name, option<text> arg);
+
+fn _one_word(text value) -> bool {
+    for c in utf8.codepoints(value) {
+        if utf8.is_whitespace(c) { return false; }
+    }
+    true
+}
+
+fn _argv(_Spec spec, list<text> args, bool options_first) -> result<_Input> {
+    let mut input = _Input(list<text>(), map<text, int>(), map<text, list<text>>());
+    let mut ended = false;
+    let mut i = 0;
+    while i < list_len(args) {
+        let word = args[i];
+        i += 1;
+        if !ended && word == "--" { ended = true; continue; }
+        if ended || options_first && list_len(input.words) != 0 || word == "-" || !utf8.starts_with(word, "-") {
+            push(input.words, word);
+            continue;
+        }
+        let mut flags = list<_Given>();
+        if utf8.starts_with(word, "--") {
+            let mut name = word;
+            let mut attached = none::<text>();
+            if let ok(pair) = utf8.split_once(word, "=") {
+                name = pair[0];
+                attached = some(pair[1]);
+            }
+            if !_one_word(name) || text_contains(word, "\n") || name == "--" && !_one_word(word) {
+                push(input.words, word);
+                continue;
+            }
+            push(flags, _Given(name, attached));
+        } else {
+            let chars = utf8.codepoints(word);
+            if !_one_word(utf8.drop_chars(word, 2)) { push(input.words, word); continue; }
+            for j in 1..list_len(chars) {
+                let key = "-" + option_unwrap_or(utf8.from_codepoint(chars[j]), "");
+                let name = _resolve(spec.aliases, key);
+                let some(rule) = map_get(spec.flags, name) else { return err(_unknown(spec, name)); };
+                let attached = if rule.takes && j + 1 < list_len(chars) {
+                    some(utf8.drop_chars(word, j + 1))
+                } else { none() };
+                push(flags, _Given(name, attached));
+                if rule.takes { break; }
+            }
+        }
+        for given in flags {
+            let name = given.name;
+            let some(rule) = map_get(spec.flags, name) else { return err(_unknown(spec, name)); };
+            let mut arg = given.arg;
+            if rule.takes {
+                if is_none(arg) {
+                    arg = list_get(args, i);
+                    if is_none(arg) { return err("Expected argument for flag '" + name + "' but reached end of arguments."); }
+                    i += 1;
+                }
+            } else if let some(raw) = arg {
+                return err("Flag '" + name + "' cannot have an argument, but found '" + raw + "'.");
+            }
+            put(input.flags, name, _count(input.flags, name) + 1);
+            if let some(raw) = arg {
+                let mut items = option_unwrap_or(map_take(input.entries, name), list<text>());
+                push(items, raw);
+                put(input.entries, name, items);
+            }
+        }
+    }
+    ok(input)
+}
+
+// Only flags supplied by the caller need slots. An optional occurrence
+// permits one extra copy. A required occurrence must consume a real flag,
+// regardless of how many optional positions preceded it.
+struct _Env(list<text> words, map<text, int> slots, list<int> totals, set<text> extra, set<text> repeated);
+ord struct _Position(int at, list<int> remaining, list<int> allowed);
+struct _Span(text name, int begin, int end, bool operand, int previous);
+struct _State(_Position cursor, int link);
+
+fn _use_flag(_Env env, mut _State state, text key, bool required, bool many) -> option<_State> {
+    let some(slot) = map_get(env.slots, key) else {
+        if required { return none(); }
+        return some(state);
+    };
+    if required {
+        let n = state.cursor.remaining[slot];
+        if n == 0 { return none(); }
+        list_replace(state.cursor.remaining, slot, n - 1);
+    }
+    let limit = env.totals[slot];
+    let allowed = state.cursor.allowed[slot];
+    if many { list_replace(state.cursor.allowed, slot, limit); }
+    else if !required && allowed < limit { list_replace(state.cursor.allowed, slot, allowed + 1); }
+    some(state)
+}
+
+// Retain the first path to each position. Paths with the same remaining
+// input and flag limits have identical continuations. Captures are links
+// into one append-only list, so alternatives share their common prefix.
+struct _Batch(list<_State> states, set<_Position> seen);
+fn _empty() -> _Batch { _Batch(list<_State>(), set<_Position>()) }
+
+struct _Series(_Group group, int child, list<_State> inputs, int index);
+enum _Job { Visit(_Part, _State, bool), Resume(_Series), Repeat(_Part, int) }
+
+fn _search(_Env env, _State start, list<_Group> groups) -> option<list<_Span>> {
+    let root = _Part(_Pattern::Group(list_len(groups) - 1), false);
+    let mut trace = list<_Span>();
+    // Each suspended group owns its output batch. Pop it by value for
+    // appends, avoiding a copy of its entire frontier on every visit.
+    let mut batches = list<_Batch>();
+    let mut jobs = [_Job::Visit(root, start, false)];
+    let mut results = list<_State>();
+    while let some(job) = list_pop(jobs) {
+        match job {
+            _Job::Visit(part, state, optional) {
+                results = list<_State>();
+                if let _Pattern::Group(index) = part.pattern {
+                    let group = groups[index];
+                    if part.many {
+                        push(batches, _empty());
+                        push(jobs, _Job::Repeat(_Part(part.pattern, false), 0));
+                    }
+                    if list_len(group.items) == 0 { push(results, state); }
+                    else {
+                        push(batches, _empty());
+                        push(jobs, _Job::Resume(_Series(group, 0, [state], 0)));
+                        push(jobs, _Job::Visit(group.items[0], state, group.optional));
+                    }
+                    continue;
+                }
+                if let _Pattern::Flag(key) = part.pattern {
+                    if let some(updated) = _use_flag(env, state, key, !optional, part.many) {
+                        push(results, updated);
+                    }
+                    // Optional flags can only widen the acceptable counts.
+                    // No separate branch is needed for an absent switch.
+                    continue;
+                }
+                if let _Pattern::Options = part.pattern {
+                    let mut next = state;
+                    for key in env.extra {
+                        if let some(updated) = _use_flag(env, next, key, false, part.many || set_contains(env.repeated, key)) {
+                            next = updated;
+                        }
+                    }
+                    push(results, next);
+                    continue;
+                }
+                let (name, operand) = match part.pattern {
+                    _Pattern::Command(key) { (key, false) }
+                    _Pattern::Operand(key) { (key, true) }
+                    _ { return none(); }
+                };
+                let first = state.cursor.at;
+                for i in first..list_len(env.words) {
+                    if !operand && env.words[i] != name { break; }
+                    push(trace, _Span(name, first, i + 1, operand, state.link));
+                    let mut next = state;
+                    next.cursor.at = i + 1;
+                    next.link = list_len(trace);
+                    push(results, next);
+                    if !part.many { break; }
+                }
+            }
+            _Job::Resume(pending) {
+                let mut output = list_pop(batches)?;
+                let mut step = pending;
+                let group = step.group;
+                if group.optional {
+                    let is_flag = match group.items[step.child].pattern {
+                        _Pattern::Flag(_) { true }
+                        _ { false }
+                    };
+                    if !is_flag { push(results, step.inputs[step.index]); }
+                }
+                for item in results {
+                    if set_insert(output.seen, item.cursor) { push(output.states, item); }
+                }
+                step.index += 1;
+                if step.index == list_len(step.inputs) {
+                    step.child += 1;
+                    if step.child == list_len(group.items) || !group.choices && list_len(output.states) == 0 {
+                        results = output.states;
+                        continue;
+                    }
+                    step.index = 0;
+                    if !group.choices {
+                        step.inputs = output.states;
+                        output = _empty();
+                    }
+                }
+                push(batches, output);
+                push(jobs, _Job::Resume(step));
+                push(jobs, _Job::Visit(group.items[step.child], step.inputs[step.index], group.optional));
+            }
+            _Job::Repeat(part, index) {
+                // Breadth first, so fewer repetitions win. A nullable group
+                // terminates once it cannot reach another position.
+                let mut queue = list_pop(batches)?;
+                for item in results {
+                    if set_insert(queue.seen, item.cursor) { push(queue.states, item); }
+                }
+                if index == list_len(queue.states) { results = queue.states; continue; }
+                push(batches, queue);
+                push(jobs, _Job::Repeat(part, index + 1));
+                push(jobs, _Job::Visit(part, queue.states[index], false));
+            }
+        }
+    }
+    for state in results {
+        if !_complete(state.cursor, list_len(env.words)) { continue; }
+        let mut link = state.link;
+        let mut captures = list<_Span>();
+        while link != 0 {
+            let span = trace[link - 1];
+            push(captures, span);
+            link = span.previous;
+        }
+        return some(captures);
+    }
+    none()
+}
+
+fn _complete(_Position cursor, int word_count) -> bool {
+    if cursor.at != word_count { return false; }
+    for i in 0..list_len(cursor.remaining) {
+        if cursor.remaining[i] > cursor.allowed[i] { return false; }
+    }
+    true
+}
+
+fn _fill(_Spec spec, _Input input, mut list<_Span> captures) -> Matches {
+    let mut found = Matches(spec.aliases, input.flags, input.entries, spec.repeated);
+    while let some(span) = list_pop(captures) {
+        let n = _count(found.counts, span.name) + (span.end - span.begin);
+        put(found.counts, span.name, n);
+        if span.operand {
+            let mut items = option_unwrap_or(map_take(found.entries, span.name), list<text>());
+            for i in span.begin..span.end { push(items, input.words[i]); }
+            put(found.entries, span.name, items);
+        }
+    }
+    for key in spec.described {
+        if map_contains(found.counts, key) { continue; }
+        let some(rule) = map_get(spec.flags, key) else { continue; };
+        let some(raw) = rule.fallback else { continue; };
+        let items = if set_contains(spec.repeated, key) && raw != "" { text_words(raw) } else { [raw] };
+        put(found.counts, key, list_len(items));
+        put(found.entries, key, items);
+    }
+    found
+}
+
+fn _match(_Spec spec, _Input input, list<_Usage> patterns) -> option<Matches> {
+    let mut slots = map<text, int>();
+    let mut totals = list<int>();
+    let mut zeros = list<int>();
+    for key in map_keys(input.flags) {
+        put(slots, key, list_len(totals));
+        push(totals, _count(input.flags, key));
+        push(zeros, 0);
+    }
+    let start = _State(_Position(0, totals, zeros), 0);
+    for pattern in patterns {
+        let env = _Env(input.words, slots, totals, pattern.extra, pattern.extra_repeated);
+        if let some(captures) = _search(env, start, pattern.groups) {
+            return some(_fill(spec, input, captures));
+        }
+    }
+    none()
+}
+
+fn parse(text usage, list<text> args, bool options_first, option<text> version) -> result<Matches, cli.Diagnostic> {
+    let (spec, message, patterns) = match _grammar(usage) {
+        ok(grammar) { grammar }
+        err(reason) { return err(diagnostic(reason + "\n", 1, true)); }
+    };
+    let input = match _argv(spec, args, options_first) {
+        ok(parsed) { parsed }
+        err(reason) { return err(diagnostic(reason + "\n\n" + message + "\n", 1, true)); }
+    };
+    let some(found) = _match(spec, input, patterns)
+        else { return err(diagnostic("Invalid arguments.\n\n" + message + "\n", 1, true)); };
+    if flag(found, "--help") { return err(diagnostic(utf8.trim(usage) + "\n", 0, false)); }
+    if let some(label) = version {
+        if flag(found, "--version") { return err(diagnostic(label + "\n", 0, false)); }
+    }
+    ok(found)
+}

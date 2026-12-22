@@ -9,6 +9,22 @@
 - After changing an export run `python3 tools/standard_signatures.py --write`. Commit `bootstrap/standard.api`, `bootstrap/records.api`, `bootstrap/library_types.api` and `bootstrap/lsp/catalog.api` with the source. All four use `tools/docs_api.py`. The compiler and editor share generic signatures and field layouts. The editor table adds parameter names and full signatures for native ABI calls. Public SDK package signatures live alongside the standard signatures under `sdk/`. `check-bootstrap` runs `python3 tools/standard_signatures.py` to check all four tables and `python3 tests/lsp.py --catalog` to verify completions.
 - Rebuild the API index and manual with `make docs`. The same metadata feeds the language server. Run `node tests/docs_api.cjs` and `python3 tests/docs_read.py`. Add native execution checks to `check-standard` and cover browser behavior in the playground tests.
 
+## Usage patterns
+
+`core/docopt.rv` compiles each usage line to groups in child-first order.
+Expand `[options]` with the repetition rules known at that line. Later
+lines can change a key's result shape. Keep the alternatives independent
+when determining which keys can occur twice. Bare operands follow the
+Unicode 16 uppercase-letter category used by the previous parser.
+
+The matcher uses a stack for nested groups and a queue for repeated groups.
+Keep the first path to a given input position and set of remaining and
+optional flag counts. It wins ties even when another path captured different
+values. Links into one list of spans avoid copying long captures on each
+iteration. `stdlib/modules/docopt.rs` constructs `cli.Diagnostic` for the
+native and WebAssembly SDKs. Run `python3 tests/data.py` and
+`python3 tests/docs.py` for `tests/usage_patterns.rv` on both targets.
+
 ## Identifier and QR dependencies
 
 All public `std ids` functions live in `core/*.rv`. The [adapter](../stdlib/modules/ids.rs) supplies process and thread state and the OS machine name. RustV code still calls clock, task and random services. Preserve the `result<text>` signature for `ids.cuid1` and the permissive shape checks for saved data. See [the migration notes](migration.md) and run `python3 tests/cuid.py` and `build/rustv1 run tests/identifiers.rv` after changes.
