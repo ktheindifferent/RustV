@@ -37,6 +37,16 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 - `core/uuid.rv` implements UUID text, bytes, namespaces and timestamps. Compile it with `core/uuid_native.rv` and `core/uuid_clock.rv` for the process-local clock and random generators. Only a shared slot and the call to the synchronous RustV name digest cross the host adapter. The [RFC 9562 layouts](https://www.rfc-editor.org/rfc/rfc9562.html#section-5) use the existing SHA-1 implementation and a private [RFC 1321](https://www.rfc-editor.org/rfc/rfc1321.html#section-3) digest for UUIDv3 in `core/uuid_digest.rv`. Keep the last-group error length including wrappers for compatibility. Check `python3 tests/uuid_values.py` against current stages or pass the 0.0.9 compiler path. Build `core/uuid_clock.rv tests/uuid_clock.rv` together for rollback and rollover. `tests/identifiers.rv` exercises shared generation across eight workers.
 - For generated standard modules keep non-API helpers prefixed with `_` and re-export the public functions explicitly from the enclosing Rust module. The API extractor in `tools/docs_api.py` skips these helpers. Verify the complete signature tables with `python3 tools/standard_signatures.py`. Update the generation lists in both `Makefile` and `tools/build_portable_sdk.py`.
 
+### WAV processing
+
+The native SDK and portable builder emit `core/wav.rv` synchronously
+against the shared native runtime. `stdlib/modules/wav.rs` runs the
+encoder on the blocking executor. Keep signed rounding and saturation,
+44-byte mono and stereo headers and 68-byte extensible headers. The
+speaker mask uses at most 18 bits to retain the previous file layout.
+Run `python3 tests/wav_codec.py` against all stages or pass an installed
+driver. Both file reading and playback still use `hound`.
+
 ### TOML queries
 
 `core/toml.rv` owns query syntax and the immutable list of key and index

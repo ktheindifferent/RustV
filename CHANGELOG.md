@@ -72,6 +72,8 @@
 
 ### Changed
 
+- [WAV encoding](docs/api/wav.md#wavencode_pcm16) now uses RustV for PCM sample conversion and file layout, including multichannel speaker masks.
+
 - The SDK and browser playground now share a RustV parser for [TOML queries](docs/api/toml.md#tomlquery). It handles dotted and quoted keys, escaped characters and array indexes without a direct dependency on `nom`.
 
 - All six [terminal functions](docs/api/terminal.md) now have RustV definitions, including color detection and stream selection for window size. Malformed hexadecimal colors containing non-ASCII text return `none()`. Rust hosts importing the removed `owo-colors` or `supports-color` bindings should declare them in Cargo.

@@ -188,7 +188,7 @@ build/checksum.rs: core/checksum.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
 
 # Export one private runtime for synchronous standard library modules.
-NATIVE_CORE := build/csv_index.rs build/glob_walk.rs build/random_stream.rs
+NATIVE_CORE := build/csv_index.rs build/glob_walk.rs build/random_stream.rs build/wav.rs
 build/table_summary.rs: core/table_summary.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --export-runtime $<)
 
@@ -797,6 +797,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/data.py
 	python3 tests/csv_index.py
 	python3 tests/csv_tabs.py
+	python3 tests/wav_codec.py
 	python3 tests/terminal.py
 	python3 tests/terminal_colors.py
 	python3 tests/terminal_detection.py

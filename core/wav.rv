@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The native adapter owns the file handle and byte storage. The WAV
+// layout, validation and sample conversion run on the calling worker.
+use std math;
+
+host fn zeroes(int size) -> bytes;
+
+fn _sample(f32 value) -> int {
+    let scaled = math.saturating_i64(math.round(value * 32768.0));
+    if scaled < -32768i64 { return 32768; }
+    if scaled > 32767i64 { return 32767; }
+    option_unwrap_or(to_int(scaled & 65535i64), 0)
+}
+
+fn encode_pcm16(int rate, int channels, list<f32> samples) -> result<bytes> {
+    if channels > 65535 { return err("invalid channel count"); }
+    if rate > 0xffffffff { return err("invalid sample rate"); }
+    let count = list_len(samples);
+    let stride = 2 * channels;
+    if channels == 0 || stride > 65535 || rate == 0 || rate * stride > 0xffffffff ||
+        count % channels != 0 || count > (0xffffffff - 64) / 2 {
+        return err("invalid PCM dimensions");
+    }
+    // Mono and stereo use WAVEFORMAT. For more channels write the
+    // extensible PCM subtype and the first 18 standard speaker bits.
+    let extended = channels > 2;
+    let header = if extended { 68 } else { 44 };
+    let fmt = if extended { 40 } else { 16 };
+    let tag = if extended { 65534 } else { 1 };
+    let length = 2 * count;
+    let mut file = zeroes(header + length);
+    for i in 0..4 {
+        file[i] = byte_at(b"RIFF", i);
+        file[header - 8 + i] = byte_at(b"data", i);
+    }
+    for i in 0..8 { file[8 + i] = byte_at(b"WAVEfmt ", i); }
+    for field in [(4, header + length - 8), (16, fmt), (24, rate), (28, rate * stride), (header - 4, length)] {
+        let (start, value) = field;
+        for i in 0..4 { file[start + i] = (value >> (8 * i)) & 255; }
+    }
+    for field in [(20, tag), (22, channels), (32, stride), (34, 16)] {
+        let (start, value) = field;
+        file[start] = value & 255;
+        file[start + 1] = value >> 8;
+    }
+    if extended {
+        file[36] = 22;
+        file[38] = 16;
+        let speakers = if channels < 18 { channels } else { 18 };
+        let mask = (1 << speakers) - 1;
+        for i in 0..4 { file[40 + i] = (mask >> (8 * i)) & 255; }
+        let pcm = hex"0100000000001000800000aa00389b71";
+        for i in 0..16 { file[44 + i] = byte_at(pcm, i); }
+    }
+    for i, value in samples {
+        let offset = header + i * 2;
+        let word = _sample(value);
+        file[offset] = word & 255;
+        file[offset + 1] = word >> 8;
+    }
+    ok(file)
+}

@@ -32,4 +32,4 @@ Decode interleaved signed 16-bit PCM samples into floats by dividing each by 327
 
 ### `wav.encode_pcm16`
 
-Produce a complete 16-bit PCM WAV buffer. Samples are scaled by 32768, rounded and saturated to signed 16-bit values. Use a positive rate, a positive channel count and whole frames. Invalid dimensions or a file too large for WAV return an error.
+Produce a complete 16-bit PCM WAV buffer. Samples are scaled by 32768, rounded and saturated to signed 16-bit values. Mono and stereo use a 44-byte header. Higher channel counts use a 68-byte extensible PCM header. Use a positive rate, a positive channel count and whole frames. Invalid dimensions or a file too large for WAV return an error.
