@@ -72,7 +72,7 @@
 
 ### Changed
 
-- [WAV encoding](docs/api/wav.md#wavencode_pcm16) now uses RustV for PCM sample conversion and file layout, including multichannel speaker masks.
+- All three [WAV functions](docs/api/wav.md) now use RustV. They accept word-aligned metadata chunks, preserve multichannel speaker masks and allow comparing `wav.Info` records for equality. Rust hosts importing `hound` should declare it in Cargo.
 
 - The SDK and browser playground now share a RustV parser for [TOML queries](docs/api/toml.md#tomlquery). It handles dotted and quoted keys, escaped characters and array indexes without a direct dependency on `nom`.
 

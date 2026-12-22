@@ -41,11 +41,15 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 The native SDK and portable builder emit `core/wav.rv` synchronously
 against the shared native runtime. `stdlib/modules/wav.rs` runs the
-encoder on the blocking executor. Keep signed rounding and saturation,
+reader and writer on the blocking executor. Preserve signed rounding,
 44-byte mono and stereo headers and 68-byte extensible headers. The
 speaker mask uses at most 18 bits to retain the previous file layout.
-Run `python3 tests/wav_codec.py` against all stages or pass an installed
-driver. Both file reading and playback still use `hound`.
+
+Inspect only the header in `wav.info`. Decode PCM16 in blocks of at most
+64 KiB so large declared lengths cannot force allocation before reading.
+Accept an odd metadata chunk with or without its zero pad. Verify with
+`python3 tests/wav_codec.py` and `python3 tests/wav_read.py`, optionally
+passing installed drivers. Only `rodio` still needs `hound` for playback.
 
 ### TOML queries
 

@@ -123,7 +123,7 @@ RUSTV_MODULES = ("algorithms", "binary", "bytes", "collections", "csv", "editing
 # These RustV records replace read-only host results. Keep their fields
 # in the editor without exporting unchecked positional constructors.
 READ_ONLY = {"bytes": ("SplitPair",), "terminal": ("Colors", "Size"),
-             "url": ("Ip",), "uuid": ("Timestamp",)}
+             "url": ("Ip",), "uuid": ("Timestamp",), "wav": ("Info",)}
 
 
 def rustv_sources():

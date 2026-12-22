@@ -5,7 +5,40 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 mod host {
-    pub(super) fn rv_zeroes(size: u64) -> std::sync::Arc<[u8]> {
+    use std::fs::File;
+    use std::io::{self, BufReader, Read};
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    pub(crate) type Reader = Arc<Mutex<BufReader<File>>>;
+    const SHORT: &str = "Failed to read enough bytes.";
+
+    pub(super) fn rv_source(path: PathBuf) -> Result<Reader, String> {
+        let file = File::open(path).map_err(|e| e.to_string())?;
+        Ok(Arc::new(Mutex::new(BufReader::new(file))))
+    }
+
+    pub(super) fn rv_read(file: Reader, size: u64) -> Result<Arc<[u8]>, String> {
+        let mut data = vec![0; size as usize];
+        let mut input = file.lock().map_err(|e| e.to_string())?;
+        input.read_exact(&mut data).map_err(|e| match e.kind() {
+            io::ErrorKind::UnexpectedEof => SHORT.to_owned(),
+            _ => e.to_string(),
+        })?;
+        Ok(data.into())
+    }
+
+    pub(super) fn rv_skip(file: Reader, size: u64) -> Result<(), String> {
+        let mut input = file.lock().map_err(|e| e.to_string())?;
+        let mut part = input.by_ref().take(size);
+        match io::copy(&mut part, &mut io::sink()) {
+            Ok(n) if n == size => Ok(()),
+            Ok(_) => Err(SHORT.to_owned()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    pub(super) fn rv_zeroes(size: u64) -> Arc<[u8]> {
         vec![0; size as usize].into()
     }
 }
@@ -22,45 +55,14 @@ pub fn rv_encode_pcm16(
     }))
 }
 
-pub fn rv_read_pcm16(path: PathBuf) -> TaskFuture<Result<RvList<f32>, String>> {
-    Box::pin(async move {
-        worker(move || {
-            let mut reader = hound::WavReader::open(path).map_err(|e| e.to_string())?;
-            if reader.spec().bits_per_sample != 16
-                || reader.spec().sample_format != hound::SampleFormat::Int
-            {
-                return Err("expected 16-bit PCM WAV".into());
-            }
-            reader
-                .samples::<i16>()
-                .map(|s| s.map(|v| f32::from(v) / 32768.0))
-                .collect::<Result<Vec<_>, _>>()
-                .map(RvList::new)
-                .map_err(|e| e.to_string())
-        })
-        .await
-    })
+pub type Info = rustv::rv_Info;
+
+pub fn rv_info(path: PathBuf) -> TaskFuture<Result<Info, String>> {
+    Box::pin(worker(move || rustv::rv_info(path)))
 }
 
-#[derive(Clone, Copy)]
-pub struct Info {
-    pub p_channels: u64,
-    pub p_rate: u64,
-    pub p_frames: u64,
-    pub p_bits: u64,
-}
-pub fn rv_info(path: PathBuf) -> TaskFuture<Result<Info, String>> {
-    Box::pin(async move {
-        worker(move || {
-            let reader = hound::WavReader::open(path).map_err(|e| e.to_string())?;
-            let spec = reader.spec();
-            Ok(Info {
-                p_channels: spec.channels.into(),
-                p_rate: spec.sample_rate.into(),
-                p_frames: reader.duration().into(),
-                p_bits: spec.bits_per_sample.into(),
-            })
-        })
-        .await
-    })
+pub fn rv_read_pcm16(path: PathBuf) -> TaskFuture<Result<RvList<f32>, String>> {
+    Box::pin(worker(move || {
+        rustv::rv_read_pcm16(path).map(|samples| RvList::new(samples.into_vec()))
+    }))
 }

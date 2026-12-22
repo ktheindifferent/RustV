@@ -798,6 +798,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/csv_index.py
 	python3 tests/csv_tabs.py
 	python3 tests/wav_codec.py
+	python3 tests/wav_read.py
 	python3 tests/terminal.py
 	python3 tests/terminal_colors.py
 	python3 tests/terminal_detection.py

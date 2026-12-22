@@ -24,7 +24,7 @@ fn main() -> result<unit> {
 
 ### `wav.info`
 
-Read the WAV header and return `channels`, `rate` in Hz, `frames` per channel and `bits` per sample. An unreadable or malformed file returns an error.
+Read the WAV header and return `channels`, `rate` in Hz, `frames` per channel and `bits` per sample. You can compare two `wav.Info` values with `==` or `!=`. The frame count comes from the declared data length. An unreadable or malformed header returns an error. Use `read_pcm16` to check that all the declared samples are present.
 
 ### `wav.read_pcm16`
 

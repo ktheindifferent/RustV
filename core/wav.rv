@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The native adapter owns the file handle and byte storage. The WAV
 // layout, validation and sample conversion run on the calling worker.
+use host;
 use std math;
 
 host fn zeroes(int size) -> bytes;
+host fn source(path name) -> result<host.Reader>;
+host fn read(host.Reader file, int size) -> result<bytes>;
+host fn skip(host.Reader file, int size) -> result<unit>;
+
+copy struct Info(int channels, int rate, int frames, int bits);
+copy struct _Format(int channels, int rate, int width, int bits, bool floating);
+copy struct _Header(Info info, int width, bool floating);
 
 fn _sample(f32 value) -> int {
     let scaled = math.saturating_i64(math.round(value * 32768.0));
@@ -59,4 +67,127 @@ fn encode_pcm16(int rate, int channels, list<f32> samples) -> result<bytes> {
         file[offset + 1] = word >> 8;
     }
     ok(file)
+}
+
+fn _le(bytes data, int at, int width) -> int {
+    let mut n = 0;
+    for i in 0..width { n |= byte_at(data, at + i) << (8 * i); }
+    n
+}
+
+fn _invalid(text reason) -> text { "Ill-formed WAVE file: " + reason }
+
+fn _format(host.Reader file, int size) -> result<_Format> {
+    if size < 16 { return err(_invalid("invalid fmt chunk size")); }
+    let basic = read(file, 16)?;
+    let tag = _le(basic, 0, 2);
+    let channels = _le(basic, 2, 2);
+    let rate = _le(basic, 4, 4);
+    let speed = _le(basic, 8, 4);
+    let stride = _le(basic, 12, 2);
+    let mut bits = _le(basic, 14, 2);
+    if channels == 0 { return err(_invalid("file contains zero channels")); }
+    let width = stride / channels;
+    // Both the sample size in bits and its storage width must fit a WORD.
+    if 8 * width > 65535 || bits > 8 * width {
+        return err(_invalid("sample bits exceeds size of sample"));
+    }
+    if speed != stride * rate { return err(_invalid("inconsistent fmt chunk")); }
+    if bits % 8 != 0 { return err(_invalid("bits per sample is not a multiple of 8")); }
+    if bits == 0 { return err(_invalid("bits per sample is 0")); }
+
+    let bad_size = _invalid("unexpected fmt chunk size");
+    let unsupported = "The wave format of the file is not supported.";
+    let mut floating = tag == 3;
+    if tag == 1 {
+        if size != 16 {
+            if size != 18 && size != 40 { return err(bad_size); }
+            skip(file, 2)?;
+            if bits != 8 && bits != 16 && bits != 24 {
+                return err(_invalid("bits per sample is not 8 or 16"));
+            }
+            if size == 40 { skip(file, 22)?; }
+        }
+    } else if tag == 3 {
+        if size == 18 {
+            if _le(read(file, 2)?, 0, 2) != 0 { return err(_invalid("unexpected WAVEFORMATEX size")); }
+        } else if size != 16 { return err(bad_size); }
+        if bits != 32 { return err(_invalid("bits per sample is not 32")); }
+    } else if tag == 65534 {
+        if size < 40 { return err(bad_size); }
+        if _le(read(file, 2)?, 0, 2) != 22 {
+            return err(_invalid("unexpected WAVEFORMATEXTENSIBLE size"));
+        }
+        let extra = read(file, 22)?;
+        let valid = _le(extra, 0, 2);
+        if valid != 0 { bits = valid; }
+        let subtype = extra[6..22];
+        floating = subtype == hex"0300000000001000800000aa00389b71";
+        if !floating && subtype != hex"0100000000001000800000aa00389b71" { return err(unsupported); }
+        if size > 40 { skip(file, size - 40)?; }
+    } else { return err(unsupported); }
+    ok(_Format(channels, rate, width, bits, floating))
+}
+
+fn _header(host.Reader file) -> result<_Header> {
+    if read(file, 4)? != b"RIFF" { return err(_invalid("no RIFF tag found")); }
+    // Files produced by some stream writers have a placeholder RIFF size.
+    skip(file, 4)?;
+    if read(file, 4)? != b"WAVE" { return err(_invalid("no WAVE tag found")); }
+    let mut format = none::<_Format>();
+    let mut odd = false;
+    loop {
+        let mut tag = read(file, 4)?;
+        // RIFF pads odd chunks to a word boundary. Also accept older
+        // unpadded files when the next chunk starts immediately.
+        if odd && byte_at(tag, 0) == 0 {
+            for i in 0..3 { tag[i] = byte_at(tag, i + 1); }
+            tag[3] = byte_at(read(file, 1)?, 0);
+        }
+        let size = _le(read(file, 4)?, 0, 4);
+        odd = size % 2 == 1;
+        if tag == b"fmt " {
+            format = some(_format(file, size)?);
+        } else if tag == b"data" {
+            let some(spec) = format else { return err(_invalid("missing fmt chunk")); };
+            if size % spec.width != 0 {
+                return err(_invalid("data chunk length is not a multiple of sample size"));
+            }
+            let samples = size / spec.width;
+            if samples % spec.channels != 0 { return err(_invalid("invalid data chunk length")); }
+            let header = Info(spec.channels, spec.rate, samples / spec.channels, spec.bits);
+            return ok(_Header(header, spec.width, spec.floating));
+        } else { skip(file, size)?; }
+    }
+}
+
+fn info(path path) -> result<Info> {
+    let header = _header(source(path)?)?;
+    ok(header.info)
+}
+
+fn read_pcm16(path path) -> result<list<f32>> {
+    let file = source(path)?;
+    let header = _header(file)?;
+    let spec = header.info;
+    if header.floating || spec.bits != 16 { return err("expected 16-bit PCM WAV"); }
+    let mut samples = list<f32>();
+    let mut remaining = spec.frames * spec.channels;
+    if remaining != 0 && header.width != 2 {
+        if header.width > 2 { return err("The sample has more bits than the destination type."); }
+        return err("The wave format of the file is not supported.");
+    }
+    // A declared length can exceed the actual file by gigabytes.
+    // Grow the result only as complete blocks arrive.
+    while remaining > 0 {
+        let count = if remaining > 32768 { 32768 } else { remaining };
+        let block = read(file, count * 2)?;
+        for i in 0..count {
+            let raw = byte_at(block, 2 * i) | (byte_at(block, 2 * i + 1) << 8);
+            let sample = if raw < 32768 { math.from_int(raw) } else { math.from_int(raw) - 65536.0 };
+            push(samples, sample / 32768.0);
+        }
+        remaining -= count;
+    }
+    ok(samples)
 }
