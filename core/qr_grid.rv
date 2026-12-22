@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// QR positions are zero-based, with the top left first. The grid holds
+// 0/1 for fixed modules and 2/3 for modules that still need a mask.
+fn _distance(int a, int b) -> int {
+    if a > b { a - b } else { b - a }
+}
+
+fn _ring(int x, int y, int center) -> int {
+    let dx = _distance(x, center);
+    let dy = _distance(y, center);
+    if dx > dy { dx } else { dy }
+}
+
+fn _centers(int version) -> list<int> {
+    if version == 1 { return list<int>(); }
+    let count = version / 7 + 2;
+    let last = 10 + version * 4;
+    let step = if version == 32 { 26 }
+        else { (4 * version + 2 * count + 1) / (2 * count - 2) * 2 };
+    let mut centers = [6];
+    for i in 1..count { push(centers, last - (count - i - 1) * step); }
+    centers
+}
+
+// Divide the shifted message by the format or version generator.
+fn _protected_bits(int data, int width, int polynomial) -> int {
+    let mut rest = data;
+    for i in 0..width {
+        rest = rest << 1;
+        if (rest >> width) != 0 { rest = rest ^ polynomial; }
+    }
+    (data << width) | rest
+}
+
+// Both copies of the 15 format bits, least significant first. Skip the
+// intersection with the timing lines in the top left corner.
+fn _formats(int width) -> list<(int, int)> {
+    let mut slots = list<(int, int)>();
+    for i in 0..15 {
+        let main = if i < 6 { i * width + 8 }
+            else if i < 8 { (i + 1) * width + 8 }
+            else if i == 8 { 8 * width + 7 }
+            else { 8 * width + 14 - i };
+        let side = if i < 8 { 9 * width - 1 - i } else { (width - 15 + i) * width + 8 };
+        push(slots, (main, side));
+    }
+    slots
+}
+
+fn _template(int version) -> list<int> {
+    let n = 17 + version * 4;
+    let mut grid = [2; n * n];
+    for i in 0..n {
+        let cell = 1 - i % 2;
+        list_replace(grid, 6 * n + i, cell);
+        list_replace(grid, i * n + 6, cell);
+    }
+    for y in 0..8 {
+        for x in 0..8 {
+            let ring = _ring(x, y, 3);
+            let cell = if ring == 2 || ring == 4 { 0 } else { 1 };
+            list_replace(grid, y * n + x, cell);
+            list_replace(grid, y * n + n - 1 - x, cell);
+            list_replace(grid, (n - 1 - y) * n + x, cell);
+        }
+    }
+    let centers = _centers(version);
+    for cy in centers {
+        for cx in centers {
+            if cx == 6 && (cy == 6 || cy == n - 7) || cy == 6 && cx == n - 7 { continue; }
+            for y in 0..5 {
+                for x in 0..5 {
+                    let cell = if _ring(x, y, 2) == 1 { 0 } else { 1 };
+                    list_replace(grid, (cy + y - 2) * n + cx + x - 2, cell);
+                }
+            }
+        }
+    }
+    for (main, side) in _formats(n) {
+        list_replace(grid, main, 0);
+        list_replace(grid, side, 0);
+    }
+    list_replace(grid, (n - 8) * n + 8, 1);
+    if version >= 7 {
+        let bits = _protected_bits(version, 12, 0x1f25);
+        for i in 0..18 {
+            let x = n - 11 + i % 3;
+            let y = i / 3;
+            let bit = (bits >> i) & 1;
+            list_replace(grid, y * n + x, bit);
+            list_replace(grid, x * n + y, bit);
+        }
+    }
+    grid
+}
+
+// Read and write in alternating two-column strips, beginning in the
+// lower right. The vertical timing line uses an entire column.
+fn _place(int version, list<int> words) -> list<int> {
+    let n = version * 4 + 17;
+    let mut grid = _template(version);
+    let mut right = n - 1;
+    let mut up = true;
+    let mut i = 0;
+    while right != 0 {
+        if right == 6 { right -= 1; }
+        for row in 0..n {
+            let y = if up { n - 1 - row } else { row };
+            for dx in 0..2 {
+                let slot = y * n + right - dx;
+                if grid[slot] < 2 { continue; }
+                if i / 8 == list_len(words) { return grid; }
+                let bit = (words[i / 8] >> (7 - i % 8)) & 1;
+                list_replace(grid, slot, 2 + bit);
+                i += 1;
+            }
+        }
+        if right < 2 { break; }
+        up = !up;
+        right -= 2;
+    }
+    grid
+}
+
+fn _flip(int mask, int x, int y) -> bool {
+    match mask {
+        0 { (x + y) % 2 == 0 }
+        1 { y % 2 == 0 }
+        2 { x % 3 == 0 }
+        3 { (x + y) % 3 == 0 }
+        4 { (x / 3 + y / 2) % 2 == 0 }
+        5 { (x * y) % 6 == 0 }
+        6 { ((x * y) % 2 + (x * y) % 3) % 2 == 0 }
+        _ { ((x + y) % 2 + (x * y) % 3) % 2 == 0 }
+    }
+}
+
+fn _masked(mut list<int> grid, int width, int correction, int mask) -> list<int> {
+    for y in 0..width {
+        for x in 0..width {
+            let slot = y * width + x;
+            let bit = grid[slot];
+            if bit < 2 { continue; }
+            let value = if _flip(mask, x, y) { 3 - bit } else { bit - 2 };
+            list_replace(grid, slot, value);
+        }
+    }
+    let info = ((correction ^ 1) << 3) | mask;
+    let format = _protected_bits(info, 10, 0x537) ^ 0x5412;
+    let mut i = 0;
+    for (main, side) in _formats(width) {
+        let bit = (format >> i) & 1;
+        list_replace(grid, main, bit);
+        list_replace(grid, side, bit);
+        i += 1;
+    }
+    grid
+}
+
+// Scan one row or column. The 15-bit window holds four neighbors,
+// the seven-module finder signature, and four more neighbors. Either
+// light side suffices. The quiet zone supplies zeros outside the grid.
+fn _line_score(list<int> grid, int width, int first, int stride) -> int {
+    let mut window = 0;
+    let mut previous = 2;
+    let mut length = 0;
+    let mut score = 0;
+    for i in 0..width + 4 {
+        let mut bit = 0;
+        if i < width {
+            bit = grid[first + i * stride];
+            if bit == previous {
+                length += 1;
+                if length == 5 { score += 3; }
+                else if length > 5 { score += 1; }
+            } else { previous = bit; length = 1; }
+        }
+        window = ((window << 1) | bit) & 0x7fff;
+        if ((window >> 4) & 127) == 0x5d && (window >> 11 == 0 || (window & 15) == 0) {
+            score += 40;
+        }
+    }
+    score
+}
+
+fn _score(list<int> grid, int width) -> int {
+    let mut dark = 0;
+    let mut score = 0;
+    for y in 0..width {
+        score += _line_score(grid, width, y * width, 1);
+        score += _line_score(grid, width, y, width);
+        for x in 0..width {
+            let i = y * width + x;
+            let bit = grid[i];
+            dark += bit;
+            if x > 0 && y > 0 && bit == grid[i - 1] && bit == grid[i - width] && bit == grid[i - width - 1] {
+                score += 3;
+            }
+        }
+    }
+    score + _distance(dark * 200 / (width * width), 100)
+}
+
+fn _symbol(int version, int correction, list<int> words) -> list<int> {
+    let width = version * 4 + 17;
+    let base = _place(version, words);
+    let mut best = list<int>();
+    let mut lowest = ~0;
+    for mask in 0..8 {
+        let grid = _masked(base, width, correction, mask);
+        let score = _score(grid, width);
+        if score < lowest {
+            lowest = score;
+            best = grid;
+        }
+    }
+    best
+}

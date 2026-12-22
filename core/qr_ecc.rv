@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// QR Reed-Solomon symbols are bytes in GF(256), reduced by x^8+x^4+x^3+x^2+1.
+fn _product(mut int a, mut int b) -> int {
+    let mut result = 0;
+    while b != 0 {
+        if (b & 1) != 0 { result = result ^ a; }
+        b = b >> 1;
+        a = a << 1;
+        if a >= 256 { a = a ^ 0x11d; }
+    }
+    result
+}
+
+// Multiply by the factors for consecutive powers of two. Store the
+// coefficients from high to low, leaving the leading one implicit.
+fn _generator(int degree) -> list<int> {
+    let mut coeff = [0; degree];
+    list_replace(coeff, degree - 1, 1);
+    let mut root = 1;
+    for i in 0..degree {
+        for j in 0..degree {
+            let mut c = _product(coeff[j], root);
+            if j + 1 < degree { c = c ^ coeff[j + 1]; }
+            list_replace(coeff, j, c);
+        }
+        root = _product(root, 2);
+    }
+    coeff
+}
+
+// Process the short blocks first. Long blocks each have one extra data
+// byte, immediately before the columns of error-correction words.
+fn _codewords(list<int> data, _Plan plan) -> list<int> {
+    let count = plan.blocks;
+    let width = plan.capacity / count;
+    let short = count - plan.capacity % count;
+    let generator = _generator(plan.parity);
+    let mut words = [0; plan.capacity + count * plan.parity];
+    let mut offset = 0;
+    for block in 0..count {
+        let length = if block < short { width } else { width + 1 };
+        let mut parity = [0; plan.parity];
+        for i in 0..length {
+            let byte = data[offset];
+            offset += 1;
+            let column = i * count + block;
+            let slot = if i < width { column } else { column - short };
+            list_replace(words, slot, byte);
+            let factor = byte ^ parity[0];
+            for j in 0..plan.parity {
+                let next = if j + 1 < plan.parity { parity[j + 1] } else { 0 };
+                list_replace(parity, j, next ^ _product(generator[j], factor));
+            }
+        }
+        for j in 0..plan.parity {
+            list_replace(words, plan.capacity + j * count + block, parity[j]);
+        }
+    }
+    words
+}

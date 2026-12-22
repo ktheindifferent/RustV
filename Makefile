@@ -200,7 +200,7 @@ COLOR_SOURCES := core/color.rv core/color_spaces.rv core/color_gradient.rv core/
 build/color.rs: $(COLOR_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(COLOR_SOURCES))
 
-QR_SOURCES := core/qr.rv
+QR_SOURCES := core/qr.rv core/qr_data.rv core/qr_ecc.rv core/qr_grid.rv
 build/qr.rs: $(QR_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(QR_SOURCES))
 

@@ -29,7 +29,14 @@ native and WebAssembly SDKs. Run `python3 tests/data.py` and
 
 All public `std ids` functions live in `core/*.rv`. The [adapter](../stdlib/modules/ids.rs) supplies process and thread state and the OS machine name. RustV code still calls clock, task and random services. Preserve the `result<text>` signature for `ids.cuid1` and the permissive shape checks for saved data. See [the migration notes](migration.md) and run `python3 tests/cuid.py` and `build/rustv1 run tests/identifiers.rv` after changes.
 
-Build `core/qr.rv` with `emit-sync --inline` so the worker can import the
+`core/qr_data.rv` segments numbers, alphanumeric text, Shift JIS pairs
+and arbitrary bytes. Recompute merge costs at the version 10 and 27
+boundaries. `core/qr_ecc.rv` interleaves short blocks before long ones.
+`core/qr_grid.rv` writes data in two-column strips, then evaluates all
+eight masks in order. Equal scores keep the earlier mask. The output
+checksums in `tests/qr_encode.rv` use unscaled RGBA with no border.
+
+Build the `QR_SOURCES` in `Makefile` with `emit-sync --inline` so the worker can import the
 SDK image type. `stdlib/modules/qr.rs` supplies the platform raster limit
 and constructs the returned image. Render a border in modules before
 scaling. The last terminal row has an unused lower half even on a light

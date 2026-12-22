@@ -391,7 +391,8 @@ with zipfile.ZipFile(BUILD / "rustv-docs.zip") as archive:
     assert manifest["nativeCore"] == sorted(name for name, item in api.items() if "." not in name and not item["browser"])
     assert not api["lantern.line_layout"]["browser"]
     notices = archive.read("compiled/third-party.txt")
-    assert b"blake3 1.8.9" in notices and b"qrcode 0.14.1" in notices
+    assert b"blake3 1.8.9" in notices and b"image 0.25.2" in notices
+    assert b"qrcode 0.14.1" not in notices and b"docopt 1.1.1" not in notices
     assert (ROOT / "core/LICENSE.color.txt").read_bytes() in notices
     assert b"RustV-SDL" in notices and (ROOT / "stdlib/sdl/LICENSE.txt").read_bytes() in notices
     assert (ROOT / "stdlib/sdl/LICENSE.rotate.txt").read_bytes() in notices
@@ -687,6 +688,7 @@ fn main() -> result<unit> {
     return ok(());
 }
 """),
+    ("qr-encode", (ROOT / "tests/qr_encode.rv").read_text()),
     ("qr-render", (ROOT / "tests/qr_render.rv").read_text()),
     ("qr-transforms", r"""
 use std qr;

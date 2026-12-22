@@ -92,7 +92,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
 
 
 def generate_graphics(generated, translate):
-    translate("qr", [ROOT / "core/qr.rv"], "emit-sync", "--inline")
+    qr = ("qr", "qr_data", "qr_ecc", "qr_grid")
+    translate("qr", [ROOT / "core" / (name + ".rv") for name in qr], "emit-sync", "--inline")
     rustv_sdl.verify()
     kernels = sorted((rustv_sdl.PORT / "src").glob("*.rv"))
     kernels.extend(ROOT / "core" / name for name in ("mesh.rv", "ink.rv", "stamp.rv"))

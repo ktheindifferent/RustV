@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std encoding;
+use std hash;
+use std qr;
+use std text as utf8;
+
+// Check the complete module grid at one opaque pixel per module. These
+// checksums come from the previous SDK, including its choice of mask.
+fn check(bytes data, text level, int version, int checksum) -> result<unit> {
+    let code = qr.encode(data, level)?;
+    if qr.version(code) != version { return err("QR version " + int_text(version)); }
+    let pixels = image_bytes(qr.image(code, 0, 1, false)?);
+    if hash.crc32(pixels) != checksum { return err("QR grid " + int_text(version)); }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    check(b"", "M", 1, 0x9dff1d7a)?;
+    check(b"01234567", "low", 1, 0x5ee7cede)?;
+    check(b"CODE 39: $1.25", "Q", 1, 0x00879fcb)?;
+    check(hex"935fe4aa", "high", 1, 0xe50eafee)?;
+    check(hex"0080ff00", "medium", 1, 0x69409367)?;
+    check(b"77777777777777777777x:ZZZZZZZZZZZZZZZ", "m", 2, 0xb3f5f5ba)?;
+
+    // Count field widths change at versions 10 and 27. Version 32 has
+    // a distinct alignment step. Version 40 is the largest normal symbol.
+    check(encoding.bytes(utf8.repeat("a", 200)), "M", 10, 0x7eeee5a8)?;
+    check(encoding.bytes(utf8.repeat("a", 1050)), "M", 26, 0x1697b075)?;
+    check(encoding.bytes(utf8.repeat("a", 1080)), "M", 27, 0x044ce58e)?;
+    check(encoding.bytes(utf8.repeat("a", 1500)), "M", 32, 0xbfc210b5)?;
+    check(encoding.bytes(utf8.repeat("a", 2953)), "L", 40, 0x859b2ac0)?;
+    check(encoding.bytes(utf8.repeat("7", 7089)), "L", 40, 0xf8f607e4)?;
+    for too_long in [utf8.repeat("7", 7090), utf8.repeat("a", 2954)] {
+        let err(reason) = qr.encode(encoding.bytes(too_long), "L") else { return err("accepted too much data"); };
+        if reason != "data too long" { return err(reason); }
+    }
+    ok(())
+}

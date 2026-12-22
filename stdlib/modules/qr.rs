@@ -2,7 +2,6 @@
 //! Immutable QR symbols with independent text, vector and pixel renderers.
 use super::raster;
 use image::DynamicImage;
-use qrcode::{Color, EcLevel, QrCode};
 use rustv_std::{prelude::TaskFuture, worker, Image, RvList};
 use std::sync::Arc;
 
@@ -28,26 +27,7 @@ mod host {
 pub type Code = rustv::rv_Code;
 
 pub fn rv_encode(data: Arc<[u8]>, level: String) -> TaskFuture<Result<Code, String>> {
-    Box::pin(worker(move || {
-        let (level, index) = match level.to_ascii_lowercase().as_str() {
-            "low" | "l" => (EcLevel::L, 0),
-            "medium" | "m" => (EcLevel::M, 1),
-            "quartile" | "q" => (EcLevel::Q, 2),
-            "high" | "h" => (EcLevel::H, 3),
-            _ => return Err(format!("unknown QR error correction level '{level}'")),
-        };
-        if data.len() > 7089 {
-            return Err("data too long".into());
-        }
-        let code = QrCode::with_error_correction_level(&data, level).map_err(|e| e.to_string())?;
-        let width = code.width() as u64;
-        let modules: Vec<_> = code
-            .into_colors()
-            .into_iter()
-            .map(|c| u8::from(c == Color::Dark))
-            .collect();
-        Ok(rustv::rv_Code(width, modules.into(), index))
-    }))
+    Box::pin(worker(move || rustv::rv_encode(data, level)))
 }
 
 pub async fn rv_size(code: Code) -> u64 {
