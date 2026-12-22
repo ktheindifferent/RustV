@@ -117,13 +117,14 @@ def module_sources(source, directory):
         yield with_includes(path.read_text(), directory), selected
 
 
-RUSTV_MODULES = ("algorithms", "binary", "collections", "editing", "encoding", "geo", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "option", "parallel", "pcm", "ranges", "resample", "result", "stats", "streams", "task", "test", "tween", "unicode", "url")
+RUSTV_MODULES = ("algorithms", "binary", "collections", "editing", "encoding", "geo", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "option", "parallel", "pcm", "ranges", "resample", "result", "stats", "streams", "task", "test", "tween", "unicode", "url", "uuid")
 
 
 def rustv_sources():
     """A target-specific part can add declarations to a public module."""
     for module in RUSTV_MODULES:
         yield module, ROOT / "core" / f"{module}.rv"
+    yield "uuid", ROOT / "core/uuid_native.rv"
     yield "encoding", ROOT / "core/sha1_api.rv"
     yield "ids", ROOT / "core/object_id.rv"
     yield "ids", ROOT / "core/cuid.rv"
@@ -335,10 +336,10 @@ def collect(*, records=None, rustv_functions=None):
             add_rustv(group, (entry for entry in rustv_exports(ROOT / "core" / f"{group}.rv") if entry[0] == selected))
         for path in sources.get(group, ()):
             add_rustv(group, rustv_exports(path, group, records))
-        if group == "url":
-            # Ip is a read-only result of parsing. Retain field information
-            # without advertising an unchecked positional constructor.
-            del index["url.Ip"]
+        if group in ("url", "uuid"):
+            # Both are read-only results. Retain the field information
+            # without advertising unchecked positional constructors.
+            del index[{"url": "url.Ip", "uuid": "uuid.Timestamp"}[group]]
         if group == "error":
             # The compiler inserts a source location at each call site.
             add(group, [("here", [], [], "Location"),

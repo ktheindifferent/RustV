@@ -52,7 +52,7 @@ pub fn rv_open_aes256_gcm(
 
 // The synchronous module reads borrowed file chunks with no asynchronous
 // callback per byte. Native files and in-memory programs share all rounds.
-mod digests {
+pub(crate) mod digests {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/digests.rs"));
 }
 use digests::rustv as hashes;

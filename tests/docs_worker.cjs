@@ -12,7 +12,15 @@ assert.equal(execute({binary: bytes, source: 'fn main() { print("ok"); }', args:
 const run = (source, args = [], stdin = "") => execute({binary, source, args, stdin});
 {
     const checked = run(`use std encoding;
+        use std uuid;
         fn main() -> result<unit> {
+            let space = uuid.namespace("Dns")?;
+            if uuid.hyphenated(uuid.v3(space, b"example.com")) != "9073926b-929f-31c2-abc9-fad77ae3e8eb" ||
+                uuid.simple(uuid.v5(space, b"example.com")) != "cfbff0d193755685968c48ce8b15ae17" {
+                return err("UUID name mismatch");
+            }
+            let epoch = uuid.parse("{13814000-1dd2-11b2-8000-010203040506}")?;
+            if uuid.unix_ms(epoch) != some(0) { return err("UUID time mismatch"); }
             let data = encoding.unhex("Ab00FF")?;
             if encoding.sha1(b"abc") != "a9993e364706816aba3e25717850c26c9cd0d89d" {
                 return err("SHA-1 digest mismatch");

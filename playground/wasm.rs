@@ -90,6 +90,7 @@ mod storage;
 #[allow(unused_imports)]
 #[path = "../stdlib/modules/text.rs"]
 mod text_ops;
+use text_ops as text;
 #[path = "../stdlib/modules/hash.rs"]
 mod hash;
 #[path = "../stdlib/modules/qr.rs"]

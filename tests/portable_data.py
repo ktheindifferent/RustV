@@ -10,7 +10,7 @@ import tempfile
 from portable_sdk import SUFFIX, check_target
 
 LIBRARIES = ("chrono", "chrono_tz", "ipnet", "rusqlite", "serde", "serde_json", "tokio",
-             "tracing", "uuid")
+             "tracing")
 SOURCE = Path(__file__).resolve().with_suffix(".rs")
 
 

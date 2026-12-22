@@ -76,7 +76,7 @@
 
 - Portable native SDKs now include [`std process`](docs/api/process.md) for launching programs, capturing command output and exchanging lines with child processes. Executables and shells come from the host.
 
-- [Identifiers](docs/api/ids.md) now define all 21 public functions in RustV, including ULID sequences, BSON ObjectIds, NanoID and both CUID generations. Rust hosts importing `ulid`, `bson`, `hex`, `cuid` or `nanoid` should declare them in their own Cargo manifests. Use the public byte conversions to exchange ULIDs and ObjectIds with other libraries.
+- All 46 functions in [`std ids`](docs/api/ids.md) and [`std uuid`](docs/api/uuid.md) now have RustV definitions. These include ULID sequences, BSON ObjectIds, NanoID, both CUID generations and UUIDs. Rust hosts importing `ulid`, `bson`, `hex`, `cuid`, `nanoid` or `uuid` should declare them in their own Cargo manifests, including hosts using the portable data profile. Use the public byte conversions to exchange ULIDs, ObjectIds and UUIDs with other libraries.
 
 - RustV now schedules `stats.describe` batches in selection order and defines the fallback for `task.cpu_count`. The host reports process parallelism through the system runtime. The standard library no longer imports `crossbeam-channel` directly and no longer bundles the `num_cpus` and `threadpool` crates. Native Rust hosts using those two crates can declare them in their Cargo manifests.
 

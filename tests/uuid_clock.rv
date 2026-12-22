@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compile with core/uuid_clock.rv to simulate rollback and counter rollover.
+fn main() -> result<unit> {
+    if _ticks(hex"00000000000000000000000000000000") != 122192928000000000 ||
+        _ticks(hex"63000000000000000000000000000000") != 122192928000000000 ||
+        _ticks(hex"64000000000000000000000000000000") != 122192928000000001 ||
+        _ticks(hex"ffc99a3b000000000000000000000000") != 122192928009999999 ||
+        _ticks(hex"ffffffffffffffff0000000000000000") != 306660368737095516 ||
+        _ticks(hex"00000000000000000100000000000000") != 306660368737095516 ||
+        _ticks(hex"000010632d5ec76b0500000000000000") != 1122192928000000000 ||
+        _ticks(hex"ffffffffffffffffffffffffffffffff") != 767828970579834306 {
+        return err("Gregorian timestamp conversion");
+    }
+    let initial = _Clock(1, 2, 16383, 1000, 100, 0x3fffffffffe);
+    let stalled = _next_clock(initial, 1000, false);
+    let rollback = _next_clock(stalled, 900, false);
+    if stalled.ticks != 1001 || rollback != _Clock(1, 2, 0, 1002, 100, 0x3fffffffffe) {
+        return err("Gregorian timestamp rollback");
+    }
+    let last = _next_clock(rollback, 99, true);
+    let next = _next_clock(last, 100, true);
+    if last.ms != 100 || last.counter != 0x3ffffffffff || next.ms != 101 ||
+        next.counter > 0x1ffffffffff || next.ticks != 1002 {
+        return err("UUIDv7 counter rollover");
+    }
+    ok(())
+}

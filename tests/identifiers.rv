@@ -68,6 +68,39 @@ fn generated() -> result<unit> {
     return ok(());
 }
 
+fn uuid_batch(int count) -> result<list<text>> {
+    let mut items = list<text>();
+    let node = uuid.node(uuid.v1());
+    let mut last = "";
+    for i in 0..count {
+        let a = uuid.v1();
+        let b = uuid.v6();
+        let c = uuid.v7();
+        if uuid.node(a) != node || uuid.node(b) != node { return err("shared UUID node"); }
+        let name = uuid.simple(c);
+        if name <= last { return err("non-increasing UUIDv7"); }
+        last = name;
+        for value in [a, b, c, uuid.v4()] {
+            if uuid.variant(value) != "RFC4122" { return err("generated UUID variant"); }
+            push(items, uuid.simple(value));
+        }
+    }
+    ok(items)
+}
+
+fn shared_uuids() -> result<unit> {
+    let jobs = task.map_limit([128, 128, 128, 128, 128, 128, 128, 128], 8, uuid_batch)?;
+    let mut items = list<text>();
+    for job in jobs {
+        let batch = job?;
+        for id in batch { push(items, id); }
+    }
+    if collections.hash_set_len(collections.hash_set(items)) != 4096 {
+        return err("duplicate concurrent UUIDs");
+    }
+    ok(())
+}
+
 fn series(ids.Sequence source, int count) -> result<list<text>> {
     let mut items = list<text>();
     let mut previous = "";
@@ -191,6 +224,7 @@ fn main() -> result<unit> {
     fixed_ids()?;
     generated()?;
     other_ids()?;
+    shared_uuids()?;
     shared_sequence()?;
     shared_objects()?;
     return check_cli();

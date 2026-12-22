@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RFC 9562 sections 5.3 and 5.5. Keep MD5 local to UUIDv3 compatibility.
+use std bytes as buf;
+use std math;
+
+fn _md5_block(array<u32, 4> words, array<u32, 16> block) -> array<u32, 4> {
+    // RFC 1321 section 3.4. T[i] = floor(2^32 * abs(sin(i + 1))).
+    let constants = array[
+        0xd76aa478u32, 0xe8c7b756u32, 0x242070dbu32, 0xc1bdceeeu32,
+        0xf57c0fafu32, 0x4787c62au32, 0xa8304613u32, 0xfd469501u32,
+        0x698098d8u32, 0x8b44f7afu32, 0xffff5bb1u32, 0x895cd7beu32,
+        0x6b901122u32, 0xfd987193u32, 0xa679438eu32, 0x49b40821u32,
+        0xf61e2562u32, 0xc040b340u32, 0x265e5a51u32, 0xe9b6c7aau32,
+        0xd62f105du32, 0x02441453u32, 0xd8a1e681u32, 0xe7d3fbc8u32,
+        0x21e1cde6u32, 0xc33707d6u32, 0xf4d50d87u32, 0x455a14edu32,
+        0xa9e3e905u32, 0xfcefa3f8u32, 0x676f02d9u32, 0x8d2a4c8au32,
+        0xfffa3942u32, 0x8771f681u32, 0x6d9d6122u32, 0xfde5380cu32,
+        0xa4beea44u32, 0x4bdecfa9u32, 0xf6bb4b60u32, 0xbebfbc70u32,
+        0x289b7ec6u32, 0xeaa127fau32, 0xd4ef3085u32, 0x04881d05u32,
+        0xd9d4d039u32, 0xe6db99e5u32, 0x1fa27cf8u32, 0xc4ac5665u32,
+        0xf4292244u32, 0x432aff97u32, 0xab9423a7u32, 0xfc93a039u32,
+        0x655b59c3u32, 0x8f0ccc92u32, 0xffeff47du32, 0x85845dd1u32,
+        0x6fa87e4fu32, 0xfe2ce6e0u32, 0xa3014314u32, 0x4e0811a1u32,
+        0xf7537e82u32, 0xbd3af235u32, 0x2ad7d2bbu32, 0xeb86d391u32
+    ];
+    let shifts = array[7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
+    let mut a = words[0];
+    let mut b = words[1];
+    let mut c = words[2];
+    let mut d = words[3];
+    for i in 0..64 {
+        let (f, index) = if i < 16 {
+            ((b & c) | ((~b) & d), i)
+        } else if i < 32 {
+            ((b & d) | (c & (~d)), (5 * i + 1) & 15)
+        } else if i < 48 {
+            (b ^ c ^ d, (3 * i + 5) & 15)
+        } else {
+            (c ^ (b | (~d)), (7 * i) & 15)
+        };
+        let x = math.wrapping_add(a, f);
+        let y = math.wrapping_add(constants[i], block[index]);
+        let sum = math.rotate_left(math.wrapping_add(x, y), shifts[(i >> 4) * 4 + (i & 3)]);
+        a = d;
+        d = c;
+        c = b;
+        b = math.wrapping_add(b, sum);
+    }
+    array[math.wrapping_add(words[0], a), math.wrapping_add(words[1], b),
+          math.wrapping_add(words[2], c), math.wrapping_add(words[3], d)]
+}
+
+fn _pair(u32 high, u32 low) -> int {
+    (option_unwrap_or(to_int(high), 0) << 32) | option_unwrap_or(to_int(low), 0)
+}
+
+fn _uuid_digest(int version, bytes space, bytes name) -> (int, int) {
+    if version == 5 {
+        let prefix = _sha1_feed(_sha1_start(), 16, |i| byte_at(space, i));
+        let digest = _sha1_finish(_sha1_feed(prefix, buf.len(name), |i| byte_at(name, i)));
+        return (_pair(digest[0], digest[1]), _pair(digest[2], digest[3]));
+    }
+
+    // Process the 16-byte namespace and arbitrary name as a single
+    // little-endian message, including the final 64-bit bit length.
+    let size = 16 + buf.len(name);
+    let mut words = array[0x67452301u32, 0xefcdab89u32, 0x98badcfeu32, 0x10325476u32];
+    let mut block = array[0u32; 16];
+    for i in 0..size {
+        let byte = if i < 16 { byte_at(space, i) } else { byte_at(name, i - 16) };
+        let index = (i >> 2) & 15;
+        block[index] = block[index] | (option_unwrap_or(to_u32(byte), 0u32) << ((i & 3) * 8));
+        if (i & 63) == 63 {
+            words = _md5_block(words, block);
+            block = array[0u32; 16];
+        }
+    }
+    let index = (size >> 2) & 15;
+    block[index] = block[index] | (128u32 << ((size & 3) * 8));
+    if (size & 63) >= 56 {
+        words = _md5_block(words, block);
+        block = array[0u32; 16];
+    }
+    block[14] = option_unwrap_or(to_u32((size << 3) & 0xffffffff), 0u32);
+    block[15] = option_unwrap_or(to_u32((size >> 29) & 0xffffffff), 0u32);
+    words = _md5_block(words, block);
+    (math.swap_bytes64(_pair(words[1], words[0])), math.swap_bytes64(_pair(words[3], words[2])))
+}

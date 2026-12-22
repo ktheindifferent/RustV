@@ -28,7 +28,8 @@ def main():
     assert "csv.row" in functions["csv"]["rustv"]
     assert "csv.open" in functions["csv"]["other"]
     assert len(functions["ids"]["rustv"]) == 21 and not functions["ids"]["other"]
-    for record in ("ids.Ulid", "ids.Sequence", "ids.ObjectId"):
+    assert len(functions["uuid"]["rustv"]) == 25 and not functions["uuid"]["other"]
+    for record in ("ids.Ulid", "ids.Sequence", "ids.ObjectId", "uuid.Value", "uuid.Timestamp"):
         assert not any(item["name"] == record for item in api)
     assert "stats.describe" in functions["stats"]["rustv"]
     assert "task.cpu_count" in functions["task"]["rustv"]

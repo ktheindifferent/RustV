@@ -55,14 +55,16 @@ def build_drivers(sdk, target, host, version, *, headless=False):
 
     translate("scanner", sorted((ROOT / "compiler").glob("*.rv")), "emit-sync", "--inline")
     for name in ("algorithms", "binary", "collections", "csv", "cuid", "editing", "encoding", "geo", "glob", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "object_id", "option", "parallel", "pcm", "ranges",
-                 "resample", "result", "stats", "stats_table", "streams", "task", "test", "time", "tween", "unicode", "url"):
+                 "resample", "result", "stats", "stats_table", "streams", "task", "test", "time", "tween", "unicode", "url", "uuid", "uuid_native"):
         sources = [ROOT / "core" / (name + ".rv")]
         if name == "cuid":
             sources.extend([ROOT / "core/cuid_state.rv", ROOT / "core/sha3.rv"])
+        if name == "uuid_native":
+            sources.extend([ROOT / "core/uuid.rv", ROOT / "core/uuid_clock.rv"])
         if name == "music":
             sources.append(ROOT / "core/notes.rv")
         translate(name, sources, "emit-module")
-    translate("digests", [ROOT / "core/sha1.rv", ROOT / "core/sha1_api.rv"], "emit-sync")
+    translate("digests", [ROOT / "core/sha1.rv", ROOT / "core/sha1_api.rv", ROOT / "core/uuid_digest.rv"], "emit-sync")
     translate("checksum", [ROOT / "core/checksum.rv"], "emit-sync", "--slices")
     translate("table_summary", [ROOT / "core/table_summary.rv"], "emit-sync", "--export-runtime")
     for name in ("csv_index", "random_stream"):

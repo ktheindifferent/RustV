@@ -411,10 +411,14 @@ with `--sdk-crate`. The profile can be combined with `--prebuilt-runtime`.
 | Library | Available in this profile |
 | --- | --- |
 | chrono and chrono-tz | System clock and Serde for timestamps and named time zones |
-| uuid and ipnet | Serde for identifiers and IP network values |
+| ipnet | Serde for IP network values |
 | rusqlite | Bundled SQLite, statement caching, progress hooks, backup and checked unsigned parameters |
 | tokio | Async file operations and Rust macros |
 | tracing | Events and spans with the standard library |
+
+Use [`std uuid`](api/uuid.md) for identifiers. A Rust host can exchange
+`uuid.hyphenated` text or `uuid.bytes` with RustV. Hosts using the Rust
+`uuid` crate directly must now declare it in their own Cargo manifest.
 
 This option prepares Rust dependencies. Use `--package sqlite` as well
 for RustV's [SQLite package](sqlite.md). Keep the libraries together as

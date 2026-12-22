@@ -6,14 +6,13 @@ use ipnet::IpNet;
 use rusqlite::{Connection, backup::Backup};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
-use uuid::Uuid;
 
 #[cfg(all(rustv_host, not(rustv_data)))]
 compile_error!("the installed host compiler did not expose the data library profile");
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct Observation {
-    id: Uuid,
+    id: String,
     at: DateTime<Utc>,
     zone: Tz,
     network: IpNet,
@@ -24,7 +23,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let here = std::env::current_exe()?;
     assert!(tokio::fs::metadata(here).await?.is_file());
     let sample = Observation {
-        id: Uuid::new_v5(&Uuid::NAMESPACE_DNS, b"example.test"),
+        id: "4a63a3ed-c1d1-5183-95b9-8491ccc69182".to_owned(),
         at: Utc::now(),
         zone: chrono_tz::Europe::Paris,
         network: "192.0.2.0/24".parse()?,

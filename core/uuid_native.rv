@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std env;
+use std random;
+use std task;
+use std time;
+
+// The host keeps one handle. RustV owns the state and resets it after a fork.
+host fn clock_state() -> task.Slot<_Clock>;
+
+fn _node_number() -> int {
+    // The multicast bit distinguishes a random node from a hardware address.
+    (random.int() & 0xffffffffffff) | 0x010000000000
+}
+
+fn random_node() -> bytes {
+    option_unwrap_or(buf.from_octets(_octets(_node_number(), 6)), b"")
+}
+
+fn _clock(bool unix) -> _Clock {
+    let slot = clock_state();
+    let process = env.process_id();
+    loop {
+        let prior = task.slot_read(slot);
+        let mut current = _Clock(0, 0, 0, 0, 0, 0);
+        if let some(value) = prior.value { current = value; }
+        if current.owner != process || current.node == 0 {
+            current = _Clock(process, _node_number(), random.int() & 0x3fff, 0, 0, 0);
+        }
+        let now = if unix {
+            match time.unix_ms() {
+                ok(ms) { ms }
+                err(_) { 0 }
+            }
+        } else { _ticks(time.unix_nanos_le()) };
+        let next = _next_clock(current, now, unix);
+        if task.slot_publish(slot, prior.revision, next) { return next; }
+    }
+}
+
+fn _gregorian(_Clock state, int node, bool sorted) -> Value {
+    let ticks = state.ticks;
+    let high = if sorted {
+        ((ticks >> 12) << 16) | 0x6000 | (ticks & 0xfff)
+    } else {
+        (ticks << 32) | (((ticks >> 32) & 0xffff) << 16) | 0x1000 | ((ticks >> 48) & 0xfff)
+    };
+    Value(high, (1 << 63) | (state.sequence << 48) | node)
+}
+
+fn _with_node(bytes node, bool sorted) -> result<Value> {
+    if buf.len(node) != 6 { return err("expected a six-byte node"); }
+    let mut number = 0;
+    for i in 0..6 { number = (number << 8) | byte_at(node, i); }
+    ok(_gregorian(_clock(false), number, sorted))
+}
+
+fn v1() -> Value {
+    let state = _clock(false);
+    _gregorian(state, state.node, false)
+}
+
+fn v1_with_node(bytes node) -> result<Value> { _with_node(node, false) }
+
+fn v4() -> Value {
+    Value((random.int() & 0xffffffffffff0fff) | 0x4000, (random.int() & 0x3fffffffffffffff) | (1 << 63))
+}
+
+fn v6() -> Value {
+    let state = _clock(false);
+    _gregorian(state, state.node, true)
+}
+
+fn v6_with_node(bytes node) -> result<Value> { _with_node(node, true) }
+
+fn v7() -> Value {
+    let state = _clock(true);
+    let high = (state.ms << 16) | 0x7000 | (state.counter >> 30);
+    let low = (1 << 63) | ((state.counter & 0x3fffffff) << 32) | (random.int() & 0xffffffff);
+    Value(high, low)
+}

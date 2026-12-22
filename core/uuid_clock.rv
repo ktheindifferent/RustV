@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std random;
+
+copy struct _Clock(int owner, int node, int sequence, int ticks, int ms, int counter);
+
+fn _ticks(bytes nanos) -> int {
+    // Divide the full 128-bit little-endian timestamp by 100. Keep only
+    // the low 60 bits needed for the Gregorian UUID timestamp.
+    let mut ticks = 0;
+    let mut rest = 0;
+    for i in 0..16 {
+        let part = rest * 256 + byte_at(nanos, 15-i);
+        ticks = (ticks << 8) | (part / 100);
+        rest = part % 100;
+    }
+    ((ticks & 0xfffffffffffffff) + 122192928000000000) & 0xfffffffffffffff
+}
+
+fn _next_clock(_Clock last, int now, bool unix) -> _Clock {
+    if unix {
+        // RFC 9562 section 6.2, method 1. A 42-bit counter starts with
+        // its high bit clear. The remaining 32 bits are freshly random.
+        if now > last.ms || last.counter == 0x3ffffffffff {
+            let ms = if now > last.ms { now } else { last.ms + 1 };
+            return _Clock(last.owner, last.node, last.sequence, last.ticks, ms, random.int() & 0x1ffffffffff);
+        }
+        return _Clock(last.owner, last.node, last.sequence, last.ticks, last.ms, last.counter + 1);
+    }
+    let ticks = if now > last.ticks { now } else { last.ticks + 1 };
+    let sequence = if now < last.ticks { (last.sequence + 1) & 0x3fff } else { last.sequence };
+    _Clock(last.owner, last.node, sequence, ticks, last.ms, last.counter)
+}
