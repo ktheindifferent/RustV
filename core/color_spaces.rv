@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Conversions pass through sRGB with the D65 reference white. Use the
+// same matrix precision on every target, including the browser worker.
+use std math;
+use std text as utf8;
+
+copy struct Components(f64 first, f64 second, f64 third, f64 alpha);
+copy enum _Space { RGB, Float, HSL, HSV, Lab, LCh, OkLab, OkLCh, XYZ, LMS }
+
+fn _space(text name) -> result<_Space> {
+    let model = match utf8.ascii_lower(name) {
+        "rgb" { _Space::RGB }
+        "rgb-float" { _Space::Float }
+        "hsl" { _Space::HSL }
+        "hsv" { _Space::HSV }
+        "lab" { _Space::Lab }
+        "lch" { _Space::LCh }
+        "oklab" { _Space::OkLab }
+        "oklch" { _Space::OkLCh }
+        "xyz" { _Space::XYZ }
+        "lms" { _Space::LMS }
+        _ { return err("unknown color space: " + name); }
+    };
+    ok(model)
+}
+
+fn _xyz(Value value) -> Components {
+    let c = _channels(value);
+    let r = _linear(c.r, 0.04045f64);
+    let g = _linear(c.g, 0.04045f64);
+    let b = _linear(c.b, 0.04045f64);
+    Components(0.4124f64 * r + 0.3576f64 * g + 0.1805f64 * b,
+               0.2126f64 * r + 0.7152f64 * g + 0.0722f64 * b,
+               0.0193f64 * r + 0.1192f64 * g + 0.9505f64 * b, value.a)
+}
+
+fn _srgb(f64 x) -> int {
+    if x <= 0.0031308f64 { return _rounded(12.92f64 * x); }
+    _rounded(1.055f64 * math.pow64(x, 1f64 / 2.4f64) - 0.055f64)
+}
+
+fn _from_xyz(f64 x, f64 y, f64 z, f64 alpha) -> Value {
+    _rgb(_srgb(3.2406f64 * x - 1.5372f64 * y - 0.4986f64 * z),
+         _srgb(-0.9689f64 * x + 1.8758f64 * y + 0.0415f64 * z),
+         _srgb(0.0557f64 * x - 0.2040f64 * y + 1.0570f64 * z), alpha)
+}
+
+fn _lms(Value value) -> Components {
+    let c = _xyz(value);
+    Components(0.38971f64 * c.first + 0.68898f64 * c.second - 0.07868f64 * c.third,
+              -0.22981f64 * c.first + 1.18340f64 * c.second + 0.04641f64 * c.third,
+               c.third, value.a)
+}
+
+fn _from_lms(f64 l, f64 m, f64 s, f64 alpha) -> Value {
+    _from_xyz(1.91020f64 * l - 1.112120f64 * m + 0.201908f64 * s,
+              0.37095f64 * l + 0.629054f64 * m, s, alpha)
+}
+
+fn _lab_curve(f64 t) -> f64 {
+    if t > math.pow64(6f64 / 29f64, 3f64) { return math.pow64(t, 1f64 / 3f64); }
+    (1f64 / 3f64) * math.pow64(29f64 / 6f64, 2f64) * t + 4f64 / 29f64
+}
+
+fn _inverse_curve(f64 t) -> f64 {
+    let delta = 6f64 / 29f64;
+    if t > delta { return math.pow64(t, 3f64); }
+    3f64 * delta * delta * (t - 4f64 / 29f64)
+}
+
+fn _lab(Value value) -> Components {
+    let c = _xyz(value);
+    let y = _lab_curve(c.second);
+    Components(116f64 * y - 16f64, 500f64 * (_lab_curve(c.first / 0.950470f64) - y),
+               200f64 * (y - _lab_curve(c.third / 1.088830f64)), value.a)
+}
+
+fn _from_lab(f64 l, f64 a, f64 b, f64 alpha) -> Value {
+    let y = (l + 16f64) / 116f64;
+    _from_xyz(0.950470f64 * _inverse_curve(y + a / 500f64), _inverse_curve(y),
+              1.088830f64 * _inverse_curve(y - b / 200f64), alpha)
+}
+
+fn _oklab(Value value) -> Components {
+    let c = _xyz(value);
+    let x = c.first;
+    let y = c.second;
+    let z = c.third;
+    let l = math.pow64(0.8189330101f64 * x + 0.3618667424f64 * y - 0.1288597137f64 * z, 1f64 / 3f64);
+    let m = math.pow64(0.0329845436f64 * x + 0.9293118715f64 * y + 0.0361456387f64 * z, 1f64 / 3f64);
+    let s = math.pow64(0.0482003018f64 * x + 0.2643662691f64 * y + 0.6338517070f64 * z, 1f64 / 3f64);
+    Components(0.2104542553f64 * l + 0.7936177850f64 * m - 0.0040720468f64 * s,
+               1.9779984951f64 * l - 2.4285922050f64 * m + 0.4505937099f64 * s,
+               0.0259040371f64 * l + 0.7827717662f64 * m - 0.8086757660f64 * s, value.a)
+}
+
+fn _cube(f64 value) -> f64 { value * value * value }
+
+fn _from_oklab(f64 light, f64 a, f64 b, f64 alpha) -> Value {
+    let l = _cube(light + 0.39633779f64 * a + 0.21580376f64 * b);
+    let m = _cube(1.00000001f64 * light - 0.10556134f64 * a - 0.06385417f64 * b);
+    let s = _cube(1.00000005f64 * light - 0.08948418f64 * a - 1.29148554f64 * b);
+    _from_xyz(1.22701385f64 * l - 0.55779998f64 * m + 0.28125615f64 * s,
+             -0.04058018f64 * l + 1.11225687f64 * m - 0.07167668f64 * s,
+             -0.07638128f64 * l - 0.42148198f64 * m + 1.58616322f64 * s, alpha)
+}
+
+fn _polar(Components rect) -> Components {
+    let a = rect.second;
+    let b = rect.third;
+    let hue = _wrap(math.atan2_64(b, a) * (180f64 / math.pi64()), 360f64);
+    Components(rect.first, math.sqrt64(a * a + b * b), hue, rect.alpha)
+}
+
+fn _cylindrical(f64 l, f64 c, f64 h, f64 alpha, bool ok_space) -> Value {
+    let angle = h * (math.pi64() / 180f64);
+    let a = c * math.cos64(angle);
+    let b = c * math.sin64(angle);
+    if ok_space { return _from_oklab(l, a, b, alpha); }
+    _from_lab(l, a, b, alpha)
+}
+
+fn _hsv(Value value) -> Components {
+    let v = value.l + value.s * math.min64(value.l, 1f64 - value.l);
+    let s = if v > 0f64 { 2f64 * (1f64 - value.l / v) } else { 0f64 };
+    Components(value.h, s, v, value.a)
+}
+
+fn _from_hsv(f64 h, f64 s, f64 v, f64 a) -> Value {
+    let light = v * (1f64 - s / 2f64);
+    let mut sat = 0f64;
+    if light > 0f64 && light < 1f64 { sat = (v - light) / math.min64(light, 1f64 - light); }
+    _hsl(h, sat, light, a)
+}
+
+fn _components(Value v, _Space space) -> Components {
+    match space {
+        _Space::RGB {
+            let c = _channels(v);
+            Components(math.real(_rounded(c.r)), math.real(_rounded(c.g)), math.real(_rounded(c.b)), v.a)
+        }
+        _Space::Float {
+            let c = _channels(v);
+            Components(c.r, c.g, c.b, v.a)
+        }
+        _Space::HSL { Components(v.h, v.s, v.l, v.a) }
+        _Space::HSV { _hsv(v) }
+        _Space::Lab { _lab(v) }
+        _Space::LCh { _polar(_lab(v)) }
+        _Space::OkLab { _oklab(v) }
+        _Space::OkLCh { _polar(_oklab(v)) }
+        _Space::XYZ { _xyz(v) }
+        _Space::LMS { _lms(v) }
+    }
+}
+
+fn components(Value value, text space) -> result<Components> {
+    ok(_components(value, _space(space)?))
+}
+
+fn _integer(f64 value) -> int { _byte(math.saturating_int64(value)) }
+
+fn _make(_Space space, f64 x, f64 y, f64 z, f64 a) -> Value {
+    match space {
+        _Space::RGB { _rgb(_integer(x), _integer(y), _integer(z), a) }
+        _Space::Float { _rgb(_rounded(x), _rounded(y), _rounded(z), a) }
+        _Space::HSL { _hsl(x, y, z, a) }
+        _Space::HSV { _from_hsv(x, y, z, a) }
+        _Space::Lab { _from_lab(x, y, z, a) }
+        _Space::LCh { _cylindrical(x, y, z, a, false) }
+        _Space::OkLab { _from_oklab(x, y, z, a) }
+        _Space::OkLCh { _cylindrical(x, y, z, a, true) }
+        _Space::XYZ { _from_xyz(x, y, z, a) }
+        _Space::LMS { _from_lms(x, y, z, a) }
+    }
+}
+
+fn make(text space, f64 x, f64 y, f64 z, f64 alpha) -> result<Value> {
+    if !math.finite64(x) || !math.finite64(y) || !math.finite64(z) || !math.finite64(alpha) {
+        return err("expected finite color components");
+    }
+    ok(_make(_space(space)?, x, y, z, alpha))
+}
+
+fn grayscale(Value value) -> Value {
+    let neutral = _from_lab(_lab(value).first, 0f64, 0f64, 1f64);
+    Value(value.h, 0f64, neutral.l, 1f64)
+}
+
+fn simulate(Value value, text kind) -> result<Value> {
+    let cone = _lms(value);
+    let l = cone.first;
+    let m = cone.second;
+    let s = cone.third;
+    let color = match utf8.ascii_lower(kind) {
+        "prot" | "protanopia" { _from_lms(1.05118294f64 * m - 0.05116099f64 * s, m, s, value.a) }
+        "deuter" | "deuteranopia" { _from_lms(l, 0.9513092f64 * l + 0.04866992f64 * s, s, value.a) }
+        "trit" | "tritanopia" { _from_lms(l, m, -0.86744736f64 * l + 1.86727089f64 * m, value.a) }
+        _ { return err("unknown simulation: " + kind); }
+    };
+    ok(color)
+}

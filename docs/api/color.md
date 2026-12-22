@@ -98,7 +98,7 @@ fn main() -> result<unit> {
 
 ### `color.components`
 
-Convert to `first`, `second`, `third` and `alpha` coordinates of type `f64`. Choose RGB, RGB-float, HSL, HSV, Lab, LCh, OkLab, OkLCh, XYZ or LMS. Unknown spaces yield an error.
+Convert to `first`, `second`, `third` and `alpha` coordinates of type `f64`. Choose RGB, RGB-float, HSL, HSV, Lab, LCh, OkLab, OkLCh, XYZ or LMS. Two `color.Components` values compare equal when all four coordinates match. Unknown spaces yield an error.
 
 ### `color.make`
 
@@ -268,7 +268,7 @@ fn main() -> result<unit> {
 
 ### `color.mix`
 
-Interpolate two colors in RGB, HSL, Lab, LCh, OkLab or OkLCh. The fraction is clamped to zero through one. Unknown spaces and non-finite fractions are errors.
+Interpolate two colors in RGB, HSL, Lab, LCh, OkLab or OkLCh. The fraction is clamped to zero through one. Hues follow the shorter arc around the color wheel. Unknown spaces and non-finite fractions are errors.
 
 ### `color.gradient`
 

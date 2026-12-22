@@ -5,9 +5,8 @@ use super::RvList;
 use pastel::{
     ansi::{AnsiColor, Brush, Mode, Style},
     named::NAMED_COLORS,
-    ColorblindnessType, Format, Fraction, LCh, Lab, OkLCh, OkLab, HSLA, RGBA,
+    Format,
 };
-use std::sync::Arc;
 
 pub use pastel::Color as Value;
 
@@ -52,83 +51,14 @@ pub async fn rv_packed_rgba(value: Value) -> u64 {
     rustv::rv_packed_rgba(coordinates(value))
 }
 
-#[derive(Clone)]
-pub struct Components {
-    pub p_first: f64,
-    pub p_second: f64,
-    pub p_third: f64,
-    pub p_alpha: f64,
-}
+pub type Components = rustv::rv_Components;
 
 pub async fn rv_components(value: Value, space: String) -> Result<Components, String> {
-    let (p_first, p_second, p_third) = match space.to_ascii_lowercase().as_str() {
-        "rgb" => {
-            let c = value.to_rgba();
-            (f64::from(c.r), f64::from(c.g), f64::from(c.b))
-        }
-        "rgb-float" => {
-            let c = value.to_rgba_float();
-            (c.r, c.g, c.b)
-        }
-        "hsl" => {
-            let c = value.to_hsla();
-            (c.h, c.s, c.l)
-        }
-        "hsv" => {
-            let c = value.to_hsva();
-            (c.h, c.s, c.v)
-        }
-        "lab" => {
-            let c = value.to_lab();
-            (c.l, c.a, c.b)
-        }
-        "lch" => {
-            let c = value.to_lch();
-            (c.l, c.c, c.h)
-        }
-        "oklab" => {
-            let c = value.to_oklab();
-            (c.l, c.a, c.b)
-        }
-        "oklch" => {
-            let c = value.to_oklch();
-            (c.l, c.c, c.h)
-        }
-        "xyz" => {
-            let c = value.to_xyz();
-            (c.x, c.y, c.z)
-        }
-        "lms" => {
-            let c = value.to_lms();
-            (c.l, c.m, c.s)
-        }
-        _ => return Err(format!("unknown color space: {space}")),
-    };
-    Ok(Components {
-        p_first,
-        p_second,
-        p_third,
-        p_alpha: value.to_hsla().alpha,
-    })
+    rustv::rv_components(coordinates(value), space)
 }
 
 pub async fn rv_make(space: String, x: f64, y: f64, z: f64, alpha: f64) -> Result<Value, String> {
-    if ![x, y, z, alpha].into_iter().all(f64::is_finite) {
-        return Err("expected finite color components".into());
-    }
-    Ok(match space.to_ascii_lowercase().as_str() {
-        "rgb" => Value::from_rgba(x as u8, y as u8, z as u8, alpha),
-        "rgb-float" => Value::from_rgba_float(x, y, z, alpha),
-        "hsl" => Value::from_hsla(x, y, z, alpha),
-        "hsv" => Value::from_hsva(x, y, z, alpha),
-        "lab" => Value::from_lab(x, y, z, alpha),
-        "lch" => Value::from_lch(x, y, z, alpha),
-        "oklab" => Value::from_oklab(x, y, z, alpha),
-        "oklch" => Value::from_oklch(x, y, z, alpha),
-        "xyz" => Value::from_xyz(x, y, z, alpha),
-        "lms" => Value::from_lms(x, y, z, alpha),
-        _ => return Err(format!("unknown color space: {space}")),
-    })
+    rustv::rv_make(space, x, y, z, alpha).map(color)
 }
 
 pub async fn rv_hex(value: Value) -> String {
@@ -181,7 +111,7 @@ pub async fn rv_complement(value: Value) -> Value {
     color(rustv::rv_complement(coordinates(value)))
 }
 pub async fn rv_grayscale(value: Value) -> Value {
-    value.to_gray()
+    color(rustv::rv_grayscale(coordinates(value)))
 }
 pub async fn rv_lighten(value: Value, amount: f64) -> Value {
     color(rustv::rv_lighten(coordinates(value), amount))
@@ -197,13 +127,7 @@ pub async fn rv_desaturate(value: Value, amount: f64) -> Value {
 }
 
 pub async fn rv_simulate(value: Value, kind: String) -> Result<Value, String> {
-    let kind = match kind.to_ascii_lowercase().as_str() {
-        "prot" | "protanopia" => ColorblindnessType::Protanopia,
-        "deuter" | "deuteranopia" => ColorblindnessType::Deuteranopia,
-        "trit" | "tritanopia" => ColorblindnessType::Tritanopia,
-        _ => return Err(format!("unknown simulation: {kind}")),
-    };
-    Ok(value.simulate_colorblindness(kind))
+    rustv::rv_simulate(coordinates(value), kind).map(color)
 }
 
 pub async fn rv_distance(first: Value, second: Value, metric: String) -> Result<f64, String> {
@@ -249,73 +173,24 @@ pub async fn rv_nearest(value: Value, limit: u64) -> RvList<Named> {
     )
 }
 
-type Mixer = fn(&Value, &Value, Fraction) -> Value;
-fn mixer(space: &str) -> Result<Mixer, String> {
-    Ok(match space.to_ascii_lowercase().as_str() {
-        "rgb" => Value::mix::<RGBA<f64>>,
-        "hsl" => Value::mix::<HSLA>,
-        "lab" => Value::mix::<Lab>,
-        "lch" => Value::mix::<LCh>,
-        "oklab" => Value::mix::<OkLab>,
-        "oklch" => Value::mix::<OkLCh>,
-        _ => return Err(format!("unknown interpolation space: {space}")),
-    })
-}
-
 pub async fn rv_mix(
     first: Value,
     second: Value,
     amount: f64,
     space: String,
 ) -> Result<Value, String> {
-    if !amount.is_finite() {
-        return Err("expected a finite amount".into());
-    }
-    Ok(mixer(&space)?(&first, &second, Fraction::from(amount)))
+    rustv::rv_mix(coordinates(first), coordinates(second), amount, space).map(color)
 }
 
-#[derive(Clone)]
-pub struct Gradient {
-    stops: Arc<Vec<(f64, Value)>>,
-    mix: Mixer,
-}
+pub type Gradient = rustv::rv_Gradient;
 
 pub async fn rv_gradient(colors: RvList<Value>, space: String) -> Result<Gradient, String> {
-    if colors.len() < 2 {
-        return Err("expected at least two gradient stops".into());
-    }
-    let span = (colors.len() - 1) as f64;
-    let stops = colors
-        .elements()
-        .enumerate()
-        .map(|(i, c)| (i as f64 / span, c))
-        .collect();
-    Ok(Gradient {
-        stops: Arc::new(stops),
-        mix: mixer(&space)?,
-    })
+    let values = colors.elements().map(coordinates).collect();
+    rustv::rv_gradient(rustv::RvList::new(values), space)
 }
 
 pub async fn rv_sample(gradient: Gradient, position: f64) -> Result<Value, String> {
-    if !position.is_finite() {
-        return Err("expected a finite gradient position".into());
-    }
-    let position = position.clamp(0.0, 1.0);
-    let stops = &gradient.stops;
-    // Binary search also keeps large ramps cheap to sample once per pixel.
-    let right = stops.partition_point(|(x, _)| *x < position);
-    let (to, end) = &stops[right];
-    let (from, start) = if *to == position {
-        &stops[right]
-    } else {
-        &stops[right - 1]
-    };
-    let amount = if from == to {
-        1.0
-    } else {
-        (position - from) / (to - from)
-    };
-    Ok((gradient.mix)(start, end, Fraction::from(amount)))
+    rustv::rv_sample(gradient, position).map(color)
 }
 
 pub async fn rv_ansi_index(value: Value) -> u64 {

@@ -34,5 +34,32 @@ fn main() -> result<unit> {
         if color.packed_rgba(value) != word || color.packed(value) != word >> 8 ||
             color.parse(color.hex(value))? != value { return err("channel round trip"); }
     }
+    let paint = color.from_rgba(0x143f8580);
+    for space in ["rgb", "RGB-FLOAT", "hsl", "hsv", "lab", "lch", "OkLab", "oklch", "xyz", "lms"] {
+        let c = color.components(paint, space)?;
+        if color.make(space, c.first, c.second, c.third, c.alpha)? != paint {
+            return err("color round trip in " + space);
+        }
+        if c != color.components(paint, space)? { return err("unstable components"); }
+    }
+    let before = color.make("hsl", 350f64, 1f64, 0.5f64, 1f64)?;
+    let after = color.make("hsl", 10f64, 1f64, 0.5f64, 1f64)?;
+    if color.mix(before, after, 0.5f64, "hsl")? != red { return err("hue arc"); }
+    for space in ["rgb", "HSL", "lab", "LCH", "oklab", "oklch"] {
+        let ramp = color.gradient([red, blue, paint, red, blue], space)?;
+        if color.sample(ramp, -1f64)? != red || color.sample(ramp, 0.5f64)? != paint ||
+            color.sample(ramp, 1.25f64)? != blue ||
+            color.sample(ramp, 0.375f64)? != color.mix(blue, paint, 0.5f64, space)? {
+            return err("gradient in " + space);
+        }
+        if let ok(v) = color.sample(ramp, 0f64 / 0f64) { return err("invalid position"); }
+    }
+    for kind in ["prot", "deuter", "trit"] {
+        let simulated = color.simulate(paint, kind)?;
+        if color.packed_rgba(simulated) & 255 != 128 { return err("simulation lost opacity"); }
+    }
+    if let ok(c) = color.components(paint, "hlsa") { return err("invalid space"); }
+    if let ok(c) = color.mix(red, blue, 0.5f64, "rgb-float") { return err("invalid mix"); }
+    if let ok(c) = color.gradient([red], "hsl") { return err("one stop"); }
     ok(())
 }

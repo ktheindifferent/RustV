@@ -40,7 +40,11 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 ### Colors
 
 `core/color.rv` supplies packed RGB and RGBA, hue and lightness edits,
-compositing, brightness and contrast on native, portable and web targets.
+compositing, brightness and contrast. Compile it together with
+`core/color_spaces.rv` and `core/color_gradient.rv` on native, portable
+and web targets. Interpolate RGB before rounding and borrow the other
+endpoint's hue for neutral colors. Keep the numeric precision of the
+D65 matrices to preserve the byte results of earlier SDKs.
 The Rust adapter in `stdlib/modules/color.rs` still exchanges HSL values
 with the parser and palette functions in `pastel`. Preserve hue when
 desaturating. Compare 8-bit RGB and the original alpha for equality.

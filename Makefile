@@ -187,7 +187,7 @@ build/bytes.rs: core/bytes.rv build/rustv0 Makefile
 build/checksum.rs: core/checksum.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
 
-COLOR_SOURCES := core/color.rv
+COLOR_SOURCES := core/color.rv core/color_spaces.rv core/color_gradient.rv
 build/color.rs: $(COLOR_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(COLOR_SOURCES))
 

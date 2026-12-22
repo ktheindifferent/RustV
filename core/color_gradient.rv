@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+use std text as utf8;
+
+struct Gradient(private list<Value> colors, private _Space space);
+
+fn _mixer(text space) -> result<_Space> {
+    // Interpolate RGB channels before rounding to display bytes.
+    let model = match utf8.ascii_lower(space) {
+        "rgb" { _Space::Float }
+        "hsl" { _Space::HSL }
+        "lab" { _Space::Lab }
+        "lch" { _Space::LCh }
+        "oklab" { _Space::OkLab }
+        "oklch" { _Space::OkLCh }
+        _ { return err("unknown interpolation space: " + space); }
+    };
+    ok(model)
+}
+
+fn _lerp(f64 a, f64 b, f64 t) -> f64 { a + t * (b - a) }
+
+// A neutral endpoint takes the other endpoint's hue. Follow the shorter
+// arc across zero, keeping the direct path for an exact half turn.
+fn _arc(f64 left, f64 right, f64 strength, f64 other, f64 threshold, f64 t) -> f64 {
+    let mut a = if strength < threshold { right } else { left };
+    let mut b = if other < threshold { left } else { right };
+    let direct = math.abs64(a - b);
+    if math.abs64(a - (b + 360f64)) < direct { b += 360f64; }
+    else if math.abs64(a + 360f64 - b) < direct { a += 360f64; }
+    _wrap(_lerp(a, b, t), 360f64)
+}
+
+fn _mix(Value left, Value right, f64 t, _Space model) -> Value {
+    let a = _components(left, model);
+    let b = _components(right, model);
+    let mut first = _lerp(a.first, b.first, t);
+    let mut third = _lerp(a.third, b.third, t);
+    if model == _Space::HSL {
+        first = _arc(a.first, b.first, a.second, b.second, 0.0001f64, t);
+    } else if model == _Space::LCh || model == _Space::OkLCh {
+        let limit = if model == _Space::LCh { 0.1f64 } else { 0.0003f64 };
+        third = _arc(a.third, b.third, a.second, b.second, limit, t);
+    }
+    _make(model, first, _lerp(a.second, b.second, t), third, _lerp(a.alpha, b.alpha, t))
+}
+
+fn mix(Value first, Value second, f64 amount, text space) -> result<Value> {
+    if !math.finite64(amount) { return err("expected a finite amount"); }
+    ok(_mix(first, second, _unit(amount), _mixer(space)?))
+}
+
+fn gradient(list<Value> colors, text space) -> result<Gradient> {
+    if list_len(colors) < 2 { return err("expected at least two gradient stops"); }
+    ok(Gradient(colors, _mixer(space)?))
+}
+
+fn sample(Gradient gradient, f64 position) -> result<Value> {
+    if !math.finite64(position) { return err("expected a finite gradient position"); }
+    let t = _unit(position);
+    let last = list_len(gradient.colors) - 1;
+    let span = math.real(last);
+    // Use the original stop positions. Multiplying t by the span can
+    // round to an adjacent stop when the caller samples very close to it.
+    let mut left = 0;
+    let mut right = last;
+    while left < right {
+        let mid = left + (right - left) / 2;
+        if math.real(mid) / span < t { left = mid + 1; }
+        else { right = mid; }
+    }
+    let end = math.real(right) / span;
+    let mut amount = 1f64;
+    if t != end {
+        left = right - 1;
+        let start = math.real(left) / span;
+        amount = _unit((t - start) / (end - start));
+    }
+    ok(_mix(gradient.colors[left], gradient.colors[right], amount, gradient.space))
+}
