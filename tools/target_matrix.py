@@ -88,6 +88,8 @@ def generate(api, worker):
     client = exports("stdlib/modules/http.rs") | exports("stdlib/modules/http_client.rs")
     seeded = {name for source in ("random", "seeded")
               for name, *_ in rustv_exports(ROOT / f"core/{source}.rv")}
+    encodings = {name for source in ("encoding", "encoding_sync")
+                 for name, *_ in rustv_exports(ROOT / f"core/{source}.rv")}
     csv = exports("stdlib/modules/csv_format.rs") | exports("stdlib/modules/csv_typed.rs")
     csv.update(name for name, *_ in rustv_exports(ROOT / "core/csv.rv"))
     console = {"read_line", "write_text", "write_line", "stdin_terminal", "stdout_terminal", "stderr_terminal"}
@@ -122,6 +124,8 @@ def generate(api, worker):
                     or group == "csv" and member not in csv
                     or group == "io" and member not in console):
                 status = status.replace("S", "-").replace("W", "-")
+            if group == "encoding" and member not in encodings:
+                status = status.replace("S", "-")
             if group == "unicode" and member != "from_utf16" and not member.startswith("utf16"):
                 status = status.replace("S", "-")
         elif group == "core":

@@ -161,6 +161,7 @@ macro_rules! embedded_modules {
 embedded_modules! {
     "algorithms" => "",
     "editing" => include_str!("../stdlib/modules/editing_types.rs"),
+    "encoding" => "",
     "geo" => include_str!("../stdlib/modules/geo_types.rs"),
     "graph" => include_str!("../stdlib/modules/graph_types.rs"),
     "grid" => include_str!("../stdlib/modules/grid_types.rs"),
@@ -170,6 +171,9 @@ embedded_modules! {
     "history" => include_str!("../stdlib/modules/history_types.rs"),
     "iter" => include_str!("../stdlib/modules/iter_types.rs"),
     "matrix" => include_str!("../stdlib/modules/matrix_types.rs"),
+    "mqtt" => include_str!("../stdlib/modules/mqtt_types.rs"),
+    "wire" => include_str!("../stdlib/modules/wire_types.rs"),
+    "devices" => include_str!("../stdlib/modules/devices_types.rs"),
     "html" => include_str!("../stdlib/modules/html_types.rs"),
     "webapp" => include_str!("../stdlib/modules/webapp_types.rs"),
     "ui" => include_str!("../stdlib/modules/ui_types.rs"),
@@ -229,6 +233,9 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 inputs.push((Path::new("core/byte_runs.rv"), include_str!("../core/byte_runs.rv")));
                 inputs.push((Path::new("core/byte_segments.rv"), include_str!("../core/byte_segments.rv")));
                 inputs.push((Path::new("core/utf8_decode.rv"), include_str!("../core/utf8_decode.rv")));
+            }
+            if name == "encoding" {
+                inputs.push((Path::new("core/encoding_sync.rv"), include_str!("../core/encoding_sync.rv")));
             }
             if name == "random" {
                 inputs.push((Path::new("core/random_draw.rv"), include_str!("../core/random_draw.rv")));

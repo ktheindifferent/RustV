@@ -15,9 +15,9 @@ GROUPS = {
     "Text and data": ["binary", "bytes", "crypto", "csv", "editing", "encoding", "forms", "hash", "html", "ids", "json", "parquet",
                       "regex", "stats", "syntax", "text", "toml", "unicode", "uuid", "xml"],
     "Files and commands": ["archive", "cli", "docopt", "env", "fs", "glob", "io", "process", "storage", "streams", "terminal"],
-    "Network and repositories": ["git", "http", "lfs", "net", "url", "webapp"],
+    "Network and repositories": ["git", "http", "lfs", "mqtt", "net", "url", "webapp"],
     "Graphics and sound": ["audio", "color", "engine", "geo", "lantern", "layout", "music", "pcm", "qr", "raster", "resample", "sdl", "ui", "wav"],
-    "System integration": ["desktop", "document", "native", "service", "system", "vault"],
+    "System integration": ["desktop", "devices", "document", "native", "service", "system", "vault", "wire"],
 }
 for package, category in GUIDES.items():
     if category not in GROUPS:

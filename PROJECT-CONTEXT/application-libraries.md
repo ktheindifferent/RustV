@@ -31,3 +31,28 @@ Run `python3 tools/contracts.py stdlib.forms stdlib.layout` for malformed submis
 `native/lantern/panel.rv` shares geometry between drawing and hit testing. It uses the comfortable bitmap face at seven logical pixels per scalar, an 18-pixel line, a nine-pixel horizontal inset and nine-pixel endpoint padding for slider thumbs. Mouse clicks use release coordinates. Immediate actions live for one step. Pass changed models back through `ui.replace`. Windowed and browser inputs are normalized before calling `ui.step`.
 
 Run `python3 tools/contracts.py stdlib.ui`. Build the [Lantern SDK](lantern.md), test `examples/lantern/print_studio.rv`, then run it with `RUSTV_LANTERN_REPLAY=examples/lantern/print_studio.json` and a fresh `RUSTV_LANTERN_PREVIEW_FILE`. Expect `Saved Morning ferry / 12 prints` in isolated storage. Use the [web export](../docs/lantern.md#build-a-form-with-a-live-preview) to check the same recording. Rebuild the frontend before regenerating capabilities when a new helper imports a new standard module.
+
+## Sensor and protocol state
+
+Embedded MQTT imports `encoding`. `core/encoding.rv` supplies conversions
+and `core/encoding_sync.rv` supplies the UTF-8 adapters without SDK calls.
+Keep the parser's exclusions and `tools/target_matrix.py` aligned. Embedded
+code excludes digest and decryption APIs. Include `encoding` in the partial
+import list in `Libraries::serial_entry` because native callers can still
+use the rest of the module.
+
+`core/devices.rv` takes explicit clock and input samples. Poll a wrapping
+clock in less than half a cycle to distinguish a wrap from a backwards
+jump. `core/wire.rv` bounds the unfinished COBS or SLIP frame and drops
+an overrun up to the next delimiter. `core/mqtt.rv` separates byte decoding
+from the client session so both run on all targets. MQTT protocol errors
+invalidate the stream. Keep outgoing identifiers until the final receipt.
+Incoming QoS 2 publications wait for PUBREL to prevent duplicate delivery.
+
+Run `build/rustv1 test tests/contracts/stdlib/{devices,wire,mqtt}.rv`.
+Coverage includes repeated wraps, serial split points, damaged frame
+recovery, packet lengths and both directions of a persistent QoS 2 session.
+For interoperability, run a loopback Mosquitto broker on a spare port and
+`build/rustv1 run examples/iot/sensor_node.rv -- 1883` with that port.
+Mosquitto 2.0.21 echoed ADC readings 113, 510 and 913 at QoS 0, 1 and 2.
+The node uses a recorded input sequence and does not access a physical ADC.

@@ -170,6 +170,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`http` · HTTP clients and local servers](api/http.md)
 - [`lfs` · Update a Git LFS checkout](api/lfs.md)
 - [`local_http` · Serve a page on loopback](api/local_http.md)
+- [`mqtt` · Exchange sensor messages with MQTT](api/mqtt.md)
 - [`net` · Connect with TCP, UDP and WebSockets](api/net.md)
 - [`url` · Parse and resolve URLs](api/url.md)
 - [`webapp` · Route requests and decode form data](api/webapp.md)
@@ -195,6 +196,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 
 - [`clock_metrics` · Read Linux clock synchronization](api/clock_metrics.md)
 - [`desktop` · Render and control a desktop form](api/desktop.md)
+- [`devices` · Sample switches, timers and sensors](api/devices.md)
 - [`directory_reader` · Visit a directory in batches](api/directory_reader.md)
 - [`directory_tree` · Traverse a directory tree](api/directory_tree.md)
 - [`document` · Extract text from documents](api/document.md)
@@ -207,3 +209,4 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`vault` · Manage named values in a private vault](api/vault.md)
 - [`volume_metrics` · Find local volumes](api/volume_metrics.md)
 - [`windows_metrics` · Read Windows performance counters](api/windows_metrics.md)
+- [`wire` · Frame a serial stream](api/wire.md)

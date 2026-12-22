@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Delimiter-based serial protocols. Keep only one bounded partial frame
+// between reads. A malformed frame never consumes the next delimiter.
+use std bytes as buf;
+
+const LIMIT = 65535;
+const END = 192;
+const ESC = 219;
+
+copy enum Format {
+    Cobs, Slip
+}
+
+eq struct Decoder(private Format kind, private int limit, private bool checksum,
+    private int budget, private list<int> pending, private bool dropping);
+eq struct Batch(Decoder next, list<bytes> frames, int invalid, int oversized, int corrupt);
+
+fn extend_crc16(int previous, bytes data) -> result<int> {
+    if previous > 65535 {
+        return err("expected a 16-bit checksum");
+    }
+    let mut value = previous;
+    for i in 0..buf.len(data) {
+        value ^= data[i] << 8;
+        for _ in 0..8 {
+            if value & 32768 == 0 {
+                value <<= 1;
+            } else {
+                value = (value << 1 ^ 0x1021) & 65535;
+            }
+        }
+    }
+    ok(value)
+}
+
+fn crc16(bytes data) -> int {
+    let ok(check) = extend_crc16(65535, data) else {
+        return 0;
+    };
+    check
+}
+
+fn _bytes(list<int> data) -> bytes {
+    // Every producer uses a source byte, a bounded run length or a
+    // protocol marker. No external integer list enters this conversion.
+    option_unwrap_or(buf.from_octets(data), b"")
+}
+
+fn _cobs(bytes data) -> bytes {
+    let n = buf.len(data);
+    let mut out = [0];
+    let mut marker = 0;
+    let mut code = 1;
+    for i in 0..n {
+        let b = data[i];
+        if b == 0 {
+            out[marker] = code;
+            marker = list_len(out);
+            push(out, 0);
+            code = 1;
+        } else {
+            push(out, b);
+            code += 1;
+            if code == 255 {
+                out[marker] = 255;
+                if i + 1 == n {
+                    return _bytes(out);
+                }
+                marker = list_len(out);
+                push(out, 0);
+                code = 1;
+            }
+        }
+    }
+    out[marker] = code;
+    _bytes(out)
+}
+
+fn _uncobs(bytes data) -> result<bytes> {
+    let n = buf.len(data);
+    if n == 0 {
+        return err("missing COBS run length");
+    }
+    let mut out = list<int>();
+    let mut i = 0;
+    while i < n {
+        let code = data[i];
+        if code == 0 || code > n - i {
+            return err("invalid COBS run length");
+        }
+        let end = i + code;
+        i += 1;
+        while i < end {
+            let b = data[i];
+            if b == 0 {
+                return err("zero in a COBS run");
+            }
+            push(out, b);
+            i += 1;
+        }
+        if code < 255 && i < n {
+            push(out, 0);
+        }
+    }
+    ok(_bytes(out))
+}
+
+fn _slip(bytes data) -> bytes {
+    let mut out = list<int>();
+    for i in 0..buf.len(data) {
+        let b = data[i];
+        if b == END {
+            push(out, ESC);
+            push(out, 220);
+        } else if b == ESC {
+            push(out, ESC);
+            push(out, 221);
+        } else {
+            push(out, b);
+        }
+    }
+    _bytes(out)
+}
+
+fn _unslip(bytes data) -> result<bytes> {
+    let mut out = list<int>();
+    let mut escaped = false;
+    for i in 0..buf.len(data) {
+        let b = data[i];
+        if escaped {
+            escaped = false;
+            if b == 220 {
+                push(out, END);
+            } else if b == 221 {
+                push(out, ESC);
+            } else {
+                return err("invalid SLIP escape");
+            }
+        } else if b == ESC {
+            escaped = true;
+        } else if b == END {
+            return err("unexpected SLIP delimiter");
+        } else {
+            push(out, b);
+        }
+    }
+    if escaped {
+        return err("unfinished SLIP escape");
+    }
+    ok(_bytes(out))
+}
+
+fn _stuff(Format kind, bytes data) -> bytes {
+    if kind == Format::Cobs {
+        _cobs(data)
+    } else {
+        _slip(data)
+    }
+}
+
+fn _unstuff(Format kind, bytes data) -> result<bytes> {
+    if kind == Format::Cobs {
+        _uncobs(data)
+    } else {
+        _unslip(data)
+    }
+}
+
+fn stuff(Format kind, bytes data) -> result<bytes> {
+    if buf.len(data) > LIMIT {
+        return err("payload exceeds 65535 bytes");
+    }
+    ok(_stuff(kind, data))
+}
+
+fn unstuff(Format kind, bytes data) -> result<bytes> {
+    if buf.len(data) > 2 * LIMIT {
+        return err("encoded packet too large");
+    }
+    let plain = _unstuff(kind, data)?;
+    if buf.len(plain) > LIMIT {
+        return err("decoded payload exceeds 65535 bytes");
+    }
+    ok(plain)
+}
+
+fn frame(Format kind, bytes data, bool checksum) -> result<bytes> {
+    if buf.len(data) > LIMIT {
+        return err("payload exceeds 65535 bytes");
+    }
+    let mut raw = data;
+    if checksum {
+        let crc = crc16(raw);
+        raw = buf.concat(raw, _bytes([crc >> 8, crc & 255]));
+    } else if kind == Format::Slip && buf.len(raw) == 0 {
+        return err("empty SLIP frames are indistinguishable from padding");
+    }
+    let encoded = _stuff(kind, raw);
+    if kind == Format::Cobs {
+        return ok(buf.concat(encoded, hex"00"));
+    }
+    // The leading END lets a receiver drop noise before the packet.
+    ok(buf.concat(hex"c0", buf.concat(encoded, hex"c0")))
+}
+
+fn decoder(Format kind, int limit, bool checksum) -> result<Decoder> {
+    if limit > LIMIT {
+        return err("payload limit exceeds 65535 bytes");
+    }
+    let n = limit + if checksum { 2 } else { 0 };
+    let budget = if kind == Format::Cobs { n + n / 254 + 1 } else { 2 * n };
+    ok(Decoder(kind, limit, checksum, budget, list<int>(), false))
+}
+
+fn pending(Decoder state) -> int {
+    list_len(state.pending)
+}
+
+fn feed(mut Decoder state, bytes data) -> result<Batch> {
+    if buf.len(data) > 1048576 {
+        return err("pass at most one MiB at a time");
+    }
+    let stop = if state.kind == Format::Cobs { 0 } else { END };
+    let mut frames = list<bytes>();
+    let mut invalid = 0;
+    let mut oversized = 0;
+    let mut corrupt = 0;
+    for i in 0..buf.len(data) {
+        let b = data[i];
+        if b != stop {
+            if !state.dropping {
+                if list_len(state.pending) == state.budget {
+                    state.pending = list<int>();
+                    state.dropping = true;
+                } else {
+                    push(state.pending, b);
+                }
+            }
+            continue;
+        }
+        if state.dropping {
+            oversized += 1;
+            state.dropping = false;
+            continue;
+        }
+        if list_len(state.pending) == 0 {
+            continue;
+        }
+        let encoded = _bytes(state.pending);
+        state.pending = list<int>();
+        let ok(plain) = _unstuff(state.kind, encoded) else {
+            invalid += 1;
+            continue;
+        };
+        let n = buf.len(plain);
+        if state.checksum && n < 2 {
+            corrupt += 1;
+            continue;
+        }
+        let size = if state.checksum { n - 2 } else { n };
+        if size > state.limit {
+            oversized += 1;
+            continue;
+        }
+        let packet = plain[0..size];
+        if state.checksum && crc16(packet) != (plain[size] << 8 | plain[size + 1]) {
+            corrupt += 1;
+            continue;
+        }
+        if list_len(frames) == 4096 {
+            return err("read contains more than 4096 frames");
+        }
+        push(frames, packet);
+    }
+    ok(Batch(state, frames, invalid, oversized, corrupt))
+}
+
+fn finish(Decoder state) -> result<unit> {
+    if state.dropping {
+        return err("unterminated oversized packet");
+    }
+    if pending(state) != 0 {
+        return err("unterminated packet");
+    }
+    ok(())
+}

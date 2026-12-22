@@ -730,6 +730,10 @@ impl Parser {
         }
         if self.synchronous {
             match module {
+                "encoding" if matches!(item, "open_aes256_gcm" | "sha1" | "sha1_bucket" | "sha1_parts"
+                    | "sha256" | "sha256_parts" | "Sha1" | "Sha256") => {
+                    return Some(format!("encoding.{item} is unavailable in synchronous modules\n  = only encoding conversions can be embedded"));
+                }
                 "url" if !matches!(item, "ip" | "Ip" | "segment" | "decode_segment") => {
                     return Some(format!("url.{item} is unavailable in synchronous modules\n  = only url.ip, url.Ip, url.segment and url.decode_segment can be embedded"));
                 }

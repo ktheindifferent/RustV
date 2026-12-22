@@ -232,6 +232,18 @@ From the checkout, run the examples directly after `make compiler`. With the por
 | [Movement](examples/movement.rv) | Advance an actor by half a second using Lantern vectors | `build/rustv1 run examples/movement.rv` |
 | [Station report](examples/station_report.rv) | Filter readings, group stations and find missing entries | `build/rustv1 run examples/station_report.rv` |
 
+### Explore the 0.1.0 development SDK
+
+These applications use the compiler and libraries on `main`. Build them from the checkout. For the two graphical examples, use the [Lantern SDK](docs/lantern.md) with its window and drawing support.
+
+| Application | Try it |
+| --- | --- |
+| [Night Ferry](examples/lantern/night_ferry.rv) | Click a beacon to chart a course around the islands. Press Space to visit the nearest reachable beacon. |
+| [Print Studio](examples/lantern/print_studio.rv) | Edit a poster with a mouse or keyboard, change inks and save an edition locally. |
+| [Horizon Press](examples/web/horizon_press.rv) | Run `build/rustv1 run examples/web/horizon_press.rv` with the full SDK, then open the printed address to design a landscape and download its PNG. |
+| [Shape classifier](examples/shape_classifier.rv) | Run `build/rustv1 run examples/shape_classifier.rv -- build/marks.rvn` to train and reload a small network. |
+| [Sensor node](examples/iot/sensor_node.rv) | With an MQTT 3.1.1 broker on a local test port, run `build/rustv1 run examples/iot/sensor_node.rv -- 1883`. The program filters simulated samples, checks serial frames and verifies all three MQTT delivery levels. |
+
 Compare the [sensor output](docs/language.md#fixed-size-arrays) with your results. The [command-line recipes](docs/ports.md) show how to combine programs in a pipeline.
 
 To try the [HTTP server](examples/server.rv), run `rustv run examples/server.rv` with the portable SDK or `build/rustv1 run examples/server.rv` after `make compiler`. It prints a loopback URL with an available port. In another terminal, run `curl` followed by that URL. Expect `Hello from RustV!` and the server to exit after one request. See [loopback HTTP](docs/local-http.md) for the portable package and [Serve a local route](docs/api/http.md#serve-a-local-route) for the full SDK.

@@ -13,6 +13,9 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`cli`](api/cli.md) | Declare arguments, parse native paths, inspect diagnostics and generate [completion scripts](cli.md#declare-the-interface). |
 | [`webapp`](api/webapp.md) | Route by method and path, bind URL-encoded forms, choose media types and parse byte ranges. |
 | [`html`](api/html.md) | Combine escaped text, structured elements, local links and forms into an HTML page. |
+| [`devices`](api/devices.md) | Debounce switches, decode quadrature, keep timers in phase and turn raw readings into calibrated values. |
+| [`wire`](api/wire.md) | Encode COBS and SLIP frames, check CRC-16 and recover after damaged packets. |
+| [`mqtt`](api/mqtt.md) | Encode MQTT 3.1.1 packets and drive a transport-independent client with QoS 0, 1 and 2. |
 | [`forms`](api/forms.md) | Define reusable fields, validate editable drafts and bind submitted values in declaration order. |
 | [`editing`](api/editing.md) | [Move a caret and edit a selection](api/editing.md) with Unicode scalar positions and a size limit. |
 | [`graph`](api/graph.md) | Construct directed or undirected graphs. Find shortest paths, [schedule dependencies](api/graph.md#schedule-dependencies) and [explain cycles](api/graph.md#explain-circular-dependencies). |

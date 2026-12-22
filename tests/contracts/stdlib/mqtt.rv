@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std mqtt as m;
+use std bytes as buf;
+use std text;
+use std encoding;
+
+fn test_mqtt_control_packets() -> result<unit> {
+    let basic = m.Options("rv", true, 60, none(), none(), none());
+    if m.connect(basic)? != hex"100e00044d5154540402003c00027276" ||
+        m.connack(false, 0)? != hex"20020000" ||
+        m.publish(m.Message("a", b"B", 1, false), 7, false)? != hex"3206000161000742" ||
+        m.receipt(m.Kind::PubRel, 567)? != hex"62020237" ||
+        m.subscribe(1, [("a", 2)])? != hex"8206000100016102" ||
+        m.suback(3, [0, 1, 2, 128])? != hex"9006000300010280" ||
+        m.unsubscribe(2, [("#")])? != hex"a2050002000123" {
+        return err("wire constants");
+    }
+    let will = m.Message("status/雪", hex"00ff00", 2, true);
+    let options = m.Options("sensor α", false, 65535, some("jo"), some(hex"ff0080"), some(will));
+    let connected = m.parse(m.connect(options)?)?;
+    let response = m.parse(m.connack(true, 0)?)?;
+    if connected.kind != m.Kind::Connect || connected.connection != some(options) ||
+        response.kind != m.Kind::ConnAck || response.codes != [0] || !response.session_present {
+        return err("connection fields");
+    }
+    for kind in [m.Kind::PubAck, m.Kind::PubRec, m.Kind::PubRel, m.Kind::PubComp, m.Kind::UnsubAck] {
+        let packet = m.parse(m.receipt(kind, 65535)?)?;
+        if packet.kind != kind || packet.id != 65535 {
+            return err("receipt");
+        }
+    }
+    let topics = [("light/+", 1), ("level/#", 2), ("house", 0)];
+    let sub = m.parse(m.subscribe(17, topics)?)?;
+    let ack = m.parse(m.suback(17, [1, 2, 128])?)?;
+    let unsub = m.parse(m.unsubscribe(18, ["a", "b/#"])?)?;
+    if sub.id != 17 || sub.filters != topics || ack.codes != [1, 2, 128] ||
+        unsub.id != 18 || unsub.kind != m.Kind::Unsubscribe ||
+        unsub.filters != [("a", 0), ("b/#", 0)] ||
+        m.parse(m.ping())?.kind != m.Kind::PingReq ||
+        m.parse(m.pong())?.kind != m.Kind::PingResp ||
+        m.parse(m.disconnect())?.kind != m.Kind::Disconnect {
+        return err("subscription and flow");
+    }
+    ok(())
+}
+
+fn test_mqtt_topic_filters() -> result<unit> {
+    for (pattern, name, expected) in [
+        ("#", "plain", true), ("#", "$SYS/count", false), ("+/x", "$SYS/x", false),
+        ("$SYS/#", "$SYS/clients", true), ("+/+", "/a", true), ("/+", "/a", true),
+        ("a/+", "a", false), ("a/+", "a/", true), ("a/#", "a", true),
+        ("a/#", "a/", true), ("a/#", "A", false), ("a/+/b", "a//b", true),
+        ("a/+/b", "a/b", false), ("+/+/+", "a/雪/b", true)
+    ] {
+        if m.topic_matches(pattern, name)? != expected {
+            return err(f"filter {pattern} {name}");
+        }
+    }
+    for bad in ["", "a#b", "+b", "a/+/c#", "#/a", "a/#/b", "a/+b"] {
+        if is_ok(m.topic_matches(bad, "a")) || is_ok(m.subscribe(9, [(bad, 0)])) {
+            return err(f"bad filter {bad}");
+        }
+    }
+    let nul = option_ok_or(text.from_codepoint(0), "null")?;
+    for bad in ["", "a/+", "#", "a" + nul + "d", text.repeat("é", 32768)] {
+        if is_ok(m.publish(m.Message(bad, b"", 0, false), 0, false)) {
+            return err("bad topic name");
+        }
+    }
+    ok(())
+}
+
+fn test_mqtt_partial_packets() -> result<unit> {
+    let packet = m.Message("home/hall", hex"00ff", 2, true);
+    let data = m.publish(packet, 32768, true)?;
+    let stream = buf.join([m.ping(), data, m.receipt(m.Kind::PubAck, 10)?, m.disconnect()], b"");
+    let n = buf.len(stream);
+    let initial = m.decoder(32)?;
+    for i in 0..(n + 1) {
+        let a = m.feed(initial, stream[0..i])?;
+        let b = m.feed(a.next, stream[i..])?;
+        let mut items = a.packets;
+        list_extend(items, b.packets);
+        m.finish(b.next)?;
+        if list_len(items) != 4 || items[0].kind != m.Kind::PingReq ||
+            items[1].message != some(packet) || !items[1].duplicate || items[1].id != 32768 ||
+            items[2].kind != m.Kind::PubAck || items[3].kind != m.Kind::Disconnect {
+            return err(f"split at {i}");
+        }
+    }
+    for length in [0, 1, 124, 125, 16380, 16381, 65536] {
+        let payload = option_ok_or(buf.from_octets([170; length]), "payload")?;
+        let expected = m.Message("a", payload, 0, false);
+        let raw = m.publish(expected, 0, false)?;
+        let mut state = m.decoder(length + 3)?;
+        let mut offset = 0;
+        let mut count = 0;
+        while offset < buf.len(raw) {
+            let mut end = offset + 509;
+            if end > buf.len(raw) { end = buf.len(raw); }
+            let part = m.feed(state, raw[offset..end])?;
+            for item in part.packets {
+                if item.message != some(expected) { return err("fragmented data"); }
+                count += 1;
+            }
+            state = part.next;
+            offset = end;
+        }
+        m.finish(state)?;
+        if count != 1 || is_ok(m.feed(m.decoder(length + 2)?, raw)) {
+            return err("length and bound");
+        }
+    }
+    ok(())
+}
+
+fn test_mqtt_rejections() -> result<unit> {
+    for bad in [b"", hex"0000", hex"f000", hex"c100", hex"c08000", hex"c00100",
+        hex"c000d000", hex"108080808000", hex"3012", hex"3003000161ff",
+        hex"30030001ff", hex"3003000100", hex"3003000123", hex"32050001410000",
+        hex"320400014100", hex"3803000161", hex"3603000161", hex"60020001",
+        hex"40020000", hex"82020001", hex"8206000100016103", hex"9003000181",
+        hex"20020104", hex"20020200", hex"20020006", hex"100c00044d5154540400003c0000",
+        hex"100c00044d5154540403003c0000", hex"100c00044d5154540442003c0000",
+        hex"100c00044d515454043a003c0000", hex"100c00044d5154540502003c0000"] {
+        if is_ok(m.parse(bad)) {
+            return err("accepted malformed packet");
+        }
+    }
+    for i in 1..16 {
+        let connect = m.connect(m.Options("rv", true, 30, none(), none(), none()))?;
+        if is_ok(m.finish(m.feed(m.decoder(64)?, connect[0..i])?.next)) {
+            return err("truncated connection");
+        }
+    }
+    if is_ok(m.decoder(1048577)) || is_ok(m.receipt(m.Kind::Publish, 1)) ||
+        is_ok(m.connack(true, 4)) || is_ok(m.connack(false, 6)) ||
+        is_ok(m.publish(m.Message("x", b"", 0, false), 1, false)) ||
+        is_ok(m.publish(m.Message("x", b"", 0, false), 0, true)) ||
+        is_ok(m.publish(m.Message("x", b"", 1, true), 0, true)) ||
+        is_ok(m.publish(m.Message("x", b"", 3, true), 3, true)) ||
+        is_ok(m.subscribe(1, list<(text, int)>())) || is_ok(m.suback(7, [127])) ||
+        is_ok(m.connect(m.Options("", false, 10, none(), none(), none()))) ||
+        is_ok(m.connect(m.Options("x", true, 70000, none(), none(), none()))) ||
+        is_ok(m.connect(m.Options("x", true, 10, none(), some(b"x"), none()))) {
+        return err("invalid outbound message");
+    }
+    ok(())
+}
+
+fn mqtt_open(bool clean, int keep) -> result<m.Client> {
+    let opening = m.start(m.Options("node", clean, keep, none(), none(), none()), 1000)?;
+    let ack = m.parse(m.connack(false, 0)?)?;
+    ok(m.receive(opening.client, ack, 1001)?.client)
+}
+
+fn test_mqtt_client_lifecycle() -> result<unit> {
+    let settings = m.Options("node", true, 10, none(), none(), none());
+    let opening = m.start(settings, 1000)?;
+    if opening.writes != [m.connect(settings)?] || m.phase(opening.client) != m.Phase::Connecting ||
+        is_ok(m.advance(opening.client, 1001)) ||
+        is_ok(m.receive(opening.client, m.parse(m.connack(false, 4)?)?, 1001)) ||
+        is_ok(m.receive(opening.client, m.parse(m.connack(true, 0)?)?, 1001)) ||
+        is_ok(m.receive(opening.client, m.parse(m.pong())?, 1001)) {
+        return err("opening handshake");
+    }
+    let client = mqtt_open(true, 10)?;
+    let sub = m.watch(client, [("a/+", 1), ("b/#", 2)], 1100)?;
+    let id = sub.issued;
+    if m.phase(client) != m.Phase::Online || id == 0 || m.in_flight(sub.client) != (1, 0) ||
+        is_ok(m.receive(sub.client, m.parse(m.suback(id, [1])?)?, 1110)) ||
+        is_ok(m.receive(sub.client, m.parse(m.suback(id, [2, 2])?)?, 1110)) ||
+        is_ok(m.receive(sub.client, m.parse(m.receipt(m.Kind::PubAck, id)?)?, 1110)) ||
+        is_ok(m.receive(client, m.parse(m.pong())?, 1110)) {
+        return err("subscription correlation");
+    }
+    let confirmed = m.receive(sub.client, m.parse(m.suback(id, [0, 128])?)?, 1111)?;
+    let remove = m.unwatch(confirmed.client, ["a/+"], 1200)?;
+    let ack = m.parse(m.receipt(m.Kind::UnsubAck, remove.issued)?)?;
+    let idle = m.receive(remove.client, ack, 1202)?;
+    if confirmed.completed != id || remove.issued == id || idle.completed != remove.issued ||
+        m.in_flight(idle.client) != (0, 0) || is_ok(m.receive(idle.client, ack, 1203)) ||
+        is_ok(m.advance(idle.client, 1201)) || list_len(m.advance(idle.client, 11199)?.writes) != 0 {
+        return err("completion and idle time");
+    }
+    let ping = m.advance(idle.client, 11200)?;
+    if ping.writes != [m.ping()] || list_len(m.advance(ping.client, 21199)?.writes) != 0 ||
+        is_ok(m.advance(ping.client, 21200)) || list_len(m.advance(mqtt_open(true, 0)?, ~0)?.writes) != 0 {
+        return err("keep alive");
+    }
+    let ready = m.receive(ping.client, m.parse(m.pong())?, 11201)?;
+    let closed = m.stop(ready.client, 11202)?;
+    if closed.writes != [m.disconnect()] || m.phase(closed.client) != m.Phase::Closed ||
+        is_ok(m.watch(closed.client, [("x", 0)], 11203)) {
+        return err("disconnect");
+    }
+    ok(())
+}
+
+fn test_mqtt_qos_and_resume() -> result<unit> {
+    let state = mqtt_open(false, 30)?;
+    let zero = m.Message("sensor", b"0", 0, false);
+    let one = m.Message("sensor", b"1", 1, true);
+    let two = m.Message("sensor", b"2", 2, false);
+    let push0 = m.send(state, zero, 1200)?;
+    let push1 = m.send(push0.client, one, 1201)?;
+    let push2 = m.send(push1.client, two, 1202)?;
+    if push0.issued != 0 || push1.issued == 0 || push2.issued == push1.issued ||
+        m.in_flight(push2.client) != (2, 0) {
+        return err("publishing");
+    }
+    let rec = m.parse(m.receipt(m.Kind::PubRec, push2.issued)?)?;
+    let stage = m.receive(push2.client, rec, 1204)?;
+    let repeat_stage = m.receive(stage.client, rec, 1205)?;
+    if stage.completed != 0 || stage.writes != [m.receipt(m.Kind::PubRel, push2.issued)?] ||
+        repeat_stage.writes != stage.writes {
+        return err("PUBREC retry");
+    }
+    let incoming = m.parse(m.publish(two, 7, false)?)?;
+    let delayed = m.receive(repeat_stage.client, incoming, 1210)?;
+    let duplicate = m.receive(delayed.client, m.parse(m.publish(two, 7, true)?)?, 1211)?;
+    if list_len(delayed.deliveries) != 0 || delayed.writes != [m.receipt(m.Kind::PubRec, 7)?] ||
+        duplicate.writes != delayed.writes || m.in_flight(duplicate.client) != (2, 1) ||
+        is_ok(m.receive(duplicate.client, m.parse(m.publish(one, 7, false)?)?, 1212)) {
+        return err("deferred incoming publication");
+    }
+    let restored = m.reconnect(duplicate.client, 2000)?;
+    let resume = m.receive(restored.client, m.parse(m.connack(true, 0)?)?, 2010)?;
+    if resume.writes != [m.publish(one, push1.issued, true)?, m.receipt(m.Kind::PubRel, push2.issued)?] ||
+        m.in_flight(resume.client) != (2, 1) {
+        return err("persistent retry order");
+    }
+    let rel = m.parse(m.receipt(m.Kind::PubRel, 7)?)?;
+    let released = m.receive(resume.client, rel, 2011)?;
+    let twice = m.receive(released.client, rel, 2012)?;
+    if released.deliveries != [two] || released.writes != [m.receipt(m.Kind::PubComp, 7)?] ||
+        list_len(twice.deliveries) != 0 || twice.writes != released.writes {
+        return err("QoS 2 duplicate release");
+    }
+    let comp = m.receive(twice.client, m.parse(m.receipt(m.Kind::PubComp, push2.issued)?)?, 2013)?;
+    let ack = m.receive(comp.client, m.parse(m.receipt(m.Kind::PubAck, push1.issued)?)?, 2014)?;
+    let normal = m.receive(ack.client, m.parse(m.publish(one, 4, false)?)?, 2015)?;
+    let direct = m.receive(normal.client, m.parse(m.publish(zero, 0, false)?)?, 2016)?;
+    if comp.completed != push2.issued || ack.completed != push1.issued ||
+        m.in_flight(ack.client) != (0, 0) || normal.writes != [m.receipt(m.Kind::PubAck, 4)?] ||
+        normal.deliveries != [one] || list_len(direct.writes) != 0 || direct.deliveries != [zero] {
+        return err("completion and immediate delivery");
+    }
+    let lost = m.receive(restored.client, m.parse(m.connack(false, 0)?)?, 2010)?;
+    let transient = m.send(mqtt_open(true, 3)?, two, 1203)?;
+    let fresh = m.reconnect(transient.client, 2204)?;
+    if m.in_flight(lost.client) != (2, 0) || m.in_flight(fresh.client) != (0, 0) {
+        return err("clean and persistent session boundaries");
+    }
+    ok(())
+}
+
+fn test_mqtt_backpressure() -> result<unit> {
+    let value = m.Message("a", b"sample", 1, false);
+    let mut client = mqtt_open(false, 0)?;
+    for i in 0..256 {
+        let step = m.send(client, value, 1001 + i)?;
+        if step.issued != i + 1 {
+            return err("identifier allocation");
+        }
+        client = step.client;
+    }
+    if is_ok(m.send(client, value, 1400)) || is_ok(m.watch(client, [("#", 0)], 1400)) {
+        return err("outgoing bound");
+    }
+    let ack = m.parse(m.receipt(m.Kind::PubAck, 1)?)?;
+    let next = m.receive(client, ack, 1500)?;
+    if m.send(next.client, value, 1501)?.issued != 257 || m.in_flight(client) != (256, 0) {
+        return err("resumed capacity and snapshot isolation");
+    }
+    ok(())
+}
+
+fn test_mqtt_telemetry_conversions() -> result<unit> {
+    let raw = encoding.bytes("A\0雪🦀");
+    let value = m.Message("station/北", raw, 1, false);
+    let packet = m.parse(m.publish(value, 42, false)?)?;
+    let got = option_ok_or(packet.message, "missing message")?;
+    if encoding.text(got.payload)? != "A\0雪🦀" ||
+        encoding.decode64(encoding.base64(got.payload))? != raw ||
+        encoding.unhex(encoding.hex_upper(raw))? != raw ||
+        encoding.read_uint_le(encoding.uint_le(60000, 2)?, 0, 2) != some(60000) ||
+        encoding.read_uint_be(encoding.uint_be(60000, 2)?, 0, 2) != some(60000) ||
+        encoding.decode_utf16(hex"ea96", true, 3) != some("雪") ||
+        is_ok(encoding.text(hex"edb080")) || is_ok(encoding.text(hex"ab")) {
+        return err("conversion mismatch");
+    }
+    ok(())
+}

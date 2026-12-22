@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run against a local MQTT 3.1.1 broker. The only argument is its loopback
+// port. An ADC trace stands in for the board and traverses a serial frame
+// before publication. The client subscribes to its own data for verification.
+use std devices;
+use std wire;
+use std mqtt;
+use std encoding;
+use std json;
+use std net;
+use std time;
+
+const TOPIC = "rustv/demo/probe/light";
+json struct Sample(int sequence, int raw, int microvolts, int pwm);
+struct Station(mqtt.Client client, mqtt.Decoder decoder, list<mqtt.Message> messages);
+
+fn reading(int number, list<int> samples) -> result<bytes> {
+    let mut filter = devices.window(5)?;
+    for raw in samples {
+        filter = devices.observe(filter, raw)?;
+    }
+    let stats = option_ok_or(devices.summarize(filter), "empty ADC window")?;
+    let raw = stats.median;
+    let uv = devices.voltage(raw, 10, 5000000)?;
+    let duty = devices.scale(raw, 0, 1023, 10000, 0)?;
+    let record = Sample(number, raw, uv, devices.pwm(duty, 8)?);
+    let payload = encoding.bytes(json.encode_record(record)?);
+    let frame = wire.frame(wire.Format::Cobs, payload, true)?;
+    let serial = wire.decoder(wire.Format::Cobs, 256, true)?;
+    let first = wire.feed(serial, frame[0..3])?;
+    let last = wire.feed(first.next, frame[3..])?;
+    wire.finish(last.next)?;
+    option_ok_or(list_first(last.frames), "invalid serial reading")
+}
+
+fn flush(net.Connection link, mqtt.Step step) -> result<unit> {
+    for data in step.writes {
+        net.tcp_write(link, data, 3000)?;
+    }
+    ok(())
+}
+
+fn exchange(net.Connection link, mut mqtt.Decoder decoder, mqtt.Step action, int expected) -> result<Station> {
+    flush(link, action)?;
+    let mut client = action.client;
+    let mut messages = list<mqtt.Message>();
+    let start = time.monotonic_ms();
+    // A subscription delivery can arrive before our own acknowledgement.
+    // Wait for both directions of the exchange without assuming packet order.
+    loop {
+        if mqtt.phase(client) == mqtt.Phase::Online && mqtt.in_flight(client) == (0, 0) &&
+            list_len(messages) >= expected {
+            break;
+        }
+        if time.monotonic_ms() - start > 5000 {
+            return err("broker response deadline expired");
+        }
+        let some(data) = net.tcp_read(link, 512, 1000)? else {
+            let idle = mqtt.advance(client, time.monotonic_ms())?;
+            flush(link, idle)?;
+            client = idle.client;
+            continue;
+        };
+        if data == b"" { return err("broker closed the connection"); }
+        let batch = mqtt.feed(decoder, data)?;
+        decoder = batch.next;
+        for packet in batch.packets {
+            if packet.kind == mqtt.Kind::SubAck && packet.codes != [2] {
+                return err("this demonstration requires QoS 2");
+            }
+            let step = mqtt.receive(client, packet, time.monotonic_ms())?;
+            flush(link, step)?;
+            list_extend(messages, step.deliveries);
+            client = step.client;
+        }
+    }
+    ok(Station(client, decoder, messages))
+}
+
+fn run_probe(net.Connection link) -> result<unit> {
+    let options = mqtt.Options("rustvLightProbe", true, 30, none(), none(), none());
+    let start = mqtt.start(options, time.monotonic_ms())?;
+    let connected = exchange(link, mqtt.decoder(4096)?, start, 0)?;
+    let subscribe = mqtt.watch(connected.client, [(TOPIC, 2)], time.monotonic_ms())?;
+    let mut state = exchange(link, connected.decoder, subscribe, 0)?;
+    for qos, trace in [[111, 115, 900, 110, 113], [501, 509, 510, 512, 514], [911, 0, 913, 915, 918]] {
+        let payload = reading(qos + 1, trace)?;
+        let message = mqtt.Message(TOPIC, payload, qos, false);
+        let next = mqtt.send(state.client, message, time.monotonic_ms())?;
+        state = exchange(link, state.decoder, next, 1)?;
+        if state.messages != [message] { return err("unexpected broker echo"); }
+        let received: Sample = json.decode_bytes(state.messages[0].payload)?;
+        print(f"QoS {qos}   ADC {received.raw}   {received.microvolts} uV   PWM {received.pwm}");
+    }
+    let unsubscribe = mqtt.unwatch(state.client, [TOPIC], time.monotonic_ms())?;
+    state = exchange(link, state.decoder, unsubscribe, 0)?;
+    mqtt.finish(state.decoder)?;
+    flush(link, mqtt.stop(state.client, time.monotonic_ms())?)?;
+    net.tcp_finish(link, 3000)
+}
+
+fn main() -> result<unit> {
+    let mut port = 1883;
+    if let some(arg) = list_first(args()) {
+        port = parse_int(path_text(arg)?)?;
+        if port == 0 || port > 65535 { return err("invalid port"); }
+    }
+    let link = net.tcp_connect("127.0.0.1:" + int_text(port), 3000)?;
+    let status = run_probe(link);
+    net.tcp_close(link);
+    status
+}

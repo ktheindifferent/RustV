@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std wire as s;
+use std bytes as buf;
+
+fn test_wire_vectors() -> result<unit> {
+    let cobs = s.Format::Cobs;
+    let slip = s.Format::Slip;
+    if s.crc16(b"123456789") != 0x29b1 || s.crc16(b"") != 65535 ||
+        s.extend_crc16(s.crc16(b"1234"), b"56789")? != 0x29b1 ||
+        is_ok(s.extend_crc16(65536, b"")) ||
+        s.stuff(cobs, b"")? != hex"01" || s.stuff(cobs, hex"00")? != hex"0101" ||
+        s.stuff(cobs, hex"0000")? != hex"010101" ||
+        s.stuff(cobs, hex"11220033")? != hex"0311220233" ||
+        s.frame(cobs, hex"11220033", false)? != hex"031122023300" ||
+        s.stuff(slip, hex"c0db0001")? != hex"dbdcdbdd0001" ||
+        s.frame(slip, hex"c0db0001", false)? != hex"c0dbdcdbdd0001c0" ||
+        s.frame(slip, b"123456789", true)? != hex"c031323334353637383929b1c0" ||
+        is_ok(s.frame(slip, b"", false)) {
+        return err("checksum and framing vectors");
+    }
+    for malformed in [b"", hex"00", hex"021103", hex"0200", hex"ff1234"] {
+        if is_ok(s.unstuff(cobs, malformed)) {
+            return err("bad COBS run");
+        }
+    }
+    for malformed in [hex"db", hex"11db", hex"dbdb", hex"dbc0", hex"c0"] {
+        if is_ok(s.unstuff(slip, malformed)) {
+            return err("bad SLIP escape");
+        }
+    }
+    ok(())
+}
+
+fn test_wire_roundtrip_and_chunking() -> result<unit> {
+    let mut octets = list<int>();
+    for i in 0..256 { push(octets, i); }
+    let all = option_ok_or(buf.from_octets(octets), "bytes")?;
+    let run = all[1..255];
+    let full = buf.concat(hex"ff", run);
+    if s.stuff(s.Format::Cobs, run)? != full ||
+        s.unstuff(s.Format::Cobs, buf.concat(full, hex"01"))? != run ||
+        s.stuff(s.Format::Cobs, buf.concat(run, hex"00"))? != buf.concat(full, hex"0101") {
+        return err("254-byte run boundary");
+    }
+    for protocol in [s.Format::Cobs, s.Format::Slip] {
+        for value in [all, run, buf.concat(run, run), buf.concat(all, all), hex"c0db00", b""] {
+            if s.unstuff(protocol, s.stuff(protocol, value)?)? != value {
+                return err("roundtrip");
+            }
+        }
+        let first = s.frame(protocol, all, true)?;
+        let second = s.frame(protocol, b"", true)?;
+        let stream = buf.concat(first, second);
+        let n = buf.len(stream);
+        let initial = s.decoder(protocol, 256, true)?;
+        for i in 0..(n + 1) {
+            let a = s.feed(initial, stream[0..i])?;
+            let b = s.feed(a.next, stream[i..n])?;
+            let mut packets = a.frames;
+            for item in b.frames {
+                push(packets, item);
+            }
+            if packets != [all, b""] || a.invalid + a.oversized + a.corrupt != 0 ||
+                b.invalid + b.oversized + b.corrupt != 0 || s.pending(b.next) != 0 {
+                return err(f"partition {i}");
+            }
+            s.finish(b.next)?;
+        }
+        let mut state = initial;
+        let mut count = 0;
+        for i in 0..n {
+            let batch = s.feed(state, stream[i..(i + 1)])?;
+            count += list_len(batch.frames);
+            state = batch.next;
+        }
+        if count != 2 {
+            return err("single byte reads");
+        }
+        s.finish(state)?;
+    }
+    ok(())
+}
+
+fn test_wire_recovery() -> result<unit> {
+    for protocol in [s.Format::Cobs, s.Format::Slip] {
+        let initial = s.decoder(protocol, 3, true)?;
+        let valid = s.frame(protocol, b"abc", true)?;
+        let truncated = s.feed(initial, valid[0..(buf.len(valid) - 1)])?;
+        if is_ok(s.finish(truncated.next)) || s.pending(truncated.next) == 0 {
+            return err("truncated packet");
+        }
+        let garbage = if protocol == s.Format::Cobs {
+            hex"000405000003ff0100"
+        } else {
+            hex"c0db33c0c0ff01c0"
+        };
+        let rejected = s.feed(initial, buf.concat(garbage, valid))?;
+        if rejected.frames != [b"abc"] || rejected.invalid != 1 || rejected.corrupt != 1 ||
+            rejected.oversized != 0 {
+            return err("discard malformed frames and resume");
+        }
+        let large = s.frame(protocol, b"more than three bytes", true)?;
+        let half = s.feed(initial, large[0..15])?;
+        if s.pending(half.next) != 0 || is_ok(s.finish(half.next)) {
+            return err("bounded pending buffer");
+        }
+        let recovered = s.feed(half.next, buf.concat(large[15..], valid))?;
+        if recovered.oversized != 1 || recovered.corrupt + recovered.invalid != 0 ||
+            recovered.frames != [b"abc"] {
+            return err("oversized recovery");
+        }
+    }
+    let capacity = option_ok_or(buf.from_octets([1; 65535]), "maximum payload")?;
+    let encoded = s.frame(s.Format::Cobs, capacity, true)?;
+    let full = s.feed(s.decoder(s.Format::Cobs, 65535, true)?, encoded)?;
+    if full.frames != [capacity] || is_ok(s.frame(s.Format::Cobs, buf.concat(capacity, hex"00"), true)) ||
+        is_ok(s.decoder(s.Format::Slip, 65536, true)) {
+        return err("packet limit");
+    }
+    ok(())
+}

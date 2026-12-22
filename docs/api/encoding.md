@@ -2,6 +2,8 @@
 
 Choose a representation at the edge of your program. Keep raw data as [bytes](bytes.md) between conversions. For incremental BLAKE3 digests, see [hashing streams](hash.md).
 
+[Synchronous modules](../embedded.md#scope) can use the UTF-8, UTF-16, integer, hexadecimal and Base64 conversions. Digests and authenticated decryption require other targets.
+
 ## Send text through a binary field
 
 Encode text as UTF-8 before turning the bytes into Base64 or hexadecimal. Both paths below round-trip the same non-ASCII value. The printed hex strings differ only in letter case.

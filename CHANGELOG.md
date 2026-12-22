@@ -8,6 +8,8 @@
 
 ### Added
 
+- [Device controls](docs/api/devices.md) handle wrapping timers, switches, encoders and calibrated sensor readings. [Serial framing](docs/api/wire.md) adds COBS, SLIP and CRC-16. Synchronous modules gain [encoding conversions](docs/api/encoding.md) for UTF-8, UTF-16, integers, Base64 and hex. The [MQTT 3.1.1 client](docs/api/mqtt.md) supports all three delivery levels, keepalive and in-memory session replay. A [sensor node](examples/iot/sensor_node.rv) combines them over loopback TCP.
+
 - [Web applications](docs/api/webapp.md) can route requests, bind form data and negotiate content. [HTML](docs/api/html.md) renders pages from the same field definitions as Lantern. The [HTTP server](docs/api/http.md#dispatch-a-request) adds JSON, forms, conditional responses and byte ranges. Try [Horizon Press](examples/web/horizon_press.rv) to design a print in a browser and retrieve the proof as PNG or JSON.
 
 - [Form models](docs/api/forms.md) share field definitions and validation between editable drafts and complete submissions. [Layout](docs/api/layout.md) divides panels into weighted tracks, wraps items and finds the visible rows in a scrolling list. [UI panels](docs/api/ui.md) handle keyboard focus, text selection, pointer capture and submit or reset actions. [Print Studio](examples/lantern/print_studio.rv) demonstrates the [Lantern controls](docs/api/lantern.md#edit-a-form-in-a-window) with live previews and local saves.

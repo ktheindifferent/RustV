@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std devices as d;
+
+fn test_devices_scheduling_and_wrap() -> result<unit> {
+    if d.elapsed(0xffffffff, 4) != 5 || d.elapsed(0xfffffffffffffffe, 2) != 4 ||
+        d.elapsed(0x100000000, 0x100000027) != 39 ||
+        is_ok(d.timer(0, 0, true)) || is_ok(d.timer(0, 0x80000000, false)) {
+        return err("counter arithmetic");
+    }
+    let once = d.timer(0xfffffff8, 10, false)?;
+    let before = d.poll(once, 1)?;
+    let fired = d.poll(before.timer, 6)?;
+    let done = d.poll(fired.timer, 8)?;
+    if before.count != 0 || before.remaining != some(1) || fired.count != 1 ||
+        fired.remaining != none() || done.count != 0 ||
+        d.poll(d.restart(done.timer, 20), 30)?.count != 1 ||
+        is_ok(d.poll(once, 0xfffffff7)) || is_ok(d.poll(once, 0x7ffffff8)) {
+        return err("one-shot timer");
+    }
+    // Uneven polls cross multiple wraps. Compare with an unbounded clock.
+    for interval in [1, 7, 200, 0x7fffffff] {
+        let mut state = d.timer(0xffffff21, interval, true)?;
+        let mut time = 0;
+        let mut total = 0;
+        for i in 0..512 {
+            time += (i * 1999999 + 17) % 0x80000000;
+            let event = d.poll(state, (0xffffff21 + time) & 0xffffffff)?;
+            total += event.count;
+            state = event.timer;
+            if total != time / interval || event.remaining != some(interval - time % interval) {
+                return err(f"drift {interval} after {i}");
+            }
+        }
+    }
+    ok(())
+}
+
+fn test_devices_switches() -> result<unit> {
+    let mut state = d.button(0xfffffff8, true, true, 5)?;
+    for (now, high, press, release, down, length) in [
+        (0xfffffff9, false, false, false, false, 0),
+        (0xfffffffb, true, false, false, false, 0),
+        (0xfffffffc, false, false, false, false, 0),
+        (0, false, false, false, false, 0),
+        (1, false, true, false, true, 0),
+        (9, true, false, false, true, 8),
+        (10, false, false, false, true, 9),
+        (17, true, false, false, true, 16),
+        (22, true, false, true, false, 21),
+        (23, true, false, false, false, 0)
+    ] {
+        let event = d.sample(state, now, high)?;
+        if event.pressed != press || event.released != release || event.down != down ||
+            event.duration != length {
+            return err(f"button {now}");
+        }
+        state = event.button;
+    }
+    let instant = d.sample(d.button(12, false, false, 0)?, 12, true)?;
+    if !instant.pressed || !instant.down || is_ok(d.sample(state, 21, true)) ||
+        is_ok(d.button(0, true, false, 0x80000000)) {
+        return err("active high / bad time");
+    }
+    let mut held = d.button(0, true, false, 0)?;
+    for now in [0x70000000, 0xe0000000, 0x50000000] {
+        held = d.sample(held, now, true)?.button;
+    }
+    if d.sample(held, 0x50000001, false)?.duration != 0xffffffff {
+        return err("long hold should saturate");
+    }
+    let mut on = false;
+    for (raw, expected) in [(19, false), (20, true), (15, true), (10, false), (11, false)] {
+        on = d.hysteresis(on, raw, 10, 20)?;
+        if on != expected {
+            return err("hysteresis");
+        }
+    }
+    if is_ok(d.hysteresis(true, 9, 10, 10)) {
+        return err("invalid thresholds");
+    }
+    ok(())
+}
+
+fn test_devices_encoder() -> result<unit> {
+    for edges in [1, 2, 4] {
+        let mut channel = d.encoder(false, false, edges)?;
+        let mut steps = 0;
+        for phase in [1, 3, 2, 0, 0] {
+            let event = d.rotate(channel, phase & 2 != 0, phase & 1 != 0);
+            channel = event.encoder;
+            if event.missed || event.turn == d.Turn::Reverse {
+                return err("forward");
+            }
+            if event.turn == d.Turn::Forward {
+                steps += 1;
+            }
+        }
+        if steps != 4 / edges {
+            return err("resolution");
+        }
+        // A bounce at the midpoint cancels out.
+        for phase in [2, 3, 2, 3, 1, 0] {
+            let event = d.rotate(channel, phase & 2 != 0, phase & 1 != 0);
+            channel = event.encoder;
+            if event.turn == d.Turn::Reverse {
+                steps -= 1;
+            } else if event.turn == d.Turn::Forward {
+                steps += 1;
+            }
+        }
+        let skip = d.rotate(channel, true, true);
+        if steps != 0 || !skip.missed || skip.turn != d.Turn::Still ||
+            d.rotate(skip.encoder, true, true).missed {
+            return err("missed transition");
+        }
+    }
+    if is_ok(d.encoder(true, true, 3)) {
+        return err("bad resolution");
+    }
+    ok(())
+}
+
+fn test_devices_calibration_and_filtering() -> result<unit> {
+    let top = 0xffffffff;
+    if d.voltage(512, 10, 5000000)? != 2502444 || d.voltage(top, 32, top)? != top ||
+        d.pwm(5000, 8)? != 128 || d.pwm(10000, 16)? != 65535 ||
+        is_ok(d.pwm(10001, 8)) || is_ok(d.pwm(50, 0)) || is_ok(d.voltage(1024, 10, 5000000)) ||
+        is_ok(d.voltage(0, 8, 0)) || is_ok(d.scale(10, 0, 0, 10, 20)) {
+        return err("converter limits");
+    }
+    let response = d.calibration([(30, 500), (200, 160), (300, 360)])?;
+    if d.convert(response, 0) != 500 || d.convert(response, 75) != 410 ||
+        d.convert(response, 200) != 160 || d.convert(response, 255) != 270 ||
+        d.convert(response, ~0) != 360 || is_ok(d.calibration([(1, 1), (1, 2)])) ||
+        is_ok(d.calibration([(2, 1), (1, 2)])) {
+        return err("piecewise calibration");
+    }
+    for i in 0..1024 {
+        let mapped = d.scale(i, 0, 1023, 0, 255)?;
+        if mapped != d.scale(i, 1023, 0, 255, 0)? ||
+            d.scale(top - i, 0, top, top, 0)? != i ||
+            d.scale(i, 0, 1023, 0, 1023)? != i {
+            return err(f"mapping {i}");
+        }
+    }
+    let mut state = d.window(4)?;
+    if is_some(d.average(state)) || is_some(d.summarize(state)) || is_ok(d.window(0)) ||
+        is_ok(d.window(4097)) || is_ok(d.observe(state, top + 1)) {
+        return err("filter bounds");
+    }
+    for reading in [12, 2, 90, 3, 4] {
+        state = d.observe(state, reading)?;
+    }
+    let stats = option_ok_or(d.summarize(state), "missing samples")?;
+    if stats.minimum != 2 || stats.maximum != 90 || stats.mean != 25 ||
+        stats.median != 4 || stats.count != 4 || d.average(state) != some(25) ||
+        d.average(d.observe(state, 11)?) != some(27) {
+        return err("window order and statistics");
+    }
+    ok(())
+}

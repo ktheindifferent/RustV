@@ -342,6 +342,94 @@ A `webapp.RangeKind kind` and byte offsets `int start` and `int end`. The end is
 
 A fragment built with [HTML functions](api/html.md). Use `html.render` when writing its contents to a file or HTTP response.
 
+### `devices.Timer`
+
+A one-shot or periodic timer on a wrapping 32-bit clock.
+
+### `devices.Poll`
+
+The updated `devices.Timer timer`, elapsed period `int count` and `option<int> remaining` ticks to the next deadline. A completed one-shot has no deadline.
+
+### `devices.Button`
+
+A debouncer with an active level and a candidate transition. Supply the next electrical sample with `devices.sample`.
+
+### `devices.Press`
+
+The next `devices.Button button`, stable `bool down`, edge flags `bool pressed` and `bool released`, and `int duration` of the current or just-released press in ticks.
+
+### `devices.Turn`
+
+A rotary encoder reports `devices.Turn::Still`, `Forward` or `Reverse`.
+
+### `devices.Encoder`
+
+Current phase and accumulated partial steps for two quadrature lines.
+
+### `devices.Rotation`
+
+The next `devices.Encoder encoder`, resulting `devices.Turn turn` and `bool missed` for an ambiguous two-bit jump.
+
+### `devices.Calibration`
+
+A checked list of raw sensor readings and corresponding output values in increasing input order.
+
+### `devices.Filter`
+
+A bounded rolling sample window with a running sum.
+
+### `devices.Summary`
+
+Window statistics with `int count`, `int minimum`, `int maximum`, `int mean` and `int median`. The mean and median round to the nearest integer, with ties rounded up.
+
+### `wire.Format`
+
+Use `wire.Format::Cobs` for zero-delimited packets or `wire.Format::Slip` for SLIP with an END marker.
+
+### `wire.Decoder`
+
+A serial frame reader with a format, maximum payload size, optional checksum and bounded pending bytes.
+
+### `wire.Batch`
+
+One read returns `wire.Decoder next`, `list<bytes> frames` in receive order, and the counts `int invalid`, `int oversized` and `int corrupt` for the current chunk.
+
+### `mqtt.Kind`
+
+One of `mqtt.Kind::Connect`, `ConnAck`, `Publish`, `PubAck`, `PubRec`, `PubRel`, `PubComp`, `Subscribe`, `SubAck`, `Unsubscribe`, `UnsubAck`, `PingReq`, `PingResp` and `Disconnect`.
+
+### `mqtt.Message`
+
+A publication has `text topic`, `bytes payload`, `int qos` and `bool retain`.
+
+### `mqtt.Options`
+
+Connection settings have `text client_id`, `bool clean`, `int keep_alive` in seconds, `option<text> username`, `option<bytes> password` and `option<mqtt.Message> will`.
+
+### `mqtt.Packet`
+
+A decoded packet has `mqtt.Kind kind`, `int id`, `bool duplicate`, `bool session_present`, `option<mqtt.Options> connection`, `option<mqtt.Message> message`, `list<(text, int)> filters` and `list<int> codes`. Unused fields hold zero, false, an empty list or no value. Each subscription pairs its filter with the requested QoS. Unsubscriptions use zero. Connection and subscription results appear in `codes`.
+
+### `mqtt.Decoder`
+
+A packet reader with a maximum remaining length and any incomplete header or body from previous reads.
+
+### `mqtt.Batch`
+
+The next `mqtt.Decoder next` and `list<mqtt.Packet> packets` in wire order.
+
+### `mqtt.Phase`
+
+A client can be `mqtt.Phase::Connecting`, `Online` or `Closed`.
+
+### `mqtt.Client`
+
+An in-memory MQTT 3.1.1 session. Keep its snapshots private because they can hold credentials and pending publications.
+
+### `mqtt.Step`
+
+Use `mqtt.Client client` for the next operation. Send `list<bytes> writes` in order. Consume `list<mqtt.Message> deliveries`, `int issued` for a new outgoing request and `int completed` for a completed request. Zero means no identifier.
+
 ### `neural.Network`
 
 A [dense predictor](api/neural.md) with validated widths, activation and finite parameters. Use `neural.initialize`, `neural.from_parameters` or `neural.decode`.

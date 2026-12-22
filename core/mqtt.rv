@@ -1,0 +1,773 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// MQTT 3.1.1 packet codec. The application supplies the byte stream, clock
+// and storage. No sockets, credentials or timers are hidden in this module.
+use std bytes as buf;
+use std encoding;
+use std text;
+
+const LIMIT = 1048576;
+const MAX_ITEMS = 4096;
+
+copy enum Kind {
+    Connect, ConnAck, Publish, PubAck, PubRec, PubRel, PubComp,
+    Subscribe, SubAck, Unsubscribe, UnsubAck, PingReq, PingResp, Disconnect
+}
+eq struct Message(text topic, bytes payload, int qos, bool retain);
+eq struct Options(text client_id, bool clean, int keep_alive, option<text> username,
+    option<bytes> password, option<Message> will);
+
+eq struct Packet(Kind kind, int id, bool duplicate, bool session_present,
+    option<Options> connection, option<Message> message, list<(text, int)> filters,
+    list<int> codes);
+
+fn _check_text(text value) -> result<unit> {
+    if text.byte_len(value) > 65535 {
+        return err("MQTT string exceeds 65535 bytes");
+    }
+    for c in text.codepoints(value) {
+        if c == 0 || c >= 0xfdd0 && c <= 0xfdef || (c & 65535) >= 65534 {
+            return err("invalid MQTT string");
+        }
+    }
+    ok(())
+}
+
+fn _topic(text name) -> result<unit> {
+    _check_text(name)?;
+    if name == "" || text_contains(name, "+") || text_contains(name, "#") {
+        return err("expected a nonempty topic name without wildcards");
+    }
+    ok(())
+}
+
+fn _filter(text pattern) -> result<list<text>> {
+    _check_text(pattern)?;
+    if pattern == "" {
+        return err("expected a nonempty topic filter");
+    }
+    let levels = text_split(pattern, "/");
+    for i, part in levels {
+        if text_contains(part, "+") && part != "+" ||
+            text_contains(part, "#") && (part != "#" || i + 1 != list_len(levels)) {
+            return err("wildcards occupy a whole level and # must be last");
+        }
+    }
+    ok(levels)
+}
+
+fn topic_matches(text pattern, text name) -> result<bool> {
+    let filter = _filter(pattern)?;
+    _topic(name)?;
+    if text.starts_with(name, "$") && (filter[0] == "#" || filter[0] == "+") {
+        return ok(false);
+    }
+    let levels = text_split(name, "/");
+    for i, part in filter {
+        if part == "#" {
+            return ok(true);
+        }
+        if i >= list_len(levels) || part != "+" && levels[i] != part {
+            return ok(false);
+        }
+    }
+    ok(list_len(filter) == list_len(levels))
+}
+
+fn _octets(list<int> numbers) -> bytes {
+    option_unwrap_or(buf.from_octets(numbers), b"")
+}
+
+fn _pair(int n) -> bytes {
+    _octets([n >> 8, n & 255])
+}
+
+fn _identifier(int id) -> result<bytes> {
+    if id == 0 || id > 65535 {
+        return err("expected a nonzero 16-bit packet identifier");
+    }
+    ok(_pair(id))
+}
+
+fn _binary(bytes data) -> result<bytes> {
+    let n = buf.len(data);
+    if n > 65535 {
+        return err("binary field exceeds 65535 bytes");
+    }
+    ok(buf.concat(_pair(n), data))
+}
+
+fn _string(text value) -> result<bytes> {
+    _check_text(value)?;
+    _binary(encoding.bytes(value))
+}
+
+fn _wrap(int first, list<bytes> parts) -> result<bytes> {
+    let mut length = 0;
+    for part in parts {
+        if buf.len(part) > LIMIT - length {
+            return err("remaining length exceeds one MiB");
+        }
+        length += buf.len(part);
+    }
+    let mut header = [first];
+    while length >= 128 {
+        push(header, (length & 127) | 128);
+        length >>= 7;
+    }
+    push(header, length);
+    ok(buf.concat(_octets(header), buf.join(parts, b"")))
+}
+
+fn _bit(bool set, int mask) -> int {
+    if set { mask } else { 0 }
+}
+
+fn connect(Options settings) -> result<bytes> {
+    if settings.client_id == "" && !settings.clean {
+        return err("a persistent session needs a client id");
+    }
+    if settings.keep_alive > 65535 {
+        return err("keep alive exceeds 65535 seconds");
+    }
+    let mut flags = _bit(settings.clean, 2);
+    let mut parts = [hex"00044d51545404", b"", _pair(settings.keep_alive), _string(settings.client_id)?];
+    if let some(will) = settings.will {
+        _topic(will.topic)?;
+        if will.qos > 2 {
+            return err("invalid will QoS");
+        }
+        flags |= 4 | (will.qos << 3) | _bit(will.retain, 32);
+        push(parts, _string(will.topic)?);
+        push(parts, _binary(will.payload)?);
+    }
+    if let some(name) = settings.username {
+        flags |= 128;
+        push(parts, _string(name)?);
+    }
+    if let some(password) = settings.password {
+        if flags & 128 == 0 {
+            return err("password requires a user name");
+        }
+        flags |= 64;
+        push(parts, _binary(password)?);
+    }
+    parts[1] = _octets([flags]);
+    _wrap(16, parts)
+}
+
+fn connack(bool session_present, int code) -> result<bytes> {
+    if code > 5 || session_present && code != 0 {
+        return err("invalid connection acknowledgement");
+    }
+    ok(_octets([32, 2, _bit(session_present, 1), code]))
+}
+
+fn publish(Message value, int id, bool duplicate) -> result<bytes> {
+    _topic(value.topic)?;
+    if value.qos > 2 || value.qos == 0 && (id != 0 || duplicate) {
+        return err("invalid PUBLISH QoS, identifier or duplicate flag");
+    }
+    let mut parts = [_string(value.topic)?];
+    if value.qos > 0 {
+        push(parts, _identifier(id)?);
+    }
+    push(parts, value.payload);
+    let first = 48 | _bit(duplicate, 8) | (value.qos << 1) | _bit(value.retain, 1);
+    _wrap(first, parts)
+}
+
+fn receipt(Kind kind, int id) -> result<bytes> {
+    let first = match kind {
+        Kind::PubAck { 64 }
+        Kind::PubRec { 80 }
+        Kind::PubRel { 98 }
+        Kind::PubComp { 112 }
+        Kind::UnsubAck { 176 }
+        _ { return err("expected a publish or unsubscribe acknowledgement"); }
+    };
+    _wrap(first, [_identifier(id)?])
+}
+
+fn _count(int n) -> result<unit> {
+    if n == 0 || n > MAX_ITEMS {
+        return err("expected 1 to 4096 entries");
+    }
+    ok(())
+}
+
+fn subscribe(int id, list<(text, int)> filters) -> result<bytes> {
+    _count(list_len(filters))?;
+    let mut parts = [_identifier(id)?];
+    let mut size = 2;
+    for (pattern, qos) in filters {
+        if qos > 2 {
+            return err("invalid subscription QoS");
+        }
+        size += text.byte_len(pattern) + 3;
+        if size > LIMIT {
+            return err("subscription packet too large");
+        }
+        let _ = _filter(pattern)?;
+        push(parts, _string(pattern)?);
+        push(parts, _octets([qos]));
+    }
+    _wrap(130, parts)
+}
+
+fn suback(int id, list<int> codes) -> result<bytes> {
+    _count(list_len(codes))?;
+    for code in codes {
+        if code > 2 && code != 128 {
+            return err("invalid SUBACK code");
+        }
+    }
+    _wrap(144, [_identifier(id)?, _octets(codes)])
+}
+
+fn unsubscribe(int id, list<text> filters) -> result<bytes> {
+    _count(list_len(filters))?;
+    let mut parts = [_identifier(id)?];
+    let mut size = 2;
+    for pattern in filters {
+        size += text.byte_len(pattern) + 2;
+        if size > LIMIT {
+            return err("unsubscribe packet too large");
+        }
+        let _ = _filter(pattern)?;
+        push(parts, _string(pattern)?);
+    }
+    _wrap(162, parts)
+}
+
+fn ping() -> bytes { hex"c000" }
+fn pong() -> bytes { hex"d000" }
+fn disconnect() -> bytes { hex"e000" }
+
+fn _kind(int first) -> result<Kind> {
+    let code = first >> 4;
+    let flags = first & 15;
+    if code == 0 || code == 15 {
+        return err("reserved MQTT control type");
+    }
+    if code == 3 {
+        let qos = flags >> 1 & 3;
+        if qos == 3 || qos == 0 && flags & 8 != 0 {
+            return err("invalid PUBLISH flags");
+        }
+    } else {
+        let expected = if code == 6 || code == 8 || code == 10 { 2 } else { 0 };
+        if flags != expected {
+            return err("invalid reserved MQTT flags");
+        }
+    }
+    let kinds = [Kind::Connect, Kind::ConnAck, Kind::Publish, Kind::PubAck, Kind::PubRec,
+        Kind::PubRel, Kind::PubComp, Kind::Subscribe, Kind::SubAck, Kind::Unsubscribe,
+        Kind::UnsubAck, Kind::PingReq, Kind::PingResp, Kind::Disconnect];
+    ok(kinds[code - 1])
+}
+
+fn _read_pair(bytes body, int offset) -> result<int> {
+    option_ok_or(encoding.read_uint_be(body, offset, 2), "missing 16-bit MQTT field")
+}
+
+fn _read_binary(bytes body, int offset) -> result<(bytes, int)> {
+    let n = _read_pair(body, offset)?;
+    let end = offset + 2 + n;
+    if end > buf.len(body) {
+        return err("short binary field");
+    }
+    ok((body[(offset + 2)..end], end))
+}
+
+fn _read_string(bytes body, int offset) -> result<(text, int)> {
+    let (data, next) = _read_binary(body, offset)?;
+    let value = encoding.text(data)?;
+    _check_text(value)?;
+    ok((value, next))
+}
+
+fn _read_id(bytes body, int offset) -> result<int> {
+    let n = _read_pair(body, offset)?;
+    if n == 0 {
+        return err("zero packet identifier");
+    }
+    ok(n)
+}
+
+fn _settings(bytes body) -> result<Options> {
+    let n = buf.len(body);
+    if n < 12 || body[0..7] != hex"00044d51545404" {
+        return err("expected MQTT version 3.1.1");
+    }
+    let flags = body[7];
+    if flags & 1 != 0 || flags & 4 == 0 && flags & 56 != 0 ||
+        flags & 24 == 24 || flags & 192 == 64 {
+        return err("invalid CONNECT flags");
+    }
+    let clean = flags & 2 != 0;
+    let keep = _read_pair(body, 8)?;
+    let (client_id, start) = _read_string(body, 10)?;
+    if client_id == "" && !clean {
+        return err("empty client id requires a clean session");
+    }
+    let mut at = start;
+    let mut will: option<Message> = none();
+    let mut username: option<text> = none();
+    let mut password: option<bytes> = none();
+    if flags & 4 != 0 {
+        let (topic, second) = _read_string(body, at)?;
+        _topic(topic)?;
+        let (payload, next) = _read_binary(body, second)?;
+        will = some(Message(topic, payload, flags >> 3 & 3, flags & 32 != 0));
+        at = next;
+    }
+    if flags & 128 != 0 {
+        let (name, next) = _read_string(body, at)?;
+        username = some(name);
+        at = next;
+    }
+    if flags & 64 != 0 {
+        let (data, next) = _read_binary(body, at)?;
+        password = some(data);
+        at = next;
+    }
+    if at != n {
+        return err("trailing CONNECT data");
+    }
+    ok(Options(client_id, clean, keep, username, password, will))
+}
+
+fn _decode(int first, bytes body) -> result<Packet> {
+    let kind = _kind(first)?;
+    let mut packet = Packet(kind, 0, false, false, none(), none(), list<(text, int)>(), list<int>());
+    let n = buf.len(body);
+    if kind == Kind::Connect {
+        packet.connection = some(_settings(body)?);
+    } else if kind == Kind::ConnAck {
+        if n != 2 || body[0] > 1 || body[1] > 5 || body[0] == 1 && body[1] != 0 {
+            return err("invalid CONNACK");
+        }
+        packet.session_present = body[0] == 1;
+        packet.codes = [body[1]];
+    } else if kind == Kind::Publish {
+        let (name, start) = _read_string(body, 0)?;
+        _topic(name)?;
+        let qos = first >> 1 & 3;
+        let mut at = start;
+        if qos != 0 {
+            packet.id = _read_id(body, at)?;
+            at += 2;
+        }
+        packet.duplicate = first & 8 != 0;
+        packet.message = some(Message(name, body[at..n], qos, first & 1 != 0));
+    } else if kind == Kind::Subscribe || kind == Kind::Unsubscribe {
+        packet.id = _read_id(body, 0)?;
+        let mut at = 2;
+        while at < n {
+            if list_len(packet.filters) == MAX_ITEMS {
+                return err("too many filters");
+            }
+            let (pattern, next) = _read_string(body, at)?;
+            let _ = _filter(pattern)?;
+            at = next;
+            let mut qos = 0;
+            if kind == Kind::Subscribe {
+                if at == n || body[at] > 2 {
+                    return err("invalid requested QoS");
+                }
+                qos = body[at];
+                at += 1;
+            }
+            push(packet.filters, (pattern, qos));
+        }
+        _count(list_len(packet.filters))?;
+    } else if kind == Kind::SubAck {
+        packet.id = _read_id(body, 0)?;
+        _count(n - 2)?;
+        for i in 2..n {
+            let code = body[i];
+            if code > 2 && code != 128 {
+                return err("invalid SUBACK result");
+            }
+            push(packet.codes, code);
+        }
+    } else if kind == Kind::PingReq || kind == Kind::PingResp || kind == Kind::Disconnect {
+        if n != 0 {
+            return err("unexpected MQTT body");
+        }
+    } else {
+        if n != 2 {
+            return err("expected a two-byte acknowledgement");
+        }
+        packet.id = _read_id(body, 0)?;
+    }
+    ok(packet)
+}
+
+eq struct Decoder(private int limit, private int first, private int length,
+    private int scale, private list<int> body);
+eq struct Batch(Decoder next, list<Packet> packets);
+
+fn decoder(int limit) -> result<Decoder> {
+    if limit > LIMIT {
+        return err("MQTT remaining length limit exceeds one MiB");
+    }
+    ok(Decoder(limit, 0, 0, 1, list<int>()))
+}
+
+fn _length(int first, int n) -> result<unit> {
+    let code = first >> 4;
+    if code >= 12 && n != 0 || code == 1 && n < 12 ||
+        (code == 2 || code >= 4 && code <= 7 || code == 11) && n != 2 ||
+        (code == 3 || code == 9) && n < 3 || code == 8 && n < 6 || code == 10 && n < 5 {
+        return err("invalid body length for control type");
+    }
+    ok(())
+}
+
+fn feed(mut Decoder state, bytes input) -> result<Batch> {
+    if buf.len(input) > LIMIT + 5 {
+        return err("MQTT read exceeds one MiB plus header");
+    }
+    let mut packets = list<Packet>();
+    for i in 0..buf.len(input) {
+        let b = input[i];
+        if state.first == 0 {
+            let _ = _kind(b)?;
+            state.first = b;
+            continue;
+        }
+        if state.scale > 0 {
+            state.length += (b & 127) * state.scale;
+            if state.length > state.limit {
+                return err("MQTT packet exceeds configured limit");
+            }
+            if b >= 128 {
+                if state.scale >= 2097152 || state.scale * 128 > state.limit {
+                    return err("invalid or over-limit remaining length");
+                }
+                state.scale *= 128;
+                continue;
+            }
+            if b == 0 && state.scale != 1 {
+                return err("nonminimal remaining length");
+            }
+            _length(state.first, state.length)?;
+            state.scale = 0;
+        } else {
+            push(state.body, b);
+        }
+        if list_len(state.body) == state.length {
+            if list_len(packets) >= MAX_ITEMS {
+                return err("more than 4096 MQTT packets in one read");
+            }
+            push(packets, _decode(state.first, _octets(state.body))?);
+            state = Decoder(state.limit, 0, 0, 1, list<int>());
+        }
+    }
+    ok(Batch(state, packets))
+}
+
+fn finish(Decoder state) -> result<unit> {
+    if state.first != 0 {
+        return err("truncated MQTT packet");
+    }
+    ok(())
+}
+
+fn parse(bytes data) -> result<Packet> {
+    let batch = feed(decoder(LIMIT)?, data)?;
+    finish(batch.next)?;
+    if list_len(batch.packets) != 1 {
+        return err("expected exactly one MQTT packet");
+    }
+    ok(batch.packets[0])
+}
+
+// An in-memory client. Keep packet identifiers until the entire
+// acknowledgement sequence has completed, in original send order.
+copy enum Phase {
+    Connecting, Online, Closed
+}
+eq struct _Pending(int id, Kind expected, option<Message> message, list<int> requested);
+eq struct Client(private Options settings, private Phase status, private int next_id,
+    private list<_Pending> outgoing, private map<int, Message> incoming,
+    private int stored, private int now, private int sent, private option<int> ping_at);
+eq struct Step(Client client, list<bytes> writes, list<Message> deliveries, int issued, int completed);
+
+fn _step(mut Client client, list<bytes> writes) -> Step {
+    if list_len(writes) > 0 {
+        client.sent = client.now;
+    }
+    Step(client, writes, list<Message>(), 0, 0)
+}
+
+fn _check(mut Client client, int now) -> result<Client> {
+    if now < client.now {
+        return err("MQTT clock must be monotonic");
+    }
+    if client.status != Phase::Online {
+        return err("MQTT client is offline");
+    }
+    client.now = now;
+    ok(client)
+}
+
+fn start(Options options, int now) -> result<Step> {
+    let hello = connect(options)?;
+    let client = Client(options, Phase::Connecting, 1, list<_Pending>(),
+        map<int, Message>(), 0, now, now, none());
+    ok(_step(client, [hello]))
+}
+
+fn phase(Client client) -> Phase {
+    client.status
+}
+
+fn in_flight(Client client) -> (int, int) {
+    (list_len(client.outgoing), map_len(client.incoming))
+}
+
+fn _find(Client client, int id) -> option<int> {
+    for i, item in client.outgoing {
+        if item.id == id { return some(i); }
+    }
+    none()
+}
+
+fn _next(int current) -> int {
+    if current == 65535 { 1 } else { current + 1 }
+}
+
+fn _free(Client client) -> result<int> {
+    if list_len(client.outgoing) >= 256 {
+        return err("too many unacknowledged requests");
+    }
+    let mut id = client.next_id;
+    while is_some(_find(client, id)) {
+        id = _next(id);
+    }
+    ok(id)
+}
+
+fn _cost(Message value) -> int {
+    text.byte_len(value.topic) + buf.len(value.payload)
+}
+
+fn _queue(mut Client state, _Pending item, bytes data) -> result<Step> {
+    if let some(message) = item.message {
+        state.stored += _cost(message);
+        if state.stored > 8388608 {
+            return err("in-flight MQTT payloads exceed eight MiB");
+        }
+    }
+    state.next_id = _next(item.id);
+    push(state.outgoing, item);
+    let mut result_step = _step(state, [data]);
+    result_step.issued = item.id;
+    ok(result_step)
+}
+
+fn send(Client client, Message value, int now) -> result<Step> {
+    let state = _check(client, now)?;
+    if value.qos == 0 {
+        return ok(_step(state, [publish(value, 0, false)?]));
+    }
+    let id = _free(state)?;
+    let data = publish(value, id, false)?;
+    let expected = if value.qos == 1 { Kind::PubAck } else { Kind::PubRec };
+    _queue(state, _Pending(id, expected, some(value), list<int>()), data)
+}
+
+fn watch(Client client, list<(text, int)> filters, int now) -> result<Step> {
+    let state = _check(client, now)?;
+    let id = _free(state)?;
+    let data = subscribe(id, filters)?;
+    let mut requested = list<int>();
+    for (_, qos) in filters { push(requested, qos); }
+    _queue(state, _Pending(id, Kind::SubAck, none(), requested), data)
+}
+
+fn unwatch(Client client, list<text> filters, int now) -> result<Step> {
+    let state = _check(client, now)?;
+    let id = _free(state)?;
+    let data = unsubscribe(id, filters)?;
+    _queue(state, _Pending(id, Kind::UnsubAck, none(), list<int>()), data)
+}
+
+fn advance(Client client, int now) -> result<Step> {
+    let mut state = _check(client, now)?;
+    let interval = state.settings.keep_alive * 1000;
+    if interval != 0 {
+        if let some(at) = state.ping_at {
+            if now - at >= interval {
+                return err("MQTT ping response timed out");
+            }
+        } else if now - state.sent >= interval {
+            state.ping_at = some(now);
+            return ok(_step(state, [ping()]));
+        }
+    }
+    ok(_step(state, list<bytes>()))
+}
+
+fn stop(Client client, int now) -> result<Step> {
+    let mut state = _check(client, now)?;
+    state.status = Phase::Closed;
+    ok(_step(state, [disconnect()]))
+}
+
+fn reconnect(mut Client client, int now) -> result<Step> {
+    if now < client.now {
+        return err("MQTT clock must be monotonic");
+    }
+    if client.settings.clean {
+        return start(client.settings, now);
+    }
+    // Only unacknowledged PUBLISH and PUBREL participate in persistent
+    // session replay. Applications can issue fresh subscription requests.
+    let mut pending = list<_Pending>();
+    for item in client.outgoing {
+        if is_some(item.message) {
+            push(pending, item);
+        }
+    }
+    client.outgoing = pending;
+    client.status = Phase::Connecting;
+    client.ping_at = none();
+    client.now = now;
+    let hello = connect(client.settings)?;
+    ok(_step(client, [hello]))
+}
+
+fn _welcome(mut Client state, Packet event) -> result<Step> {
+    if event.kind != Kind::ConnAck || list_len(event.codes) != 1 {
+        return err("expected one connection acknowledgement");
+    }
+    if event.codes[0] != 0 {
+        return err("MQTT connection refused with code " + int_text(event.codes[0]));
+    }
+    if event.session_present && state.settings.clean {
+        return err("unexpected session for clean connection");
+    }
+    if !event.session_present {
+        state.incoming = map<int, Message>();
+        state.stored = 0;
+        for item in state.outgoing {
+            if let some(value) = item.message {
+                state.stored += _cost(value);
+            }
+        }
+    }
+    let mut writes = list<bytes>();
+    for item in state.outgoing {
+        if item.expected == Kind::PubComp {
+            push(writes, receipt(Kind::PubRel, item.id)?);
+        } else if let some(message) = item.message {
+            push(writes, publish(message, item.id, true)?);
+        }
+    }
+    state.status = Phase::Online;
+    ok(_step(state, writes))
+}
+
+fn _incoming(mut Client state, Packet event) -> result<Step> {
+    let message = option_ok_or(event.message, "missing PUBLISH message")?;
+    let mut writes = list<bytes>();
+    if message.qos == 2 {
+        if let some(previous) = map_get(state.incoming, event.id) {
+            if previous != message {
+                return err("in-flight QoS 2 identifier reused for different data");
+            }
+        } else {
+            if map_len(state.incoming) >= 256 || _cost(message) + state.stored > 8388608 {
+                return err("too many unacknowledged MQTT messages");
+            }
+            state.stored += _cost(message);
+            put(state.incoming, event.id, message);
+        }
+        push(writes, receipt(Kind::PubRec, event.id)?);
+        return ok(_step(state, writes));
+    }
+    if message.qos == 1 {
+        if map_contains(state.incoming, event.id) {
+            return err("packet identifier in use");
+        }
+        push(writes, receipt(Kind::PubAck, event.id)?);
+    }
+    let mut result_step = _step(state, writes);
+    result_step.deliveries = [message];
+    ok(result_step)
+}
+
+fn _release(mut Client state, int id) -> result<Step> {
+    let mut values = list<Message>();
+    if let some(message) = map_take(state.incoming, id) {
+        state.stored -= _cost(message);
+        push(values, message);
+    }
+    // A repeated PUBREL can mean that PUBCOMP was lost.
+    let mut result_step = _step(state, [receipt(Kind::PubComp, id)?]);
+    result_step.deliveries = values;
+    ok(result_step)
+}
+
+fn _ack(mut Client state, Packet event) -> result<Step> {
+    let i = option_ok_or(_find(state, event.id), "unknown MQTT packet identifier")?;
+    let item = state.outgoing[i];
+    if event.kind == Kind::PubRec && (item.expected == Kind::PubRec || item.expected == Kind::PubComp) {
+        state.outgoing[i].expected = Kind::PubComp;
+        return ok(_step(state, [receipt(Kind::PubRel, event.id)?]));
+    }
+    if item.expected != event.kind {
+        return err("unexpected MQTT acknowledgement type");
+    }
+    if event.kind == Kind::SubAck {
+        if list_len(event.codes) != list_len(item.requested) {
+            return err("wrong number of subscription results");
+        }
+        for index, code in event.codes {
+            if code != 128 && code > item.requested[index] {
+                return err("broker granted a higher QoS than requested");
+            }
+        }
+    }
+    let _ = list_remove(state.outgoing, i);
+    if let some(message) = item.message {
+        state.stored -= _cost(message);
+    }
+    let mut result_step = _step(state, list<bytes>());
+    result_step.completed = item.id;
+    ok(result_step)
+}
+
+fn receive(mut Client client, Packet event, int now) -> result<Step> {
+    if now < client.now {
+        return err("MQTT clock must be monotonic");
+    }
+    client.now = now;
+    if client.status == Phase::Connecting {
+        return _welcome(client, event);
+    }
+    if client.status != Phase::Online {
+        return err("MQTT client is offline");
+    }
+    if event.kind == Kind::Publish {
+        return _incoming(client, event);
+    }
+    if event.kind == Kind::PubRel {
+        return _release(client, event.id);
+    }
+    if event.kind == Kind::PingResp {
+        if !is_some(client.ping_at) {
+            return err("unsolicited ping response");
+        }
+        client.ping_at = none();
+        return ok(_step(client, list<bytes>()));
+    }
+    if event.kind == Kind::PubAck || event.kind == Kind::PubRec || event.kind == Kind::PubComp ||
+        event.kind == Kind::SubAck || event.kind == Kind::UnsubAck {
+        return _ack(client, event);
+    }
+    err("unexpected MQTT packet from server")
+}

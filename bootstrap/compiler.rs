@@ -119,6 +119,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("crypto", StandardLibrary::Modules),
     ("csv", StandardLibrary::Modules),
     ("desktop", StandardLibrary::Modules),
+    ("devices", StandardLibrary::Modules),
     ("docopt", StandardLibrary::Modules),
     ("document", StandardLibrary::Modules),
     ("editing", StandardLibrary::Modules),
@@ -145,6 +146,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("log", StandardLibrary::Modules),
     ("math", StandardLibrary::Modules),
     ("matrix", StandardLibrary::Modules),
+    ("mqtt", StandardLibrary::Modules),
     ("music", StandardLibrary::Modules),
     ("navigation", StandardLibrary::Modules),
     ("net", StandardLibrary::Modules),
@@ -185,6 +187,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("vault", StandardLibrary::Modules),
     ("wav", StandardLibrary::Modules),
     ("webapp", StandardLibrary::Modules),
+    ("wire", StandardLibrary::Modules),
     ("xml", StandardLibrary::Modules),
 ];
 
@@ -389,7 +392,7 @@ impl Libraries {
             // A normal program may need the rest of a partially embedded
             // module. Keep the native executor available for those imports.
             && self.standard.iter().all(|name| {
-                !matches!(name.as_str(), "url" | "unicode") && synchronous::supports(name)
+                !matches!(name.as_str(), "url" | "unicode" | "encoding") && synchronous::supports(name)
             })
     }
 
