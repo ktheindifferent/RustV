@@ -128,7 +128,7 @@ def module_sources(source, directory):
         yield with_includes(path.read_text(), directory), selected
 
 
-RUSTV_MODULES = ("algorithms", "binary", "collections", "editing", "encoding", "geo", "graph", "grid", "history", "io", "iter", "matrix", "music", "numeric", "option", "parallel", "pcm", "ranges", "resample", "result", "stats", "streams", "test", "tween", "unicode")
+RUSTV_MODULES = ("algorithms", "binary", "collections", "editing", "encoding", "geo", "graph", "grid", "history", "io", "iter", "matrix", "music", "numeric", "option", "parallel", "pcm", "ranges", "resample", "result", "stats", "streams", "test", "tween", "unicode", "url")
 
 
 def lantern_sources():
@@ -317,6 +317,10 @@ def collect(*, records=None):
             add(group, (entry for entry in rustv_exports(ROOT / "core" / f"{group}.rv") if entry[0] == selected))
         if group in RUSTV_MODULES:
             add(group, rustv_exports(ROOT / "core" / f"{group}.rv"))
+        if group == "url":
+            # Ip is a read-only result of parsing. Retain field information
+            # without advertising an unchecked positional constructor.
+            del index["url.Ip"]
         if group == "error":
             # The compiler inserts a source location at each call site.
             add(group, [("here", [], [], "Location"),

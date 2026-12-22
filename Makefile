@@ -31,7 +31,7 @@ COMPILER_SOURCES += core/music.rv core/notes.rv stdlib/modules/music_types.rs
 COMPILER_SOURCES += core/geo.rv core/pcm.rv stdlib/modules/geo_types.rs stdlib/modules/pcm_types.rs
 COMPILER_SOURCES += core/resample.rv stdlib/modules/resample_types.rs
 COMPILER_SOURCES += stdlib/modules/seeded.rs
-COMPILER_SOURCES += stdlib/modules/ip.rs
+COMPILER_SOURCES += core/url.rv
 COMPILER_SOURCES += bootstrap/byte_search.rs stdlib/modules/bytes.rs stdlib/modules/byte_runs.rs stdlib/modules/byte_segments.rs
 COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs bootstrap/lengths.rs bootstrap/record_rules.rs
 COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/error.rs stdlib/modules/option_values.rs stdlib/modules/result_values.rs core/option.rv core/result.rv
@@ -60,7 +60,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary collections csv editing encoding geo glob graph grid history io iter matrix music numeric option parallel pcm ranges resample result stats streams test time tween unicode))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary collections csv editing encoding geo glob graph grid history io iter matrix music numeric option parallel pcm ranges resample result stats streams test time tween unicode url))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -348,6 +348,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/tween.rs build/tween-stage2.rs
 	build/rustv2 emit-module core/unicode.rv -o build/unicode-stage2.rs
 	cmp build/unicode.rs build/unicode-stage2.rs
+	build/rustv2 emit-module core/url.rv -o build/url-stage2.rs
+	cmp build/url.rs build/url-stage2.rs
 	build/rustv2 emit-module core/encoding.rv -o build/encoding-stage2.rs
 	cmp build/encoding.rs build/encoding-stage2.rs
 	build/rustv2 emit-module core/editing.rv -o build/editing-stage2.rs
