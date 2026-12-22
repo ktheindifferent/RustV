@@ -196,4 +196,4 @@ fn main() -> result<unit> {
 
 ### `raster.decode_svg`
 
-Render SVG or gzip-compressed SVGZ to RGBA at its intrinsic size. The expanded document must fit in 8 MiB. External and embedded image references are disabled. Invalid markup or oversized output yields an error.
+Render SVG or gzip-compressed SVGZ to RGBA at its intrinsic size. SVGZ decoding reads the first gzip member and checks its length and checksum. The expanded document must fit in 8 MiB. External and embedded image references are disabled. Invalid markup or oversized output yields an error.

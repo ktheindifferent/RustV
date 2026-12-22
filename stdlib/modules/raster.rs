@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Still-image codecs and transforms shared by CLI tools and Lantern sprites.
 use image::{imageops, DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
+#[cfg(not(target_family = "wasm"))]
+use resvg::{tiny_skia, usvg};
 use rustv_std::{prelude::TaskFuture, worker, Image};
 use std::{io::Cursor, sync::Arc};
+
 #[cfg(not(target_family = "wasm"))]
-use {
-    flate2::read::GzDecoder,
-    resvg::{tiny_skia, usvg},
-    std::io::Read,
-};
+#[path = "../compression.rs"]
+#[allow(dead_code)] // SVGZ uses only the single-member reader.
+mod compression;
 
 const EDGE: u64 = if cfg!(target_family = "wasm") {
     512
@@ -87,19 +88,19 @@ pub fn rv_decode_as(data: Arc<[u8]>, format: String) -> TaskFuture<Result<Image,
 
 #[cfg(not(target_family = "wasm"))]
 fn svg(bytes: &[u8]) -> Result<Image, String> {
-    let mut inflated = Vec::new();
+    const TOO_LARGE: &str = "SVG source exceeds 8 MiB";
+    let inflated;
     let raw = if bytes.starts_with(&[0x1f, 0x8b]) {
-        GzDecoder::new(bytes)
-            .take(SVG_BYTES + 1)
-            .read_to_end(&mut inflated)
-            .map_err(|e| e.to_string())?;
+        inflated = compression::expand(bytes, SVG_BYTES, TOO_LARGE, |out, work| {
+            compression::rustv::rv_gzip_member(bytes, 0, 0, SVG_BYTES, out, work)
+        })?;
         inflated.as_slice()
     } else {
+        if bytes.len() as u64 > SVG_BYTES {
+            return Err(TOO_LARGE.into());
+        }
         bytes
     };
-    if raw.len() as u64 > SVG_BYTES {
-        return Err("SVG source exceeds 8 MiB".into());
-    }
     let text = std::str::from_utf8(raw).map_err(|e| e.to_string())?;
     // A byte decoder must not read files referenced by the drawing. Also
     // disable embedded images to avoid recursive, unbounded SVG decodes.

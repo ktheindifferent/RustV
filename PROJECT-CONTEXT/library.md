@@ -631,7 +631,10 @@ back to stored blocks if fixed codes would expand the data further.
 share a scratch buffer with the code lengths. The reader validates a
 distance against the current member before expanding an overlapping copy.
 `core/gzip_read.rv` and `core/gzip_write.rv` use `core/checksum.rv`
-for the header and payload checksums.
+for the header and payload checksums. The SVGZ path in
+`stdlib/modules/raster.rs` deliberately reads only the first member,
+as the original single-member decoder did. Check exact and oversized
+documents and bad trailers with `python3 tests/raster_filters.py`.
 
 The host in `stdlib/compression.rs` starts with at most 64 KiB for
 decoding. If the buffer fills, the reader keeps counting, checks all

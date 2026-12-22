@@ -27,12 +27,26 @@ pub(crate) fn encode(input: &[u8], level: u64) -> Result<Vec<u8>, String> {
 }
 
 pub(crate) fn decode(input: &[u8], limit: u64) -> Result<Vec<u8>, String> {
+    expand(
+        input,
+        limit,
+        "gzip output exceeds the byte limit",
+        |out, work| rustv::rv_gzip_decompress(input, limit, out, work),
+    )
+}
+
+pub(crate) fn expand(
+    input: &[u8],
+    limit: u64,
+    too_large: &str,
+    read: impl Fn(&mut [u8], &mut [u8]) -> rustv::rv_InflateResult,
+) -> Result<Vec<u8>, String> {
     let mut table = buffer(rustv::rv_inflate_workspace())?;
     // For short messages the initial buffer often suffices. On overflow
     // the reader keeps checking lengths and counts the exact space needed.
     let mut output = buffer(limit.min((input.len() as u64).saturating_mul(3)).min(65536))?;
     loop {
-        let result = rustv::rv_gzip_decompress(input, limit, &mut output, &mut table);
+        let result = read(&mut output, &mut table);
         match result.p_status {
             0 if result.p_written > output.len() as u64 => {
                 output = buffer(result.p_written)?;
@@ -41,7 +55,7 @@ pub(crate) fn decode(input: &[u8], limit: u64) -> Result<Vec<u8>, String> {
                 output.truncate(result.p_written as usize);
                 return Ok(output);
             }
-            2 => return Err("gzip output exceeds the byte limit".into()),
+            2 => return Err(too_large.into()),
             3 => return Err("invalid gzip header".into()),
             4 => return Err("corrupt gzip stream does not have a matching checksum".into()),
             _ => return Err("invalid or truncated gzip data".into()),

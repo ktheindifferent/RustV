@@ -1,10 +1,34 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Check shared image filters against straightforward RGBA calculations."""
+import gzip
 from pathlib import Path
 import random
 import tempfile
 
 from module_examples import ROOT, STAGES, examples, run
+
+
+def svgz(work):
+    xml = (b"<svg xmlns='http://www.w3.org/2000/svg' width='2' height='1'>"
+           b"<rect width='2' height='1' fill='red'/></svg>")
+    packed = gzip.compress(xml, mtime=0)
+    corrupt = bytearray(packed)
+    corrupt[-8] ^= 1
+    maximum = xml.ljust(8 * 1024 * 1024)
+    cases = [packed, gzip.compress(maximum), packed + gzip.compress(b"another drawing")]
+    bad = [packed[:-1], corrupt, gzip.compress(maximum + b" ")]
+    source = work / "svgz.rv"
+    lines = ["use std raster;", "fn main() -> result<unit> {"]
+    for i, data in enumerate(cases):
+        lines.append(f'    let image{i} = raster.decode_svg(hex"{data.hex()}")?;')
+        lines.append(f'    if image_bytes(image{i}) != hex"ff0000ffff0000ff" {{ return err("pixels"); }}')
+    lines.append(f'    raster.decode_as(hex"{packed.hex()}", "svgz")?;')
+    for i, data in enumerate(bad):
+        lines.append(f'    if is_ok(raster.decode_svg(hex"{data.hex()}")) {{ return err("bad input {i}"); }}')
+    lines.extend(["    ok(())", "}"])
+    source.write_text("\n".join(lines), encoding="utf-8")
+    for stage in STAGES:
+        assert run(work, source, stage) == ""
 
 
 def average(tile):
@@ -62,5 +86,6 @@ with tempfile.TemporaryDirectory() as directory:
     for driver in STAGES:
         assert run(work, ROOT / "tests/filters.rv", driver) == "RGBA filters and overlays\n"
     compare(work)
+    svgz(work)
     count = examples(work, "raster", 5)
-print(f"Alpha, saturation limits, clipping, 50 reference filters and {count} raster examples passed")
+print(f"SVGZ limits, alpha, saturation limits, clipping, 50 reference filters and {count} raster examples passed")

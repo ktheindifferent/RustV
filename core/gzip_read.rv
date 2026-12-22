@@ -15,7 +15,7 @@ fn _terminated(native.View src, mut int pos) -> int {
 
 fn _gzip_header(native.View src, int start) -> int {
     let size = native.length(src);
-    if start + 10 > size || _read16(src, start) != 0x8b1f ||
+    if start > size || size - start < 10 || _read16(src, start) != 0x8b1f ||
        native.u8(src, start + 2) != 8 { return 0; }
     let flags = native.u8(src, start + 3);
     if flags >= 32 { return 0; }
@@ -34,27 +34,33 @@ fn _gzip_header(native.View src, int start) -> int {
     return pos;
 }
 
+// SVGZ consumes one member. The SDK gzip reader continues from the
+// returned byte offset and shares the output budget across all members.
+export fn gzip_member(native.View src, int at, int written, int limit,
+                      native.Buffer output, native.Buffer work) -> InflateResult {
+    let start = _gzip_header(src, at);
+    if start == 0 { return InflateResult(3, 0, 0); }
+    let member = inflate(src, start, written, limit, output, work);
+    if member.status != 0 { return member; }
+    let count = member.written - written;
+    if member.end + 8 > native.length(src) || _read32(src, member.end + 4) != (count & 0xffffffff) {
+        return _broken();
+    }
+    if member.written <= native.capacity(output) {
+        let data = native.slice(native.view(output), written, count);
+        if crc32(data) != _read32(src, member.end) { return InflateResult(4, 0, 0); }
+    }
+    return InflateResult(0, member.end + 8, member.written);
+}
+
 export fn gzip_decompress(native.View src, int limit, native.Buffer output,
                           native.Buffer work) -> InflateResult {
     let size = native.length(src);
     if size == 0 { return _broken(); }
-    let mut at = 0;
-    let mut written = 0;
-    while at < size {
-        let start = _gzip_header(src, at);
-        if start == 0 { return InflateResult(3, 0, 0); }
-        let member = inflate(src, start, written, limit, output, work);
+    let mut member = InflateResult(0, 0, 0);
+    while member.end < size {
+        member = gzip_member(src, member.end, member.written, limit, output, work);
         if member.status != 0 { return member; }
-        let count = member.written - written;
-        if member.end + 8 > size || _read32(src, member.end + 4) != (count & 0xffffffff) {
-            return _broken();
-        }
-        if member.written <= native.capacity(output) {
-            let data = native.slice(native.view(output), written, count);
-            if crc32(data) != _read32(src, member.end) { return InflateResult(4, 0, 0); }
-        }
-        at = member.end + 8;
-        written = member.written;
     }
-    return InflateResult(0, at, written);
+    return member;
 }
