@@ -9,334 +9,29 @@ use clap::{
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::{collections::HashSet, io::Write, path::PathBuf, sync::Arc};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Flag,
-    Count,
-    Text,
-    Number,
-    Path,
+#[allow(
+    dead_code,
+    unused_parens,
+    unused_braces,
+    non_camel_case_types,
+    non_snake_case
+)]
+mod definitions {
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/cli.rs"));
 }
-
-/// Values are built independently of clap so invalid declarations are
-/// recoverable at parse time, even in SDKs built with debug assertions.
-#[derive(Clone)]
-pub struct Argument {
-    name: String,
-    short: String,
-    label: String,
-    help: String,
-    summary: Option<String>,
-    kind: Kind,
-    positional: bool,
-    required: bool,
-    repeat: bool,
-    hyphen: bool,
-    default: Option<String>,
-    choices: Vec<String>,
-    choice_aliases: Vec<(String, String)>,
-    descriptions: Vec<String>,
-    insensitive: bool,
-    path_hint: bool,
-    unless: Vec<String>,
-    requires: Vec<String>,
-    conflicts: Vec<String>,
-    overrides: Vec<String>,
-    aliases: Vec<String>,
-    short_aliases: Vec<String>,
-    visible_aliases: Vec<String>,
-    visible_shorts: Vec<String>,
-    short_only: bool,
-    hidden: bool,
-    hide_default: bool,
-    hide_choices: bool,
-    nonzero: bool,
-    range: Option<(u64, u64)>,
-}
-
-fn argument(kind: Kind, name: String, short: String, label: String, help: String) -> Argument {
-    Argument {
-        name,
-        short,
-        label,
-        help,
-        summary: None,
-        kind,
-        positional: false,
-        required: false,
-        repeat: false,
-        hyphen: false,
-        default: None,
-        choices: Vec::new(),
-        choice_aliases: Vec::new(),
-        descriptions: Vec::new(),
-        insensitive: false,
-        path_hint: false,
-        unless: Vec::new(),
-        requires: Vec::new(),
-        conflicts: Vec::new(),
-        overrides: Vec::new(),
-        aliases: Vec::new(),
-        short_aliases: Vec::new(),
-        visible_aliases: Vec::new(),
-        visible_shorts: Vec::new(),
-        short_only: false,
-        hidden: false,
-        hide_default: false,
-        hide_choices: false,
-        nonzero: false,
-        range: None,
-    }
-}
-
-pub async fn rv_flag(name: String, short: String, help: String) -> Argument {
-    argument(Kind::Flag, name, short, String::new(), help)
-}
-
-pub async fn rv_count(name: String, short: String, help: String) -> Argument {
-    argument(Kind::Count, name, short, String::new(), help)
-}
-
-pub async fn rv_value(name: String, short: String, label: String, help: String) -> Argument {
-    argument(Kind::Text, name, short, label, help)
-}
-
-pub async fn rv_number(name: String, short: String, label: String, help: String) -> Argument {
-    argument(Kind::Number, name, short, label, help)
-}
-
-pub async fn rv_file(name: String, short: String, label: String, help: String) -> Argument {
-    argument(Kind::Path, name, short, label, help)
-}
-
-pub async fn rv_positional(name: String, label: String, help: String) -> Argument {
-    Argument {
-        positional: true,
-        ..argument(Kind::Text, name, String::new(), label, help)
-    }
-}
-
-pub async fn rv_operand(name: String, label: String, help: String) -> Argument {
-    Argument {
-        positional: true,
-        ..argument(Kind::Path, name, String::new(), label, help)
-    }
-}
-
-pub async fn rv_required(arg: Argument) -> Argument {
-    Argument {
-        required: true,
-        ..arg
-    }
-}
-
-pub async fn rv_repeat(arg: Argument) -> Argument {
-    Argument {
-        repeat: true,
-        ..arg
-    }
-}
-
-pub async fn rv_allow_hyphen(arg: Argument) -> Argument {
-    Argument {
-        hyphen: true,
-        ..arg
-    }
-}
-
-pub async fn rv_default_value(arg: Argument, value: String) -> Argument {
-    Argument {
-        default: Some(value),
-        ..arg
-    }
-}
-
-pub async fn rv_choices(arg: Argument, allowed: RvList<String>) -> Argument {
-    Argument {
-        choices: allowed.elements().collect(),
-        ..arg
-    }
-}
-
-pub async fn rv_requires(mut arg: Argument, name: String) -> Argument {
-    arg.requires.push(name);
-    arg
-}
-
-pub async fn rv_conflicts(mut arg: Argument, names: RvList<String>) -> Argument {
-    arg.conflicts.extend(names.elements());
-    arg
-}
-
-pub async fn rv_alias(mut arg: Argument, long: String, short: String) -> Argument {
-    if !long.is_empty() {
-        arg.aliases.push(long);
-    }
-    if !short.is_empty() {
-        arg.short_aliases.push(short);
-    }
-    arg
-}
-
-pub async fn rv_summary(mut arg: Argument, text: String) -> Argument {
-    arg.summary = Some(text);
-    arg
-}
-
-pub async fn rv_visible_alias(mut arg: Argument, long: String, short: String) -> Argument {
-    if !long.is_empty() {
-        arg.visible_aliases.push(long);
-    }
-    if !short.is_empty() {
-        arg.visible_shorts.push(short);
-    }
-    arg
-}
-
-pub async fn rv_short_only(arg: Argument) -> Argument {
-    Argument {
-        short_only: true,
-        ..arg
-    }
-}
-
-pub async fn rv_hidden(arg: Argument) -> Argument {
-    Argument {
-        hidden: true,
-        ..arg
-    }
-}
-
-pub async fn rv_hide_default(mut arg: Argument) -> Argument {
-    arg.hide_default = true;
-    arg
-}
-
-pub async fn rv_hide_choices(mut arg: Argument) -> Argument {
-    arg.hide_choices = true;
-    arg
-}
-
-pub async fn rv_nonzero(arg: Argument) -> Argument {
-    Argument {
-        nonzero: true,
-        ..arg
-    }
-}
-
-/// Accept integers between the two inclusive bounds, including defaults.
-pub async fn rv_range(mut arg: Argument, minimum: u64, maximum: u64) -> Argument {
-    arg.range = Some((minimum, maximum));
-    arg
-}
-
-pub async fn rv_choice_alias(mut arg: Argument, value: String, alias: String) -> Argument {
-    arg.choice_aliases.push((value, alias));
-    arg
-}
-
-pub async fn rv_describe_choices(arg: Argument, descriptions: RvList<String>) -> Argument {
-    Argument {
-        descriptions: descriptions.elements().collect(),
-        ..arg
-    }
-}
-
-pub async fn rv_overrides(mut arg: Argument, other: String) -> Argument {
-    arg.overrides.push(other);
-    arg
-}
-
-pub async fn rv_required_unless(mut arg: Argument, names: RvList<String>) -> Argument {
-    arg.unless.extend(names.elements());
-    arg
-}
-
-pub async fn rv_ignore_case(mut arg: Argument) -> Argument {
-    arg.insensitive = true;
-    arg
-}
-
-pub async fn rv_path_hint(mut arg: Argument) -> Argument {
-    arg.path_hint = true;
-    arg
-}
-
-#[derive(Clone)]
-pub struct Command {
-    name: String,
-    version: String,
-    about: String,
-    author: Option<String>,
-    long_about: Option<String>,
-    aliases: Vec<String>,
-    alphabetical: bool,
-    hidden: bool,
-    args: RvList<Argument>,
-    children: Vec<Command>,
-    template: Option<String>,
-    after_help: Option<String>,
-    display_name: Option<String>,
-    needs_command: bool,
-    width: u64,
-    fixed_width: Option<u64>,
-}
-
-pub async fn rv_command(
-    name: String,
-    version: String,
-    about: String,
-    args: RvList<Argument>,
-) -> Command {
-    Command {
-        name,
-        version,
-        about,
-        author: None,
-        long_about: None,
-        aliases: Vec::new(),
-        alphabetical: false,
-        hidden: false,
-        args,
-        children: Vec::new(),
-        template: None,
-        after_help: None,
-        display_name: None,
-        needs_command: false,
-        width: 100,
-        fixed_width: None,
-    }
-}
-
-pub async fn rv_subcommand(mut parent: Command, child: Command) -> Command {
-    parent.children.push(child);
-    parent
-}
-
-pub async fn rv_long_about(mut spec: Command, description: String) -> Command {
-    spec.long_about = Some(description);
-    spec
-}
-
-pub async fn rv_command_alias(mut spec: Command, alias: String) -> Command {
-    spec.aliases.push(alias);
-    spec
-}
-
-pub async fn rv_alphabetical(mut spec: Command) -> Command {
-    spec.alphabetical = true;
-    spec
-}
-
-pub async fn rv_author(mut spec: Command, name: String) -> Command {
-    spec.author = Some(name);
-    spec
-}
-
-pub async fn rv_hidden_command(mut spec: Command) -> Command {
-    spec.hidden = true;
-    spec
-}
+use definitions::rv__Kind as Kind;
+pub use definitions::{
+    rv_after_help, rv_alias, rv_allow_hyphen, rv_alphabetical, rv_author, rv_choice_alias,
+    rv_choices, rv_command, rv_command_alias, rv_conflicts, rv_count, rv_default_value,
+    rv_describe_choices, rv_display_name, rv_file, rv_fixed_width, rv_flag, rv_help_template,
+    rv_help_width, rv_hidden, rv_hidden_command, rv_hide_choices, rv_hide_default, rv_ignore_case,
+    rv_long_about, rv_nonzero, rv_number, rv_operand, rv_overrides, rv_path_hint, rv_positional,
+    rv_range, rv_repeat, rv_require_command, rv_required, rv_required_unless, rv_requires,
+    rv_short_only, rv_subcommand, rv_summary, rv_value, rv_visible_alias,
+};
+pub type Argument = definitions::rv_Argument;
+pub type Command = definitions::rv_Command;
 
 #[cfg(not(target_family = "wasm"))]
 pub async fn rv_manpage(spec: Command) -> Result<String, String> {
@@ -348,45 +43,11 @@ pub async fn rv_manpage(spec: Command) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|error| error.to_string())
 }
 
-pub async fn rv_help_template(mut spec: Command, template: String) -> Command {
-    spec.template = Some(template);
-    spec
-}
-
-pub async fn rv_after_help(mut spec: Command, text: String) -> Command {
-    spec.after_help = Some(text);
-    spec
-}
-
-pub async fn rv_display_name(mut spec: Command, name: String) -> Command {
-    spec.display_name = Some(name);
-    spec
-}
-
-pub async fn rv_require_command(mut spec: Command) -> Command {
-    spec.needs_command = true;
-    spec
-}
-
-pub async fn rv_help_width(spec: Command, columns: u64) -> Command {
-    Command {
-        width: columns,
-        ..spec
-    }
-}
-
-/// Set a stable wrap column for the entire command tree. Zero preserves
-/// source formatting independently of the terminal and pipe settings.
-pub async fn rv_fixed_width(mut spec: Command, columns: u64) -> Command {
-    spec.fixed_width = Some(columns);
-    spec
-}
-
 pub async fn rv_completion(spec: Command, shell: String) -> Result<String, String> {
     let target = shell
         .parse::<clap_complete::Shell>()
         .map_err(|_| "expected bash, elvish, fish, powershell or zsh")?;
-    let name = spec.name.clone();
+    let name = spec.p_name.clone();
     let mut command = spec.build()?;
     let mut bytes = Vec::new();
     clap_complete::generate(target, &mut command, name, &mut bytes);
@@ -401,86 +62,88 @@ fn valid_name(name: &str) -> bool {
 
 impl Argument {
     fn build(self) -> Result<Arg, String> {
-        let takes_value = !matches!(self.kind, Kind::Flag | Kind::Count);
-        let mut arg = Arg::new(self.name.clone())
-            .required(self.required)
-            .hide(self.hidden);
-        if self.short_only
-            && (self.positional
-                || self.short.is_empty()
-                || !self.aliases.is_empty()
-                || !self.visible_aliases.is_empty())
+        let takes_value = !matches!(self.p_kind, Kind::v_Flag | Kind::v_Count);
+        let mut arg = Arg::new(self.p_name.clone())
+            .required(self.p_required)
+            .hide(self.p_hidden);
+        if self.p_short_only
+            && (self.p_positional
+                || self.p_short.is_empty()
+                || !self.p_aliases.as_slice().is_empty()
+                || !self.p_visible_aliases.as_slice().is_empty())
         {
             return Err(format!(
                 "short-only option {} needs a short name and no long aliases",
-                self.name
+                self.p_name
             ));
         }
-        if !self.positional {
-            if !self.short_only {
-                arg = arg.long(self.name.clone());
+        if !self.p_positional {
+            if !self.p_short_only {
+                arg = arg.long(self.p_name.clone());
             }
             arg = arg
-                .aliases(self.aliases)
-                .visible_aliases(self.visible_aliases);
-            for alias in self.short_aliases {
+                .aliases(self.p_aliases.into_vec())
+                .visible_aliases(self.p_visible_aliases.into_vec());
+            for alias in self.p_short_aliases.into_vec() {
                 arg = arg.short_alias(alias.chars().next().ok_or("empty short alias")?);
             }
-            for alias in self.visible_shorts {
+            for alias in self.p_visible_shorts.into_vec() {
                 arg = arg.visible_short_alias(alias.chars().next().ok_or("empty short alias")?);
             }
-            if let Some(short) = self.short.chars().next() {
+            if let Some(short) = self.p_short.chars().next() {
                 arg = arg.short(short);
             }
         }
-        if !takes_value && (self.default.is_some() || self.repeat || self.hyphen) {
-            return Err(format!("flag {} cannot take a value", self.name));
+        if !takes_value && (self.p_default.is_some() || self.p_repeat || self.p_hyphen) {
+            return Err(format!("flag {} cannot take a value", self.p_name));
         }
-        if !self.unless.is_empty() {
-            if self.required {
+        if !self.p_unless.as_slice().is_empty() {
+            if self.p_required {
                 return Err(format!(
                     "{} is both required and conditionally required",
-                    self.name
+                    self.p_name
                 ));
             }
-            arg = arg.required_unless_present_any(self.unless);
+            arg = arg.required_unless_present_any(self.p_unless.into_vec());
         }
-        if self.path_hint {
-            if !matches!(self.kind, Kind::Path | Kind::Text) {
+        if self.p_path_hint {
+            if !matches!(self.p_kind, Kind::v_Path | Kind::v_Text) {
                 return Err(format!(
                     "path hint requires a path or text for {}",
-                    self.name
+                    self.p_name
                 ));
             }
             arg = arg.value_hint(clap::ValueHint::AnyPath);
         }
-        if self.insensitive {
-            if self.choices.is_empty() {
-                return Err(format!("ignore_case requires choices for {}", self.name));
+        if self.p_insensitive {
+            if self.p_choices.as_slice().is_empty() {
+                return Err(format!("ignore_case requires choices for {}", self.p_name));
             }
             arg = arg.ignore_case(true);
         }
-        if !self.choices.is_empty() && self.kind != Kind::Text {
-            return Err(format!("choices require a text value for {}", self.name));
+        if !self.p_choices.as_slice().is_empty() && self.p_kind != Kind::v_Text {
+            return Err(format!("choices require a text value for {}", self.p_name));
         }
-        if self.nonzero && self.kind != Kind::Number {
-            return Err(format!("nonzero requires a number for {}", self.name));
+        if self.p_nonzero && self.p_kind != Kind::v_Number {
+            return Err(format!("nonzero requires a number for {}", self.p_name));
         }
         let bounds = self
-            .range
-            .map(|(low, high)| low.max(u64::from(self.nonzero))..=high);
+            .p_range
+            .map(|(low, high)| low.max(u64::from(self.p_nonzero))..=high);
         if let Some(range) = &bounds {
-            if self.kind != Kind::Number || range.is_empty() {
-                return Err(format!("invalid number range for {}", self.name));
+            if self.p_kind != Kind::v_Number || range.is_empty() {
+                return Err(format!("invalid number range for {}", self.p_name));
             }
         }
-        if !self.descriptions.is_empty() && self.descriptions.len() != self.choices.len() {
+        if !self.p_descriptions.as_slice().is_empty()
+            && self.p_descriptions.len() != self.p_choices.len()
+        {
             return Err(format!(
                 "each choice for {} needs one description",
-                self.name
+                self.p_name
             ));
         }
-        let insensitive = self.insensitive;
+        let insensitive = self.p_insensitive;
         let key = move |name: &str| {
             if insensitive {
                 name.to_ascii_lowercase()
@@ -489,63 +152,64 @@ impl Argument {
             }
         };
         let mut canonical = std::collections::HashMap::new();
-        if !self.choice_aliases.is_empty() {
-            for choice in &self.choices {
+        if !self.p_choice_aliases.as_slice().is_empty() {
+            for choice in self.p_choices.as_slice() {
                 if canonical.insert(key(choice), choice.clone()).is_some() {
-                    return Err(format!("duplicate choice for {}", self.name));
+                    return Err(format!("duplicate choice for {}", self.p_name));
                 }
             }
-            for (value, alias) in &self.choice_aliases {
+            for (value, alias) in self.p_choice_aliases.as_slice() {
                 if alias.is_empty()
-                    || !self.choices.contains(value)
+                    || !self.p_choices.as_slice().contains(value)
                     || canonical.insert(key(alias), value.clone()).is_some()
                 {
-                    return Err(format!("invalid choice alias for {}", self.name));
+                    return Err(format!("invalid choice alias for {}", self.p_name));
                 }
             }
         }
-        let action = match self.kind {
-            Kind::Flag => ArgAction::SetTrue,
-            Kind::Count => ArgAction::Count,
-            _ if self.repeat => ArgAction::Append,
+        let action = match self.p_kind {
+            Kind::v_Flag => ArgAction::SetTrue,
+            Kind::v_Count => ArgAction::Count,
+            _ if self.p_repeat => ArgAction::Append,
             _ => ArgAction::Set,
         };
         arg = arg
             .action(action)
-            .hide_default_value(self.hide_default)
-            .hide_possible_values(self.hide_choices);
-        if self.repeat && self.positional {
+            .hide_default_value(self.p_hide_default)
+            .hide_possible_values(self.p_hide_choices);
+        if self.p_repeat && self.p_positional {
             arg = arg.num_args(1..);
         }
         if takes_value {
-            arg = arg.allow_hyphen_values(self.hyphen);
-            if !self.label.is_empty() {
-                arg = arg.value_name(self.label);
+            arg = arg.allow_hyphen_values(self.p_hyphen);
+            if !self.p_label.is_empty() {
+                arg = arg.value_name(self.p_label);
             }
         }
-        if let Some(value) = self.default {
-            if self.kind == Kind::Number && value.parse::<u64>().is_err()
-                || self.nonzero && value.parse::<u64>() == Ok(0)
+        if let Some(value) = self.p_default {
+            if self.p_kind == Kind::v_Number && value.parse::<u64>().is_err()
+                || self.p_nonzero && value.parse::<u64>() == Ok(0)
                 || bounds
                     .as_ref()
                     .is_some_and(|r| value.parse::<u64>().is_ok_and(|n| !r.contains(&n)))
-                || !self.choices.is_empty()
+                || !self.p_choices.as_slice().is_empty()
                     && !canonical.contains_key(&key(&value))
-                    && !self.choices.iter().any(|choice| {
-                        *choice == value || self.insensitive && choice.eq_ignore_ascii_case(&value)
+                    && !self.p_choices.as_slice().iter().any(|choice| {
+                        *choice == value
+                            || self.p_insensitive && choice.eq_ignore_ascii_case(&value)
                     })
-                || self.kind == Kind::Path && value.is_empty()
+                || self.p_kind == Kind::v_Path && value.is_empty()
             {
-                return Err(format!("invalid default for {}", self.name));
+                return Err(format!("invalid default for {}", self.p_name));
             }
             arg = arg.default_value(value);
         }
         arg =
-            match self.kind {
-                Kind::Number => {
+            match self.p_kind {
+                Kind::v_Number => {
                     if let Some(range) = bounds {
                         arg.value_parser(clap::value_parser!(u64).range(range))
-                    } else if self.nonzero {
+                    } else if self.p_nonzero {
                         arg.value_parser(|raw: &str| {
                             raw.parse::<std::num::NonZeroU64>()
                                 .map(std::num::NonZeroU64::get)
@@ -554,20 +218,21 @@ impl Argument {
                         arg.value_parser(clap::value_parser!(u64))
                     }
                 }
-                Kind::Path => arg.value_parser(clap::value_parser!(PathBuf)),
-                Kind::Text if !self.choices.is_empty() => {
+                Kind::v_Path => arg.value_parser(clap::value_parser!(PathBuf)),
+                Kind::v_Text if !self.p_choices.as_slice().is_empty() => {
                     let values = self
-                        .choices
+                        .p_choices
+                        .into_vec()
                         .into_iter()
                         .enumerate()
                         .map(|(idx, choice)| {
                             let mut item = PossibleValue::new(choice.clone());
-                            for (value, alias) in &self.choice_aliases {
+                            for (value, alias) in self.p_choice_aliases.as_slice() {
                                 if *value == choice {
                                     item = item.alias(alias.clone());
                                 }
                             }
-                            match self.descriptions.get(idx) {
+                            match self.p_descriptions.as_slice().get(idx) {
                                 Some(description) if !description.is_empty() => {
                                     item.help(description.clone())
                                 }
@@ -587,48 +252,53 @@ impl Argument {
                 _ => arg,
             };
         let summary = self
-            .summary
+            .p_summary
             .as_deref()
-            .unwrap_or_else(|| self.help.split("\n\n").next().unwrap_or_default());
+            .unwrap_or_else(|| self.p_help.split("\n\n").next().unwrap_or_default());
         arg = arg.help(summary.to_owned());
-        if summary != self.help {
-            arg = arg.long_help(self.help);
+        if summary != self.p_help {
+            arg = arg.long_help(self.p_help);
         }
-        for name in self.requires {
+        for name in self.p_requires.into_vec() {
             arg = arg.requires(name);
         }
         Ok(arg
-            .conflicts_with_all(self.conflicts)
-            .overrides_with_all(self.overrides))
+            .conflicts_with_all(self.p_conflicts.into_vec())
+            .overrides_with_all(self.p_overrides.into_vec()))
     }
 }
 
 impl Command {
     fn build(self) -> Result<clap::Command, String> {
-        if !valid_name(&self.name) {
-            return Err(format!("invalid command name {:?}", self.name));
+        if !valid_name(&self.p_name) {
+            return Err(format!("invalid command name {:?}", self.p_name));
         }
-        if !(1..=4096).contains(&self.width) {
+        if !(1..=4096).contains(&self.p_width) {
             return Err("expected a help width between 1 and 4096".into());
         }
-        let mut cmd = clap::Command::new(self.name)
+        let mut cmd = clap::Command::new(self.p_name)
             .color(ColorChoice::Never)
-            .hide(self.hidden)
-            .max_term_width(self.width as usize);
-        if self.alphabetical {
+            .hide(self.p_hidden)
+            .max_term_width(self.p_width as usize);
+        if self.p_alphabetical {
             cmd = cmd.next_display_order(None);
         }
-        if let Some(text) = self.long_about {
+        if let Some(text) = self.p_long_about {
             cmd = cmd.long_about(text);
         }
-        if self.aliases.iter().any(|name| !valid_name(name)) {
+        if self
+            .p_aliases
+            .as_slice()
+            .iter()
+            .any(|name| !valid_name(name))
+        {
             return Err("invalid command alias".into());
         }
-        cmd = cmd.aliases(self.aliases);
-        if let Some(name) = self.author {
+        cmd = cmd.aliases(self.p_aliases.into_vec());
+        if let Some(name) = self.p_author {
             cmd = cmd.author(name);
         }
-        if let Some(width) = self.fixed_width {
+        if let Some(width) = self.p_fixed_width {
             if width > 4096 {
                 return Err("expected a fixed help width between 0 and 4096".into());
             }
@@ -636,24 +306,24 @@ impl Command {
         }
         let mut names = HashSet::new();
         let mut shorts = HashSet::from(['h']);
-        if !self.version.is_empty() {
+        if !self.p_version.is_empty() {
             shorts.insert('V');
-            cmd = cmd.version(self.version);
+            cmd = cmd.version(self.p_version);
         }
-        if !self.about.is_empty() {
-            cmd = cmd.about(self.about);
+        if !self.p_about.is_empty() {
+            cmd = cmd.about(self.p_about);
         }
-        if let Some(template) = self.template {
+        if let Some(template) = self.p_template {
             cmd = cmd.help_template(template);
         }
-        if let Some(text) = self.after_help {
+        if let Some(text) = self.p_after_help {
             cmd = cmd.after_help(text);
         }
-        if let Some(name) = self.display_name {
+        if let Some(name) = self.p_display_name {
             cmd = cmd.display_name(name);
         }
-        if self.needs_command {
-            if self.children.is_empty() {
+        if self.p_needs_command {
+            if self.p_children.as_slice().is_empty() {
                 return Err("require_command needs at least one subcommand".into());
             }
             cmd = cmd.subcommand_required(true).arg_required_else_help(true);
@@ -661,12 +331,12 @@ impl Command {
         let mut optional = false;
         let mut variadic = false;
         let mut long_names = HashSet::new();
-        let args: Vec<_> = self.args.elements().collect();
+        let args: Vec<_> = self.p_args.elements().collect();
         for arg in &args {
-            names.insert(arg.name.clone());
-            for name in std::iter::once(&arg.name)
-                .chain(&arg.aliases)
-                .chain(&arg.visible_aliases)
+            names.insert(arg.p_name.clone());
+            for name in std::iter::once(&arg.p_name)
+                .chain(arg.p_aliases.as_slice())
+                .chain(arg.p_visible_aliases.as_slice())
             {
                 if !valid_name(name)
                     || name == "help"
@@ -676,9 +346,9 @@ impl Command {
                     return Err(format!("invalid or duplicate argument {name:?}"));
                 }
             }
-            for name in std::iter::once(&arg.short)
-                .chain(&arg.short_aliases)
-                .chain(&arg.visible_shorts)
+            for name in std::iter::once(&arg.p_short)
+                .chain(arg.p_short_aliases.as_slice())
+                .chain(arg.p_visible_shorts.as_slice())
             {
                 if let Some(short) = name.chars().next() {
                     if name.chars().count() != 1
@@ -689,38 +359,39 @@ impl Command {
                     }
                 }
             }
-            if arg.positional {
-                if !arg.aliases.is_empty()
-                    || !arg.short_aliases.is_empty()
-                    || !arg.visible_aliases.is_empty()
-                    || !arg.visible_shorts.is_empty()
+            if arg.p_positional {
+                if !arg.p_aliases.as_slice().is_empty()
+                    || !arg.p_short_aliases.as_slice().is_empty()
+                    || !arg.p_visible_aliases.as_slice().is_empty()
+                    || !arg.p_visible_shorts.as_slice().is_empty()
                 {
                     return Err("positional arguments cannot have aliases".into());
                 }
-                if variadic || optional && arg.required {
+                if variadic || optional && arg.p_required {
                     return Err("put required operands first and repeated operands last".into());
                 }
-                optional |= !arg.required;
-                variadic |= arg.repeat;
+                optional |= !arg.p_required;
+                variadic |= arg.p_repeat;
             }
         }
         for arg in args {
             for other in arg
-                .requires
+                .p_requires
+                .as_slice()
                 .iter()
-                .chain(&arg.conflicts)
-                .chain(&arg.overrides)
-                .chain(&arg.unless)
+                .chain(arg.p_conflicts.as_slice())
+                .chain(arg.p_overrides.as_slice())
+                .chain(arg.p_unless.as_slice())
             {
-                if !names.contains(other) || *other == arg.name {
-                    return Err(format!("invalid relation from {} to {other}", arg.name));
+                if !names.contains(other) || *other == arg.p_name {
+                    return Err(format!("invalid relation from {} to {other}", arg.p_name));
                 }
             }
             cmd = cmd.arg(arg.build()?);
         }
         let mut children = HashSet::from(["help".to_owned()]);
-        for child in self.children {
-            for name in std::iter::once(&child.name).chain(&child.aliases) {
+        for child in self.p_children.into_vec() {
+            for name in std::iter::once(&child.p_name).chain(child.p_aliases.as_slice()) {
                 if !children.insert(name.clone()) {
                     return Err(format!("duplicate subcommand {name:?}"));
                 }
@@ -741,7 +412,7 @@ pub struct Diagnostic {
 }
 
 fn parse(spec: Command, argv: impl IntoIterator<Item = PathBuf>) -> Result<Matches, Diagnostic> {
-    let name = spec.name.clone();
+    let name = spec.p_name.clone();
     let command = spec.build().map_err(|e| Diagnostic {
         p_status: 2,
         p_stderr: true,

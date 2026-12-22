@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep command definitions as values. Modifiers preserve earlier
+// snapshots and validation runs when a consumer uses the definition.
+copy enum _Kind { Flag, Count, Text, Number, Path }
+
+struct Argument(
+    private _Kind kind, private text name, private text short, private text label,
+    private text help, private bool positional, private option<text> summary,
+    private bool required, private bool repeat, private bool hyphen, private option<text> default,
+    private list<text> choices, private list<(text, text)> choice_aliases,
+    private list<text> descriptions, private bool insensitive, private bool path_hint,
+    private list<text> unless, private list<text> requires, private list<text> conflicts,
+    private list<text> overrides, private list<text> aliases, private list<text> short_aliases,
+    private list<text> visible_aliases, private list<text> visible_shorts,
+    private bool short_only, private bool hidden, private bool hide_default,
+    private bool hide_choices, private bool nonzero, private option<(int, int)> range
+);
+
+struct Command(
+    private text name, private text version, private text about, private list<Argument> args,
+    private option<text> author, private option<text> long_about, private list<text> aliases,
+    private bool alphabetical, private bool hidden, private list<Command> children,
+    private option<text> template, private option<text> after_help, private option<text> display_name,
+    private bool needs_command, private int width, private option<int> fixed_width
+);
+
+fn _argument(_Kind kind, text name, text short, text label, text help, bool positional) -> Argument {
+    let names = list<text>();
+    Argument(kind, name, short, label, help, positional, none(), false, false, false, none(),
+        names, list<(text, text)>(), names, false, false,
+        names, names, names, names, names, names, names, names,
+        false, false, false, false, false, none())
+}
+
+fn flag(text name, text short, text help) -> Argument {
+    _argument(_Kind::Flag, name, short, "", help, false)
+}
+
+fn count(text name, text short, text help) -> Argument {
+    _argument(_Kind::Count, name, short, "", help, false)
+}
+
+fn value(text name, text short, text label, text help) -> Argument {
+    _argument(_Kind::Text, name, short, label, help, false)
+}
+
+fn number(text name, text short, text label, text help) -> Argument {
+    _argument(_Kind::Number, name, short, label, help, false)
+}
+
+fn file(text name, text short, text label, text help) -> Argument {
+    _argument(_Kind::Path, name, short, label, help, false)
+}
+
+fn positional(text name, text label, text help) -> Argument {
+    _argument(_Kind::Text, name, "", label, help, true)
+}
+
+fn operand(text name, text label, text help) -> Argument {
+    _argument(_Kind::Path, name, "", label, help, true)
+}
+
+fn required(mut Argument arg) -> Argument { arg.required = true; arg }
+fn repeat(mut Argument arg) -> Argument { arg.repeat = true; arg }
+fn allow_hyphen(mut Argument arg) -> Argument { arg.hyphen = true; arg }
+fn short_only(mut Argument arg) -> Argument { arg.short_only = true; arg }
+fn hidden(mut Argument arg) -> Argument { arg.hidden = true; arg }
+fn hide_default(mut Argument arg) -> Argument { arg.hide_default = true; arg }
+fn hide_choices(mut Argument arg) -> Argument { arg.hide_choices = true; arg }
+fn nonzero(mut Argument arg) -> Argument { arg.nonzero = true; arg }
+fn ignore_case(mut Argument arg) -> Argument { arg.insensitive = true; arg }
+fn path_hint(mut Argument arg) -> Argument { arg.path_hint = true; arg }
+
+fn default_value(mut Argument arg, text value) -> Argument {
+    arg.default = some(value);
+    arg
+}
+
+fn choices(mut Argument arg, list<text> allowed) -> Argument {
+    arg.choices = allowed;
+    arg
+}
+
+fn requires(mut Argument arg, text name) -> Argument {
+    push(arg.requires, name);
+    arg
+}
+
+fn conflicts(mut Argument arg, list<text> names) -> Argument {
+    list_extend(arg.conflicts, names);
+    arg
+}
+
+fn alias(mut Argument arg, text long, text short) -> Argument {
+    if long != "" { push(arg.aliases, long); }
+    if short != "" { push(arg.short_aliases, short); }
+    arg
+}
+
+fn summary(mut Argument arg, text text) -> Argument {
+    arg.summary = some(text);
+    arg
+}
+
+fn visible_alias(mut Argument arg, text long, text short) -> Argument {
+    if long != "" { push(arg.visible_aliases, long); }
+    if short != "" { push(arg.visible_shorts, short); }
+    arg
+}
+
+fn range(mut Argument arg, int minimum, int maximum) -> Argument {
+    arg.range = some((minimum, maximum));
+    arg
+}
+
+fn choice_alias(mut Argument arg, text value, text alias) -> Argument {
+    push(arg.choice_aliases, (value, alias));
+    arg
+}
+
+fn describe_choices(mut Argument arg, list<text> descriptions) -> Argument {
+    arg.descriptions = descriptions;
+    arg
+}
+
+fn overrides(mut Argument arg, text other) -> Argument {
+    push(arg.overrides, other);
+    arg
+}
+
+fn required_unless(mut Argument arg, list<text> names) -> Argument {
+    list_extend(arg.unless, names);
+    arg
+}
+
+fn command(text name, text version, text about, list<Argument> args) -> Command {
+    Command(name, version, about, args, none(), none(), list<text>(), false, false,
+        list<Command>(), none(), none(), none(), false, 100, none())
+}
+
+fn subcommand(mut Command parent, Command child) -> Command {
+    push(parent.children, child);
+    parent
+}
+
+fn long_about(mut Command spec, text description) -> Command {
+    spec.long_about = some(description);
+    spec
+}
+
+fn command_alias(mut Command spec, text alias) -> Command {
+    push(spec.aliases, alias);
+    spec
+}
+
+fn alphabetical(mut Command spec) -> Command { spec.alphabetical = true; spec }
+fn hidden_command(mut Command spec) -> Command { spec.hidden = true; spec }
+fn require_command(mut Command spec) -> Command { spec.needs_command = true; spec }
+
+fn author(mut Command spec, text name) -> Command {
+    spec.author = some(name);
+    spec
+}
+
+fn help_template(mut Command spec, text template) -> Command {
+    spec.template = some(template);
+    spec
+}
+
+fn after_help(mut Command spec, text text) -> Command {
+    spec.after_help = some(text);
+    spec
+}
+
+fn display_name(mut Command spec, text name) -> Command {
+    spec.display_name = some(name);
+    spec
+}
+
+fn help_width(mut Command spec, int columns) -> Command {
+    spec.width = columns;
+    spec
+}
+
+fn fixed_width(mut Command spec, int columns) -> Command {
+    spec.fixed_width = some(columns);
+    spec
+}

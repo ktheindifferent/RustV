@@ -21,6 +21,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert modules == sorted(set(modules)), (name, modules)
         assert modules == documented, (name, modules, documented)
         assert {"binary", "cli", "graph", "hash", "http", "io", "iter", "ranges", "unicode"} <= set(modules), modules
+        subprocess.run([driver, "run", ROOT / "tests/cli_builders.rv"], cwd=work, check=True)
         app = work / "test"
         subprocess.run([driver, "build", ROOT / "tests/sdk_cli.rv", "-o", app], check=True)
         result = subprocess.run([app, data], input=b"\0\xffA\0B", capture_output=True, timeout=15)

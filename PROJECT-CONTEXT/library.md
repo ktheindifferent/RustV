@@ -9,6 +9,16 @@
 - After changing an export run `python3 tools/standard_signatures.py --write`. Commit `bootstrap/standard.api`, `bootstrap/records.api`, `bootstrap/library_types.api` and `bootstrap/lsp/catalog.api` with the source. All four use `tools/docs_api.py`. The compiler and editor share generic signatures and field layouts. The editor table adds parameter names and full signatures for native ABI calls. Public SDK package signatures live alongside the standard signatures under `sdk/`. `check-bootstrap` runs `python3 tools/standard_signatures.py` to check all four tables and `python3 tests/lsp.py --catalog` to verify completions.
 - Rebuild the API index and manual with `make docs`. The same metadata feeds the language server. Run `node tests/docs_api.cjs` and `python3 tests/docs_read.py`. Add native execution checks to `check-standard` and cover browser behavior in the playground tests.
 
+## Command definitions
+
+`core/cli.rv` supplies the 42 argument and command builders. The public
+`cli.Argument` and `cli.Command` types keep all fields private. Represent
+recursive children with a list so old and derived definitions can share
+storage. `stdlib/modules/cli.rs` consumes the values when building Clap
+arguments. Validate at the point of use, so invalid intermediate choices
+or ranges can be replaced before parsing. Run `python3 tests/sdk_cli.py`
+and `python3 tests/docs.py` for the snapshot cases in `tests/cli_builders.rv`.
+
 ## Usage patterns
 
 `core/docopt.rv` compiles each usage line to groups in child-first order.

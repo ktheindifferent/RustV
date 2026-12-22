@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std cli;
+use std text;
+
+fn main() -> result<unit> {
+    let base = cli.number("jobs", "j", "N", "Workers");
+    let limited = cli.default_value(cli.range(base, 2, 4), "3");
+    let named = cli.visible_alias(limited, "threads", "t");
+    let command = cli.command("run", "", "Run a job", [named]);
+    let ok(defaults) = cli.parse(command, list<path>()) else { return err("default"); };
+    if cli.get_int(defaults, "jobs") != some(3) { return err("missing default"); }
+    let ok(upper) = cli.parse(command, [path("--threads=4")]) else { return err("alias"); };
+    if cli.get_int(upper, "jobs") != some(4) { return err("bound"); }
+    if let ok(bad) = cli.parse(command, [path("-t5")]) { return err("range"); }
+
+    let original = cli.command("run", "", "", [base]);
+    let ok(unlimited) = cli.parse(original, [path("-j5")]) else { return err("range changed base"); };
+    if cli.get_int(unlimited, "jobs") != some(5) { return err("base option"); }
+    if let ok(other) = cli.parse(original, [path("--threads=4")]) { return err("alias changed base"); }
+    let plain = cli.command("run", "", "", [limited]);
+    if let ok(other) = cli.parse(plain, [path("-t2")]) { return err("alias changed limited"); }
+
+    let empty = cli.command("tasks", "2", "Tasks", list<cli.Argument>());
+    let suite = cli.subcommand(empty, cli.command_alias(command, "go"));
+    let required = cli.fixed_width(cli.require_command(suite), 60);
+    let ok(chosen) = cli.parse(required, [path("go"), path("-t2")]) else { return err("child"); };
+    let child = option_ok_or(cli.child(chosen, "run"), "canonical child")?;
+    if cli.get_int(child, "jobs") != some(2) { return err("child arguments"); }
+    if let ok(other) = cli.parse(required, list<path>()) { return err("missing command"); }
+    let ok(unselected) = cli.parse(suite, list<path>()) else { return err("requirement leaked"); };
+    if cli.selected(unselected) != none() { return err("unexpected selection"); }
+    let err(help) = cli.parse(empty, [path("--help")]) else { return err("missing help"); };
+    if help.status != 0 || text.find(help.message, "run") != none() { return err("child leaked"); }
+    ok(())
+}

@@ -53,6 +53,9 @@ def main():
     assert not any(item["name"] in {"terminal.Colors", "terminal.Size"} for item in api)
     assert len(functions["qr"]["rustv"]) == 10 and not functions["qr"]["other"]
     assert not any(item["name"] == "qr.Code" for item in api)
+    assert len(functions["cli"]["rustv"]) == 42
+    assert {"cli.command", "cli.subcommand", "cli.flag", "cli.visible_alias"} <= set(functions["cli"]["rustv"])
+    assert not {"cli.Argument", "cli.Command"} & {item["name"] for item in api}
     assert len(functions["docopt"]["rustv"]) == 6 and not functions["docopt"]["other"]
     assert not any(item["name"] == "docopt.Matches" for item in api)
     assert functions["toml"]["rustv"] == ["toml.index", "toml.key", "toml.query"]
