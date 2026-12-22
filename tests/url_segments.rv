@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std url as uri;
+
+fn main() -> result<unit> {
+    if uri.segment(text: "AZaz09-._~") != "AZaz09-._~" ||
+        uri.segment("a /+%#?☃") != "a%20%2F%2B%25%23%3F%E2%98%83" ||
+        uri.decode_segment(segment: "a+b%20%c3%A9%2f雪%2520")? != "a+b é/雪%20" {
+        return err("component encoding");
+    }
+    let encode = uri.segment;
+    let decode = uri.decode_segment;
+    for value in ["", "\0", "%", "a/b", "a\\b", "é", "A🌱é", "雪/雪", "é",
+        "\x7f\u{80}\u{7ff}\u{800}\u{d7ff}\u{e000}\u{ffff}\u{10000}\u{10ffff}"] {
+        if decode(encode(value))? != value { return err("segment round trip"); }
+    }
+    for bad in ["%", "%1", "%0z", "%zz", "%+A", "%é1", "%FF%", "%80%gg"] {
+        if decode(bad) != err("invalid percent-encoding") { return err("malformed escape"); }
+    }
+    for bad in ["%80", "%ff", "%00%bf", "%c0%80", "%c1%a0", "%c3", "%c3a",
+        "%e0%9f%bf", "%ed%a0%80", "%f0%8f%bf%bf", "%f4%90%80%80", "%f5%80%80%80"] {
+        if decode(bad) != err("URI component is not valid UTF-8") { return err("invalid UTF-8"); }
+    }
+    print("URL segments ok");
+    ok(())
+}

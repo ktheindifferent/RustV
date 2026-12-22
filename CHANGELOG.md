@@ -8,6 +8,8 @@
 
 ### Added
 
+- [URL path segments](docs/api/url.md#work-with-one-path-segment) can be encoded and decoded in embedded modules, compiled WebAssembly and the playground. All targets share the RustV implementation. The native SDK also checks continuation paths and credentials in RustV after resolving the target.
+
 - [Synchronous RustV](docs/embedded.md#scope) can convert text to a native path with `path` and check a host path for UTF-8 with `path_text`.
 - The [station project](docs/station-project.md) demonstrates a bounded worker pool, live queue inspection, deadline replay and safe retry. Upgrade a versioned library with a named argument and CSV column change, then compare the native bundle and offline browser report.
 

@@ -36,13 +36,32 @@ Serialize a parsed URL to its normalized text form, including any query and frag
 
 Return the host portion without the port, or `none()` for a URL without a host.
 
+## Work with one path segment
+
+The two segment operations work in native programs, [embedded modules](../embedded.md#scope), compiled WebAssembly and the playground. Parsing or resolving a complete URL requires the native SDK.
+
+```rustv playground
+use std url;
+
+fn main() -> result<unit> {
+    print(url.segment("tea + coffee/雪"));
+    print(url.decode_segment("tea+coffee%2F%E9%9B%AA")?);
+    return ok(());
+}
+```
+
+```text
+tea%20%2B%20coffee%2F%E9%9B%AA
+tea+coffee/雪
+```
+
 ### `url.segment`
 
 Percent-encode the UTF-8 bytes of one path component. ASCII letters, digits and the four characters `-`, `.`, `_` and tilde pass through. Spaces become `%20`.
 
 ### `url.decode_segment`
 
-Decode percent escapes into UTF-8 while preserving literal plus signs. Malformed escapes and invalid UTF-8 return errors.
+Decode one layer of percent escapes, preserving literal plus signs. For example, `%252F` becomes `%2F`. Each percent sign needs two ASCII hex digits. Malformed escapes return `invalid percent-encoding`. If all escapes are valid but the decoded bytes are invalid UTF-8, the error is `URI component is not valid UTF-8`.
 
 ## Follow a pagination link
 
@@ -61,7 +80,7 @@ fn main() -> result<unit> {
 
 ### `url.scoped`
 
-Resolve a target and require the result to stay within the HTTP or HTTPS base origin and path prefix. The prefix must end at a path boundary. Credentials, fragments and encoded slash, backslash or percent characters in the resulting path cause an error.
+Resolve a target and require the result to stay within the HTTP or HTTPS base origin and path prefix. The prefix must end at a path boundary. Credentials, fragments and encoded slash, backslash or percent characters in the resulting path cause an error. The check applies after resolving the target. Percent escapes in the query do not affect the path check.
 
 ## Read a numeric address
 

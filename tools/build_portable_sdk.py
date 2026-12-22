@@ -59,7 +59,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     for name in ("file_identity", "tree_walk"):
         translate(name, [ROOT / "core" / (name + ".rv")], "emit-sync")
     for name in ("algorithms", "binary", "cli", "collections", "csv_file", "cuid", "docopt", "editing", "encoding", "geo", "glob", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "object_id", "option", "parallel", "pcm", "random", "random_native", "ranges",
-                 "resample", "result", "seq", "stats", "stats_table", "streams", "task", "terminal", "test", "time", "toml", "tween", "unicode", "url", "uuid", "uuid_native"):
+                 "resample", "result", "seq", "stats", "stats_table", "streams", "task", "terminal", "test", "time", "toml", "tween", "unicode", "url", "url_scope", "uuid", "uuid_native"):
         sources = [ROOT / "core" / (name + ".rv")]
         if name == "cli":
             sources.extend(sorted((ROOT / "core").glob("cli_*.rv")))

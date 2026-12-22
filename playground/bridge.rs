@@ -846,6 +846,8 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
             settings::rv_set_text(handle!(a, Document), handle!(b, Query), text(c)?).await?,
         )),
         "toml.parse" => save(Object::Json(Arc::new(settings::rv_parse(text(a)?).await?))),
+        "url.segment" => Ok(json!(crate::ip::rv_segment(text(a)?).await)),
+        "url.decode_segment" => Ok(json!(crate::ip::rv_decode_segment(text(a)?).await?)),
         "url.ip" => Ok(json!(crate::ip::rv_ip(text(a)?).await.map(|ip| {
             (ip.p_text, ip.p_version, wire_hex(ip.p_octets))
         }))),

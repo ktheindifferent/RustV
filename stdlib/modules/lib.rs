@@ -103,70 +103,18 @@ pub mod regex {
 mod json_snapshot;
 pub mod json;
 mod ip;
+mod url_scope;
 pub mod url {
     pub type Value = ::url::Url;
 
-    pub use super::ip::{rv_ip, Ip};
+    pub use super::ip::{rv_decode_segment, rv_ip, rv_segment, Ip};
+    pub use super::url_scope::rv_scoped;
 
-    /// Decode a URI component, preserving literal plus signs and requiring valid escapes.
-    pub async fn rv_decode_segment(segment: String) -> Result<String, String> {
-        let mut bytes = segment.bytes();
-        let mut decoded = Vec::with_capacity(segment.len());
-        while let Some(byte) = bytes.next() {
-            if byte == b'%' {
-                let mut digit = || bytes.next().and_then(|b| char::from(b).to_digit(16)).ok_or("invalid percent-encoding");
-                decoded.push(((digit()? << 4) | digit()?) as u8);
-            } else {
-                decoded.push(byte);
-            }
-        }
-        String::from_utf8(decoded).map_err(|_| "URI component is not valid UTF-8".into())
-    }
     pub async fn rv_parse(text: String) -> Result<Value, String> {
         Value::parse(&text).map_err(|e| e.to_string())
     }
     pub async fn rv_resolve(base: Value, path: String) -> Result<Value, String> {
         base.join(&path).map_err(|e| e.to_string())
-    }
-    pub async fn rv_segment(text: String) -> String {
-        let mut result = String::new();
-        use std::fmt::Write;
-        for b in text.bytes() {
-            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
-                result.push(char::from(b))
-            } else {
-                let _ = write!(result, "%{b:02X}");
-            }
-        }
-        result
-    }
-    pub async fn rv_scoped(
-        base: String,
-        current: String,
-        target: String,
-    ) -> Result<String, String> {
-        let base = Value::parse(&base).map_err(|e| e.to_string())?;
-        let current = Value::parse(&current).map_err(|e| e.to_string())?;
-        let next = current.join(&target).map_err(|e| e.to_string())?;
-        let prefix = base.path().trim_end_matches('/');
-        let path = next.path().to_ascii_lowercase();
-        if !matches!(base.scheme(), "http" | "https")
-            || base.origin() != next.origin()
-            || !next.username().is_empty()
-            || next.password().is_some()
-            || next.fragment().is_some()
-            || ["%2f", "%5c", "%25"]
-                .iter()
-                .any(|encoded| path.contains(encoded))
-            || !(next.path() == prefix
-                || next
-                    .path()
-                    .strip_prefix(prefix)
-                    .is_some_and(|rest| rest.starts_with('/')))
-        {
-            return Err("continuation leaves the configured API scope".into());
-        }
-        Ok(next.into())
     }
     pub async fn rv_host(value: Value) -> Option<String> {
         value.host_str().map(str::to_owned)

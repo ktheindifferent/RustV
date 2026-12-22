@@ -730,8 +730,8 @@ impl Parser {
         }
         if self.synchronous {
             match module {
-                "url" if !matches!(item, "ip" | "Ip") => {
-                    return Some(format!("url.{item} is unavailable in synchronous modules\n  = only url.ip and url.Ip can be embedded"));
+                "url" if !matches!(item, "ip" | "Ip" | "segment" | "decode_segment") => {
+                    return Some(format!("url.{item} is unavailable in synchronous modules\n  = only url.ip, url.Ip, url.segment and url.decode_segment can be embedded"));
                 }
                 "unicode" if !matches!(item, "utf16" | "from_utf16" | "utf16_len" | "utf16_offset" | "utf16_index") => {
                     return Some(format!("unicode.{item} is unavailable in synchronous modules\n  = only UTF-16 conversions can be embedded"));

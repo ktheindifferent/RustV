@@ -257,6 +257,8 @@ function sdkBindings(vm, def) {
             [["offset", BigInt(offset)], ["length", BigInt(length)], ["text", text]]));
         return new RecordValue("bytes.AsciiRuns", [["total", BigInt(total)], ["entries", entries]]);
     });
+    bind("url.segment", "text");
+    fallible("url.decode_segment", "text");
     bind("url.ip", "text", optional(([text, version, octets]) =>
         new RecordValue("url.Ip", [["text", text], ["version", BigInt(version)], ["octets", fromHex(octets)]])));
     bind("math.fixed64", "f64 int", optional());

@@ -65,7 +65,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary cli collections csv_file cuid docopt editing encoding geo glob graph grid history ids io iter matrix music numeric object_id option parallel pcm random random_native ranges resample result seq stats stats_table streams task terminal test time toml tween unicode url uuid uuid_native))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary cli collections csv_file cuid docopt editing encoding geo glob graph grid history ids io iter matrix music numeric object_id option parallel pcm random random_native ranges resample result seq stats stats_table streams task terminal test time toml tween unicode url url_scope uuid uuid_native))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -433,6 +433,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/unicode_text.rs build/unicode_text-stage2.rs
 	build/rustv2 emit-module core/url.rv -o build/url-stage2.rs
 	cmp build/url.rs build/url-stage2.rs
+	build/rustv2 emit-module core/url_scope.rv -o build/url_scope-stage2.rs
+	cmp build/url_scope.rs build/url_scope-stage2.rs
 	build/rustv2 emit-module core/encoding.rv -o build/encoding-stage2.rs
 	cmp build/encoding.rs build/encoding-stage2.rs
 	build/rustv2 emit-module core/editing.rv -o build/editing-stage2.rs
@@ -740,6 +742,8 @@ check-standard: compiler build/rustv0 build/rustv2
 	@set -eu; for stage in 0 1; do \
 		build/rustv$$stage build tests/report_values.rv -o build/test-report-values; \
 		build/test-report-values; \
+		build/rustv$$stage build tests/url_scope.rv -o build/test-url-scope; \
+		build/test-url-scope; \
 		build/rustv$$stage build tests/parquet_browser.rv -o build/test-parquet-browser; \
 		build/test-parquet-browser; \
 		build/rustv$$stage build tests/geo.rv -o build/test-geo; \

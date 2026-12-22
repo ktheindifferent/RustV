@@ -171,8 +171,9 @@ assert api["color.mix"]["browser"] and not api["color.distinct"]["browser"]
 assert api["text.fixed"]["browser"] and api["text.parse_f64"]["returns"] == "option<f64>"
 assert api["text.parse_f32"]["returns"] == "option<f32>"
 for name in ("text.parse_f32", "text.escape_html", "math.integer", "math.fixed64",
-             "math.truncate_u64", "url.ip"):
+             "math.truncate_u64", "url.ip", "url.segment", "url.decode_segment"):
     assert api[name]["browser"], name
+assert not api["url.scoped"]["browser"]
 assert manual["apiFields"]["url.Ip"] == {"text": "text", "version": "int", "octets": "bytes"}
 assert api["fs.read_range_stamped"]["returns"] == "result<bytes>"
 assert api["fs.find_stamped"]["returns"] == "result<option<int>>"

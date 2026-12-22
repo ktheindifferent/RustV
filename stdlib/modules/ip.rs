@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Numeric addresses shared by native, compiled web and playground callers.
+//! Numeric addresses and URL segments for native and WebAssembly callers.
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_parens, unused_braces)]
 mod literal {
     use crate as rustv_modules;
@@ -11,4 +11,4 @@ mod literal {
 }
 
 pub type Ip = literal::rv_Ip;
-pub use literal::rv_ip;
+pub use literal::{rv_decode_segment, rv_ip, rv_segment};

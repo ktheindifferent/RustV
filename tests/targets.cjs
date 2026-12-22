@@ -65,6 +65,7 @@ assert.ok(!inspect('fn main() { print("spawn submit();"); } // spawn work();').b
 assert.ok(inspect('fn main() { spawn send(); }').blockers.has("spawn"));
 assert.ok(inspect('use std url as uri; fn main() { uri.parse("a"); }').excluded.has("url.parse"));
 assert.ok(!inspect('use std url; fn main() { url.ip("::1"); }').excluded.size);
+assert.ok(!inspect('use std url as u; fn main() { u.decode_segment(u.segment("a/b")); }').excluded.size);
 assert.ok(inspect('use std csv; csv struct Event(text name);').blockers.has("csv-records"));
 for (const [key, entry] of entries) {
     assert.equal(entry.browser, entry.targets.includes("playground"), key);

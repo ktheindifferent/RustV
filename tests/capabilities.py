@@ -60,7 +60,8 @@ with TemporaryDirectory(prefix="RustV targets ") as tmp:
         entries = {(x["kind"], x["name"]): x for x in result["entries"]}
         assert len(entries) == len(result["entries"])
         assert entries["feature", "fixed-arrays"]["targets"] == ["full", "portable", "sync", "web", "playground"]
-        assert entries["call", "url.ip"]["targets"] == entries["feature", "fixed-arrays"]["targets"]
+        for call in ("url.ip", "url.segment", "url.decode_segment"):
+            assert entries["call", call]["targets"] == entries["feature", "fixed-arrays"]["targets"]
         assert entries["call", "url.parse"]["targets"] == ["full", "portable"]
         assert not entries["call", "lantern.run"]["installed"]
         assert "playground" not in entries["feature", "spawn"]["targets"]

@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std url;
+
+fn main() -> result<unit> {
+    let root = "https://EXAMPLE.org:443/v1///";
+    let page = "https://example.org/v1/items?page=1";
+    let next = "https://example.org/v1/items?page=2";
+    if url.scoped(root, page, "?page=2")? != next ||
+        url.scoped(base: root, current: page, target: "/v1")? != "https://example.org/v1" ||
+        url.scoped(root, page, "/v1/%20?next=%2f%5C%25")? != "https://example.org/v1/%20?next=%2f%5C%25" ||
+        url.scoped("https://example.org/", page, "/")? != "https://example.org/" ||
+        url.scoped("http://[::1]:80", "http://[::1]", "/a")? != "http://[::1]/a" ||
+        url.scoped("https://example.org/雪", page, "/雪/a")? != "https://example.org/%E9%9B%AA/a" {
+        return err("continuation resolution");
+    }
+    let outside = "continuation leaves the configured API scope";
+    for target in ["/", "../", "/v10", "/V1", "/v1a", "?page=2#", "#top",
+        "http://example.org/v1", "https://example.org:8443/v1", "//other.example/v1",
+        "https://reader@example.org/v1", "https://:value@example.org/v1",
+        "/v1/%2f", "/v1/%2F", "/v1/%5c", "/v1/%5C", "/v1/%25"] {
+        if url.scoped(root, page, target) != err(outside) {
+            return err("unexpected continuation " + target);
+        }
+    }
+    if url.scoped("ftp://example.org/v1", "ftp://example.org/v1", "?q") != err(outside) ||
+        url.scoped("https://example.org/a%2Fb", page, "/a%2Fb/c") != err(outside) {
+        return err("invalid scope");
+    }
+    let err(invalid) = url.parse("/") else { return err("relative URL"); };
+    if url.scoped("/", page, next) != err(invalid) || url.scoped(root, "/", next) != err(invalid) {
+        return err("parse error");
+    }
+    print("URL scope ok");
+    ok(())
+}

@@ -14,6 +14,16 @@ fn lookup(text raw, fn(text) -> option<address.Ip> parse) -> option<address.Ip> 
     return parse(raw);
 }
 
+fn component(text raw) -> text {
+    let encode = address.segment;
+    encode(raw)
+}
+
+fn decode(text raw) -> result<text> {
+    let read = address.decode_segment;
+    read(raw)
+}
+
 fn canonical(text raw) -> option<text> {
     let ip = lookup(raw, address.ip)?;
     return some(ip.text);
@@ -43,6 +53,20 @@ fn verify(raw: &str) {
 }
 
 fn main() {
+    for code in (0..=0x10ffff).step_by(251).chain(0..=255) {
+        let Some(ch) = char::from_u32(code) else { continue };
+        let raw = ch.to_string();
+        let expected = if ch.is_ascii_alphanumeric() || "-._~".contains(ch) {
+            raw.clone()
+        } else {
+            raw.bytes().map(|b| format!("%{b:02X}")).collect::<String>()
+        };
+        assert_eq!(rustv::rv_component(raw.clone()), expected);
+        assert_eq!(rustv::rv_decode(expected), Ok(raw));
+    }
+    assert_eq!(rustv::rv_decode("a+%20%2f".into()), Ok("a+ /".into()));
+    assert_eq!(rustv::rv_decode("%ff%".into()).unwrap_err(), "invalid percent-encoding");
+    assert_eq!(rustv::rv_decode("%ed%a0%80".into()).unwrap_err(), "URI component is not valid UTF-8");
     for first in 0..=255 {
         verify(&format!("{first}.0.2.17"));
         verify(&format!("{first:02X}00:0:0:0:0:0:0:1"));
@@ -79,7 +103,7 @@ def rejects(stage, source, output, item, expression):
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 1, (stage, result)
     assert f"url.{item} is unavailable in synchronous modules" in result.stderr, result
-    assert "only url.ip and url.Ip" in result.stderr, result
+    assert "only url.ip, url.Ip, url.segment and url.decode_segment" in result.stderr, result
     return result.stderr
 
 
@@ -102,7 +126,7 @@ def main():
         subprocess.run(["rustc", "--edition=2021", output, "-o", executable], check=True, timeout=90)
         subprocess.run([executable], check=True, timeout=30)
 
-        for item in ["parse", "resolve", "host", "text", "scoped", "segment", "decode_segment"]:
+        for item in ["parse", "resolve", "host", "text", "scoped"]:
             body = f"fn bad() {{ address.{item}(); }}"
             assert len({rejects(s, source, output, item, body) for s in STAGES}) == 1
         for item, body in [
@@ -112,7 +136,7 @@ def main():
             ("parse", "fn bad() { let read = address.parse; }"),
         ]:
             assert len({rejects(s, source, output, item, body) for s in STAGES}) == 1
-    print("Checked synchronous numeric addresses and unsupported URL calls on all selected stages")
+    print("Checked synchronous numeric addresses, segments and unsupported URL calls on all selected stages")
 
 
 if __name__ == "__main__":

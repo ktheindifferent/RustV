@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Numeric literals only. Neither parsing nor formatting requires DNS.
+// URL path components and numeric addresses. Neither requires DNS.
 use std bytes as buf;
 use std text;
 
@@ -44,10 +44,8 @@ fn _words(text side, bool tail) -> option<list<int>> {
             let mut word = 0;
             for j in 0..size {
                 let c = text_byte_at(group, j);
-                let digit = if c >= 48 && c <= 57 { c - 48 }
-                    else if c >= 65 && c <= 70 { c - 55 }
-                    else if c >= 97 && c <= 102 { c - 87 }
-                    else { return none(); };
+                let digit = _digit(c);
+                if digit == 16 { return none(); }
                 word = word * 16 + digit;
             }
             push(words, word);
@@ -123,4 +121,87 @@ fn ip(text value) -> option<Ip> {
         push(octets, word & 255);
     }
     some(Ip(_canonical(words), 6, buf.from_octets(octets)?))
+}
+
+// Encode the UTF-8 bytes of one path segment. Only unreserved
+// characters can cross the component boundary unchanged.
+fn segment(text text) -> text {
+    let digits = "0123456789ABCDEF";
+    let mut encoded = "";
+    let mut i = 0;
+    loop {
+        let c = text_byte_at(text, i);
+        if c == 256 { return encoded; }
+        if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+            c == 45 || c == 46 || c == 95 || c == 126 {
+            text_push_codepoint(encoded, c);
+        } else {
+            text_push_codepoint(encoded, 37);
+            text_push_codepoint(encoded, text_byte_at(digits, c >> 4));
+            text_push_codepoint(encoded, text_byte_at(digits, c & 15));
+        }
+        i += 1;
+    }
+}
+
+fn _digit(int c) -> int {
+    if c >= 48 && c <= 57 { return c - 48; }
+    if c >= 65 && c <= 70 { return c - 55; }
+    if c >= 97 && c <= 102 { return c - 87; }
+    16
+}
+
+// Accumulate one scalar at a time without allocating a list of octets.
+// A malformed escape anywhere takes precedence over invalid UTF-8.
+fn decode_segment(text segment) -> result<text> {
+    if !text_contains(segment, "%") { return ok(segment); }
+    let mut decoded = "";
+    let mut i = 0;
+    let mut invalid = false;
+    let mut remaining = 0;
+    let mut point = 0;
+    let mut minimum = 0;
+    loop {
+        let mut c = text_byte_at(segment, i);
+        if c == 256 { break; }
+        i += 1;
+        if c == 37 {
+            let high = _digit(text_byte_at(segment, i));
+            let low = _digit(text_byte_at(segment, i + 1));
+            if high >= 16 || low >= 16 { return err("invalid percent-encoding"); }
+            c = high * 16 + low;
+            i += 2;
+        }
+        if invalid { continue; }
+        if remaining > 0 {
+            if c < 128 || c > 191 {
+                invalid = true;
+                continue;
+            }
+            point = (point << 6) | (c & 63);
+            remaining -= 1;
+            if remaining == 0 {
+                invalid = point < minimum || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff);
+                if !invalid { text_push_codepoint(decoded, point); }
+            }
+        } else if c < 128 {
+            text_push_codepoint(decoded, c);
+        } else if c < 0xc2 || c > 0xf4 {
+            invalid = true;
+        } else if c < 0xe0 {
+            remaining = 1;
+            point = c & 31;
+            minimum = 0x80;
+        } else if c < 0xf0 {
+            remaining = 2;
+            point = c & 15;
+            minimum = 0x800;
+        } else {
+            remaining = 3;
+            point = c & 7;
+            minimum = 0x10000;
+        }
+    }
+    if remaining > 0 || invalid { return err("URI component is not valid UTF-8"); }
+    ok(decoded)
 }

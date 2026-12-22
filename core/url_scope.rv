@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Resolve the continuation first. Inspect the normalized components from
+// the same URL parser used by the HTTP client.
+use std url;
+use std text;
+
+struct _Scope(text scheme, text prefix, text path, bool same_origin, bool username,
+              bool password, bool fragment, text address);
+
+host fn scope_parts(url.Value base, url.Value next) -> _Scope;
+
+fn _within(text prefix, text path) -> bool {
+    let mut end = text.byte_len(prefix);
+    while end > 0 && text_byte_at(prefix, end - 1) == 47 { end -= 1; }
+    let size = text.byte_len(path);
+    if size < end || (size > end && text_byte_at(path, end) != 47) { return false; }
+    for i in 0..end {
+        if text_byte_at(prefix, i) != text_byte_at(path, i) { return false; }
+    }
+    // Ignore the query. Block encoded separators and an encoded percent
+    // anywhere in the path, including the matched prefix.
+    return !text_contains(path, "%2f") && !text_contains(path, "%2F") &&
+        !text_contains(path, "%5c") && !text_contains(path, "%5C") && !text_contains(path, "%25");
+}
+
+fn scoped(text base, text current, text target) -> result<text> {
+    let root = url.parse(base)?;
+    let page = url.parse(current)?;
+    let next = url.resolve(page, target)?;
+    let parts = scope_parts(root, next);
+    if (parts.scheme != "http" && parts.scheme != "https") || !parts.same_origin ||
+        parts.username || parts.password || parts.fragment || !_within(parts.prefix, parts.path) {
+        return err("continuation leaves the configured API scope");
+    }
+    ok(parts.address)
+}
