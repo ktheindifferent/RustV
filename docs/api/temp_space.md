@@ -2,6 +2,12 @@
 
 Import `use sdk temp_space;` in a full SDK or a portable SDK built with `--package temp_space`. Each returned handle owns cleanup. Keep it alive while using its path; RustV removes the file or directory when the last handle is dropped.
 
+Before cleanup, RustV checks that the original entry still occupies the path and
+that the path is not a symbolic link or Windows reparse point. If verification
+fails, cleanup is skipped; a renamed original must be removed separately.
+This check is not atomic with deletion. Do not concurrently rename or replace
+entries while their last handle is being dropped.
+
 ## Work in a temporary directory
 
 Create a private scratch directory and an empty temporary file. The paths are available for standard filesystem operations, while the handles keep both entries alive.
