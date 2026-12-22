@@ -121,13 +121,16 @@ reading with `some(70)`. The entry for hill moves to the first line,
 and there are no missing stations left to print.
 
 To run the [same source](../examples/station_report.rv) in a checkout,
-build the RustV 0.0.8 compiler and compile the example.
+build the compiler and compile the example.
 
 ```sh
 make compiler
 build/rustv1 build examples/station_report.rv -o build/station-report
 build/station-report
 ```
+
+Continue with [the station project](station-project.md) to process CSV files,
+watch a blocked writer and try an offline library upgrade.
 
 ## Choosing a collection
 

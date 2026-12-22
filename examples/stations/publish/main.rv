@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use local sensors.station;
+use local network.station as network;
+use std csv;
+use std fs;
+use std io;
+use std iter;
+use std parallel;
+use std task;
+
+// Read at most one row per worker before waiting for the writer.
+fn feed(path file, task.Pool pool, task.Sender<text> out, task.Cancellation stop) -> result<unit> {
+    let input = csv.reader(some(file), csv.dialect())?;
+    let size = task.pool_size(pool);
+    while !task.is_cancelled(stop) {
+        let mut batch = list<station.Reading>();
+        for i in 0..size {
+            let some(row) = csv.read_record::<station.Reading>(input)? else { break; };
+            push(batch, row);
+        }
+        if list_len(batch) == 0 { break; }
+        let results = parallel.filter_map(pool, iter.from_list(batch), station.accepted);
+        for name in iter.try_collect(results)? {
+            if !task.send_until(out, name, stop)? { return ok(()); }
+        }
+    }
+    ok(())
+}
+
+// Only the producer keeps a sender. The last send releases the reader
+// even when the input was empty or a parse error stopped the worker.
+fn start(path input, task.Pool pool, task.Group<result<unit>> jobs,
+         task.Cancellation stop) -> result<task.Receiver<text>> {
+    let queue = task.channel(1)?;
+    task.submit(jobs, queue.sender, |out| feed(input, pool, out, stop));
+    ok(queue.receiver)
+}
+
+fn publish(path input, path target, int writer_ms,
+           fn(task.Cancellation) -> result<unit> pause) -> result<bool> {
+    let stage = io.stage(target)?;
+    let pool = task.pool(2)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    let stop = task.cancellation();
+    let queue = start(input, pool, jobs, stop)?;
+    let mut counts = map<text, int>();
+    let mut item = task.receive(queue);
+    let budget = if writer_ms == 0 { stop } else { task.deadline(stop, writer_ms) };
+    let ready = pause(budget);
+    if is_err(ready) { task.cancel(stop); }
+    while let some(name) = item {
+        if task.is_cancelled(budget) { break; }
+        let count = option_unwrap_or(map_get(counts, name), 0);
+        put(counts, name, count + 1);
+        item = task.receive_until(queue, budget);
+    }
+    if task.is_cancelled(budget) { task.cancel(stop); }
+    let finished = task.gather(jobs);
+    task.close_pool(pool)?;
+    ready?;
+    for result in finished? { result?; }
+    if task.is_cancelled(budget) { io.discard(stage)?; return ok(false); }
+    io.write_text_to(stage, station.render(counts, network.expected()))?;
+    io.commit_until(stage, budget)
+}
+
+fn main() -> result<unit> {
+    let paths = args();
+    if list_len(paths) != 2 && list_len(paths) != 3 {
+        return err("usage: publish INPUT.csv OUTPUT.csv [RESUME_FILE]");
+    }
+    let done = publish(paths[0], paths[1], 60000, |stop| -> result<unit> {
+        if list_len(paths) == 3 {
+            while !fs.exists(paths[2])? {
+                if task.wait_cancelled_timeout(stop, 25) { break; }
+            }
+        }
+        ok(())
+    })?;
+    if !done { return err("writer deadline expired"); }
+    print("published");
+    ok(())
+}

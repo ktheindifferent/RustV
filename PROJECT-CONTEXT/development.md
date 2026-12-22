@@ -19,7 +19,7 @@ after SDK changes. Publication remains a separate decision.
 | 3 | Shared deadlines and cancellation | `tests/task_deadlines.py`, `tests/io_scopes.py` |
 | 4 | Native failure locations, callers and spawn sites | `tests/runtime_sites.py` |
 | 5 | Shared CLI, LSP and manual target checks | `tests/capabilities.py`, `tests/portable_sdk.py`, `tests/targets.cjs` |
-| 6 | [Initial six-host upgrade run](https://github.com/ktheindifferent/RustV/actions/runs/50895095784) succeeded. Repeat with the finished SDK | `tests/language_sdk.py`, `tests/installers.py` |
+| 6 | [Six hosts](https://github.com/ktheindifferent/RustV/actions/runs/50961550324) passed through application bundling. Repeat after SDK changes | `tests/language_sdk.py`, `tests/installers.py` |
 | 7 | Versioned offline library ZIPs | `tests/library_archive.py` |
 | 8 | Incremental record and trait checks | `tests/edit_sessions.py` and benchmarks below |
 | 9 | Branch and workspace coverage | `tests/test_coverage.py` |
@@ -46,8 +46,15 @@ The [RustV migration](migration.md) adds two goals to this release. Replace
 the standard library dependencies individually and move the compiler
 to RustV while retaining the Rust bootstrap. Both are in progress.
 
-The remaining station demonstrations cover a stalled report and retry,
-a library and schema upgrade, and native and offline browser delivery.
+The [station project](../docs/station-project.md) combines all three
+demonstrations. `python3 tests/station_project.py` checks a live blocked
+producer, the expired writer and retry, an old client before and after
+migration, and a relocated bundle. `tests/installers.py` repeats it with
+the command installed by the offline 0.0.9 update. Keep clock replay
+separate from real-time process inspection. With the console component,
+run `node tests/station_console.cjs PATH_TO_RUSTV --browser` for offline
+Chromium and Firefox. The installer checks raw WebAssembly without
+requiring either browser.
 
 ### Full Linux SDK document tools
 

@@ -77,6 +77,8 @@ process.stdout.write(JSON.stringify([status, stdout, stderr]));"""
                       'lantern.clear(f, 42); ok(()) }\n')
     call("web", visual, "-o", raw, error="sdk add lantern")
     assert raw.read_bytes() == inline
+    subprocess.run(["node", ROOT / "tests/station_console.cjs", primary], cwd=work,
+                   check=True, timeout=600)
     print("Console-only kit matched native output and exit status on five inputs. Byte sizes",
           json.dumps({key: path.stat().st_size for key, path in
                       (("download", archive), ("native", native), ("html", html), ("wasm", raw))}))

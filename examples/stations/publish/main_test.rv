@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std fs;
+use std task;
+
+fn test_stalled_writer() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let input = fs.join(tmp.path, "readings.csv");
+    let target = fs.join(tmp.path, "report.csv");
+    test.expect(fs.create_text(input, "station,humidity\nPine,64\nlake,72\npine,67\nhill,101\n")?, "input");
+    test.expect(fs.create_text(target, "previous\n")?, "original");
+    let stalled = publish(input, target, 30000, |budget| -> result<unit> {
+        test.event("writer-paused")?;
+        test.advance(30000)?;
+        test.expect(task.is_cancelled(budget), "deadline");
+        test.event("writer-expired")
+    })?;
+    test.expect(!stalled, "skip expired report");
+    test.equal(fs.read_text_bounded(target, 256)?, "previous\n");
+    let retry = publish(input, target, 0, |budget| ok(()))?;
+    test.expect(retry, "published on retry");
+    test.equal(fs.read_text_bounded(target, 256)?, "lake,1\npine,2\nhill,missing\n");
+    fs.discard_dir(tmp)
+}

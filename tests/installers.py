@@ -163,6 +163,10 @@ def exercise(dist, target, *, language_only=False, previous=()):
             upgraded = upgrade_kit / "rustv.exe" if windows else active
             assert subprocess.check_output([upgraded, "--version"], text=True).strip() == f"rustv {version}"
             assert compare_projects(upgraded) == before
+            if stable == "0.0.9":
+                # Use the actual updated command before removing the installation.
+                subprocess.run([sys.executable, ROOT / "tests/station_project.py", upgraded],
+                               cwd=work, check=True, timeout=600)
             shutil.rmtree(upgrade_root)
             print(f"{platform} passed offline upgrade from {stable} to {version}", flush=True)
         install(dist, prefix)

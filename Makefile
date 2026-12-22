@@ -533,6 +533,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/projects.py
 	python3 tests/package_namespaces.py
 	python3 tests/library_archive.py
+	python3 tests/station_project.py
 	python3 tests/workspaces.py
 	python3 tests/locks.py
 	python3 tests/format.py
@@ -933,6 +934,7 @@ compiler-lantern-web: compiler-lantern
 check-lantern-web: check-lantern compiler-lantern-web docs
 	node tests/typed_json.cjs build/lantern-local
 	node tests/web_console.cjs build/lantern-local/rustv1 --compiled
+	node tests/station_console.cjs build/lantern-local/rustv1
 	node tests/voice_parity.cjs
 	python3 tests/diagnostics.py build/lantern-local
 	python3 tests/web_target.py build/lantern-local --compare-playground

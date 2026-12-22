@@ -57,6 +57,7 @@ SECTIONS = {
         ("toolchain", "Native toolchain"),
         ("portable-sdk", "Portable SDKs"),
         ("application-bundles", "Distribute a native application"),
+        ("station-project", "Build and upgrade a station report"),
         ("rust-import", "Rust interoperability"),
         ("native-projects", "Porting a Cargo project"),
     ],
