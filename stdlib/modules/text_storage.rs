@@ -16,6 +16,17 @@ impl View {
         Self { start: 0, end: backing.len(), backing }
     }
 
+    // The synchronous Unicode module and the SDK each compile this type.
+    // Transfer the same validated UTF-8 range without copying the string.
+    pub(crate) fn into_parts(self) -> (Arc<String>, usize, usize) {
+        (self.backing, self.start, self.end)
+    }
+
+    pub(crate) fn from_parts((backing, start, end): (Arc<String>, usize, usize)) -> Self {
+        debug_assert!(backing.get(start..end).is_some());
+        Self { backing, start, end }
+    }
+
     pub(crate) fn as_str(&self) -> &str {
         &self.backing[self.start..self.end]
     }

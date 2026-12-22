@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Unicode 18 sentence boundaries, UAX #29.
+use std text as utf8;
+
+const S_CR = 1;
+const S_LF = 2;
+const S_SEP = 3;
+const S_EXTEND = 4;
+const S_FORMAT = 5;
+const S_SPACE = 6;
+const S_LOWER = 7;
+const S_UPPER = 8;
+const S_LETTER = 9;
+const S_NUMBER = 10;
+const S_ATERM = 11;
+const S_STERM = 12;
+const S_CLOSE = 13;
+const S_CONTINUE = 14;
+
+fn _para(int kind) -> bool { kind >= S_CR && kind <= S_SEP }
+fn _ends(int kind) -> bool { kind == S_ATERM || kind == S_STERM }
+
+// SB8 can see through punctuation and numbers up to the first letter.
+// Call only when leaving a run of closing punctuation or spaces so a
+// long run never scans the same suffix at each position.
+fn _lower(utf8.View input, mut int i) -> bool {
+    while let some(point) = utf8.view_scalar(input, i) {
+        let code = option_unwrap_or(to_int(point), 0);
+        let kind = _word_data(code) >> 8;
+        if kind == S_LOWER { return true; }
+        if kind == S_UPPER || kind == S_LETTER || _para(kind) || _ends(kind) { break; }
+        i += _size(code);
+    }
+    false
+}
+
+copy struct _Sentences(int raw, int before, int last, int term, bool spaced);
+
+// Track the suffix (ATerm | STerm) Close* Sp*, ignoring format and
+// combining characters except immediately after a paragraph boundary.
+fn _sentence_break(_Sentences state, int b, utf8.View input, int at) -> bool {
+    if state.raw == S_CR && b == S_LF { return false; }
+    if _para(state.raw) { return true; }
+    if b == S_EXTEND || b == S_FORMAT || state.term == 0 { return false; }
+    if state.last == S_ATERM {
+        if b == S_NUMBER { return false; }
+        if b == S_UPPER && (state.before == S_UPPER || state.before == S_LOWER) { return false; }
+    }
+    if b == S_CONTINUE || _ends(b) || _para(b) || b == S_SPACE { return false; }
+    if b == S_CLOSE && !state.spaced { return false; }
+    !(state.term == S_ATERM && _lower(input, at))
+}
+
+fn _sentence_spans(utf8.View input, bool all) -> list<(int, int)> {
+    let mut out = list<(int, int)>();
+    let mut start = 0;
+    let mut i = 0;
+    let mut keep = all;
+    let mut state = _Sentences(0, 0, 0, 0, false);
+    while let some(point) = utf8.view_scalar(input, i) {
+        let code = option_unwrap_or(to_int(point), 0);
+        let props = _word_data(code);
+        let kind = props >> 8;
+        if _sentence_break(state, kind, input, i) {
+            if keep { push(out, (start, i)); }
+            start = i;
+            keep = all;
+            state = _Sentences(0, 0, 0, 0, false);
+        }
+        if (props & 32) != 0 { keep = true; }
+        if kind != S_EXTEND && kind != S_FORMAT {
+            state.before = state.last;
+            state.last = kind;
+            if _ends(kind) {
+                state.term = kind;
+                state.spaced = false;
+            } else if kind == S_SPACE {
+                state.spaced = true;
+            } else if kind != S_CLOSE || state.spaced {
+                state.term = 0;
+            }
+        }
+        state.raw = kind;
+        i += _size(code);
+    }
+    if start < i && keep { push(out, (start, i)); }
+    out
+}
+
+fn sentences(text value) -> list<text> {
+    let input = utf8.view(value);
+    let mut out = list<text>();
+    for span in _sentence_spans(input, false) {
+        let (start, end) = span;
+        push(out, utf8.trim(_piece(input, start, end)));
+    }
+    out
+}

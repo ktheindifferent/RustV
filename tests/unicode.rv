@@ -62,6 +62,25 @@ fn main() -> result<unit> {
         if text.get_range(phrase, start, some(end), false) != some(words[i]) { return err("word position"); }
     }
     if u.sentences("One! Two?  Three.") != ["One!", "Two?", "Three."] { return err("sentences"); }
+    if u.words("... אב\"ג a:\u{301}b 3,045.2 _cat_ カタ 🇦🇧 👍🏽") !=
+       ["אב\"ג", "a:\u{301}b", "3,045.2", "_cat_", "カタ"] ||
+       u.words(" \r\n!…") != [] || u.word_spans("") != [] {
+        return err("word punctuation and marks");
+    }
+    if u.sentences(" A.B. test 3.14.  Next!\r\n\r\n…\nGo?") !=
+       ["A.B. test 3.14.", "Next!", "Go?"] ||
+       u.sentences("A.   (123) lower.  7 Next.") != ["A.   (123) lower.", "7 Next."] ||
+       u.sentences("…!\u{2029}\n") != [] {
+        return err("sentence punctuation and paragraphs");
+    }
+    let inside = option_ok_or(text.subview(text.view("🍏é £4🍊"), 4, 11), "middle")?;
+    if text.view_join(u.word_views(inside), "/")? != "é/4" ||
+       text.view_join(u.grapheme_views(inside), "/")? != "é/ /£/4" ||
+       u.grapheme_view(inside, 2, 4) != some(text.view("£4")) ||
+       u.grapheme_view(inside, 4, 4) != some(text.view("")) ||
+       u.grapheme_view(inside, 2, 5) != none() {
+        return err("boundaries in a shared subview");
+    }
     if u.width(accent) != 1 || u.width("茶") != 2 || u.width(family) != 2 ||
        u.width("·") != 1 || u.width_cjk("·") != 2 ||
        u.truncate(combined, 3) != f"{accent}{family}" || u.truncate(hand, 1) != "" ||

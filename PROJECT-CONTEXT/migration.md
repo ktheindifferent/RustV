@@ -22,7 +22,7 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
-- `core/unicode_grapheme.rv` and `core/unicode_properties.rv` implement grapheme boundaries and editing in RustV. `stdlib/modules/unicode.rs` still provides typed views and lazy iteration. See [Unicode boundaries](library.md#unicode-boundaries) for table regeneration and conformance checks.
+- `core/unicode_*.rv` implements UAX #29 grapheme, word and sentence boundaries, text edits and views. `stdlib/modules/unicode.rs` passes shared storage to the generated module and provides the lazy iterator. See [Unicode boundaries](library.md#unicode-boundaries) for table regeneration and conformance checks.
 
 - `core/cli.rv` and its `core/cli_*.rv` helpers build and validate commands, generate completions and manual pages and read parsed values. The [argument parser](library.md#command-definitions) is also RustV. Native calls handle terminal dimensions, process I/O and non-Unicode arguments.
 - RustV creates, renders, detects and decodes normal QR symbols at all 40 versions and four correction levels in `core/qr*.rv`. The host supplies access to the SDK image planes and UTF-8 text. See [the QR notes](library.md#identifier-and-qr-dependencies).

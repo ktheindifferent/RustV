@@ -3,7 +3,6 @@
 use rustv_std::{RvList, RvSequence};
 use std::sync::Arc;
 use unicode_normalization::{is_nfc, is_nfd, is_nfkc, is_nfkd, UnicodeNormalization};
-use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 enum Form {
@@ -49,6 +48,14 @@ pub async fn rv_equivalent(left: String, right: String) -> bool {
 #[forbid(unsafe_code)]
 mod breaks {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/unicode_breaks.rs"));
+
+    pub(super) fn input(view: super::View) -> self::rustv_modules::text::View {
+        self::rustv_modules::text::View::from_parts(view.into_parts())
+    }
+
+    pub(super) fn output(view: self::rustv_modules::text::View) -> super::View {
+        super::View::from_parts(view.into_parts())
+    }
 }
 
 // Share the RustV state machine with lazy iterators and borrowed views.
@@ -105,18 +112,6 @@ pub async fn rv_index(value: String, offset: u64) -> Option<u64> {
     breaks::rv_index(value, offset)
 }
 
-fn span(value: &str, start: u64, end: u64) -> Option<std::ops::Range<usize>> {
-    let count = end.checked_sub(start)?;
-    let mut offsets = clusters(value).map(|(i, _)| i).chain(std::iter::once(value.len()));
-    let first = offsets.nth(start.try_into().ok()?)?;
-    let last = if count == 0 {
-        first
-    } else {
-        offsets.nth((count - 1).try_into().ok()?)?
-    };
-    Some(first..last)
-}
-
 pub async fn rv_slice(value: String, start: u64, end: u64) -> Option<String> {
     breaks::rv_slice(value, start, end)
 }
@@ -131,25 +126,15 @@ pub async fn rv_replace(
 }
 
 pub async fn rv_words(value: String) -> RvList<String> {
-    RvList::new(value.unicode_words().map(str::to_owned).collect())
+    RvList::new(breaks::rv_words(value).into_vec())
 }
 
 pub async fn rv_word_spans(value: String) -> RvList<(u64, u64)> {
-    RvList::new(
-        value
-            .unicode_word_indices()
-            .map(|(i, word)| (i as u64, (i + word.len()) as u64))
-            .collect(),
-    )
+    RvList::new(breaks::rv_word_spans(value).into_vec())
 }
 
 pub async fn rv_sentences(value: String) -> RvList<String> {
-    RvList::new(
-        value
-            .unicode_sentences()
-            .map(|s| s.trim().to_owned())
-            .collect(),
-    )
+    RvList::new(breaks::rv_sentences(value).into_vec())
 }
 
 // Measure the very same units we can split. Width is an estimate, without
@@ -242,18 +227,17 @@ pub async fn rv_wrap(value: String, columns: u64) -> Result<RvList<String>, Stri
 use super::text::View;
 
 pub async fn rv_grapheme_views(value: View) -> RvList<View> {
-    RvList::from_vec(clusters(value.as_str())
-        .map(|(at, cluster)| value.part(at, at + cluster.len())).collect())
+    let parts = breaks::rv_grapheme_views(breaks::input(value));
+    RvList::from_vec(parts.into_vec().into_iter().map(breaks::output).collect())
 }
 
 pub async fn rv_word_views(value: View) -> RvList<View> {
-    RvList::from_vec(value.as_str().unicode_word_indices()
-        .map(|(at, word)| value.part(at, at + word.len())).collect())
+    let parts = breaks::rv_word_views(breaks::input(value));
+    RvList::from_vec(parts.into_vec().into_iter().map(breaks::output).collect())
 }
 
 pub async fn rv_grapheme_view(value: View, start: u64, end: u64) -> Option<View> {
-    let range = span(value.as_str(), start, end)?;
-    Some(value.part(range.start, range.end))
+    breaks::rv_grapheme_view(breaks::input(value), start, end).map(breaks::output)
 }
 
 pub async fn rv_split_columns(value: View, columns: u64) -> (View, View) {

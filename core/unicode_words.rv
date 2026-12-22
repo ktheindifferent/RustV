@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Unicode 18 word and sentence boundaries, UAX #29. Keep byte offsets
+// throughout so the same spans can back borrowed text views.
+use std text as utf8;
+
+const W_CR = 1;
+const W_LF = 2;
+const W_NEWLINE = 3;
+const W_EXTEND = 4;
+const W_FORMAT = 5;
+const W_ZWJ = 6;
+const W_SPACE = 7;
+const W_LETTER = 8;
+const W_HEBREW = 9;
+const W_NUMERIC = 10;
+const W_KATAKANA = 11;
+const W_CONNECT = 12;
+const W_SINGLE = 13;
+const W_DOUBLE = 14;
+const W_MID = 15;
+const W_MID_LETTER = 16;
+const W_MID_NUMBER = 17;
+const W_RI = 18;
+
+fn _word_data(int code) -> int {
+    let data = embed_bytes("unicode_words.bin");
+    _word(data, _page(data, code) + (code & 63) * 2)
+}
+
+fn _ignore(int k) -> bool { k >= W_EXTEND && k <= W_ZWJ }
+fn _letter(int k) -> bool { k == W_LETTER || k == W_HEBREW }
+fn _newline(int k) -> bool { k >= W_CR && k <= W_NEWLINE }
+fn _between_letters(int k) -> bool { k == W_SINGLE || k == W_MID || k == W_MID_LETTER }
+fn _between_digits(int k) -> bool { k == W_SINGLE || k == W_MID || k == W_MID_NUMBER }
+
+fn _following(utf8.View input, mut int i) -> int {
+    while let some(point) = utf8.view_scalar(input, i) {
+        let code = option_unwrap_or(to_int(point), 0);
+        let kind = _word_data(code) & 31;
+        if !_ignore(kind) { return kind; }
+        i += _size(code);
+    }
+    0
+}
+
+// The newline, joiner and space rules inspect adjacent scalars. All
+// later rules look through marks, format controls and joiners.
+copy struct _Words(int raw, int before, int last, bool odd);
+
+fn _joined(_Words state, int props, utf8.View input, int after) -> bool {
+    let raw = state.raw;
+    let a = state.last;
+    let b = props & 31;
+    if raw == W_CR && b == W_LF { return true; }
+    if _newline(raw) || _newline(b) { return false; }
+    if raw == W_ZWJ && (props & 64) != 0 { return true; }
+    if raw == W_SPACE && b == W_SPACE { return true; }
+    if _ignore(b) { return true; }
+    let prior = state.before;
+    if _letter(a) {
+        if _letter(b) || b == W_NUMERIC { return true; }
+        if a == W_HEBREW && b == W_SINGLE { return true; }
+        if _between_letters(b) { return _letter(_following(input, after)); }
+        if a == W_HEBREW && b == W_DOUBLE { return _following(input, after) == W_HEBREW; }
+    }
+    if _letter(prior) && _between_letters(a) && _letter(b) { return true; }
+    if prior == W_HEBREW && a == W_DOUBLE && b == W_HEBREW { return true; }
+    if a == W_NUMERIC {
+        if b == W_NUMERIC || _letter(b) { return true; }
+        if _between_digits(b) { return _following(input, after) == W_NUMERIC; }
+    }
+    if prior == W_NUMERIC && _between_digits(a) && b == W_NUMERIC { return true; }
+    if a == W_KATAKANA && b == W_KATAKANA { return true; }
+    if a >= W_LETTER && a <= W_CONNECT && b == W_CONNECT { return true; }
+    if a == W_CONNECT && b >= W_LETTER && b <= W_KATAKANA { return true; }
+    state.odd && b == W_RI
+}
+
+fn _word_spans(utf8.View input, bool all) -> list<(int, int)> {
+    let mut out = list<(int, int)>();
+    let mut start = 0;
+    let mut i = 0;
+    let mut keep = all;
+    let mut state = _Words(0, 0, 0, false);
+    while let some(point) = utf8.view_scalar(input, i) {
+        let code = option_unwrap_or(to_int(point), 0);
+        let props = _word_data(code);
+        let current = props & 31;
+        let next = i + _size(code);
+        if i == 0 || !_joined(state, props, input, next) {
+            if i != 0 && keep { push(out, (start, i)); }
+            start = i;
+            keep = all;
+            state = _Words(0, 0, 0, false);
+        }
+        if (props & 32) != 0 { keep = true; }
+        if !_ignore(current) {
+            state.before = state.last;
+            state.last = current;
+            state.odd = current == W_RI && !state.odd;
+        }
+        state.raw = current;
+        i = next;
+    }
+    if start < i && keep { push(out, (start, i)); }
+    out
+}
+
+fn word_spans(text value) -> list<(int, int)> {
+    _word_spans(utf8.view(value), false)
+}
+
+fn words(text value) -> list<text> {
+    let input = utf8.view(value);
+    let mut out = list<text>();
+    for span in _word_spans(input, false) {
+        let (start, end) = span;
+        push(out, _piece(input, start, end));
+    }
+    out
+}

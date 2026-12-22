@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Run a local Unicode Character Database test suite through RustV's public APIs."""
+"""Check raw boundaries and RustV's public APIs against the local Unicode test data."""
 import argparse
 import hashlib
 import json
@@ -11,10 +11,22 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from unicode_tables import SHA256, VERSION
+from unicode_tables import SHA256, VERSION, records
 
 
-def breaks(archive, kind):
+def alphanumeric(archive):
+    # The host Python can use an older Unicode version.
+    chars = set()
+    for points, fields in records(archive, "DerivedCoreProperties"):
+        if fields[0] == "Alphabetic":
+            chars.update(map(chr, points))
+    for points, (name,) in records(archive, "extracted/DerivedGeneralCategory"):
+        if name.startswith("N"):
+            chars.update(map(chr, points))
+    return chars
+
+
+def breaks(archive, kind, chars):
     data = archive.read(f"auxiliary/{kind}BreakTest.txt").decode("utf-8")
     samples = []
     for number, line in enumerate(data.splitlines(), 1):
@@ -27,7 +39,10 @@ def breaks(archive, kind):
             if mark == "÷":
                 parts.append("")
             parts[-1] += chr(int(code, 16))
-        samples.append({"line": number, "parts": parts})
+        kept = [part for part in parts if not chars.isdisjoint(part)] if kind != "Grapheme" else []
+        if kind == "Sentence":
+            kept = [part.strip() for part in kept]
+        samples.append({"line": number, "parts": parts, "kept": kept})
     return samples
 
 
@@ -35,8 +50,19 @@ PROGRAM = """use std unicode as u;
 use std text;
 use std json;
 
-json struct Sample(int line, list<text> parts);
-json struct Tests(list<Sample> graphemes);
+json struct Sample(int line, list<text> parts, list<text> kept);
+json struct Tests(list<Sample> graphemes, list<Sample> words, list<Sample> sentences);
+
+fn positions(list<text> parts) -> list<(int, int)> {
+    let mut spans = list<(int, int)>();
+    let mut pos = 0;
+    for part in parts {
+        let end = pos + text.byte_len(part);
+        push(spans, (pos, end));
+        pos = end;
+    }
+    spans
+}
 
 fn main() -> result<unit> {
     let tests = json.decode::<Tests>(embed_text("cases.json"))?;
@@ -58,6 +84,28 @@ fn main() -> result<unit> {
             return err(f"GraphemeBreakTest line {sample.line} at end");
         }
     }
+    for sample in tests.words {
+        let value = text_join(sample.parts, "");
+        let input = text.view(value);
+        let spans = u.word_spans(value);
+        if _word_spans(input, true) != positions(sample.parts) ||
+           u.words(value) != sample.kept || list_len(spans) != list_len(sample.kept) ||
+           [for view in u.word_views(input) { text.view_text(view) }] != sample.kept {
+            return err(f"WordBreakTest line {sample.line}");
+        }
+        for i, (start, end) in spans {
+            if text.get_range(value, start, some(end), false) != some(sample.kept[i]) {
+                return err(f"WordBreakTest line {sample.line} at byte {start}");
+            }
+        }
+    }
+    for sample in tests.sentences {
+        let value = text_join(sample.parts, "");
+        if _sentence_spans(text.view(value), true) != positions(sample.parts) ||
+           u.sentences(value) != sample.kept {
+            return err(f"SentenceBreakTest line {sample.line}");
+        }
+    }
     ok(())
 }
 """
@@ -71,14 +119,19 @@ def main():
     if hashlib.sha256(args.ucd.read_bytes()).hexdigest() != SHA256:
         parser.error(f"expected Unicode {VERSION} UCD.zip")
     with zipfile.ZipFile(args.ucd) as archive:
-        data = {"graphemes": breaks(archive, "Grapheme")}
+        chars = alphanumeric(archive)
+        data = {kind.lower() + "s": breaks(archive, kind, chars)
+                for kind in ("Grapheme", "Word", "Sentence")}
     with TemporaryDirectory(dir=ROOT / "build") as tmp:
         work = Path(tmp)
         (work / "cases.json").write_text(json.dumps(data), encoding="utf-8")
         source = work / "suite.rv"
         source.write_text(PROGRAM, encoding="utf-8")
-        subprocess.run([args.compiler, "run", source], check=True, timeout=180)
-    print(f"Unicode {VERSION} passed {len(data['graphemes'])} grapheme cases")
+        helpers = [ROOT / f"core/unicode_{part}.rv"
+                   for part in ("properties", "grapheme", "words", "sentences")]
+        subprocess.run([args.compiler, "run", source, *helpers], check=True, timeout=180)
+    counts = ", ".join(f"{len(samples):,} {name}" for name, samples in data.items())
+    print(f"Unicode {VERSION} passed {counts}")
 
 
 if __name__ == "__main__":

@@ -74,6 +74,35 @@ def graphemes(ucd):
     return trie(bytes(data))
 
 
+def words(ucd):
+    # The first byte holds Word_Break and two flags. The second byte
+    # holds Sentence_Break. Both APIs filter on Alphabetic or Number.
+    word = ("Other", "CR", "LF", "Newline", "Extend", "Format", "ZWJ",
+            "WSegSpace", "ALetter", "Hebrew_Letter", "Numeric", "Katakana",
+            "ExtendNumLet", "Single_Quote", "Double_Quote", "MidNumLet",
+            "MidLetter", "MidNum", "Regional_Indicator")
+    sentence = ("Other", "CR", "LF", "Sep", "Extend", "Format", "Sp", "Lower",
+                "Upper", "OLetter", "Numeric", "ATerm", "STerm", "Close", "SContinue")
+    data = bytearray(2 * LIMIT)
+    for index, (label, names) in enumerate((("Word", word), ("Sentence", sentence))):
+        for points, (name,) in records(ucd, f"auxiliary/{label}BreakProperty"):
+            for cp in points:
+                data[cp * 2 + index] = names.index(name)
+    for points, fields in records(ucd, "DerivedCoreProperties"):
+        if fields[0] == "Alphabetic":
+            for cp in points:
+                data[cp * 2] |= 32
+    for points, (kind,) in records(ucd, "extracted/DerivedGeneralCategory"):
+        if kind.startswith("N"):
+            for cp in points:
+                data[cp * 2] |= 32
+    for points, (kind,) in records(ucd, "emoji/emoji-data"):
+        if kind == "Extended_Pictographic":
+            for cp in points:
+                data[cp * 2] |= 64
+    return trie(bytes(data), 2)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ucd", type=Path)
@@ -82,7 +111,7 @@ def main():
     if hashlib.sha256(args.ucd.read_bytes()).hexdigest() != SHA256:
         parser.error(f"expected Unicode {VERSION} UCD.zip (SHA-256 {SHA256})")
     with zipfile.ZipFile(args.ucd) as ucd:
-        for name, generate in (("graphemes", graphemes),):
+        for name, generate in (("graphemes", graphemes), ("words", words)):
             table = generate(ucd)
             output = CORE / f"unicode_{name}.bin"
             if args.write:

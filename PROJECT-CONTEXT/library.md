@@ -117,7 +117,7 @@ Run `python3 tests/widths.py` for all six narrow widths, C type spellings, const
 
 `stdlib/modules/text_storage.rs` backs `text.View` and `text.Builder` with shared strings. Only make a subview after checking both UTF-8 boundaries relative to the current view. Keep the entire backing buffer alive while any view references it. Unique builders update in place. Preserve snapshots by copying on a later edit. Inline the exact same storage implementation in `bootstrap/synchronous.rs`.
 
-`core/unicode.rv` converts typed UTF-16 units and rejects positions inside scalars and surrogate pairs. `stdlib/modules/unicode.rs` returns views over the pinned grapheme and word boundaries. Run `python3 tests/text_storage.py` to check shared addresses through an embedded host, snapshot behavior, overflow and Python UTF-16 comparisons. The Unicode module targets native and compiled web. The text module also supports embedded code.
+`core/unicode.rv` converts typed UTF-16 units and rejects positions inside scalars and surrogate pairs. `core/unicode_views.rv` returns grapheme and word subviews. The SDK and synchronous implementation each compile `text_storage.rs`. Pass the same backing string and byte bounds between them with `into_parts` and `from_parts`. Run `python3 tests/text_storage.py` to check shared addresses through an embedded host, snapshot behavior, overflow and Python UTF-16 comparisons. The Unicode module targets native and compiled web. The text module also supports embedded code.
 
 Synchronous hosts can import the five UTF-16 conversions from `core/unicode.rv`. Keep the allowlist in `bootstrap/parser.rs` aligned with that source. A regular program importing `unicode` still needs the native executor for segmentation, normalization and width tables. `tests/synchronous_utf16.py` checks emitted code and diagnostics without those dependencies.
 
@@ -225,18 +225,22 @@ data. `core/unicode_grapheme.rv` handles extended clusters using
 operations and the lazy iterator in `stdlib/modules/unicode.rs` call
 `_advance`. Keep the suffix state for combining characters, Indic linkers,
 emoji and regional indicators. The terminal boundary is always valid.
-Word and sentence breaks, normalization and display widths still use
-their pinned libraries.
+`core/unicode_words.rv` and `core/unicode_sentences.rv` compute byte
+ranges before filtering for letters and numbers. Keep the raw and
+significant preceding scalars separate so format characters never
+hide a paragraph break. The lookahead for abbreviations runs only at
+the end of a possible terminator sequence. Normalization and display
+widths still use their pinned libraries.
 
 `tools/unicode_tables.py` reads a local
 [UCD.zip](https://www.unicode.org/Public/18.0.0/ucd/UCD.zip) and checks
 the version by digest. Run `python3 tools/unicode_tables.py build/UCD.zip`
 to verify the tables and add `--write` for intentional updates. Store
-the shared blocks in `core/unicode_graphemes.bin`. Compile them with
+the shared blocks in `core/unicode_graphemes.bin` and `core/unicode_words.bin`. Compile them with
 `embed_bytes` so the SDK has no runtime data path. Keep the data license
 in `core/LICENSE.unicode.txt` with SDK and application notices.
 After rebuilding, run `python3 tests/unicode_conformance.py build/UCD.zip`
-to check the public API with the Unicode tests.
+to check all three kinds of raw boundaries and filtered public results.
 
 Keep existing `text` scalar and byte operations available in freestanding synchronous embeds. A Unicode range is half-open and counts extended grapheme clusters. Byte conversion accepts the final boundary. For column formatting, measure clusters with the same rule used when splitting.
 
