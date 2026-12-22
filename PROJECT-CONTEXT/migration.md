@@ -276,6 +276,8 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+- `compiler/transfers.rv` recognizes simple returns and selects the last inputs to positional calls, including nested standard module calls. The parser supplies the import and binding test. Keep `bootstrap/syntax_seed.rs` in sync and compare emitted calls with `python3 tests/value_transfers.py`. See [native call planning](architecture.md#native-call-planning).
+
 - `compiler/syntax.rv` validates and emits hex and UTF-8 byte literals for later stages. `bootstrap/syntax_seed.rs` keeps an independent implementation. Native modules need static views, standard ones use shared bytes. Compare `python3 tests/syntax.py`, `python3 tests/literals.py` and `python3 tests/native_library.py`.
 
 - `compiler/records.rv` generates typed CSV adapters for later stages and browser builds. The parser supplies resolved field types, default helpers, alias literals and distinct types in order. Keep the Rust seed in `bootstrap/parser.rs` independent. `python3 tests/syntax.py` compares generated code across stages.

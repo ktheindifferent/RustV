@@ -2258,8 +2258,10 @@ mod scanner {
         (pos != 0).then_some(pos)
     }
 
-    pub fn return_end(words: Arc<Vec<String>>, open: usize, explicit: bool) -> usize {
-        rv_return_end(RvList(words), open as u64, explicit) as usize
+    pub fn return_end(
+        words: Arc<Vec<String>>, start: usize, explicit: bool, imported: impl Fn(&str) -> bool,
+    ) -> usize {
+        rv_return_end(RvList(words), start as u64, explicit, |name| imported(&name)) as usize
     }
 
     pub fn statement(words: Arc<Vec<String>>, pos: usize, in_loop: bool) -> (rv_Statement, usize) {

@@ -3082,20 +3082,10 @@ impl Parser {
             let start = first + usize::from(explicit);
             let input = self.words.all.get(start..).unwrap_or_default();
             if explicit || block == 0 {
-                let open = match input {
-                    [paren, ..] if paren == "(" => Some(start),
-                    [name, paren, ..] if paren == "(" && name.starts_with(
-                        |c: char| c.is_ascii_alphabetic() || c == '_') => Some(start + 1),
-                    [_, a, b, _, paren, ..] if a == ":" && b == ":" && paren == "(" => Some(start + 4),
-                    _ => None,
-                };
-                if let Some(open) = open {
-                    scope.return_end = syntax::return_end(self.words.all.clone(), open, explicit);
-                } else if !explicit && input.get(1).is_some_and(|w| w == "}")
-                    || explicit && matches!(input, [_, semi, close, ..] if semi == ";" && close == "}")
-                {
-                    scope.transfer = Some(start);
-                }
+                scope.return_end = syntax::return_end(self.words.all.clone(), start, explicit, |name| {
+                    !scope.bindings.contains_key(name)
+                        && self.standard.contains(self.aliases.get(name).map_or(name, String::as_str))
+                });
             }
             if !explicit && scope.return_end == 0 {
                 let write = matches!(input, [name, open, ..] if open == "(" && Mutation::named(name).is_some());

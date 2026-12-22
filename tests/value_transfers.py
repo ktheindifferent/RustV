@@ -48,6 +48,20 @@ with TemporaryDirectory(prefix="RustV value transfer ") as folder:
             assert call in code, (mode, call)
     program(work, source, "transfers ok\n")
 
+    source = Path(__file__).with_name("return_imports.rv")
+    for mode in ("emit-sync", "emit-module"):
+        code, = set(emitted(driver, source, mode) for driver in STAGES)
+        # Imported calls can consume their last input. A local method or
+        # a field sharing a module alias must still preserve its receiver.
+        for call in ("text::rv_view(p_value)", "text::rv_view(p_source)",
+                     "text::rv_view(p_label)", "text::rv_view(Clone::clone(&p_line))",
+                     "bytes::rv_utf8_lossy(p_data)",
+                     "rv_join(Clone::clone(&p_left.p_value))",
+                     "rv_join(Clone::clone(&p_right.p_value))",
+                     "rv_join(Clone::clone(&p_other.p_utf8.p_value))"):
+            assert call in code, (mode, call)
+    program(work, source, "import transfers ok\n")
+
     source = Path(__file__).with_name("write_inputs.rv")
     for mode in ("emit-sync", "emit-module"):
         code, = set(emitted(driver, source, mode) for driver in STAGES)

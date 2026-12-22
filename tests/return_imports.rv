@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+use std bytes;
+
+struct Cursor(private utf8.View input);
+
+fn single(text value) -> utf8.View { utf8.view(value) }
+fn cursor(text source) -> Cursor { return Cursor(utf8.view(source)); }
+fn reuse(text label) -> (text, utf8.View) { (label, utf8.view(label)) }
+fn pair(text line) -> (utf8.View, text) { (utf8.view(line), line) }
+fn convert(bytes data) -> text { bytes.utf8_lossy(data) }
+
+struct Box(text value);
+impl Box {
+    fn join(self, text suffix) -> text { self.value + suffix }
+}
+
+fn repeat(Box left) -> text { left.join(left.value) }
+fn nested(Box right) -> option<text> { some(right.join(right.value)) }
+struct Outer(Box utf8);
+fn projected(Outer other) -> option<text> { some(other.utf8.join(other.utf8.value)) }
+
+fn main() -> result<unit> {
+    let (saved, view) = reuse("copy");
+    let (first, after) = pair("read");
+    if utf8.view_text(single("abc")) != "abc" || utf8.view_text(cursor("é").input) != "é" ||
+       saved != "copy" || utf8.view_text(view) != saved || after != "read" ||
+       utf8.view_text(first) != after || convert(b"test") != "test" {
+        return err("module calls");
+    }
+    if repeat(Box("ab")) != "abab" || nested(Box("cd")) != some("cdcd") ||
+       projected(Outer(Box("ef"))) != some("efef") {
+        return err("method receivers");
+    }
+    print("import transfers ok");
+    ok(())
+}

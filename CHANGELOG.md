@@ -73,6 +73,8 @@
 
 ### Changed
 
+- A returned standard library call such as `text.view(value)` can take ownership of its final input without copying the string. This also works inside positional constructors and through module aliases. Earlier reads still retain their snapshots.
+
 - [Unicode normalization, segmentation and column formatting](docs/api/unicode.md) now use RustV with embedded Unicode 18 data. Iteration, indexing, edits, CLI help and wrapping use the same cluster boundaries. Word and grapheme views retain the source text. CSV tab stops preserve their per-scalar width and binary fallback. SDKs and application bundles include the Unicode data notice. Rust hosts that import `unicode-normalization`, `unicode-segmentation` or `unicode-width` should declare them in their own Cargo manifest.
 
 - All 57 [command-line functions](docs/api/cli.md) now have RustV implementations. The native SDK and playground share the parser, help layout, suggestions and diagnostics. Repeated values, defaults and explicit arguments stay distinct, and attached file options preserve native paths. The parser and [shell completion and manual page generators](docs/api/cli.md#clicompletion) validate the same command definitions. Regenerate completion scripts to follow nested commands and suggest visible choices. Manual pages keep the title on one line and omit hidden operands from the synopsis. Rust hosts that import `clap`, `clap_complete`, `clap_mangen` or `roff` should declare them in their own Cargo manifest.

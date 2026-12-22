@@ -135,10 +135,24 @@ pub(super) fn final_input(words: Arc<Vec<String>>, first: usize, block: usize) -
     None
 }
 
-pub(super) fn return_end(words: Arc<Vec<String>>, open: usize, explicit: bool) -> usize {
+pub(super) fn return_end(
+    words: Arc<Vec<String>>, start: usize, explicit: bool, imported: impl Fn(&str) -> bool,
+) -> usize {
+    let input = words.get(start..).unwrap_or_default();
+    let name = |word: &str| word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+    let open = match input {
+        [_, end, ..] if !explicit && end == "}" => return start + 1,
+        [_, semi, end, ..] if explicit && semi == ";" && end == "}" => return start + 1,
+        [paren, ..] if paren == "(" => start,
+        [head, paren, ..] if paren == "(" && name(head) => start + 1,
+        [head, a, b, _, paren, ..] if a == ":" && b == ":" && paren == "(" && name(head) => start + 4,
+        [head, dot, _, paren, ..] if dot == "." && paren == "(" && name(head) && imported(head) => start + 3,
+        _ => return 0,
+    };
     let mut depth = 1;
     let mut value = true;
-    for pos in open + 1..words.len().min(open + 65) {
+    let mut pos = open + 1;
+    while pos < words.len().min(open + 65) {
         match words[pos].as_str() {
             "(" => { depth += 1; value = true; }
             ")" if depth == 1 => {
@@ -156,15 +170,20 @@ pub(super) fn return_end(words: Arc<Vec<String>>, open: usize, explicit: bool) -
             }
             ")" if depth > 1 => { depth -= 1; value = false; }
             "." if !value && words.get(pos + 1).is_some_and(|w| w.starts_with(
-                |c: char| c.is_ascii_alphanumeric() || c == '_')) && !words.get(pos + 2).is_some_and(|w| w == "(") => value = true,
+                |c: char| c.is_ascii_alphanumeric() || c == '_')) && !words.get(pos + 2).is_some_and(|w| w == "(") => pos += 1,
             "," => value = true,
             "+" | "-" if !value => value = true,
             ":" if words[pos - 1] == ":" || words.get(pos + 1).is_some_and(|w| w == ":") => value = true,
             word if value && word.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '"') => {
+                if matches!(&words[pos..], [_, dot, _, open, ..] if dot == "." && open == "(") {
+                    if !imported(word) { return 0; }
+                    pos += 2;
+                }
                 value = false;
             }
             _ => return 0,
         }
+        pos += 1;
     }
     0
 }
