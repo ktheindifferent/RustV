@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std qr;
+use std text as utf8;
+
+fn main() -> result<unit> {
+    let symbol = qr.encode(b"RustV", "M")?;
+    let width = qr.size(symbol);
+    let compact = text_split(qr.unicode(symbol, 0, false)?, "\n");
+    if width != 21 || list_len(compact) != 11 || compact[0] != " ▄▄▄▄▄ █ ▀ ▀▄█ ▄▄▄▄▄ " ||
+        compact[10] != "       ▀  ▀▀▀ ▀   ▀▀▀" { return err("terminal rows"); }
+    for invert in [true, false] {
+        for margin in [0, 1, 4] {
+            let side = width + margin * 2;
+            let rows = text_split(qr.unicode(symbol, margin, invert)?, "\n");
+            if list_len(rows) != (side + 1) / 2 { return err("terminal height"); }
+            for row in rows {
+                if utf8.char_count(row) != side { return err("terminal width"); }
+            }
+            if margin != 0 {
+                let end = if invert { " " } else { "▀" };
+                if rows[side / 2] != utf8.repeat(end, side) { return err("last half row"); }
+            }
+            let pixels = qr.image(symbol, margin, 3, invert)?;
+            let paper = if invert { 0x000000ff } else { 0xffffffff };
+            let ink = if invert { 0xffffffff } else { 0x000000ff };
+            if image_width(pixels) != side * 3 || image_height(pixels) != side * 3 ||
+                image_pixel(pixels, margin * 3 + 2, margin * 3) != ink ||
+                image_pixel(pixels, margin * 3 + 3, margin * 3 + 3) != paper {
+                return err("scaled finder");
+            }
+            if margin > 0 && image_pixel(pixels, 0, 0) != paper { return err("quiet zone"); }
+            let svg = qr.svg(symbol, margin, invert)?;
+            let edge = int_text(8 * side);
+            if !text_contains(svg, "viewBox=\"0 0 " + edge + " " + edge + "\"") ||
+                !text_contains(svg, if invert { "path fill=\"white\"" } else { "path fill=\"black\"" }) {
+                return err("SVG style");
+            }
+        }
+    }
+    ok(())
+}

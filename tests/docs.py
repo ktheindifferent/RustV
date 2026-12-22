@@ -687,6 +687,7 @@ fn main() -> result<unit> {
     return ok(());
 }
 """),
+    ("qr-render", (ROOT / "tests/qr_render.rv").read_text()),
     ("qr-transforms", r"""
 use std qr;
 use std raster;

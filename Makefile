@@ -200,6 +200,10 @@ COLOR_SOURCES := core/color.rv core/color_spaces.rv core/color_gradient.rv core/
 build/color.rs: $(COLOR_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(COLOR_SOURCES))
 
+QR_SOURCES := core/qr.rv
+build/qr.rs: $(QR_SOURCES) build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --inline $(QR_SOURCES))
+
 # The full SDK builds audio in a separate crate.
 build/audio.rs: core/audio.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $<)
@@ -232,7 +236,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-SDK_SUPPORT := build/seeded.rs build/color.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_retry.rs
+SDK_SUPPORT := build/seeded.rs build/color.rs build/qr.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_retry.rs
 SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/digests.rs build/table_summary.rs
 SDK_SUPPORT += $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
@@ -289,7 +293,7 @@ docs-toolchain:
 
 WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,cli.rs color.rs csv_format.rs decimal.rs docopt.rs hash.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_draw.rs sdl_index.rs sdl_pixels.rs sdl_stamp.rs stats.rs stats_series.rs storage.rs toml.rs toml_document.rs uuid.rs) bootstrap/texture.rs
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs byte_runs.rs byte_segments.rs ip.rs seq.rs seq_types.rs) build/docopt.rs build/grid.rs build/seq.rs
-WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/csv.rs build/toml.rs build/color.rs
+WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/csv.rs build/toml.rs build/color.rs build/qr.rs
 WEB_SDK_SOURCES += stdlib/modules/seeded.rs build/random.rs build/seeded.rs
 build/light_pass.rs: core/light_pass.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
@@ -610,6 +614,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/audio.rs build/audio-stage2.rs
 	build/rustv2 emit-sync $(COLOR_SOURCES) -o build/color-stage2.rs
 	cmp build/color.rs build/color-stage2.rs
+	build/rustv2 emit-sync --inline $(QR_SOURCES) -o build/qr-stage2.rs
+	cmp build/qr.rs build/qr-stage2.rs
 	@set -eu; for module in $(basename $(notdir $(NATIVE_CORE))); do \
 	    build/rustv2 emit-sync --use-runtime crate::native_core::rustv core/$$module.rv -o build/$$module-stage2.rs; \
 	    cmp build/$$module.rs build/$$module-stage2.rs; \
@@ -842,10 +848,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/terminal.py
 	python3 tests/terminal_colors.py
 	python3 tests/terminal_detection.py
-	build/rustv0 build tests/qr.rv -o build/test-qr-seed
-	build/test-qr-seed
-	build/rustv1 build tests/qr.rv -o build/test-qr
-	build/test-qr
+	python3 tests/qr.py
 	build/rustv0 build tests/color.rv -o build/test-color-seed
 	build/test-color-seed
 	build/rustv1 build tests/color.rv -o build/test-color

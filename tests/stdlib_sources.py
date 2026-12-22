@@ -51,6 +51,9 @@ def main():
     assert "task.cpu_count" in functions["task"]["rustv"]
     assert len(functions["terminal"]["rustv"]) == 6 and not functions["terminal"]["other"]
     assert not any(item["name"] in {"terminal.Colors", "terminal.Size"} for item in api)
+    assert set(functions["qr"]["rustv"]) == {
+        "qr.size", "qr.version", "qr.level", "qr.dark", "qr.image", "qr.svg", "qr.unicode"}
+    assert not any(item["name"] == "qr.Code" for item in api)
     assert len(functions["docopt"]["rustv"]) == 6 and not functions["docopt"]["other"]
     assert not any(item["name"] == "docopt.Matches" for item in api)
     assert functions["toml"]["rustv"] == ["toml.index", "toml.key", "toml.query"]

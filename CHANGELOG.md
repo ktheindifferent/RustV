@@ -72,6 +72,8 @@
 
 ### Changed
 
+- [QR symbol inspection and rendering](docs/api/qr.md) now use the same RustV code in the native SDK and playground. Image, SVG and terminal output retain the existing margins, scale and inversion rules.
+
 - All six [usage-string parser functions](docs/api/docopt.md) now use RustV in the native SDK and playground. Unicode short options can take attached values without a panic. Rust hosts that import `docopt`, `lazy_static` or `strsim` 0.10 should declare them in their own Cargo manifest.
 
 - All 56 [sequence operations](docs/api/seq.md) share RustV implementations across the native SDK, synchronous hosts, compiled WebAssembly and the playground. Large groups in the playground use compiled RustV while preserving callback order. `seq.generate` checks that the entire list fits before calling user code.

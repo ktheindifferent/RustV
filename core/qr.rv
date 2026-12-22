@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A symbol holds one byte per module in row-major order, without a margin.
+use std bytes as buf;
+use std text as utf8;
+
+struct Code(private int width, private bytes modules, private int correction);
+
+fn size(Code code) -> int { code.width }
+
+fn version(Code code) -> int { (code.width - 17) / 4 }
+
+fn level(Code code) -> text {
+    match code.correction {
+        0 { "low" }
+        1 { "medium" }
+        2 { "quartile" }
+        _ { "high" }
+    }
+}
+
+fn dark(Code code, int x, int y) -> option<bool> {
+    if x >= code.width || y >= code.width { return none(); }
+    some(byte_at(code.modules, y * code.width + x) != 0)
+}
+
+// Check the platform's raster limits before allocating rows or text.
+host fn dimensions(int edge) -> result<unit>;
+host fn picture(int edge, bytes rgba) -> result<image>;
+
+fn _layout(int width, int margin, int scale) -> result<int> {
+    if margin > (~0 - width) / 2 { return err("QR layout too large"); }
+    let side = width + margin * 2;
+    if scale > ~0 / side { return err("QR layout too large"); }
+    let edge = side * scale;
+    dimensions(edge)?;
+    ok(edge)
+}
+
+fn image(Code code, int margin, int scale, bool invert) -> result<image> {
+    let edge = _layout(code.width, margin, scale)?;
+    let black = buf.join([hex"000000ff"; scale], b"");
+    let white = buf.join([hex"ffffffff"; scale], b"");
+    let ink = if invert { white } else { black };
+    let paper = if invert { black } else { white };
+    let pad = buf.join([paper; margin], b"");
+    let blank = buf.join([paper; code.width + 2 * margin], b"");
+    let border = [blank; margin * scale];
+    let mut rows = border;
+    for y in 0..code.width {
+        let mut row = [pad];
+        for x in 0..code.width {
+            let pixel = if byte_at(code.modules, y * code.width + x) != 0 { ink } else { paper };
+            push(row, pixel);
+        }
+        push(row, pad);
+        let line = buf.join(row, b"");
+        list_extend(rows, [line; scale]);
+    }
+    list_extend(rows, border);
+    picture(edge, buf.join(rows, b""))
+}
+
+fn svg(Code code, int margin, bool invert) -> result<text> {
+    let edge = int_text(_layout(code.width, margin, 8)?);
+    let ink = if invert { "white" } else { "black" };
+    let paper = if invert { "black" } else { "white" };
+    let dimensions = " width=\"" + edge + "\" height=\"" + edge + "\"";
+    let mut output = "<?xml version=\"1.0\" standalone=\"yes\"?>" +
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.1\"" + dimensions +
+        " viewBox=\"0 0 " + edge + " " + edge + "\" shape-rendering=\"crispEdges\">" +
+        "<rect x=\"0\" y=\"0\"" + dimensions + " fill=\"" + paper + "\"/>" +
+        "<path fill=\"" + ink + "\" d=\"";
+    let mut coordinates = list<text>();
+    for i in 0..code.width { push(coordinates, int_text((margin + i) * 8)); }
+    for y in 0..code.width {
+        let top = coordinates[y];
+        for x in 0..code.width {
+            if byte_at(code.modules, y * code.width + x) == 0 { continue; }
+            let left = coordinates[x];
+            text_append(output, "M" + left + " " + top + "h8v8H" + left + "V" + top);
+        }
+    }
+    text_append(output, "\"/></svg>");
+    ok(output)
+}
+
+// The terminal's foreground is light by default. Each block represents
+// two rows. The unused lower half of the final row is always blank.
+fn _block(bool top, bool bottom) -> text {
+    if top && bottom { return "█"; }
+    if top { return "▀"; }
+    if bottom { return "▄"; }
+    " "
+}
+
+fn unicode(Code code, int margin, bool invert) -> result<text> {
+    let edge = _layout(code.width, margin, 1)?;
+    let blank = _block(!invert, !invert);
+    let padding = utf8.repeat(blank, margin);
+    let row = utf8.repeat(blank, edge);
+    let bottom = margin + code.width;
+    let mut output = "";
+    let mut y = 0;
+    while y < edge {
+        if y != 0 { text_append(output, "\n"); }
+        if y + 1 < margin || y >= bottom {
+            if y + 1 == edge { text_append(output, utf8.repeat(_block(!invert, false), edge)); }
+            else { text_append(output, row); }
+        } else {
+            text_append(output, padding);
+            for x in 0..code.width {
+                let top = y >= margin && byte_at(code.modules, (y - margin) * code.width + x) != 0;
+                let low = y + 1 < bottom && byte_at(code.modules, (y + 1 - margin) * code.width + x) != 0;
+                text_append(output, _block(top == invert, y + 1 < edge && low == invert));
+            }
+            text_append(output, padding);
+        }
+        y += 2;
+    }
+    ok(output)
+}

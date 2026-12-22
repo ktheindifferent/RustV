@@ -1,78 +1,66 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Immutable QR symbols with independent text, vector and pixel renderers.
 use super::raster;
-use image::{DynamicImage, Rgba};
-use qrcode::{
-    render::{svg, unicode::Dense1x2, Renderer},
-    Color, EcLevel, QrCode,
-};
+use image::DynamicImage;
+use qrcode::{Color, EcLevel, QrCode};
 use rustv_std::{prelude::TaskFuture, worker, Image, RvList};
 use std::sync::Arc;
 
-#[derive(Clone)]
-pub struct Code {
-    width: usize,
-    cells: Arc<[Color]>,
-    level: EcLevel,
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+mod rustv {
+    use super::Image;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/qr.rs"));
 }
+
+mod host {
+    use super::{raster, Arc, Image};
+
+    pub(super) fn rv_dimensions(edge: u64) -> Result<(), String> {
+        raster::size(edge, edge).map(|_| ())
+    }
+
+    pub(super) fn rv_picture(edge: u64, rgba: Arc<[u8]>) -> Result<Image, String> {
+        Image::from_rgba(edge, edge, &rgba)
+    }
+}
+
+pub type Code = rustv::rv_Code;
 
 pub fn rv_encode(data: Arc<[u8]>, level: String) -> TaskFuture<Result<Code, String>> {
     Box::pin(worker(move || {
-        let level = match level.to_ascii_lowercase().as_str() {
-            "low" | "l" => EcLevel::L,
-            "medium" | "m" => EcLevel::M,
-            "quartile" | "q" => EcLevel::Q,
-            "high" | "h" => EcLevel::H,
+        let (level, index) = match level.to_ascii_lowercase().as_str() {
+            "low" | "l" => (EcLevel::L, 0),
+            "medium" | "m" => (EcLevel::M, 1),
+            "quartile" | "q" => (EcLevel::Q, 2),
+            "high" | "h" => (EcLevel::H, 3),
             _ => return Err(format!("unknown QR error correction level '{level}'")),
         };
-        // Even a version 40 symbol at the lowest correction level holds
-        // at most 7,089 numeric characters. Reject larger inputs up front.
         if data.len() > 7089 {
             return Err("data too long".into());
         }
         let code = QrCode::with_error_correction_level(&data, level).map_err(|e| e.to_string())?;
-        Ok(Code {
-            width: code.width(),
-            cells: code.into_colors().into(),
-            level,
-        })
+        let width = code.width() as u64;
+        let modules: Vec<_> = code
+            .into_colors()
+            .into_iter()
+            .map(|c| u8::from(c == Color::Dark))
+            .collect();
+        Ok(rustv::rv_Code(width, modules.into(), index))
     }))
 }
 
-/// Number of modules along one side, excluding the quiet zone.
 pub async fn rv_size(code: Code) -> u64 {
-    code.width as u64
+    rustv::rv_size(code)
 }
-
 pub async fn rv_version(code: Code) -> u64 {
-    ((code.width - 17) / 4) as u64
+    rustv::rv_version(code)
 }
-
 pub async fn rv_level(code: Code) -> String {
-    match code.level {
-        EcLevel::L => "low",
-        EcLevel::M => "medium",
-        EcLevel::Q => "quartile",
-        EcLevel::H => "high",
-    }
-    .into()
+    rustv::rv_level(code)
 }
-
 pub async fn rv_dark(code: Code, x: u64, y: u64) -> Option<bool> {
-    if x >= code.width as u64 || y >= code.width as u64 {
-        return None;
-    }
-    Some(code.cells[y as usize * code.width + x as usize] == Color::Dark)
-}
-
-fn layout(code: &Code, margin: u64, scale: u64) -> Result<(u32, u32), String> {
-    let edge = margin
-        .checked_mul(2)
-        .and_then(|padding| padding.checked_add(code.width as u64))
-        .and_then(|modules| modules.checked_mul(scale))
-        .ok_or("QR layout too large")?;
-    raster::size(edge, edge)?;
-    Ok((margin as u32, scale as u32))
+    rustv::rv_dark(code, x, y)
 }
 
 pub fn rv_image(
@@ -81,49 +69,15 @@ pub fn rv_image(
     scale: u64,
     invert: bool,
 ) -> TaskFuture<Result<Image, String>> {
-    Box::pin(worker(move || {
-        let (margin, scale) = layout(&code, margin, scale)?;
-        let mut renderer = Renderer::<Rgba<u8>>::new(&code.cells, code.width, margin);
-        if invert {
-            renderer
-                .dark_color(Rgba([255, 255, 255, 255]))
-                .light_color(Rgba([0, 0, 0, 255]));
-        }
-        raster::texture(renderer.module_dimensions(scale, scale).build())
-    }))
+    Box::pin(worker(move || rustv::rv_image(code, margin, scale, invert)))
 }
 
 pub fn rv_svg(code: Code, margin: u64, invert: bool) -> TaskFuture<Result<String, String>> {
-    Box::pin(worker(move || {
-        let (margin, _) = layout(&code, margin, 8)?;
-        let (dark, light) = if invert {
-            ("white", "black")
-        } else {
-            ("black", "white")
-        };
-        Ok(
-            Renderer::<svg::Color<'_>>::new(&code.cells, code.width, margin)
-                .dark_color(svg::Color(dark))
-                .light_color(svg::Color(light))
-                .build(),
-        )
-    }))
+    Box::pin(worker(move || rustv::rv_svg(code, margin, invert)))
 }
 
 pub fn rv_unicode(code: Code, margin: u64, invert: bool) -> TaskFuture<Result<String, String>> {
-    Box::pin(worker(move || {
-        let (margin, _) = layout(&code, margin, 1)?;
-        // Dense terminal mode assumes light ink on a dark background.
-        let (dark, light) = if invert {
-            (Dense1x2::Dark, Dense1x2::Light)
-        } else {
-            (Dense1x2::Light, Dense1x2::Dark)
-        };
-        Ok(Renderer::<Dense1x2>::new(&code.cells, code.width, margin)
-            .dark_color(dark)
-            .light_color(light)
-            .build())
-    }))
+    Box::pin(worker(move || rustv::rv_unicode(code, margin, invert)))
 }
 
 fn scan(source: Image) -> Result<Vec<Vec<u8>>, String> {

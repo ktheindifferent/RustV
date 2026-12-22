@@ -29,6 +29,13 @@ native and WebAssembly SDKs. Run `python3 tests/data.py` and
 
 All public `std ids` functions live in `core/*.rv`. The [adapter](../stdlib/modules/ids.rs) supplies process and thread state and the OS machine name. RustV code still calls clock, task and random services. Preserve the `result<text>` signature for `ids.cuid1` and the permissive shape checks for saved data. See [the migration notes](migration.md) and run `python3 tests/cuid.py` and `build/rustv1 run tests/identifiers.rv` after changes.
 
+Build `core/qr.rv` with `emit-sync --inline` so the worker can import the
+SDK image type. `stdlib/modules/qr.rs` supplies the platform raster limit
+and constructs the returned image. Render a border in modules before
+scaling. The last terminal row has an unused lower half even on a light
+background. Run `python3 tests/qr.py` and `python3 tests/docs.py` to check
+the native and browser fixtures.
+
 The native and browser QR readers share [the decoder](../stdlib/modules/qr.rs). Update `rqrr` in both `stdlib/modules/Cargo.toml` and `playground/Cargo.toml` so their lockfiles both use [a corrected version of `lru`](https://rustsec.org/advisories/RUSTSEC-2026-0002.html). Follow the [mirror update procedure](../stdlib/vendor/README.md#updating-the-mirror), then run `make compiler docs`, `build/rustv1 run tests/qr.rv` and `python3 tests/docs.py`.
 
 ## Integer arithmetic
