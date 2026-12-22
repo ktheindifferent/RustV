@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Measure source SDK builds in a fresh export of a trusted local commit."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import resource
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).digest()
+
+
+def measure(commit, jobs, directory):
+    # Archive extraction is independent of the current checkout and outside
+    # the timed region. Start with empty Cargo targets and no SDK outputs.
+    with subprocess.Popen(["git", "archive", commit], cwd=ROOT, stdout=subprocess.PIPE) as source:
+        subprocess.run(["tar", "-xf", "-"], stdin=source.stdout, cwd=directory, check=True)
+        if source.wait():
+            raise RuntimeError("could not export revision")
+    env = dict(os.environ, CARGO_BUILD_JOBS=str(jobs), CARGO_NET_OFFLINE="true")
+    for key in ("RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_TARGET_DIR", "RUSTV_SDK", "MAKEFLAGS"):
+        env.pop(key, None)
+    env["TMPDIR"] = str(directory / "tmp")
+    (directory / "tmp").mkdir()
+    exe = directory / "build/rustv1"
+    result = {}
+
+    def build(name):
+        before = resource.getrusage(resource.RUSAGE_CHILDREN)
+        start = time.monotonic()
+        subprocess.run(["make", f"-j{jobs}", "compiler"], cwd=directory, env=env, stdout=sys.stderr, check=True)
+        elapsed = time.monotonic() - start
+        after = resource.getrusage(resource.RUSAGE_CHILDREN)
+        result[name] = {
+            "elapsed_s": round(elapsed, 3),
+            "cpu_s": round(after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime, 3)
+        }
+        print(name, result[name], file=sys.stderr, flush=True)
+
+    build("clean")
+    executable = digest(exe)
+    build("unchanged")
+    if executable != digest(exe):
+        raise RuntimeError("unchanged build changed the compiler")
+    # The compiler itself embeds binary.rv for synchronous hosts. An
+    # edit to csv.rv rebuilds the library alone. Verify both outcomes.
+    for name, stage in [("csv", "library_edit"), ("binary", "embedded_edit")]:
+        generated = directory / f"build/{name}.rs"
+        original = digest(generated)
+        with (directory / f"core/{name}.rv").open("a", encoding="utf-8") as source:
+            source.write("\nfn _sdk_build_probe(int n) -> int { n + 1 }\n")
+        build(stage)
+        if original == digest(generated):
+            raise RuntimeError(f"{stage} left the generated module unchanged")
+        if (executable != digest(exe)) != (stage == "embedded_edit"):
+            raise RuntimeError(f"unexpected compiler change for {stage}")
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--revision", default="HEAD", help="trusted local commit to build")
+    parser.add_argument("--jobs", type=int, default=4)
+    args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("provide a positive job count")
+    commit = git("rev-parse", "--verify", "--end-of-options", args.revision + "^{commit}")
+    (ROOT / "build").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="sdk-benchmark-", dir=ROOT / "build") as temp:
+        data = measure(commit, args.jobs, Path(temp))
+    print(json.dumps({"revision": commit, "jobs": args.jobs, "builds": data,
+                      "rustc": subprocess.check_output(["rustc", "--version"], text=True).strip()}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

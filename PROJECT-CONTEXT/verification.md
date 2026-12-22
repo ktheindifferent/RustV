@@ -147,6 +147,28 @@ test also compares 2,048 pixels and checks an existing recording.
 
 `emit_source` stages generated library files and skips replacement when their bytes match. A `.checked` file records the last successful comparison, so an unchanged compiler output can retain its older timestamp. The grouped SDK rule dates all installed artifacts from the start of the successful build because Cargo can supply an earlier timestamp for a cached library. Keep `RUNTIME_SOURCES` in sync with the files included from `stdlib/lib.rs`. Run `python3 tests/generated_sources.py` to compare the include list, force a failure and check the next build after a concurrent edit. For a full check, rebuild after a frontend-only change and compare modification times of `build/vendor.toml`, `build/sdk-deps.list` and the SDK libraries.
 
+## Time the SDK build itself
+
+On a Linux development host, compare trusted commits with the same
+Rust toolchain and job count. Use a quiet machine and alternate revisions
+for repeated runs. For example, to measure the first dependency changes run
+
+```sh
+mkdir -p build
+python3 tools/bench_sdk.py --revision 4552597f --jobs 6 > build/before.json
+python3 tools/bench_sdk.py --revision c7a97f7f --jobs 6 > build/after.json
+```
+
+The script exports each commit under `build/` and times offline
+`make compiler` with fresh build outputs, an unchanged rebuild, a
+`core/csv.rv` edit and a `core/binary.rv` edit. JSON includes elapsed
+and child CPU seconds. The first edit regenerates a library. The second
+also changes the driver because synchronous hosts embed that source. Digest
+checks verify both effects. The export and digest checks are outside the
+timers. OS file caches, machine load and unrelated changes between commits
+affect the results. These measurements cover the source SDK, excluding
+manual generation, platform packaging and builds of user programs.
+
 ## Repeated optimized builds
 
 The generated Lantern check library uses a temporary directory so parallel or failed builds cannot replace the published interface prematurely. The Make rule remaps that source path before invoking Rust's code generator. Without remapping, two builds of identical inputs differed in `librustv_visual_check.rmeta`, `librustv_visual_check.rlib` and their entries in `sdk.version`. Run `python3 tests/generated_sources.py` to rebuild the pair with a fresh directory and compare both outputs byte for byte.
