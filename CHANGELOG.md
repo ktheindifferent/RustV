@@ -83,6 +83,8 @@
 
 ### Changed
 
+- Native programs, embedded libraries, compiled web programs and the playground now use the same RustV code for [integer scaling and distances](docs/api/math.md#calculate-a-percentage-with-large-totals), [16-bit floating-point formats](docs/api/math.md#store-a-value-in-16-bits), angle conversion and floating-point classification and ordering.
+
 - [Regular expressions](docs/api/regex.md#use-captures-in-a-replacement) now share RustV literal escaping and capture syntax across text, byte buffers and streamed records. A stream parses the replacement once and resets the limit for each record.
 
 - Later compiler stages and the formatter use RustV to find quoted strings inside interpolation fields. An explicit stack keeps the existing nesting limit and preserves byte offsets for diagnostics, including fields with escaped quotes.

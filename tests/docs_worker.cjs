@@ -243,7 +243,11 @@ require("./pearlight.cjs")(options => {
             if math.isqrt(0) == 0 && math.isqrt(1) == 1 &&
                math.isqrt(15) == 3 && math.isqrt(16) == 4 &&
                math.isqrt(~0) == 0xffffffff && math.hypot_int(640, 480) == some(800) &&
-               math.hypot_int(~0, 1) == some(~0) && math.hypot_int(~0, ~0) == none() {
+               math.hypot_int(~0, 1) == some(~0) && math.hypot_int(~0, ~0) == none() &&
+               math.mul_div(~0, ~0, ~0) == some(~0) && math.mul_div(~0, ~0, 1) == none() &&
+               math.mul_div(1, 0, 1) == some(0) && math.mul_div(1, 0, 0) == none() &&
+               math.floor_multiple_i64(-1i64, 2i64) == some(-2i64) &&
+               math.floor_multiple_i64(-9223372036854775808i64, 3i64) == none() {
                 print("roots");
             }
         }`);

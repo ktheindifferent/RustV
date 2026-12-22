@@ -3,6 +3,8 @@
 //! one program. They never refer to paths, files, sockets or OS resources.
 #[path = "json_input.rs"]
 mod json_input;
+#[path = "math_calls.rs"]
+mod math_calls;
 use crate::identifiers as uuid;
 use crate::{cli, color, hash, qr, raster, seeded, settings, Image, RvList};
 use serde_json::{json, Value};

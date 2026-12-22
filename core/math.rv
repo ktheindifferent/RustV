@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Scalar algorithms shared with the allocation-free native interfaces.
+use std math as raw;
+
+fn magnitude(i64 value) -> int {
+    let word = raw.i64_bits(value);
+    if value < 0i64 { (~word) + 1 } else { word }
+}
+
+fn floor_multiple_i64(i64 value, i64 step) -> option<i64> {
+    if step <= 0i64 { return none(); }
+    if let some(offset) = raw.checked_rem_euclid(value, step) {
+        return raw.checked_sub(value, offset);
+    }
+    none()
+}
+
+fn swap_bytes16(int bits) -> int {
+    ((bits & 255) << 8) | ((bits >> 8) & 255)
+}
+
+fn swap_bytes32(int bits) -> int {
+    (swap_bytes16(bits) << 16) | swap_bytes16(bits >> 16)
+}
+
+// The initial power of two is strictly above the floor of the root.
+// Stop before the next Newton step would increase the estimate.
+fn isqrt(int value) -> int {
+    if value < 2 { return value; }
+    let mut root = 1 << ((65 - raw.leading_zeros(value)) >> 1);
+    loop {
+        let next = (root + value / root) >> 1;
+        if next >= root { return root; }
+        root = next;
+    }
+}
+
+// Accumulate the 32-bit cross products without exceeding 64 bits.
+fn _high(int x, int y) -> int {
+    let a = x >> 32;
+    let b = x & 0xffffffff;
+    let c = y >> 32;
+    let d = y & 0xffffffff;
+    let middle = a * d + ((b * d) >> 32);
+    let carry = ((middle & 0xffffffff) + b * c) >> 32;
+    a * c + (middle >> 32) + carry
+}
+
+fn mul_div(int value, int multiplier, int divisor) -> option<int> {
+    if divisor == 0 { return none(); }
+    let mut high = _high(value, multiplier);
+    if high >= divisor { return none(); }
+    let mut low = raw.wrapping_mul(value, multiplier);
+    if high == 0 { return some(low / divisor); }
+
+    // Shift one dividend bit into the remainder and put the next
+    // quotient bit in its place. The remainder can need a carry bit.
+    for _ in 0..64 {
+        let carry = high >> 63;
+        high = (high << 1) | (low >> 63);
+        low = low << 1;
+        if carry != 0 || high >= divisor {
+            high = raw.wrapping_sub(high, divisor);
+            low += 1;
+        }
+    }
+    some(low)
+}
+
+fn hypot_int(int x, int y) -> option<int> {
+    let (low, carry) = raw.overflowing_add(raw.wrapping_mul(x, x), raw.wrapping_mul(y, y));
+    let (sum, overflow) = raw.overflowing_add(_high(x, x), _high(y, y));
+    if overflow || (carry && sum == ~0) { return none(); }
+    let high = if carry { sum + 1 } else { sum };
+    if high == 0 { return some(raw.isqrt(low)); }
+
+    let mut lower = if x > y { x } else { y };
+    let mut upper = raw.saturating_add(x, y);
+    while lower < upper {
+        let width = upper - lower;
+        let mid = lower + (width >> 1) + (width & 1);
+        let top = _high(mid, mid);
+        if top < high || (top == high && raw.wrapping_mul(mid, mid) <= low) {
+            lower = mid;
+        } else {
+            upper = mid - 1;
+        }
+    }
+    some(lower)
+}
+
+// Interpret the sign and exponent directly so signed zeros, infinities
+// and NaN payloads survive all bitwise operations.
+fn abs(f32 value) -> f32 { raw.from_bits(raw.bits(value) & 0x7fffffff) }
+fn abs64(f64 value) -> f64 { raw.from_bits64(raw.bits64(value) & 0x7fffffffffffffff) }
+fn finite(f32 value) -> bool { (raw.bits(value) & 0x7f800000) != 0x7f800000 }
+fn finite64(f64 value) -> bool { (raw.bits64(value) & 0x7ff0000000000000) != 0x7ff0000000000000 }
+fn is_nan(f32 value) -> bool { (raw.bits(value) & 0x7fffffff) > 0x7f800000 }
+fn is_nan64(f64 value) -> bool { (raw.bits64(value) & 0x7fffffffffffffff) > 0x7ff0000000000000 }
+fn is_infinite(f32 value) -> bool { (raw.bits(value) & 0x7fffffff) == 0x7f800000 }
+fn is_infinite64(f64 value) -> bool { (raw.bits64(value) & 0x7fffffffffffffff) == 0x7ff0000000000000 }
+
+fn signum(f32 value) -> f32 {
+    if raw.is_nan(value) { return raw.from_bits(0x7fc00000); }
+    raw.from_bits((raw.bits(value) & 0x80000000) | 0x3f800000)
+}
+
+// The negative half of IEEE totalOrder runs in reverse bit order.
+// Flip the sign bit for positives and every bit for negatives.
+fn _order(int word, int sign) -> int {
+    if word < sign { word | sign } else { (sign | (sign - 1)) ^ word }
+}
+
+fn total_less(f32 a, f32 b) -> bool {
+    _order(raw.bits(a), 0x80000000) < _order(raw.bits(b), 0x80000000)
+}
+
+fn total_less64(f64 a, f64 b) -> bool {
+    _order(raw.bits64(a), 0x8000000000000000) < _order(raw.bits64(b), 0x8000000000000000)
+}
+
+// Round once, ties to even. Increments across the top of a field
+// carry into the exponent, including subnormal and overflow boundaries.
+fn half_bits(f32 value) -> int {
+    let bits = raw.bits(value);
+    let sign = (bits >> 16) & 0x8000;
+    let size = bits & 0x7fffffff;
+    if size > 0x7f800000 { return sign | 0x7e00; }
+    if size >= 0x47800000 { return sign | 0x7c00; }
+    if size >= 0x38800000 {
+        return sign | ((size - 0x38000000 + 0xfff + ((size >> 13) & 1)) >> 13);
+    }
+    if size < 0x33000000 { return sign; }
+    let shift = 126 - (size >> 23);
+    let mantissa = 0x800000 | (size & 0x7fffff);
+    let halfway = 1 << (shift - 1);
+    sign | ((mantissa + halfway - 1 + ((mantissa >> shift) & 1)) >> shift)
+}
+
+fn from_half_bits(int bits) -> f32 {
+    let sign = (bits & 0x8000) << 16;
+    let fraction = bits & 0x3ff;
+    let exponent = (bits >> 10) & 31;
+    if exponent == 0 {
+        if fraction == 0 { return raw.from_bits(sign); }
+        let shift = raw.leading_zeros(fraction) - 53;
+        return raw.from_bits(sign | ((113 - shift) << 23) | (((fraction << shift) & 0x3ff) << 13));
+    }
+    let expanded = if exponent == 31 { 255 } else { exponent + 112 };
+    raw.from_bits(sign | (expanded << 23) | (fraction << 13))
+}
+
+fn bfloat_bits(f32 value) -> int {
+    let bits = raw.bits(value);
+    if (bits & 0x7fffffff) > 0x7f800000 { return ((bits >> 16) & 0x8000) | 0x7fc0; }
+    (bits + 0x7fff + ((bits >> 16) & 1)) >> 16
+}
+
+fn from_bfloat_bits(int bits) -> f32 { raw.from_bits((bits & 0xffff) << 16) }
+
+// The nearest double to the maximum unsigned integer is already 2^64.
+// Check the upper bound before the saturating cast.
+fn truncate_u64(f64 value) -> option<int> {
+    if value >= 0f64 && value < 18446744073709551616f64 {
+        return some(raw.saturating_int64(value));
+    }
+    none()
+}
+
+fn floor_int(f64 value) -> option<int> { raw.truncate_u64(value) }
+
+fn integer(f64 value) -> option<int> {
+    if let some(number) = raw.truncate_u64(value) {
+        if raw.real(number) == value { return some(number); }
+    }
+    none()
+}
+
+// One multiplication by the nearest factor at each precision.
+fn pi() -> f32 { raw.from_bits(0x40490fdb) }
+fn pi64() -> f64 { raw.from_bits64(0x400921fb54442d18) }
+fn radians(f32 degrees) -> f32 { degrees * 0.017453292f32 }
+fn radians64(f64 degrees) -> f64 { degrees * 0.017453292519943295f64 }
+fn degrees(f32 radians) -> f32 { radians * 57.29578f32 }
+fn degrees64(f64 radians) -> f64 { radians * 57.29577951308232f64 }

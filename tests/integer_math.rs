@@ -105,7 +105,39 @@ fn bits(a: u64, count: u64) {
     );
 }
 
+fn measure(x: u64, y: u64) {
+    let (a, b) = (u128::from(x), u128::from(y));
+    let high = ((a * b) >> 64) as u64;
+    let root = (a * a).checked_add(b * b).map(|v| v.isqrt() as u64);
+    for d in [0, 1, high, high + 1, x, y, u64::MAX] {
+        let scaled = (a * b).checked_div(u128::from(d)).and_then(|v| u64::try_from(v).ok());
+        assert_eq!(rustv::rv_measure(x, y, d), (x.isqrt(), root, scaled), "{x}, {y}, {d}");
+    }
+}
+
+fn short_formats() {
+    for word in 0..=0xffffu32 {
+        let (half, half_back, bfloat, bfloat_back) = rustv::rv_short_formats(u64::from(word));
+        let sign = word & 0x8000;
+        let exponent = (word >> 10) & 31;
+        let fraction = word & 1023;
+        // Compute the exact finite value using powers of two. Infinity
+        // and NaN payloads have a direct mapping into the larger format.
+        let magnitude = match exponent {
+            0 => (fraction as f32 * 2.0f32.powi(-24)).to_bits(),
+            31 => 0x7f80_0000 | (fraction << 13),
+            _ => ((1024 + fraction) as f32 * 2.0f32.powi(exponent as i32 - 25)).to_bits(),
+        };
+        assert_eq!(half, u64::from((sign << 16) | magnitude));
+        assert_eq!(bfloat, u64::from(word << 16));
+        let expected = |inf, nan| u64::from(if word & 0x7fff > inf { sign | nan } else { word });
+        assert_eq!(half_back, expected(0x7c00, 0x7e00));
+        assert_eq!(bfloat_back, expected(0x7f80, 0x7fc0));
+    }
+}
+
 fn main() {
+    short_formats();
     rustv::rv_main().unwrap();
     let sign = 1 << 63;
     let mut inputs = vec![0, 1, 2, 3, 63, 64, 65, 1 << 32, sign - 1, sign, sign + 1, !1, !0];
@@ -120,6 +152,7 @@ fn main() {
         for &b in &inputs {
             signed(a as i64, b as i64);
             unsigned(a, b);
+            measure(a, b);
             bits(a, b);
         }
     }

@@ -49,6 +49,7 @@ pub mod editing;
 pub mod history;
 pub mod iter;
 pub mod uuid;
+#[path = "math_values.rs"]
 pub mod math;
 pub mod matrix;
 pub mod ui;

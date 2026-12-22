@@ -124,6 +124,19 @@ fn bytes_module() -> String {
         )
 }
 
+// Shared by standalone, C and borrowed-slice backends. These algorithms
+// use only the scalar prelude and the non-allocating math primitives.
+pub(super) fn math_algorithms() -> Result<String> {
+    let mut libraries = Libraries {
+        synchronous: true,
+        host_declarations: true,
+        ..Default::default()
+    };
+    let source = include_str!("../core/math.rv");
+    let items = compile_sources(&[(Path::new("core/math.rv"), source)], &mut libraries)?;
+    Ok(format!("\nuse super::super::{{rustv_modules, RvAdd}};\n{items}\n"))
+}
+
 fn synchronous_values(source: &str) -> String {
     source.replace("use rustv_std::", "use super::super::")
         .replace("async fn ", "fn ")
@@ -340,6 +353,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
     if imports.contains("math") {
         code.push_str("pub mod math {\n");
         code.push_str(&synchronous_values(include_str!("../stdlib/modules/math.rs")));
+        code.push_str(&math_algorithms()?);
         code.push_str("\nuse std::convert::TryFrom as _;\n");
         code.push_str("\n}\n");
     }

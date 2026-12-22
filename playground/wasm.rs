@@ -22,7 +22,7 @@ use seeded as random;
 mod ip;
 #[path = "../stdlib/modules/regex_text.rs"]
 mod regex_text;
-#[path = "../stdlib/modules/math.rs"]
+#[path = "../stdlib/modules/math_values.rs"]
 mod math;
 #[path = "../native/replay_format.rs"]
 mod replay_format;

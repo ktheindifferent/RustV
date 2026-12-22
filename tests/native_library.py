@@ -16,7 +16,9 @@ parser.add_argument("--sdk", type=Path)
 sdk = parser.parse_args().sdk
 compilers = ([sdk.resolve() / "rustv1"] if sdk else
              [ROOT / "build" / f"rustv{stage}" for stage in range(3)])
-example = (sdk.resolve() if sdk else ROOT) / "examples/embedded"
+portable = sdk and "portable" in (sdk / "sdk.version").read_text(encoding="utf-8").splitlines()
+# The standalone portable kit ships the backend without project examples.
+example = (sdk.resolve() if sdk and not portable else ROOT) / "examples/embedded"
 
 RECORDS = """
 copy struct Segment(Point a, Point b, int count, i64 step, f64 time, bool active);
@@ -743,7 +745,9 @@ fn main() {
             build(mode, ["wrong.rv"], "bad.out", expected)
             assert not (work / "bad.out").exists()
     build("emit-header", files, "types.rv", "aliases source")
-    build("build", files, "bad.out", "use native requires")
+    # A portable build checks target capabilities before parsing native imports.
+    expected = "native is unavailable in the portable SDK" if portable else "use native requires"
+    build("build", files, "bad.out", expected)
     (work / "wrong.rv").write_text("export fn x() {}")
     build("build", ["wrong.rv"], "bad.out", "export fn requires")
     print(f"{compiler.name} verified C, C++, Rust and no_std interfaces and rejected invalid signatures")

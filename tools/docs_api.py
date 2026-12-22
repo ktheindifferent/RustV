@@ -117,7 +117,7 @@ def module_sources(source, directory):
         yield with_includes(path.read_text(), directory), selected
 
 
-RUSTV_MODULES = ("algorithms", "archive", "audio", "binary", "bytes", "cli", "collections", "color", "csv", "docopt", "editing", "encoding", "forms", "geo", "glob", "graph", "grid", "history", "ids", "io", "iter", "layout", "matrix", "music", "navigation", "neural", "numeric", "option", "parallel", "pcm", "qr", "random", "ranges", "regex", "resample", "result", "seq", "stats", "streams", "task", "tensor", "terminal", "test", "time", "toml", "tween", "ui", "unicode", "url", "uuid", "wav", "xml")
+RUSTV_MODULES = ("algorithms", "archive", "audio", "binary", "bytes", "cli", "collections", "color", "csv", "docopt", "editing", "encoding", "forms", "geo", "glob", "graph", "grid", "history", "ids", "io", "iter", "layout", "math", "matrix", "music", "navigation", "neural", "numeric", "option", "parallel", "pcm", "qr", "random", "ranges", "regex", "resample", "result", "seq", "stats", "streams", "task", "tensor", "terminal", "test", "time", "toml", "tween", "ui", "unicode", "url", "uuid", "wav", "xml")
 
 
 # These RustV records replace read-only host results. Keep their fields

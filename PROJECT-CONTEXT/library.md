@@ -412,9 +412,33 @@ Run `python3 tests/schema_migration.py` and compare `tests/schema_migration.rv` 
 
 Run `python3 tests/json_stream.py` after `make compiler build/rustv2`. `tests/lantern_component.py` runs the same program with the installed WebAssembly runtime. `tests/library_reference.py` runs examples extracted by heading from the native reference. `docs/highlight.js` resolves the example links, including `::<...>` calls.
 
-## Floating-point classification
+## Scalar math
 
-`math.is_nan`, `math.is_nan64`, `math.is_infinite` and `math.is_infinite64` are scalar operations available to standalone native libraries. Keep them above the hosted math boundary in `stdlib/modules/math.rs`. The importer maps methods in `tools/rust-import/src/numeric.rs`. Check `tests/rust_import_numeric.py` against rustc and `tests/synchronous.py` with Clippy. In shared RustV helpers use the NaN predicate for a bound that may be infinite. Comparing a value with itself triggers `clippy::eq_op` on a direct read.
+`core/math.rv` implements scalar algorithms without a heap, including
+binary16 and bfloat16, IEEE ordering, classification, signed floor
+multiples and integer roots. `_high` computes the upper word of a
+64-by-64 product. `mul_div` rejects a zero divisor or a high word at
+least as large as the divisor before long division. `hypot_int`
+checks the carry out of the two-word sum of squares before comparing
+candidate squares. Keep float classification bitwise so Clippy accepts
+the generated source. Use the correct rounded constant at each precision.
+
+`stdlib/modules/math_values.rs` combines these algorithms with host
+primitives from `math.rs`. Standalone, C and borrowed-slice outputs
+compile the scalar source using `math_algorithms` in
+`bootstrap/synchronous.rs`. Keep that source independent of strings,
+collections and hosted math so `bootstrap/abi.rs` can include it in
+a `no_std` library. The playground calls the compiled functions directly
+through `playground/math_calls.rs`. For optional integers the boolean
+indicates presence. Read the word immediately on success. All 64 bits
+can be significant, including for negative floor multiples.
+
+Run `python3 tests/integer_math.py` for the wide reference, all short
+float encodings and a freestanding compile. Check `tests/synchronous.py`
+with Clippy, `tests/native_library.py` for C and C++ callers and
+`python3 tests/rust_import_numeric.py build/rustv-import build/rustv1`
+for imported methods. Use
+`echo "[]" | node tests/docs_worker.cjs` with a rebuilt playground.
 
 ## Embedded byte buffers
 

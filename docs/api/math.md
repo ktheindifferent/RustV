@@ -101,7 +101,9 @@ Return the largest integer whose square is at most the input. For example,
 
 Return the square root of `x * x + y * y` rounded down. The sum uses
 128 bits. The result is `none()` only if the rounded length exceeds
-the range of `int`. Both functions work in freestanding slice modules.
+the range of `int`. For example, `math.hypot_int(~0, 1)` returns
+`some(~0)` and `math.hypot_int(~0, ~0)` returns `none()`.
+Both functions work in freestanding slice modules.
 
 ## Wrap a 64-bit counter
 

@@ -286,6 +286,9 @@ impl Interface {
             items,
             "rustv_modules::math::",
         ));
+        if items.contains("rustv_modules::math::") {
+            code.push_str(&super::synchronous::math_algorithms()?);
+        }
         code.push_str("\nuse core::convert::TryFrom as _;\n} }\n");
         code.push_str(items);
         code.push_str("\n}\nuse inner::rustv_modules::native;\n");
@@ -342,6 +345,9 @@ impl Interface {
         code.push_str(include_str!("abi_arrays.rs"));
         code.push_str("\n} pub mod math {\n");
         code.push_str(&scalar_math().replace("pub async fn ", "pub fn "));
+        if items.contains("rustv_modules::math::") {
+            code.push_str(&super::synchronous::math_algorithms()?);
+        }
         code.push_str("\nuse super::super::FloatMath;\nuse core as std;\n} }\n");
         code.push_str(items);
         code.push_str("\n}\n");

@@ -94,10 +94,12 @@ fn combine<T: integer>(T a, T b, int n) -> T {
 }
 export fn signed(i64 a, i64 b, int n) -> i64 { combine(a, b, n) }
 export fn unsigned(int a, int b, int n) -> int { combine(a, b, n) }
+export fn encode(f32 value) -> int { m.half_bits(value) }
+export fn scale(int n) -> int { option_unwrap_or(m.mul_div(n, 2, 3), 0) }
 """, encoding="utf-8")
         emit(work, bare, "--slices")
         (work / "bare.rs").write_text('#![no_std]\n#![forbid(unsafe_code)]\ninclude!("portable.rs");\n')
         subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=metadata",
                         "-Dwarnings", "bare.rs"], cwd=work, check=True, timeout=90)
-        print("Checked 4,096 pairs on each integer type against wide arithmetic and compiled no_std slices")
+        print("Checked 4,096 pairs on each integer type against wide arithmetic, all 16-bit float encodings and no_std slices")
 print("Integer math and standard module constraints passed")

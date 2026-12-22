@@ -208,22 +208,25 @@ function standard(vm) {
     def("math.from_int", "int", n => Math.fround(Number(n)));
     def("math.real", "int", n => new Double(Number(n)));
     def("math.real_i64", "i64", n => new Double(Number(n.value)));
-    def("math.magnitude", "i64", n => n.value < 0n ? -n.value : n.value);
+    // i64 results arrive as signed BigInts, including unsigned RustV words.
+    const mathWord = value => BigInt.asUintN(64, value);
+    const mathOption = present => present ? some(mathWord(vm.wasm.math_value())) : none;
+    def("math.magnitude", "i64", n => mathWord(vm.wasm.math_magnitude(n.value)));
+    def("math.floor_multiple_i64", "i64 i64", (n, step) =>
+        vm.wasm.math_floor_multiple_i64(n.value, step.value) ? some(new Signed(vm.wasm.math_value())) : none);
     for (const [name, op] of [["add", "+"], ["sub", "-"], ["mul", "*"], ["div", "/"], ["rem", "%"]]) {
         def("math." + name + "_i64", "i64 i64", (a, b, at) => {
             try { return some(binary(vm, a, op, b, at)); }
             catch (error) { if (error instanceof Diagnostic) return none; throw error; }
         });
     }
-    for (const operation of ["div_euclid", "rem_euclid", "floor_multiple"]) {
+    for (const operation of ["div_euclid", "rem_euclid"]) {
         def("math." + operation + "_i64", "i64 i64", (lhs, rhs) => {
             const a = lhs.value, b = rhs.value;
             if (b === 0n || (a === MIN_I64 && b === -1n)) return none;
-            if (operation === "floor_multiple" && b < 0n) return none;
             const raw = a % b;
             const residue = raw < 0n ? raw + (b < 0n ? -b : b) : raw;
-            const result = operation === "rem_euclid" ? residue :
-                operation === "div_euclid" ? (a - residue) / b : a - residue;
+            const result = operation === "rem_euclid" ? residue : (a - residue) / b;
             return result < MIN_I64 || result > MAX_I64 ? none : some(new Signed(result));
         });
     }
@@ -241,20 +244,13 @@ function standard(vm) {
     def("math.log10_64", "f64", n => new Double(Math.log10(n.value)));
     def("math.pow64", "f64 f64", (n, e) => new Double(Math.pow(n.value, e.value)));
     def("math.round64", "f64", n => new Double(Math.sign(n.value) * Math.round(Math.abs(n.value))));
-    for (const name of ["floor", "ceil", "sin", "cos", "tan", "asin", "acos", "sinh", "abs", "exp"]) {
+    for (const name of ["floor", "ceil", "sin", "cos", "tan", "asin", "acos", "sinh", "exp"]) {
         def("math." + name + "64", "f64", n => new Double(Math[name](n.value)));
     }
-    def("math.finite64", "f64", n => Number.isFinite(n.value));
-    def("math.is_nan64", "f64", n => Number.isNaN(n.value));
-    def("math.is_infinite64", "f64", n => Math.abs(n.value) === Infinity);
     def("math.trunc_i64", "f64", n => new Signed(saturate(n.value, MIN_I64, MAX_I64)));
     def("math.saturating_int64", "f64", n => saturate(n.value, 0n, MAX_INT));
-    def("math.pi64", "", () => new Double(Math.PI));
-    def("math.radians64", "f64", d => new Double(d.value * (Math.PI / 180)));
-    def("math.degrees64", "f64", r => new Double(r.value * (180 / Math.PI)));
     def("math.atan2_64", "f64 f64", (y, x) => new Double(Math.atan2(y.value, x.value)));
     def("math.hypot64", "f64 f64", (x, y) => new Double(Math.hypot(x.value, y.value)));
-    function checked(n) { return n < 0n || n > MAX_INT ? none : some(n); }
     // Use exact integer intermediates and reduce once at the operand's width.
     // Never convert a user-supplied shift count to a JS Number.
     function widthOf(x, at) {
@@ -325,34 +321,30 @@ function standard(vm) {
             return make(BigInt("0b" + parts.reverse().join("")));
         });
     }
-    function integerRoot(value) {
-        if (value < 2n) return value;
-        let root = 1n << BigInt(Math.ceil(value.toString(2).length / 2));
-        for (;;) {
-            const next = (root + value / root) >> 1n;
-            if (next >= root) return root;
-            root = next;
-        }
+    def("math.isqrt", "int", n => vm.wasm.math_isqrt(n));
+    def("math.hypot_int", "int int", (x, y) => mathOption(vm.wasm.math_hypot_int(x, y)));
+    def("math.mul_div", "int int int", (a, b, divisor) => mathOption(vm.wasm.math_mul_div(a, b, divisor)));
+    for (const name of ["floor_int", "truncate_u64", "integer"]) {
+        def("math." + name, "f64", n => mathOption(vm.wasm["math_" + name](n.value)));
     }
-    def("math.isqrt", "int", integerRoot);
-    def("math.hypot_int", "int int", (x, y) => checked(integerRoot(x * x + y * y)));
-    def("math.mul_div", "int int int", (a, b, divisor) => divisor === 0n ? none : checked(a * b / divisor));
-    const unsignedFloor = n =>
-        Number.isFinite(n.value) ? checked(BigInt(Math.floor(n.value))) : none;
-    def("math.floor_int", "f64", unsignedFloor);
-    def("math.truncate_u64", "f64", unsignedFloor);
-    def("math.integer", "f64", n => Number.isInteger(n.value) ? checked(BigInt(n.value)) : none);
+    def("math.pi", "", () => vm.wasm.math_pi());
+    def("math.pi64", "", () => new Double(vm.wasm.math_pi64()));
+    for (const name of ["abs", "radians", "degrees"]) {
+        def("math." + name, "f32", n => vm.wasm["math_" + name](n));
+        def("math." + name + "64", "f64", n => new Double(vm.wasm["math_" + name + "64"](n.value)));
+    }
+    for (const name of ["finite", "is_nan", "is_infinite"]) {
+        def("math." + name, "f32", n => Boolean(vm.wasm["math_" + name](n)));
+        def("math." + name + "64", "f64", n => Boolean(vm.wasm["math_" + name + "64"](n.value)));
+    }
     def("math.sin", "f32", a => Math.fround(Math.sin(a)));
     def("math.cos", "f32", a => Math.fround(Math.cos(a)));
     def("math.atan2", "f32 f32", (y, x) => Math.fround(Math.atan2(y, x)));
-    def("math.radians", "f32", d => Math.fround(d * Math.fround(Math.PI / 180)));
-    def("math.degrees", "f32", r => Math.fround(r * Math.fround(180 / Math.PI)));
     def("math.hypot", "f32 f32", (x, y) => Math.fround(Math.hypot(x, y)));
-    def("math.pi", "", () => Math.fround(Math.PI));
     def("math.ln", "f32", n => Math.fround(Math.log(n)));
     def("math.ln_1p", "f32", n => Math.fround(Math.log1p(n)));
     def("math.exp_m1", "f32", n => Math.fround(Math.expm1(n)));
-    for (const name of ["abs", "exp", "ceil", "floor", "tan", "acos", "asin", "log2", "log10"]) {
+    for (const name of ["exp", "ceil", "floor", "tan", "acos", "asin", "log2", "log10"]) {
         def("math." + name, "f32", n => Math.fround(Math[name](n)));
     }
     for (const name of ["min", "max"]) {
@@ -361,10 +353,7 @@ function standard(vm) {
             Number.isNaN(b.value) ? a : new Double(Math[name](a.value, b.value)));
     }
     def("math.pow", "f32 f32", (v, p) => Math.fround(Math.pow(v, p)));
-    def("math.signum", "f32", n => Number.isNaN(n) ? n : n < 0 || Object.is(n, -0) ? -1 : 1);
-    def("math.finite", "f32", n => Number.isFinite(n));
-    def("math.is_nan", "f32", n => Number.isNaN(n));
-    def("math.is_infinite", "f32", n => Math.abs(n) === Infinity);
+    def("math.signum", "f32", n => vm.wasm.math_signum(n));
     def("math.round", "f32", n => Math.sign(n) * Math.round(Math.abs(n)));
     def("math.rem_euclid", "f32 f32", (n, base) => {
         const r = Math.fround(n % base);
@@ -389,51 +378,18 @@ function standard(vm) {
     const doubleBits = n => { f64Cell[0] = n.value; return u64Cell[0]; };
     def("math.bits", "f32", floatBits);
     def("math.bits64", "f64", doubleBits);
-    // Reverse magnitude order for negative values, including signed NaNs.
-    const floatOrder = (bits, sign) => bits & sign ? ~bits : bits;
-    def("math.total_less", "f32 f32", (a, b) =>
-        floatOrder(floatBits(a), 0x80000000n) < floatOrder(floatBits(b), 0x80000000n));
-    def("math.total_less64", "f64 f64", (a, b) =>
-        floatOrder(doubleBits(a), 0x8000000000000000n) < floatOrder(doubleBits(b), 0x8000000000000000n));
+    def("math.total_less", "f32 f32", (a, b) => Boolean(vm.wasm.math_total_less(a, b)));
+    def("math.total_less64", "f64 f64", (a, b) => Boolean(vm.wasm.math_total_less64(a.value, b.value)));
     def("math.from_bits", "int", n => asSingle(Number(n & 0xffffffffn)));
     def("math.from_bits64", "int", n => { u64Cell[0] = n; return new Double(f64Cell[0]); });
-    def("math.half_bits", "f32", n => {
-        const bits = singleWord(n), sign = (bits >>> 16) & 0x8000, word = bits & 0x7fffffff;
-        let short = 0;
-        if (word > 0x7f800000) short = 0x7e00;
-        else if (word >= 0x47800000) short = 0x7c00;
-        else if (word >= 0x38800000) short = (word - 0x38000000 + 4095 + ((word >>> 13) & 1)) >>> 13;
-        else if (word >= 0x33000000) {
-            const shift = 126 - (word >>> 23), fraction = 0x800000 | (word & 0x7fffff);
-            short = (fraction + (1 << (shift - 1)) - 1 + ((fraction >>> shift) & 1)) >>> shift;
-        }
-        return BigInt(sign | short);
-    });
-    def("math.from_half_bits", "int", n => {
-        const word = Number(n & 0xffffn), sign = (word & 0x8000) << 16;
-        const fraction = word & 1023, exponent = (word >>> 10) & 31;
-        if (exponent === 0) return (sign ? -1 : 1) * fraction * (2 ** -24);
-        const biased = exponent === 31 ? 255 : exponent + 112;
-        return asSingle(sign | (biased << 23) | (fraction << 13));
-    });
-    def("math.bfloat_bits", "f32", n => {
-        const bits = singleWord(n);
-        if ((bits & 0x7fffffff) > 0x7f800000) return BigInt(((bits >>> 16) & 0x8000) | 0x7fc0);
-        return BigInt((bits + 0x7fff + ((bits >>> 16) & 1)) >>> 16);
-    });
-    def("math.from_bfloat_bits", "int", n => asSingle(Number(n & 0xffffn) << 16));
+    def("math.half_bits", "f32", n => vm.wasm.math_half_bits(n));
+    def("math.from_half_bits", "int", n => vm.wasm.math_from_half_bits(n));
+    def("math.bfloat_bits", "f32", n => vm.wasm.math_bfloat_bits(n));
+    def("math.from_bfloat_bits", "int", n => vm.wasm.math_from_bfloat_bits(n));
     def("math.i64_bits", "i64", n => BigInt.asUintN(64, n.value));
     def("math.i64_from_bits", "int", n => new Signed(BigInt.asIntN(64, n)));
-    for (const width of [16, 32]) {
-        def("math.swap_bytes" + width, "int", n => {
-            let result = 0n;
-            for (let i = 0; i < width; i += 8) {
-                result = (result << 8n) | (n & 255n);
-                n >>= 8n;
-            }
-            return result;
-        });
-    }
+    def("math.swap_bytes16", "int", n => vm.wasm.math_swap_bytes16(n));
+    def("math.swap_bytes32", "int", n => vm.wasm.math_swap_bytes32(n));
 
     def("some", "*", v => some(v));
     def("none", "", () => none);

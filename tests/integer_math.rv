@@ -19,6 +19,16 @@ fn bits<T: integer>(T x, int n) -> (option<T>, option<T>, T, T, T, T, int, int, 
      m.leading_zeros(x), m.trailing_zeros(x))
 }
 
+fn measure(int x, int y, int scale) -> (int, option<int>, option<int>) {
+    (m.isqrt(x), m.hypot_int(x, y), m.mul_div(x, y, scale))
+}
+
+fn short_formats(int word) -> (int, int, int, int) {
+    let half = m.from_half_bits(word);
+    let bfloat = m.from_bfloat_bits(word);
+    (m.bits(half), m.half_bits(half), m.bits(bfloat), m.bfloat_bits(bfloat))
+}
+
 fn main() -> result<unit> {
     let limit = 18446744073709551615;
     let low = -9223372036854775808i64;
@@ -49,6 +59,18 @@ fn main() -> result<unit> {
        m.count_ones(-2i64) != 63 || m.rotate_right(1i64, 65) != low ||
        m.rotate_left(1, limit) != 0x8000_0000_0000_0000 || m.checked_shr(low, limit) != none() {
         return err("bits");
+    }
+    if measure(limit, limit, limit) != (0xffffffff, none(), some(limit)) ||
+       m.hypot_int(limit, 1) != some(limit) || m.mul_div(limit, limit, limit - 1) != none() ||
+       m.mul_div(1, 0, 0) != none() || m.mul_div(limit, 2, 3) != some(12297829382473034410) ||
+       m.floor_multiple_i64(low, 3i64) != none() || m.floor_multiple_i64(-1i64, 3i64) != some(-3i64) {
+        return err("full-width arithmetic");
+    }
+    if !m.total_less(-0.0, 0.0) || m.integer(0.5f64) != none() ||
+       m.truncate_u64(18446744073709551616f64) != none() ||
+       m.half_bits(m.from_bits(0x33000000)) != 0 || m.half_bits(m.from_bits(0x33000001)) != 1 ||
+       m.bfloat_bits(m.from_bits(0x3f808000)) != 0x3f80 || m.bfloat_bits(m.from_bits(0x3f818000)) != 0x3f82 {
+        return err("floating-point boundaries");
     }
     print("integer math ok");
     ok(())

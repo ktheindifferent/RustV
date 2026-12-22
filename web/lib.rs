@@ -66,7 +66,7 @@ pub mod geo;
 pub mod url;
 #[path = "../stdlib/modules/json.rs"]
 pub mod json;
-#[path = "../stdlib/modules/math.rs"]
+#[path = "../stdlib/modules/math_values.rs"]
 pub mod math;
 #[path = "../stdlib/modules/matrix.rs"]
 pub mod matrix;
