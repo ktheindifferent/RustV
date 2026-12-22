@@ -49,7 +49,9 @@ const project = inspect([
 ].join("\n"), files({"src/boat.rv": helper, "scene.txt": "use native;"}));
 assert.equal(project.files, 2);
 assert.ok(project.calls.has("text.trim"));
-assert.deepEqual([...project.full], ["http"]);
+assert.ok(project.http && !project.full.size);
+assert.deepEqual([...inspect('use std http; fn main() { http.listen("127.0.0.1", 64); }').full],
+    ["http.listen"]);
 assert.deepEqual([...project.blockers.keys()], ["http.get"]);
 const {file, start, end, line} = project.blockers.get("http.get");
 assert.equal(file, "src/boat.rv");

@@ -39,6 +39,44 @@ For text programs, [`rustv web --console --playground`](cli.md#export-a-console-
 uses the included manual to produce an offline HTML console. Install the
 optional component below to generate compiled WebAssembly.
 
+## Add the HTTP client
+
+A matching native 0.1.0 portable SDK can add outbound HTTP and HTTPS
+support. Run `rustv sdk list` to see which components your kit supports.
+Development builds require the offline form. Put the matching
+`rustv-…-http.tar.gz` in a directory such as `downloads`, then run
+
+```sh
+rustv sdk add http --from downloads
+rustv sdk verify http
+rustv capabilities http.get_public_bytes
+```
+
+For a published kit with this component, `rustv sdk add http` fetches its
+pinned archive. Repeat installation verifies the installed files locally.
+Keep each component with the kit that supplied its checksums. The component
+targets the kit's native host. Cross-target packs do not inherit it.
+
+Use [`std http`](api/http.md) in a program. For example, save this as
+`fetch.rv` to accept a URL and print the size of a download of up to
+one MiB. The ten-second deadline includes redirects and body reads.
+
+```rustv
+use std bytes;
+use std http;
+
+fn main() -> result<unit> {
+    let some(address) = list_get(args(), 0) else { return err("expected a URL"); };
+    let data = http.get_public_bytes(path_text(address)?, "*/*", 1048576, 10000)?;
+    print(int_text(bytes.len(data)));
+    ok(())
+}
+```
+
+Try `rustv run fetch.rv -- https://example.org/`. Check the installed kit
+with `rustv check --for installed fetch.rv`. The `portable` check profile
+describes a base kit without optional components.
+
 ## Add Lantern to a release kit
 
 The base kit can run `rustv play` and export a self-contained HTML game
@@ -807,8 +845,8 @@ These include `cli`, `csv`, `fs`, `grid`, `hash`, `math`, `music`, `seq`,
 still apply. Compressed JSON snapshots require the full profile.
 
 For a read-only loopback server, import [`sdk local_http`](local-http.md).
-The portable kits include this package. The broader `std http` client
-and server API requires the full SDK. Run `rustv check examples/server.rv`
+The portable kits include this package. [Add the HTTP client](#add-the-http-client)
+for outbound requests. The `std http` server API requires the full SDK. Run `rustv check examples/server.rv`
 from a checkout to verify the installed package. `check --fast` alone
 checks the source and cannot confirm that a module is installed.
 

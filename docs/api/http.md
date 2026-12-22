@@ -1,6 +1,10 @@
 # HTTP clients and local servers
 
-`use std http;` requires the full native SDK or a development build. The one-line installer provides [`sdk local_http`](local_http.md) for local GET and HEAD requests. Check the modules in your installation with `rustv --modules`.
+Import `use std http;` in a full native SDK. In a matching 0.1.0 portable kit,
+[add the HTTP client](../portable-sdk.md#add-the-http-client) to send HTTP and HTTPS
+requests. Server functions such as `http.listen` and `http.serve` require the
+full SDK. The base portable kit provides [`sdk local_http`](local_http.md) for
+local GET and HEAD requests. Check your installation with `rustv --modules`.
 
 Choose a request by the response you need. `http.get_text` returns the decoded body, while `http.get` exposes the status, headers and size limit. To handle incoming requests, skip to [Serve a local route](#serve-a-local-route).
 

@@ -111,6 +111,28 @@ or more targets, also run `python3 tests/multi_target.py KIT` and
 do not prove that an executable runs on another system. Cross-check on
 the destination platform before shipping.
 
+## Optional HTTP client
+
+Use `python3 tools/build_http_component.py build/kit HOST --output build/dist`
+after the native portable release build. Run `python3 tests/http_component.py
+build/kit build/dist` on a disposable copy. The test installs the component.
+Package a clean kit before installing anything. Each kit pins its optional
+archives and each file within them. See `tools/sdk_component.py` and
+`bootstrap/components.rs`. The six-host workflow passes the archives to
+both installer suites. Linux also checks a local HTTPS server with a
+process-local CA and verifies rejection without that CA.
+
+`stdlib/http_component.rs` re-exports the kit's modules and compiles only
+the client side of `stdlib/modules/http.rs`. This keeps task and JSON type
+identity and the installed Tokio runtime. The transport uses the locked
+Rustls configuration of reqwest 0.13. `tools/build_http_component.py`
+collects Cargo's additional target artifacts by exact filename. Never
+replace a base library to install a component. The driver adds the extra
+search path and tracks it in the link cache only for HTTP imports.
+`tools/target_matrix.py` extracts the client subset. The server remains
+full-only. Check `tests/capabilities.py` for target behavior and
+`tests/http_client.py` for streaming, cancellation, deadlines and limits.
+
 ## Portable archives
 
 `tools/sdk_archive.py` streams sorted regular files into ZIP and gzip-compressed tar archives. Keep executable modes on Unix, include full payloads for hard-linked inputs and normalize timestamps in both the container and members. The Lantern inventory pins the final compressed bytes. Run `python3 tests/release_archives.py` to compare different source roots and file times with the same compressor. Two independently compiled SDKs can have different inputs.

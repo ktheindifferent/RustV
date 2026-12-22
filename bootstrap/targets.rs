@@ -20,7 +20,7 @@ const USAGE: &str = "rustv1 build [--sdk-only] [-O] [--target TRIPLE ... | --all
 
 pub(super) fn help() {
     println!("RustV {} (portable SDK)\n{USAGE}", include_str!("../VERSION").trim());
-    println!("rustv sdk list | sdk add lantern [--from DIRECTORY] | sdk verify lantern");
+    println!("rustv sdk list | sdk add NAME [--from DIRECTORY] | sdk verify NAME (lantern, http)");
     println!("rustv web [--playground] [--console] PROJECT -o APP.html [-- ARG...]");
     println!("rustv web [--console] PROJECT -o APP.wasm");
     println!("Use --console for text programs. The offline manual supplies --playground. Compiled web needs the Lantern component.");
@@ -39,7 +39,7 @@ pub(super) fn help() {
 pub(super) fn supports(module: &str) -> bool {
     !matches!(
         module,
-        "archive" | "audio" | "desktop" | "document" | "git" | "http" | "lfs" |
+        "archive" | "audio" | "desktop" | "document" | "git" | "lfs" |
         "parquet" | "process" | "service" | "syntax" | "vault"
     )
 }
@@ -54,12 +54,19 @@ pub(super) fn headless() -> Result<bool> {
     Ok(installed && installed_packs(kit, &[])?.iter().any(|pack| pack.headless))
 }
 
+pub(super) fn http_installed() -> bool {
+    super::driver_path().is_ok_and(|driver| {
+        driver.with_file_name("components/http/librustv_http.rlib").is_file()
+    })
+}
+
 pub(super) fn installed_modules() -> Result<Vec<&'static str>> {
     let headless = headless()?;
+    let http = http_installed();
     Ok(super::STANDARD_MODULES
         .iter()
         .filter_map(|&(name, _)| {
-            (supports(name) && !(headless && GRAPHICS.contains(&name))).then_some(name)
+            (supports(name) && (name != "http" || http) && !(headless && GRAPHICS.contains(&name))).then_some(name)
         })
         .collect())
 }
@@ -407,6 +414,12 @@ impl Options {
         let mut jobs = Vec::new();
         let mut outputs = BTreeSet::new();
         for pack in packs {
+            if imports.standard.contains("http") {
+                if pack.target != env!("RUSTV_PORTABLE_HOST") {
+                    return Err(format!("{}: the portable HTTP client requires a matching native-host kit", pack.target));
+                }
+                pack.require("components/http/librustv_http.rlib")?;
+            }
             if pack.headless {
                 let missing = GRAPHICS.into_iter().find(|name| imports.standard.contains(*name))
                     .or_else(|| imports.lantern.then_some("lantern"));

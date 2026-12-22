@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Build an optional HTTP client for the matching native portable release kit."""
+
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+from build_portable_sdk import BUILD, ROOT, cargo_events
+from package_portable_release import HOSTS, add_notices
+from sdk_component import dependency, distribute
+import sdk_packages
+
+
+def libraries(kit, host, stage):
+    """Keep the extra target libraries, with Cargo's exact crate disambiguators."""
+    generated = BUILD / "portable-generated" / host
+    if not (generated / "scanner.rs").is_file():
+        raise ValueError("build the native portable SDK in this checkout first")
+    env = dict(os.environ, RUSTV_CORE_DIR=str(generated))
+    for source in generated.glob("*.rs"):
+        env["RUSTV_" + source.stem.upper() + "_RS"] = str(source)
+    directory = BUILD / "portable-target"
+    added = stage / "deps"
+    added.mkdir()
+    base = kit / "stdlib-deps"
+    selected = [arg for name in sorted(sdk_packages.RELEASE) for arg in ("-p", name)]
+    features = "rustv_modules/graphics,rustv_modules/portable-data,rustv_modules/portable-http"
+    extra = {}
+    for event in cargo_events("stdlib/Cargo.toml", directory, env, "-p", "rustv_modules",
+                              *selected, "--no-default-features", "--features", features,
+                              "--target", host):
+        if event["reason"] == "build-script-executed" and "-windows-" in host:
+            for search in event["linked_paths"]:
+                if search.startswith("native="):
+                    for pattern in ("libwindows.*.a", "windows.*.lib"):
+                        for path in Path(search.removeprefix("native=")).glob(pattern):
+                            if not (base / path.name).exists():
+                                shutil.copy2(path, added)
+        if event["reason"] != "compiler-artifact":
+            continue
+        name = event["target"]["name"]
+        if name in {"rustv_modules", "rustv_std"} or name in sdk_packages.RELEASE:
+            continue
+        for file in map(Path, event["filenames"]):
+            if file.suffix == ".rlib" and file.is_relative_to(directory / host):
+                if name in {"reqwest", "hyper", "httpdate"}:
+                    extra[name] = file
+            elif ("proc-macro" not in event["target"]["kind"]
+                  or file.suffix not in {".dll", ".so", ".dylib"}):
+                continue
+            if not (base / file.name).is_file():
+                shutil.copy2(file, added)
+    if set(extra) != {"reqwest", "hyper", "httpdate"}:
+        raise ValueError("missing HTTP client dependencies")
+    return extra
+
+
+def assemble(kit, host, stage, work):
+    extra = libraries(kit, host, stage)
+    externs = dict(extra, rustv_std=kit / "librustv_std.rlib",
+                   rustv_modules=kit / "librustv_modules.rlib")
+    for name in ("tokio", "serde", "serde_json", "url"):
+        externs[name] = dependency(kit, name)
+    args = [arg for name, library in sorted(externs.items()) for arg in ("--extern", f"{name}={library}")]
+    subprocess.run(["rustc", "--edition=2021", "--crate-type=rlib", "--crate-name=rustv_http",
+                    "--target", host, "-Copt-level=2", "-L", kit, "-L", kit / "stdlib-deps",
+                    "-L", stage / "deps", *args, ROOT / "stdlib/http_component.rs",
+                    "-o", stage / "librustv_http.rlib"], check=True, cwd=ROOT)
+    add_notices(stage, ("stdlib",))
+    shutil.copy2(ROOT / "LICENSE", stage)
+    shutil.copy2(ROOT / "VERSION", stage)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("kit", type=Path)
+    parser.add_argument("host", choices=HOSTS)
+    parser.add_argument("--output", type=Path, default=BUILD / "dist")
+    args = parser.parse_args()
+    distribute(args.kit.resolve(), args.host, args.output.resolve(), "http", assemble)

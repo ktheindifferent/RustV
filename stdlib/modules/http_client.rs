@@ -14,6 +14,13 @@ use tokio::{
     time::{timeout_at, Instant},
 };
 
+async fn wait_for_close(stop: &Cancellation) {
+    #[cfg(feature = "full")]
+    stop.wait().await;
+    #[cfg(not(feature = "full"))]
+    crate::task_channels::rv_wait_cancelled(stop.clone()).await;
+}
+
 #[derive(Clone)]
 pub struct Client {
     transport: reqwest::Client,
@@ -253,7 +260,7 @@ impl Cursor {
             }
             let frame = tokio::select! {
                 biased;
-                _ = stop.wait() => return Err(self.fail(CLOSED.into())),
+                _ = wait_for_close(stop) => return Err(self.fail(CLOSED.into())),
                 next = timeout_at(job.deadline, job.response.chunk()) => next,
             };
             let bytes = match frame {

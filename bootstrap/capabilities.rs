@@ -76,7 +76,7 @@ fn access(rule: Rule, target: Target, installed: bool) -> String {
         match rule.requirement {
             "lantern" if !target.lantern => return "lantern".into(),
             "lantern" | "graphics" if !target.graphics => return "graphics".into(),
-            "package" if !installed => return "package".into(),
+            "package" | "http" if !installed => return rule.requirement.into(),
             _ => {}
         }
     }
@@ -88,6 +88,7 @@ pub(super) struct Target {
     column: usize,
     graphics: bool,
     lantern: bool,
+    http: bool,
     installed: bool,
 }
 
@@ -104,6 +105,7 @@ impl Target {
                 column: usize::from(cfg!(portable_sdk)),
                 graphics,
                 installed: true,
+                http: !cfg!(portable_sdk) || kit.join("components/http/librustv_http.rlib").is_file(),
                 lantern: super::lantern_target(kit, "lantern-engine")
                     .join("librustv_visual.rlib")
                     .is_file(),
@@ -117,6 +119,7 @@ impl Target {
             column,
             graphics: true,
             lantern: column == 0,
+            http: column == 0,
             installed: false,
         })
     }
@@ -127,6 +130,7 @@ impl Target {
             column: 1,
             graphics: true,
             lantern: true,
+            http: super::targets::http_installed(),
             installed: false,
         }
     }
@@ -154,9 +158,11 @@ impl Target {
     }
 
     fn issue(self, rule: Rule, name: &str) -> String {
-        let installed = !self.installed
-            || rule.requirement != "package"
-            || has_package(name.split('.').next().unwrap_or_default());
+        let installed = match rule.requirement {
+            "http" => self.http,
+            "package" if self.installed => has_package(name.split('.').next().unwrap_or_default()),
+            _ => true,
+        };
         access(rule, self, installed)
     }
 
@@ -181,6 +187,7 @@ impl Target {
         let hint = match reason.as_str() {
             "portable" => "Build a native application with `rustv build` in a portable or full SDK.",
             "full" => "Use `rustv build` with the full SDK.",
+            "http" => "Run `rustv sdk add http` in a matching portable kit or use the full SDK.",
             "graphics" => "Use a graphics-enabled SDK. This is a headless SDK.",
             "lantern" => "Install the Lantern SDK with `rustv sdk add lantern` in a matching portable kit, or use the HTML playground.",
             "package" => "Choose an SDK that includes this package. Check `rustv doctor`.",

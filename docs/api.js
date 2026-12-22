@@ -538,6 +538,7 @@ function api(target = "", section = "", options = "") {
                 web: "compiled WebAssembly", playground: "playground"
             })[name])).join(", ") + '.' +
             ({
+                http: ' In a portable kit, install the client with <code>rustv sdk add http</code>.',
                 lantern: ' Native builds need the Lantern component.',
                 graphics: ' Native builds need a graphics-enabled SDK.',
                 package: ' Choose an SDK containing this package.',

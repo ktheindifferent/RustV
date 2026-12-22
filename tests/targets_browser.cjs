@@ -44,7 +44,7 @@ async function check(engine, width) {
         await page.waitForFunction(file => document.querySelector("#source-label").textContent === file, helper);
         const code = 'use std http as remote;\n// "⛵" and <hr> are source text\nfn fetch() { remote.get("test"); }';
         await page.fill("#editor", code);
-        await expectText("full SDK");
+        await expectText("rustv sdk add http");
         assert.match(await panel.locator("summary").innerText(), /2 files · Native tools needed/);
         assert.ok(await panel.locator('a[href="#api/http.get"]').count());
         await page.click("#source-tabs button:first-child");

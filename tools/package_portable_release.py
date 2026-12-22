@@ -141,6 +141,7 @@ The offline player and Lantern core are ready. Run {binary} sdk list
 to check for optional native windows, audio and compiled web exports.
 Add them with {binary} sdk add lantern, or use --from DIRECTORY with
 the matching Lantern archive. Then try {binary} package --compiled song.
+Use {binary} sdk add http for the optional HTTP and HTTPS client.
 
 RustV uses GPL-3.0-only. See LICENSE and licenses/ for the locked packages
 and their notices, and toolchain/rust/share/doc/ for the Rust toolchain.
@@ -182,9 +183,10 @@ def archive_kit(kit, stage, target, output):
             sdk_archive.tar_gz(archive, items)
         digest = sha256(archive)
         sums = f"{digest}  {filename}\n"
-        component = kit / "components/lantern.sha256"
-        if component.exists():
-            name = f"rustv-{HOSTS[target]}-lantern.tar.gz"
+        for component in sorted((kit / "components").glob("*.sha256")):
+            name = f"rustv-{HOSTS[target]}-{component.stem}.tar.gz"
+            if (kit / "components" / component.stem).exists():
+                raise ValueError(f"package a clean kit before installing {component.stem}")
             pin = f"{sha256(output / name)}  {name}"
             if component.read_text().splitlines()[0] != pin:
                 raise ValueError(f"component digest mismatch for {name}")

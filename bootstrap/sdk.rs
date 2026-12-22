@@ -252,6 +252,11 @@ pub(super) fn doctor(args: &[OsString]) -> Result<()> {
     } else if kit.join("components/lantern.sha256").is_file() {
         println!("  optional  Add native and compiled web targets with rustv sdk add lantern");
     }
+    if kit.join("components/http/librustv_http.rlib").is_file() {
+        println!("  ok  HTTP and HTTPS client");
+    } else if kit.join("components/http.sha256").is_file() {
+        println!("  optional  Add the HTTP client with rustv sdk add http");
+    }
     if !quick {
         let scratch = launch::Work::new(&env::temp_dir())?;
         let file = scratch.0.join("doctor.rv");

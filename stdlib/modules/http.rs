@@ -2,8 +2,10 @@ use super::TaskFuture;
 #[path = "http_client.rs"]
 mod outbound;
 pub use outbound::*;
+#[cfg(feature = "full")]
 #[path = "http_server.rs"]
 mod server;
+#[cfg(feature = "full")]
 pub use server::*;
 use std::{
     sync::{Arc, OnceLock},

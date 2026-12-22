@@ -71,10 +71,18 @@ def check_profile(driver, packs, work, env):
     assert table["profile"] == "portable"
     assert modules == {row["name"] for row in table["entries"] if row["kind"] == "std" and row["installed"]}
     source = work / "unavailable.rv"
-    source.write_text("use std http;\nfn main() {}\n", encoding="utf-8")
+    if "http" in modules:
+        source.write_text('use std http;\nfn main() { http.listen("127.0.0.1:0", 1024); }\n',
+                          encoding="utf-8")
+        unavailable = "http.listen"
+    else:
+        source.write_text("use std http;\nfn main() {}\n", encoding="utf-8")
+        unavailable = "unavailable.rv:1:9: std http"
     for args in (["check", "--for", "installed", source], ["build", source, "-o", work / "unavailable"]):
         error = subprocess.run([driver, *args], cwd=work, env=env, capture_output=True, text=True, timeout=30)
-        assert error.returncode and "unavailable.rv:1:9: std http" in error.stderr, error
+        assert error.returncode and unavailable in error.stderr, error
+        if "http" not in modules:
+            assert "sdk add http" in error.stderr, error
         assert "full SDK" in error.stderr, error
     for mode, key in (("--sync", "synchronous"), ("--web", "compiledWeb")):
         actual = subprocess.check_output([driver, "--modules", mode], cwd=work, env=env, text=True, timeout=30)
@@ -200,7 +208,7 @@ def check_pack(sdk, pack, driver, work):
             subprocess.run([program], cwd=work, check=True, timeout=timeout)
     before = program.read_bytes()
     rejected = work / "unsupported.rv"
-    for item in ("std http", "std git", "std audio", "rust url"):
+    for item in ("std git", "std audio", "rust url"):
         rejected.write_text(f"use {item};\nfn main() {{}}\n", encoding="utf-8")
         result = subprocess.run([driver, "build", *select, rejected, "-o", program],
                                 cwd=work, capture_output=True, text=True, timeout=15)

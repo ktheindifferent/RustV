@@ -1,14 +1,43 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Optional native-host libraries. The installed SDK pins both the archive
 //! and its inventory. Neither the download nor the offline folder supplies
-//! the expected digest. Publish the two targets together by directory rename.
+//! the expected digest. Publish each component by directory rename.
 use super::{driver_path, launch::Work, Result};
 use sha2::{Digest, Sha256};
 use std::{ffi::OsString, fs, io, path::Path, process::Command};
 
 const USAGE: &str =
-    "usage: rustv sdk list | rustv sdk add lantern [--from DIRECTORY] | rustv sdk verify lantern";
+    "usage: rustv sdk list | rustv sdk add NAME [--from DIRECTORY] | rustv sdk verify NAME (lantern, http)";
 const RELEASES: &str = "https://github.com/ktheindifferent/RustV/releases/download";
+
+struct Component {
+    name: &'static str,
+    title: &'static str,
+    description: &'static str,
+    required: &'static [&'static str],
+    hint: &'static str,
+}
+
+const COMPONENTS: &[Component] = &[
+    Component {
+        name: "lantern",
+        title: "Lantern",
+        description: "Native windows, audio, previews and compiled WebAssembly",
+        required: &[
+            "lantern-engine/librustv_visual.rlib",
+            "lantern-web/lib/librustv_web.rlib",
+            "lantern-web/player.html",
+        ],
+        hint: "Try rustv play --native or rustv package --compiled",
+    },
+    Component {
+        name: "http",
+        title: "HTTP",
+        description: "HTTP and HTTPS client for native applications",
+        required: &["librustv_http.rlib", "VERSION"],
+        hint: "Import the client with use std http;",
+    },
+];
 
 fn digest(path: &Path) -> Result<String> {
     let mut hasher = Sha256::new();
@@ -21,27 +50,29 @@ fn read(path: &Path) -> Result<String> {
     fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn verify(folder: &Path, inventory: &str) -> Result<()> {
+fn verify(folder: &Path, inventory: &str, component: &Component) -> Result<()> {
+    let label = component.title;
     let mut expected = std::collections::BTreeMap::new();
     for line in inventory.lines() {
-        let (hash, name) = line.split_once("  ").ok_or("invalid Lantern inventory")?;
-        if hash.len() != 64 || expected.insert(name, hash).is_some() {
-            return Err("invalid Lantern inventory".into());
+        let (hash, name) = line
+            .split_once("  ")
+            .ok_or_else(|| format!("invalid {label} inventory"))?;
+        if hash.len() != 64
+            || !hash.bytes().all(|c| c.is_ascii_hexdigit())
+            || expected.insert(name, hash).is_some()
+        {
+            return Err(format!("invalid {label} inventory"));
         }
     }
-    for file in [
-        "lantern-engine/librustv_visual.rlib",
-        "lantern-web/lib/librustv_web.rlib",
-        "lantern-web/player.html",
-    ] {
+    for &file in component.required {
         if !expected.contains_key(file) {
-            return Err(format!("missing {file} from Lantern inventory"));
+            return Err(format!("missing {file} from {label} inventory"));
         }
     }
     let mut dirs = vec![folder.to_owned()];
     while let Some(dir) = dirs.pop() {
         if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-            return Err(format!("missing Lantern directory {}", dir.display()));
+            return Err(format!("missing {label} directory {}", dir.display()));
         }
         for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
             let path = entry.map_err(|e| e.to_string())?.path();
@@ -56,63 +87,68 @@ fn verify(folder: &Path, inventory: &str) -> Result<()> {
                 .to_string_lossy()
                 .replace('\\', "/");
             if !kind.is_file() || expected.remove(name.as_str()) != Some(digest(&path)?.as_str()) {
-                return Err(format!("unexpected or damaged Lantern file {name}"));
+                return Err(format!("unexpected or damaged {label} file {name}"));
             }
         }
     }
     if let Some(name) = expected.keys().next() {
-        return Err(format!("missing Lantern file {name}"));
+        return Err(format!("missing {label} file {name}"));
     }
     Ok(())
 }
 
 pub(super) fn run(args: &[OsString]) -> Result<()> {
     let components = driver_path()?.with_file_name("components");
-    let manifest = components.join("lantern.sha256");
-    let installed = components.join("lantern");
-    let from = match args {
-        [verb] if verb == "list" => {
-            let state = if installed.is_dir() {
+    if args.len() == 1 && args[0] == "list" {
+        for component in COMPONENTS {
+            let name = component.name;
+            let state = if components.join(name).is_dir() {
                 "installed"
-            } else if manifest.is_file() {
+            } else if components.join(format!("{name}.sha256")).is_file() {
                 "available"
             } else {
                 "unavailable in this kit"
             };
-            println!("lantern  {state}  Native windows, audio, previews and compiled WebAssembly");
-            return Ok(());
+            println!("{name}  {state}  {}", component.description);
         }
-        [verb, name] if (verb == "add" || verb == "verify") && name == "lantern" => None,
-        [verb, name, flag, source]
-            if verb == "add" && name == "lantern" && flag == "--from" && !source.is_empty() =>
-        {
-            Some(Path::new(source))
+        return Ok(());
+    }
+    let (key, from) = match args {
+        [verb, key] if verb == "add" || verb == "verify" => (key, None),
+        [verb, key, flag, source] if verb == "add" && flag == "--from" && !source.is_empty() => {
+            (key, Some(Path::new(source)))
         }
         _ => return Err(USAGE.into()),
     };
+    let component = COMPONENTS.iter().find(|c| key == c.name).ok_or(USAGE)?;
+    let key = component.name;
+    let label = component.title;
+    let installed = components.join(key);
+    let manifest = components.join(format!("{key}.sha256"));
     if !manifest.is_file() {
-        return Err(
-            "this SDK has no matching Lantern component. Use a native-host RustV release kit"
-                .into(),
-        );
+        return Err(format!(
+            "this SDK has no matching {label} component. Use a native-host RustV release kit"
+        ));
     }
     let info = read(&manifest)?;
     let (pin, inventory) = info
         .split_once('\n')
-        .ok_or("incomplete Lantern component manifest")?;
-    let (expected, name) = pin.split_once("  ").ok_or("missing Lantern archive name")?;
+        .ok_or_else(|| format!("incomplete {label} component manifest"))?;
+    let (expected, name) = pin
+        .split_once("  ")
+        .ok_or_else(|| format!("missing {label} archive name"))?;
     if !name.starts_with("rustv-")
-        || !name.ends_with("-lantern.tar.gz")
+        || !name.ends_with(&format!("-{key}.tar.gz"))
         || !name
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.' | b'_'))
     {
-        return Err("invalid Lantern archive name".into());
+        return Err(format!("invalid {label} archive name"));
     }
     if installed.symlink_metadata().is_ok() || args[0] == "verify" {
-        verify(&installed, inventory)?;
+        verify(&installed, inventory, component)?;
         println!(
-            "Verified installed Lantern libraries for {}",
+            "Verified installed {label} libraries for {}",
             env!("RUSTV_PORTABLE_HOST")
         );
         return Ok(());
@@ -124,7 +160,9 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     } else {
         let version = include_str!("../VERSION").trim();
         if version.ends_with("-dev") {
-            return Err("development SDKs need rustv sdk add lantern --from DIRECTORY".into());
+            return Err(format!(
+                "development SDKs need rustv sdk add {key} --from DIRECTORY"
+            ));
         }
         let curl = if cfg!(windows) { "curl.exe" } else { "curl" };
         let status = Command::new(curl)
@@ -172,10 +210,10 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         .status()
         .map_err(|e| format!("cannot unpack with {tar}: {e}"))?;
     if !status.success() {
-        return Err("could not extract Lantern component".into());
+        return Err(format!("could not extract {label} component"));
     }
-    verify(&extract, inventory)?;
-    fs::rename(&extract, &installed).map_err(|e| format!("cannot install Lantern: {e}"))?;
-    println!("Installed Lantern. Try rustv play --native or rustv package --compiled");
+    verify(&extract, inventory, component)?;
+    fs::rename(&extract, &installed).map_err(|e| format!("cannot install {label}: {e}"))?;
+    println!("Installed {label}. {}", component.hint);
     Ok(())
 }

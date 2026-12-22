@@ -11,7 +11,7 @@ import zipfile
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "tools"))
 import sdk_archive
-from build_lantern_component import package
+from sdk_component import package
 from package_portable_release import archive_kit, sha256
 
 fixture = {"bin/rustv": b"#!/bin/sh\n", "bin/rustv.exe": b"MZ" + bytes(range(256)) * 500,
@@ -92,6 +92,28 @@ with tempfile.TemporaryDirectory(prefix="RustV archive inputs ") as temp:
         else:
             raise AssertionError("overlapping kit and reference files")
         assert sha256(kit) == expected
+
+        # Check each optional archive before replacing the clean base kit.
+        root = dist / "input"
+        pins = root / "components"
+        pins.mkdir(parents=True)
+        lines = []
+        for component in ("http", "lantern"):
+            name = f"rustv-{platform}-{component}.tar.gz"
+            (dist / name).write_bytes((one / "extra.tar.gz").read_bytes())
+            lines.append(f"{sha256(dist / name)}  {name}")
+            (pins / f"{component}.sha256").write_text(lines[-1] + "\n")
+        archive_kit(root, reference, target, dist)
+        published = sha256(kit)
+        assert (dist / "SHA256SUMS").read_text().splitlines() == [f"{published}  {kit.name}", *lines]
+        (dist / name).write_bytes(b"changed")
+        try:
+            archive_kit(root, reference, target, dist)
+        except ValueError as error:
+            assert "digest mismatch" in str(error)
+        else:
+            raise AssertionError("mismatched component")
+        assert sha256(kit) == published
     for bad in ["../escape", "/absolute", "notes\\name", "a//b", "a:stream", "bin/RustV", "."]:
         try:
             list(sdk_archive.inventory({**files, bad: files["bin/rustv"]}, False))

@@ -24,7 +24,7 @@ after SDK changes. Publication remains a separate decision.
 | 8 | Incremental record and trait checks | `tests/edit_sessions.py` and benchmarks below |
 | 9 | Branch and workspace coverage | `tests/test_coverage.py` |
 | 10 | Modern playground language support | `tests/language_programs.py --playground`, `tests/docs.py` |
-| 11 | Planned optional portable HTTP client | Offline install and local download fixtures |
+| 11 | Optional portable HTTP client | `tests/http_component.py`, `tests/http_client.py` and six-host installer verification |
 | 12 | Typed two-channel waits with cancellation and timers | `tests/task_channels.py`, `tests/task_deadlines.py` |
 | 13 | Controlled time and event replay | `tests/task_deadlines.py` |
 | 14 | Live task inspection | `tests/runtime_sites.py`, `tools/bench_tasks.py` |

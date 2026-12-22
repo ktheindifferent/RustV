@@ -71,7 +71,10 @@ with TemporaryDirectory(prefix="RustV targets ") as tmp:
             item, = json.loads(query("capabilities", key, "--json").stdout)["entries"]
             assert entries[item["kind"], key] == item
         source = 'use std http as web;\nfn main() {}\n'
-        blocked("portable", source, "http", "std http", "full SDK")
+        assert entries["call", "http.get"]["targets"] == ["full", "portable"]
+        assert entries["call", "http.get"]["requires"] == "http"
+        assert entries["call", "http.listen"]["targets"] == ["full"]
+        blocked("portable", source, "http", "std http", "sdk add http")
         query("check", "--fast", app)
         query("check", "--for", "full", app)
         blocked("installed", "use lantern; fn main() { lantern.run(scene, state, draw); }",

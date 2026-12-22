@@ -153,6 +153,7 @@ pub struct Cache {
     inputs: Sha256,
     sysroot: PathBuf,
     driver: PathBuf,
+    http: bool,
 }
 
 impl Cache {
@@ -278,6 +279,7 @@ impl Cache {
             inputs: hash,
             sysroot,
             driver,
+            http: plan.libraries.standard.contains("http"),
         })
     }
 
@@ -317,6 +319,11 @@ impl Cache {
         libraries.sort_unstable();
         for library in libraries {
             stamp(&mut hash, &library).ok()?;
+        }
+        if self.http {
+            for name in ["components/http/librustv_http.rlib", "components/http/deps"] {
+                stamp(&mut hash, &lib.join(name)).ok()?;
+            }
         }
         if lib.join("packages").try_exists().ok()? {
             stamp(&mut hash, &lib.join("packages")).ok()?;

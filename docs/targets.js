@@ -16,8 +16,9 @@ const projectTargets = (() => {
         const calls = new Map(), blockers = new Map(), features = new Set();
         const full = new Set(), graphics = new Set(), excluded = new Set();
         const packages = new Set(), crates = new Set();
-        let main = false, native = false, host = false, engine = false, testCount = 0, testFiles = 0;
+        let http = false, main = false, native = false, host = false, engine = false, testCount = 0, testFiles = 0;
         function standard(name) {
+            if (name === "http") http = true;
             if (profiles.full.includes(name)) full.add(name);
             if (profiles.graphics.includes(name)) graphics.add(name);
             if (!profiles.compiledWeb.includes(name)) excluded.add(name);
@@ -90,13 +91,13 @@ const projectTargets = (() => {
         const drawing = ["lantern.run", "lantern.sketch", "lantern.frame"].some(name => calls.has(name));
         const playable = main && drawing && !blockers.size;
         return {files: sources.length, calls, blockers, features, full, graphics, excluded, packages,
-            crates, main, native, host, engine, drawing, playable, testCount, testFiles};
+            crates, http, main, native, host, engine, drawing, playable, testCount, testFiles};
     }
 
     function commands(report, tests) {
         if (report.native || report.host) return ["rustv doctor --quick"];
         const lines = [];
-        if (report.crates.size || report.packages.size || report.full.size || report.engine) {
+        if (report.crates.size || report.packages.size || report.full.size || report.http || report.engine) {
             lines.push("rustv doctor --quick");
         }
         lines.push(report.main ? "rustv check" : "rustv check --lib");
@@ -131,6 +132,8 @@ function targetControls(read, select, tests, discoverTests) {
             ' in <a href="#guide/toolchain/importing-a-cargo-dependency">Cargo.toml</a> with the full toolchain.');
         if (packages.size) notes.push('Install a kit with the <a href="#guide/portable-sdk/select-sdk-packages">SDK ' +
             (packages.size === 1 ? 'package' : 'packages') + '</a> ' + list(packages) + '.');
+        if (report.http && !full.size) notes.push('Add the <a href="#guide/portable-sdk/add-the-http-client">HTTP client</a> ' +
+            'with <code>rustv sdk add http</code> in a portable kit.');
         if (full.size) {
             const linux = full.has("desktop") || full.has("document");
             notes.push('Use the <a href="#guide/toolchain">full ' + (linux ? 'Linux ' : '') + 'SDK</a> for ' + list(full) + '.');

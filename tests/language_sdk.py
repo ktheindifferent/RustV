@@ -63,11 +63,12 @@ def verify(kit, target, components, sources):
         (extra / "hello.rv").write_text('fn main() { print("Hello, RustV!"); }\n', encoding="utf-8")
         add_notices(extra)
         if components:
-            if not (kit / "components/lantern.sha256").is_file():
-                raise ValueError("expected a matching Lantern component pin")
             dist.mkdir()
-            name = f"rustv-{HOSTS[target]}-lantern.tar.gz"
-            shutil.copyfile(components / name, dist / name)
+            for component in ("lantern", "http"):
+                if not (kit / f"components/{component}.sha256").is_file():
+                    raise ValueError(f"expected a matching {component} component pin")
+                name = f"rustv-{HOSTS[target]}-{component}.tar.gz"
+                shutil.copyfile(components / name, dist / name)
         print(f"Checking RustV {version} on {target} with a temporary API reference", flush=True)
         archive_kit(kit, extra, target, dist)
         exercise(dist, target, language_only=True, previous=baselines)

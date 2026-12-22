@@ -78,13 +78,14 @@ def generate(api, worker):
         status = ("F" + ("-" if name in full else "P") + ("S" if name in embedded else "-")
                   + ("W" if name in compiled else "-") + ("B" if name in browser else "-"))
         imports[name] = status
-        add("std", name, status, "graphics" if name in graphics else "-")
+        add("std", name, status, "http" if name == "http" else "graphics" if name in graphics else "-")
     add("module", "lantern", "FPSWB", "graphics")
     add("module", "engine", "--S--", "host")
     add("module", "native", "--S--", "host")
     add("module", "host", "--S--", "host")
 
     # These modules expose a strict subset of their native exports.
+    client = exports("stdlib/modules/http.rs") | exports("stdlib/modules/http_client.rs")
     seeded = exports("stdlib/modules/seeded.rs")
     csv = exports("stdlib/modules/csv_format.rs") | exports("stdlib/modules/csv_typed.rs") | {"row"}
     console = {"read_line", "write_text", "write_line"}
@@ -103,6 +104,11 @@ def generate(api, worker):
         needs = "-"
         if group in known:
             status = imports[group]
+            if group == "http":
+                if member in client:
+                    needs = "http"
+                else:
+                    status = "F----"
             if group in graphics:
                 needs = "graphics"
             if name in native_only:

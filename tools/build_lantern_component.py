@@ -5,14 +5,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import tempfile
 
 import build_lantern as desktop
 import build_lantern_web as web
 from build_portable_sdk import BUILD, ROOT, SUFFIX
 import lantern_package
-import sdk_archive
-from package_portable_release import HOSTS, add_notices, inspect_kit, sha256
+from package_portable_release import HOSTS, add_notices
+from sdk_component import dependency, distribute
 
 
 def generate(kit):
@@ -23,13 +22,6 @@ def generate(kit):
     ):
         subprocess.run([kit / ("rustv0" + SUFFIX), *mode, *inputs, "-o", BUILD / f"{name}.rs"],
                        check=True, cwd=ROOT)
-
-
-def dependency(kit, name):
-    files = list((kit / "stdlib-deps").glob(f"lib{name}-*.rlib"))
-    if len(files) != 1:
-        raise ValueError(f"expected exactly one {name} library, received {files}")
-    return files[0]
 
 
 def assemble(kit, host, repository, stage, work):
@@ -64,37 +56,9 @@ def assemble(kit, host, repository, stage, work):
     shutil.copy2(ROOT / "VERSION", stage)
 
 
-def package(stage, archive, manifest):
-    # The base kit pins the component before the kit itself is archived.
-    # The separate inventory verifies repeat installs without a download.
-    items = {}
-    for file in sorted(stage.rglob("*")):
-        name = file.relative_to(stage).as_posix()
-        if file.is_symlink() or any(c in name for c in "\n\r\\:"):
-            raise ValueError(f"unsupported component path {name!r}")
-        if not file.is_dir():
-            items[name] = file
-    sdk_archive.tar_gz(archive, items, executable=False)
-    inventory = [f"{sha256(file)}  {name}\n" for name, file in items.items()]
-    manifest.write_bytes((f"{sha256(archive)}  {archive.name}\n" + "".join(inventory)).encode())
-    print(f"Packaged {len(inventory)} Lantern files for {archive.name}")
-
-
 def build(kit, host, repository, output):
-    inspect_kit(kit, host)
-    if (kit / "components/lantern").exists():
-        raise ValueError("build components for a clean kit before installation")
-    name = f"rustv-{HOSTS[host]}-lantern.tar.gz"
-    output.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=output) as temp:
-        work = Path(temp)
-        stage = work / "package"
-        stage.mkdir()
-        assemble(kit, host, repository, stage, work)
-        package(stage, work / name, work / "lantern.sha256")
-        (work / name).replace(output / name)
-        (kit / "components").mkdir(exist_ok=True)
-        shutil.copy2(work / "lantern.sha256", kit / "components/lantern.sha256")
+    distribute(kit, host, output, "lantern",
+               lambda kit, host, stage, work: assemble(kit, host, repository, stage, work))
 
 
 if __name__ == "__main__":

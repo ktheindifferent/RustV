@@ -1750,6 +1750,13 @@ fn link(
                 continue;
             }
             let mut arg = std::ffi::OsString::from(format!("{name}="));
+            #[cfg(portable_sdk)]
+            if name == "rustv_modules" && libraries.standard.contains("http") {
+                let http = lib.join("components/http");
+                arg.push(http.join("librustv_http.rlib"));
+                backend.arg("--extern").arg(arg).arg("-L").arg(http.join("deps"));
+                continue;
+            }
             arg.push(lib.join(format!("lib{name}.rlib")));
             backend.arg("--extern").arg(arg);
         }
