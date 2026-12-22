@@ -25,6 +25,13 @@ mod reference;
 mod rename;
 mod search;
 
+pub(super) fn console_signatures() -> String {
+    let entries = catalog::builtins().entries.into_iter()
+        .map(|(name, call)| format!("{}:{}", quote(&name), quote(&call.signature)))
+        .collect::<Vec<_>>();
+    format!("{{{}}}", entries.join(","))
+}
+
 pub(super) fn document(args: &[OsString]) -> Result<()> {
     documentation::run(args)
 }

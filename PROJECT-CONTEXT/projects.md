@@ -268,6 +268,25 @@ The previous version remains untouched on upgrade. For relocation,
 edited inputs, damaged archives and rollback run
 `python3 tests/library_archive.py`. [User guide](../docs/toolchain.md#share-a-library-offline).
 
+### Native project console
+
+`bootstrap/console.rs` creates a private client with a lock over the library
+and its transitive inputs. It stages the same public API snapshot used by
+`api diff` and the standard signature list from `bootstrap/lsp/catalog.rs`.
+`tools/console.rv` prompts, checks, evaluates and writes tests. It parses
+the command with the compiler's RustV scanner, invokes `types --json` on
+the temporary client and uses a fresh native child only for `:run`.
+Share the ordinary SDK linker and keep Cargo imports disabled.
+
+Store inferred types and typed JSON snapshots for immutable bindings.
+Recreate only the referenced values and never replay their original
+expressions. Reject known ambiguous nested options and test decoding
+before committing a snapshot. An evaluation can change outside files
+even on failure. Saved tests deliberately rerun the last expression.
+`python3 tests/console.py` covers all compiler stages, the locked library,
+a changed validator, file writes, reset and a standalone test. Pass an
+installed driver to exercise one portable kit.
+
 ### Native application dependencies
 
 `tools/application_image.rv` reads file-backed ELF64 segments, PE32+

@@ -1,0 +1,312 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A native session uses the same toolchain for inspection and evaluation.
+// The session never stores code to replay for a binding. It holds its
+// inferred type and one successful serialization of its value.
+use std bytes as buf;
+use std encoding;
+use std fs;
+use std io;
+use std json;
+use std process;
+use std text as strings;
+
+json struct Item(text qualified, text signature, bool public);
+json struct Library(text project, map<text, text> modules, list<Item> items);
+json struct Local(text name, alias("type") text kind, text path, int line);
+json struct Types(list<Local> bindings);
+struct Tools(path driver, path project, path executable, path output, path tests,
+             map<text, text> signatures, list<text> library);
+struct Session(list<text> imports, map<text, Saved> bindings, option<Experiment> last);
+struct Saved(text kind, text value);
+struct Experiment(list<text> modules, text inputs, text expression, Saved expected);
+struct Input(text name, text expression, set<text> words);
+
+fn identifier(text name) -> bool {
+    let size = strings.byte_len(name);
+    if size == 0 || reserved_name(name) || !letter(text_byte_at(name, 0)) { return false; }
+    for i in 1..size { if !word_byte(text_byte_at(name, i)) { return false; } }
+    !strings.starts_with(name, "_rv_console")
+}
+
+fn slice(bytes data, int start, int end) -> text {
+    buf.utf8_lossy(buf.index_range(data, start, some(end), false))
+}
+
+// Include bindings referenced inside f-string expressions. Literal words
+// outside a field must not pull unrelated session data into saved tests.
+fn interpolated(bytes data, int start) -> set<text> {
+    let mut names = set<text>();
+    let mut i = start;
+    loop {
+        let c = byte_at(data, i);
+        if c == 256 || c == 34 { break; }
+        if c == 92 || c == 123 && byte_at(data, i + 1) == 123 { i += 2; continue; }
+        if c != 123 { i += 1; continue; }
+        i += 1;
+        let some((end, format)) = interpolation_end(data, i) else { break; };
+        let field = buf.index_range(data, i, some(option_unwrap_or(format, end)), false);
+        for span in scan_tokens(field) {
+            if letter(byte_at(field, span.start)) { set_insert(names, slice(field, span.start, span.end)); }
+        }
+        i = end + 1;
+    }
+    names
+}
+
+fn parse_input(text source) -> result<Input> {
+    let data = encoding.bytes(source);
+    let spans = scan_tokens(data);
+    let mut tokens = list<text>();
+    for span in spans {
+        if span.start == span.end { return err("invalid token in expression"); }
+        push(tokens, slice(data, span.start, span.end));
+    }
+    let mut count = list_len(tokens);
+    if count > 0 && tokens[count - 1] == ";" { count -= 1; }
+    if count == 0 { return err("expected an expression"); }
+    let mut start = 0;
+    let mut name = "";
+    if tokens[0] == "let" {
+        if count < 4 || !identifier(tokens[1]) || tokens[2] != "=" {
+            return err("use let NAME = EXPRESSION");
+        }
+        name = tokens[1];
+        start = 3;
+    }
+    // Keep a single expression in the generated function. Nested blocks
+    // and string literals may contain semicolons.
+    let mut depth = 0;
+    let mut words = set<text>();
+    for i in start..count {
+        let token = tokens[i];
+        if token == "{" { depth += 1; }
+        if token == "}" {
+            if depth == 0 { return err("unmatched closing brace"); }
+            depth -= 1;
+        }
+        if token == ";" && depth == 0 { return err("use one expression per command"); }
+        if token == "f" && byte_at(data, spans[i].end) == 34 {
+            for word in interpolated(data, spans[i].end + 1) { set_insert(words, word); }
+        } else if i == start || tokens[i - 1] != "." { set_insert(words, token); }
+    }
+    if depth != 0 { return err("unclosed block"); }
+    ok(Input(name, slice(data, spans[start].start, spans[count - 1].end), words))
+}
+
+fn alias_for(list<text> modules, text name) -> text {
+    if list_contains(modules, name) { name } else { "_rv_console_" + name }
+}
+
+fn extra_import(list<text> modules, text name) -> text {
+    if list_contains(modules, name) { return ""; }
+    "use std " + name + " as " + alias_for(modules, name) + ";\n"
+}
+
+fn imports(Tools tools, list<text> modules) -> text {
+    let mut lines = list<text>();
+    for name in tools.library { push(lines, "use local " + name + ";"); }
+    for name in modules { push(lines, "use std " + name + ";"); }
+    extra_import(modules, "json") + text_join(lines, "\n") + "\n\n"
+}
+
+fn frozen(Saved saved, list<text> modules) -> result<text> {
+    if saved.kind == "text" { return ok(strings.debug_literal(json.decode::<text>(saved.value)?)); }
+    if saved.kind == "unit" { return ok("()"); }
+    if saved.kind == "bool" || saved.kind == "int" { return ok(saved.value); }
+    ok(alias_for(modules, "json") + ".decode::<" + saved.kind + ">(" + strings.debug_literal(saved.value) + ")?")
+}
+
+fn bindings(Session session, Input input) -> result<text> {
+    let mut lines = list<text>();
+    for name, saved in session.bindings {
+        if set_contains(input.words, name) {
+            push(lines, "    let " + name + ": " + saved.kind + " = " + frozen(saved, session.imports)? + ";\n");
+        }
+    }
+    ok(text_join(lines, ""))
+}
+
+fn command(path driver, list<text> arguments) -> result<text> {
+    let reply = process.capture_command(driver, arguments)?;
+    if !reply.success { return err(strings.trim_end(reply.stderr)); }
+    ok(reply.stdout)
+}
+
+fn inspect(Tools tools, text header, text body) -> result<text> {
+    let file = fs.join(tools.project, "main.rv");
+    let prefix = header + "fn main() -> result<unit> {\n" + body;
+    fs.replace_text(file, prefix + "\n    ok(())\n}\n")?;
+    let report = command(tools.driver, ["types", "--json", "--locked", fs.display(tools.project)])?;
+    let types = json.decode::<Types>(report)?;
+    for local in types.bindings {
+        if local.name == "_rv_console_value" && fs.os_equal(path(local.path), file) {
+            return ok(local.kind);
+        }
+    }
+    err("no complete type inferred for this expression")
+}
+
+fn show(text name, Saved value) -> text {
+    let label = if name == "" { value.kind } else { name + ": " + value.kind };
+    let output = if value.kind == "unit" { "()" } else { value.value };
+    label + " = " + output
+}
+
+fn evaluate(Tools tools, Session session, text source, bool execute) -> result<Session> {
+    let input = parse_input(source)?;
+    let header = imports(tools, session.imports);
+    let prior = bindings(session, input)?;
+    let body = prior + "    let _rv_console_value = " + input.expression + ";\n";
+    let kind = inspect(tools, header, body)?;
+    if !execute {
+        io.write_line(kind)?;
+        return ok(session);
+    }
+    if text_contains(kind, "option<option<") || text_contains(kind, "option<unit>") ||
+        text_contains(kind, "option<json.Value>") {
+        return err("this type can lose a nested value when encoded as JSON. Inspect it with :type instead");
+    }
+    // Decode the snapshot in the same program before storing it. For
+    // example, a non-finite float cannot be restored from JSON null.
+    let destination = strings.debug_literal(fs.display(tools.output));
+    let codec = alias_for(session.imports, "json");
+    let files = alias_for(session.imports, "fs");
+    let program = text_join([
+        extra_import(session.imports, "fs"), header,
+        "fn main() -> result<unit> {\n", body,
+        "    let _rv_console_data = ", codec, ".encode_record(_rv_console_value)?;\n",
+        "    let _rv_console_check: ", kind, " = ", codec, ".decode(_rv_console_data)?;\n",
+        "    ", files, ".replace_text(path(", destination, "), _rv_console_data)\n}\n"
+    ], "");
+    fs.replace_text(fs.join(tools.project, "main.rv"), program)?;
+    if fs.exists(tools.output)? { fs.remove_file(tools.output)?; }
+    let _ = command(tools.driver, ["build", "--locked", "--sdk-only",
+                    fs.display(tools.project), "-o", fs.display(tools.executable)])?;
+    let run = process.capture_command(tools.executable, list<text>())?;
+    if run.stdout != "" { io.write_line(strings.trim_end(run.stdout))?; }
+    if !run.success {
+        if run.stderr == "" { return err("expression exited unsuccessfully"); }
+        return err(strings.trim_end(run.stderr));
+    }
+    if run.stderr != "" { io.write_line(strings.trim_end(run.stderr))?; }
+    let data = fs.read_text_bounded(tools.output, 1048576)?;
+    let value = Saved(kind, data);
+    let mut saved = session.bindings;
+    if input.name != "" { map_set(saved, input.name, value); }
+    io.write_line(show(input.name, value))?;
+    ok(Session(session.imports, saved, some(Experiment(session.imports, prior, input.expression, value))))
+}
+
+fn save(Tools tools, Session session, text name) -> result<unit> {
+    if !identifier(name) || strings.byte_len(name) > 80 {
+        return err("use :save NAME with a short identifier");
+    }
+    let some(last) = session.last else { return err("run a successful expression before saving"); };
+    let file = fs.join(tools.tests, name + "_test.rv");
+    let simple = list_contains(["int", "bool", "text"], last.expected.kind);
+    let actual = if simple { "_rv_console_actual" }
+        else { alias_for(last.modules, "json") + ".encode_record(_rv_console_actual)?" };
+    let expected = if simple { frozen(last.expected, last.modules)? }
+        else { strings.debug_literal(last.expected.value) };
+    let test = text_join([
+        extra_import(last.modules, "test"), imports(tools, last.modules),
+        "fn test_", name, "() -> result<unit> {\n",
+        last.inputs, "    let _rv_console_actual = ", last.expression, ";\n",
+        "    ", alias_for(last.modules, "test"), ".equal(", actual, ", ", expected, ");\n",
+        "    ok(())\n}\n"
+    ], "");
+    if !fs.create_text(file, test)? { return err("file already exists: " + fs.display(file)); }
+    io.write_line("Saved " + fs.display(file))
+}
+
+fn initial() -> Session {
+    Session(list<text>(), map<text, Saved>(), none())
+}
+
+fn help() -> result<unit> {
+    io.write_line(text_join([
+        ":sig NAME       show a public library or SDK signature",
+        ":use MODULE     import a standard module",
+        ":type EXPR      infer a type without running code",
+        ":run EXPR       run a native expression, or let NAME = EXPR",
+        ":bindings       show stored values",
+        ":save NAME      save the last successful expression as NAME_test.rv",
+        ":reset          discard bindings, imports and the last expression",
+        ":help           show this list",
+        ":quit           end the session"
+    ], "\n"))
+}
+
+fn step(Tools tools, Session session, text line) -> result<Session> {
+    if line == "" { return ok(session); }
+    if line == ":help" { help()?; return ok(session); }
+    if line == ":bindings" {
+        if map_len(session.bindings) == 0 { io.write_line("No bindings")?; }
+        for name, value in session.bindings { io.write_line(show(name, value))?; }
+        return ok(session);
+    }
+    if line == ":reset" {
+        io.write_line("Session reset")?;
+        return ok(initial());
+    }
+    if let some(suffix) = strings.strip_prefix(line, ":run ") {
+        return evaluate(tools, session, suffix, true);
+    }
+    if let some(suffix) = strings.strip_prefix(line, ":type ") {
+        return evaluate(tools, session, suffix, false);
+    }
+    if let some(suffix) = strings.strip_prefix(line, ":sig ") {
+        let name = strings.trim(suffix);
+        let some(signature) = map_get(tools.signatures, name) else {
+            return err("no public signature for " + name);
+        };
+        io.write_line(signature)?;
+        return ok(session);
+    }
+    if let some(suffix) = strings.strip_prefix(line, ":save ") {
+        save(tools, session, strings.trim(suffix))?;
+        return ok(session);
+    }
+    if let some(suffix) = strings.strip_prefix(line, ":use ") {
+        let name = strings.trim(suffix);
+        if !identifier(name) { return err("use :use MODULE"); }
+        if list_contains(session.imports, name) { return ok(session); }
+        let mut modules = session.imports;
+        push(modules, name);
+        let _ = inspect(tools, imports(tools, modules), "    let _rv_console_value = true;")?;
+        return ok(Session(modules, session.bindings, session.last));
+    }
+    err("use :run to execute an expression or :help for commands")
+}
+
+fn main() -> result<unit> {
+    let inputs = args();
+    if list_len(inputs) != 4 { return err("expected a console driver and session paths"); }
+    let root = inputs[1];
+    let library = json.decode::<Library>(fs.read_text_bounded(fs.join(root, "library.json"), 67108864)?)?;
+    let mut signatures = json.decode::<map<text, text>>(fs.read_text_bounded(fs.join(root, "standard.json"), 4194304)?)?;
+    for item in library.items {
+        if item.public { map_set(signatures, item.qualified, item.signature); }
+    }
+    let modules = map_keys(library.modules);
+    let tools = Tools(inputs[0], fs.join(root, "client"), inputs[2], fs.join(root, "value.json"),
+                      inputs[3], signatures, modules);
+    let mut session = initial();
+    let interactive = io.stdin_terminal();
+    if interactive { io.write_line("RustV console. :help for commands, :run to execute, :quit to exit.")?; }
+    if library.project != "" {
+        let names = if list_len(modules) > 0 { " (" + text_join(modules, ", ") + ")" } else { "" };
+        io.write_line("Loaded " + library.project + names)?;
+    }
+    let prompt = if interactive { "rustv> " } else { "" };
+    loop {
+        let some(line) = io.prompt_line(prompt)? else { break; };
+        let input = strings.trim(line);
+        if input == ":quit" { break; }
+        match step(tools, session, input) {
+            ok(next) { session = next; }
+            err(message) { io.write_line("error: " + message)?; }
+        }
+    }
+    ok(())
+}

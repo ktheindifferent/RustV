@@ -170,6 +170,8 @@ fn expand(
         locations.resize(text.len(), offset);
     }
     let bytes = text.as_bytes();
+    #[cfg(rv_scanner)]
+    let fields: std::sync::Arc<[u8]> = bytes.into();
     let escaped = |i: usize| source.as_bytes()[locations[i]] == b'\\';
     let mut literal = String::new();
     let mut pos = 0;
@@ -198,7 +200,12 @@ fn expand(
         }
         output.push("@{".into());
         pos += 1;
-        let (end, format) = field_end(bytes, pos).ok_or("unclosed field in interpolated text")?;
+        #[cfg(rv_scanner)]
+        let bounds = super::scanner::rv_interpolation_end(fields.clone(), pos as u64)
+            .map(|(end, format)| (end as usize, format.map(|at| at as usize)));
+        #[cfg(not(rv_scanner))]
+        let bounds = field_end(bytes, pos);
+        let (end, format) = bounds.ok_or("unclosed field in interpolated text")?;
         let expression_end = format.unwrap_or(end);
         let mut offsets = Vec::new();
         let mut expression = Cow::Borrowed(&text[pos..expression_end]);
@@ -242,6 +249,7 @@ fn expand(
 
 // Braces in strings and line comments belong to the expression's scanner.
 // Nested blocks support ordinary if, match and record update expressions.
+#[cfg(not(rv_scanner))]
 fn field_end(bytes: &[u8], mut i: usize) -> Option<(usize, Option<usize>)> {
     let mut depth = 0;
     let mut arguments = 0usize;

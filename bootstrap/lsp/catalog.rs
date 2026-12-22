@@ -21,7 +21,7 @@ pub(super) struct Catalog {
     pub fields: BTreeMap<String, BTreeMap<String, String>>,
 }
 
-fn builtins() -> Catalog {
+pub(super) fn builtins() -> Catalog {
     let types: BTreeMap<_, _> = super::super::semantic_types::editor_signatures().collect();
     let mut api = Catalog {
         types: super::super::semantic_types::editor_types().collect(),

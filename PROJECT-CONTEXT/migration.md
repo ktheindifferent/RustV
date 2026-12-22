@@ -35,3 +35,4 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 ## Compiler ports
 
 - `compiler/places.rv` and `compiler/reads.rv` decide when to borrow fields, comparisons, list entries, buffers, JSON, joins and text loops. Later stages use `bootstrap/reads.rs` to provide binding and type facts. Keep comparison token access lazy since both sides can span the rest of a file. The seed implements the same rules in Rust. Check snapshots and the 64-piece join boundary with `python3 tests/borrowed_reads.py` and run `python3 tests/comparisons.py` for expression boundaries.
+- `compiler/names.rv` selects reserved names for aliases, patterns, renames and console bindings. `compiler/fields.rv` locates expression and format boundaries in interpolations. The Rust seed lives in `bootstrap/parser.rs` and `bootstrap/interpolation.rs`. Check the parser and editor with `python3 tests/interpolation.py`, `python3 tests/aliases.py` and `python3 tests/lsp.py`.

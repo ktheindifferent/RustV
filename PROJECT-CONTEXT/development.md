@@ -35,7 +35,7 @@ after SDK changes. Publication remains a separate decision.
 | 19 | RustV API compatibility checker | `tests/api_diff.py` checks real clients and standard libraries |
 | 20 | Standalone console WebAssembly component | `tests/console_component.py`, `tests/web_console.cjs` and `tests/lantern_component.py` |
 | 21 | [Native application folders and ZIPs](../docs/application-bundles.md) | `tests/application_images.py`, `tests/application_bundle.py`, installer relocation checks |
-| 22 | Planned native project console | State retention, side effects, recovery and saved tests |
+| 22 | [Native project console](../docs/toolchain.md#explore-a-library-in-the-native-console) | `tests/console.py` checks one-time effects, recovery and saved assertions |
 
 The console and HTTP component checks passed on both Linux and both
 Windows hosts in [the component run](https://github.com/ktheindifferent/RustV/actions/runs/50953802112).

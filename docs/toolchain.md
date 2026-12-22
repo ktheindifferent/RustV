@@ -59,6 +59,67 @@ The report uses constraints from the entire function. If `let pending = none();`
 
 Text output gives the path, line, column, name and type. JSON output has `format` set to `rustv-types-v1` and an array of `bindings`. Each binding contains `path`, `line`, `column`, `name`, `type`, `start` and `end`. Lines and Unicode character columns start at one. The byte offsets start at zero and exclude the end of the identifier. A failed check prints the diagnostic and returns no bindings.
 
+### Explore a library in the native console
+
+Run `rustv console` for a scratch session or `rustv console weather` to
+load a local RustV library. Use `rustv console --locked weather` to check
+its lockfile first. The console imports the library's public modules and
+keeps its own lock on the selected sources. Restart after changing the
+library. The session never changes the project's lock.
+
+For example, create `weather` with `rustv new --lib weather` and put
+the following in a new file named `weather/station.rv`.
+
+```rustv
+module station;
+
+pub fn valid(int humidity) -> bool { humidity <= 100 }
+```
+
+Start `rustv console weather` and enter these commands one line at a time.
+
+```text
+:sig station.valid
+:run let reading = 73
+:type station.valid(reading)
+:run station.valid("wet")
+:run station.valid(reading)
+:save lake
+:reset
+:quit
+```
+
+The first call with text reports a type error. The next call prints
+`bool = true`. Run `rustv test weather` to check the assertion in
+`weather/lake_test.rv`. The saved test includes the input value and calls
+`station.valid` again. It needs the library and no console history.
+
+| Command | Behavior |
+| --- | --- |
+| `:sig NAME` | Look up a public library declaration or an SDK call such as `text.lower`. |
+| `:use MODULE` | Import a standard module for this session, for example `:use text`. |
+| `:type EXPR` | Infer the type without running the expression. |
+| `:run EXPR` | Compile and execute one native expression. Use `:run let NAME = EXPR` to keep its value. |
+| `:bindings` | Show stored values and inferred types. |
+| `:save NAME` | Write the last successful expression as an assertion in a new `NAME_test.rv` beside the library entry, or in the working directory for a scratch session. |
+| `:reset` | Clear stored values, standard imports and the last experiment. Keep the library loaded. |
+| `:help` and `:quit` | List commands or leave the session. End of input also closes it. |
+
+Only `:run` executes your expression. Use trusted code. It runs with
+your permissions in the current working directory. The child receives
+no terminal input. Its output appears when it exits. Failed evaluations
+keep earlier bindings and the previous successful experiment. External
+changes such as a file write survive errors and resets.
+
+Each successful binding holds a snapshot. Reusing it skips the original
+expression, including any file reads or writes. Rebind with
+`:run let reading = reading + 1`. Values must round-trip through
+[typed JSON](api/json.md#encode-typed-records) in at most 1 MiB. Use
+`:type` for function values, live handles and ambiguous optional values
+such as `option<option<int>>`. Review the saved source before sharing it.
+It contains the referenced inputs, and running the test repeats the last
+expression's effects.
+
 ## Check a target before building
 
 Use `--for` to check imports, individual calls and language features. The
