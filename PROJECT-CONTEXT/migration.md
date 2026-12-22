@@ -49,7 +49,15 @@ Inspect only the header in `wav.info`. Decode PCM16 in blocks of at most
 64 KiB so large declared lengths cannot force allocation before reading.
 Accept an odd metadata chunk with or without its zero pad. Verify with
 `python3 tests/wav_codec.py` and `python3 tests/wav_read.py`, optionally
-passing installed drivers. Only `rodio` still needs `hound` for playback.
+passing installed drivers.
+
+`audio.play_wav` uses `wav::Playback` to feed one continuous source to
+`rodio`. Decode at most 4,096 interleaved samples per block. Preserve the
+unsigned offset for 8-bit PCM and truncation for float playback. These
+differ from rounding and saturation in the PCM16 writer. Run
+`python3 tests/audio.py` to verify signed values, including 24 valid bits
+in 32-bit words, and on Linux playback with a null ALSA device. Keep
+short reads visible even when they occur after the first block.
 
 ### TOML queries
 

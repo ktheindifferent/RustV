@@ -72,7 +72,7 @@
 
 ### Changed
 
-- All three [WAV functions](docs/api/wav.md) now use RustV. They accept word-aligned metadata chunks, preserve multichannel speaker masks and allow comparing `wav.Info` records for equality. Rust hosts importing `hound` should declare it in Cargo.
+- All three [WAV functions](docs/api/wav.md) now use RustV. They accept word-aligned metadata chunks, preserve multichannel speaker masks and allow comparing `wav.Info` records for equality. [Audio playback](docs/api/audio.md) shares the RustV decoder, reports truncated samples and rejects unsupported widths without a panic. Rust hosts importing `hound` should declare it in Cargo.
 
 - The SDK and browser playground now share a RustV parser for [TOML queries](docs/api/toml.md#tomlquery). It handles dotted and quoted keys, escaped characters and array indexes without a direct dependency on `nom`.
 

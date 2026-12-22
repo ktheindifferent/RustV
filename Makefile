@@ -711,6 +711,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/generated_sources.py
 	python3 tests/vendor_sources.py
 	python3 tests/standard.py
+	python3 tests/audio.py
 	python3 tests/queue_values.py
 	python3 tests/queue_storage.py
 	python3 tests/ordered_collections.py

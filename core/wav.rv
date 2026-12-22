@@ -191,3 +191,48 @@ fn read_pcm16(path path) -> result<list<f32>> {
     }
     ok(samples)
 }
+
+// The audio driver consumes signed samples in interleaved order. A single
+// source spans all blocks so the output device can resample continuously.
+struct _Playback(host.Reader file, _Header header, int remaining);
+
+fn _playback(path name) -> result<_Playback> {
+    let file = source(name)?;
+    let header = _header(file)?;
+    let spec = header.info;
+    if spec.rate == 0 { return err("invalid WAV sample rate"); }
+    let width = header.width;
+    let bits = spec.bits;
+    let supported = if header.floating { bits == 32 && width == 4 } else {
+        (bits == 8 && width == 1) || (bits == 16 && width == 2) ||
+        (bits == 24 && (width == 3 || width == 4)) || (bits == 32 && width == 4)
+    };
+    if !supported { return err("unsupported WAV sample format"); }
+    ok(_Playback(file, header, spec.frames * spec.channels))
+}
+
+fn _signed(int word) -> i16 {
+    option_unwrap_or(to_i16(math.i64_from_bits(word << 48) >> 48), 0i16)
+}
+
+fn _block(_Playback stream) -> result<list<i16>> {
+    let count = if stream.remaining > 4096 { 4096 } else { stream.remaining };
+    let spec = stream.header;
+    let data = read(stream.file, count * spec.width)?;
+    let mut samples = list<i16>();
+    for i in 0..count {
+        let at = i * spec.width;
+        if spec.floating {
+            let input = math.from_bits(_le(data, at, 4));
+            let clipped = if input > 1.0 { 1.0 } else { if input < -1.0 { -1.0 } else { input } };
+            push(samples, option_unwrap_or(to_i16(math.saturating_i64(clipped * 32767.0)), 0i16));
+        } else if spec.info.bits == 8 {
+            push(samples, _signed((byte_at(data, at) ^ 128) << 8));
+        } else {
+            // For 24 valid bits in a 32-bit container the last byte is padding.
+            let high = at + spec.info.bits / 8 - 1;
+            push(samples, _signed(byte_at(data, high - 1) | (byte_at(data, high) << 8)));
+        }
+    }
+    ok(samples)
+}

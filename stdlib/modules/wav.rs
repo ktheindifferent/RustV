@@ -66,3 +66,26 @@ pub fn rv_read_pcm16(path: PathBuf) -> TaskFuture<Result<RvList<f32>, String>> {
         rustv::rv_read_pcm16(path).map(|samples| RvList::new(samples.into_vec()))
     }))
 }
+
+/// Interleaved input shared with the native audio device adapter.
+#[doc(hidden)]
+pub struct Playback(rustv::rv__Playback);
+
+impl Playback {
+    pub fn open(path: PathBuf) -> Result<Self, String> {
+        rustv::rv__playback(path).map(Self)
+    }
+
+    pub fn info(&self) -> Info {
+        self.0.p_header.p_info
+    }
+
+    pub fn block(&mut self) -> Result<Vec<i16>, String> {
+        if self.0.p_remaining == 0 {
+            return Ok(Vec::new());
+        }
+        let block = rustv::rv__block(self.0.clone())?.into_vec();
+        self.0.p_remaining -= block.len() as u64;
+        Ok(block)
+    }
+}
