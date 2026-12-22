@@ -4,8 +4,7 @@ from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from library_reference import run_reference
-from module_examples import ROOT, STAGES, program, run
+from module_examples import ROOT, program, run
 
 
 def reference(row):
@@ -33,16 +32,5 @@ with TemporaryDirectory(prefix="RustV validation ") as tmp:
     for row, got in zip(rows, actual, strict=True):
         expected = reference(row)
         assert got == expected, (row, got, expected)
-    run_reference(STAGES[-1], work, "option", {
-        "Use an optional setting": "Requested 4\nTable for 4\nFits\nNo deposit\n",
-        "Combine optional sources": "tea\n5\nhot\n",
-        "Keep absence separate from a failed check": "21\nInvalid number\n",
-        "Locate gaps in a batch": "Ada\nAda, Bo\n1 Ada\n3 Bo\nMissing 0\nMissing 2\n",
-    })
-    run_reference(STAGES[-1], work, "result", {
-        "Inspect either branch": "Price 7\nmissing\nTotal 14\nUnavailable\n",
-        "Validate related values": "3 at 8 costs 24\nBoth fields failed\n",
-        "Report every invalid row": "Row 0 is zero\nRow 2 is zero\nzero, zero\n1 valid, 2 invalid\n8\n",
-        "Release a resource on either outcome": "Closed\n1 failure\n",
-    })
-print(f"Option and result passed callback order, cleanup, {len(rows)} batches and eight reference programs")
+    assert run(work, ROOT / "examples/channel_cleanup.rv") == "Closed\n1 failure\n"
+print(f"Option and result passed callback order, cleanup, {len(rows)} batches and channel release")

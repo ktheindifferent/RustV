@@ -1,6 +1,6 @@
 # Work with optional values
 
-Use `option<T>` when a value may be absent. The [built-in constructors](core.md#handle-absence-separately-from-failure) are `some(value)` and `none()`. Import `std option` for the operations below. The SDK supports native programs, synchronous hosts and compiled WebAssembly. Examples with a run button also work in the playground.
+Use `option<T>` when a value may be absent. The [built-in constructors](core.md#handle-absence-separately-from-failure) are `some(value)` and `none()`. Import `std option` for the operations below. The same operations run in native programs, synchronous hosts, compiled WebAssembly and the playground.
 
 ## Choose a name only when needed
 
@@ -165,7 +165,7 @@ Turn `list<option<T>>` into `option<list<T>>`. Stop at the first `none()`. An em
 
 Inspect a setting without replacing it. Use `fold` for two lazy branches or `map_or` when a fixed fallback is already available.
 
-```rustv
+```rustv playground
 use std option;
 
 fn main() {
@@ -204,7 +204,7 @@ Transform a present value or return the supplied fallback. The fallback expressi
 
 Use `xor` when exactly one source must be present, or merge two settings with a function. A triple can keep three related fields together until all are available.
 
-```rustv
+```rustv playground
 use std option;
 
 fn main() {
@@ -244,7 +244,7 @@ Split a present triple into three options. An absent triple returns three absent
 
 An optional quantity can be missing, rejected by a rule or malformed. Use fallible callbacks to keep a malformed input visible to the caller.
 
-```rustv
+```rustv playground
 use std option;
 
 fn main() -> result<unit> {
@@ -278,7 +278,7 @@ Call the fallible combiner only if both inputs are present. Either missing input
 
 Compact a column for display or keep the original zero-based positions for filling gaps.
 
-```rustv
+```rustv playground
 use std option;
 
 fn main() {

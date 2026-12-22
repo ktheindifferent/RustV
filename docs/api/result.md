@@ -174,7 +174,7 @@ Return `(list<T>, list<E>)` with every success in the first list and every error
 
 Log a value or failure without changing it. Use `fold` to produce the same output type on both branches, or `map_both` to change both payload types and keep the result.
 
-```rustv
+```rustv playground
 use std result;
 
 fn main() {
@@ -227,7 +227,7 @@ Transform a success or return the fallback on failure. The fallback is evaluated
 
 Apply a rule to a successful value, then compute a total. A failed input skips the rule, the explanation and any later computation that depends on it.
 
-```rustv
+```rustv playground
 use std result;
 
 fn main() -> result<unit> {
@@ -267,7 +267,7 @@ Split a successful pair into two results. A failure gives both results the same 
 
 Validate every input even after a failure. Keep indices for a report or collect all failures when the row numbers are already part of the messages.
 
-```rustv
+```rustv playground
 use std result;
 
 fn check(int n) -> result<int> {
@@ -313,33 +313,31 @@ Return the earliest success or a list of all errors. An empty input produces an 
 
 ## Release a resource on either outcome
 
-Use `result.using` to run a body and then release a resource. A failure returned through `?` inside the body still reaches the release callback. Here the channel closes even when the message cannot be parsed.
+Use `result.using` to run a body and then release a resource. A failure returned through `?` inside the body still reaches the release callback. Here the ticket goes back to the desk even if its seat number fails to parse. For a native example that closes a real channel, run `rustv run examples/channel_cleanup.rv` from a checkout. See the [channel example](../../examples/channel_cleanup.rv).
 
-```rustv
+```rustv playground
 use std result;
-use std task;
 
-fn read(task.Channel queue) -> result<int> {
-    task.send(queue.sender, "bad")?;
-    let raw = option_ok_or(task.receive(queue.receiver), "empty")?;
-    let value = parse_int(raw)?;
-    ok(value)
+struct Ticket(text seat);
+
+fn read(Ticket ticket) -> result<int> {
+    let seat = parse_int(ticket.seat)?;
+    ok(seat)
 }
 
-fn close(task.Channel queue) -> result<unit> {
-    task.close(queue.receiver);
-    print("Closed");
+fn hand_back(Ticket ticket) -> result<unit> {
+    print(f"Returned ticket {ticket.seat}");
     ok(())
 }
 
 fn main() {
-    let outcome = result.using(task.channel(1), read, close);
+    let outcome = result.using(ok::<Ticket>(Ticket("A")), read, hand_back);
     if let err(problems) = outcome { print(f"{list_len(problems)} failure"); }
 }
 ```
 
 ```text
-Closed
+Returned ticket A
 1 failure
 ```
 

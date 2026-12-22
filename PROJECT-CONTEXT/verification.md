@@ -51,7 +51,7 @@ In `tests/docs_api.py`, select the SDK from the example's resolved `uses`. The `
 
 For portable releases, build the manual once after changing `VERSION`. Use that archive for Pages and the kits tested on all six native runners. Keep source paths sorted in `tools/docs_api.py` so filesystem order cannot change the record index in `compiled/manual.js`. When comparing independent builds, different zlib versions can produce different PNG bytes for identical pixels. Compare decoded RGBA with `tests/lantern_pixels.py`.
 
-The interpreter implements 14 `option` and 15 `result` calls in `playground/standard.js`. The native and synchronous libraries also include operations from `core/option.rv` and `core/result.rv`. Keep the interpreter lists in `tests/docs.py` aligned with the runtime. Run `node tests/docs_api.cjs` to check the complete operation set against runnable guide examples and `python3 tests/validation.py` for the extended operations.
+The interpreter loads `core/option.rv` and `core/result.rv` through `tools/build_docs.py`. After changing the browser operation set, rebuild the manual, run `python3 tools/target_matrix.py --write --playground build/site/compiled/playground.json`, review `bootstrap/capabilities.api` and rebuild the drivers and manual. Run `node tests/docs_api.cjs` for the runnable API examples, `node tests/generic_bounds.cjs` for empty and typed values and `python3 tests/validation.py` for ordering and resource release.
 
 The packager checks `compiled/playground.json` against the kit so a stale development manual cannot break offline exports. Run `python3 tests/sdk_package_list.py` for the packaging checks. `tests/installers.py` exercises the scripts against a local distribution. Test installed commands from a fresh directory and include paths containing spaces. Check live download links separately after publication.
 
@@ -77,7 +77,7 @@ All three stages agreed on 51 complete language guide programs. All 39 documente
 
 All nine Linux targets in `make check` passed in groups at [`2fa9d8b`](https://github.com/ktheindifferent/RustV/commit/2fa9d8b). The 191 Python test invocations matched the list from `make -n check`. All three compiler checksums stayed unchanged. For the Gitbox tests, `make -o build/rustv-linux-full-sdk.tar.gz check-gitbox check-gitbox-mcp` reused only the document engines from an existing Linux archive.
 
-Keep `tests/type_arguments.rv` usable by `node tests/type_arguments.cjs`. The interpreter supports explicit generic calls such as `combine::<int, int>(4, 6)`. Storing `combine::<int, int>` in a local requires the compiled targets. Exercise that case in `tests/function_values.rv` with `python3 tests/function_values.py` and `python3 tests/language_programs.py --web build/lantern-local/rustv1`.
+Keep `tests/type_arguments.rv` usable by `node tests/type_arguments.cjs`. The interpreter supports explicit generic calls such as `combine::<int, int>(4, 6)`. Exercise stored specializations such as `let pair = combine::<int, int>;` in `tests/function_values.rv` with `python3 tests/function_values.py` and `python3 tests/language_programs.py --playground`.
 
 ## Check changes against a tagged release
 

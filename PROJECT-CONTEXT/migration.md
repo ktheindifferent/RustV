@@ -22,7 +22,7 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
-- All `option` and `result` operations compile from RustV. The 29 former host calls gained explicit type parameters. Check [optional and fallible values](library.md#optional-and-fallible-values) for error ordering and tests.
+- Native, synchronous and web targets share all 60 `option` and `result` operations with the browser interpreter. The 29 former host calls gained explicit type parameters. Check [optional and fallible values](library.md#optional-and-fallible-values) for error ordering and tests.
 
 - `core/encoding.rv` implements hexadecimal text, strict padded Base64, fixed-width unsigned fields and bounded UTF-16 decoding. Validate the offset before subtracting it from the buffer length. Check the UTF-8 byte limit before appending each scalar. The tests cover both byte orders and every Unicode scalar. Preserve invalid symbol offsets, padding priority and the final unused bits check. The native SDK, compiled WebAssembly and playground use that source. The standalone harness in `tests/encoding_core.py` uses a host oracle and a public RustV client. Removing BSON also retired the `hex` binding. Base64 remains a dependency of Arrow, HTTP and SVG libraries.
 - `core/url.rv` parses and formats numeric IPv4 and IPv6 addresses, including IPv4-mapped addresses. `stdlib/modules/ip.rs` exports the generated type and parser. Keep `url.Ip` a read-only result in the signature tables. Compare with the host parser using `python3 tests/synchronous_ip.py`. General URL handling still depends on `url`.

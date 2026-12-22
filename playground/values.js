@@ -163,7 +163,7 @@ function typeVariable(bound = []) {
 }
 
 function requireEquality(vm, name, at) {
-    if (vm.program.noEquality.has(name)) {
+    if (vm.noEquality.has(name)) {
         throw new Diagnostic(at, traceLabel(name) + " needs an eq or copy declaration for equality");
     }
 }
@@ -191,7 +191,7 @@ function typeCheck(vm, value, type, at) {
         !ORDERED_SCALARS.has(type.name)) {
         throw new Diagnostic(at, "expected a totally ordered type, received " + type.name);
     }
-    if (type.bound?.includes("eq")) requireEquality(vm, type.name, at);
+    if (type.bound?.includes("eq")) checkEqualityType(vm, type, at);
     if (type.bound?.includes("json") && !vm.program.jsonRecords.has(type.name) &&
         !["unit", "text", "bool", "int", "i64", ...SMALL_INTEGERS, "f32", "f64", "bytes", "path",
           TUPLE, "list", "set", "map", "option", "result", "json.Value"].includes(type.name)) {
@@ -295,7 +295,7 @@ function equal(vm, a, b, at) {
     }
     if (a instanceof RecordValue || a instanceof Variant) {
         requireEquality(vm, type, at);
-        if (type === "option" && a.tag !== b.tag && vm.program.noEquality.size) {
+        if (type === "option" && a.tag !== b.tag && vm.noEquality.size) {
             const value = a.tag === "some" ? a : b;
             typeCheck(vm, value.items[0], typeVariable(["eq"]), at);
         }

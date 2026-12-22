@@ -103,6 +103,10 @@ with TemporaryDirectory(prefix="RustV targets ") as tmp:
         app.write_text(valid, encoding="utf-8")
         for mode in ("full", "sync", "portable", "web", "playground"):
             query("check", "--fast", "--for", mode, app)
+        for name in ("option.try_map", "result.using"):
+            assert entries["call", name]["targets"] == entries["feature", "fixed-arrays"]["targets"]
+        app.write_text((Path(__file__).with_name("validation.rv")).read_text(encoding="utf-8"), encoding="utf-8")
+        query("check", "--for", "playground", app)
         shadow = 'fn text_byte_at(int n) { print(int_text(n)); } fn main() { text_byte_at(2); }'
         app.write_text(shadow, encoding="utf-8")
         query("check", "--for", "playground", app)

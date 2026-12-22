@@ -13,7 +13,8 @@ class Runtime {
         this.checkedScalarLists = new WeakSet();
         // Empty options and collections cannot reveal their elements at run time.
         // Track declared types for this run without keeping the values alive.
-        this.typeHints = program.noEquality.size ? new WeakMap() : null;
+        this.noEquality = program.noEquality;
+        this.typeHints = this.noEquality.size ? new WeakMap() : null;
         this.depth = 0;
         this.stdout = "";
         this.stderr = "";
@@ -172,11 +173,25 @@ class Runtime {
         if (!record.fields.has(name)) throw this.unknown("field", name, at, record.fields.keys());
         return record.fields.get(name);
     }
+    // In an SDK body, ok(...) and err(...) still construct a result.
+    // The equally named accessors are visible as qualified exports only.
+    localFunction(name) {
+        if (this.program.prefix === "result" && (name === "ok" || name === "err")) return;
+        return this.program.functions.get(name);
+    }
+    inProgram(program, call) {
+        if (program === this.program) return call();
+        const saved = this.program;
+        this.program = program;
+        try { return call(); }
+        finally { this.program = saved; }
+    }
     // Build fresh generic slots for each evaluation. Inferred placeholders
     // must never leak back into the reference or the caller's type variables.
-    specialize(node, scope, expected) {
-        const name = node.name, owner = name.split("::")[0];
-        const fn = this.program.functions.get(name);
+    specialize(node, scope, expected, name = node.name) {
+        const owner = name.split("::")[0];
+        const helper = this.helper(name);
+        const fn = helper ? helper.library.functions.get(helper.local) : this.localFunction(name);
         const params = fn?.generics || this.program.dataGenerics.get(owner);
         const args = node.typeArgs.map((type, i) => {
             const bound = params?.[i]?.bound || [];
@@ -199,22 +214,18 @@ class Runtime {
         }
         return {bindings, output};
     }
-    invoke(name, args, at, named, expected, specialization) {
+    invoke(name, args, at, named, expected, specialization, exported) {
         this.tick(at);
         // A call into bundled RustV code has its own declarations and imports.
         // Keep the same budget, WebAssembly handles and live input snapshot.
         // User-defined names cannot shadow helpers, or the other way around.
         const helper = this.helper(name);
         if (helper) {
-            const saved = this.program;
-            this.program = helper.library;
-            try {
-                return this.invoke(helper.local, args, at, named, expected, specialization);
-            } finally {
-                this.program = saved;
-            }
+            return this.inProgram(helper.library, () =>
+                this.invoke(helper.local, args, at, named, expected, specialization,
+                    helper.library.functions.get(helper.local)));
         }
-        const fn = this.program.functions.get(name);
+        const fn = exported || this.localFunction(name);
         if (fn) {
             if (named || fn.params.length < args.length) throw new Diagnostic(at, "wrong arguments for " + name);
             const scope = specialization?.bindings || new Scope(undefined, fn.generics);
@@ -225,6 +236,15 @@ class Runtime {
             let value;
             try {
                 fn.params.forEach(({name: parameter, type: annotation, mutable, fallback}, i) => {
+                    // Skipped callbacks and empty inputs still bind the output
+                    // type, even if the body never sees the payload.
+                    if (this.typeHints && fn.generics.length && args[i] !== undefined) {
+                        if (annotation.name === "fn") {
+                            scope.inferResult(annotation.result, args[i]?.resultType);
+                        } else {
+                            scope.inferResult(annotation, this.typeHints.get(args[i]));
+                        }
+                    }
                     const type = scope.resolve(annotation);
                     if (args[i] === undefined) {
                         if (!fallback) throw new Diagnostic(at, "missing argument " + parameter + " for " + name);
@@ -335,7 +355,8 @@ class Runtime {
         if (node.kind === "callback") {
             if (arity !== undefined && node.params.length !== arity) throw new Diagnostic(node.at, "wrong inline callback arity");
             if (stored) scope = scope.snapshot(this, node.at);
-            const callback = (...args) => {
+            const home = this.program;
+            const callback = (...args) => this.inProgram(home, () => {
                 if (args.length !== node.params.length) throw new Diagnostic(node.at, "wrong callback arity");
                 this.tick(node.at);
                 if (++this.depth > 96) throw new Diagnostic(node.at, "call depth exceeds 96");
@@ -364,7 +385,7 @@ class Runtime {
                 }
                 if (node.result) typeCheck(this, value, inner.resolve(node.result), node.at);
                 return value;
-            };
+            });
             if (stored) callback.captures = Array.from(scope.locals.values(), local => local.value);
             if (this.typeHints) {
                 if (node.result) callback.resultType = scope.resolve(node.result);
@@ -394,10 +415,11 @@ class Runtime {
         // Stored named references need the caller's type arguments, never its locals.
         const types = new Scope();
         types.types = scope.types;
-        const callback = (...args) => {
-            const spec = node.typeArgs && this.specialize(node, types);
+        const home = this.program;
+        const callback = (...args) => this.inProgram(home, () => {
+            const spec = node.typeArgs && this.specialize(node, types, undefined, name);
             return this.invoke(name, args, node.at, undefined, spec?.output, spec);
-        };
+        });
         if (this.typeHints && !helper) callback.resultType = this.declaredResult(name, scope);
         return callback;
     }
@@ -811,7 +833,7 @@ class Runtime {
                 }
                 const specialized = node.typeArgs && this.specialize(node, scope, expected);
                 const helper = this.helper(node.name);
-                const fn = helper ? helper.library.functions.get(helper.local) : this.program.functions.get(node.name);
+                const fn = helper ? helper.library.functions.get(helper.local) : this.localFunction(node.name);
                 const fields = this.program.records.get(node.name) || this.program.variants.get(node.name)?.fields;
                 // A nested collection can consume the type of a parameter
                 // before invoke sees its value. Resolve T in the callee's
@@ -850,17 +872,7 @@ class Runtime {
                             node.name === "err" ? context?.args[1] : undefined;
                         return this.evaluate(scope, arg, false, hint(type || field) || inner);
                     }
-                    const callback = this.callback(arg, type.args.length, scope, !params[i].mutable && !helper);
-                    if (!helper) return callback;
-                    // The caller's imports, records and functions are visible
-                    // when an SDK routine invokes the supplied function.
-                    const caller = this.program;
-                    return (...values) => {
-                        const library = this.program;
-                        this.program = caller;
-                        try { return callback(...values); }
-                        finally { this.program = library; }
-                    };
+                    return this.callback(arg, type.args.length, scope, !params[i].mutable && !helper);
                 });
                 // All effects occur in source order. Only the evaluated
                 // values move to the function's parameter positions.

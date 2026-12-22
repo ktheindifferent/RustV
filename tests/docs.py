@@ -132,16 +132,9 @@ assert api["seq.map"]["types"] == ["list<T>", "fn(T) -> U"]
 assert api["seq.try_fold"]["types"] == ["list<T>", "A", "fn(A, T) -> result<A, E>"]
 assert api["seq.group_by"]["returns"] == "map<K, list<T>>"
 assert all(e["browser"] for name, e in api.items() if name.startswith(("set_", "seq.", "tween.")))
-# The interpreter supports a subset of the native option and result operations.
-for module, expected in {
-    "option": "and_then collect filter flatten is_none_or is_some_and map ok_or_else "
-              "or_else transpose unwrap_or_else unzip zip zip_with",
-    "result": "and_then collect err flatten is_err_and is_ok_and map map_err ok or_else "
-              "partition transpose unwrap_or_else zip zip_with",
-}.items():
-    available = {name for name, item in api.items() if item["module"] == module and item["browser"]}
-    assert available == {f"{module}.{name}" for name in expected.split()}, (module, available)
-assert not api["option.try_map"]["browser"] and not api["result.using"]["browser"]
+for module, count in (("option", 29), ("result", 31)):
+    functions = [item for item in api.values() if item["module"] == module]
+    assert len(functions) == count and all(item["browser"] for item in functions), module
 assert api["option.unwrap_or_else"]["types"] == ["option<T>", "fn() -> T"]
 assert api["result.map_err"]["types"] == ["result<T, E>", "fn(E) -> F"]
 assert api["result.map_err"]["returns"] == "result<T, F>"

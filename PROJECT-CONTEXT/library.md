@@ -59,15 +59,19 @@ Run `python3 tests/ranges.py` for boundary cases, native and synchronous example
 
 ## Optional and fallible values
 
-`core/option.rv` and `core/result.rv` define all 60 functions. Both the
-native wrappers and `bootstrap/synchronous.rs` compile the same sources.
+`core/option.rv` and `core/result.rv` define all 60 functions. The native
+wrappers, `bootstrap/synchronous.rs` and the browser worker use the same
+sources. `playground/runtime.js` keeps the declaring program with a
+callback. In the result module, `ok` and `err` construct values while
+`result.ok` and `result.err` extract them. Preserve equality checks for
+empty inputs even when execution switches to the library.
 Regenerate the explicit parameter order with
 `python3 tools/standard_signatures.py --write`. Preserve leftmost errors
 in `zip`, `zip_with` and `collect`, stable order on both sides of
 `partition` and payload types for empty outputs. Run `python3 tests/outcomes.py`
 and `node tests/generic_bounds.cjs` for stored functions and callback selection.
 
-`result.using` runs release once after a normal or typed error return from the body, including `?`. It preserves the body error first. A panic or a dropped future can interrupt the protocol. Run `python3 tests/validation.py` for callback order, reference output and all 1,093 rows of up to six entries with one success state and two error states.
+`result.using` runs release once after a normal or typed error return from the body, including `?`. It preserves the body error first. A panic or a dropped future can interrupt the protocol. Run `python3 tests/validation.py` for callback order, `examples/channel_cleanup.rv` and all 1,093 rows of up to six entries with one success state and two error states.
 
 ## Structured errors
 

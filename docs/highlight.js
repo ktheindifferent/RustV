@@ -77,7 +77,7 @@ function callResolver(source, entries, declarations = sourceDeclarations(source)
     const qualified = (prefix, name) => (aliases.get(prefix) || prefix) + "." + name;
     // Link calls with explicit type arguments, including nested containers
     // and function types. The > in a return arrow closes no type list.
-    function typedCall(end, container) {
+    function typedCall(start, end, container) {
         const prefix = container ? /^\s*(?:::\s*)?</ : /^\s*::\s*</;
         const opening = prefix.exec(source.slice(end));
         if (!opening) return false;
@@ -86,7 +86,12 @@ function callResolver(source, entries, declarations = sourceDeclarations(source)
             const c = source[i];
             if (c === "<") depth++;
             else if (c === ">" && source[i - 1] !== "-" && --depth === 0) {
-                return /^\s*(?:\(|::\s*\{)/.test(source.slice(i + 1));
+                const tail = source.slice(i + 1);
+                if (/^\s*(?:\(|::\s*\{)/.test(tail)) return true;
+                // A stored specialization names the function at the binding.
+                // Its later calls use a local name, e.g. let pair = opt.zip::<T, U>;
+                return opening[0].includes("::") && /^\s*;/.test(tail) &&
+                    /\blet\s+(?:mut\s+)?\w+(?:\s*:[^;={}]+)?\s*=\s*$/.test(program.slice(0, start));
             } else if (";{}[]\"".includes(c)) break;
         }
         return false;
@@ -123,7 +128,7 @@ function callResolver(source, entries, declarations = sourceDeclarations(source)
         } else if (source[token.index - 1] === "." || local.has(word)) return;
         // Named record construction, updates and patterns use Type::{...}.
         if (/^\s*(?:\(|::\s*\{)/.test(source.slice(end)) ||
-            typedCall(end, /^(list|map|set)$/.test(name))) return name;
+            typedCall(start, end, /^(list|map|set)$/.test(name))) return name;
         if (entries?.get?.(name) && callback(start, end)) return name;
     };
 }

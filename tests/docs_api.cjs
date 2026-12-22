@@ -29,6 +29,12 @@ assert.deepEqual(usedCalls(renamed, calls), ["list", "archive.file"]);
 const typed = "use std json as data; fn main() { let rows = data.decode::<list<(text, option<int>)>>(raw); }";
 assert.deepEqual(usedCalls(typed, calls), ["json.decode"]);
 assert.deepEqual(usedCalls("fn main() { json.decode::<int>; }", calls), []);
+assert.deepEqual(usedCalls("use std option as opt; fn main() { let pair = opt.zip::<text, int>; }", calls), ["option.zip"]);
+assert.deepEqual(usedCalls('fn main() { print(f"{option.contains::<int>(some(7), 7)}"); }', calls),
+    ["print", "option.contains", "some"]);
+const stored = "use std result; fn main() { let f: fn(result<int>) -> option<int> = result.ok::<int, text>; }";
+assert.deepEqual(usedCalls(stored, calls), ["result.ok"]);
+assert.deepEqual(usedCalls("fn main() { let x: list<int>; }", calls), []);
 assert.deepEqual(usedCalls("fn main() { json.decode::<fn(int) -> list<int>>(raw); }", calls), ["json.decode"]);
 assert.deepEqual(usedCalls("fn main() { json.decode::<map<text, list<int>>>(raw); }", calls), ["json.decode"]);
 assert.deepEqual(usedCalls("fn main() { list<fn(int) -> list<int>>(); map<text, (int, bool)>(); }", calls),

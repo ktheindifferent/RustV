@@ -16,10 +16,25 @@ assert.equal(demo.stdout, "Score: 11\nTeam: Blue Birds\nGap: 12\nGap: 8\nGap: 1.
 const outcomes = run(fs.readFileSync(path.join(__dirname, "outcome_pairs.rv"), "utf8"));
 assert.equal(outcomes.status, 0, outcomes.error || outcomes.stderr);
 assert.equal(outcomes.stdout, "combine\nid=8 3 2 4\n");
-for (const expr of ["option.unzip(some((2,)))", "option.collect([1])", "result.partition([some(1)])", "result.collect([false])"]) {
+const validation = run(fs.readFileSync(path.join(__dirname, "validation.rv"), "utf8"));
+assert.equal(validation.status, 0, validation.error || validation.stderr);
+assert.equal(validation.stdout, "value 2\nvalue 5\nerror 9\nwork 5\nrelease 5\nwork 0\nrelease 0\n" +
+    "work 5\nbroken 5\nwork 0\nbroken 0\nvalidation ok\n");
+for (const [expr, expected] of [
+    ["option.unzip(some((2,)))", /expected a tuple with 2 fields/],
+    ["option.collect([1])", /expected option/],
+    ["result.partition([some(1)])", /expected result/],
+    ["result.collect([false])", /expected result/],
+]) {
     const bad = run("use std option; use std result; fn main() { " + expr + "; }");
-    assert.match(bad.error || "", /optional pair|expected option|expected result/, expr);
+    assert.match(bad.error || "", expected, expr);
 }
+const wrong = run(`use std option as opt;
+fn main() {
+    let pair = opt.zip::<text, bool>;
+    let a = pair(some("ready"), some(2));
+}`);
+assert.match(wrong.error, /expected bool, received int/);
 const readings = `struct Reading(text label);
 fn present<T>(option<T> value) -> bool { none() != value }
 fn measure() -> option<Reading> { print("once"); some(Reading("ready")) }
@@ -88,6 +103,9 @@ for (const body of [
     "let a = result.zip_with(missing(), missing(), |a, b| -> Reading { make(a) }); let same = a == a;",
     "let a = result.collect(list<result<Reading>>()); let same = a == a;",
     "let (a, b) = result.partition(list<result<Reading>>()); let same = a == a;",
+    'let same = option.contains(blank(), Reading("x"));',
+    'let same = result.contains(converted(), Reading("x"));',
+    "let same = option.contains(some(blank()), blank());",
     "let same = require_eq(blank());",
 ]) {
     const output = run(declarations + "fn main() { " + body + " }");
