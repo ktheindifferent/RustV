@@ -34,24 +34,28 @@ def recordings():
         ]
 
 
-PROBE = r"""
-use rustv_modules::wav::Playback;
-use std::io::Write;
+def reference(samples, channels, targets, hz):
+    """Choose each output position independently using integer arithmetic."""
+    frames = len(samples) // channels
+    result = []
+    for output in range((frames * hz + 7999) // 8000):
+        frame, fraction = divmod(output * 8000, hz)
+        last = frame + 1 == frames
+        values = []
+        for c in range(min(channels, targets)):
+            i = frame * channels + c
+            value = samples[i]
+            if not last:
+                delta = (samples[i + channels] - value) * fraction
+                value += (abs(delta) // hz) * (-1 if delta < 0 else 1)
+            values.append(value)
+        if channels == 1 and targets > 1:
+            values.append(values[0])
+        result.extend(values + [0] * (targets - len(values)))
+        if last:
+            break
+    return struct.pack(f"<{len(result)}h", *result)
 
-fn main() -> Result<(), String> {
-    let mut sink = std::io::stdout().lock();
-    let mut source = Playback::open(std::env::args_os().nth(1).unwrap().into())?;
-    assert_eq!(source.info().p_rate, 8000);
-    loop {
-        let block = source.block()?;
-        if block.is_empty() { break; }
-        assert!(block.len() <= 4096);
-        for sample in block { sink.write_all(&sample.to_le_bytes()).unwrap(); }
-    }
-    assert!(source.block()?.is_empty());
-    Ok(())
-}
-"""
 
 CLIENT = r"""
 use std audio;
@@ -64,8 +68,7 @@ fn main() -> result<unit> {
 
 def test(work):
     app = work / ("samples" + SUFFIX)
-    probe = work / "probe.rs"
-    probe.write_text(PROBE)
+    probe = ROOT / "tests/audio_output.rs"
     subprocess.run(["rustc", "--edition=2021", "-L", "build", "-L", "build/stdlib-deps",
                     "--extern", "rustv_modules=build/librustv_modules.rlib", probe, "-o", app],
                    check=True, cwd=ROOT, timeout=120)
@@ -74,6 +77,14 @@ def test(work):
         path.write_bytes(raw)
         got = subprocess.check_output([app, path], timeout=15)
         assert got == struct.pack(f"<{len(samples)}h", *samples)
+    for channels, frames in [(1, 0), (1, 1), (1, 4097), (2, 4101), (3, 2733), (2049, 7), (8193, 2)]:
+        samples = [((i * 51323) & 65535) - 32768 for i in range(frames * channels)]
+        raw = struct.pack(f"<{len(samples)}h", *samples)
+        path.write_bytes(wave(fmt(channels=channels), chunk(b"data", raw)))
+        for targets, hz in [(channels, 8000), (1, 3999), (2, 44100), (4, 6000), (2, 96001)]:
+            got = subprocess.check_output([app, path, str(targets), str(hz)], timeout=15)
+            assert got == reference(samples, channels, targets, hz), (channels, frames, targets, hz)
+    print("Checked playback samples, channel mapping and sample rate conversion")
     if sys.platform != "linux":
         return
     config = work / "alsa.conf"

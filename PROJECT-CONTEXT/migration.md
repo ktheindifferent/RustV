@@ -51,13 +51,18 @@ Accept an odd metadata chunk with or without its zero pad. Verify with
 `python3 tests/wav_codec.py` and `python3 tests/wav_read.py`, optionally
 passing installed drivers.
 
-`audio.play_wav` uses `wav::Playback` to feed one continuous source to
-`rodio`. Decode at most 4,096 interleaved samples per block. Preserve the
-unsigned offset for 8-bit PCM and truncation for float playback. These
-differ from rounding and saturation in the PCM16 writer. Run
-`python3 tests/audio.py` to verify signed values, including 24 valid bits
-in 32-bit words, and on Linux playback with a null ALSA device. Keep
-short reads visible even when they occur after the first block.
+The full SDK emits `core/audio.rv` separately for `rustv_audio`.
+`audio.play_wav` reads `wav::Playback` in blocks of 4,096 interleaved
+samples. Keep the unsigned offset for 8-bit PCM and truncation for float
+playback. Carry the fractional position between blocks and across input
+frames wider than a block. Compute differences and products in 64 bits.
+Only device setup, the bounded queue and output use `cpal` in
+`stdlib/audio/lib.rs`. Count `cpal` as a direct dependency now that
+`rodio` is gone. The portable SDK still supports `wav` without a device.
+
+Run `python3 tests/audio.py` for signed samples and comparison with an
+independent resampler via `tests/audio_output.rs`. Linux also exercises
+playback errors after the first block with a null ALSA device.
 
 ### TOML queries
 

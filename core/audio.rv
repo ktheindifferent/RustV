@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The host opens the decoded WAV and the audio device. Interleaving,
+// channel mapping, sample rate conversion and playback order live here.
+use host;
+
+host fn input(path name) -> result<(host.Reader, int, int, int)>;
+host fn block(host.Reader source) -> result<list<i16>>;
+host fn output() -> result<(host.Device, int, int)>;
+host fn write(host.Device device, list<i16> data) -> result<unit>;
+host fn finish(host.Device device) -> result<unit>;
+
+fn _interpolate(i16 first, i16 second, int fraction, int rate) -> i16 {
+    let a = option_unwrap_or(to_i64(first), 0i64);
+    let b = option_unwrap_or(to_i64(second), 0i64);
+    // Rates fit u32. A signed delta times the fractional numerator
+    // needs more than 32 bits even for some common output rates.
+    let n = option_unwrap_or(to_i64(fraction), 0i64);
+    let d = option_unwrap_or(to_i64(rate), 1i64);
+    option_unwrap_or(to_i16(a + (b - a) * n / d), 0i16)
+}
+
+fn play_wav(path path) -> result<unit> {
+    let (source, channels, rate, frames) = input(path)?;
+    let mut data = block(source)?;
+    if frames == 0 { return ok(()); }
+    let (device, targets, hz) = output()?;
+    if hz == 0 || targets == 0 { return err("invalid audio device configuration"); }
+    if channels == targets && rate == hz {
+        while list_len(data) > 0 {
+            write(device, data)?;
+            data = block(source)?;
+        }
+        return finish(device);
+    }
+
+    // Keep two adjacent input frames. The frame cursor and fractional
+    // remainder survive block boundaries without floating-point drift.
+    let mut base = 0;
+    let mut frame = 0;
+    let mut phase = 0;
+    let mut samples = list<i16>();
+    while frame < frames {
+        let start = frame * channels;
+        let last = frame + 1 == frames;
+        let need = if last { start + channels } else { start + channels * 2 };
+        while base + list_len(data) < need {
+            let more = block(source)?;
+            if list_len(more) == 0 { return err("incomplete audio frame"); }
+            if base + list_len(data) <= start {
+                base += list_len(data);
+                data = more;
+            } else {
+                data = data[(start - base)..list_len(data)];
+                base = start;
+                list_extend(data, more);
+            }
+        }
+        for c in 0..targets {
+            // Duplicate mono for stereo. Extra speakers receive silence.
+            let mut value = 0i16;
+            if c < channels || (channels == 1 && c == 1) {
+                let at = start - base + if c < channels { c } else { 0 };
+                value = data[at];
+                if !last && phase != 0 {
+                    value = _interpolate(value, data[at + channels], phase, hz);
+                }
+            }
+            push(samples, value);
+        }
+        if list_len(samples) >= 4096 {
+            write(device, samples)?;
+            samples = list<i16>();
+        }
+        if last { break; }
+        phase += rate;
+        frame += phase / hz;
+        phase %= hz;
+    }
+    // A large downsampling step can skip the final input block. Still
+    // check that the recording contains all declared samples.
+    while base + list_len(data) < frames * channels {
+        base += list_len(data);
+        data = block(source)?;
+        if list_len(data) == 0 { return err("incomplete audio frame"); }
+    }
+    if list_len(samples) > 0 { write(device, samples)?; }
+    finish(device)
+}

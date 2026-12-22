@@ -187,6 +187,10 @@ build/bytes.rs: core/bytes.rv build/rustv0 Makefile
 build/checksum.rs: core/checksum.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
 
+# The full SDK builds audio in a separate crate.
+build/audio.rs: core/audio.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync $<)
+
 # Export one private runtime for synchronous standard library modules.
 NATIVE_CORE := build/csv_index.rs build/glob_walk.rs build/random_stream.rs build/wav.rs
 build/table_summary.rs: core/table_summary.rv build/rustv0 Makefile
@@ -215,7 +219,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-$(SDK_ARTIFACTS) &: $(SDK_INPUTS) build/file_time.rs build/http_retry.rs build/sdl_slices.rs build/bytes.rs build/checksum.rs build/digests.rs build/table_summary.rs $(NATIVE_CORE) $(CORE_MODULES) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+$(SDK_ARTIFACTS) &: $(SDK_INPUTS) build/audio.rs build/file_time.rs build/http_retry.rs build/sdl_slices.rs build/bytes.rs build/checksum.rs build/digests.rs build/table_summary.rs $(NATIVE_CORE) $(CORE_MODULES) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
 	trap 'rm -f "$$started"' EXIT; \
 	python3 tools/build_std.py; \
@@ -570,6 +574,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	build/test-digest-driver
 	build/rustv2 emit-sync --export-runtime core/table_summary.rv -o build/table_summary-stage2.rs
 	cmp build/table_summary.rs build/table_summary-stage2.rs
+	build/rustv2 emit-sync core/audio.rv -o build/audio-stage2.rs
+	cmp build/audio.rs build/audio-stage2.rs
 	@set -eu; for module in $(basename $(notdir $(NATIVE_CORE))); do \
 	    build/rustv2 emit-sync --use-runtime crate::native_core::rustv core/$$module.rv -o build/$$module-stage2.rs; \
 	    cmp build/$$module.rs build/$$module-stage2.rs; \
