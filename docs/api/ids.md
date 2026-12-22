@@ -131,7 +131,7 @@ fn main() -> result<unit> {
 
 ### `ids.nanoid`
 
-Generate a random NanoID with the requested character count from the default alphabet. Valid lengths range from 1 through 65,536.
+Generate a random NanoID from ASCII letters, digits, `_` and `-`. Valid lengths range from 1 through 65,536. Both NanoID functions obtain bytes from the operating system through [`random.bytes`](random.md) and propagate errors from that source.
 
 ### `ids.nanoid_with`
 

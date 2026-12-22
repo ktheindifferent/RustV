@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compile with core/ids.rv so the private source of bytes is controllable.
+use std bytes as octets;
+use std text as utf8;
+
+fn cycle(int count) -> result<bytes> {
+    let mut values = list<int>();
+    for i in 0..count { push(values, i % 256); }
+    ok(option_unwrap_or(octets.from_octets(values), b""))
+}
+
+fn failure(int count) -> result<bytes> {
+    err("random source unavailable")
+}
+
+fn main() -> result<unit> {
+    let mut alphabet = "";
+    for code in 0..128 {
+        text_push_codepoint(alphabet, code);
+        let width = code + 1;
+        if width >= 2 {
+            // Two complete passes through all bytes and one more symbol.
+            // A biased modulo reduction would repeat a partial alphabet.
+            let length = 2 * (256 / width) * width + 1;
+            let id = _nanoid(length, alphabet, cycle)?;
+            if utf8.byte_len(id) != length { return err("wrong identifier length"); }
+            for i in 0..length {
+                if text_byte_at(id, i) != i % width { return err("uneven symbol cycle"); }
+            }
+        }
+    }
+    if let err(message) = _nanoid(42, "ab", failure) {
+        if message == "random source unavailable" { return ok(()); }
+    }
+    err("lost the random source error")
+}

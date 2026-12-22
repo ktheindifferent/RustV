@@ -117,7 +117,7 @@ def module_sources(source, directory):
         yield with_includes(path.read_text(), directory), selected
 
 
-RUSTV_MODULES = ("algorithms", "binary", "collections", "editing", "encoding", "geo", "graph", "grid", "history", "io", "iter", "matrix", "music", "numeric", "option", "parallel", "pcm", "ranges", "resample", "result", "stats", "streams", "task", "test", "tween", "unicode", "url")
+RUSTV_MODULES = ("algorithms", "binary", "collections", "editing", "encoding", "geo", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "option", "parallel", "pcm", "ranges", "resample", "result", "stats", "streams", "task", "test", "tween", "unicode", "url")
 
 
 def rustv_sources():

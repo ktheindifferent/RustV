@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std random;
+use std text as utf8;
+
+fn nanoid(int length) -> result<text> {
+    nanoid_with(length, "_-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+}
+
+fn nanoid_with(int length, text alphabet) -> result<text> {
+    _nanoid(length, alphabet, random.bytes)
+}
+
+fn _nanoid(int length, text alphabet, fn(int) -> result<bytes> draw) -> result<text> {
+    if length == 0 || length > 65536 {
+        return err("NanoID length must be between 1 and 65536");
+    }
+    let width = utf8.byte_len(alphabet);
+    if width < 2 || width > 128 {
+        return err("NanoID requires between 2 and 128 distinct ASCII characters");
+    }
+    let mut seen = set<int>();
+    for i in 0..width {
+        let symbol = text_byte_at(alphabet, i);
+        if symbol > 127 {
+            return err("NanoID requires between 2 and 128 distinct ASCII characters");
+        }
+        set_insert(seen, symbol);
+    }
+    if set_len(seen) != width { return err("duplicate NanoID alphabet character"); }
+
+    // Accept only whole cycles of the alphabet, so each symbol has
+    // exactly the same number of possible byte values.
+    let limit = 256 - 256 % width;
+    let mut remaining = length;
+    let mut out = "";
+    while remaining > 0 {
+        let count = if limit == 256 { remaining } else { remaining * 256 / limit + 16 };
+        let data = draw(count)?;
+        for i in 0..count {
+            let value = byte_at(data, i);
+            if value < limit {
+                text_push_codepoint(out, text_byte_at(alphabet, value % width));
+                remaining -= 1;
+                if remaining == 0 { break; }
+            }
+        }
+    }
+    ok(out)
+}

@@ -91,34 +91,13 @@ pub async fn rv_object_from_bytes(bytes: Arc<[u8]>) -> Result<ObjectId, String> 
     Ok(ObjectId::from_bytes(array))
 }
 
-fn checked_length(length: u64) -> Result<usize, String> {
-    if !(1..=65536).contains(&length) {
-        return Err("NanoID length must be between 1 and 65536".into());
-    }
-    Ok(length as usize)
+mod generated {
+    #![allow(unused_braces, unused_parens, non_snake_case)]
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/ids.rs"));
 }
-
-pub async fn rv_nanoid(length: u64) -> Result<String, String> {
-    let length = checked_length(length)?;
-    Ok(nanoid::nanoid!(length))
-}
-
-pub async fn rv_nanoid_with(length: u64, alphabet: String) -> Result<String, String> {
-    let length = checked_length(length)?;
-    // This generator counts output bytes. Multibyte characters may skip
-    // the requested length and prevent it from ever finishing.
-    if !(2..=128).contains(&alphabet.len()) || !alphabet.is_ascii() {
-        return Err("NanoID requires between 2 and 128 distinct ASCII characters".into());
-    }
-    let mut seen = [false; 128];
-    for byte in alphabet.bytes() {
-        if std::mem::replace(&mut seen[byte as usize], true) {
-            return Err("duplicate NanoID alphabet character".into());
-        }
-    }
-    let symbols: Vec<char> = alphabet.chars().collect();
-    Ok(nanoid::nanoid!(length, &symbols))
-}
+pub use generated::{rv_nanoid, rv_nanoid_with};
 
 pub async fn rv_cuid1() -> Result<String, String> {
     // cuid 2 returns a string directly. Keep the RustV result<text> API.

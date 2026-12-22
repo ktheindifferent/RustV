@@ -68,6 +68,8 @@
 
 ### Changed
 
+- [NanoIDs](docs/api/ids.md) use RustV for alphabet validation and uniform sampling from operating system random bytes. Rust hosts importing the removed `nanoid` crate should declare it in their own Cargo manifests.
+
 - RustV now schedules `stats.describe` batches in selection order and defines the fallback for `task.cpu_count`. The host reports process parallelism through the system runtime. The standard library no longer imports `crossbeam-channel` directly and no longer bundles the `num_cpus` and `threadpool` crates. Native Rust hosts using those two crates can declare them in their Cargo manifests.
 
 - Native project packs can include the development dependencies for

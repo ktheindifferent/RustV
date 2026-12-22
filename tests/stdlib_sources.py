@@ -25,6 +25,7 @@ def main():
     assert {"encoding.base64", "encoding.hex"} <= set(functions["encoding"]["rustv"])
     assert "csv.row" in functions["csv"]["rustv"]
     assert "csv.open" in functions["csv"]["other"]
+    assert {"ids.nanoid", "ids.nanoid_with"} <= set(functions["ids"]["rustv"])
     assert "stats.describe" in functions["stats"]["rustv"]
     assert "task.cpu_count" in functions["task"]["rustv"]
     assert not functions["binary"]["other"]
