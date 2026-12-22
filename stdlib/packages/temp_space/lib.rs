@@ -64,6 +64,7 @@ fn create_directory() -> Result<Directory, String> {
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
+    // On identity-capture failure, leave the unverified path rather than deleting it.
     let mut owned = builder
         .disable_cleanup(true)
         .tempdir()
@@ -74,6 +75,7 @@ fn create_directory() -> Result<Directory, String> {
 }
 
 fn create_file() -> Result<File, String> {
+    // On identity-capture failure, leave the unverified path rather than deleting it.
     let mut owned = tempfile::Builder::new()
         .disable_cleanup(true)
         .tempfile()

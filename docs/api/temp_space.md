@@ -5,6 +5,8 @@ Import `use sdk temp_space;` in a full SDK or a portable SDK built with `--packa
 Before cleanup, RustV checks that the original entry still occupies the path and
 that the path is not a symbolic link or Windows reparse point. If verification
 fails, cleanup is skipped; a renamed original must be removed separately.
+If creation cannot capture an identity, it returns an error and may leave the
+new entry behind rather than delete an unverified path.
 This check is not atomic with deletion. Do not concurrently rename or replace
 entries while their last handle is being dropped.
 
