@@ -135,7 +135,7 @@ full-only. Check `tests/capabilities.py` for target behavior and
 
 ## Portable archives
 
-`tools/sdk_archive.py` streams sorted regular files into ZIP and gzip-compressed tar archives. Keep executable modes on Unix, include full payloads for hard-linked inputs and normalize timestamps in both the container and members. The Lantern inventory pins the final compressed bytes. Run `python3 tests/release_archives.py` to compare different source roots and file times with the same compressor. Two independently compiled SDKs can have different inputs.
+`tools/sdk_archive.py` streams sorted regular files into ZIP and gzip-compressed tar archives. Keep executable modes on Unix, include full payloads for hard-linked inputs and normalize timestamps in both the container and members. Each optional component inventory pins the final compressed bytes. Test the full distribution step, including its private staging directory and pin installation. Run `python3 tests/release_archives.py` to compare different source roots and file times with the same compressor. Two independently compiled SDKs can have different inputs.
 
 ## Data libraries in portable releases
 

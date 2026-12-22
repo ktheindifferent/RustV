@@ -7,11 +7,12 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+from unittest.mock import patch
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "tools"))
 import sdk_archive
-from sdk_component import package
+from sdk_component import distribute, package
 from package_portable_release import archive_kit, sha256
 
 fixture = {"bin/rustv": b"#!/bin/sh\n", "bin/rustv.exe": b"MZ" + bytes(range(256)) * 500,
@@ -95,14 +96,24 @@ with tempfile.TemporaryDirectory(prefix="RustV archive inputs ") as temp:
 
         # Check each optional archive before replacing the clean base kit.
         root = dist / "input"
+        root.mkdir()
         pins = root / "components"
-        pins.mkdir(parents=True)
+
+        def assemble(kit, host, stage, work):
+            assert kit == root and host == target and stage.parent == work
+            (stage / "VERSION").write_bytes(b"test")
+            (stage / "library.rlib").write_bytes(b"test library")
+
         lines = []
         for component in ("http", "lantern"):
             name = f"rustv-{platform}-{component}.tar.gz"
-            (dist / name).write_bytes((one / "extra.tar.gz").read_bytes())
+            # Exercise the complete distribution step with a tiny fixture.
+            with patch("sdk_component.inspect_kit") as inspect:
+                distribute(root, target, dist, component, assemble)
+                inspect.assert_called_once_with(root, target)
             lines.append(f"{sha256(dist / name)}  {name}")
-            (pins / f"{component}.sha256").write_text(lines[-1] + "\n")
+            inventory = (pins / f"{component}.sha256").read_text().splitlines()
+            assert inventory[0] == lines[-1] and len(inventory) == 3
         archive_kit(root, reference, target, dist)
         published = sha256(kit)
         assert (dist / "SHA256SUMS").read_text().splitlines() == [f"{published}  {kit.name}", *lines]
@@ -121,4 +132,4 @@ with tempfile.TemporaryDirectory(prefix="RustV archive inputs ") as temp:
             pass
         else:
             raise AssertionError(f"accepted unsafe or duplicate path {bad}")
-    print("Repeated tar.gz, ZIP, Lantern inventories, regular file modes and payloads passed")
+    print("Repeated tar.gz, ZIP, component builds and inventories, regular file modes and payloads passed")

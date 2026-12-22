@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Create separately downloadable targets pinned by the native portable kit."""
 
+from pathlib import Path
 import shutil
 import tempfile
 
