@@ -2,94 +2,18 @@
 //! Ordered TOML documents, reusable paths, and copy-on-write edits.
 //! JSON text streams directly out of the original tree so key order, dates
 //! and signed integers survive without converting through a sorted map.
-use super::inline;
-use nom::{
-    branch::alt,
-    bytes::complete::{escaped, is_not, take_while1},
-    character::complete::{anychar, char as ch, digit1},
-    combinator::{map, map_res, opt, recognize},
-    sequence::delimited,
-    IResult,
-};
+use super::{inline, queries::rv__Step as Step, Query};
 use serde::ser::{Serialize, Serializer};
 use std::sync::Arc;
-use toml_edit::{DocumentMut, InlineTable, Item, Key, Table, Value};
+use toml_edit::{DocumentMut, InlineTable, Item, Table, Value};
 
 #[derive(Clone)]
 pub struct Document(Arc<DocumentMut>);
 
-#[derive(Clone)]
-pub struct Query(Arc<Vec<Step>>);
-
-#[derive(Clone)]
-enum Step {
-    Name(String),
-    Index(usize),
-}
-
-// Stay within the TOML parser's default nesting limit when creating tables.
-const MAX_DEPTH: usize = 128;
-
-fn name(input: &str) -> IResult<&str, Step> {
-    let bare = take_while1(|c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
-    let quoted = recognize(delimited(
-        ch('"'),
-        opt(escaped(is_not("\\\""), '\\', anychar)),
-        ch('"'),
-    ));
-    let literal = recognize(delimited(ch('\''), opt(is_not("'")), ch('\'')));
-    map_res(alt((bare, quoted, literal)), |raw: &str| {
-        raw.parse::<Key>()
-            .map(|key| Step::Name(key.get().to_owned()))
-    })(input)
-}
-
-fn index(input: &str) -> IResult<&str, Step> {
-    map(
-        delimited(ch('['), map_res(digit1, str::parse::<usize>), ch(']')),
-        Step::Index,
-    )(input)
-}
-
-pub async fn rv_query(path: String) -> Result<Query, String> {
-    if path == "." {
-        return Ok(Query(Arc::default()));
+impl Query {
+    fn steps(&self) -> &[Step] {
+        self.p_steps.as_slice()
     }
-    let syntax = |_| format!("syntax error in query: {path}");
-    let (mut tail, first) = name(&path).map_err(syntax)?;
-    let mut steps = vec![first];
-    while !tail.is_empty() {
-        if steps.len() == MAX_DEPTH {
-            return Err(format!("TOML query exceeds {MAX_DEPTH} steps"));
-        }
-        let (next, step) = match tail.strip_prefix('.') {
-            Some(key) => name(key),
-            None => index(tail),
-        }
-        .map_err(syntax)?;
-        steps.push(step);
-        tail = next;
-    }
-    Ok(Query(Arc::new(steps)))
-}
-
-fn extend(mut query: Query, step: Step) -> Result<Query, String> {
-    if query.0.len() == MAX_DEPTH {
-        return Err(format!("TOML query exceeds {MAX_DEPTH} steps"));
-    }
-    Arc::make_mut(&mut query.0).push(step);
-    Ok(query)
-}
-
-pub async fn rv_key(query: Query, key: String) -> Result<Query, String> {
-    extend(query, Step::Name(key))
-}
-
-pub async fn rv_index(query: Query, index: u64) -> Result<Query, String> {
-    extend(
-        query,
-        Step::Index(usize::try_from(index).map_err(|e| e.to_string())?),
-    )
 }
 
 pub async fn rv_document(source: String) -> Result<Document, String> {
@@ -105,11 +29,11 @@ pub async fn rv_render(doc: Document) -> String {
 
 fn find<'a>(doc: &'a Document, query: &Query) -> Option<&'a Item> {
     query
-        .0
+        .steps()
         .iter()
         .try_fold(doc.0.as_item(), |item, step| match step {
-            Step::Name(key) => item.get(key.as_str()),
-            Step::Index(i) => item.get(*i),
+            Step::v_Name(key) => item.get(key.as_str()),
+            Step::v_Index(i) => item.get(*i as usize),
         })
 }
 
@@ -157,9 +81,9 @@ pub async fn rv_get_json(doc: Document, query: Query) -> Result<Option<String>, 
 /// indexed array keeps just the selected element, including nested tables.
 pub async fn rv_fragment(mut doc: Document, query: Query) -> Option<String> {
     let mut item = Arc::make_mut(&mut doc.0).as_item_mut();
-    for step in query.0.iter() {
+    for step in query.steps().iter() {
         match step {
-            Step::Name(key) => {
+            Step::v_Name(key) => {
                 match item {
                     Item::Table(t) => t.retain(|k, _| k == key),
                     Item::Value(Value::InlineTable(t)) => t.retain(|k, _| k == key),
@@ -169,7 +93,7 @@ pub async fn rv_fragment(mut doc: Document, query: Query) -> Option<String> {
                 item.get(key.as_str())?;
                 item = item.get_mut(key.as_str())?;
             }
-            Step::Index(index) => {
+            Step::v_Index(index) => {
                 let mut i = 0..;
                 match item {
                     Item::ArrayOfTables(a) => a.retain(|_| i.next() == Some(*index)),
@@ -184,24 +108,26 @@ pub async fn rv_fragment(mut doc: Document, query: Query) -> Option<String> {
 }
 
 fn set(mut doc: Document, query: Query, mut value: Value) -> Result<Document, String> {
-    if query.0.is_empty() {
+    if query.steps().is_empty() {
         return Err("cannot replace a TOML document with a value".into());
     }
     let mut item = Arc::make_mut(&mut doc.0).as_item_mut();
     let mut is_inline = false;
-    for (depth, step) in query.0.iter().enumerate() {
+    for (depth, step) in query.steps().iter().enumerate() {
         match step {
-            Step::Index(i) => {
+            Step::v_Index(i) => {
                 if item.is_array() {
                     is_inline = true;
                 } else if !item.is_array_of_tables() {
                     return Err("numeric index into non-array".into());
-                } else if depth + 1 == query.0.len() {
+                } else if depth + 1 == query.steps().len() {
                     return Err("an array of tables requires a table at this index".into());
                 }
-                item = item.get_mut(*i).ok_or("array index out of bounds")?;
+                item = item
+                    .get_mut(*i as usize)
+                    .ok_or("array index out of bounds")?;
             }
-            Step::Name(key) => {
+            Step::v_Name(key) => {
                 if item.is_inline_table() {
                     is_inline = true;
                 } else if !item.is_table() {
@@ -240,7 +166,7 @@ pub async fn rv_set_json(
 /// container and never create holes in an array.
 pub async fn rv_remove(mut doc: Document, query: Query) -> Result<Document, String> {
     let (last, parents) = query
-        .0
+        .steps()
         .split_last()
         .ok_or("cannot remove the document root")?;
     if find(&doc, &query).is_none() {
@@ -249,23 +175,23 @@ pub async fn rv_remove(mut doc: Document, query: Query) -> Result<Document, Stri
     let mut item = Arc::make_mut(&mut doc.0).as_item_mut();
     for step in parents {
         item = match step {
-            Step::Name(key) => item.get_mut(key.as_str()),
-            Step::Index(index) => item.get_mut(*index),
+            Step::v_Name(key) => item.get_mut(key.as_str()),
+            Step::v_Index(index) => item.get_mut(*index as usize),
         }
         .ok_or("invalid TOML path")?;
     }
     match last {
-        Step::Name(key) => {
+        Step::v_Name(key) => {
             item.as_table_like_mut()
                 .ok_or("expected a TOML table")?
                 .remove(key);
         }
-        Step::Index(i) => match item {
+        Step::v_Index(i) => match item {
             Item::ArrayOfTables(a) => {
-                a.remove(*i);
+                a.remove(*i as usize);
             }
             Item::Value(Value::Array(a)) => {
-                a.remove(*i);
+                a.remove(*i as usize);
             }
             _ => return Err("numeric index into non-array".into()),
         },

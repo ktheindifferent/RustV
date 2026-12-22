@@ -64,7 +64,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary collections csv cuid editing encoding geo glob graph grid history ids io iter matrix music numeric object_id option parallel pcm ranges resample result stats stats_table streams task terminal test time tween unicode url uuid uuid_native))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary collections csv cuid editing encoding geo glob graph grid history ids io iter matrix music numeric object_id option parallel pcm ranges resample result stats stats_table streams task terminal test time toml tween unicode url uuid uuid_native))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -269,7 +269,7 @@ docs-toolchain:
 
 WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,cli.rs color.rs csv_format.rs decimal.rs docopt.rs hash.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_draw.rs sdl_index.rs sdl_pixels.rs sdl_stamp.rs stats.rs stats_series.rs storage.rs toml.rs toml_document.rs uuid.rs) bootstrap/texture.rs
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs byte_runs.rs byte_segments.rs ip.rs) build/grid.rs
-WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs
+WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/toml.rs
 build/light_pass.rs: core/light_pass.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
 
@@ -427,6 +427,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/stats_table.rs build/stats_table-stage2.rs
 	build/rustv2 emit-module core/terminal.rv -o build/terminal-stage2.rs
 	cmp build/terminal.rs build/terminal-stage2.rs
+	build/rustv2 emit-module core/toml.rv -o build/toml-stage2.rs
+	cmp build/toml.rs build/toml-stage2.rs
 	build/rustv2 emit-module core/test.rv -o build/test-stage2.rs
 	cmp build/test.rs build/test-stage2.rs
 	build/rustv2 emit-module core/grid.rv -o build/grid-stage2.rs
@@ -819,10 +821,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	timeout 20 build/test-ids-seed
 	build/rustv1 build tests/identifiers.rv -o build/test-ids
 	timeout 20 build/test-ids
-	build/rustv0 build tests/toml_document.rv -o build/test-toml-seed
-	build/test-toml-seed
-	build/rustv1 build tests/toml_document.rv -o build/test-toml
-	build/test-toml
+	python3 tests/toml_queries.py
 	build/rustv1 build examples/toml_query.rv -o build/toml-query
 	build/toml-query > build/toml-query.actual
 	printf 'demo\n# settings\n[app]\nname = "Lantern" # shown in the window\n' | cmp - build/toml-query.actual

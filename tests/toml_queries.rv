@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std toml;
+use std text;
+
+fn main() -> result<unit> {
+    let doc = toml.document("[group]\n'a.b' = [{ 'λ' = 'one' }, { 'λ' = 'two' }]\n'' = 'empty'\n")?;
+    let group = toml.query("group")?;
+    let items = toml.key(group, "a.b")?;
+    let first = toml.key(toml.index(items, 0)?, "λ")?;
+    let second = toml.query("group.\"a\\x2eb\"[001].\"\\u03bb\"")?;
+    if toml.get_text(doc, first) != some("one") || toml.get_text(doc, second) != some("two") ||
+        toml.get_text(doc, toml.query("group.'a.b'[0].'λ'")?) != some("one") ||
+        toml.get_text(doc, toml.query("group.''")?) != some("empty") {
+        return err("query components");
+    }
+    if toml.get_text(doc, group) != none() || toml.get_text(doc, items) != none() {
+        return err("query prefixes changed");
+    }
+    let value = toml.set_text(doc, second, "updated")?;
+    if toml.get_text(doc, second) != some("two") || toml.get_text(value, second) != some("updated") ||
+        toml.get_text(toml.remove(value, second)?, second) != none() {
+        return err("document snapshots");
+    }
+    for bad in ["a.", "a.[0]", "a[]", "a[-1]", "a[+1]", "a[1]x", "a[18446744073709551616]",
+                "a..b", "'a", "a.\"\\x0\"", "\"\\uD800\"", "\"\\U00110000\"", "λ"] {
+        let err(reason) = toml.query(bad) else { return err("invalid path accepted"); };
+        if reason != f"syntax error in query: {bad}" { return err(reason); }
+    }
+    let full = "x" + text.repeat(".y", 127);
+    let limit = toml.query(full)?;
+    if is_ok(toml.query(full + ".")) || is_ok(toml.key(limit, "z")) || is_ok(toml.index(limit, 0)) {
+        return err("step limit");
+    }
+    ok(())
+}

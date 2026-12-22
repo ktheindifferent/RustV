@@ -73,7 +73,12 @@ Parse an editable snapshot that retains key order, comments and whitespace. Synt
 
 ### `toml.query`
 
-Parse a reusable path with dotted keys and bracketed indices. A single dot selects the root. Invalid syntax and paths longer than 128 steps return errors.
+Parse a reusable path with dotted keys and bracketed indices. A single dot
+selects the root. Quote keys that contain dots or brackets. For example,
+`server.'host.names'[0]` selects the first item in the `host.names` array.
+Double-quoted keys support TOML escapes. Single-quoted keys preserve
+backslashes. Invalid syntax and paths longer than 128 steps return errors.
+Indexes must fit the target, up to 4,294,967,295 in the browser playground.
 
 ### `toml.key`
 

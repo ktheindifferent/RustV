@@ -42,6 +42,8 @@ def main():
     assert "task.cpu_count" in functions["task"]["rustv"]
     assert len(functions["terminal"]["rustv"]) == 6 and not functions["terminal"]["other"]
     assert not any(item["name"] in {"terminal.Colors", "terminal.Size"} for item in api)
+    assert functions["toml"]["rustv"] == ["toml.index", "toml.key", "toml.query"]
+    assert not any(item["name"] == "toml.Query" for item in api)
     assert not functions["binary"]["other"]
     print(f"Checked source attribution for {len(catalog)} functions in {len(functions)} std modules")
 

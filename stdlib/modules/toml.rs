@@ -1,11 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use serde::{de::DeserializeOwned, Serialize};
 
+#[allow(unused, nonstandard_style)]
+mod queries {
+    use crate as rustv_modules;
+    #[cfg(target_family = "wasm")]
+    use crate::*;
+    #[cfg(not(target_family = "wasm"))]
+    use rustv_std::prelude::*;
+
+    mod host {
+        pub(super) async fn rv_index_limit() -> u64 {
+            usize::MAX as u64
+        }
+    }
+
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/toml.rs"));
+}
+pub type Query = queries::rv_Query;
+pub use queries::{rv_index, rv_key, rv_query};
+
 #[path = "toml_document.rs"]
 mod document;
 pub use document::{
-    rv_document, rv_fragment, rv_get_json, rv_get_text, rv_index, rv_key, rv_query, rv_remove,
-    rv_render, rv_set_json, rv_set_text, Document, Query,
+    rv_document, rv_fragment, rv_get_json, rv_get_text, rv_remove, rv_render, rv_set_json,
+    rv_set_text, Document,
 };
 
 pub async fn rv_parse(source: String) -> Result<serde_json::Value, String> {

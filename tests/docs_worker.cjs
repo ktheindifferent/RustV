@@ -44,6 +44,20 @@ const run = (source, args = [], stdin = "") => execute({binary, source, args, st
     assert.equal(checked.status, 0, checked.error || checked.stderr);
 }
 {
+    const checked = run(fs.readFileSync(path.join(__dirname, "toml_queries.rv"), "utf8"));
+    assert.equal(checked.status, 0, checked.error || checked.stderr);
+    const limits = run(`use std toml;
+        fn main() -> result<unit> {
+            let root = toml.query(".")?;
+            if is_ok(toml.index(root, 4294967296)) || is_ok(toml.query("a[4294967296]")) {
+                return err("index too large for a browser document");
+            }
+            let last = toml.query("a[4294967295]")?;
+            ok(())
+        }`);
+    assert.equal(limits.status, 0, limits.error || limits.stderr);
+}
+{
     const checked = run(fs.readFileSync(path.join(__dirname, "interpolation.rv"), "utf8"));
     assert.equal(checked.stdout, "mark 2\nmark 3\n{雪} 8/9 4 6\n", checked.error || checked.stderr);
 }
