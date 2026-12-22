@@ -19,21 +19,22 @@ def write_notices(compiled, package_dir="playground"):
     digests = {(item["name"], item["version"]): item["checksum"]
                for item in packages if "checksum" in item}
     texts, entries = {}, []
-    pin = tomllib.loads((ROOT / "stdlib/sdl.lock").read_text())
-    notice = add_text(texts, (ROOT / "stdlib/sdl/LICENSE.txt").read_text())
-    entries.append(f"RustV-SDL, an independent port of SDL {pin['sdl']}    Zlib\n"
-                   f"https://github.com/libsdl-org/SDL/tree/{pin['upstream']}\n"
-                   f"Downstream revision {pin['revision']}\nLICENSE.txt [{notice}]")
-    notice = add_text(texts, (ROOT / "stdlib/sdl/LICENSE.rotate.txt").read_text())
-    entries.append("RustV-SDL rotation, adapted from SDL_gfx by Andreas Schiffler    Zlib\n"
-                   f"LICENSE.rotate.txt [{notice}]")
-    notice = add_text(texts, (ROOT / "stdlib/sdl/LICENSE.yuv2rgb.txt").read_text())
-    entries.append("RustV-SDL video decoding, adapted from yuv2rgb by Adrien Descamps    BSD-3-Clause\n"
-                   f"LICENSE.yuv2rgb.txt [{notice}]")
-    font = add_text(texts, (ROOT / "docs/assets/fonts/NotoSansMono-LICENSE.txt").read_text())
-    entries.append("LanternEngine pixel font and interface glyphs\n"
-                   f"Noto Sans Mono    SIL Open Font License 1.1\n"
-                   f"noto-sans-mono-bitmap 0.3.2    MIT\nNotoSansMono-LICENSE.txt [{font}]")
+    if package_dir != "web/console":
+        pin = tomllib.loads((ROOT / "stdlib/sdl.lock").read_text())
+        notice = add_text(texts, (ROOT / "stdlib/sdl/LICENSE.txt").read_text())
+        entries.append(f"RustV-SDL, an independent port of SDL {pin['sdl']}    Zlib\n"
+                       f"https://github.com/libsdl-org/SDL/tree/{pin['upstream']}\n"
+                       f"Downstream revision {pin['revision']}\nLICENSE.txt [{notice}]")
+        notice = add_text(texts, (ROOT / "stdlib/sdl/LICENSE.rotate.txt").read_text())
+        entries.append("RustV-SDL rotation, adapted from SDL_gfx by Andreas Schiffler    Zlib\n"
+                       f"LICENSE.rotate.txt [{notice}]")
+        notice = add_text(texts, (ROOT / "stdlib/sdl/LICENSE.yuv2rgb.txt").read_text())
+        entries.append("RustV-SDL video decoding, adapted from yuv2rgb by Adrien Descamps    BSD-3-Clause\n"
+                       f"LICENSE.yuv2rgb.txt [{notice}]")
+        font = add_text(texts, (ROOT / "docs/assets/fonts/NotoSansMono-LICENSE.txt").read_text())
+        entries.append("LanternEngine pixel font and interface glyphs\n"
+                       f"Noto Sans Mono    SIL Open Font License 1.1\n"
+                       f"noto-sans-mono-bitmap 0.3.2    MIT\nNotoSansMono-LICENSE.txt [{font}]")
     for package in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
         if not package["source"]:
             continue
@@ -77,7 +78,8 @@ def write_notices(compiled, package_dir="playground"):
         if path.exists():
             key = add_text(texts, path.read_text())
             rust.append(f"{license} [{key}]")
-    title = "RustV compiled Lantern game" if package_dir == "web" else "RustV playground"
+    title = {"web": "RustV compiled Lantern game", "web/console": "RustV compiled console"}.get(
+        package_dir, "RustV playground")
     output = [title + " build dependencies", "\n".join(rust), *entries,
               "License and attribution texts", *(f"[{key}]\n{body}" for key, body in texts.items())]
     (compiled / "third-party.txt").write_text("\n\n".join(output) + "\n")

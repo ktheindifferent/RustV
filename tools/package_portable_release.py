@@ -141,6 +141,7 @@ The offline player and Lantern core are ready. Run {binary} sdk list
 to check for optional native windows, audio and compiled web exports.
 Add them with {binary} sdk add lantern, or use --from DIRECTORY with
 the matching Lantern archive. Then try {binary} package --compiled song.
+Use {binary} sdk add console to compile text programs with web --console.
 Use {binary} sdk add http for the optional HTTP and HTTPS client.
 
 RustV uses GPL-3.0-only. See LICENSE and licenses/ for the locked packages

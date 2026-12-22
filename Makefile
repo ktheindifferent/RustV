@@ -55,7 +55,7 @@ SDK_INPUTS := $(RUNTIME_SOURCES) $(wildcard ports/gitbox/storage/*.rs stdlib/pac
               native/Cargo.toml stdlib/Cargo.toml stdlib/Cargo.lock stdlib/modules/lfs_sync.sh stdlib/modules/lfs_ssh.py stdlib/modules/desktop.py stdlib/modules/desktop_tray.py tools/build_std.py tools/prepare_libgit2.py $(wildcard tools/patches/libgit2-*.patch)
 
 RUST_HOST := $(shell rustc -vV | sed -n 's/^host: //p')
-VENDOR_INPUTS := tools/vendor_sdk.py stdlib/Cargo.lock tools/rust-import/Cargo.lock playground/Cargo.lock \
+VENDOR_INPUTS := tools/vendor_sdk.py web/console/Cargo.lock stdlib/Cargo.lock tools/rust-import/Cargo.lock playground/Cargo.lock \
                  tools/portable-driver/Cargo.lock ports/gitbox/compat/Cargo.lock stdlib/vendor/graphics.lock stdlib/vendor/crates.txt stdlib/vendor/retired.sha256 \
                  $(wildcard stdlib/vendor/receipts.sha256 stdlib/vendor/*.crate)
 IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.toml tools/rust-import/Cargo.lock bootstrap/json.rs

@@ -210,8 +210,8 @@ No canvas or `use lantern` import is required.
 | Output | Command | Requirement |
 | --- | --- | --- |
 | Standalone HTML with source | `rustv web --console --playground report.rv -o report.html` | Portable SDK and matching offline manual |
-| Standalone HTML with compiled code | `rustv web --console report.rv -o report.html` | [Compiled web target](portable-sdk.md#add-lantern-to-a-release-kit) |
-| WebAssembly module | `rustv web --console report.rv -o report.wasm` | Compiled web target and a host for the module |
+| Standalone HTML with compiled code | `rustv web --console report.rv -o report.html` | [Console or Lantern component](portable-sdk.md#compile-console-programs-for-the-web) |
+| WebAssembly module | `rustv web --console report.rv -o report.wasm` | [Console or Lantern component](portable-sdk.md#compile-console-programs-for-the-web) and a host for the module |
 
 For HTML, arguments after `--` are the initial values. For instance,
 `rustv web --console --playground examples/word_count.rv -o words.html -- "pear apple pear"`

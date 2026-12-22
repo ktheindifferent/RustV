@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! A Worker owns the whole WebAssembly instance. Each message polls the
 //! program once, ending at the next frame boundary or at program exit.
+#[cfg(not(feature = "console-only"))]
 use super::replay_format::{Step, BUTTONS, BYTE_LIMIT};
+#[cfg(feature = "console-only")]
+const BYTE_LIMIT: usize = 2 * 1024 * 1024;
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -47,6 +50,7 @@ struct Response {
     file: Option<(String, usize)>,
     segment: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg(not(feature = "console-only"))]
     recorded: Option<Step>,
     #[serde(skip_serializing_if = "Option::is_none")]
     saves: Option<crate::storage::Saves>,
@@ -64,13 +68,18 @@ struct Response {
 struct Browser {
     bytes: Vec<u8>,
     reply: Response,
+    #[cfg(not(feature = "console-only"))]
     audio: Vec<f32>,
     file: Option<Arc<[u8]>>,
+    #[cfg(not(feature = "console-only"))]
     image: Option<FrameCapture>,
+    #[cfg(not(feature = "console-only"))]
     drawing: Option<rv_Frame>,
     options: Options,
     consumed: usize,
+    #[cfg(not(feature = "console-only"))]
     input: Option<Step>,
+    #[cfg(not(feature = "console-only"))]
     running: bool,
     printed: usize,
 }
@@ -162,6 +171,7 @@ pub fn message() -> *const u8 {
     STATE.with_borrow(|b| b.bytes.as_ptr())
 }
 
+#[cfg(not(feature = "console-only"))]
 pub fn pixels() -> *const u8 {
     STATE.with_borrow(|b| {
         b.image
@@ -170,6 +180,7 @@ pub fn pixels() -> *const u8 {
     })
 }
 
+#[cfg(not(feature = "console-only"))]
 pub fn samples() -> *const f32 {
     STATE.with_borrow(|b| b.audio.as_ptr())
 }
@@ -217,9 +228,11 @@ pub fn start<T: WebExit>(main: impl Future<Output = T> + 'static, console: bool)
     let invalid_saves = !crate::storage::restore(saves.as_deref());
     STATE.replace(Browser {
         options,
+        #[cfg(not(feature = "console-only"))]
         input: Some(Step::default()),
         reply: Response {
             console,
+            #[cfg(not(feature = "console-only"))]
             buttons: (!console).then_some(&BUTTONS),
             invalid_saves,
             ..Response::default()
@@ -230,6 +243,7 @@ pub fn start<T: WebExit>(main: impl Future<Output = T> + 'static, console: bool)
     advance()
 }
 
+#[cfg(not(feature = "console-only"))]
 pub fn step() -> usize {
     let input = STATE.with_borrow(|b| serde_json::from_slice::<Step>(&b.bytes));
     let input = match input {
@@ -245,6 +259,7 @@ pub fn step() -> usize {
 
 // A still can be produced by a helper, and later drawings can change it
 // through a cloned handle. Take the pixels only once, when main returns.
+#[cfg(not(feature = "console-only"))]
 pub(super) fn remember(frame: &rv_Frame, drawn: bool) {
     STATE.with_borrow_mut(|b| {
         if !b.running && b.drawing.as_ref().is_none_or(|old| drawn && !Arc::ptr_eq(&old.0, &frame.0)) {
@@ -261,6 +276,9 @@ fn finish(result: Result<u8, String>) -> Result<u8, String> {
         }
         other => other?,
     };
+    #[cfg(feature = "console-only")]
+    return Ok(status);
+    #[cfg(not(feature = "console-only"))]
     STATE.with_borrow_mut(|b| {
         if !b.running && !b.reply.console {
             if b.options.record || b.options.replay.is_some() {
@@ -316,6 +334,7 @@ fn respond(result: Result<Option<u8>, String>) -> usize {
     })
 }
 
+#[cfg(not(feature = "console-only"))]
 pub async fn rv_run<S, F>(window: rv_Window, mut state: S, mut callback: F) -> Result<(), String>
 where
     F: AsyncFnMut(rv_Frame, rv_Input, S) -> Result<Option<S>, String>,

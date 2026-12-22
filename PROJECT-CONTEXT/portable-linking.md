@@ -111,6 +111,27 @@ or more targets, also run `python3 tests/multi_target.py KIT` and
 do not prove that an executable runs on another system. Cross-check on
 the destination platform before shipping.
 
+## Standalone console WebAssembly
+
+After preparing a native portable release kit, run
+`python3 tools/build_console_component.py build/kit HOST --output build/dist`
+before staging Lantern. The independent `web/console/Cargo.toml` and lock
+reuse `web/lib.rs` and the same argument, stream and status handling in
+`web/game.rs`. Keep the text build free of LanternEngine and graphics
+dependencies. The compiler selects the component after resolving imports
+in every file. A Lantern, color, raster or SDL import selects the full web
+target. Standalone HTML and raw Wasm use the same module.
+
+`python3 tests/console_component.py build/kit build/dist` installs the
+console on a clean disposable kit and compares the word counter against
+native execution. Run `node tests/web_console.cjs build/kit/rustv1
+--compiled --browser` with the offline manual built to exercise both
+browsers. On Linux x86-64 with Rust 1.100.1 the component download was
+45,857,432 bytes and the word counter yielded 156,924 bytes of Wasm,
+376,236 bytes of HTML including arguments and 5,339,160 bytes for the
+native executable. Compare sizes per build. The installer suite exercises
+graphical exports and the complete language fixtures after adding Lantern.
+
 ## Optional HTTP client
 
 Use `python3 tools/build_http_component.py build/kit HOST --output build/dist`

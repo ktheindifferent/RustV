@@ -8,6 +8,8 @@
 
 ### Added
 
+- Use [`rustv sdk add console`](docs/portable-sdk.md#compile-console-programs-for-the-web) to compile text programs to standalone HTML or raw WebAssembly without installing Lantern. Graphics imports still select the matching Lantern Web target.
+
 - [`tools/stdlib_progress.py`](PROJECT-CONTEXT/migration.md#measure-the-remaining-work) now reports how many public `std` functions have RustV bodies. Use `--json` for per-module names alongside the dependency inventory.
 
 - Install the [portable HTTP client](docs/portable-sdk.md#add-the-http-client) with `rustv sdk add http` or `--from DIRECTORY`. Native kits can use the 24 `std http` client calls, including HTTPS, bounded streams and deadlines. Server calls require the full SDK.
@@ -91,6 +93,8 @@
 - The editor and `watch check --fast` reuse unrelated functions across record, trait and method edits. The editor waits 2 ms for an isolated change and still groups bursts of typing. The [benchmark tools](docs/toolchain.md#replay-editor-changes) report maximum edit latency and compare 100-file native builds.
 
 ### Fixed
+
+- Compiled web checks now accept the three `io` terminal queries. Browser streams report that they are redirected.
 
 - Restore staging of optional SDK components on clean build hosts. The archive checks now exercise staging, pin installation and checksum generation together.
 - [Native dependency packs](docs/native-projects.md#reuse-compiled-dependencies) now work with Python 3.9 and 3.10 using the SDK’s existing TOML parser. Update `rustv-import` and `native_pack.py` together. Python 3.11 and later still use `tomllib`.

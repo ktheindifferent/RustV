@@ -318,6 +318,9 @@ def exercise(dist, target, *, language_only=False, previous=()):
         assert library.is_file() and library.stat().st_size > 1000
         subprocess.run([sys.executable, ROOT / "tests/locks.py", primary], cwd=work, check=True, timeout=300)
         qualify(kit, target)
+        if (kit / "components/console.sha256").exists():
+            from console_component import verify as verify_console
+            verify_console(kit, primary, dist, work)
         if (kit / "components/http.sha256").exists():
             from http_component import verify as verify_http
             verify_http(kit, primary, dist, work)

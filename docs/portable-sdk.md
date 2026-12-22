@@ -36,8 +36,35 @@ and run the included greeting. Open `site/index.html` to edit a lesson
 offline, or [make a Lantern game](#module-coverage).
 
 For text programs, [`rustv web --console --playground`](cli.md#export-a-console-program)
-uses the included manual to produce an offline HTML console. Install the
-optional component below to generate compiled WebAssembly.
+uses the included manual to produce an offline HTML console. To compile
+a program, install the console component.
+
+## Compile console programs for the web
+
+Run `rustv sdk list` in a matching 0.1.0 native portable kit. A kit with
+`console` available can build standalone HTML or raw WebAssembly for text
+programs. For an offline or development installation, put the matching
+`rustv-…-console.tar.gz` in `downloads`. Try the word counter from a
+RustV source checkout.
+
+```sh
+rustv sdk add console --from downloads
+rustv sdk verify console
+rustv web --console examples/word_count.rv -o words.html -- "pear apple pear"
+rustv web --console examples/word_count.rv -o words.wasm
+```
+
+The first export opens offline with editable arguments. Run it to see
+`apple,1` and `pear,2`. The second export expects a
+[WebAssembly host](cli.md#export-a-console-program). For a published kit
+that offers the component, `rustv sdk add console` downloads it directly.
+
+The console component includes its own WebAssembly target libraries.
+Programs importing Lantern, `std color`, `std raster` or `std sdl` use
+the [Lantern component](#add-lantern-to-a-release-kit), including in
+console mode. The Lantern component can also compile text programs on
+its own. With both installed, RustV chooses the smaller target for text
+programs that do not use these imports.
 
 ## Add the HTTP client
 

@@ -252,6 +252,11 @@ pub(super) fn doctor(args: &[OsString]) -> Result<()> {
     } else if kit.join("components/lantern.sha256").is_file() {
         println!("  optional  Add native and compiled web targets with rustv sdk add lantern");
     }
+    if kit.join("components/console/lib/librustv_web.rlib").is_file() {
+        println!("  ok  console WebAssembly");
+    } else if kit.join("components/console.sha256").is_file() {
+        println!("  optional  Compile text programs for the web with rustv sdk add console");
+    }
     if kit.join("components/http/librustv_http.rlib").is_file() {
         println!("  ok  HTTP and HTTPS client");
     } else if kit.join("components/http.sha256").is_file() {

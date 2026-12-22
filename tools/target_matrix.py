@@ -88,7 +88,7 @@ def generate(api, worker):
     client = exports("stdlib/modules/http.rs") | exports("stdlib/modules/http_client.rs")
     seeded = exports("stdlib/modules/seeded.rs")
     csv = exports("stdlib/modules/csv_format.rs") | exports("stdlib/modules/csv_typed.rs") | {"row"}
-    console = {"read_line", "write_text", "write_line"}
+    console = {"read_line", "write_text", "write_line", "stdin_terminal", "stdout_terminal", "stderr_terminal"}
     table = {"table", "accumulate", "merge", "describe", "histograms", "ranked"}
     snapshots = {"json.read_zstd", "json.store_zstd"}
     native_only = {"encoding.open_aes256_gcm", "color.random", "color.distinct", "raster.decode_svg"}

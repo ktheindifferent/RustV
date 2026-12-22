@@ -15,6 +15,27 @@ BUILD = ROOT / "build"
 TARGET = "wasm32-unknown-unknown"
 
 
+def install_target(destination, target_root, events):
+    """Ship only the selected target rlibs, host macros and matching Wasm sysroot."""
+    library = destination / "lib"
+    library.mkdir()
+    for event in events:
+        for file in map(Path, event["filenames"]):
+            # rustc also loads the host-side proc macro metadata when the
+            # relevant derives have already run during the SDK build.
+            if (file.suffix == ".rlib" and TARGET in file.parts) or "proc-macro" in event["target"]["kind"]:
+                if file.suffix in (".rlib", ".so", ".dylib", ".dll"):
+                    shutil.copy2(file, library / file.name)
+    if not (library / "librustv_web.rlib").exists():
+        raise RuntimeError("missing web target")
+    std = Path("lib/rustlib") / TARGET / "lib"
+    target = destination / "sysroot" / std
+    target.mkdir(parents=True)
+    for file in (target_root / std).iterdir():
+        if file.suffix in (".rlib", ".rmeta"):
+            shutil.copy2(file, target / file.name)
+
+
 def sysroot(fetch):
     rust = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
     libs = Path("lib/rustlib") / TARGET / "lib"

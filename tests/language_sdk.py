@@ -64,7 +64,7 @@ def verify(kit, target, components, sources):
         add_notices(extra)
         if components:
             dist.mkdir()
-            for component in ("lantern", "http"):
+            for component in ("console", "http", "lantern"):
                 if not (kit / f"components/{component}.sha256").is_file():
                     raise ValueError(f"expected a matching {component} component pin")
                 name = f"rustv-{HOSTS[target]}-{component}.tar.gz"

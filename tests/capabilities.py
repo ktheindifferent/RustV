@@ -74,6 +74,8 @@ with TemporaryDirectory(prefix="RustV targets ") as tmp:
         assert entries["call", "http.get"]["targets"] == ["full", "portable"]
         assert entries["call", "http.get"]["requires"] == "http"
         assert entries["call", "http.listen"]["targets"] == ["full"]
+        for stream in ("stdin", "stdout", "stderr"):
+            assert "web" in entries["call", "io." + stream + "_terminal"]["targets"]
         blocked("portable", source, "http", "std http", "sdk add http")
         query("check", "--fast", app)
         query("check", "--for", "full", app)

@@ -33,7 +33,7 @@ after SDK changes. Publication remains a separate decision.
 | 17 | Private record fields | `tests/private_fields.py` |
 | 18 | Typed JSON and CSV migration | `tests/schema_migration.py` |
 | 19 | RustV API compatibility checker | `tests/api_diff.py` checks real clients and standard libraries |
-| 20 | Planned console WebAssembly component | Standalone word counter and size comparison |
+| 20 | Standalone console WebAssembly component | `tests/console_component.py`, `tests/web_console.cjs` and `tests/lantern_component.py` |
 | 21 | Planned native application bundles | Relocated binary, asset, library and dependency report |
 | 22 | Planned native project console | State retention, side effects, recovery and saved tests |
 

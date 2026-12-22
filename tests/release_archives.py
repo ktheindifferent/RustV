@@ -105,7 +105,7 @@ with tempfile.TemporaryDirectory(prefix="RustV archive inputs ") as temp:
             (stage / "library.rlib").write_bytes(b"test library")
 
         lines = []
-        for component in ("http", "lantern"):
+        for component in ("console", "http", "lantern"):
             name = f"rustv-{platform}-{component}.tar.gz"
             # Exercise the complete distribution step with a tiny fixture.
             with patch("sdk_component.inspect_kit") as inspect:

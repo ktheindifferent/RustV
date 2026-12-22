@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::{ffi::OsString, fs, io, path::Path, process::Command};
 
 const USAGE: &str =
-    "usage: rustv sdk list | rustv sdk add NAME [--from DIRECTORY] | rustv sdk verify NAME (lantern, http)";
+    "usage: rustv sdk list | rustv sdk add NAME [--from DIRECTORY] | rustv sdk verify NAME (lantern, http, console)";
 const RELEASES: &str = "https://github.com/ktheindifferent/RustV/releases/download";
 
 struct Component {
@@ -29,6 +29,13 @@ const COMPONENTS: &[Component] = &[
             "lantern-web/player.html",
         ],
         hint: "Try rustv play --native or rustv package --compiled",
+    },
+    Component {
+        name: "console",
+        title: "Console WebAssembly",
+        description: "Compile text programs to HTML and WebAssembly",
+        required: &["lib/librustv_web.rlib", "player.html", "VERSION"],
+        hint: "Try rustv web --console main.rv -o report.html",
     },
     Component {
         name: "http",

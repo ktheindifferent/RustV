@@ -59,6 +59,7 @@ pub mod csv {
 pub mod encoding;
 #[path = "../stdlib/modules/collections.rs"]
 pub mod collections;
+#[cfg(not(feature = "console-only"))]
 #[path = "../stdlib/modules/color.rs"]
 pub mod color;
 #[path = "../stdlib/modules/pcm.rs"]
@@ -79,10 +80,12 @@ pub mod matrix;
 pub mod numeric;
 #[path = "../stdlib/modules/seeded.rs"]
 pub mod random;
+#[cfg(not(feature = "console-only"))]
 #[path = "../stdlib/modules/raster.rs"]
 pub mod raster;
 #[path = "../stdlib/modules/storage.rs"]
 pub mod storage;
+#[cfg(not(feature = "console-only"))]
 #[path = "../stdlib/modules/sdl.rs"]
 pub mod sdl;
 #[path = "../stdlib/modules/seq.rs"]
@@ -116,6 +119,7 @@ pub mod iter;
 #[path = "../stdlib/modules/music.rs"]
 pub mod music;
 
+#[cfg(not(feature = "console-only"))]
 #[allow(non_camel_case_types, non_snake_case, unused_parens, unused_braces)]
 mod portable {
     use super::*;
@@ -123,11 +127,18 @@ mod portable {
     include!(env!("RUSTV_WEB_CORE"));
 }
 
+#[cfg(not(feature = "console-only"))]
 #[path = "../native/lantern.rs"]
 pub mod lantern;
 
+#[cfg(not(feature = "console-only"))]
+pub use lantern::web as runner;
+#[cfg(feature = "console-only")]
+#[path = "game.rs"]
+pub mod runner;
+
 pub async fn rv_args() -> RvList<PathBuf> {
-    RvList::from_vec(lantern::web::arguments())
+    RvList::from_vec(runner::arguments())
 }
 
 pub async fn rv_path(text: String) -> PathBuf {
@@ -141,15 +152,15 @@ pub async fn rv_path_text(path: PathBuf) -> Result<String, String> {
 }
 
 pub async fn rv_write_bytes(path: String, data: Arc<[u8]>) {
-    lantern::web::offer_file(path, data);
+    runner::offer_file(path, data);
 }
 
 pub async fn rv_print(text: String) {
-    lantern::web::write(&text, false, true);
+    runner::write(&text, false, true);
 }
 
 pub async fn rv_stderr(text: String) {
-    lantern::web::write(&text, true, true);
+    runner::write(&text, true, true);
 }
 
 pub async fn rv_stdout_terminal() -> bool {
@@ -158,7 +169,7 @@ pub async fn rv_stdout_terminal() -> bool {
 
 /// The browser receives a finite input buffer with each invocation.
 pub mod io {
-    use super::lantern::web;
+    use super::runner as web;
     pub use super::rv_stdout_terminal;
     pub use super::rv_stdout_terminal as rv_stderr_terminal;
     pub use super::rv_stdout_terminal as rv_stdin_terminal;

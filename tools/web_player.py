@@ -35,7 +35,7 @@ def licenses(folder, engine):
     return encode(data.getvalue())
 
 
-def template(worker, notices, engine=None):
+def template(worker, notices, engine=None, *, compiled=False):
     symbols = re.search(r'(?s)<svg class="symbols".*?</svg>', (DOCS / "index.html").read_text())
     if not symbols:
         raise ValueError("missing player icons")
@@ -44,7 +44,7 @@ def template(worker, notices, engine=None):
         "MARK": encode((DOCS / "assets/mark.svg").read_bytes()),
         "SYMBOLS": symbols.group(0),
         "STYLE": (WEB / "player.css").read_text(),
-        "TARGET": "RustV · WebAssembly" if engine else "RustV · Playground",
+        "TARGET": "RustV · WebAssembly" if compiled or engine else "RustV · Playground",
         "NOTICES": licenses(notices, engine),
         "WORKER": json.dumps(worker).replace("<", r"\u003c"),
         "LIVE": (DOCS / "live.js").read_text(),

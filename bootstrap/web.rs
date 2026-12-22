@@ -147,12 +147,12 @@ fn flag(prefix: &str, path: &Path) -> OsString {
 fn compile(
     sources: &[PathBuf],
     ownership: super::package_scope::Packages,
-    target: &Path,
+    kit: &Path,
     backend: &Path,
     work: &Work,
     out: &Path,
     options: &mut WebInputs,
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, PathBuf)> {
     let mut libraries = Libraries {
         ownership,
         origins: super::diagnostics::Sources::enabled(),
@@ -162,7 +162,7 @@ fn compile(
         ..Default::default()
     };
     let mut code = String::from(ENTRY);
-    code.push_str("\nmod application {\n#![forbid(unsafe_code)]\nuse rustv_web as rustv_modules;\nuse rustv_web::prelude::*;\nuse rustv_web::lantern;\n");
+    code.push_str("\nmod application {\n#![forbid(unsafe_code)]\nuse rustv_web as rustv_modules;\nuse rustv_web::prelude::*;\n#[cfg(not(rustv_text_web))]\nuse rustv_web::lantern;\n");
     let inputs = sources.iter().map(|file| {
         let input = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
         Ok((file.as_path(), input))
@@ -184,6 +184,25 @@ fn compile(
         ));
     }
     options.check(&libraries)?;
+    // Inspect resolved imports across all files. Even a text program can
+    // depend on a drawing helper that belongs to the Lantern Web target.
+    let console = kit.join("components/console");
+    let graphics = libraries.lantern
+        || ["color", "raster", "sdl"].iter().any(|m| libraries.standard.contains(*m));
+    let plain = options.console && !graphics;
+    let standalone = plain && console.join("lib/librustv_web.rlib").is_file();
+    let target = if standalone {
+        console
+    } else {
+        super::lantern_target(kit, "lantern-web")
+    };
+    if !target.join("lib/librustv_web.rlib").is_file() {
+        return Err(if plain {
+            "compiled text programs require the console or Lantern Web target. Run rustv sdk add console in a matching portable kit, or use --playground with the offline manual"
+        } else {
+            "graphical web builds require the Lantern Web SDK. Run rustv sdk add lantern in a portable release kit, make compiler-lantern-web in a checkout or use --playground with the offline manual"
+        }.into());
+    }
     if let [(_, source)] = inputs.as_slice() {
         options.use_starter_hint(source);
     }
@@ -216,6 +235,9 @@ fn compile(
         Command::new("rustc")
     };
     libraries.assets.stage(&work.0, &mut command)?;
+    if standalone {
+        command.args(["--cfg", "rustv_text_web"]);
+    }
     if options.console {
         command.args(["--cfg", "rustv_console"]);
     }
@@ -256,7 +278,7 @@ fn compile(
     if !success {
         return Err("web build failed. Check the web target's supported calls".into());
     }
-    fs::read(binary).map_err(|e| e.to_string())
+    Ok((fs::read(binary).map_err(|e| e.to_string())?, target))
 }
 
 pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
@@ -332,32 +354,26 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
         let options = options(&program_args, controls, replay, &out, true, console)?;
         return Playground::new(&sdk, sources, ownership, entry, out, options).map(Some);
     }
-    let target = super::lantern_target(sdk.parent().ok_or("missing compiler directory")?, "lantern-web");
-    if !target.join("lib/librustv_web.rlib").is_file() {
-        return Err(
-            "web builds require the Lantern Web SDK. Run rustv sdk add lantern in a portable release kit, make compiler-lantern-web in a checkout or use --playground with the offline manual"
-                .into(),
-        );
-    }
+    let kit = sdk.parent().ok_or("missing compiler directory")?;
     let mut extras = options(&program_args, controls, replay, &out, false, console)?;
     let parent = out
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let staging = Work::new(parent)?;
-    let wasm = compile(&sources, ownership, &target, &sdk.with_file_name("backend"), &staging, &out, &mut extras)?;
+    let (wasm, target) = compile(&sources, ownership, kit, &sdk.with_file_name("backend"), &staging, &out, &mut extras)?;
     let file = staging.0.join("output");
     let mut result = fs::File::create(&file).map_err(|e| e.to_string())?;
     if raw {
         result.write_all(&wasm)
     } else {
         let page = fs::read_to_string(target.join("player.html"))
-            .map_err(|e| format!("cannot load Lantern player: {e}"))?;
+            .map_err(|e| format!("cannot load web player: {e}"))?;
         if extras.console && !page.contains("id=\"console-app\"") {
             return Err("--console needs an up-to-date web target. Update the SDK or run make compiler-lantern-web.".into());
         }
         if page.matches("@@PROGRAM@@").count() != 1 || page.matches("@@OPTIONS@@").count() != 1 {
-            return Err("incomplete Lantern player template".into());
+            return Err("incomplete web player template".into());
         }
         let page = page
             .replace("@@PROGRAM@@", &encode(&wasm))
