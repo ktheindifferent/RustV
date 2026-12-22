@@ -7,7 +7,7 @@ use crate::native_core::rustv::{self as moments, rv_Extent as Extent, rv_Moments
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
-use threadpool::ThreadPool;
+use tokio::sync::Semaphore;
 
 impl Default for Moments {
     fn default() -> Self {
@@ -425,17 +425,21 @@ mod host {
         count: u64,
         workers: u64,
     ) -> Result<RvList<Column>, String> {
-        if workers == 1 {
-            return worker(move || summarize(table, start, count)).await;
-        }
-        static POOL: OnceLock<ThreadPool> = OnceLock::new();
-        let pool =
-            POOL.get_or_init(|| ThreadPool::with_name("rustv-stats".into(), workers as usize));
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        pool.execute(move || {
-            let _ = tx.send(summarize(table, start, count));
-        });
-        rx.await.map_err(|_| "statistics worker did not finish")?
+        // The RustV scheduler limits each batch. Share blocking capacity
+        // across simultaneous descriptions and hold the permit through
+        // the actual computation even when a waiting caller is cancelled.
+        static SLOTS: OnceLock<Semaphore> = OnceLock::new();
+        let permit = if workers == 1 {
+            None
+        } else {
+            let slots = SLOTS.get_or_init(|| Semaphore::new(workers as usize));
+            Some(slots.acquire().await.map_err(|e| e.to_string())?)
+        };
+        worker(move || {
+            let _slot = permit;
+            summarize(table, start, count)
+        })
+        .await
     }
 }
 
