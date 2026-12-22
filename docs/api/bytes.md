@@ -83,7 +83,7 @@ Test the entire buffer for valid UTF-8. Embedded zero bytes and other Unicode co
 
 ### `bytes.utf8_lossy`
 
-Decode UTF-8 and substitute the Unicode replacement character for malformed sequences. For example, `61 ff 62` becomes `a�b`.
+Decode UTF-8 and substitute the Unicode replacement character for malformed sequences. For example, `61 ff 62` and `61 e2 82 62` both become `a�b`. A partial sequence leaves the following valid character intact. A leading byte order mark is preserved.
 
 ## Split a binary record
 

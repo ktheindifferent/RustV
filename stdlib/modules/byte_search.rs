@@ -10,6 +10,48 @@ use generated::rustv;
 
 pub type SplitPair = rustv::rv_SplitPair;
 
+pub async fn rv_len(value: Arc<[u8]>) -> u64 {
+    rustv::rv_len(value)
+}
+
+pub async fn rv_plain_utf8(value: Arc<[u8]>) -> bool {
+    rustv::rv_plain_utf8(value)
+}
+
+pub async fn rv_valid_utf8(value: Arc<[u8]>) -> bool {
+    rustv::rv_valid_utf8(value)
+}
+
+pub async fn rv_utf8_lossy(value: Arc<[u8]>) -> String {
+    rustv::rv_utf8_lossy(value)
+}
+
+pub async fn rv_get(value: Arc<[u8]>, index: u64) -> Option<u64> {
+    rustv::rv_get(value, index)
+}
+
+pub async fn rv_index(value: Arc<[u8]>, index: u64) -> u64 {
+    rustv::rv_index(value, index)
+}
+
+pub async fn rv_get_range(
+    data: Arc<[u8]>,
+    start: u64,
+    end: Option<u64>,
+    inclusive: bool,
+) -> Option<Arc<[u8]>> {
+    rustv::rv_get_range(data, start, end, inclusive)
+}
+
+pub async fn rv_index_range(
+    data: Arc<[u8]>,
+    start: u64,
+    end: Option<u64>,
+    inclusive: bool,
+) -> Arc<[u8]> {
+    rustv::rv_index_range(data, start, end, inclusive)
+}
+
 pub async fn rv_histogram(value: Arc<[u8]>) -> rustv_std::RvList<u64> {
     rustv_std::RvList::new(rustv::rv_histogram(value).into_vec())
 }

@@ -230,6 +230,12 @@ Also exercise the [optional HTTP client](portable-linking.md#optional-http-clien
 
 ### Byte search
 
+`core/bytes.rv` uses the same scalar decoder as CSV for validation and
+lossy conversion. Invalid sequences consume just their valid prefix so
+a following ASCII character is still read. Check inclusive bounds before
+adding one to an end index. `tests/byte_search.rs` compares the generated
+functions with the host across all scalars and malformed inputs.
+
 `core/bytes.rv` uses two-way substring search with constant extra space.
 It checks eight possible end bytes per word and falls back to the linear
 matcher for frequent candidates. Keep the high-bit tests independent

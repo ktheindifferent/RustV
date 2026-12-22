@@ -388,7 +388,8 @@ Run `python3 tests/json_stream.py` after `make compiler build/rustv2`. `tests/la
 ## Embedded byte buffers
 
 [The synchronous backend](../bootstrap/synchronous.rs) compiles
-[`core/bytes.rv`](../core/bytes.rv) when a program or library imports
+[`core/bytes.rv`](../core/bytes.rv) together with the shared decoder in
+[`core/utf8_decode.rv`](../core/utf8_decode.rv) when a program or library imports
 `bytes`. It supplies the storage and iterator operations from
 `stdlib/modules/bytes.rs`, `byte_runs.rs` and `byte_segments.rs`.
 Keep those files in `COMPILER_SOURCES`. The inline module supplies

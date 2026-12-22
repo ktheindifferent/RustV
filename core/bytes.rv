@@ -4,6 +4,77 @@ use std math;
 
 host fn length(bytes data) -> int;
 
+fn len(bytes value) -> int {
+    length(value)
+}
+
+fn get(bytes value, int index) -> option<int> {
+    let n = byte_at(value, index);
+    if n == 256 { return none(); }
+    some(n)
+}
+
+fn index(bytes value, int index) -> int {
+    value[index]
+}
+
+fn get_range(bytes data, int start, option<int> end, bool inclusive) -> option<bytes> {
+    let size = length(data);
+    let mut stop = size;
+    if let some(last) = end {
+        if last > size || (last == size && inclusive) { return none(); }
+        stop = if inclusive { last + 1 } else { last };
+    } else if inclusive { return none(); }
+    if start > stop { return none(); }
+    some(data[start..stop])
+}
+
+host fn checked_range(option<bytes> range) -> bytes;
+
+fn index_range(bytes data, int start, option<int> end, bool inclusive) -> bytes {
+    checked_range(get_range(data, start, end, inclusive))
+}
+
+// Plain text allows the ASCII whitespace controls from HT through CR.
+// The C1 controls have always been valid multibyte input.
+fn _valid(bytes value, bool plain) -> bool {
+    let size = length(value);
+    let mut pos = 0;
+    while pos < size {
+        let first = byte_at(value, pos);
+        if first < 128 {
+            if plain && ((first < 32 && (first < 9 || first > 13)) || first == 127) { return false; }
+            pos += 1;
+        } else {
+            let (point, next) = _utf8_point(value, pos, size);
+            if point == none() { return false; }
+            pos = next;
+        }
+    }
+    true
+}
+
+fn plain_utf8(bytes value) -> bool { _valid(value, true) }
+fn valid_utf8(bytes value) -> bool { _valid(value, false) }
+
+fn utf8_lossy(bytes value) -> text {
+    let size = length(value);
+    let mut pos = 0;
+    let mut out = "";
+    while pos < size {
+        let first = byte_at(value, pos);
+        if first < 128 {
+            text_push_codepoint(out, first);
+            pos += 1;
+        } else {
+            let (point, next) = _utf8_point(value, pos, size);
+            text_push_codepoint(out, option_unwrap_or(point, 0xfffd));
+            pos = next;
+        }
+    }
+    out
+}
+
 // One high bit per matching byte, with no borrow between adjacent lanes.
 // Mask before adding so that no lane can carry into its neighbor.
 fn _lanes(int word, int repeated) -> int {

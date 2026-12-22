@@ -41,6 +41,22 @@ fn main() -> result<unit> {
        b.index(data, 1) != 255 || b.index_range(data, 1, some(2), true) != mark {
         return err("binary checks");
     }
+    if b.get(data, ~0) != none() || b.get(data, 4294967296) != none() ||
+       b.get_range(data, 0, some(~0), true) != none() ||
+       b.get_range(data, 0, none(), true) != none() ||
+       b.get_range(data, 2, some(1), true) != some(b"") ||
+       b.get_range(data, b.len(data), none(), false) != some(b"") ||
+       b.get_range(data, 1, some(0), false) != none() ||
+       b.get_range(data, 1, some(4294967296), false) != none() {
+        return err("range checks");
+    }
+    let broken = hex"efbbbf61e28262eda080f09f";
+    if b.valid_utf8(broken) || b.utf8_lossy(broken) != "\u{feff}a�b����" ||
+       b.utf8_lossy(hex"c080f4908080") != "������" || b.utf8_lossy(b"") != "" ||
+       !b.valid_utf8(hex"00f48fbfbf") || !b.plain_utf8(hex"090a0b0c0dc285") ||
+       b.plain_utf8(hex"08") || b.plain_utf8(hex"0e") || b.plain_utf8(hex"7f") {
+        return err("UTF-8 prefix handling");
+    }
     let counts = b.histogram(data);
     if list_len(counts) != 256 || counts[0] != 4 || counts[255] != 2 ||
        b.find_byte(data, ~0, 0) != none() || b.find_not(data, 0, 256) != none() ||

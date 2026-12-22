@@ -681,7 +681,6 @@ function standard(vm) {
         } catch { return 0n; }
     });
     def("bytes.len", "bytes", bytes => BigInt(bytes.length));
-    def("bytes.utf8_lossy", "bytes", bytes => new TextDecoder("utf-8", {ignoreBOM: true}).decode(bytes));
     def("bytes.join", "list bytes", (parts, separator, at) => {
         const size = parts.reduce((n, p) => n + requireType(p, "bytes", at).length, 0) +
             separator.length * Math.max(0, parts.length - 1);
@@ -731,9 +730,6 @@ function standard(vm) {
         const data = new Uint8Array(a.length + b.length);
         data.set(a); data.set(b, a.length);
         return data;
-    });
-    def("bytes.valid_utf8", "bytes", bytes => {
-        try { decode.decode(bytes); return true; } catch { return false; }
     });
     def("encoding.bytes", "text", s => utf8.encode(s));
     def("encoding.text", "bytes", bytes => {

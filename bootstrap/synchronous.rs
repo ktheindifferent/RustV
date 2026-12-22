@@ -198,6 +198,9 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 ..Default::default()
             };
             let mut inputs = vec![(Path::new(&filename), source)];
+            if name == "bytes" {
+                inputs.push((Path::new("core/utf8_decode.rv"), include_str!("../core/utf8_decode.rv")));
+            }
             if name == "random" {
                 inputs.push((Path::new("core/random_draw.rv"), include_str!("../core/random_draw.rv")));
                 inputs.push((Path::new("core/seeded.rv"), include_str!("../core/seeded.rv")));

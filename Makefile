@@ -36,7 +36,8 @@ COMPILER_SOURCES += core/geo.rv core/pcm.rv stdlib/modules/geo_types.rs stdlib/m
 COMPILER_SOURCES += core/resample.rv stdlib/modules/resample_types.rs
 COMPILER_SOURCES += core/random.rv core/random_draw.rv core/seeded.rv
 COMPILER_SOURCES += core/url.rv
-COMPILER_SOURCES += core/bytes.rv stdlib/modules/bytes.rs stdlib/modules/byte_runs.rs stdlib/modules/byte_segments.rs
+BYTE_SOURCES := core/bytes.rv core/utf8_decode.rv
+COMPILER_SOURCES += $(BYTE_SOURCES) stdlib/modules/bytes.rs stdlib/modules/byte_runs.rs stdlib/modules/byte_segments.rs
 COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs bootstrap/lengths.rs bootstrap/record_rules.rs
 COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/error.rs core/option.rv core/result.rv
 COMPILER_SOURCES += bootstrap/starters.rs bootstrap/exercises.rs $(wildcard examples/lantern/*.rv examples/lantern/*.json)
@@ -192,8 +193,8 @@ build/digests.rs: $(DIGEST_SOURCES) build/rustv0 Makefile
 build/http_retry.rs: core/calendar.rv core/http_retry.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync core/calendar.rv core/http_retry.rv)
 
-build/bytes.rs: core/bytes.rv build/rustv0 Makefile
-	$(call emit_source,build/rustv0 emit-sync $<)
+build/bytes.rs: $(BYTE_SOURCES) build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync $(BYTE_SOURCES))
 
 build/checksum.rs: core/checksum.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
@@ -618,7 +619,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	build/rustv2 emit-sync core/calendar.rv core/http_retry.rv -o build/http_retry-stage2.rs
 	cmp build/http_retry.rs build/http_retry-stage2.rs
 	python3 tests/http_retry.py
-	build/rustv2 emit-sync core/bytes.rv -o build/bytes-stage2.rs
+	build/rustv2 emit-sync $(BYTE_SOURCES) -o build/bytes-stage2.rs
 	cmp build/bytes.rs build/bytes-stage2.rs
 	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 -O --test tests/byte_search.rs -o build/test-byte-search
 	build/test-byte-search

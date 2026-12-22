@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use rustv_std::{RvByteIndex, RvSlice};
 use std::sync::Arc;
 
 #[path = "byte_runs.rs"]
@@ -13,29 +12,6 @@ pub use segments::{
     rv_line_range, rv_windows, Chunks, Lines, Windows,
 };
 
-pub async fn rv_len(value: Arc<[u8]>) -> u64 {
-    host::rv_length(value)
-}
-
-pub async fn rv_plain_utf8(value: Arc<[u8]>) -> bool {
-    std::str::from_utf8(&value).is_ok() && !value.iter().any(|b| matches!(b, 0..=8 | 14..=31 | 127))
-}
-
-pub async fn rv_valid_utf8(value: Arc<[u8]>) -> bool {
-    std::str::from_utf8(&value).is_ok()
-}
-
-pub async fn rv_get(value: Arc<[u8]>, index: u64) -> Option<u64> {
-    value
-        .get(usize::try_from(index).ok()?)
-        .copied()
-        .map(u64::from)
-}
-
-pub async fn rv_index(value: Arc<[u8]>, index: u64) -> u64 {
-    value.element(index)
-}
-
 // The borrowed readers live on the host. The same RustV search runs on
 // native buffers, file blocks and synchronous embeddings.
 mod host {
@@ -43,6 +19,10 @@ mod host {
 
     pub(super) fn rv_length(data: Arc<[u8]>) -> u64 {
         data.len() as u64
+    }
+
+    pub(super) fn rv_checked_range(range: Option<Arc<[u8]>>) -> Arc<[u8]> {
+        range.expect("byte range out of bounds")
     }
 
     pub(super) fn rv_check_width(width: u64) {
@@ -65,24 +45,6 @@ impl std::fmt::Debug for SplitPair {
     }
 }
 
-pub async fn rv_get_range(
-    data: Arc<[u8]>,
-    start: u64,
-    end: Option<u64>,
-    inclusive: bool,
-) -> Option<Arc<[u8]>> {
-    data.get_range(start, end, inclusive)
-}
-
-pub async fn rv_index_range(
-    data: Arc<[u8]>,
-    start: u64,
-    end: Option<u64>,
-    inclusive: bool,
-) -> Arc<[u8]> {
-    data.slice(start, end, inclusive)
-}
-
 /// Convert octets into a contiguous byte slice, rejecting out-of-range values.
 pub async fn rv_from_octets(values: super::RvList<u64>) -> Option<Arc<[u8]>> {
     values.elements().map(|v| u8::try_from(v).ok())
@@ -91,10 +53,6 @@ pub async fn rv_from_octets(values: super::RvList<u64>) -> Option<Arc<[u8]>> {
 
 pub async fn rv_concat(a: Arc<[u8]>, b: Arc<[u8]>) -> Arc<[u8]> {
     [a.as_ref(), b.as_ref()].concat().into()
-}
-
-pub async fn rv_utf8_lossy(value: Arc<[u8]>) -> String {
-    String::from_utf8_lossy(&value).into_owned()
 }
 
 pub async fn rv_join(parts: super::RvList<Arc<[u8]>>, separator: Arc<[u8]>) -> Arc<[u8]> {

@@ -10,6 +10,8 @@ pub(super) async fn dispatch(op: &str, args: &Value) -> Reply {
     let second = &args[2];
     Ok(match op {
         "bytes.plain_utf8" => json!(buffer::rv_plain_utf8(data).await),
+        "bytes.valid_utf8" => json!(buffer::rv_valid_utf8(data).await),
+        "bytes.utf8_lossy" => json!(buffer::rv_utf8_lossy(data).await),
         "bytes.histogram" => json!(buffer::rv_histogram(data).await.into_vec()),
         "bytes.contains_any" => json!(buffer::rv_contains_any(data, bytes(second)?).await),
         "bytes.all_in_set" => json!(buffer::rv_all_in_set(data, bytes(second)?).await),
