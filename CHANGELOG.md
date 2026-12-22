@@ -108,7 +108,7 @@
 
 - All 15 [random functions](docs/api/random.md) use RustV, including indexed draws, sampling, shuffling, noise, range checks and HC-128 streams. Native calls get entropy directly from the operating system. Seeded calls preserve 0.0.9 sequences. You can specify the item type in `pick`, `sample` and `shuffled`. Rust hosts importing the removed `rand`, `rand_hc` or `byteorder` bindings should declare them in Cargo. Native `to_le_bytes` and `from_le_bytes` also cover fixed-width byte conversions.
 
-- CSV index creation, freshness checks, validation and row lookup now use RustV and retain the existing on-disk format. [Tab alignment](docs/api/csv.md#csvalign_tabs) checks the expanded size before allocating the output. The playground shares the SDK's RustV row quoting and alignment. Rust hosts importing `csv-index`, `filetime` or `tabwriter` should list them in their Cargo manifest.
+- CSV index creation, freshness checks, validation and row lookup now use RustV and retain the existing on-disk format. [Tab alignment](docs/api/csv.md#csvalign_tabs) checks the expanded size before allocating the output. The SDK and playground share [RustV byte-row encoding](docs/api/csv.md#csvencode_rows), dialect defaults, row quoting and alignment. Binary fields retain their original bytes under all four quote policies. Rust hosts importing `csv-index`, `filetime` or `tabwriter` should list them in their Cargo manifest.
 
 - Column extrema, means, population variances and their parallel merges now run in RustV. The SDK no longer bundles `streaming-stats`. Native Rust code importing that crate directly can declare it in its own Cargo manifest. RustV `stats` calls are unchanged.
 

@@ -30,7 +30,8 @@ def main():
     assert {"bytes.find", "bytes.rfind", "bytes.find_byte", "bytes.histogram",
             "bytes.split_once", "bytes.rsplit_once", "bytes.contains_window"} <= set(functions["bytes"]["rustv"])
     assert "bytes.SplitPair" not in {item["name"] for item in api}
-    assert {"csv.row", "csv.align_tabs"} <= set(functions["csv"]["rustv"])
+    assert {"csv.row", "csv.dialect", "csv.encode_rows", "csv.align_tabs"} <= set(functions["csv"]["rustv"])
+    assert not any(item["name"] == "csv.Dialect" for item in api)
     assert "csv.open" in functions["csv"]["other"]
     assert not functions["color"]["other"]
     assert len(functions["color"]["rustv"]) == 35

@@ -25,9 +25,27 @@ fn reals(value: &Value) -> Result<RvList<f64>, String> {
     ))
 }
 
-fn dialect(value: &Value) -> Result<csv::Dialect, String> {
-    serde_json::from_value(value.clone()).map_err(|e| e.to_string())
+// Keep the existing VM field names on the wire. The RustV dialect
+// itself has no dependency on Serde.
+macro_rules! csv_dialect {
+    ($($field:ident),+) => {
+        fn dialect(value: &Value) -> Result<csv::Dialect, String> {
+            Ok(csv::Dialect {
+                $($field: serde_json::from_value(value[stringify!($field)].clone())
+                    .map_err(|e| e.to_string())?,)+
+            })
+        }
+
+        fn wire_dialect(spec: csv::Dialect) -> Value {
+            json!({ $((stringify!($field)): spec.$field),+ })
+        }
+    }
 }
+
+csv_dialect!(
+    p_delimiter, p_headers, p_flexible, p_quote, p_quoting, p_double_quote, p_escape,
+    p_quote_style, p_record_end, p_crlf
+);
 
 pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
     let (a, b, c, d) = (&v[1], &v[2], &v[3], &v[4]);
@@ -65,7 +83,7 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
         "stats.summarize" => Ok(summary(stats::rv_summarize(reals(a)?).await?)),
         "stats.median" => Ok(json!(stats::rv_median(reals(a)?).await?.to_string())),
         "csv.row" => Ok(json!(csv::rv_row(RvList::new(strings(a)?)).await)),
-        "csv.dialect" => Ok(json!(csv::rv_dialect().await)),
+        "csv.dialect" => Ok(wire_dialect(csv::rv_dialect().await)),
         "csv.decode_rows" => {
             let rows = csv::rv_decode_rows(bytes(a)?, dialect(b)?).await?;
             if rows.elements().map(|row| row.len()).sum::<usize>() > 16384 {
@@ -110,14 +128,13 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
             {
                 return Err("table exceeds the playground limit".into());
             }
-            let output = csv::writer::rv__align_tabs(
+            let output = csv::codec::rv__align_tabs(
                 input,
                 width,
                 padding,
                 MAX_TEXT as u64,
                 "table exceeds the playground limit".into(),
-            )
-            .await?;
+            )?;
             Ok(json!(wire_hex(output)))
         }
         "regex.compile_bytes" => save(Object::BytePattern(

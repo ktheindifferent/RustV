@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Validate once per stream. A custom record end takes precedence over CRLF.
+use std bytes as buf;
+
+copy enum _Style { Always, Necessary, Never, NonNumeric }
+
+copy struct _Output(int delimiter, int quote, int escape, bool double_quote, _Style style,
+                    int end, bool crlf);
+
+fn _control(int value) -> result<int> {
+    if value > 255 { return err("CSV control byte " + int_text(value) + " exceeds 255"); }
+    ok(value)
+}
+
+fn _output(Dialect spec) -> result<_Output> {
+    let style = match spec.quote_style {
+        "necessary" { _Style::Necessary }
+        "always" { _Style::Always }
+        "never" { _Style::Never }
+        "non_numeric" { _Style::NonNumeric }
+        _ { return err("unknown CSV quote style"); }
+    };
+    let end = _control(option_unwrap_or(spec.record_end, 10))?;
+    let delimiter = _control(spec.delimiter)?;
+    let quote = _control(spec.quote)?;
+    let escape = _control(option_unwrap_or(spec.escape, 92))?;
+    let use_style = if spec.quoting { style } else { _Style::Never };
+    ok(_Output(delimiter, quote, escape, spec.double_quote, use_style, end,
+        spec.crlf && spec.record_end == none()))
+}
+
+fn _width(option<int> first, int count, bool flexible, text where) -> result<option<int>> {
+    if let some(expected) = first {
+        if !flexible && expected != count {
+            return err("CSV error: " + where + "found record with " + int_text(count) +
+                " fields, but the previous record has " + int_text(expected) + " fields");
+        }
+        return ok(first);
+    }
+    ok(some(count))
+}
+
+// Classify the spelling directly. Rounding a large exponent or integer is
+// unnecessary and non-finite spellings are valid for non_numeric quoting.
+fn _sign(int c) -> bool { c == 43 || c == 45 }
+
+fn _numeric(bytes field) -> bool {
+    let n = buf.len(field);
+    let mut i = 0;
+    if n > 0 && _sign(byte_at(field, 0)) { i += 1; }
+    if i == n { return false; }
+    let first = byte_at(field, i);
+    if first == 78 || first == 110 || first == 73 || first == 105 {
+        let suffix = if n - i == 8 { b"infinity" }
+            else if first == 78 || first == 110 { b"nan" } else { b"inf" };
+        if n - i != buf.len(suffix) { return false; }
+        for j in 0..buf.len(suffix) {
+            let c = byte_at(field, i + j);
+            let lower = byte_at(suffix, j);
+            if c != lower && c + 32 != lower { return false; }
+        }
+        return true;
+    }
+    let mut digits = false;
+    let mut point = false;
+    let mut exponent = false;
+    while i < n {
+        let c = byte_at(field, i);
+        i += 1;
+        if c >= 48 && c <= 57 { digits = true; }
+        else if c == 46 && !point && !exponent { point = true; }
+        else if (c == 101 || c == 69) && digits && !exponent {
+            exponent = true;
+            digits = false;
+            if i < n && _sign(byte_at(field, i)) { i += 1; }
+        } else { return false; }
+    }
+    digits
+}
+
+fn _special(int c, _Output format) -> bool {
+    if c == format.delimiter || c == format.quote || c == format.end { return true; }
+    if !format.double_quote && c == format.escape { return true; }
+    (format.end == 10 || format.end == 13) && (c == 10 || c == 13)
+}
+
+// Compute the exact byte count, then fill a single row buffer. Even with
+// quoting off an empty record needs two quotes to distinguish it from a
+// blank line, which a reader skips.
+fn _line(list<bytes> row, _Output format) -> bytes {
+    let fields = list_len(row);
+    let blank = fields == 0 || (fields == 1 && buf.len(row[0]) == 0);
+    let mut length = if blank { 3 } else { fields };
+    if format.crlf { length += 1; }
+    let mut quotes = list<bool>();
+    if !blank {
+        for field in row {
+            let mut wrap = format.style == _Style::Always ||
+                (format.style == _Style::NonNumeric && !_numeric(field));
+            length += buf.len(field);
+            if wrap || format.style == _Style::Necessary {
+                for i in 0..buf.len(field) {
+                    let c = byte_at(field, i);
+                    if c == format.quote { length += 1; }
+                    if !wrap && _special(c, format) { wrap = true; }
+                }
+            }
+            if wrap { length += 2; }
+            push(quotes, wrap);
+        }
+    }
+    let mut line = spaces(length);
+    let mut at = 0;
+    if blank {
+        line[0] = format.quote;
+        line[1] = format.quote;
+        at = 2;
+    } else {
+        let prefix = if format.double_quote { format.quote } else { format.escape };
+        for i in 0..fields {
+            if i > 0 {
+                line[at] = format.delimiter;
+                at += 1;
+            }
+            let wrap = quotes[i];
+            if wrap {
+                line[at] = format.quote;
+                at += 1;
+            }
+            let field = row[i];
+            for j in 0..buf.len(field) {
+                let c = byte_at(field, j);
+                if wrap && c == format.quote {
+                    line[at] = prefix;
+                    at += 1;
+                }
+                line[at] = c;
+                at += 1;
+            }
+            if wrap {
+                line[at] = format.quote;
+                at += 1;
+            }
+        }
+    }
+    if format.crlf {
+        line[at] = 13;
+        at += 1;
+    }
+    line[at] = format.end;
+    line
+}

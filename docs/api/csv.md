@@ -154,7 +154,7 @@ Return a default CSV configuration with comma delimiters, double quotes, a heade
 
 ### `csv.encode_rows`
 
-Encode the supplied byte rows, including any header you provide. Choose `necessary`, `always`, `never` or `non_numeric` for `quote_style`. Invalid settings or unexpected row widths produce errors.
+Encode the supplied byte rows, including any header you provide. Choose `necessary`, `always`, `never` or `non_numeric` for `quote_style`. A row with no fields or one empty field is written as a pair of quotes followed by the record end. This keeps a single empty field distinct from a blank line, even with `never`. Set `record_end` to override `crlf` with a single byte. Invalid settings or unexpected row widths produce errors.
 
 ### `csv.decode_rows`
 

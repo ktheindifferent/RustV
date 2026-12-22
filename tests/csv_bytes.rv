@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std csv;
+
+fn main() -> result<unit> {
+    let mut format = csv.dialect();
+    format.headers = false;
+    let binary = [[b"a,b", b"\"", hex"ff00"], [b"\n", b"", b"\r"]];
+    let data = csv.encode_rows(binary, format)?;
+    if data != hex"22612c62222c222222222cff000a220a222c2c220d220a" ||
+       csv.decode_rows(data, format)? != binary { return err("quoted byte fields"); }
+    let err(width) = csv.encode_rows([[b"a"], [b"b", b"c"]], format)
+        else { return err("expected fixed record width"); };
+    if width != "CSV error: found record with 2 fields, but the previous record has 1 fields" {
+        return err(width);
+    }
+    format.flexible = true;
+    format.quoting = false;
+    if csv.encode_rows([list<bytes>(), [b""], [b"", b""], [b"a,b"]], format)? !=
+        b"\"\"\n\"\"\n,\na,b\n" { return err("empty records"); }
+    format.quoting = true;
+    format.crlf = true;
+    format.quote_style = "non_numeric";
+    let fields = [b"+.3", b"-1.e2", b"NaN", b"inf", b"4e4000", b".", b" 1", b"1e+"];
+    if csv.encode_rows([fields], format)? != b"+.3,-1.e2,NaN,inf,4e4000,\".\",\" 1\",\"1e+\"\r\n" {
+        return err("numeric spelling");
+    }
+    format.quote_style = "always";
+    format.delimiter = 59;
+    format.quote = 39;
+    format.record_end = some(124);
+    format.double_quote = false;
+    format.escape = some(92);
+    let row = [b"it's", b"one|two", b"\n"];
+    let escaped = csv.encode_rows([row], format)?;
+    if escaped != b"'it\\'s';'one|two';'\n'|" || csv.decode_rows(escaped, format)? != [row] {
+        return err("custom escape and terminator");
+    }
+    format.quote_style = "never";
+    if csv.encode_rows([row], format)? != b"it's;one|two;\n|" { return err("quote policy"); }
+    format.record_end = some(256);
+    let err(control) = csv.encode_rows([row], format) else { return err("invalid end"); };
+    if control != "CSV control byte 256 exceeds 255" { return err(control); }
+    format.quote_style = "invalid";
+    let err(style) = csv.encode_rows([row], format) else { return err("invalid style"); };
+    if style != "unknown CSV quote style" { return err(style); }
+    print("CSV bytes ok");
+    ok(())
+}

@@ -52,6 +52,7 @@ FIXTURES = {
     "utf16": "unicode boundaries ok\n",
     "text_storage": "text storage ok\n",
     "unicode": "é 5 9\n",
+    "csv_bytes": "CSV bytes ok\n",
     "csv_typed": 'CSV record 3 field "count": expected an integer\ntyped CSV ok\n',
     "schema_migration": '{"humidity_pct":0,"site":"field"}\nmigration ok\n',
     "borrowed_reads": "11\n",
@@ -94,7 +95,7 @@ PEAKS = "freezer -14 above limit\nhumidity 45 within limit\n"
 def playground():
     # Use the exact transcripts from the native and compiled WebAssembly runs.
     names = ("arrays", "const_lengths", "methods", "default_arguments", "function_values",
-             "widths", "bit_updates", "integer_math", "numeric_bounds")
+             "widths", "bit_updates", "integer_math", "numeric_bounds", "csv_bytes")
     programs = {str(ROOT / "tests" / f"{name}.rv"): FIXTURES[name] for name in names}
     programs[str(SENSOR)] = PEAKS
     subprocess.run(["node", ROOT / "tests/modern_playground.cjs"], check=True, timeout=120,

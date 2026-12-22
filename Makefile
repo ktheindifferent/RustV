@@ -64,7 +64,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary cli collections csv cuid docopt editing encoding geo glob graph grid history ids io iter matrix music numeric object_id option parallel pcm random random_native ranges resample result seq stats stats_table streams task terminal test time toml tween unicode url uuid uuid_native))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary cli collections cuid docopt editing encoding geo glob graph grid history ids io iter matrix music numeric object_id option parallel pcm random random_native ranges resample result seq stats stats_table streams task terminal test time toml tween unicode url uuid uuid_native))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -202,6 +202,10 @@ COLOR_SOURCES := core/color.rv core/color_spaces.rv core/color_gradient.rv core/
 build/color.rs: $(COLOR_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(COLOR_SOURCES))
 
+CSV_SOURCES := core/csv.rv core/csv_output.rv
+build/csv.rs: $(CSV_SOURCES) build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --inline $(CSV_SOURCES))
+
 QR_SOURCES := core/qr.rv core/qr_data.rv core/qr_ecc.rv core/qr_grid.rv \
 	core/qr_repair.rv core/qr_decode.rv core/qr_threshold.rv core/qr_finder.rv \
 	core/qr_groups.rv core/qr_project.rv core/qr_scan.rv
@@ -240,7 +244,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-SDK_SUPPORT := build/seeded.rs build/color.rs build/qr.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_retry.rs
+SDK_SUPPORT := build/seeded.rs build/color.rs build/csv.rs build/qr.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_retry.rs
 SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/digests.rs build/table_summary.rs
 SDK_SUPPORT += $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
@@ -620,6 +624,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/audio.rs build/audio-stage2.rs
 	build/rustv2 emit-sync $(COLOR_SOURCES) -o build/color-stage2.rs
 	cmp build/color.rs build/color-stage2.rs
+	build/rustv2 emit-sync --inline $(CSV_SOURCES) -o build/csv-stage2.rs
+	cmp build/csv.rs build/csv-stage2.rs
 	build/rustv2 emit-sync --inline $(QR_SOURCES) -o build/qr-stage2.rs
 	cmp build/qr.rs build/qr-stage2.rs
 	@set -eu; for module in $(basename $(notdir $(NATIVE_CORE))); do \

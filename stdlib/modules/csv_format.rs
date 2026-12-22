@@ -2,40 +2,16 @@
 //! Shared by native streams and the in-memory browser SDK. Rows preserve
 //! arbitrary bytes. Decoding a field as text is an explicit client decision.
 use ::csv::{ByteRecord, QuoteStyle, ReaderBuilder, Terminator, WriterBuilder};
-use rustv_std::RvList;
+use rustv_std::{worker, RvList};
 use std::sync::Arc;
 
 pub(crate) type Row = RvList<Arc<[u8]>>;
 pub(crate) type Rows = RvList<Row>;
 
-#[derive(Clone)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize, serde::Serialize))]
-pub struct Dialect {
-    pub p_delimiter: u64,
-    pub p_headers: bool,
-    pub p_flexible: bool,
-    pub p_quote: u64,
-    pub p_quoting: bool,
-    pub p_double_quote: bool,
-    pub p_escape: Option<u64>,
-    pub p_quote_style: String,
-    pub p_record_end: Option<u64>,
-    pub p_crlf: bool,
-}
+pub type Dialect = codec::rv_Dialect;
 
 pub async fn rv_dialect() -> Dialect {
-    Dialect {
-        p_delimiter: 44,
-        p_headers: true,
-        p_flexible: false,
-        p_quote: 34,
-        p_quoting: true,
-        p_double_quote: true,
-        p_escape: None,
-        p_quote_style: "necessary".into(),
-        p_record_end: None,
-        p_crlf: false,
-    }
+    codec::rv_dialect()
 }
 
 fn byte(value: u64) -> Result<u8, String> {
@@ -110,39 +86,44 @@ pub async fn rv_decode_rows(data: Arc<[u8]>, dialect: Dialect) -> Result<Rows, S
 }
 
 pub async fn rv_encode_rows(rows: Rows, dialect: Dialect) -> Result<Arc<[u8]>, String> {
-    let mut writer = dialect.writer()?.from_writer(Vec::new());
-    for row in rows.elements() {
-        writer
-            .write_record(row.elements())
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(writer.into_inner().map_err(|e| e.to_string())?.into())
+    worker(move || {
+        let rows = rows
+            .into_vec()
+            .into_iter()
+            .map(|row| codec::RvList::new(row.into_vec()))
+            .collect();
+        codec::rv_encode_rows(codec::RvList::new(rows), dialect)
+    })
+    .await
+}
+
+pub async fn rv_row(cells: RvList<String>) -> String {
+    codec::rv_row(codec::RvList::new(cells.into_vec()))
+}
+
+pub async fn rv_align_tabs(data: Arc<[u8]>, width: u64, padding: u64) -> Result<Arc<[u8]>, String> {
+    worker(move || codec::rv_align_tabs(data, width, padding)).await
 }
 
 #[allow(unused, nonstandard_style)]
-pub(crate) mod writer {
-    use crate as rustv_modules;
-    #[cfg(target_family = "wasm")]
-    use crate::*;
-    #[cfg(not(target_family = "wasm"))]
-    use rustv_std::prelude::*;
-
-    mod host {
-        use std::sync::Arc;
-        use unicode_width::UnicodeWidthChar;
-
-        pub(super) async fn rv_cell_width(data: Arc<[u8]>, start: u64, end: u64) -> u64 {
-            let cell = &data[start as usize..end as usize];
-            match std::str::from_utf8(cell) {
-                Ok(text) => text.chars().map(|c| c.width().unwrap_or(0) as u64).sum(),
-                Err(_) => cell.len() as u64,
-            }
-        }
-
-        pub(super) async fn rv_spaces(count: u64) -> Arc<[u8]> {
-            vec![b' '; count as usize].into()
-        }
-    }
+#[forbid(unsafe_code)]
+pub(crate) mod codec {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/csv.rs"));
 }
-pub use writer::{rv_align_tabs, rv_row};
+
+mod host {
+    use std::sync::Arc;
+    use unicode_width::UnicodeWidthChar;
+
+    pub(super) fn rv_cell_width(data: Arc<[u8]>, start: u64, end: u64) -> u64 {
+        let cell = &data[start as usize..end as usize];
+        match std::str::from_utf8(cell) {
+            Ok(text) => text.chars().map(|c| c.width().unwrap_or(0) as u64).sum(),
+            Err(_) => cell.len() as u64,
+        }
+    }
+
+    pub(super) fn rv_spaces(count: u64) -> Arc<[u8]> {
+        vec![b' '; count as usize].into()
+    }
+}
