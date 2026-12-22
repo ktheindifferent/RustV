@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Compare structured causes with the text API using offline, local fixtures."""
+import errno
 import json
 import os
 from pathlib import Path
 import socket
 import subprocess
 import tempfile
+import time
 
 from module_examples import ROOT, STAGES, SUFFIX
 from library_reference import run_reference
@@ -25,7 +27,7 @@ for driver in STAGES:
         application = work / ("reader" + SUFFIX)
         check(driver, work, "build", ROOT / "tests/detailed_errors.rv", "-o", application)
         args = [application]
-        # A bound but non-listening socket reserves a refused local address.
+        # Reserve the address through both the program and the native probe.
         with socket.socket() as peer:
             peer.bind(("127.0.0.1", 0))
             (work / "endpoint").write_text("127.0.0.1:" + str(peer.getsockname()[1]))
@@ -34,8 +36,21 @@ for driver in STAGES:
                 args.append("permission-test")
             before = set(work.iterdir())
             try:
+                start = time.monotonic()
                 run = subprocess.run(args, cwd=work, timeout=35, capture_output=True, text=True)
-                assert run.returncode == 0 and run.stdout == "detailed errors\n", run
+                assert run.returncode == 0, run
+                if run.stdout == "deadline\ndetailed errors\n":
+                    # A host can drop connections to a non-listening port.
+                    # Only accept this if the OS independently does the same.
+                    assert time.monotonic() - start >= 10, run
+                    try:
+                        with socket.create_connection(peer.getsockname(), timeout=5):
+                            raise AssertionError("unexpected local server")
+                    except socket.timeout:
+                        print("Native loopback probe confirmed the connect timeout")
+                else:
+                    code = errno.WSAECONNREFUSED if os.name == "nt" else errno.ECONNREFUSED
+                    assert run.stdout == f"{code}\ndetailed errors\n", run
             finally:
                 denied.chmod(0o600)
             assert set(work.iterdir()) == before | {work / "target"}

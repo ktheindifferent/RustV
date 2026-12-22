@@ -94,6 +94,8 @@
 
 ### Fixed
 
+- The offline SDK tests verify the native refusal code on loopback and independently confirm timeouts on hosts that drop connection attempts.
+
 - Compiled web checks now accept the three `io` terminal queries. Browser streams report that they are redirected.
 
 - Restore staging of optional SDK components on clean build hosts. The archive checks now exercise staging, pin installation and checksum generation together.

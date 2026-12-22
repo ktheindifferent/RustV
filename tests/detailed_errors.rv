@@ -67,8 +67,16 @@ fn main() -> result<unit> {
     net.listener_close(server);
     let refused = fs.read_text_bounded(path("endpoint"), 64)?;
     let err(reason) = net.tcp_connect_detailed(refused, 10000) else { return err("unexpected server"); };
-    expect_kind(reason, "connection_refused");
-    test.expect(is_some(error.os_code(reason)), "connection cause");
+    if error.kind(reason) == some("timed_out") {
+        expect_kind(reason, "timed_out");
+        test.equal(error.os_code(reason), none());
+        test.equal(error.message(error.root(reason)), "network operation timed out");
+        print("deadline");
+    } else {
+        expect_kind(reason, "connection_refused");
+        let some(code) = error.os_code(reason) else { return err("connection cause"); };
+        print(i64_text(code));
+    }
     print("detailed errors");
     ok(())
 }
