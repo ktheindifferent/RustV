@@ -70,6 +70,10 @@ pub mod json;
 pub mod math;
 #[path = "../stdlib/modules/matrix.rs"]
 pub mod matrix;
+#[path = "../stdlib/modules/html.rs"]
+pub mod html;
+#[path = "../stdlib/modules/webapp.rs"]
+pub mod webapp;
 #[path = "../stdlib/modules/ui.rs"]
 pub mod ui;
 #[path = "../stdlib/modules/layout.rs"]

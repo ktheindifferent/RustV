@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Application-layer helpers for the full SDK's existing HTTP/1 transport.
+use std http;
+use std webapp;
+use std html;
+use std forms;
+use std json;
+use std text;
+use std bytes as buf;
+use std encoding;
+
+fn dispatch(http.Request request, webapp.Router table) -> result<webapp.Match> {
+    webapp.dispatch(table, request.method, request.path)
+}
+
+fn route_reply(webapp.Match route) -> result<http.Reply> {
+    if route.status == webapp.Status::NotFound {
+        return http.plain(404, "Not found");
+    }
+    let allowed = text_join(route.allowed, ", ");
+    if route.status == webapp.Status::Options {
+        return http.with_header(http.plain(204, "")?, "Allow", allowed);
+    }
+    if route.status == webapp.Status::MethodNotAllowed {
+        return http.with_header(http.plain(405, "Method not allowed")?, "Allow", allowed);
+    }
+    err("a matched route needs an application handler")
+}
+
+fn query_pairs(http.Request request) -> result<list<(text, text)>> {
+    webapp.query(request.query)
+}
+
+fn accepts(http.Request request, list<text> offers) -> result<option<text>> {
+    webapp.negotiate(option_unwrap_or(http.request_header(request, "Accept"), ""), offers)
+}
+
+fn _content(http.Request request, text expected) -> result<unit> {
+    let kind = option_ok_or(http.request_header(request, "Content-Type"), "missing content type")?;
+    if webapp.content_type(kind)? != expected {
+        return err("expected " + expected);
+    }
+    let coding = option_unwrap_or(http.request_header(request, "Content-Encoding"), "identity");
+    if text.ascii_lower(text.trim(coding)) != "identity" {
+        return err("unsupported content encoding");
+    }
+    ok(())
+}
+
+fn form(http.Request request, forms.Form data) -> result<forms.Form> {
+    _content(request, "application/x-www-form-urlencoded")?;
+    if buf.len(request.body) > 1048576 {
+        return err("form body exceeds one MiB");
+    }
+    webapp.bind_form(data, encoding.text(request.body)?)
+}
+
+fn request_json(http.Request request) -> result<json.Value> {
+    _content(request, "application/json")?;
+    json.parse_bytes(request.body)
+}
+
+fn html_reply(int status, html.Markup page) -> result<http.Reply> {
+    http.reply(status, "text/html; charset=utf-8", encoding.bytes(html.render(page)))
+}
+
+fn json_reply(int status, json.Value data) -> result<http.Reply> {
+    http.reply(status, "application/json", encoding.bytes(json.encode(data)))
+}
+
+fn _asset_reply(int status, text media_type, bytes data, text tag) -> result<http.Reply> {
+    let response = http.with_header(http.reply(status, media_type, data)?, "ETag", tag)?;
+    http.with_header(response, "Accept-Ranges", "bytes")
+}
+
+// Serve a single in-memory representation. The caller supplies a stable,
+// quoted strong validator. The HTTP transport suppresses the body on HEAD.
+fn asset(http.Request request, text media_type, bytes data, text tag) -> result<http.Reply> {
+    if request.method != "GET" && request.method != "HEAD" {
+        return http.with_header(http.plain(405, "Method not allowed")?, "Allow", "GET, HEAD");
+    }
+    if !webapp.etag_matches(tag, tag, true) || text.char_count(tag) != text.byte_len(tag) {
+        return err("expected one strong quoted ASCII entity tag");
+    }
+    if let some(needed) = http.request_header(request, "If-Match") {
+        if !webapp.etag_matches(needed, tag, true) {
+            return _asset_reply(412, media_type, b"", tag);
+        }
+    }
+    if let some(known) = http.request_header(request, "If-None-Match") {
+        if webapp.etag_matches(known, tag, false) {
+            return _asset_reply(304, media_type, b"", tag);
+        }
+    }
+    let length = buf.len(data);
+    if request.method == "GET" {
+        let validator = option_unwrap_or(http.request_header(request, "If-Range"), tag);
+        if text.trim(validator) == tag {
+            let raw = option_unwrap_or(http.request_header(request, "Range"), "");
+            let part = webapp.byte_range(raw, length);
+            if part.kind == webapp.RangeKind::Unsatisfiable {
+                let response = _asset_reply(416, media_type, b"", tag)?;
+                return http.with_header(response, "Content-Range", f"bytes */{length}");
+            }
+            if part.kind == webapp.RangeKind::Partial {
+                let response = _asset_reply(206, media_type, data[part.start..part.end], tag)?;
+                let last = part.end - 1;
+                return http.with_header(response, "Content-Range", f"bytes {part.start}-{last}/{length}");
+            }
+        }
+    }
+    _asset_reply(200, media_type, data, tag)
+}

@@ -313,3 +313,102 @@ Return an updated response with a header added or replaced. The library checks t
 ### `http.redirect`
 
 Return an empty response with a Location header. Choose status 301, 302, 303, 307 or 308 and supply a nonempty destination such as `"/hello"`.
+
+## Dispatch a request
+
+The full SDK can connect a [routing table](webapp.md) to a RustV HTTP listener. Try [Horizon Press](../../examples/web/horizon_press.rv) for a complete local service with a form, generated artwork and a JSON representation.
+
+```rustv
+use std http;
+use std webapp as w;
+use std html;
+use std forms;
+
+fn detail(http.Request request) -> result<http.Reply> {
+    let table = w.router([
+        w.Route("item","GET","/items/:name"),
+        w.Route("save","POST","/save"),
+        w.Route("echo","POST","/echo"),
+        w.Route("logo","GET","/logo.txt")
+    ])?;
+    let ok(hit) = http.dispatch(request,table) else {
+        return http.plain(400,"Bad path");
+    };
+    if hit.status != w.Status::Found { return http.route_reply(hit); }
+    if hit.name == "logo" {
+        return http.asset(request,"text/plain",b"Sunrise","\"sunrise-1\"");
+    }
+    if hit.name == "save" {
+        let model = forms.create([forms.required(forms.input("title","Title","",40))])?;
+        let ok(data) = http.form(request,model) else {
+            return http.plain(400,"Bad form");
+        };
+        if !forms.valid(data) {
+            return http.html_reply(422,html.form(data,"editor","/save","Save")?);
+        }
+        return http.plain(200,forms.value(data,"title")?);
+    }
+    if hit.name == "echo" {
+        let ok(value) = http.request_json(request) else {
+            return http.plain(400,"Expected JSON");
+        };
+        return http.json_reply(200,value);
+    }
+    let ok(pairs) = http.query_pairs(request) else {
+        return http.plain(400,"Invalid query");
+    };
+    let name = w.parameter(hit,"name")? + text_join(w.values(pairs,"suffix"),"");
+    let ok(choice) = http.accepts(request,["text/html","text/plain"]) else {
+        return http.plain(400,"Invalid Accept");
+    };
+    let some(kind) = choice else { return http.plain(406,"Unavailable"); };
+    let response = if kind == "text/html" {
+        http.html_reply(200,html.block("h1",name)?)?
+    } else {
+        http.plain(200,name)?
+    };
+    http.with_header(response,"Vary","Accept")
+}
+
+fn main() -> result<unit> {
+    let server = http.listen("127.0.0.1:0",4096)?;
+    print("http://" + server.address + "/items/sunrise");
+    http.serve(server,1,detail)
+}
+```
+
+### `http.dispatch`
+
+Match the request method and path. Handle a malformed path as a client error. For a `Found` match, use `name` to choose the handler and `webapp.parameter` to read a decoded capture.
+
+### `http.route_reply`
+
+Convert an unmatched result into a 404, 405 or automatic 204 OPTIONS response. The last two carry `Allow`. A successful match requires an application response instead.
+
+### `http.query_pairs`
+
+Decode the raw query as ordered [URL-encoded pairs](webapp.md#keep-repeated-query-values), including repeated keys. Use `webapp.single` when the application permits at most one value.
+
+### `http.accepts`
+
+Select a media type from the server's offers with [webapp.negotiate](webapp.md#choose-a-representation). Return `none()` when no offer is acceptable. Handle errors for unsupported syntax. Set `Vary: Accept` on responses that vary by this header.
+
+### `http.form`
+
+Read an `application/x-www-form-urlencoded` body into an existing [form](forms.md). The body must be uncompressed UTF-8, at most 1 MiB and within the listener's limit. Invalid encoding and unexpected fields return an error. Use `forms.valid` to check the resulting draft. Re-render the draft with `html.form` to show validation errors.
+
+### `http.request_json`
+
+Read an uncompressed `application/json` body into a `json.Value`. The form and JSON helpers allow an explicit UTF-8 charset. Convert with `json.from_value` for typed data. Choose an appropriate listener body limit.
+
+### `http.html_reply`
+
+Build an HTML response with UTF-8 encoding from an [html.Markup](html.md) fragment.
+
+### `http.json_reply`
+
+Serialize a `json.Value` to an `application/json` response. Use `json.value` to convert a typed record first.
+
+### `http.asset`
+
+Serve a byte string for GET or HEAD. Supply a media type and a quoted, strong ASCII entity tag such as `"\"logo-v2\""`. Change the tag when the representation changes. A failed `If-Match` produces 412. A matching `If-None-Match` gives 304. A GET with a [single byte range](webapp.md#choose-a-representation) can return 206 with a slice or 416 with the full length. Only an exact strong tag satisfies `If-Range`. Date validators are unsupported. HEAD returns the full representation's headers without a body. The server buffers the representation and reads one value per request header.

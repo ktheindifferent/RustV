@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std webapp as w;
+use std forms as f;
+use std text;
+
+fn test_webapp_routes() -> result<unit> {
+    let table = w.router([
+        w.Route("all", "GET", "/items/*path"),
+        w.Route("edit", "POST", "/items/:id"),
+        w.Route("read", "GET", "/items/:key"),
+        w.Route("new", "POST", "/items/new"),
+        w.Route("index", "GET", "/items"),
+        w.Route("home", "GET", "/"),
+        w.Route("info", "HEAD", "/items/:item"),
+        w.Route("static", "GET", "/caf%C3%A9")
+    ])?;
+    if w.dispatch(table, "GET", "/")?.name != "home" ||
+        w.dispatch(table, "GET", "/items")?.name != "index" ||
+        w.dispatch(table, "GET", "/items/%6Eew")?.status != w.Status::MethodNotAllowed ||
+        w.dispatch(table, "POST", "/items/new")?.name != "new" ||
+        w.dispatch(table, "GET", "/café")?.name != "static" ||
+        w.dispatch(table, "HEAD", "/items")?.name != "index" ||
+        w.dispatch(table, "HEAD", "/items/2")?.name != "info" ||
+        w.dispatch(table, "PATCH", "/items/2")?.allowed != ["GET", "HEAD", "OPTIONS", "POST"] ||
+        w.dispatch(table, "OPTIONS", "/items/2")?.status != w.Status::Options ||
+        w.dispatch(table, "GET", "/missing")?.status != w.Status::NotFound {
+        return err("route precedence and methods");
+    }
+    let hit = w.dispatch(table, "GET", "/items/white%20fox")?;
+    let post = w.dispatch(table, "POST", "/items/white+fox")?;
+    if hit.status != w.Status::Found || w.parameter(hit, "key")? != "white fox" ||
+        w.parameter(post, "id")? != "white+fox" || is_ok(w.parameter(post, "key")) ||
+        w.build_path(table, "read", hit.params)? != "/items/white%20fox" ||
+        is_ok(w.build_path(table, "edit", map<text, text>())) {
+        return err("capture and reverse");
+    }
+    let tail = w.dispatch(table, "GET", "/items/a/%25/b")?;
+    if w.parameter(tail, "path")? != "a/%/b" ||
+        w.build_path(table, "all", tail.params)? != "/items/a/%25/b" {
+        return err("tail");
+    }
+    let mut params = map<text, text>();
+    put(params, "key", "new");
+    if is_ok(w.build_path(table, "read", params)) {
+        return err("reserved route");
+    }
+    put(params, "key", "a/b");
+    if is_ok(w.build_path(table, "read", params)) {
+        return err("segment separator");
+    }
+    put(params, "key", "x");
+    put(params, "other", "x");
+    if is_ok(w.build_path(table, "read", params)) {
+        return err("extra parameter");
+    }
+    for raw in ["", "a", "/a//b", "/a/", "/a/./b", "/a/%2e%2e/b", "/%2f", "/%5C",
+        "/a\\b", "/%ff", "/%0A", "/%00", "/a?b", "/a#b", "/%2"] {
+        if is_ok(w.segments(raw)) || is_ok(w.dispatch(table, "GET", raw)) {
+            return err(f"accepted {raw}");
+        }
+    }
+    for pattern in ["/:a/:a", "/a/*rest/suffix", "/:", "/*", "/a/#", "/a//b"] {
+        if is_ok(w.router([w.Route("bad", "GET", pattern)])) {
+            return err(f"bad pattern {pattern}");
+        }
+    }
+    if is_ok(w.router([w.Route("one", "GET", "/:x"), w.Route("two", "GET", "/:y")])) ||
+        is_ok(w.router([w.Route("one", "GET", "/x"), w.Route("one", "GET", "/y")])) ||
+        is_ok(w.router([w.Route("bad", "get", "/")])) ||
+        is_ok(w.dispatch(table, "GE T", "/")) ||
+        is_ok(w.segments(text.repeat("/x", 129))) {
+        return err("invalid route declaration");
+    }
+    ok(())
+}
+
+fn test_webapp_form_encoding() -> result<unit> {
+    let pairs = [("a", "1"), ("a", "雪"), ("", "x=y"), ("b", "~ +-*/"), ("empty", "")];
+    let encoded = "a=1&a=%E9%9B%AA&=x%3Dy&b=%7E+%2B-*%2F&empty=";
+    if w.encode_query(pairs)? != encoded || w.query(encoded)? != pairs ||
+        w.query("&x=one=two&&empty&")? != [("x", "one=two"), ("empty", "")] ||
+        w.values(pairs, "a") != ["1", "雪"] || w.single(pairs, "empty")? != some("") ||
+        is_ok(w.single(pairs, "a")) || w.single(pairs, "none")? != none() ||
+        is_ok(w.query("%=%20")) || is_ok(w.query("p=%C0%AF")) ||
+        is_ok(w.query(text.repeat("x&", 4097))) ||
+        is_ok(w.encode_query([("", ""); 4097])) {
+        return err("form encoding");
+    }
+    let form = f.create([f.required(f.input("name", "Name", "A + B", 24)), f.toggle("light", "Light", false)])?;
+    let saved = w.encode_form(form)?;
+    if saved != "name=A+%2B+B" || w.encode_form(w.bind_form(form, saved)?)? != saved ||
+        is_ok(w.bind_form(form, "name=A&name=B")) || f.valid(w.bind_form(form, "name=")?) {
+        return err("form binding");
+    }
+    for i in 0..512 {
+        let letter = option_ok_or(text.from_codepoint(0x2000 + i), "letter")?;
+        let sample = [("a=b", letter + "+ %&=?\r\n"), ("a=b", "é")];
+        if w.query(w.encode_query(sample)?)? != sample {
+            return err(f"scalar roundtrip {i}");
+        }
+    }
+    ok(())
+}
+
+fn test_webapp_ranges_and_validation() -> result<unit> {
+    for length in 0..16 {
+        for a in 0..22 {
+            for b in 0..22 {
+                let part = w.byte_range(f"bytes={a}-{b}", length);
+                if length == 0 || a > b {
+                    if part.kind != w.RangeKind::Whole || part.end != length {
+                        return err("ignored range");
+                    }
+                } else if a >= length {
+                    if part.kind != w.RangeKind::Unsatisfiable {
+                        return err("unsatisfiable range");
+                    }
+                } else if part.kind != w.RangeKind::Partial || part.start != a ||
+                    part.end != (if b >= length {
+                    length
+                } else {
+                    b + 1
+                }) {
+                    return err(f"range {length} {a} {b}");
+                }
+            }
+        }
+    }
+    if w.byte_range("bytes=3-", 8).end != 8 || w.byte_range("BYTES=-3", 8).start != 5 ||
+        w.byte_range("bytes=-0", 3).kind != w.RangeKind::Unsatisfiable ||
+        w.byte_range("bytes=1-12,17-18", 30).kind != w.RangeKind::Whole ||
+        w.byte_range("seconds=1-4", 8).kind != w.RangeKind::Whole ||
+        w.byte_range("bytes=1-1844674407370955161600", ~0).end != ~0 ||
+        w.byte_range("bytes=1844674407370955161600-", 60).kind != w.RangeKind::Unsatisfiable ||
+        w.byte_range("bytes=-99999999999999999999999", 8).start != 0 {
+        return err("range limits");
+    }
+    if !w.etag_matches("\"one\", W/\"a,b\"", "\"a,b\"", false) ||
+        w.etag_matches("W/\"x\"", "\"x\"", true) || !w.etag_matches("*", "\"x\"", false) ||
+        !w.etag_matches("\"x\"", "\"x\"", true) ||
+        w.etag_matches("\"x\",", "\"x\"", false) || w.etag_matches("x", "\"x\"", false) ||
+        w.etag_matches("\"x\"", "bare", false) {
+        return err("entity tags");
+    }
+    ok(())
+}
+
+fn test_webapp_media_types() -> result<unit> {
+    let types = ["text/html", "application/json", "image/png"];
+    let browser = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7";
+    let detail = "text/plain;format=flowed;profile=\"a,;b\"";
+    if w.negotiate(browser, types)? != some("text/html") ||
+        w.negotiate("text/plain;q=0.1,text/plain;format=flowed,application/xml;q=0.5",
+            ["text/plain", "application/xml", detail])? != some(detail) ||
+        w.negotiate("text/plain;profile=\"a,;b\"", [detail])? != some(detail) ||
+        w.negotiate("text/html;charset=\"UTF-8\"", ["text/html;charset=utf-8"])? != some("text/html;charset=utf-8") ||
+        w.negotiate("text/html;level=2", types)? != none() ||
+        is_ok(w.negotiate("text/html;q=0;q=1", types)) ||
+        is_ok(w.negotiate("text/html;x=\"unclosed", types)) ||
+        is_ok(w.negotiate("text/html;x=a;X=b", types)) {
+        return err("media parameters and specificity");
+    }
+    if w.content_type("Text/Plain; CHARSET=\"UTF-8\"")? != "text/plain" ||
+        is_ok(w.content_type("text/html; charset=gbk")) || is_ok(w.content_type("")) ||
+        is_ok(w.content_type("text/*")) || is_ok(w.content_type("text/plain\r\nx: y")) ||
+        w.negotiate("", types)? != some("text/html") ||
+        w.negotiate("text/*;q=0.5, application/*;q=0.9", types)? != some("application/json") ||
+        w.negotiate("*/*;q=0.8, text/html;q=0", types)? != some("application/json") ||
+        w.negotiate("text/html;q=0, text/*;q=1, image/png;q=0.125", types)? != some("image/png") ||
+        w.negotiate("image/gif", types)? != none() ||
+        w.negotiate("*/*;q=0", types)? != none() ||
+        is_ok(w.negotiate("*/html", types)) || is_ok(w.negotiate("text/html;q=1.01", types)) ||
+        is_ok(w.negotiate("application/json;q=0.1234", types)) {
+        return err("media selection");
+    }
+    ok(())
+}

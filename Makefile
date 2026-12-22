@@ -26,6 +26,8 @@ COMPILER_SOURCES += core/binary.rv stdlib/modules/binary_types.rs
 COMPILER_SOURCES += core/ranges.rv stdlib/modules/ranges_types.rs
 COMPILER_SOURCES += core/iter.rv stdlib/modules/iter_types.rs
 COMPILER_SOURCES += core/matrix.rv stdlib/modules/matrix_types.rs
+COMPILER_SOURCES += core/html.rv stdlib/modules/html_types.rs
+COMPILER_SOURCES += core/webapp.rv stdlib/modules/webapp_types.rs
 COMPILER_SOURCES += core/ui.rv stdlib/modules/ui_types.rs
 COMPILER_SOURCES += core/layout.rv stdlib/modules/layout_types.rs
 COMPILER_SOURCES += core/forms.rv stdlib/modules/forms_types.rs
@@ -71,7 +73,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary cli collections csv_file cuid docopt editing encoding forms geo glob graph grid history ids io iter layout math matrix music navigation neural numeric object_id option parallel pcm random random_native ranges regex resample result seq stats stats_table streams task tensor terminal test time toml tween ui unicode url url_scope uuid uuid_native))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary cli collections csv_file cuid docopt editing encoding forms geo glob graph grid history html http ids io iter layout math matrix music navigation neural numeric object_id option parallel pcm random random_native ranges regex resample result seq stats stats_table streams task tensor terminal test time toml tween ui unicode url url_scope uuid uuid_native webapp))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -466,6 +468,10 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/iter.rs build/iter-stage2.rs
 	build/rustv2 emit-module core/matrix.rv -o build/matrix-stage2.rs
 	cmp build/matrix.rs build/matrix-stage2.rs
+	build/rustv2 emit-module core/html.rv -o build/html-stage2.rs
+	cmp build/html.rs build/html-stage2.rs
+	build/rustv2 emit-module core/webapp.rv -o build/webapp-stage2.rs
+	cmp build/webapp.rs build/webapp-stage2.rs
 	build/rustv2 emit-module core/ui.rv -o build/ui-stage2.rs
 	cmp build/ui.rs build/ui-stage2.rs
 	build/rustv2 emit-module core/layout.rv -o build/layout-stage2.rs
@@ -655,6 +661,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/windows_arguments.py
 	build/rustv2 emit-sync core/calendar.rv core/http_retry.rv -o build/http_retry-stage2.rs
 	cmp build/http_retry.rs build/http_retry-stage2.rs
+	build/rustv2 emit-module core/http.rv -o build/http-stage2.rs
+	cmp build/http.rs build/http-stage2.rs
 	python3 tests/http_retry.py
 	build/rustv2 emit-sync $(BYTE_SOURCES) -o build/bytes-stage2.rs
 	cmp build/bytes.rs build/bytes-stage2.rs
@@ -906,6 +914,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/synchronous_utf16.py
 	python3 tests/encoding_core.py
 	python3 tests/checksums.py
+	build/rustv1 test tests/contracts/stdlib/webapp.rv tests/contracts/stdlib/html.rv tests/contracts/stdlib/http.rv
 	python3 tests/http_server.py
 	python3 tests/http_client.py
 	python3 tests/streams.py

@@ -134,6 +134,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("grid", StandardLibrary::Modules),
     ("hash", StandardLibrary::Modules),
     ("history", StandardLibrary::Modules),
+    ("html", StandardLibrary::Modules),
     ("http", StandardLibrary::Modules),
     ("ids", StandardLibrary::Modules),
     ("io", StandardLibrary::Modules),
@@ -183,6 +184,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("uuid", StandardLibrary::Modules),
     ("vault", StandardLibrary::Modules),
     ("wav", StandardLibrary::Modules),
+    ("webapp", StandardLibrary::Modules),
     ("xml", StandardLibrary::Modules),
 ];
 

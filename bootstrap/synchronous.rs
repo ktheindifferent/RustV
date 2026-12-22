@@ -170,6 +170,8 @@ embedded_modules! {
     "history" => include_str!("../stdlib/modules/history_types.rs"),
     "iter" => include_str!("../stdlib/modules/iter_types.rs"),
     "matrix" => include_str!("../stdlib/modules/matrix_types.rs"),
+    "html" => include_str!("../stdlib/modules/html_types.rs"),
+    "webapp" => include_str!("../stdlib/modules/webapp_types.rs"),
     "ui" => include_str!("../stdlib/modules/ui_types.rs"),
     "layout" => include_str!("../stdlib/modules/layout_types.rs"),
     "forms" => include_str!("../stdlib/modules/forms_types.rs"),

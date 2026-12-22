@@ -1,0 +1,97 @@
+# Compose HTML pages and forms
+
+Use `std html` to assemble a page from text, checked elements, local links and [form fields](forms.md). A `Markup` fragment keeps already escaped children separate from user input. Render the finished fragment once, or pass it to [http.html_reply](http.md#dispatch-a-request).
+
+## Combine text with markup
+
+Build the heading and link separately. The enclosing fragment preserves both tags and the literal characters inside them.
+
+```rustv playground
+use std html as h;
+
+fn main() -> result<unit> {
+    let name = h.plain("Sue & Cal");
+    let title = h.element("h1",[("class","title")],[name])?;
+    let story = h.block("p","2 < 3")?;
+    let next = h.link("/posts?page=2&sort=day","More")?;
+    let fragment = h.join([title,story,next]);
+    print(h.render(fragment));
+    print(h.escape("<em>"));
+    ok(())
+}
+```
+
+```text
+<h1 class="title">Sue &amp; Cal</h1><p>2 &lt; 3</p><a href="/posts?page=2&amp;sort=day">More</a>
+&lt;em&gt;
+```
+
+### `html.plain`
+
+Make a text node. Passing a string that contains tags or entities displays them literally.
+
+### `html.escape`
+
+Return escaped text for HTML text nodes and quoted attribute values. Escape both quotes, angle brackets and ampersands. Replace a null with an encoded replacement character. JavaScript, CSS and URL contexts have different rules.
+
+### `html.element`
+
+Build a structural or text element such as `main`, `article`, `p`, `h1`, `em`, `ul` or `table`. Use lowercase tag names. Attribute names are case insensitive. Supported names are `id`, `class`, `role`, `title`, `lang`, `dir`, `scope`, `datetime`, `tabindex`, `aria-*` and `data-*`. Unsupported or repeated attributes return an error. Choose the structure and attributes in your program and supply user content as text. The builder leaves nesting and document-wide ID uniqueness to the caller.
+
+### `html.block`
+
+Wrap plain text in one supported element without attributes.
+
+### `html.join`
+
+Concatenate fragments in order without separators.
+
+### `html.render`
+
+Return the fragment's serialized HTML as text.
+
+### `html.link`
+
+Link to a local path and display a plain caption. All URLs in this module use an absolute [site path](webapp.md#match-a-path-and-build-a-link), an optional encoded query, and no fragment. Escape spaces with `%20`. The builder rejects network paths beginning with `//` and external origins.
+
+## Publish a form
+
+Give the form an ID and a local action path. Submitting the empty field marks it invalid and connects the error to the control.
+
+```rustv playground
+use std forms as f;
+use std html as h;
+
+fn main() -> result<unit> {
+    let model = f.create([f.required(f.input("title","Title","",30))])?;
+    let editor = h.form(f.submit(model),"book","/save","Save")?;
+    let cover = h.image("/cover.png","A pine forest",300,400)?;
+    let doc = h.page("en","Notebook",[cover,editor],some("/base.css"))?;
+    let ready = text_contains(h.render(doc),"aria-invalid");
+    print(f"correction requested {ready}");
+    let field = h.field(model,"title","draft")?;
+    print(h.render(field));
+    ok(())
+}
+```
+
+```text
+correction requested true
+<div class="field"><label for="draft-field-title">Title <span aria-hidden="true">*</span></label><input type="text" id="draft-field-title" name="title" required value=""></div>
+```
+
+### `html.page`
+
+Return a complete UTF-8 document with a language tag, escaped title, device-width viewport, optional local stylesheet and the supplied body fragments.
+
+### `html.image`
+
+Embed a local image with alternative text and positive width and height.
+
+### `html.field`
+
+Build a labeled input, textarea, number, range, checkbox, date or select control. A prefix and the field name connect labels, hints and errors to their controls. Each control reflects the draft, required state and enabled state. Invalid dates and numbers use a text box during correction. Numeric ranges above the Web's safe integer limit also use a text box to preserve the exact decimal value.
+
+### `html.form`
+
+Generate a URL-encoded POST form with the specified ID, local action and submit caption. Fields appear in declaration order. Choose different IDs for multiple forms on a page. Use [http.form](http.md#dispatch-a-request) to validate the submitted data on the server.

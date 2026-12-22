@@ -1,0 +1,283 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A local, stateless print designer. Submit the same form with an Accept
+// header of application/json to get a link to the artwork as data.
+use std forms as f;
+use std html as h;
+use std webapp as w;
+use std http;
+use std json;
+use std math;
+use std text;
+use std encoding;
+use std io;
+
+json struct Proof(text title, text ink, int light, bool forest, int copies, text artwork);
+copy struct Ink(int top, int low, int sun, int mist, int ridge, int pine, int lake, int foam);
+
+fn paper() -> result<f.Form> {
+    f.create([
+        f.required(f.input("title", "Print title", "Somewhere North", 32)),
+        f.required(f.choice("ink", "Colorway", "rose", [
+            ("rose", "Rose dusk"), ("jade", "Jade lake"), ("blue", "Blue hour")
+        ])),
+        f.slider("light", "Sun height", 55, 0, 100, 5),
+        f.toggle("forest", "Pine forest", true),
+        f.integer("copies", "Edition size", 24, 1, 250)
+    ])
+}
+
+fn palette(text name) -> Ink {
+    if name == "jade" {
+        return Ink(0x1e6467, 0xf9e3ac, 0xfff5cb, 0x99ba98, 0x418e81, 0x103c43, 0x24848b, 0xd8ecce);
+    }
+    if name == "blue" {
+        return Ink(0x202664, 0xe38ca7, 0xffeaa0, 0x9673a0, 0x554986, 0x1a234e, 0x464da3, 0xffcbba);
+    }
+    Ink(0xd14d53, 0xffbf8b, 0xffedc2, 0xdc8279, 0x914568, 0x292947, 0x635583, 0xffaf99)
+}
+
+fn gap(int x, int y) -> int {
+    if x < y { y - x } else { x - y }
+}
+
+fn blend(int first, int last, int t) -> int {
+    let mut out = 0;
+    for bit in [0, 8, 16] {
+        let a = first >> bit & 255;
+        let b = last >> bit & 255;
+        out |= ((a * (256 - t) + b * t) / 256) << bit;
+    }
+    out
+}
+
+fn height_at(int x, int wavelength, int amplitude) -> int {
+    let angle = math.real(x) / math.real(wavelength);
+    option_unwrap_or(math.floor_int(math.real(amplitude) * (math.sin64(angle) + math.real(1))), 0)
+}
+
+fn artwork(Proof spec) -> result<bytes> {
+    let c = palette(spec.ink);
+    let center = 136 - spec.light;
+    let mut pixels = [0; 384 * 288];
+    for y in 0..288 {
+        let color = if y < 192 {
+            blend(c.top, c.low, y * 256 / 192)
+        } else {
+            blend(c.foam, c.lake, 104 + (y - 192) * 151 / 96)
+        };
+        for x in 0..384 {
+            pixels[y * 384 + x] = color;
+        }
+    }
+    // Silhouettes are evaluated once per column. Small horizontal glints
+    // interrupt the reflection. Each set of controls produces the same PNG.
+    for x in 0..384 {
+        let far = 97 + height_at(x + 220, 34, 20) + height_at(x + 5, 9, 6) + height_at(x, 4, 3);
+        let ridge = 116 + height_at(x + 83, 47, 19) + height_at(x, 16, 7) + height_at(x, 5, 2);
+        let edge = 157 + height_at(x + 14, 39, 14) + height_at(x, 11, 3);
+        let dx = gap(x, 233);
+        for y in 0..192 {
+            let dy = gap(y, center);
+            let i = y * 384 + x;
+            if y >= edge && spec.forest {
+                pixels[i] = c.pine;
+            } else if y >= ridge {
+                pixels[i] = c.ridge;
+            } else if y >= far {
+                pixels[i] = c.mist;
+            } else if dx * dx + dy * dy < 42 * 42 {
+                pixels[i] = c.sun;
+            } else if (x * 37 + 51) * (y * 71 + 27) % 1373 == 0 && y < 85 {
+                pixels[i] = c.sun;
+            }
+        }
+        for y in 192..288 {
+            let at = y * 384 + x;
+            let ripple = (y * y * 19 + 31 * (x / 14) + x / 7) % 91;
+            if dx < 16 + y % 18 + (y - 192) / 4 && ripple % 10 < 5 && y % 3 != 0 {
+                pixels[at] = c.sun;
+            } else if ripple < 6 {
+                pixels[at] = c.foam;
+            } else if ripple > 86 {
+                pixels[at] = c.lake;
+            }
+        }
+        if spec.forest {
+            let base = 235 + height_at(x, 51, 20) + height_at(x, 18, 7);
+            for y in 231..288 {
+                if y >= base {
+                    pixels[y * 384 + x] = c.pine;
+                }
+            }
+        }
+    }
+    if spec.forest {
+        for i in 0..54 {
+            let x = 6 + i * 7;
+            let base = 157 + height_at(x + 14, 39, 14) + height_at(x, 11, 3);
+            let height = 8 + i * i * 7 % 17 + gap(22, i) / 4;
+            for y in 0..height {
+                let width = if y + 2 < height { y / 6 + (y % 6) / 3 } else { 0 };
+                for tx in (x - width)..(x + width + 1) {
+                    pixels[(base + 3 - height + y) * 384 + tx] = c.pine;
+                }
+            }
+        }
+    }
+    for i in 0..list_len(pixels) {
+        pixels[i] = (pixels[i] << 8) | 255;
+    }
+    ok(encode_png(image_from_pixels(384, 288, pixels)?))
+}
+
+fn css() -> bytes {
+    encoding.bytes(text_join([
+        "*{box-sizing:border-box}",
+        "body{margin:0;background:#eae6dc;color:#222c30;font:16px/1.45 system-ui,sans-serif}",
+        "main,header,footer{width:min(1060px,91%);margin:auto}",
+        "header,footer{display:flex;align-items:center;justify-content:space-between;gap:1em}",
+        "header{border-bottom:2px solid;padding:24px 0}footer{border-top:1px solid #8e938c;padding:20px 0}",
+        "header strong{letter-spacing:-.06em;font-size:25px}header strong:before{content:'◒';color:#b33f30;margin-right:10px}",
+        "header small,footer,section>small,figcaption small{font:700 11px/1.45 monospace;text-transform:uppercase;letter-spacing:.1em}",
+        "main{display:grid;grid-template-columns:36% 58%;gap:6%;align-items:center;padding:44px 0}",
+        "h1,h2{font-family:Georgia,serif;font-weight:400;letter-spacing:-.045em;line-height:1.05;overflow-wrap:anywhere}",
+        "h1{font-size:clamp(38px,5vw,64px);margin:10px 0 24px}h2{font-size:clamp(28px,4vw,46px);margin:18px 0 8px}",
+        "section>small{color:#a3392d}",
+        "form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}",
+        ".field{display:flex;flex-direction:column;gap:7px}.field:nth-child(-n+3),button{grid-column:1/-1}",
+        ".field:nth-child(4){justify-content:space-between;align-items:flex-start}",
+        "label,button,a{font-weight:650;font-size:14px}label span{color:#b33f30}",
+        "input,select,button{font-family:inherit;font-size:16px;padding:10px 12px;min-width:0;border:1px solid #817f77;background:#fdfbf4;color:inherit;border-radius:5px}",
+        "input,select{accent-color:#ac382a;width:100%}input[type=range]{padding:0;margin:0;cursor:pointer}",
+        "input[type=checkbox]{width:24px;height:24px;margin:0 0 9px;cursor:pointer}",
+        "button{margin-top:4px;cursor:pointer;padding:14px 20px;background:#202f31;color:#fffdf5;border:none}",
+        "button:hover{background:#a3392d}button:after{content:' →'}",
+        "a{color:inherit;text-underline-offset:4px}a:hover,.error{color:#a3392d}",
+        "figure{margin:0;background:#fffdf4;padding:6% 6% 8%;box-shadow:0 16px 28px #3e302f24,0 3px 5px #4b342617}",
+        "img{display:block;width:100%;height:auto;image-rendering:pixelated}",
+        "figcaption{display:flex;align-items:baseline;justify-content:space-between;gap:16px}",
+        "figcaption small{white-space:nowrap}footer a{font-size:12px}",
+        "[aria-invalid=true]{outline:1px solid #a3392d}",
+        "@media(max-width:740px){main{display:flex;flex-direction:column;gap:36px;padding:28px 0}section,figure{width:100%}header small{max-width:95px}header strong{font-size:22px}footer{flex-wrap:wrap}}"
+    ], "\n"))
+}
+
+fn proof(f.Form data) -> result<Proof> {
+    let title = f.value(data, "title")?;
+    let ink = f.value(data, "ink")?;
+    let light = f.number(data, "light")?;
+    let forest = f.checked(data, "forest")?;
+    let flag = if forest { "1" } else { "0" };
+    let path = "/art/" + ink + "?light=" + int_text(light) + "&forest=" + flag;
+    ok(Proof(title, ink, light, forest, f.number(data, "copies")?, path))
+}
+
+fn group(text tag, list<h.Markup> parts) -> result<h.Markup> {
+    h.element(tag, list<(text, text)>(), parts)
+}
+
+fn editor(f.Form data, bool updated) -> result<h.Markup> {
+    let valid = f.valid(data);
+    let sample = if valid { proof(data)? } else { proof(paper()?)? };
+    let mut status = "Landscape series  /  01";
+    if !valid {
+        status = "Check the highlighted fields";
+    } else if updated {
+        status = "Updated proof";
+    }
+    let header = group("header", [h.block("strong", "Horizon Press")?, h.block("small", "Independent print studio")?])?;
+    let form = h.form(data, "design", "/proof", "Update proof")?;
+    let controls = group("section", [h.block("small", status)?, h.block("h1", "Make a print")?, form])?;
+    let picture = h.image(sample.artwork, "A mountain lake in the " + sample.ink + " colorway", 384, 288)?;
+    let words = group("figcaption", [h.block("h2", sample.title)?, h.block("small", f"No. 01 / {sample.copies}")?])?;
+    let poster = group("figure", [picture, words])?;
+    let main_area = group("main", [controls, poster])?;
+    let footer = group("footer", [h.block("small", "Printed with RustV")?, h.link("/", "Reset")?,
+        h.link(sample.artwork, "Open PNG")?])?;
+    h.page("en", sample.title + " | Horizon Press", [header, main_area, footer], some("/base.css"))
+}
+
+fn landscape(http.Request request, w.Match route) -> result<http.Reply> {
+    let ok(pairs) = http.query_pairs(request) else {
+        return http.plain(400, "Invalid parameters");
+    };
+    let mut data = f.edit(paper()?, "ink", w.parameter(route, "ink")?)?;
+    if list_len(pairs) != 2 {
+        return http.plain(400, "Expected a height and forest setting");
+    }
+    for key in ["light", "forest"] {
+        let ok(value) = w.single(pairs, key) else {
+            return http.plain(400, "Repeated parameter");
+        };
+        data = f.edit(data, key, option_unwrap_or(value, ""))?;
+    }
+    if !f.valid(data) {
+        return http.plain(400, "Invalid artwork settings");
+    }
+    let spec = proof(data)?;
+    let tag = "\"landscape-1-" + encoding.sha256(encoding.bytes(spec.artwork)) + "\"";
+    http.asset(request, "image/png", artwork(spec)?, tag)
+}
+
+fn respond(http.Request request, f.Form data, bool updated) -> result<http.Reply> {
+    let ok(chosen) = http.accepts(request, ["text/html", "application/json"]) else {
+        return http.plain(400, "Unsupported Accept header");
+    };
+    let some(kind) = chosen else {
+        return http.plain(406, "Expected HTML or JSON");
+    };
+    if kind == "application/json" {
+        if !f.valid(data) {
+            let mut errors = map<text, text>();
+            for issue in f.issues(data) {
+                put(errors, issue.name, issue.message);
+            }
+            return http.json_reply(422, json.value(errors)?);
+        }
+        return http.json_reply(200, json.value(proof(data)?)?);
+    }
+    let status = if f.valid(data) { 200 } else { 422 };
+    http.html_reply(status, editor(data, updated)?)
+}
+
+fn service(http.Request request) -> result<http.Reply> {
+    let table = w.router([
+        w.Route("index", "GET", "/"),
+        w.Route("update", "POST", "/proof"),
+        w.Route("artwork", "GET", "/art/:ink"),
+        w.Route("style", "GET", "/base.css"),
+        w.Route("icon", "GET", "/favicon.ico")
+    ])?;
+    let ok(route) = http.dispatch(request, table) else {
+        return http.plain(400, "Invalid path");
+    };
+    if route.status != w.Status::Found {
+        return http.route_reply(route);
+    }
+    if route.name == "style" {
+        let data = css();
+        let tag = "\"" + encoding.sha256(data) + "\"";
+        return http.asset(request, "text/css; charset=utf-8", data, tag);
+    }
+    if route.name == "icon" {
+        return http.plain(204, "");
+    }
+    if route.name == "artwork" {
+        return landscape(request, route);
+    }
+    let mut model = paper()?;
+    if route.name == "update" {
+        let ok(next) = http.form(request, model) else {
+            return http.plain(400, "Expected the studio form");
+        };
+        model = next;
+    }
+    let response = respond(request, model, route.name == "update")?;
+    http.with_header(response, "Vary", "Accept")
+}
+
+fn main() -> result<unit> {
+    let server = http.listen("127.0.0.1:0", 16384)?;
+    io.write_line("http://" + server.address + "/")?;
+    http.serve(server, 0, service)
+}

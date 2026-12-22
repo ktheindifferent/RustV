@@ -1,0 +1,747 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// HTTP routing and form data without a transport dependency. Match one
+// decoded segment at a time. A query string never participates in routing.
+use std text;
+use std url;
+use std forms;
+
+eq struct Route(text name, text method, text pattern);
+copy enum Status {
+    Found, NotFound, MethodNotAllowed, Options
+}
+eq struct Match(Status status, text name, map<text, text> params, list<text> allowed);
+eq struct _Part(text name, int rank);
+eq struct Router(private list<Route> routes, private list<list<_Part>> patterns,
+    private map<text, int> by_name);
+
+fn _identifier(text name) -> bool {
+    let n = text.byte_len(name);
+    if n == 0 || n > 128 {
+        return false;
+    }
+    for i, c in text.codepoints(name) {
+        if c == 95 || c >= 65 && c <= 90 || c >= 97 && c <= 122 {
+            continue;
+        }
+        if i == 0 || (c != 45 && (c < 48 || c > 57)) {
+            return false;
+        }
+    }
+    true
+}
+
+fn _method(text value) -> bool {
+    if value == "" || text.byte_len(value) > 32 {
+        return false;
+    }
+    for c in text.codepoints(value) {
+        if !(c >= 65 && c <= 90 || c >= 48 && c <= 57 || c == 45) {
+            return false;
+        }
+    }
+    true
+}
+
+fn _safe(text part) -> bool {
+    if part == "" || part == "." || part == ".." {
+        return false;
+    }
+    for c in text.codepoints(part) {
+        if c <= 31 || c == 47 || c == 92 || c == 127 {
+            return false;
+        }
+    }
+    true
+}
+
+fn _split(text path) -> result<list<text>> {
+    if text.byte_len(path) > 8192 || text_contains(path, "?") || text_contains(path, "#") {
+        return err("expected an absolute path of at most 8192 bytes without query or fragment");
+    }
+    let tail = option_ok_or(text.strip_prefix(path, "/"), "path needs a leading slash")?;
+    if tail == "" {
+        return ok(list<text>());
+    }
+    let parts = text_split(tail, "/");
+    if list_len(parts) > 128 {
+        return err("too many path segments");
+    }
+    ok(parts)
+}
+
+fn segments(text path) -> result<list<text>> {
+    let mut out = list<text>();
+    for encoded in _split(path)? {
+        let part = url.decode_segment(encoded)?;
+        if !_safe(part) {
+            return err("invalid path segment");
+        }
+        push(out, part);
+    }
+    ok(out)
+}
+
+fn router(list<Route> routes) -> result<Router> {
+    if list_len(routes) > 4096 {
+        return err("too many routes");
+    }
+    let mut by_name = map<text, int>();
+    let mut patterns = list<list<_Part>>();
+    let mut seen = set<text>();
+    for i, r in routes {
+        if !_identifier(r.name) || map_contains(by_name, r.name) || !_method(r.method) {
+            return err("invalid route name, repeated name or invalid method");
+        }
+        let parts = _split(r.pattern)?;
+        let mut names = set<text>();
+        let mut compiled = list<_Part>();
+        let mut shape = r.method;
+        for j, part in parts {
+            if text.starts_with(part, ":") || text.starts_with(part, "*") {
+                let rest = text.starts_with(part, "*");
+                let name = option_unwrap_or(text.strip_prefix(part, if rest {
+                    "*"
+                } else {
+                    ":"
+                }), "");
+                if !_identifier(name) || set_contains(names, name) {
+                    return err(f"invalid or duplicate parameter in {r.name}");
+                }
+                if rest && j + 1 != list_len(parts) {
+                    return err("a tail must be last");
+                }
+                set_insert(names, name);
+                push(compiled, _Part(name, if rest {
+                    1
+                } else {
+                    2
+                }));
+                text_append(shape, if rest {
+                    "/*"
+                } else {
+                    "/:"
+                });
+            } else {
+                let literal = url.decode_segment(part)?;
+                if !_safe(literal) {
+                    return err(f"invalid literal in {r.name}");
+                }
+                push(compiled, _Part(literal, 3));
+                text_append(shape, "/" + url.segment(literal));
+            }
+        }
+        if set_contains(seen, shape) {
+            return err(f"ambiguous route {r.name}");
+        }
+        set_insert(seen, shape);
+        put(by_name, r.name, i);
+        push(patterns, compiled);
+    }
+    ok(Router(routes, patterns, by_name))
+}
+
+fn _matches(list<_Part> pattern, list<text> parts) -> bool {
+    for i, segment in pattern {
+        if segment.rank == 1 {
+            return true;
+        }
+        if i >= list_len(parts) || segment.rank == 3 && segment.name != parts[i] {
+            return false;
+        }
+    }
+    list_len(parts) == list_len(pattern)
+}
+
+// Literals outrank captures. An exact end wins over an empty wildcard.
+// Collect allowed methods from the winning shape only.
+fn _priority(list<_Part> a, list<_Part> b) -> int {
+    for i, x in a {
+        if i >= list_len(b) {
+            return 0;
+        }
+        if x.rank > b[i].rank {
+            return 2;
+        }
+        if x.rank < b[i].rank {
+            return 0;
+        }
+    }
+    if list_len(a) < list_len(b) {
+        return 2;
+    }
+    1
+}
+
+fn dispatch(Router table, text method, text path) -> result<Match> {
+    if !_method(method) {
+        return err("invalid HTTP method");
+    }
+    let parts = segments(path)?;
+    let mut best = list<_Part>();
+    let mut candidates = map<text, int>();
+    for i, pattern in table.patterns {
+        if !_matches(pattern, parts) {
+            continue;
+        }
+        let rank = if map_len(candidates) == 0 {
+            2
+        } else {
+            _priority(pattern, best)
+        };
+        if rank == 0 {
+            continue;
+        }
+        if rank == 2 {
+            best = pattern;
+            candidates = map<text, int>();
+        }
+        put(candidates, table.routes[i].method, i);
+    }
+    let mut params = map<text, text>();
+    if map_len(candidates) == 0 {
+        return ok(Match(Status::NotFound, "", params, list<text>()));
+    }
+    let mut methods = set_from(map_keys(candidates));
+    set_insert(methods, "OPTIONS");
+    if map_contains(candidates, "GET") {
+        set_insert(methods, "HEAD");
+        if !map_contains(candidates, "HEAD") {
+            put(candidates, "HEAD", option_unwrap_or(map_get(candidates, "GET"), 0));
+        }
+    }
+    let allowed = set_values(methods);
+    let some(index) = map_get(candidates, method) else {
+        let state = if method == "OPTIONS" {
+            Status::Options
+        } else {
+            Status::MethodNotAllowed
+        };
+        return ok(Match(state, "", params, allowed));
+    };
+    for i, part in table.patterns[index] {
+        if part.rank == 2 {
+            put(params, part.name, parts[i]);
+        }
+        if part.rank == 1 {
+            put(params, part.name, text_join(parts[i..], "/"));
+        }
+    }
+    ok(Match(Status::Found, table.routes[index].name, params, allowed))
+}
+
+fn parameter(Match route, text name) -> result<text> {
+    option_ok_or(map_get(route.params, name), f"missing route parameter {name}")
+}
+
+fn build_path(Router table, text name, map<text, text> parameters) -> result<text> {
+    let i = option_ok_or(map_get(table.by_name, name), "unknown route")?;
+    let mut parts = list<text>();
+    let mut count = 0;
+    for part in table.patterns[i] {
+        if part.rank == 3 {
+            push(parts, url.segment(part.name));
+            continue;
+        }
+        let value = option_ok_or(map_get(parameters, part.name), f"missing parameter {part.name}")?;
+        if text.byte_len(value) > 8192 {
+            return err("path too long");
+        }
+        count += 1;
+        if part.rank == 1 && value == "" {
+            continue;
+        }
+        let values = if part.rank == 1 {
+            text_split(value, "/")
+        } else {
+            [value]
+        };
+        for segment in values {
+            if !_safe(segment) {
+                return err("invalid parameter segment");
+            }
+            push(parts, url.segment(segment));
+        }
+    }
+    if count != map_len(parameters) {
+        return err("unused route parameter");
+    }
+    let encoded = "/" + text_join(parts, "/");
+    if text.byte_len(encoded) > 8192 || list_len(parts) > 128 {
+        return err("path too long");
+    }
+    // A literal can reserve a parameter value, e.g. /item/new. Do not
+    // silently produce a link to the wrong endpoint.
+    let found = dispatch(table, table.routes[i].method, encoded)?;
+    if found.name != name {
+        return err("path is reserved by a more specific route");
+    }
+    ok(encoded)
+}
+
+fn _decode(text value) -> result<text> {
+    url.decode_segment(text_replace(value, "+", " "))
+}
+
+fn query(text input) -> result<list<(text, text)>> {
+    if text.byte_len(input) > 1048576 {
+        return err("form data exceeds one MiB");
+    }
+    let mut pairs = list<(text, text)>();
+    for entry in text_split(input, "&") {
+        if entry == "" {
+            continue;
+        }
+        if list_len(pairs) >= 4096 {
+            return err("too many parameters");
+        }
+        if let ok(parts) = text.split_once(entry, "=") {
+            push(pairs, (_decode(parts[0])?, _decode(parts[1])?));
+        } else {
+            push(pairs, (_decode(entry)?, ""));
+        }
+    }
+    ok(pairs)
+}
+
+fn values(list<(text, text)> pairs, text key) -> list<text> {
+    let mut out = list<text>();
+    for (name, value) in pairs {
+        if name == key {
+            push(out, value);
+        }
+    }
+    out
+}
+
+fn single(list<(text, text)> pairs, text key) -> result<option<text>> {
+    let mut result_value: option<text> = none();
+    for (name, value) in pairs {
+        if name != key {
+            continue;
+        }
+        if is_some(result_value) {
+            return err(f"duplicate parameter {key}");
+        }
+        result_value = some(value);
+    }
+    ok(result_value)
+}
+
+fn _encode(text value) -> text {
+    text_replace(text_replace(text_replace(url.segment(value), "%20", "+"), "%2A", "*"), "~", "%7E")
+}
+
+fn encode_query(list<(text, text)> pairs) -> result<text> {
+    if list_len(pairs) > 4096 {
+        return err("too many parameters");
+    }
+    let mut out = "";
+    let mut length = 0;
+    for i, (key, value) in pairs {
+        if text.byte_len(key) > 1048576 || text.byte_len(value) > 1048576 {
+            return err("form field too long");
+        }
+        let encoded = _encode(key) + "=" + _encode(value);
+        length += text.byte_len(encoded) + if i == 0 {
+            0
+        } else {
+            1
+        };
+        if length > 1048576 {
+            return err("form data exceeds one MiB");
+        }
+        if i != 0 {
+            text_append(out, "&");
+        }
+        text_append(out, encoded);
+    }
+    ok(out)
+}
+
+fn encode_form(forms.Form form) -> result<text> {
+    encode_query(forms.pairs(form)?)
+}
+
+fn bind_form(forms.Form form, text body) -> result<forms.Form> {
+    forms.bind(form, query(body)?)
+}
+
+copy enum RangeKind {
+    Whole, Partial, Unsatisfiable
+}
+copy struct ByteRange(RangeKind kind, int start, int end);
+
+// Saturate very long decimal ranges. There is no artificial limit on the
+// number of digits within the header budget. No index can exceed ~0-1.
+fn _size(text digits) -> option<int> {
+    if digits == "" {
+        return none();
+    }
+    let mut n = 0;
+    for c in text.codepoints(digits) {
+        if c < 48 || c > 57 {
+            return none();
+        }
+        let d = c - 48;
+        if n > (~0 - d) / 10 {
+            n = ~0;
+        }
+        else {
+            n = n * 10 + d;
+        }
+    }
+    some(n)
+}
+
+fn byte_range(text header, int length) -> ByteRange {
+    let whole = ByteRange(RangeKind::Whole, 0, length);
+    if text.byte_len(header) > 8192 || length == 0 {
+        return whole;
+    }
+    let some(range) = text.strip_prefix(text.ascii_lower(text.trim(header)), "bytes=") else {
+        return whole;
+    };
+    let ok(pair) = text.split_once(text.trim(range), "-") else {
+        return whole;
+    };
+    let invalid = ByteRange(RangeKind::Unsatisfiable, 0, 0);
+    if pair[0] == "" {
+        let some(count) = _size(pair[1]) else {
+            return whole;
+        };
+        if count == 0 {
+            return invalid;
+        }
+        return ByteRange(RangeKind::Partial, if count < length {
+            length - count
+        } else {
+            0
+        }, length);
+    }
+    let some(first) = _size(pair[0]) else {
+        return whole;
+    };
+    let mut end = length;
+    if pair[1] != "" {
+        let some(last) = _size(pair[1]) else {
+            return whole;
+        };
+        if last < first {
+            return whole;
+        }
+        if last < length - 1 {
+            end = last + 1;
+        }
+    }
+    if first >= length {
+        return invalid;
+    }
+    ByteRange(RangeKind::Partial, first, end)
+}
+
+fn _token(text part) -> bool {
+    if part == "" {
+        return false;
+    }
+    for c in text.codepoints(part) {
+        if c >= 97 && c <= 122 || c >= 48 && c <= 57 {
+            continue;
+        }
+        if !list_contains([33, 35, 36, 37, 38, 39, 42, 43, 45, 46, 94, 95, 96, 124, 126], c) {
+            return false;
+        }
+    }
+    true
+}
+
+fn _media(text name, bool wildcard) -> option<(text, text)> {
+    let ok(pair) = text.split_once(text.ascii_lower(text.trim(name)), "/") else {
+        return none();
+    };
+    if !_token(pair[0]) || !_token(pair[1]) {
+        return none();
+    }
+    if text_contains(pair[0], "*") && (!wildcard || pair[0] != "*" || pair[1] != "*") {
+        return none();
+    }
+    if text_contains(pair[1], "*") && (!wildcard || pair[1] != "*") {
+        return none();
+    }
+    some((pair[0], pair[1]))
+}
+
+// The text body readers support UTF-8 only. Reject unknown parameters
+// instead of guessing how a client encoded a request.
+fn content_type(text header) -> result<text> {
+    if text.byte_len(header) > 8192 || text_contains(header, "\r") || text_contains(header, "\n") {
+        return err("invalid content type");
+    }
+    let pieces = text_split(header, ";");
+    let (kind, subtype) = option_ok_or(_media(pieces[0], false), "invalid media type")?;
+    if list_len(pieces) > 2 {
+        return err("unsupported media parameters");
+    }
+    if list_len(pieces) == 2 {
+        let pair = text.split_once(pieces[1], "=")?;
+        let charset = text.ascii_lower(text.trim(pair[1]));
+        if text.ascii_lower(text.trim(pair[0])) != "charset" ||
+            charset != "utf-8" && charset != "\"utf-8\"" {
+            return err("expected UTF-8");
+        }
+    }
+    ok(kind + "/" + subtype)
+}
+
+fn _quality(text value) -> option<int> {
+    if value == "0" {
+        return some(0);
+    }
+    if value == "1" {
+        return some(1000);
+    }
+    let ok(digits) = text.split_once(value, ".") else {
+        return none();
+    };
+    if digits[0] != "0" && digits[0] != "1" || text.byte_len(digits[1]) > 3 {
+        return none();
+    }
+    let part = _size(digits[1] + text.repeat("0", 3 - text.byte_len(digits[1])))?;
+    if digits[0] == "0" {
+        return some(part);
+    }
+    if part == 0 {
+        return some(1000);
+    }
+    none()
+}
+
+// Keep separators and quoted pairs inside parameter values. Quoting is
+// preserved until both the media list and each parameter list are split.
+fn _header_parts(text source, int separator, int limit) -> result<list<text>> {
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut part = "";
+    let mut parts = list<text>();
+    for c in text.codepoints(source) {
+        if c < 32 && c != 9 || c == 127 {
+            return err("invalid header character");
+        }
+        if !quoted && c == separator {
+            if list_len(parts) + 1 >= limit {
+                return err("too many header elements");
+            }
+            push(parts, text.trim(part));
+            part = "";
+            continue;
+        }
+        if escaped {
+            escaped = false;
+        } else if c == 34 {
+            quoted = !quoted;
+        } else if quoted && c == 92 {
+            escaped = true;
+        }
+        text_push_codepoint(part, c);
+    }
+    if quoted {
+        return err("unclosed media parameter");
+    }
+    push(parts, text.trim(part));
+    ok(parts)
+}
+
+fn _parameter_value(text value) -> result<text> {
+    if !text.starts_with(value, "\"") {
+        if !_token(text.ascii_lower(value)) {
+            return err("invalid media parameter value");
+        }
+        return ok(value);
+    }
+    let chars = text.codepoints(value);
+    let n = list_len(chars);
+    if n < 2 || chars[n - 1] != 34 {
+        return err("invalid quoted media parameter");
+    }
+    let mut out = "";
+    let mut escaped = false;
+    for i in 1..(n - 1) {
+        let c = chars[i];
+        if escaped {
+            escaped = false;
+        } else if c == 92 {
+            escaped = true;
+            continue;
+        } else if c == 34 {
+            return err("unexpected quote in media parameter");
+        }
+        text_push_codepoint(out, c);
+    }
+    if escaped {
+        return err("incomplete media parameter escape");
+    }
+    ok(out)
+}
+
+struct _Media(text major, text minor, map<text, text> parameters, int weight);
+
+fn _representation(text source, bool wildcard) -> result<_Media> {
+    let parts = _header_parts(source, 59, 65)?;
+    let (major, minor) = option_ok_or(_media(parts[0], wildcard), "invalid media type")?;
+    let mut parameters = map<text, text>();
+    let mut quality = 1000;
+    let mut weighted = false;
+    for i in 1..list_len(parts) {
+        let pair = text.split_once(parts[i], "=")?;
+        let key = text.ascii_lower(text.trim(pair[0]));
+        let raw = text.trim(pair[1]);
+        if !_token(key) || map_contains(parameters, key) {
+            return err("invalid or duplicate media parameter");
+        }
+        if key == "q" {
+            if weighted || !wildcard {
+                return err("unexpected quality weight");
+            }
+            quality = option_ok_or(_quality(raw), "invalid quality weight")?;
+            weighted = true;
+        } else {
+            let value = _parameter_value(raw)?;
+            put(parameters, key, if key == "charset" {
+                text.ascii_lower(value)
+            } else {
+                value
+            });
+        }
+    }
+    ok(_Media(major, minor, parameters, quality))
+}
+
+fn _specificity(_Media range, _Media offer) -> int {
+    if range.major != "*" && range.major != offer.major || range.minor != "*" && range.minor != offer.minor {
+        return 0;
+    }
+    for key in map_keys(range.parameters) {
+        if map_get(range.parameters, key) != map_get(offer.parameters, key) {
+            return 0;
+        }
+    }
+    // Within a wildcard class prefer the most constrained media range.
+    let level = if range.major == "*" {
+        1
+    } else if range.minor == "*" {
+        2
+    } else {
+        3
+    };
+    level * 65 + map_len(range.parameters)
+}
+
+fn negotiate(text header, list<text> offers) -> result<option<text>> {
+    if text.byte_len(header) > 8192 || list_len(offers) > 256 {
+        return err("invalid Accept header or offer count");
+    }
+    let mut ranges = list<_Media>();
+    for item in _header_parts(header, 44, 256)? {
+        if item != "" {
+            push(ranges, _representation(item, true)?);
+        }
+    }
+    if list_len(ranges) == 0 {
+        push(ranges, _representation("*/*", true)?);
+    }
+    let mut selected: option<text> = none();
+    let mut best = 0;
+    for offer in offers {
+        if text.byte_len(offer) > 1024 {
+            return err("invalid offer");
+        }
+        let item = _representation(offer, false)?;
+        let mut rank = 0;
+        let mut weight = 0;
+        for range in ranges {
+            let level = _specificity(range, item);
+            if level > 0 && (level > rank || level == rank && range.weight > weight) {
+                rank = level;
+                weight = range.weight;
+            }
+        }
+        if weight > best {
+            best = weight;
+            selected = some(offer);
+        }
+    }
+    ok(selected)
+}
+
+// Quoted entity tags are opaque. A comma inside a tag does not separate
+// adjacent values. The weak prefix only changes the strength of comparison.
+fn _tag(list<int> chars, int at) -> option<(int, text, bool)> {
+    let n = list_len(chars);
+    let mut i = at;
+    let weak = i + 1 < n && chars[i] == 87 && chars[i + 1] == 47;
+    if weak {
+        i += 2;
+    }
+    if i >= n || chars[i] != 34 {
+        return none();
+    }
+    i += 1;
+    let mut value = "";
+    while i < n && chars[i] != 34 {
+        let c = chars[i];
+        if c < 33 || c == 127 {
+            return none();
+        }
+        text_push_codepoint(value, c);
+        i += 1;
+    }
+    if i == n {
+        return none();
+    }
+    some((i + 1, value, weak))
+}
+
+fn etag_matches(text header, text tag, bool strong) -> bool {
+    if text.byte_len(header) > 8192 || text.byte_len(tag) > 8192 {
+        return false;
+    }
+    let expected = text.codepoints(tag);
+    let some((end, value, weak)) = _tag(expected, 0) else {
+        return false;
+    };
+    if end != list_len(expected) {
+        return false;
+    }
+    let raw = text.trim(header);
+    if raw == "*" {
+        return true;
+    }
+    let chars = text.codepoints(raw);
+    let mut at = 0;
+    let mut found = false;
+    while at < list_len(chars) {
+        let some((next, part, soft)) = _tag(chars, at) else {
+            return false;
+        };
+        if part == value && (!strong || !soft && !weak) {
+            found = true;
+        }
+        at = next;
+        while at < list_len(chars) && (chars[at] == 32 || chars[at] == 9) {
+            at += 1;
+        }
+        if at == list_len(chars) {
+            break;
+        }
+        if chars[at] != 44 {
+            return false;
+        }
+        at += 1;
+        while at < list_len(chars) && (chars[at] == 32 || chars[at] == 9) {
+            at += 1;
+        }
+        if at == list_len(chars) {
+            return false;
+        }
+    }
+    found
+}

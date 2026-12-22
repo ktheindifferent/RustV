@@ -8,6 +8,8 @@
 
 ### Added
 
+- [Web applications](docs/api/webapp.md) can route requests, bind form data and negotiate content. [HTML](docs/api/html.md) renders pages from the same field definitions as Lantern. The [HTTP server](docs/api/http.md#dispatch-a-request) adds JSON, forms, conditional responses and byte ranges. Try [Horizon Press](examples/web/horizon_press.rv) to design a print in a browser and retrieve the proof as PNG or JSON.
+
 - [Form models](docs/api/forms.md) share field definitions and validation between editable drafts and complete submissions. [Layout](docs/api/layout.md) divides panels into weighted tracks, wraps items and finds the visible rows in a scrolling list. [UI panels](docs/api/ui.md) handle keyboard focus, text selection, pointer capture and submit or reset actions. [Print Studio](examples/lantern/print_studio.rv) demonstrates the [Lantern controls](docs/api/lantern.md#edit-a-form-in-a-window) with live previews and local saves.
 
 - [Navigation](docs/api/navigation.md) adds weighted A*, shared routes to several exits, movement budgets, wall visibility and clearance for large actors. [Night Ferry](examples/lantern/night_ferry.rv) caches routes until the ferry sails or the pointer changes tile. Play it with Lantern or replay the [recorded voyage](examples/lantern/night_ferry.json).

@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std html as h;
+use std forms as f;
+use std text;
+
+fn test_html_composition() -> result<unit> {
+    let special = "<b>&'\"雪";
+    let escaped = "&lt;b&gt;&amp;&#39;&quot;雪";
+    let safe = h.plain(special);
+    let zeros = option_ok_or(text.from_codepoint(0), "missing null")?;
+    if h.escape(special) != escaped || h.render(safe) != escaped || h.escape(zeros) != "&#xfffd;" ||
+        h.render(h.join([safe, h.block("em", "&amp;")?])) != escaped + "<em>&amp;amp;</em>" {
+        return err("escape and compose once");
+    }
+    let content = h.element("article", [("id", "a"), ("DATA-topic", special), ("aria-label", "Title")],
+        [h.block("h2", "News")?, safe])?;
+    let expected = "<article id=\"a\" data-topic=\"" + escaped +
+        "\" aria-label=\"Title\"><h2>News</h2>" + escaped + "</article>";
+    if h.render(content) != expected {
+        return err("attributes");
+    }
+    let source = h.render(h.page("en-GB", "</title>", [content], some("/theme.css?w=3&t=2"))?);
+    if !text.starts_with(source, "<!doctype html><html lang=\"en-GB\">") ||
+        !text_contains(source, "<title>&lt;/title&gt;</title>") ||
+        !text_contains(source, "href=\"/theme.css?w=3&amp;t=2\"") ||
+        !text.ends_with(source, "<body>" + expected + "</body></html>") {
+        return err("page");
+    }
+    if is_ok(h.block("script", "text")) || is_ok(h.block("p onclick", "button")) ||
+        is_ok(h.element("p", [("Class", "one"), ("class", "two")], [safe])) ||
+        is_ok(h.page("en us", "", [safe], none())) {
+        return err("invalid structure");
+    }
+    for key in ["style", "src", "ONERROR", "name", "data-\"x", "id ", "aria->", ""] {
+        if is_ok(h.element("div", [(key, "x")], [safe])) {
+            return err(f"bad attribute {key}");
+        }
+    }
+    ok(())
+}
+
+fn test_html_local_links() -> result<unit> {
+    if h.render(h.link("/go?x=5&y=%2B", "x & y")?) !=
+        "<a href=\"/go?x=5&amp;y=%2B\">x &amp; y</a>" ||
+        h.render(h.image("/a.png", "Day \"two\"", 42, 15)?) !=
+        "<img src=\"/a.png\" alt=\"Day &quot;two&quot;\" width=\"42\" height=\"15\">" ||
+        is_ok(h.image("/b", "photo", 0, 12)) {
+        return err("link and image");
+    }
+    for value in ["", "data:text/html,x", "//foo", "https://example.org/", "/a/b#c", "/\\x", "/\tx",
+        "/%2e%2e/a", "/ok?x=%ff", "/x?bad=%1", "mailto:me", " /x", "/a\nb", "/x%2fy"] {
+        if is_ok(h.link(value, "x")) || is_ok(h.image(value, "x", 1, 1)) ||
+            is_ok(h.page("en", "title", [h.plain("")], some(value))) {
+            return err(f"bad link {value}");
+        }
+    }
+    ok(())
+}
+
+fn test_html_forms_and_errors() -> result<unit> {
+    let mut data = f.create([
+        f.hint(f.required(f.input("title", "Name & title", "A\" > B", 24)), "A < B"),
+        f.choice("tone", "Tone", "b", [("a", "One"), ("b", "Two < 3")]),
+        f.memo("note", "Notes", "\n</textarea>", 64),
+        f.toggle("fast", "Express", true),
+        f.integer("qty", "Copies", 3, 1, 8),
+        f.slider("size", "Size", 10, 0, 20, 5),
+        f.date("day", "Date", "2024-02-29"),
+        f.integer("id", "Number", ~0, 0, ~0)
+    ])?;
+    data = f.enable(data, "qty", false)?;
+    let source = h.render(h.form(data, "order", "/save?x=1&y=2", "Save >")?);
+    for part in ["<form method=\"post\" id=\"order\" action=\"/save?x=1&amp;y=2\">",
+        "<label for=\"order-field-title\">Name &amp; title", "value=\"A&quot; &gt; B\"",
+        "aria-describedby=\"order-help-title\"", "class=\"hint\">A &lt; B</small>",
+        "<option value=\"b\" selected>Two &lt; 3</option>", ">\n\n&lt;/textarea&gt;</textarea>",
+        "name=\"fast\" checked>", "name=\"qty\" required disabled", "type=\"range\"",
+        "min=\"0\" max=\"20\" step=\"5\"", "type=\"date\"", "type=\"number\"",
+        "inputmode=\"numeric\" value=\"18446744073709551615\"", ">Save &gt;</button></form>"] {
+        if !text_contains(source, part) {
+            return err(f"missing {part}");
+        }
+    }
+    data = f.submit(f.edit(data, "day", "2023-02-29")?);
+    data = f.reject(data, "title", "<taken>")?;
+    let day = h.render(h.field(data, "day", "one")?);
+    if !text_contains(day, "aria-invalid=\"true\"") ||
+        !text_contains(day, "placeholder=\"YYYY-MM-DD\" value=\"2023-02-29\"") ||
+        !text_contains(day, "id=\"one-help-day\" class=\"error\"") ||
+        !text_contains(h.render(h.field(data, "title", "one")?), "&lt;taken&gt;") ||
+        is_ok(h.field(data, "unknown", "one")) || is_ok(h.field(data, "day", " ")) ||
+        is_ok(h.form(data, "x", "//remote", "Save")) || is_ok(h.form(data, "x", "/", " ")) {
+        return err("form validation");
+    }
+    ok(())
+}

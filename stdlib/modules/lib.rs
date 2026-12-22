@@ -52,6 +52,8 @@ pub mod uuid;
 #[path = "math_values.rs"]
 pub mod math;
 pub mod matrix;
+pub mod html;
+pub mod webapp;
 pub mod ui;
 pub mod layout;
 pub mod forms;

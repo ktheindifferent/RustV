@@ -314,6 +314,34 @@ A [panel snapshot](api/ui.md) holds the form, controls, interaction state and on
 
 The visible `text value` begins at `int start` in the original value. Selection extends from `int left` to `int right`, exclusive. The optional `option<int> caret` is relative to the visible text. Positions count Unicode scalars.
 
+### `webapp.Route`
+
+A route has a unique `text name`, an uppercase `text method` and a `text pattern` such as `/items/:id`.
+
+### `webapp.Router`
+
+A checked [routing table](api/webapp.md) containing the patterns and a reverse index by name.
+
+### `webapp.Status`
+
+Dispatch returns `webapp.Status::Found`, `NotFound`, `MethodNotAllowed` or `Options`. An explicit OPTIONS route returns `Found`.
+
+### `webapp.Match`
+
+A `webapp.Status status`, `text name`, decoded `map<text, text> params` and sorted `list<text> allowed`. Only `Found` has a name and parameters.
+
+### `webapp.RangeKind`
+
+Select `webapp.RangeKind::Whole`, `Partial` or `Unsatisfiable` for the response to a byte range request.
+
+### `webapp.ByteRange`
+
+A `webapp.RangeKind kind` and byte offsets `int start` and `int end`. The end is exclusive.
+
+### `html.Markup`
+
+A fragment built with [HTML functions](api/html.md). Use `html.render` when writing its contents to a file or HTTP response.
+
 ### `neural.Network`
 
 A [dense predictor](api/neural.md) with validated widths, activation and finite parameters. Use `neural.initialize`, `neural.from_parameters` or `neural.decode`.

@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Accept actual connections on an ephemeral loopback port. The task group
+// cancels its listener on early return, even when a client check fails.
+use std http;
+use std html;
+use std forms;
+use std webapp as w;
+use std task;
+use std json;
+use std text;
+
+fn http_contract_route(http.Request request) -> result<http.Reply> {
+    let table = w.router([
+        w.Route("display", "GET", "/page/:key"),
+        w.Route("save", "POST", "/save"),
+        w.Route("echo", "PUT", "/data"),
+        w.Route("download", "GET", "/file"),
+        w.Route("bytes", "GET", "/bytes")
+    ])?;
+    let ok(route) = http.dispatch(request, table) else {
+        return http.plain(400, "bad path");
+    };
+    if route.status != w.Status::Found {
+        return http.route_reply(route);
+    }
+    if is_ok(http.route_reply(route)) {
+        return err("matched route should require a handler");
+    }
+    if route.name == "download" {
+        for bad in ["*", "bare", "W/\"1\"", "\"a\", \"b\"", "\"雪\""] {
+            if is_ok(http.asset(request, "text/plain", b"invalid", bad)) {
+                return err("accepted a bad tag");
+            }
+        }
+        return http.asset(request, "text/plain", b"abcdefgh", "\"v1\"");
+    }
+    if route.name == "bytes" {
+        return http.asset(request, "application/octet-stream", hex"ff00127f", "\"bin\"");
+    }
+    if route.name == "display" {
+        let key = w.parameter(route, "key")?;
+        let ok(query) = http.query_pairs(request) else {
+            return http.plain(400, "bad query");
+        };
+        let label = key + ": " + text_join(w.values(query, "tag"), " + ");
+        let some(mime) = http.accepts(request, ["text/html", "application/json"])? else {
+            return http.plain(406, "no match");
+        };
+        if mime == "application/json" {
+            return http.json_reply(200, json.value(label)?);
+        }
+        return http.html_reply(200, html.block("p", label)?);
+    }
+    if route.name == "echo" {
+        let ok(doc) = http.request_json(request) else {
+            return http.plain(400, "bad JSON");
+        };
+        return http.json_reply(200, doc);
+    }
+    let initial = forms.create([forms.required(forms.input("title", "Title", "", 12))])?;
+    let ok(data) = http.form(request, initial) else {
+        return http.plain(400, "bad form");
+    };
+    if !forms.valid(data) {
+        return http.html_reply(422, html.form(data, "data", "/save", "Save")?);
+    }
+    http.plain(201, forms.value(data, "title")?)
+}
+
+fn http_contract_serve(http.Listener listener) -> result<unit> {
+    http.serve(listener, 0, http_contract_route)
+}
+
+fn test_http_routing_and_bodies() -> result<unit> {
+    let server = http.listen("127.0.0.1:0", 512)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs, server, http_contract_serve);
+    let client = http.client(2, 5000)?;
+    let root = "http://" + server.address;
+    let base = http.request("GET", root + "/page/%3Cb%3E?tag=a%26b&tag=C+D")?;
+    let view = http.send(client, base, 4096)?;
+    let raw = http.send(client, http.set_header(base, "Accept", "application/json")?, 4096)?;
+    let none_left = http.send(client, http.set_header(base, "Accept", "text/css")?, 4096)?;
+    if view.status != 200 || view.body != "<p>&lt;b&gt;: a&amp;b + C D</p>" ||
+        http.header(view, "Content-Type") != some("text/html; charset=utf-8") ||
+        raw.status != 200 || http.header(raw, "Content-Type") != some("application/json") ||
+        json.text(json.parse(raw.body)?) != some("<b>: a&b + C D") || none_left.status != 406 {
+        return err("negotiation and escaping");
+    }
+    for (method, path, expected) in [("GET", "/page/%FF", 400), ("GET", "/page/x?k=%xx", 400),
+        ("GET", "/unknown", 404), ("POST", "/page/x", 405), ("OPTIONS", "/page/x", 204)] {
+        let res = http.send(client, http.request(method, root + path)?, 4096)?;
+        if res.status != expected || (expected == 405 || expected == 204) &&
+            http.header(res, "allow") != some("GET, HEAD, OPTIONS") {
+            return err(f"routing {method} {path} {res.status}");
+        }
+    }
+    let post = http.request("POST", root + "/save")?;
+    let accepted = http.send(client, http.form_body(post, [("title", "Tea + 雪")]), 4096)?;
+    let duplicate = http.send(client, http.form_body(post, [("title", "x"), ("title", "y")]), 4096)?;
+    let wrong = http.send(client, http.text_body(post, "title=x"), 4096)?;
+    let invalid = http.send(client, http.form_body(post, [("title", "")]), 4096)?;
+    let huge = http.send(client, http.form_body(post, [("title", text.repeat("A", 1000))]), 4096)?;
+    if accepted.status != 201 || accepted.body != "Tea + 雪" || duplicate.status != 400 ||
+        wrong.status != 400 || invalid.status != 422 || !text_contains(invalid.body, "aria-invalid") ||
+        huge.status != 413 {
+        return err("form submission");
+    }
+    let put = http.request("PUT", root + "/data")?;
+    let call = http.json_body(put, [1, 2, 3])?;
+    let echo = http.send(client, call, 4096)?;
+    let coded = http.send(client, http.set_header(call, "Content-Encoding", "gzip")?, 4096)?;
+    let broken = http.send(client, http.set_header(http.text_body(put, "{"), "Content-Type", "application/json")?, 4096)?;
+    if echo.status != 200 || echo.body != "[1,2,3]" || coded.status != 400 || broken.status != 400 {
+        return err("JSON echo");
+    }
+    task.cancel_group(jobs);
+    ok(())
+}
+
+fn test_http_conditional_assets() -> result<unit> {
+    let server = http.listen("127.0.0.1:0", 128)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs, server, http_contract_serve);
+    let client = http.client(2, 5000)?;
+    let root = "http://" + server.address;
+    let base = http.request("GET", root + "/file")?;
+    for (header, value, status, content, range) in [
+        ("Range", "bytes=1-3", 206, "bcd", "bytes 1-3/8"),
+        ("Range", "bytes=-2", 206, "gh", "bytes 6-7/8"),
+        ("Range", "bytes=5-", 206, "fgh", "bytes 5-7/8"),
+        ("Range", "bytes=10-", 416, "", "bytes */8"),
+        ("Range", "bytes=0-1,3-5", 200, "abcdefgh", ""),
+        ("If-Match", "W/\"v1\"", 412, "", ""),
+        ("If-None-Match", "\"old\", W/\"v1\"", 304, "", ""),
+        ("If-None-Match", "*", 304, "", ""),
+        ("If-None-Match", "\"different\"", 200, "abcdefgh", "")
+    ] {
+        let res = http.send(client, http.set_header(base, header, value)?, 128)?;
+        if res.status != status || res.body != content || http.header(res, "ETag") != some("\"v1\"") ||
+            http.header(res, "Accept-Ranges") != some("bytes") ||
+            option_unwrap_or(http.header(res, "Content-Range"), "") != range {
+            return err(f"asset {header} {value} {res.status}");
+        }
+    }
+    let range_call = http.set_header(base, "Range", "bytes=1-2")?;
+    let old = http.send(client, http.set_header(range_call, "If-Range", "\"v0\"")?, 128)?;
+    let same = http.send(client, http.set_header(range_call, "If-Range", "\"v1\"")?, 128)?;
+    let cached = http.send(client, http.set_header(range_call, "If-None-Match", "\"v1\"")?, 128)?;
+    let head = http.request("HEAD", root + "/file")?;
+    let metadata = http.send(client, http.set_header(head, "Range", "bytes=1-2")?, 128)?;
+    if old.status != 200 || old.body != "abcdefgh" || same.status != 206 || same.body != "bc" ||
+        cached.status != 304 || metadata.status != 200 || metadata.body != "" ||
+        http.header(metadata, "Content-Length") != some("8") {
+        return err("conditional range and HEAD");
+    }
+    let binary = http.request("GET", root + "/bytes")?;
+    let stream = http.open(client, http.set_header(binary, "Range", "bytes=0-1")?, 128)?;
+    if stream.status != 206 || http.read_bytes(stream)? != hex"ff00" {
+        return err("byte offsets");
+    }
+    task.cancel_group(jobs);
+    ok(())
+}

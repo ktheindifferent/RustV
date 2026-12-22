@@ -9,6 +9,14 @@ use hyper_util::rt::TokioIo;
 use std::{convert::Infallible, future::Future, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, task::JoinSet};
 
+#[allow(dead_code, unused_parens, unused_braces, non_camel_case_types, non_snake_case)]
+mod application {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/http.rs"));
+}
+pub use application::*;
+
 #[derive(Clone)]
 pub struct Listener {
     pub p_address: String,

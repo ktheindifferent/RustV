@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Construct text, links and standard form controls without passing raw
+// markup between functions. Program-provided URLs are site-local paths.
+use std text;
+use std forms;
+use std webapp;
+
+eq struct Markup(private text source);
+
+fn escape(text value) -> text {
+    let mut out = "";
+    for c in text.codepoints(value) {
+        if c == 38 {
+            text_append(out, "&amp;");
+        }
+        else if c == 60 {
+            text_append(out, "&lt;");
+        }
+        else if c == 62 {
+            text_append(out, "&gt;");
+        }
+        else if c == 34 {
+            text_append(out, "&quot;");
+        }
+        else if c == 39 {
+            text_append(out, "&#39;");
+        }
+        else if c == 0 {
+            text_append(out, "&#xfffd;");
+        }
+        else {
+            text_push_codepoint(out, c);
+        }
+    }
+    out
+}
+
+fn plain(text value) -> Markup {
+    Markup(escape(value))
+}
+
+fn render(Markup value) -> text {
+    value.source
+}
+
+fn join(list<Markup> children) -> Markup {
+    let mut out = "";
+    for item in children {
+        text_append(out, item.source);
+    }
+    Markup(out)
+}
+
+fn _name(text value) -> bool {
+    if value == "" || text.byte_len(value) > 128 {
+        return false;
+    }
+    for c in text.codepoints(value) {
+        if c == 45 || c == 95 || c >= 48 && c <= 57 ||
+            c >= 65 && c <= 90 || c >= 97 && c <= 122 {
+            continue;
+        }
+        return false;
+    }
+    true
+}
+
+fn _attr(text key, text value) -> text {
+    " " + key + "=\"" + escape(value) + "\""
+}
+
+fn _attributes(list<(text, text)> pairs) -> result<text> {
+    let mut seen = set<text>();
+    let mut out = "";
+    for (name, value) in pairs {
+        let key = text.ascii_lower(name);
+        if !_name(key) || set_contains(seen, key) ||
+            !(list_contains(["id", "class", "role", "title", "lang", "dir", "scope", "datetime", "tabindex"], key) ||
+            text.starts_with(key, "aria-") || text.starts_with(key, "data-")) {
+            return err("unsupported or repeated attribute");
+        }
+        set_insert(seen, key);
+        text_append(out, _attr(key, value));
+    }
+    ok(out)
+}
+
+fn element(text tag, list<(text, text)> attrs, list<Markup> children) -> result<Markup> {
+    let tags = ["header", "footer", "main", "nav", "section", "article", "aside", "div", "span", "p", "pre",
+        "h1", "h2", "h3", "h4", "h5", "h6", "em", "strong", "small", "code", "blockquote", "time", "mark",
+        "kbd", "samp", "figure", "figcaption", "details", "summary", "address", "ol", "ul", "li", "dl", "dt",
+        "dd", "table", "caption", "thead", "tbody", "tfoot", "tr", "th", "td"];
+    if !list_contains(tags, tag) {
+        return err("unsupported element");
+    }
+    let mut out = "<" + tag + _attributes(attrs)? + ">";
+    for child in children {
+        text_append(out, child.source);
+    }
+    text_append(out, "</" + tag + ">");
+    ok(Markup(out))
+}
+
+fn block(text tag, text value) -> result<Markup> {
+    element(tag, list<(text, text)>(), [plain(value)])
+}
+
+fn _local(text address) -> result<text> {
+    if text.byte_len(address) > 8192 {
+        return err("link too long");
+    }
+    for c in text.codepoints(address) {
+        if c <= 32 || c == 92 || c == 127 {
+            return err("invalid local link");
+        }
+    }
+    let mut path = address;
+    if let ok(parts) = text.split_once(address, "?") {
+        path = parts[0];
+        let _ = webapp.query(parts[1])?;
+    }
+    if text_contains(address, "#") {
+        return err("expected a path without fragment");
+    }
+    let _ = webapp.segments(path)?;
+    ok(escape(address))
+}
+
+fn link(text address, text caption) -> result<Markup> {
+    ok(Markup("<a href=\"" + _local(address)? + "\">" + escape(caption) + "</a>"))
+}
+
+fn image(text address, text alternative, int width, int height) -> result<Markup> {
+    if width == 0 || height == 0 {
+        return err("image dimensions must be positive");
+    }
+    ok(Markup("<img src=\"" + _local(address)? + "\"" + _attr("alt", alternative) +
+        _attr("width", int_text(width)) + _attr("height", int_text(height)) + ">"))
+}
+
+fn page(text language, text title, list<Markup> content, option<text> stylesheet) -> result<Markup> {
+    if !_name(language) {
+        return err("invalid language code");
+    }
+    let mut out = "<!doctype html><html" + _attr("lang", language) + "><head><meta charset=\"utf-8\">";
+    text_append(out, "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
+    text_append(out, "<title>" + escape(title) + "</title>");
+    if let some(href) = stylesheet {
+        text_append(out, "<link rel=\"stylesheet\" href=\"" + _local(href)? + "\">");
+    }
+    text_append(out, "</head><body>");
+    for item in content {
+        text_append(out, item.source);
+    }
+    text_append(out, "</body></html>");
+    ok(Markup(out))
+}
+
+fn _select(forms.Field f, text value, text attrs) -> text {
+    let mut out = "<select" + attrs + "><option value=\"\"";
+    if value == "" {
+        text_append(out, " selected");
+    }
+    text_append(out, ">Choose</option>");
+    for (key, caption) in f.choices {
+        text_append(out, "<option" + _attr("value", key));
+        if key == value {
+            text_append(out, " selected");
+        }
+        text_append(out, ">" + escape(caption) + "</option>");
+    }
+    text_append(out, "</select>");
+    out
+}
+
+fn _input(forms.Field f, text value, text attrs, bool invalid) -> text {
+    if f.kind == forms.Kind::Choice {
+        return _select(f, value, attrs);
+    }
+    if f.kind == forms.Kind::Memo {
+        // The HTML parser discards one newline after this opening tag.
+        return "<textarea" + attrs + ">\n" + escape(value) + "</textarea>";
+    }
+    if f.kind == forms.Kind::Toggle {
+        let state = if value == "1" {
+            " checked"
+        } else {
+            ""
+        };
+        return "<input type=\"checkbox\" value=\"1\"" + attrs + state + ">";
+    }
+    let mut kind = "text";
+    let mut extra = "";
+    if f.kind == forms.Kind::Date {
+        if invalid {
+            extra = " placeholder=\"YYYY-MM-DD\"";
+        }
+        else {
+            kind = "date";
+        }
+    } else if f.kind == forms.Kind::Integer || f.kind == forms.Kind::Slider {
+        // Browser number and range controls can round large integer values.
+        if invalid || f.maximum > 9007199254740991 {
+            extra = " inputmode=\"numeric\"";
+        } else {
+            kind = if f.kind == forms.Kind::Slider {
+                "range"
+            } else {
+                "number"
+            };
+            extra = _attr("min", int_text(f.minimum)) + _attr("max", int_text(f.maximum)) +
+                _attr("step", int_text(f.step));
+        }
+    }
+    "<input" + _attr("type", kind) + attrs + extra + _attr("value", value) + ">"
+}
+
+fn field(forms.Form data, text name, text prefix) -> result<Markup> {
+    if !_name(prefix) {
+        return err("invalid id prefix");
+    }
+    let f = option_ok_or(forms.field(data, name), "missing form field")?;
+    let value = forms.value(data, name)?;
+    let issue = forms.message(data, name);
+    let id = prefix + "-field-" + name;
+    let detail = prefix + "-help-" + name;
+    let mut attrs = _attr("id", id) + _attr("name", name);
+    if f.required {
+        text_append(attrs, " required");
+    }
+    if !forms.enabled(data, name) {
+        text_append(attrs, " disabled");
+    }
+    if is_some(issue) {
+        text_append(attrs, " aria-invalid=\"true\"");
+    }
+    let help = option_unwrap_or(issue, f.hint);
+    if help != "" {
+        text_append(attrs, _attr("aria-describedby", detail));
+    }
+    let mut out = "<div class=\"field\"><label" + _attr("for", id) + ">" + escape(f.label);
+    if f.required {
+        text_append(out, " <span aria-hidden=\"true\">*</span>");
+    }
+    text_append(out, "</label>");
+    text_append(out, _input(f, value, attrs, is_some(issue)));
+    if help != "" {
+        let class_name = if is_some(issue) {
+            "error"
+        } else {
+            "hint"
+        };
+        text_append(out, "<small" + _attr("id", detail) + _attr("class", class_name) + ">" + escape(help) + "</small>");
+    }
+    text_append(out, "</div>");
+    ok(Markup(out))
+}
+
+fn form(forms.Form data, text id, text action, text submit_label) -> result<Markup> {
+    if !_name(id) || text.trim(submit_label) == "" {
+        return err("missing form id or button label");
+    }
+    let mut out = "<form method=\"post\"" + _attr("id", id) + " action=\"" + _local(action)? + "\">";
+    for f in forms.fields(data) {
+        let part = field(data, f.name, id)?;
+        text_append(out, part.source);
+    }
+    text_append(out, "<button type=\"submit\">" + escape(submit_label) + "</button></form>");
+    ok(Markup(out))
+}

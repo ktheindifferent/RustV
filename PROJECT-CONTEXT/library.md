@@ -790,6 +790,21 @@ after rebuilding the playground.
 
 ## Networking
 
+`core/webapp.rv` separates paths from queries. Select a route shape before
+considering methods so an unavailable literal cannot fall through to a
+parameter. Reverse links verify the selected route. Parse media parameters
+before comparing weights. Chromium can include a versioned media type even
+when the user requests HTML. `core/html.rv` keeps fragments opaque and
+renders the standard form model. Both modules use all five targets.
+
+`core/http.rv` runs inside the existing full SDK server. Keep the include in
+`stdlib/modules/http_server.rs` so the standalone HTTP client and portable
+kit have no server dependency. The transport owns connection framing,
+including HEAD suppression. Rebuild the SDK and run
+`build/rustv1 test tests/contracts/stdlib/{webapp,html,http}.rv`. The last
+suite opens ephemeral loopback listeners. Run
+`build/rustv1 run examples/web/horizon_press.rv` for a browser session.
+
 `emit-sync` embeds `url.ip`, `url.Ip`, `url.segment` and `url.decode_segment` from `core/url.rv`. The decoder assembles UTF-8 scalars directly. It continues scanning after a bad scalar so malformed escapes keep priority. Keep the restricted calls in `bootstrap/parser.rs`, `tools/target_matrix.py`, `playground/sdk.js`, `playground/bridge.rs` and the [import table](../docs/embedded.md#scope) in sync. Run `python3 tests/synchronous_ip.py` and compare `tests/url_segments.rv` with `python3 tests/language_programs.py --playground`.
 
 `core/url_scope.rv` checks continuations on normalized components. `stdlib/modules/url_scope.rs` reads the parsed paths, credentials and fragment flags and compares origins using the same library as the HTTP client. Avoid basing the decision on a string prefix of the whole URL. Keep the path prefix case sensitive, trim trailing slashes only on the base and require a component boundary. Run `build/rustv1 run tests/url_scope.rv` and `make build/gitbox && python3 tests/gitbox_pagination.py build/gitbox` after a change.

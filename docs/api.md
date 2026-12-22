@@ -133,6 +133,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`forms` · Validate and submit a form](api/forms.md)
 - [`gzip` · Compress and expand gzip data](api/gzip.md)
 - [`hash` · Compute BLAKE3 hashes and file checksums](api/hash.md)
+- [`html` · Compose HTML pages and forms](api/html.md)
 - [`ids` · Work with sortable and short identifiers](api/ids.md)
 - [`json` · Parse, query and serialize JSON](api/json.md)
 - [`parquet` · Export typed Parquet files](api/parquet.md)
@@ -171,6 +172,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`local_http` · Serve a page on loopback](api/local_http.md)
 - [`net` · Connect with TCP, UDP and WebSockets](api/net.md)
 - [`url` · Parse and resolve URLs](api/url.md)
+- [`webapp` · Route requests and decode form data](api/webapp.md)
 
 ### Graphics and sound
 
