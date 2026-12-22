@@ -366,6 +366,14 @@ integer boundary, independent results and computed argument order.
 
 ## Direct reads and small calls
 
+A text slice can borrow a simple receiver while it copies the selected
+bytes. In `Parser::subscript`, keep the inferred text type check and
+pass both bounds to `read_slice` in `compiler/places.rv`. A call
+or block in either bound may change the input and must run after
+taking its snapshot. `RvRead::rv_text_slice` in `bootstrap/slices.rs`
+uses the owning path's bounds check and error. Run `python3 tests/borrowed_reads.py`
+for field access, list elements, scalar boundaries and side effects.
+
 When lowering `text_byte_at(words[i], position)`, use `Reads::text_piece` to pass the borrowed element through `String::as_str`. Rust 1.94 infers the unsized element type `str` if the generic list read feeds the `&str` argument directly. The scanner uses this pattern during `make build/rustv1`. Check the generated borrow and snapshot fallback with `python3 tests/indexed_reads.py`.
 
 For `rows[i].label.title`, `Parser::subscript` can project through a checked `RvList::element_ref` and copy just the selected field. `Reads::reference` can use that field or a list element directly in a read-only library operation. Keep the type checks and index checks. A method can consume the whole record. A computed index, key, piece or separator can mutate the input. Preserve the snapshot in those cases. Run `python3 tests/indexed_reads.py` and `python3 tests/buffer_reads.py`.

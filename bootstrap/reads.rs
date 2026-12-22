@@ -33,6 +33,15 @@ impl Reads<'_> {
         Some(format!("String::as_str(&{place}).{iterator}"))
     }
 
+    pub(super) fn text_slice(&self, source: &[String], first: &[String], last: &[String]) -> Option<String> {
+        if (!first.is_empty() && !self.scope.pure_offset(first))
+            || (!last.is_empty() && !self.scope.pure_offset(last))
+        {
+            return None;
+        }
+        self.text_piece(source)
+    }
+
     // A known list may be inspected in place. Reuse the normal checked
     // index operation and evaluate it once, in source order. A slice or
     // an unknown receiver (including a native view) needs ordinary lowering.
@@ -302,6 +311,10 @@ pub(super) fn tokens(scope: &Scope, graph: Option<&Graph>, words: &[String]) -> 
 
 #[cfg(rv_scanner)]
 impl Reads<'_> {
+    pub(super) fn text_slice(&self, source: &[String], first: &[String], last: &[String]) -> Option<String> {
+        scanner::rv_read_slice(self.source(source), self.source(first), self.source(last))
+    }
+
     fn source(&self, words: &[String]) -> RvList<Token> {
         tokens(self.scope, Some(self.graph), words)
     }

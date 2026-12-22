@@ -1866,7 +1866,7 @@ impl Parser {
 
     // Borrow the receiver for common scalar reads. Calls and blocks inside
     // the subscript may mutate that very list, in which case evaluating a
-    // snapshot first is observable. Slices take ownership of their receiver.
+    // snapshot first is observable. Check both bounds of a text slice separately.
     fn simple_index(&self) -> bool {
         if !self.at("[") { return false; }
         for word in self.words.as_slice().iter().skip(1).take(16) {
@@ -1960,6 +1960,7 @@ impl Parser {
         let name = &self.words.all[first];
         let local = first + 1 == pos && scope.local_list(name);
         let mut indexed = if slice {
+            let range = self.words.pos;
             let inclusive = self.take()? == "..=";
             let end = if self.at("]") {
                 if inclusive {
@@ -1969,7 +1970,18 @@ impl Parser {
             } else {
                 format!("Some({})", self.index_expression(scope)?)
             };
-            format!("RvSlice::slice({value},{start},{end},{inclusive})")
+            let graph = &self.declarations.typing.graph;
+            let input = if self.external.is_empty() && matches!(graph.parts(receiver), Some(("text", _))) {
+                let words = &self.words.all;
+                let reads = reads::Reads { scope, graph };
+                reads.text_slice(&words[first..pos], &words[pos + 1..range], &words[range + 1..self.words.pos])
+            } else {
+                None
+            };
+            match input {
+                Some(text) => format!("RvRead::rv_text_slice({text},{start},{end},{inclusive})"),
+                None => format!("RvSlice::slice({value},{start},{end},{inclusive})"),
+            }
         } else if self.at("]")
             && matches!(self.declarations.typing.graph.parts(receiver), Some(("list", _)))
             && scope.comparison_operand(&self.words.all[..first], &self.words.all[self.words.pos + 1..])

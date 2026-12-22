@@ -34,6 +34,16 @@ impl<T: Clone> RvSlice for RvList<T> {
     }
 }
 
+impl RvRead {
+    #[inline]
+    pub fn rv_text_slice(text: &str, start: u64, end: Option<u64>, inclusive: bool) -> String {
+        slice_bounds(text.len(), start, end, inclusive)
+            .and_then(|bounds| text.get(bounds))
+            .expect(String::RANGE_ERROR)
+            .to_owned()
+    }
+}
+
 impl RvSlice for String {
     const RANGE_ERROR: &'static str = "text range out of bounds or off a UTF-8 boundary";
 

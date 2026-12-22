@@ -69,6 +69,11 @@ fn main() -> result<unit> {{
         module = generated.read_text(encoding="utf-8")
         assert "RvRead::rv_text_byte_at(&p_label.p_name,p_i)" in module
         assert "rv_text_byte_at(Clone::clone(&p_word)," in module
+        assert "RvRead::rv_text_slice(String::as_str(RvList::element_ref(&p_words,0u64)),p_start,None,false)" in module
+        assert "RvRead::rv_text_slice(String::as_str(&p_label.p_name),p_start,Some(3u64),true)" in module
+        assert "RvRead::rv_text_slice(String::as_str(&p_label.p_name),0u64,Some(p_end),false)" in module
+        assert "RvRead::rv_text_slice(String::as_str(&RvList::element_ref(&p_labels,0u64).p_name),p_end,None,false)" in module
+        assert module.count("RvSlice::slice(Clone::clone(&p_range),") == 2
     program(work, text_bytes, "UTF-8 bytes ok\n")
     run_reference(STAGES[-1], work, "core", {"Inspect the UTF-8 bytes of text": "195\n169\n256\n"})
 
