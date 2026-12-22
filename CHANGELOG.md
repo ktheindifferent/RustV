@@ -8,6 +8,8 @@
 
 ### Added
 
+- Cargo projects can [export selected workspace libraries](docs/native-projects.md#precompile-workspace-libraries) with `--precompile`, `--export-pack` and `--library-key`. Use `--libraries-only` to skip the application, `--reuse-library-group` to retain unchanged dependencies or `--rebuild-libraries` after edits. Large pack inventories use up to four readers with `--jobs`.
+
 - Cargo-backed projects can use [prebuilt dependencies](docs/native-projects.md#reuse-compiled-dependencies) with installed targets or a matching `--sdk-root` export. Reuse packs for a subset of applications and through compatible library updates. Windows GNU platforms built with `--prebuilt-runtime --embed-cargo` include resource and import library tools.
 
 - Use `rustv capabilities [--json] [NAME]` to inspect calls, language features and installed modules. `rustv check --for MODE` and `rustv lsp --stdio --for MODE` locate incompatible uses and suggest alternatives. The manual, playground and VS Code extension share the same target information.

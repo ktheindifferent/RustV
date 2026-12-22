@@ -333,6 +333,9 @@ one trusted project. On POSIX systems with precise change times, the
 adapter can reuse verification of unchanged files. It rechecks directory
 entries on every build. A fresh output directory always verifies every
 library. An explicit target adds its triple before the profile.
+Use `--jobs N` to allow up to four parallel SHA-256 readers when at least
+two files totaling 8 MiB or more need checking. This also applies to
+preparation and library exports. The default and `--jobs 1` read serially.
 A changed lockfile, manifest, vendor tree, compiler,
 profile or feature selection requires a fresh pack and output directory.
 
@@ -372,6 +375,142 @@ selected libraries and declared headers without copying intermediate
 objects. Review third-party files before sharing a pack.
 Use the normal Cargo build for other native search paths, directory
 trees, compound paths or metadata that needs the original source tree.
+
+### Precompile workspace libraries
+
+When an application depends on stable workspace libraries, you can save
+them in a new, self-contained pack with the external dependencies. Start
+with a working dependency pack. Suppose `example` uses `util` which in
+turn uses a second workspace library called `leaf`. Select both by Cargo
+package name. Run these commands from the directory containing `port`.
+
+```sh
+rustv1 project build port --pack ./libs --package example --target-dir ./producer \
+    --export-pack ./with-libraries --precompile util --precompile leaf \
+    --library-key "$INPUT_DIGEST"
+rustv1 project build port --pack ./with-libraries --package example \
+    --target-dir ./consumer --library-key "$INPUT_DIGEST"
+```
+
+Set `INPUT_DIGEST` to the lowercase hexadecimal SHA-256 digest of your
+project's additional build inputs. Include files outside the selected
+packages, relevant environment settings and external code generator
+versions. Hash a stable description of the inputs on both machines.
+Do not reuse a constant when these inputs can change. Keep libraries
+with machine-specific, time-dependent or untracked build inputs in the
+ordinary dependency build.
+
+The first command runs local build scripts and compiles the application
+normally. It copies the dependency pack and the requested library archives
+into a new directory. On macOS and Linux, the exporter asks the system
+copy tool to share disk blocks when it supports copy-on-write cloning.
+This includes rebuilt libraries and archives reused from an earlier
+export. A filesystem or tool without cloning support uses ordinary
+copies, so allow enough space for both packs. Edits to either copy
+leave the other one intact. The second command uses
+the exported libraries directly. Their build scripts do not run. You can
+edit the application without rebuilding these libraries. RustV checks the
+key, the contents of each staged library package, and the original pack
+inputs and archive hashes.
+
+If the producer only needs to refresh the pack, add `--libraries-only`
+to the first command. Cargo builds the requested library targets and
+their build scripts. It skips the application, its build script and
+its test harness. Keep the original application selection, features and
+target so RustV can validate the dependency recipe. Only the producer
+invocation selects the libraries as Cargo's primary packages. Use the
+ordinary export if a library changes its behavior when built as a
+primary package. Build the consumer separately to verify the final link.
+
+If you edit `util` frequently, you can give `leaf` its own key within
+the same export. Include the selected package names when computing each
+key, even if both selections have identical external inputs. Use the
+extra key on the consuming build to compile `util` from the current
+sources with the prebuilt `leaf`.
+
+```sh
+rustv1 project build port --pack ./libs --package example --target-dir ./producer \
+    --export-pack ./grouped --precompile util --precompile leaf \
+    --library-key "$INPUT_DIGEST" --library-group "$LEAF_DIGEST=leaf"
+rustv1 project build port --pack ./grouped --package example \
+    --target-dir ./editing-util --library-key "$LEAF_DIGEST"
+```
+
+Each `--library-group` takes a distinct lowercase SHA-256 key followed
+by `=` and comma-separated package names. A group must contain a
+nonempty proper subset of the exported libraries and every local
+dependency of the libraries it keeps. You can repeat the option. The
+export stores one set of archives. Each selection has its own bindings
+and needs a separate target directory. Source checks apply to the
+retained packages. The archive checks still cover the entire pack.
+This also works with native unit test packs when the kit supports them.
+To add groups to a previous export, use the refresh command below with
+the group options and a fresh destination.
+
+When only `util` changed, you can also refresh the export without
+recompiling `leaf`. Supply the original group key and package list
+alongside the new key for the complete set. Use a fresh destination.
+
+```sh
+rustv1 project build port --pack ./grouped --package example \
+    --target-dir ./refresh-util --export-pack ./refreshed --libraries-only \
+    --precompile util --precompile leaf --library-key "$CURRENT_INPUT_DIGEST" \
+    --library-group "$LEAF_DIGEST=leaf" --reuse-library-group "$LEAF_DIGEST"
+rustv1 project build port --pack ./refreshed --package example \
+    --target-dir ./consumer --library-key "$CURRENT_INPUT_DIGEST"
+```
+
+`--reuse-library-group` takes one existing group. Its sources, key,
+package names and recorded bindings must match. Newly exported packs
+record the exact archive for each package. An earlier pack can supply
+an archive through an unambiguous direct binding. Indirect libraries can
+also be reused when every package has exactly one standard Cargo output
+such as `libleaf.rlib` in the verified export. If that information is
+missing or a retained input has changed, refresh from the original
+dependency graph with `--rebuild-libraries`.
+
+Only the exported pack is needed on the build machine. After a library
+edit, request the original dependency graph in a separate output directory.
+The local build scripts run again and the external archives stay prebuilt.
+
+```sh
+rustv1 project build port --pack ./with-libraries --package example \
+    --target-dir ./from-source --rebuild-libraries
+```
+
+To refresh the export, repeat the command with a new destination and a
+key computed from the current inputs. This can reuse the local outputs
+just built in `./from-source`.
+
+```sh
+rustv1 project build port --pack ./with-libraries --package example \
+    --target-dir ./from-source --rebuild-libraries --export-pack ./updated \
+    --precompile util --precompile leaf --library-key "$CURRENT_INPUT_DIGEST"
+```
+
+RustV checks the saved `dependencies.json` against its digest in
+`pack.json` before a source rebuild. Older exports without that
+manifest need the original dependency pack for a source rebuild.
+Kits that supply a verified `target-sdk.version` also carry it forward
+when exporting workspace libraries. Keep it alongside `pack.json`.
+
+When your kit also includes native unit test packs, export libraries
+from a test pack with `build --test-bin NAME` or `build --test-lib`.
+Select the same package and test target on the consuming `build` or
+`test` command. Both commands accept a matching `--library-key` to
+use the saved libraries or `--rebuild-libraries` to compile local edits.
+Only `build` can export libraries. A test pack can bind an unconditional
+development dependency directly to the harness. Other targets in the
+same package keep their normal dependencies.
+
+Use ordinary, featureless `lib` or `rlib` packages in separate directories.
+Include all their local dependencies. Edges to these libraries must be
+unconditional, unrenamed and nonoptional. Build
+dependencies, packages declaring `links`, and procedural macros belong
+in the ordinary build. Keep the same target, compiler, features and
+profile on both machines. Exported archives can contain project code
+and local paths. Use trusted, private packs and review their contents
+before sharing them.
 
 ## Show editor locations
 
