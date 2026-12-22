@@ -156,6 +156,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`process` · Run programs and communicate with children](api/process.md)
 - [`storage` · Save progress and preferences](api/storage.md)
 - [`streams` · Compose byte readers and writers](api/streams.md)
+- [`temp_space` · Create temporary files and directories](api/temp_space.md)
 - [`terminal` · Adapt output to the terminal](api/terminal.md)
 
 ### Network and repositories

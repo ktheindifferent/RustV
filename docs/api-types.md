@@ -1059,6 +1059,16 @@ Each path includes the supplied directory. No file metadata is queried.
 A regular file read returns `bytes data` and `option<int> age_seconds`
 observed on the open file in whole seconds.
 
+### `temp_space.Directory`
+
+A temporary directory handle. Keep it alive while using paths returned by
+`temp_space.directory_path`. Dropping the final copy attempts to remove the original directory.
+
+### `temp_space.File`
+
+A temporary file handle. Keep it alive while using paths returned by
+`temp_space.file_path`. Dropping the final copy attempts to remove the original file.
+
 ### `file_metadata.Entry`
 
 A [file entry](api/file_metadata.md) has `text kind`, `int size`,

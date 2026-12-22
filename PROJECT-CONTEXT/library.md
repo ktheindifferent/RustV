@@ -293,6 +293,25 @@ for a public API guide. The full SDK collects all workspace packages.
 Run `python3 tests/sdk_package_list.py` and rebuild the manual after
 changing the declarations. Check the actual binding on all intended targets.
 
+The opt-in `temp_space` package wraps the existing `tempfile` dependency
+with cloneable file and directory guards. The final handle drop removes the
+entry. A copied `PathBuf` does not own it. Internal final-drop guards retain
+`same_file::Handle` identities and disable cleanup when the original path is
+missing, replaced or a link (including Windows reparse points). Verification
+and removal are separate operations. Keep paths stable during final drop.
+Regression tests in `stdlib/packages/temp_space/lib.rs` cover replacement
+entries and links back to moved originals. Unix directories request owner-only
+permissions at creation to protect scratch contents. Replacement writers such as
+`fs.replace_text` and `io.stage`/`io.commit` install a new file, so a `File`
+handle skips cleanup. Use a path inside a retained `Directory`.
+Run `cargo test --locked --offline
+--config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir
+build/cargo -p temp_space` after preparing the source mirror, then check the
+`temp_space` guide and API catalog. `make check-standard` includes its unit tests
+and runs `tests/temp_space.rv` across all three compiler stages.
+`tests/portable_sdk.py` links that fixture when the package is installed and
+executes it when the target matches the host.
+
 ## Generated tests
 
 `core/test.rv` implements row checks, property trials and reduction for `std test`. Trial `i` always receives `random.int_at(seed, i)`. The first failing reduction wins and the candidate budget prevents cycles. Use returned errors for reporting or reduction. Panics still end a runner process. Check the generated module in `Makefile` and `tools/build_portable_sdk.py`, and the callback arities in `bootstrap/operations.rs`. Run `python3 tests/test_cases.py` to compare all three stages, failure messages and the native reference programs.

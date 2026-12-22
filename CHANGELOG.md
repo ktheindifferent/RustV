@@ -8,6 +8,8 @@
 
 ### Added
 
+- The opt-in [`temp_space` SDK package](docs/api/temp_space.md) creates temporary files and directories with unique names. Unix directories request owner-only permissions. Cloneable handles keep each entry alive until the final handle is dropped.
+
 - [Compact native packs](docs/native-projects.md#smaller-development-binaries) optimize dependencies during preparation with `--compact`. Use `--strip-symbols` with existing development packs to remove symbols from linked executables.
 
 - [Compare library APIs](docs/toolchain.md#compare-two-library-apis) with `rustv api diff OLD NEW`. Compare sources, projects or JSON references. Use `--json` in CI for breaking, compatible and unknown changes. `rustv doc --json` now identifies required trait methods.
