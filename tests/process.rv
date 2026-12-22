@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std io;
+use std process;
+use std text;
+
+fn main() -> result<int> {
+    let argv = args();
+    if list_len(argv) > 0 {
+        let action = fs.display(argv[0]);
+        if action == "echo" {
+            let some(input) = io.read_line()? else { return err("missing input"); };
+            io.write_line(input)?;
+            return ok(0);
+        }
+        if action == "error" { return ok(23); }
+        print(action);
+        return ok(0);
+    }
+    let program = process.executable()?;
+    let reply = process.capture_command(program, ["two words"])?;
+    if !reply.success || text.trim_end(reply.stdout) != "two words" || reply.stderr != "" {
+        return err("child arguments or output");
+    }
+    if process.capture_command(program, ["error"])?.success { return err("child failure"); }
+    if text.trim_end(process.read_text(program, ["text"], 64)?) != "text" {
+        return err("bounded read");
+    }
+    let job = process.start_self([path("line")])?;
+    if process.next_line(job)? != some("line") || process.next_line(job)? != none::<text>() ||
+        process.finish(job)? != 0 { return err("child stream"); }
+    let pipe = process.pipe_self([path("echo")])?;
+    process.pipe_write(pipe, "response")?;
+    let some(answer) = process.pipe_read(pipe)? else { return err("no response"); };
+    if text.trim_end(answer) != "response" || !process.pipe_wait(pipe)? { return err("child pipe"); }
+    ok(0)
+}

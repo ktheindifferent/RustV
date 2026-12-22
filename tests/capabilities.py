@@ -70,6 +70,7 @@ with TemporaryDirectory(prefix="RustV targets ") as tmp:
         for key in ("http.get", "fixed-arrays", "url.ip"):
             item, = json.loads(query("capabilities", key, "--json").stdout)["entries"]
             assert entries[item["kind"], key] == item
+        assert entries["call", "process.capture_command"]["targets"] == ["full", "portable"]
         source = 'use std http as web;\nfn main() {}\n'
         assert entries["call", "http.get"]["targets"] == ["full", "portable"]
         assert entries["call", "http.get"]["requires"] == "http"

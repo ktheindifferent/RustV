@@ -40,7 +40,7 @@ pub(super) fn supports(module: &str) -> bool {
     !matches!(
         module,
         "archive" | "audio" | "desktop" | "document" | "git" | "lfs" |
-        "parquet" | "process" | "service" | "syntax" | "vault"
+        "parquet" | "service" | "syntax" | "vault"
     )
 }
 

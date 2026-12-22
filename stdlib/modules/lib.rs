@@ -475,7 +475,6 @@ mod local_socket;
 mod local_socket_windows;
 #[cfg(not(any(unix, windows)))]
 mod local_socket_unavailable;
-#[cfg(feature = "full")]
 pub mod process;
 
 pub mod bytes;

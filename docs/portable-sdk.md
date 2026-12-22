@@ -899,8 +899,12 @@ rustv1 web --playground song -o song.html
 
 Open `song.html` and tap the flowers. [Native game windows](lantern.md) require the separate engine build.
 
+Portable native programs can [run child processes](api/process.md).
+Programs launched by name must be installed separately. An optional
+[HTTP component](api/http.md) provides client calls.
+
 Use the [full toolchain](toolchain.md) for Cargo imports,
-repository storage, archive, playback, desktop, document, Git, HTTP,
-LFS, Parquet, process, service, syntax and vault APIs. The portable
+repository storage, archive, playback, desktop, document, Git, HTTP servers,
+LFS, Parquet, service, syntax and vault APIs. The portable
 profile omits the Linux shared runtime image.
 It leaves the default workspace features and Linux packaging intact.

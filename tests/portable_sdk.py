@@ -62,7 +62,7 @@ def check_profile(driver, packs, work, env):
     graphics = {"qr", "raster", "sdl"}
     modules = set(subprocess.check_output([driver, "--modules"], cwd=work, env=env,
                                           text=True, timeout=30).splitlines())
-    assert {"binary", "json", "math", "fs", "text"} <= modules
+    assert {"binary", "json", "math", "fs", "text", "process"} <= modules
     profiles = json.loads(subprocess.check_output([driver, "--modules", "--json"], cwd=work, env=env,
                                                   text=True, timeout=30))
     assert profiles["native"] == sorted(modules)
@@ -173,7 +173,7 @@ def check_pack(sdk, pack, driver, work):
     target = next(line.split()[1] for line in lines if line.startswith("target: "))
     select = ["--target", target] if pack != sdk else []
     program = work / ("app.exe" if "-windows-" in target else "app")
-    for case in ("byte_runs.rv", "regex_time.rv", "crypto.rv"):
+    for case in ("byte_runs.rv", "regex_time.rv", "crypto.rv", "process.rv"):
         subprocess.run([driver, "build", *select, ROOT / "tests" / case, "-o", program],
                        cwd=work, check=True, timeout=120)
         check_target(program, target)

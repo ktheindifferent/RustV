@@ -19,6 +19,16 @@ three native executables for C inputs after relocation. Runtime-only
 packs still discard the setup tools. Check both layouts with
 `tests/runtime_inputs.py`. These checks run no target code.
 
+## Native child processes
+
+`stdlib/modules/process.rs` uses the system runtime and the existing
+Unix rustix dependency. Keep it enabled for native portable builds,
+including headless packs. The compiler checks `bootstrap/targets.rs`
+and the generated `bootstrap/capabilities.api` for support. An application
+can run itself or locate another executable on the host. A portable SDK
+does not supply a shell. Test command capture, exit codes, bounded reads
+and two-way pipes with `tests/process.rv` in `python3 tests/portable_sdk.py KIT`.
+
 ## Graphics selection
 
 Use [`--headless`](../docs/portable-sdk.md#skip-graphics-for-command-line-programs)
