@@ -1158,6 +1158,7 @@ impl Parser {
                     else { format!("<{ty} as rustv_modules::csv::Cell>::OPTIONAL") };
                 columns.push(format!("({field:?}, {absent})"));
             }
+            let visibility = if rules.private.contains(&field) { "pub(crate)" } else { "pub" };
             let field = format!("p_{field}");
             if abi.is_some() {
                 layout_fields.push((field.clone(), ty.clone()));
@@ -1169,7 +1170,7 @@ impl Parser {
             } else {
                 String::new()
             };
-            fields.push(format!("{rename}pub {field}: {ty}"));
+            fields.push(format!("{rename}{visibility} {field}: {ty}"));
             init.push(field);
             if !self.at(",") {
                 break;
@@ -1225,6 +1226,7 @@ impl Parser {
             name,
             attrs,
             self.synchronous,
+            !rules.private.is_empty(),
             declaration,
             applied,
             fields,
@@ -1234,7 +1236,9 @@ impl Parser {
         #[cfg(not(rv_scanner))]
         let prefix = if self.synchronous { "" } else { "async " };
         #[cfg(not(rv_scanner))]
-        let record = format!("{attrs}pub struct rv_{name}{declaration} {{ {} }}\n pub {prefix}fn rv_{name}{declaration}({}) -> rv_{name}{applied} {{ rv_{name} {{ {} }} }}\n",
+        let visibility = if rules.private.is_empty() { "pub" } else { "pub(crate)" };
+        #[cfg(not(rv_scanner))]
+        let record = format!("{attrs}pub struct rv_{name}{declaration} {{ {} }}\n {visibility} {prefix}fn rv_{name}{declaration}({}) -> rv_{name}{applied} {{ rv_{name} {{ {} }} }}\n",
             fields.join(","), args.join(","), init.join(","));
         Ok(record + &schema + &defaults)
     }

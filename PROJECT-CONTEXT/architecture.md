@@ -20,6 +20,17 @@
 - Ordinary source files share declarations but keep their imports local. Explicit namespaces begin with `module name;`. `bootstrap/modules.rs` binds file-local imports, checks visibility and preserves source offsets before callback discovery and constant folding. The browser interpreter receives these same tokens. Keep user-facing diagnostics and test case names readable. Exercise both paths with `python3 tests/local_modules.py build/rustv1` and `node tests/local_modules.cjs` after rebuilding the manual.
 - The compiler sorts inputs to keep module identities stable. `tools/rust-import/` also handles Cargo migration. Its existing `RustV.toml` workspace settings are described in [native projects](../docs/native-projects.md).
 
+### Record visibility across crate boundaries
+
+`bootstrap/record_rules.rs` collects private fields before token erasure.
+The Rust seed in `bootstrap/parser.rs` and `compiler/records.rv` emit
+crate-visible constructors for restricted records. Keep private fields
+crate-visible too so separate source units in the same RustV module can
+share them. The source checker still enforces module boundaries within
+the crate. `tools/docs_api.py` omits positional constructors for opaque SDK
+records. `python3 tests/private_fields.py` exercises a separately compiled
+Rust consumer as well as RustV callers.
+
 ## Ordering user types
 
 The parser collects `copy`, `eq` and `ord` for both records and enums. Pass the exact derive attributes and execution mode to `compiler/records.rv` when rendering a record. The seed constructs the same output independently. Avoid editing generated text to change derives or function mode. The bound checker in `compiler/obligations.rv` distinguishes partial comparisons from total ordering. `bootstrap/type_requirements.rs` checks fixed field types at the declaration and the solver checks generic arguments at each use.

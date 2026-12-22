@@ -140,6 +140,10 @@ def rustv_headers(code):
         # The enclosing SDK module exports only the public entry points.
         if match[2].startswith("_"):
             continue
+        # A private SDK record is an opaque type. An advertised constructor
+        # would both expose its storage and bypass its public factories.
+        if match[1] != "fn" and re.search(r"\bprivate\s+", code[match.end():code.index(";", match.end())]):
+            continue
         params = [arg.partition(":")[0].strip() for arg in split_args(match[3] or "")]
         yield match, params
 

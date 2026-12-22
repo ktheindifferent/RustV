@@ -41,7 +41,7 @@ pub(super) struct Record {
     pub strict: bool,
     pub migrations: BTreeMap<String, Migration>,
     module: String,
-    private: BTreeSet<String>,
+    pub private: BTreeSet<String>,
 }
 
 #[derive(Default)]

@@ -106,6 +106,8 @@
 
 ### Fixed
 
+- Generated Rust libraries restrict private fields and the corresponding record constructors to their own crate. Rust callers in a different crate must use a public factory. Public records without private fields retain their existing constructors.
+
 - The offline SDK tests verify the native refusal code on loopback and independently confirm timeouts on hosts that drop connection attempts.
 
 - Compiled web checks now accept the three `io` terminal queries. Browser streams report that they are redirected.

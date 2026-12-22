@@ -90,6 +90,34 @@ with TemporaryDirectory(prefix="RustV restricted records ") as folder:
         humidity = items["climate.Humidity"]
         assert "private constructor" in humidity["signature"] and humidity["params"] == [], humidity
 
+    # A Rust host can also publish the generated module in a library.
+    # Check the real visibility from another crate, including constructors.
+    records = root / "records.rv"
+    records.write_text("struct Closed(private int secret, int shown);\nstruct Open(int value);\n")
+    generated = root / "records.rs"
+    snapshots = []
+    for driver in STAGES:
+        generated_run = invoke(driver, "emit-module", records, "-o", generated)
+        assert generated_run.returncode == 0, generated_run
+        snapshots.append(generated.read_bytes())
+    assert len(set(snapshots)) == 1
+    lib = root / "librecords.rlib"
+    options = ["rustc", "--edition=2021", "--crate-type=lib", "-Awarnings"]
+    compiled = invoke(*options, generated, "-o", lib)
+    assert compiled.returncode == 0, compiled
+    consumer = root / "consumer.rs"
+    for body, diagnostic in [
+        ("let _ = r.p_shown; let _ = records::rv_Open(1);", None),
+        ("let _ = r.p_secret;", "E0616"),
+        ("let _ = records::rv_Closed(150, 1);", "E0603"),
+        ("let _ = records::rv_Closed { p_secret: 150, p_shown: 1 };", "E0451"),
+    ]:
+        consumer.write_text("fn check(r: records::rv_Closed) {" + body + "}")
+        result = invoke(*options, consumer, "--extern", f"records={lib}", "-o", root / "client.rlib")
+        assert (result.returncode == 0) == (diagnostic is None), result
+        if diagnostic:
+            assert diagnostic in result.stderr, result
+
     for code, reason in CASES:
         imports = "use std json;\n" if "json." in code else "use std csv;\n" if "csv." in code else ""
         client.write_text(imports + CLIENT.replace("    ok(())", "    " + code + "\n    ok(())"))

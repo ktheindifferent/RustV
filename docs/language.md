@@ -131,8 +131,10 @@ mark every field that affects the invariant private.
 Automatic JSON and CSV decoding would skip the factory. Decode an
 ordinary input record, then pass the untrusted value to `climate.valid`.
 The compiler rejects private fields on automatically decoded records.
-This visibility check applies to RustV code. Native hosts that handle
-generated Rust or C representations must uphold the same rules.
+In generated Rust, private fields and a restricted record's constructor
+are visible within the implementing crate. Other crates must use a public
+factory. Native code in the same crate and hosts working with a C
+representation must still uphold the record's rules.
 
 ### Ordered records and enums
 
