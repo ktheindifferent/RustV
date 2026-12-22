@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std xml;
+use std text as t;
+use std task;
+
+fn names() -> result<unit> {
+    let collect: fn(text) -> result<list<text>> = xml.elements;
+    let data = "<?xml version='1.0'?>\n<!DOCTYPE r [<!-- ] --><?x ]?>" +
+        "<!ENTITY y SYSTEM 'file:///unused'>]><r><!-- <a/> -->" +
+        "<z:b a='>\"'/> text&amp;&y;<![CDATA[<x>]]><z:b/></r>";
+    if collect(data)? != ["r", "z:b", "z:b"] { return err("element order"); }
+    if collect("")? != [] || collect("<left>")? != ["left"] { return err("fragments"); }
+    for broken in ["<a></b>", "</x>", "<!--", "<!doctype>", "<?xml", "<r x='>",
+                   "<!----", "<![CDATA[", "<!DOCTYPE x [", "a&b", "<!unexpected>"] {
+        if is_ok(collect(broken)) { return err("accepted broken input " + broken); }
+    }
+    let deep = t.repeat("<z>", 20000) + t.repeat("</z>", 20000);
+    if list_len(collect(deep)?) != 20000 { return err("nested names"); }
+    ok(())
+}
+
+fn expect(xml.Stream stream, text kind, text value) -> result<unit> {
+    let some(event) = xml.next(stream)? else { return err("early end before " + kind); };
+    if event.kind != kind || event.value != value { return err("unexpected " + event.kind); }
+    ok(())
+}
+
+fn failure(xml.Stream stream, text part) -> result<unit> {
+    let err(message) = xml.next(stream) else { return err("missing " + part); };
+    if !text_contains(message, part) { return err(message); }
+    ok(())
+}
+
+fn end(xml.Stream stream) -> result<unit> {
+    if let some(_) = xml.next(stream)? { return err("trailing event"); }
+    if let some(_) = xml.next(stream)? { return err("unstable EOF"); }
+    ok(())
+}
+
+fn read_name(xml.Stream stream) -> result<text> {
+    let some(event) = xml.next(stream)? else { return err("shared cursor ended"); };
+    ok(event.value)
+}
+
+fn files() -> result<unit> {
+    if is_ok(xml.open(path("missing.xml"))) { return err("file error"); }
+    let stream = xml.open(path("events.xml"))?;
+    let alias = stream;
+    expect(stream, "start", "r")?;
+    expect(alias, "text", " α\r\n")?;
+    expect(stream, "reference", "amp")?;
+    expect(alias, "reference", "#x41")?;
+    expect(stream, "reference", "name")?;
+    expect(alias, "cdata", t.repeat("é", 40000) + "<&>")?;
+    expect(stream, "empty", "子:字")?;
+    expect(alias, "end", "r")?;
+    end(stream)?;
+
+    let broken = xml.open(path("errors.xml"))?;
+    expect(broken, "start", "r")?;
+    failure(broken, "not closed")?;
+    expect(broken, "reference", "keep")?;
+    failure(broken, "invalid utf-8 sequence")?;
+    failure(broken, "expected `</r>`")?;
+    failure(broken, "does not match any open tag")?;
+    expect(broken, "empty", "resume")?;
+    failure(broken, "attribute value not closed")?;
+    end(broken)?;
+
+    let queue = xml.open(path("shared.xml"))?;
+    let values = task.try_map([queue, queue, queue, queue], 4, read_name)?;
+    for target in ["a", "b", "c", "d"] {
+        let mut count = 0;
+        for value in values { if target == value { count += 1; } }
+        if count != 1 { return err("shared cursor"); }
+    }
+    end(queue)
+}
+
+fn main() -> result<unit> {
+    names()?;
+    if list_len(args()) > 0 { files()?; }
+    ok(())
+}

@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The in-memory collector and the file cursor share this tokenizer.
+// Names are compared as bytes. References are reported without expansion.
+use host;
+use std bytes as buf;
+
+host fn text_data(text input) -> bytes;
+host fn literal(bytes data) -> result<text>;
+
+struct Item(text kind, text value);
+struct _Reader(bytes data, int at, bool initial, bool final, bool done,
+               list<bytes> names, result<option<Item>> event);
+
+fn _reader(bytes data, bool final) -> _Reader {
+    _Reader(data, 0, true, final, false, list<bytes>(), ok(none()))
+}
+
+copy enum _Kind { First, Plain, Reference, Markup, Tag, Instruction, Xml, Declaration,
+                  Comment, Cdata, Doctype, Unknown }
+copy enum _Dtd { Header, Subset, Element, Literal, Comment, Instruction, End }
+copy struct _Token(_Kind kind, int size, int quote, int previous, _Dtd dtd,
+                   bool valid, bool closed);
+
+fn _space(int c) -> bool {
+    c == 32 || c == 9 || c == 10 || c == 13
+}
+
+fn _special(int c) -> _Kind {
+    if c == 45 { return _Kind::Comment; }
+    if c == 91 { return _Kind::Cdata; }
+    if c == 68 || c == 100 { return _Kind::Doctype; }
+    _Kind::Unknown
+}
+
+// Inside a document type, brackets in declarations, comments, quoted
+// literals and processing instructions do not end the internal subset.
+fn _doctype(mut _Token token, int c) -> _Token {
+    if token.size < 9 {
+        if (c | 32) != byte_at(b"<!doctype", token.size) { token.valid = false; }
+    } else if token.dtd == _Dtd::Comment {
+        if (token.previous & 65535) == 0x2d2d && c == 62 { token.dtd = _Dtd::Subset; }
+    } else if token.dtd == _Dtd::Instruction {
+        if (token.previous & 255) == 63 && c == 62 { token.dtd = _Dtd::Subset; }
+    } else if token.quote != 0 {
+        if c == token.quote { token.quote = 0; }
+    } else if token.dtd == _Dtd::End {
+        token.closed = c == 62;
+    } else if (token.dtd == _Dtd::Header || token.dtd == _Dtd::Literal) && (c == 34 || c == 39) {
+        token.quote = c;
+    } else if token.dtd == _Dtd::Header {
+        if c == 91 { token.dtd = _Dtd::Subset; }
+        else if c == 62 { token.closed = true; }
+    } else if token.dtd == _Dtd::Subset {
+        if c == 93 { token.dtd = _Dtd::End; }
+        else if c == 60 { token.dtd = _Dtd::Element; }
+    } else if token.previous == 0x21454e && c == 84 ||
+              token.previous == 0x214154 && c == 84 ||
+              token.previous == 0x214e4f && c == 84 {
+        // ENTITY, ATTLIST and NOTATION declarations admit quoted values.
+        token.dtd = _Dtd::Literal;
+    } else if token.previous == 0x3c212d && c == 45 {
+        token.dtd = _Dtd::Comment;
+    } else if (token.previous & 255) == 60 && c == 63 {
+        token.dtd = _Dtd::Instruction;
+    } else if c == 62 { token.dtd = _Dtd::Subset; }
+    token
+}
+
+// A delimiter may straddle blocks. Only the last bytes and the state of
+// a quoted string or internal subset are needed to recognize the next end.
+fn _scan(mut _Token token, bytes data, int start) -> _Token {
+    let n = buf.len(data);
+    let mut i = start;
+    while i < n && !token.closed {
+        let c = byte_at(data, i);
+        let offset = token.size;
+        let boundary = c == 60 || c == 38;
+        if token.kind == _Kind::First {
+            if c == 60 { token.kind = _Kind::Markup; }
+            else if c == 38 { token.kind = _Kind::Reference; }
+            else { token.kind = _Kind::Plain; }
+        } else if token.kind == _Kind::Plain || token.kind == _Kind::Reference {
+            if boundary {
+                token.closed = token.kind == _Kind::Plain;
+                return token;
+            }
+            token.closed = token.kind == _Kind::Reference && c == 59;
+        } else if token.kind == _Kind::Declaration {
+            token.kind = _special(c);
+            if token.kind == _Kind::Unknown { return token; }
+        } else {
+            if token.kind == _Kind::Markup {
+                if c == 33 { token.kind = _Kind::Declaration; }
+                else if c == 63 { token.kind = _Kind::Instruction; }
+                else { token.kind = _Kind::Tag; }
+            }
+            if token.kind == _Kind::Doctype {
+                token = _doctype(token, c);
+            } else if token.kind == _Kind::Tag {
+                if token.quote != 0 {
+                    if c == token.quote { token.quote = 0; }
+                } else if c == 34 || c == 39 {
+                    token.quote = c;
+                } else if c == 62 { token.closed = true; }
+            } else if token.kind == _Kind::Instruction || token.kind == _Kind::Xml {
+                if offset == 4 && (token.previous & 65535) == 0x786d && c == 108 {
+                    token.kind = _Kind::Xml;
+                }
+                if offset == 5 && !_space(c) && c != 63 { token.kind = _Kind::Instruction; }
+                token.closed = (token.previous & 255) == 63 && c == 62;
+                if offset == 2 && token.closed { token.valid = false; }
+            } else if token.kind == _Kind::Comment {
+                if offset == 3 && c != 45 { token.valid = false; }
+                token.closed = offset >= 6 && (token.previous & 65535) == 0x2d2d && c == 62;
+            } else if token.kind == _Kind::Cdata {
+                if offset < 9 && c != byte_at(b"<![CDATA[", offset) { token.valid = false; }
+                token.closed = offset >= 11 && (token.previous & 65535) == 0x5d5d && c == 62;
+            }
+        }
+        token.previous = ((token.previous & 65535) << 8) | c;
+        token.size += 1;
+        i += 1;
+    }
+    token
+}
+
+fn _unclosed(_Token token) -> text {
+    if token.kind == _Kind::Reference {
+        return "ill-formed document: entity or character reference not closed: `;` not found before end of input";
+    }
+    if token.kind == _Kind::Xml {
+        return "syntax error: XML declaration not closed: `?>` not found before end of input";
+    }
+    if token.kind == _Kind::Instruction {
+        return "syntax error: processing instruction not closed: `?>` not found before end of input";
+    }
+    if token.kind == _Kind::Comment {
+        return "syntax error: comment not closed: `-->` not found before end of input";
+    }
+    if token.kind == _Kind::Cdata {
+        return "syntax error: CDATA not closed: `]]>` not found before end of input";
+    }
+    if token.kind == _Kind::Doctype {
+        return "syntax error: DOCTYPE not closed: `>` not found before end of input";
+    }
+    if token.kind == _Kind::Unknown || token.kind == _Kind::Declaration {
+        return "syntax error: unknown or missed symbol in markup";
+    }
+    if token.quote != 0 {
+        let mark = if token.quote == 34 { "\"" } else { "'" };
+        return text_join(["syntax error: attribute value not closed: `", mark,
+                          "` not found before end of input"], "");
+    }
+    "syntax error: tag not closed: `>` not found before end of input"
+}
+
+fn _item(text kind, bytes value) -> result<option<Item>> {
+    ok(some(Item(kind, literal(value)?)))
+}
+
+fn _label(bytes value) -> text {
+    match literal(value) { ok(name) { return name; } err(_) { return ""; } }
+}
+
+fn _end(option<bytes> expected, bytes name) -> result<option<Item>> {
+    let some(opening) = expected else {
+        return err(text_join(["ill-formed document: close tag `</", _label(name),
+                              ">` does not match any open tag"], ""));
+    };
+    if name != opening {
+        return err(text_join(["ill-formed document: expected `</", _label(opening),
+                              ">`, but `</", _label(name), ">` was found"], ""));
+    }
+    _item("end", name)
+}
+
+fn _tag(mut _Reader reader, bytes raw) -> _Reader {
+    let mut last = buf.len(raw) - 1;
+    if byte_at(raw, 1) == 47 {
+        let mut stop = last;
+        while stop > 2 && _space(byte_at(raw, stop - 1)) { stop -= 1; }
+        if stop > 2 { last = stop; }
+        let expected = list_pop(reader.names);
+        reader.event = _end(expected, raw[2..last]);
+    } else {
+        let empty = last > 1 && byte_at(raw, last - 1) == 47;
+        if empty { last -= 1; }
+        let mut stop = 1;
+        while stop < last && !_space(byte_at(raw, stop)) { stop += 1; }
+        let name = raw[1..stop];
+        if empty { reader.event = _item("empty", name); }
+        else {
+            push(reader.names, name);
+            reader.event = _item("start", name);
+        }
+    }
+    reader
+}
+
+fn _empty_type(bytes data) -> bool {
+    for i in 9..buf.len(data) - 1 {
+        if !_space(byte_at(data, i)) { return false; }
+    }
+    true
+}
+
+// An empty block marks EOF. Keep only the current block, open names and
+// pieces of the current event. Comments and instructions need no copies.
+fn _advance(mut _Reader reader, mut fn() -> result<bytes> fill, bool names_only)
+    -> _Reader {
+    reader.event = ok(none());
+    while !reader.done {
+        let mut token = _Token(_Kind::First, 0, 0, 0, _Dtd::Header, true, false);
+        let mut pieces = list<bytes>();
+        let mut raw = b"";
+        loop {
+            let data = reader.data;
+            let n = buf.len(data);
+            let marker = hex"efbbbf";
+            if reader.initial && (reader.final || n >= 3 || !buf.starts_with(marker, data)) {
+                if buf.starts_with(data, marker) { reader.at = 3; }
+                reader.initial = false;
+            }
+            if !reader.initial {
+                let start = reader.at;
+                let before = token.size;
+                token = _scan(token, data, start);
+                reader.at += token.size - before;
+                let ended = reader.at < n || reader.final || token.closed;
+                if ended && token.size == 0 {
+                    reader.done = true;
+                    return reader;
+                }
+                if ended && (!token.valid || (!token.closed && token.kind != _Kind::Plain)) {
+                    // A new reference or tag can follow an unterminated reference.
+                    reader.done = token.kind != _Kind::Reference;
+                    reader.event = err(_unclosed(token));
+                    return reader;
+                }
+                if token.kind != _Kind::Comment && token.kind != _Kind::Instruction && token.kind != _Kind::Xml &&
+                    !(names_only && (token.kind == _Kind::Plain || token.kind == _Kind::Reference ||
+                                     token.kind == _Kind::Cdata)) {
+                    if ended && list_len(pieces) == 0 {
+                        raw = data[start..reader.at];
+                    } else {
+                        if start < reader.at { push(pieces, data[start..reader.at]); }
+                        if ended { raw = buf.join(pieces, b""); }
+                    }
+                }
+                if ended { break; }
+            }
+            match fill() {
+                ok(block) {
+                    reader.final = buf.len(block) == 0;
+                    if reader.initial && n > 0 { reader.data = buf.concat(data, block); }
+                    else { reader.data = block; }
+                    reader.at = 0;
+                }
+                err(reason) {
+                    reader.done = true;
+                    reader.event = err(reason);
+                    return reader;
+                }
+            }
+        }
+        if token.kind == _Kind::Tag { return _tag(reader, raw); }
+        if token.kind == _Kind::Doctype && _empty_type(raw) {
+            reader.event = err("ill-formed document: `<!DOCTYPE>` declaration does not contain a name of a document type");
+            return reader;
+        }
+        if names_only { continue; }
+        if token.kind == _Kind::Plain { reader.event = _item("text", raw); }
+        else if token.kind == _Kind::Reference { reader.event = _item("reference", raw[1..token.size - 1]); }
+        else if token.kind == _Kind::Cdata { reader.event = _item("cdata", raw[9..token.size - 3]); }
+        else { continue; }
+        return reader;
+    }
+    reader
+}
+
+fn _eof() -> result<bytes> { ok(b"") }
+
+fn elements(text input) -> result<list<text>> {
+    let mut reader = _reader(text_data(input), true);
+    let mut names = list<text>();
+    loop {
+        reader = _advance(reader, _eof, true);
+        let some(item) = reader.event? else { break; };
+        if item.kind != "end" { push(names, item.value); }
+    }
+    ok(names)
+}
+
+// Each operation borrows a file and its cursor together. Aliases of a
+// stream must never interleave reads from different parts of one event.
+struct Stream(private host.Handle handle);
+
+host fn source(path name, _Reader reader) -> result<host.Handle>;
+host fn block(host.File file) -> result<bytes>;
+host fn with_reader(host.Handle stream, fn(_Reader, host.File) -> _Reader read)
+    -> result<option<Item>>;
+
+fn open(path path) -> result<Stream> {
+    ok(Stream(source(path, _reader(b"", false))?))
+}
+
+fn _step(_Reader reader, host.File file) -> _Reader {
+    let fill = || block(file);
+    return _advance(reader, fill, false);
+}
+
+fn next(Stream stream) -> result<option<Item>> {
+    with_reader(stream.handle, _step)
+}

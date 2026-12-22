@@ -22,6 +22,8 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
+- `core/xml.rv` replaces `quick-xml` for text and file inputs. The private native runtime in `core/table_summary.rv` exports byte operations to the cursor. Keep the named fill callback in `_step` and the direct reader assignment in `elements` so the compiler transfers the open-tag stack. See [XML events](library.md#xml-events) and run `python3 tests/xml_stream.py`.
+
 - All 30 Unicode functions have RustV bodies in `core/unicode.rv` and `core/unicode_*.rv`. The stdlib no longer imports `unicode-normalization`, `unicode-segmentation` or `unicode-width`. The CLI uses the same width code in the browser. CSV counts individual scalars via `core/utf8_decode.rv` and `core/unicode_width.rv`. `stdlib/modules/unicode.rs` passes shared storage to the generated module and adapts the RustV cluster reader to `RvSequence`. See [Unicode boundaries](library.md#unicode-boundaries) for table regeneration and conformance checks.
 
 - `core/cli.rv` and its `core/cli_*.rv` helpers build and validate commands, generate completions and manual pages and read parsed values. The [argument parser](library.md#command-definitions) is also RustV. Native calls handle terminal dimensions, process I/O and non-Unicode arguments.

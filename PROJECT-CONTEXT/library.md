@@ -304,6 +304,18 @@ In `core/graph.rv`, `reachable` includes zero steps. Transitive `closure` requir
 
 `stdlib/modules/io_handle.rs` separates owners from weak scoped copies. The lifetime token prevents starting more operations during cleanup. Only the owner can close or publish. Keep locks on workers, outside callbacks. See `tests/io_scopes.py` for escaped handles, cancellation from Rust, copy boundaries and the native reference programs. Also run `tests/streams.py` and `tests/file_streams.py`. File APIs remain native.
 
+## XML events
+
+`core/xml.rv` reads UTF-8 fragments and files with one tokenizer. It
+accepts open tags at EOF and checks closing names in stack order. A bad
+reference leaves the next tag or reference available. Quote and delimiter
+state survives input boundaries. Never expand entity declarations or
+fetch external resources. The adapter in `stdlib/modules/xml.rs` runs one
+event per worker call and holds a shared lock across every block it reads.
+Move the cursor out of its slot during this call to avoid repeatedly
+copying the open-tag stack. `tests/xml_stream.py` covers aliases, split
+delimiters, malformed input and deep nesting, including installed drivers.
+
 ## Typed CSV
 
 Both SDK builders compile the synchronous codec from `core/csv.rv`,

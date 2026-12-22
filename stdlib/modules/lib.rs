@@ -185,75 +185,7 @@ pub mod csv {
     pub use super::csv_format::*;
     pub use super::csv_stream::*;
 }
-pub mod xml {
-    use super::RvList;
-    use super::TaskFuture;
-    use quick_xml::{events::Event, Reader};
-    pub type Stream = std::sync::Arc<std::sync::Mutex<Reader<std::io::BufReader<std::fs::File>>>>;
-    #[derive(Clone)]
-    pub struct Item {
-        pub p_kind: String,
-        pub p_value: String,
-    }
-    pub fn rv_open(path: std::path::PathBuf) -> TaskFuture<Result<Stream, String>> {
-        Box::pin(async move {
-            super::worker(move || {
-                Reader::from_file(path)
-                    .map(|r| std::sync::Arc::new(std::sync::Mutex::new(r)))
-                    .map_err(|e| e.to_string())
-            })
-            .await
-        })
-    }
-    pub fn rv_next(stream: Stream) -> TaskFuture<Result<Option<Item>, String>> {
-        Box::pin(async move {
-            super::worker(move || {
-                let mut reader = stream.lock().map_err(|_| "XML reader unavailable")?;
-                let mut buffer = Vec::new();
-                loop {
-                    let event = reader
-                        .read_event_into(&mut buffer)
-                        .map_err(|e| e.to_string())?;
-                    let (kind, value) = match event {
-                        Event::Start(e) => ("start", e.name().as_ref().to_vec()),
-                        Event::End(e) => ("end", e.name().as_ref().to_vec()),
-                        Event::Empty(e) => ("empty", e.name().as_ref().to_vec()),
-                        Event::Text(e) => ("text", e.into_inner().into_owned()),
-                        Event::CData(e) => ("cdata", e.into_inner().into_owned()),
-                        Event::GeneralRef(e) => ("reference", e.into_inner().into_owned()),
-                        Event::Eof => return Ok(None),
-                        _ => {
-                            buffer.clear();
-                            continue;
-                        }
-                    };
-                    return Ok(Some(Item {
-                        p_kind: kind.into(),
-                        p_value: String::from_utf8(value).map_err(|e| e.to_string())?,
-                    }));
-                }
-            })
-            .await
-        })
-    }
-    pub fn rv_elements(input: String) -> TaskFuture<Result<RvList<String>, String>> {
-        Box::pin(async move {
-            let mut reader = Reader::from_str(&input);
-            let mut names = Vec::new();
-            loop {
-                match reader.read_event().map_err(|e| e.to_string())? {
-                    Event::Start(e) | Event::Empty(e) => names.push(
-                        std::str::from_utf8(e.name().as_ref())
-                            .map_err(|e| e.to_string())?
-                            .into(),
-                    ),
-                    Event::Eof => return Ok(RvList::new(names)),
-                    _ => {}
-                }
-            }
-        })
-    }
-}
+pub mod xml;
 pub mod wav;
 pub mod encoding;
 pub mod log;

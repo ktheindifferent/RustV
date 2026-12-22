@@ -1,6 +1,8 @@
 # Read XML elements and events
 
-Collect element names from text or process a file one event at a time. Tag names retain their prefixes. The event interface does not expose attributes or perform namespace resolution.
+Collect element names from text or process a file one event at a time. Tag names retain their prefixes. The event interface does not expose attributes or perform namespace resolution. The reader skips comments, processing instructions and document type declarations. It never loads external entities.
+
+Both readers accept fragments. They check closing tag names against the most recent open element. End of input can arrive while elements are still open, so successful reading alone does not establish that a document is well formed.
 
 ## List the opening tags
 
@@ -43,4 +45,4 @@ Open a buffered XML reader for a file. Copies of the stream advance through the 
 
 ### `xml.next`
 
-Read the next event, returning `none()` at end of input. For `start`, `end` and `empty` the `value` is the tag name. For `text`, `cdata` or `reference` it holds the corresponding content. Invalid UTF-8 and reader failures return errors.
+Read the next event, returning `none()` at end of input. For `start`, `end` and `empty` the `value` is the tag name. For `text`, `cdata` or `reference` it holds the corresponding content. For example, `A&amp;B` produces three events in order, with text `A`, reference `amp` and text `B`. Invalid UTF-8 and reader failures return errors.

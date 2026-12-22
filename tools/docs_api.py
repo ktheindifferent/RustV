@@ -117,7 +117,7 @@ def module_sources(source, directory):
         yield with_includes(path.read_text(), directory), selected
 
 
-RUSTV_MODULES = ("algorithms", "audio", "binary", "bytes", "cli", "collections", "color", "csv", "docopt", "editing", "encoding", "geo", "glob", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "option", "parallel", "pcm", "qr", "random", "ranges", "resample", "result", "seq", "stats", "streams", "task", "terminal", "test", "time", "toml", "tween", "unicode", "url", "uuid", "wav")
+RUSTV_MODULES = ("algorithms", "audio", "binary", "bytes", "cli", "collections", "color", "csv", "docopt", "editing", "encoding", "geo", "glob", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "option", "parallel", "pcm", "qr", "random", "ranges", "resample", "result", "seq", "stats", "streams", "task", "terminal", "test", "time", "toml", "tween", "unicode", "url", "uuid", "wav", "xml")
 
 
 # These RustV records replace read-only host results. Keep their fields
@@ -125,7 +125,7 @@ RUSTV_MODULES = ("algorithms", "audio", "binary", "bytes", "cli", "collections",
 READ_ONLY = {"bytes": ("SplitPair", "AsciiRun", "AsciiRuns"), "cli": ("Diagnostic",), "csv": ("Dialect",),
              "color": ("Components", "Named", "Iteration", "Palette"), "seq": ("Partition",),
              "terminal": ("Colors", "Size"),
-             "url": ("Ip",), "uuid": ("Timestamp",), "wav": ("Info",)}
+             "url": ("Ip",), "uuid": ("Timestamp",), "wav": ("Info",), "xml": ("Item",)}
 
 
 def rustv_sources():
