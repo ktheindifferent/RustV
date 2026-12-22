@@ -562,7 +562,7 @@ Customize the help layout with placeholders such as `{name}`, `{usage}` and `{al
 
 ## Generate a completion script
 
-Generate Fish completions as text. The program reports the length, leaving installation to the caller. In a native tool, write the returned text to standard output for redirection.
+Generate Fish completions as text and check that the script offers the long option. In a native tool, write the returned text to standard output for redirection.
 
 ```rustv playground
 use std cli;
@@ -573,18 +573,18 @@ fn main() -> result<unit> {
         cli.flag("all", "a", "Show all")
     ]);
     let script = cli.completion(spec, "fish")?;
-    print(int_text(text.char_count(script)));
+    if text.find(script, "--all") != none() { print("Offers --all"); }
     return ok(());
 }
 ```
 
 ```text
-91
+Offers --all
 ```
 
 ### `cli.completion`
 
-Render a shell completion script for `bash`, `elvish`, `fish`, `powershell` or `zsh`. Invalid command declarations and unknown shells return errors. The script is returned in memory.
+Render a shell completion script for `bash`, `elvish`, `fish`, `powershell` or `zsh`. Invalid command declarations and unknown shells return errors. The returned script follows subcommands, offers visible aliases and suggests choices or paths when appropriate. Regenerate it when the command definition changes.
 
 ## Render a manual page
 

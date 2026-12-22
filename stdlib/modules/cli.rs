@@ -30,26 +30,16 @@ mod definitions {
 use definitions::rv__Kind as Kind;
 pub use definitions::{
     rv_after_help, rv_alias, rv_allow_hyphen, rv_alphabetical, rv_author, rv_choice_alias,
-    rv_choices, rv_command, rv_command_alias, rv_conflicts, rv_count, rv_default_value,
-    rv_describe_choices, rv_display_name, rv_file, rv_fixed_width, rv_flag, rv_help_template,
-    rv_help_width, rv_hidden, rv_hidden_command, rv_hide_choices, rv_hide_default, rv_ignore_case,
-    rv_long_about, rv_manpage, rv_nonzero, rv_number, rv_operand, rv_overrides, rv_path_hint,
-    rv_positional, rv_range, rv_repeat, rv_require_command, rv_required, rv_required_unless,
-    rv_requires, rv_short_only, rv_subcommand, rv_summary, rv_value, rv_visible_alias,
+    rv_choices, rv_command, rv_command_alias, rv_completion, rv_conflicts, rv_count,
+    rv_default_value, rv_describe_choices, rv_display_name, rv_file, rv_fixed_width, rv_flag,
+    rv_help_template, rv_help_width, rv_hidden, rv_hidden_command, rv_hide_choices,
+    rv_hide_default, rv_ignore_case, rv_long_about, rv_manpage, rv_nonzero, rv_number, rv_operand,
+    rv_overrides, rv_path_hint, rv_positional, rv_range, rv_repeat, rv_require_command,
+    rv_required, rv_required_unless, rv_requires, rv_short_only, rv_subcommand, rv_summary,
+    rv_value, rv_visible_alias,
 };
 pub type Argument = definitions::rv_Argument;
 pub type Command = definitions::rv_Command;
-
-pub async fn rv_completion(spec: Command, shell: String) -> Result<String, String> {
-    let target = shell
-        .parse::<clap_complete::Shell>()
-        .map_err(|_| "expected bash, elvish, fish, powershell or zsh")?;
-    let name = spec.p_name.clone();
-    let mut command = spec.build()?;
-    let mut bytes = Vec::new();
-    clap_complete::generate(target, &mut command, name, &mut bytes);
-    String::from_utf8(bytes).map_err(|e| e.to_string())
-}
 
 fn valid_name(name: &str) -> bool {
     !name.is_empty()

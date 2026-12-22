@@ -2,8 +2,75 @@
 from pathlib import Path
 import os
 import re
+import shutil
 import subprocess
 import tempfile
+
+
+def shell_checks(app, work):
+    """Exercise the generated registrations in clean shells when installed."""
+    def run(shell, *argv):
+        return subprocess.check_output([shell, *argv], cwd=work, text=True, timeout=30).splitlines()
+
+    for shell, name in (("bash", "bash"), ("zsh", "zsh"), ("fish", "fish"), ("pwsh", "powershell")):
+        if not shutil.which(shell):
+            continue
+        script = work / {"zsh": "_rv-notes", "pwsh": "notes.ps1"}.get(shell, "notes." + shell)
+        script.write_bytes(subprocess.check_output([app, name], timeout=15))
+        if shell == "bash":
+            lines = run(shell, "--noprofile", "--norc", "-c", r"""
+                set -eu
+                source "$1"
+                spec=$(complete -p rv-notes)
+                fn=${spec#* -F }
+                fn=${fn%% *}
+                COMP_WORDS=(rv-notes --style open read list --)
+                COMP_CWORD=5
+                "$fn"
+                printf '%s\n' "${COMPREPLY[@]}"
+                for spelling in --format --fmt -s; do
+                    COMP_WORDS=(rv-notes "$spelling" = j)
+                    COMP_CWORD=3
+                    "$fn"
+                    printf '%s\n' "${COMPREPLY[@]}"
+                done
+            """, "bash", script)
+            assert lines.count("json") == 3 and "--all" in lines and "--style" not in lines, lines
+        elif shell == "zsh":
+            lines = run(shell, "-f", "-c", r"""
+                autoload -Uz compinit
+                fpath=("$PWD" $fpath)
+                compinit -D -i
+                [[ $_comps[rv-notes] == _rv-notes ]] || exit 1
+                function compadd { shift 3; printf '%s\n' "$@" }
+                words=(rv-notes --style open read list --)
+                CURRENT=$#words
+                _rv-notes
+                words=(rv-notes --fmt j)
+                CURRENT=$#words
+                _rv-notes
+            """)
+            assert "--all" in lines and "json" in lines and "blue sky" in lines, lines
+        elif shell == "fish":
+            lines = run(shell, "--no-config", "-c", """
+                source notes.fish
+                complete -C 'rv-notes --style open read list --'
+                complete -C 'rv-notes --format=j'
+                complete -C 'rv-notes --fmt '
+            """)
+            names = [line.split("\t", 1)[0] for line in lines]
+            assert "--all" in names and "--format=json" in names and "can't" in names, names
+        else:
+            lines = run(shell, "-NoProfile", "-NonInteractive", "-Command", """
+                $ErrorActionPreference = 'Stop'
+                . ./notes.ps1
+                function rv-notes { }
+                foreach ($line in 'rv-notes --style open read list --', 'rv-notes --format=j', 'rv-notes --fmt ') {
+                    (TabExpansion2 $line $line.Length).CompletionMatches.CompletionText
+                }
+            """)
+            assert "--all" in lines and "--format=json" in lines and "'can''t'" in lines, lines
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -21,8 +88,11 @@ with tempfile.TemporaryDirectory() as tmp:
         assert modules == sorted(set(modules)), (name, modules)
         assert modules == documented, (name, modules, documented)
         assert {"binary", "cli", "graph", "hash", "http", "io", "iter", "ranges", "unicode"} <= set(modules), modules
-        subprocess.run([driver, "run", ROOT / "tests/cli_builders.rv"], cwd=work, check=True)
         app = work / "test"
+        subprocess.run([driver, "build", ROOT / "tests/cli_builders.rv", "-o", app], cwd=work, check=True)
+        subprocess.run([app], cwd=work, check=True, timeout=15)
+        if name == "rustv1":
+            shell_checks(app, work)
         subprocess.run([driver, "build", ROOT / "tests/sdk_cli.rv", "-o", app], check=True)
         result = subprocess.run([app, data], input=b"\0\xffA\0B", capture_output=True, timeout=15)
         assert (result.returncode, result.stdout, result.stderr) == (0, b"A\0B", b""), result

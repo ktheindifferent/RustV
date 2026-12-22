@@ -22,7 +22,42 @@ fn manual() -> result<unit> {
     ok(())
 }
 
+fn scripts() -> result<unit> {
+    let option = cli.value("format", "f", "FORMAT", "User's format\nOther details");
+    let labels = cli.choices(option, ["plain", "blue sky", "can't", "old‘style", "cost$5", "json"]);
+    let format = cli.visible_alias(cli.alias(labels, "fmt", ""), "style", "s");
+    let hidden = cli.hide_choices(cli.choices(cli.value("mode", "", "MODE", "Mode"), ["unlisted"]));
+    let root = cli.command("rv-notes", "1", "List notes", [
+        format, hidden, cli.file("file", "", "FILE", "Notes"),
+        cli.short_only(cli.count("verbose", "v", "Level")),
+        cli.hidden(cli.flag("private", "p", "Internal"))
+    ]);
+    let leaf = cli.command("list", "", "List", [cli.flag("all", "a", "Include all")]);
+    let child = cli.command_alias(cli.command("open", "", "Read", list<cli.Argument>()), "read");
+    let spec = cli.subcommand(root, cli.subcommand(child, leaf));
+    if list_len(args()) != 0 {
+        print(cli.completion(spec, path_text(args()[0])?)?);
+        return ok(());
+    }
+    for shell in ["bash", "elvish", "fish", "powershell", "zsh"] {
+        let script = cli.completion(spec, shell)?;
+        for word in ["rv-notes", "--style", "-s", "blue sky", "list", "--all", "--version"] {
+            if text.find(script, word) == none() { return err(shell + " missing " + word); }
+        }
+        for word in ["--verbose", "--private", "unlisted"] {
+            if text.find(script, word) != none() { return err(shell + " exposed " + word); }
+        }
+    }
+    let bad = cli.command("bad name", "", "", list<cli.Argument>());
+    if let err(issue) = cli.completion(bad, "unknown") {
+        if !text.starts_with(issue, "expected bash") { return err(issue); }
+    } else { return err("unknown shell"); }
+    if let ok(output) = cli.completion(bad, "fish") { return err("invalid completion"); }
+    ok(())
+}
+
 fn main() -> result<unit> {
+    scripts()?;
     manual()?;
     let base = cli.number("jobs", "j", "N", "Workers");
     let limited = cli.default_value(cli.range(base, 2, 4), "3");

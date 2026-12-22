@@ -180,7 +180,8 @@ build/file_time.rs: $(UTC_SOURCES) build/rustv0 Makefile
 build/file_identity.rs build/tree_walk.rs: build/%.rs: core/%.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $<)
 
-build/cli.rs: core/cli_manual.rv
+CLI_HELPERS := $(sort $(wildcard core/cli_*.rv))
+build/cli.rs: $(CLI_HELPERS)
 build/cuid.rs: core/cuid_state.rv core/sha3.rv
 build/uuid_native.rs: core/uuid.rv core/uuid_clock.rv
 
@@ -467,7 +468,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/seq.rs build/seq-stage2.rs
 	build/rustv2 emit-module core/docopt.rv -o build/docopt-stage2.rs
 	cmp build/docopt.rs build/docopt-stage2.rs
-	build/rustv2 emit-module core/cli.rv core/cli_manual.rv -o build/cli-stage2.rs
+	build/rustv2 emit-module core/cli.rv $(CLI_HELPERS) -o build/cli-stage2.rs
 	cmp build/cli.rs build/cli-stage2.rs
 	build/rustv2 emit-module core/test.rv -o build/test-stage2.rs
 	cmp build/test.rs build/test-stage2.rs

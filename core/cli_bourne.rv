@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Bash and Zsh share the scanner. Use quoted case patterns and literal
+// arrays so shell metacharacters in a choice never become shell code.
+fn _literal(text word) -> text {
+    "'" + text_replace(word, "'", "'\\''") + "'"
+}
+
+fn _candidates(list<_Suggestion> items, bool descriptions) -> text {
+    let mut names = list<text>();
+    for item in items {
+        let value = if descriptions && item.help != "" { item.word + "  " + item.help } else { item.word };
+        push(names, _literal(value));
+    }
+    text_join(names, " ")
+}
+
+fn _array(list<_Suggestion> items, bool zsh, bool extend) -> text {
+    let op = if extend { "+=" } else { "=" };
+    let code = "candidates" + op + "(" + _candidates(items, false) + ")";
+    if !zsh { return code; }
+    code + "; descriptions" + op + "(" + _candidates(items, true) + ")"
+}
+
+fn _bourne(text name, _Completion data, bool zsh) -> text {
+    let symbol = _function_name(name);
+    let mut out = list<text>();
+    if zsh { push(out, "#compdef " + name); }
+    push(out, symbol + "() {");
+    if zsh {
+        push(out, "    emulate -L zsh");
+        push(out, "    local cur=$words[CURRENT] i=2 end=$CURRENT");
+        push(out, "    local -a descriptions");
+    } else {
+        push(out, "    local cur=${COMP_WORDS[COMP_CWORD]} i=1 end=$COMP_CWORD");
+        push(out, "    COMPREPLY=()");
+    }
+    list_extend(out, [
+        "    local cmd=0 want=0 pos=0 paths=0 rest=0 prefix='' word item",
+        "    local -a candidates",
+        "    while (( i < end )); do"
+    ]);
+    if zsh { push(out, "        word=$words[i]"); }
+    else { push(out, "        word=${COMP_WORDS[i]}"); }
+    if !zsh { push(out, "        if (( want )) && [[ $word == = ]]; then (( i += 1 )); continue; fi"); }
+    list_extend(out, [
+        "        (( i += 1 ))",
+        "        if (( want )); then want=0; continue; fi",
+        "        if (( rest )); then (( pos += 1 )); continue; fi",
+        "        case \"$cmd:$word\" in"
+    ]);
+    let mut attached = list<text>();
+    for id in 0..list_len(data.commands) {
+        for action in data.commands[id].actions {
+            let key = _literal(int_text(id) + ":" + action.word);
+            if action.child != 0 {
+                push(out, "            " + key + ") cmd=" + int_text(action.child) + "; pos=0 ;;");
+            } else {
+                let set = "want=" + int_text(action.value);
+                push(out, "            " + key + ") " + set + " ;;");
+                push(attached, "            " + key + "=*) " + set + " ;;");
+            }
+        }
+    }
+    list_extend(out, [
+        "            *:--) rest=1 ;;",
+        "            *:-*) ;;",
+        "            *) (( pos += 1 )) ;;",
+        "        esac",
+        "    done"
+    ]);
+    if !zsh { push(out, "    if (( want )) && [[ $cur == = ]]; then cur=; fi"); }
+    if list_len(attached) > 0 {
+        push(out, "    if (( !want && !rest )); then");
+        push(out, "        case \"$cmd:$cur\" in");
+        list_extend(out, attached);
+        push(out, "        esac");
+        if zsh {
+            push(out, "        if (( want )); then compset -P '*='; fi");
+        } else {
+            push(out, "        if (( want )); then prefix=${cur%%=*}=; cur=${cur#*=}; fi");
+        }
+        push(out, "    fi");
+    }
+    push(out, "    if (( !want )); then");
+    push(out, "        if (( !rest )); then");
+    push(out, "            case $cmd in");
+    for id in 0..list_len(data.commands) {
+        let words = _array(data.commands[id].words, zsh, false);
+        push(out, "                " + int_text(id) + ") " + words + " ;;");
+    }
+    list_extend(out, ["            esac", "        fi", "        case \"$cmd:$pos\" in"]);
+    for id in 0..list_len(data.commands) {
+        let menu = data.commands[id];
+        for index in 0..list_len(menu.operands) {
+            let key = int_text(id) + ":" + int_text(index);
+            push(out, "            " + key + ") want=" + int_text(menu.operands[index]) + " ;;");
+        }
+        if menu.repeated != 0 {
+            push(out, "            " + int_text(id) + ":*) want=" + int_text(menu.repeated) + " ;;");
+        }
+    }
+    push(out, "        esac");
+    push(out, "    fi");
+    push(out, "    case $want in");
+    for id in 1..list_len(data.values) {
+        let values = data.values[id];
+        if values.paths { push(out, "        " + int_text(id) + ") paths=1 ;;"); }
+        else if list_len(values.choices) > 0 {
+            push(out, "        " + int_text(id) + ") " + _array(values.choices, zsh, true) + " ;;");
+        }
+    }
+    push(out, "    esac");
+    if zsh {
+        list_extend(out, [
+            "    if (( ${#candidates} )); then compadd -d descriptions -- \"${candidates[@]}\"; fi",
+            "    if (( paths )); then _files; fi",
+            "}",
+            "if [[ -n ${CURRENT-} ]]; then",
+            "    " + symbol,
+            "else",
+            "    compdef " + symbol + " " + _literal(name),
+            "fi"
+        ]);
+    } else {
+        list_extend(out, [
+            "    for item in \"${candidates[@]}\"; do",
+            "        if [[ $item == \"$cur\"* ]]; then",
+            "            printf -v item '%q' \"$prefix$item\"",
+            "            COMPREPLY+=(\"$item\")",
+            "        fi",
+            "    done",
+            "    if (( paths )); then",
+            "        while IFS= read -r item; do",
+            "            COMPREPLY+=(\"$prefix$item\")",
+            "        done < <(compgen -f -- \"$cur\")",
+            "        type compopt &>/dev/null && compopt -o filenames 2>/dev/null",
+            "    fi",
+            "    return 0",
+            "}",
+            "complete -F " + symbol + " -- " + _literal(name)
+        ]);
+    }
+    text_join(out, "\n") + "\n"
+}

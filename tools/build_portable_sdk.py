@@ -62,7 +62,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
                  "resample", "result", "seq", "stats", "stats_table", "streams", "task", "terminal", "test", "time", "toml", "tween", "unicode", "url", "uuid", "uuid_native"):
         sources = [ROOT / "core" / (name + ".rv")]
         if name == "cli":
-            sources.append(ROOT / "core/cli_manual.rv")
+            sources.extend(sorted((ROOT / "core").glob("cli_*.rv")))
         if name == "cuid":
             sources.extend([ROOT / "core/cuid_state.rv", ROOT / "core/sha3.rv"])
         if name == "uuid_native":

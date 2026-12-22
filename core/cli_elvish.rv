@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-only
+fn _elvish_quote(text word) -> text {
+    "'" + text_replace(word, "'", "''") + "'"
+}
+
+fn _elvish_words(list<_Suggestion> items) -> list<text> {
+    let mut lines = list<text>();
+    for item in items {
+        push(lines, "            offer " + _elvish_quote(item.word) + " " + _elvish_quote(item.help));
+    }
+    lines
+}
+
+fn _elvish(text name, _Completion data) -> text {
+    let mut out = [
+        "use str",
+        "set edit:completion:arg-completer[" + _elvish_quote(name) + "] = {|@words|",
+        "    var cmd = 0",
+        "    var want = 0",
+        "    var pos = 0",
+        "    var rest = $false",
+        "    var lead = ''",
+        "    var cur = $words[-1]",
+        "    for word $words[1..-1] {",
+        "        if (!= $want 0) { set want = 0; continue }",
+        "        if $rest { set pos = (+ $pos 1); continue }",
+        "        if (eq $word '--') { set rest = $true; continue }"
+    ];
+    let mut attached = list<text>();
+    for id in 0..list_len(data.commands) {
+        for action in data.commands[id].actions {
+            let test = "        if (and (== $cmd " + int_text(id) + ") (eq ";
+            let word = _elvish_quote(action.word);
+            let guard = test + "$word " + word + ")) { ";
+            if action.child != 0 {
+                push(out, guard + "set cmd = " + int_text(action.child) + "; set pos = 0; continue }");
+            } else {
+                let set = "set want = " + int_text(action.value);
+                push(out, guard + set + "; continue }");
+                push(attached, test + "$pair[0] " + word + ")) { " + set + " }");
+            }
+        }
+    }
+    list_extend(out, [
+        "        if (not (str:has-prefix $word '-')) { set pos = (+ $pos 1) }",
+        "    }"
+    ]);
+    if list_len(attached) > 0 {
+        push(out, "    var pair = [(str:split &max=2 '=' $cur)]");
+        push(out, "    if (and (not $rest) (== $want 0) (== (count $pair) 2)) {");
+        list_extend(out, attached);
+        push(out, "        if (!= $want 0) { set lead = $pair[0]'='; set cur = $pair[1] }");
+        push(out, "    }");
+    }
+    list_extend(out, [
+        "    fn offer {|word help|",
+        "        edit:complex-candidate $lead$word &display=$lead$word'  '$help",
+        "    }",
+        "    if (== $want 0) {"
+    ]);
+    for id in 0..list_len(data.commands) {
+        let menu = data.commands[id];
+        push(out, "        if (== $cmd " + int_text(id) + ") {");
+        push(out, "            if (not $rest) {");
+        for line in _elvish_words(menu.words) { push(out, "    " + line); }
+        push(out, "            }");
+        for index in 0..list_len(menu.operands) {
+            let check = if menu.operands[index] == menu.repeated { ">=" } else { "==" };
+            let set = "set want = " + int_text(menu.operands[index]);
+            push(out, "            if (" + check + " $pos " + int_text(index) + ") { " + set + " }");
+        }
+        push(out, "        }");
+    }
+    push(out, "    }");
+    for id in 1..list_len(data.values) {
+        let values = data.values[id];
+        if !values.paths && list_len(values.choices) == 0 { continue; }
+        push(out, "    if (== $want " + int_text(id) + ") {");
+        if values.paths {
+            list_extend(out, [
+                "        edit:complete-filename $cur | each {|file|",
+                "            edit:complex-candidate $lead$file[stem] &code-suffix=$file[code-suffix] &display=$file[display]",
+                "        }"
+            ]);
+        } else {
+            list_extend(out, _elvish_words(values.choices));
+        }
+        push(out, "    }");
+    }
+    push(out, "}");
+    text_join(out, "\n") + "\n"
+}

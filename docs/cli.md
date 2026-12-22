@@ -102,7 +102,11 @@ Use `cli.help_width(spec, columns)` to cap line wrapping at 1 to 4096
 columns. `cli.completion(spec, shell)?` returns a completion script for
 `bash`, `elvish`, `fish`, `powershell` or `zsh`. Offer it as output
 from a command such as `myapp --completion fish`. The SDK does not install
-anything into a user's shell.
+anything into a user's shell. Generate a fresh script after adding options,
+aliases, choices or subcommands. The scripts follow the selected command
+and consume option values before looking for another subcommand.
+`cli.hidden` and `cli.hide_choices` control suggestions. Treat the generated
+text as shell code and use trusted command definitions.
 
 Pass a declared value and a short spelling to `cli.choice_alias(arg, "uuid7", "u7")`. Either spelling yields `"uuid7"` from `cli.get`. Aliases must be distinct from other spellings in the same option, including when `cli.ignore_case` is set. An unknown target yields a command diagnostic.
 

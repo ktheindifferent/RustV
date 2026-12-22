@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Shells share the same command tree and value menus. Only numeric IDs become
+// control flow. The shell renderers quote all words and descriptions as data.
+use std text as utf8;
+
+struct _Suggestion(text word, text help);
+struct _Values(list<_Suggestion> choices, bool paths);
+struct _Action(text word, int child, int value);
+struct _Menu(list<_Suggestion> words, list<_Action> actions, list<int> operands, int repeated);
+struct _Completion(list<_Menu> commands, list<_Values> values);
+
+fn _one_line(text help) -> text {
+    text_replace(text_replace(utf8.first_segment(help, "\n"), "\r", " "), "\t", " ")
+}
+
+fn _switch_names(Argument arg, bool visible) -> list<text> {
+    let mut names = list<text>();
+    if visible {
+        if arg.short != "" { push(names, "-" + arg.short); }
+        for short in arg.visible_shorts { push(names, "-" + short); }
+        if !arg.short_only { push(names, "--" + arg.name); }
+        for long in arg.visible_aliases { push(names, "--" + long); }
+    } else {
+        for short in arg.short_aliases { push(names, "-" + short); }
+        for long in arg.aliases { push(names, "--" + long); }
+    }
+    names
+}
+
+fn _values(Argument arg) -> _Values {
+    let mut choices = list<_Suggestion>();
+    if arg.hidden { return _Values(choices, false); }
+    if !arg.hide_choices {
+        for i in 0..list_len(arg.choices) {
+            let description = if i < list_len(arg.descriptions) { arg.descriptions[i] } else { "" };
+            push(choices, _Suggestion(arg.choices[i], _one_line(description)));
+        }
+    }
+    _Values(choices, arg.path_hint || arg.kind == _Kind::Path)
+}
+
+fn _menus(Command spec) -> _Completion {
+    let mut queue = [spec];
+    let mut commands = list<_Menu>();
+    // Index 0 means that the next word is not an option value.
+    let mut values = [_Values(list<_Suggestion>(), false)];
+    while list_len(commands) < list_len(queue) {
+        let cmd = queue[list_len(commands)];
+        let mut words = list<_Suggestion>();
+        let mut actions = list<_Action>();
+        let mut operands = list<int>();
+        let mut repeated = 0;
+        let mut options = _options(cmd);
+        for arg in cmd.args {
+            if arg.positional {
+                let value = list_len(values);
+                push(values, _values(arg));
+                push(operands, value);
+                if arg.repeat { repeated = value; }
+            } else if arg.hidden {
+                push(options, arg);
+            }
+        }
+        for arg in options {
+            let mut value = 0;
+            if arg.kind != _Kind::Flag && arg.kind != _Kind::Count {
+                value = list_len(values);
+                push(values, _values(arg));
+            }
+            let help = _one_line(option_unwrap_or(arg.summary, arg.help));
+            for word in _switch_names(arg, true) {
+                if !arg.hidden { push(words, _Suggestion(word, help)); }
+                if value != 0 { push(actions, _Action(word, 0, value)); }
+            }
+            if value != 0 {
+                for word in _switch_names(arg, false) { push(actions, _Action(word, 0, value)); }
+            }
+        }
+        for child in cmd.children {
+            if child.hidden { continue; }
+            let id = list_len(queue);
+            push(queue, child);
+            push(words, _Suggestion(child.name, _one_line(child.about)));
+            push(actions, _Action(child.name, id, 0));
+            for alias in child.aliases { push(actions, _Action(alias, id, 0)); }
+        }
+        if list_len(cmd.children) > 0 {
+            push(words, _Suggestion("help", "Show help for a subcommand"));
+        }
+        push(commands, _Menu(words, actions, operands, repeated));
+    }
+    _Completion(commands, values)
+}
+
+// Encode the entire name, including punctuation and non-ASCII bytes, so
+// independent commands never install the same shell function by accident.
+fn _function_name(text name) -> text {
+    let mut pieces = ["_rustv"];
+    for i in 0..utf8.byte_len(name) { push(pieces, "_" + int_text(text_byte_at(name, i))); }
+    text_join(pieces, "")
+}

@@ -91,7 +91,7 @@ def check_profile(driver, packs, work, env):
     headless = []
     for pack in packs:
         lines = (pack / "sdk.version").read_text(encoding="utf-8").splitlines()
-        excluded = ["clap_mangen", "roff", "docopt", "qrcode", "rqrr", "g2p", "g2gen", "g2poly", "lru"]
+        excluded = ["clap_complete", "clap_mangen", "roff", "docopt", "qrcode", "rqrr", "g2p", "g2gen", "g2poly", "lru"]
         if "headless" in lines:
             headless.append(pack)
             excluded.extend(["image", "resvg", "rav1e"])

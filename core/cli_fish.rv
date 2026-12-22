@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Emit dynamic candidates as data. Fish splits on tabs for descriptions,
+// so never splice a description or choice into the -a expression itself.
+use std text as utf8;
+
+fn _fish_quote(text word) -> text {
+    "'" + text_replace(text_replace(word, "\\", "\\\\"), "'", "\\'") + "'"
+}
+
+fn _fish_words(list<_Suggestion> items) -> list<text> {
+    let mut lines = list<text>();
+    for item in items {
+        // A candidate cannot contain the record or description separator.
+        if utf8.find(item.word, "\n") != none() || utf8.find(item.word, "\t") != none() { continue; }
+        push(lines, "            printf '%s%s\\t%s\\n' \"$lead\" " + _fish_quote(item.word) + " " + _fish_quote(item.help));
+    }
+    lines
+}
+
+fn _fish(text name, _Completion data) -> text {
+    let symbol = _function_name(name);
+    let mut out = [
+        "function " + symbol,
+        "    set -l cmd 0",
+        "    set -l pos 0",
+        "    set -l want 0",
+        "    set -l rest 0",
+        "    set -l tokens (commandline -opc)",
+        "    for word in $tokens[2..-1]",
+        "        if test $want != 0",
+        "            set want 0",
+        "            continue",
+        "        end",
+        "        if test $rest = 0",
+        "            if test \"$word\" = --",
+        "                set rest 1",
+        "                continue",
+        "            end"
+    ];
+    let mut attached = list<text>();
+    for id in 0..list_len(data.commands) {
+        for action in data.commands[id].actions {
+            let key = _fish_quote(int_text(id) + ":" + action.word);
+            push(out, "            if test \"$cmd:$word\" = " + key);
+            if action.child != 0 {
+                push(out, "                set cmd " + int_text(action.child));
+                push(out, "                set pos 0");
+            } else {
+                let set = "set want " + int_text(action.value);
+                push(out, "                " + set);
+                push(attached, "        if test \"$cmd:$parts[1]\" = " + key);
+                push(attached, "            " + set);
+                push(attached, "            set lead \"$parts[1]=\"");
+                push(attached, "        end");
+            }
+            list_extend(out, ["                continue", "            end"]);
+        }
+    }
+    list_extend(out, [
+        "            if string match -q -- '-*' \"$word\"",
+        "                continue",
+        "            end",
+        "        end",
+        "        set pos (math $pos + 1)",
+        "    end",
+        "    set -l lead ''",
+        "    set -l parts (string split -m 1 = -- (commandline -ct))"
+    ]);
+    if list_len(attached) > 0 {
+        push(out, "    if test $want = 0; and test $rest = 0; and set -q parts[2]");
+        list_extend(out, attached);
+        push(out, "    end");
+    }
+    push(out, "    if test $want = 0");
+    push(out, "        switch $cmd");
+    for id in 0..list_len(data.commands) {
+        let menu = data.commands[id];
+        push(out, "        case " + int_text(id));
+        push(out, "            if test $rest = 0");
+        for line in _fish_words(menu.words) { push(out, "    " + line); }
+        push(out, "            end");
+        for index in 0..list_len(menu.operands) {
+            let check = if menu.operands[index] == menu.repeated { " -ge " } else { " = " };
+            push(out, "            if test $pos" + check + int_text(index));
+            push(out, "                set want " + int_text(menu.operands[index]));
+            push(out, "            end");
+        }
+    }
+    list_extend(out, ["        end", "    end", "    switch $want"]);
+    for id in 1..list_len(data.values) {
+        let values = data.values[id];
+        if values.paths {
+            push(out, "        case " + int_text(id));
+            list_extend(out, [
+                "            __fish_complete_path \"$parts[-1]\" | while read -l file",
+                "                printf '%s%s\\n' \"$lead\" \"$file\"",
+                "            end"
+            ]);
+        } else if list_len(values.choices) > 0 {
+            push(out, "        case " + int_text(id));
+            list_extend(out, _fish_words(values.choices));
+        }
+    }
+    list_extend(out, [
+        "    end",
+        "end",
+        "complete -c " + _fish_quote(name) + " -f -a '(" + symbol + ")'"
+    ]);
+    text_join(out, "\n") + "\n"
+}

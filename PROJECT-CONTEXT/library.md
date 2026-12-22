@@ -19,6 +19,13 @@ arguments. Validate at the point of use, so invalid intermediate choices
 or ranges can be replaced before parsing. Run `python3 tests/sdk_cli.py`
 and `python3 tests/docs.py` for the snapshot cases in `tests/cli_builders.rv`.
 
+`core/cli_completion.rv` assigns IDs to commands and value menus. The
+four renderers for five shells quote data separately from script syntax.
+Keep the same order for `cli.rv` then sorted `cli_*.rv` in both SDK builds
+and the stage comparison. `python3 tests/sdk_cli.py` runs the generated
+scripts with available shells and `tests/docs.py` exercises the model in
+the playground.
+
 `cli.manpage` validates a definition with the same command builder as
 `cli.parse`. `core/cli_manual.rv` renders section 1 roff in the SDK and
 playground. Keep control arguments on a single line and escape leading

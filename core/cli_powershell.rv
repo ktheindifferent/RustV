@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// PowerShell treats smart single quotes as delimiters, too.
+fn _ps_quote(text word) -> text {
+    let mut escaped = text_replace(word, "'", "''");
+    for ch in ["‘", "’", "‚", "‛"] { escaped = text_replace(escaped, ch, "'" + ch); }
+    "'" + escaped + "'"
+}
+
+fn _ps_words(list<_Suggestion> items) -> list<text> {
+    let mut out = list<text>();
+    for item in items {
+        if item.word == "" { continue; }
+        let help = if item.help == "" { item.word } else { item.help };
+        push(out, "            Suggest " + _ps_quote(item.word) + " " + _ps_quote(help));
+    }
+    out
+}
+
+fn _powershell(text name, _Completion data) -> text {
+    let mut out = [
+        "Register-ArgumentCompleter -Native -CommandName " + _ps_quote(name) + " -ScriptBlock {",
+        "    param($wordToComplete, $commandAst, $cursorPosition)",
+        "    $cmd = $want = $pos = 0",
+        "    $rest = $false",
+        "    $prefix = ''",
+        "    $elements = $commandAst.CommandElements",
+        "    for ($i = 1; $i -lt $elements.Count; $i++) {",
+        "        $element = $elements[$i]",
+        "        if ($element.Extent.EndOffset -ge $cursorPosition) { break }",
+        "        if ($want) { $want = 0; continue }",
+        "        if ($rest) { $pos++; continue }",
+        "        $word = $element.Extent.Text",
+        "        if ($element -is [System.Management.Automation.Language.StringConstantExpressionAst]) {",
+        "            $word = $element.Value",
+        "        }",
+        "        if ($word -ceq '--') { $rest = $true; continue }"
+    ];
+    let mut attached = list<text>();
+    for id in 0..list_len(data.commands) {
+        for action in data.commands[id].actions {
+            let test = "$cmd -eq " + int_text(id) + " -and ";
+            let word = _ps_quote(action.word);
+            let guard = "        if (" + test + "$word -ceq " + word + ") { ";
+            if action.child != 0 {
+                push(out, guard + "$cmd = " + int_text(action.child) + "; $pos = 0; continue }");
+            } else {
+                let set = "$want = " + int_text(action.value);
+                push(out, guard + set + "; continue }");
+                push(attached, "        if (" + test + "$pair[0] -ceq " + word + ") { " + set + " }");
+            }
+        }
+    }
+    list_extend(out, [
+        "        if (!$word.StartsWith('-')) { $pos++ }",
+        "    }"
+    ]);
+    if list_len(attached) > 0 {
+        push(out, "    if (!$rest -and !$want -and $wordToComplete.Contains('=')) {");
+        push(out, "        $pair = $wordToComplete -split '=', 2");
+        list_extend(out, attached);
+        push(out, "        if ($want) { $prefix = $pair[0] + '='; $wordToComplete = $pair[1] }");
+        push(out, "    }");
+    }
+    list_extend(out, [
+        "    function Suggest($item, $tip) {",
+        "        if (!$item.StartsWith($wordToComplete, [StringComparison]::OrdinalIgnoreCase)) { return }",
+        "        $kind = if (!$want -and $item.StartsWith('-')) { 'ParameterName' } else { 'ParameterValue' }",
+        "        $label = $prefix + $item",
+        "        $result = $label",
+        "        if ($label -cnotmatch '^[a-zA-Z0-9_./:=+-]+$') {",
+        "            $result = \"'\" + ($label -creplace \"['‘’‚‛]\", \"'`\u{0024}&\") + \"'\"",
+        "        }",
+        "        [System.Management.Automation.CompletionResult]::new($result, $label, $kind, $tip)",
+        "    }",
+        "    if (!$want) {"
+    ]);
+    for id in 0..list_len(data.commands) {
+        let menu = data.commands[id];
+        push(out, "        if ($cmd -eq " + int_text(id) + ") {");
+        push(out, "            if (!$rest) {");
+        for line in _ps_words(menu.words) { push(out, "    " + line); }
+        push(out, "            }");
+        for index in 0..list_len(menu.operands) {
+            let check = if menu.operands[index] == menu.repeated { " -ge " } else { " -eq " };
+            let set = "$want = " + int_text(menu.operands[index]);
+            push(out, "            if ($pos" + check + int_text(index) + ") { " + set + " }");
+        }
+        push(out, "        }");
+    }
+    push(out, "    }");
+    for id in 1..list_len(data.values) {
+        let values = data.values[id];
+        if !values.paths && list_len(values.choices) == 0 { continue; }
+        push(out, "    if ($want -eq " + int_text(id) + ") {");
+        if values.paths {
+            list_extend(out, [
+                "        [System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete) |",
+                "            ForEach-Object {",
+                "                [System.Management.Automation.CompletionResult]::new(",
+                "                    $prefix + $_.CompletionText, $_.ListItemText, $_.ResultType, $_.ToolTip)",
+                "            }"
+            ]);
+        } else {
+            for item in _ps_words(values.choices) { push(out, item); }
+        }
+        push(out, "    }");
+    }
+    push(out, "}");
+    text_join(out, "\n") + "\n"
+}
