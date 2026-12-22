@@ -73,6 +73,8 @@
 
 ### Changed
 
+- Later compiler stages and the formatter use RustV to find quoted strings inside interpolation fields. An explicit stack keeps the existing nesting limit and preserves byte offsets for diagnostics, including fields with escaped quotes.
+
 - The [ZIP writer](docs/api/zip_writer.md) validates file names, compresses data and writes ZIP and ZIP64 records in RustV. Applications and the SDK share the record layout. Packages still expose the precompiled Rust `zip` library to host programs. ZIP bytes can change across SDKs. Compare member names and contents when checking older archives.
 
 - The [gzip package](docs/api/gzip.md) uses RustV for compression, decompression and checksums. The byte limit covers all concatenated members. [SVGZ images](docs/api/raster.md#rasterdecode_svg) use the same reader for the first member with an 8 MiB limit. Compressed bytes can differ from earlier SDKs. Compare decompressed content when checking archives across SDK versions.

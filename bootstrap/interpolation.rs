@@ -14,6 +14,24 @@ pub(super) fn outer(source: &str) -> Cow<'_, str> {
     if !source.contains("f\"") {
         return Cow::Borrowed(source);
     }
+    mask_strings(source)
+}
+
+#[cfg(rv_scanner)]
+fn mask_strings(source: &str) -> Cow<'_, str> {
+    let spans = super::scanner::rv_nested_strings(source.as_bytes().into(), MAX_DEPTH as u64);
+    if spans.as_slice().is_empty() {
+        return Cow::Borrowed(source);
+    }
+    let mut bytes = source.as_bytes().to_vec();
+    for span in spans.as_slice() {
+        bytes[span.p_start as usize..span.p_end as usize].fill(b' ');
+    }
+    Cow::Owned(String::from_utf8(bytes).expect("masked whole strings"))
+}
+
+#[cfg(not(rv_scanner))]
+fn mask_strings(source: &str) -> Cow<'_, str> {
     let mut masked = None;
     let mut pos = 0;
     let bytes = source.as_bytes();
@@ -38,6 +56,7 @@ pub(super) fn outer(source: &str) -> Cow<'_, str> {
     }
 }
 
+#[cfg(not(rv_scanner))]
 fn string_end(
     source: &str,
     quote: usize,

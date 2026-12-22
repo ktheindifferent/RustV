@@ -299,6 +299,8 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+- `compiler/nested_strings.rv` finds the ranges of nested strings for both the parser and formatter. It keeps one opening offset and brace depth per level up to the shared limit. Only complete direct children get masked. Compare the recursive Rust seed with `python3 tests/interpolation.py`.
+
 - `compiler/escapes.rv` decodes escapes as a sequence of source scalars. The iterator in `bootstrap/literals.rs` feeds ordinary strings and interpolation through that decoder in later stages. End of input uses the scalar sentinel `0x110000`. Keep the seed independent. Run `python3 tests/literals.py` to compare diagnostics, all scalar escapes and input consumption against the seed in `tests/escape_steps.rs`.
 
 - `reference_arguments` in `compiler/closure_types.rv` builds callback parameters, invocation arguments and stored input types for named functions. The Rust seed stays in `bootstrap/function_values.rs`. Exercise local, generic, writable and standard callbacks with `python3 tests/function_values.py`.
