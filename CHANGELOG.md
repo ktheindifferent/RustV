@@ -46,6 +46,8 @@
 
 ### Changed
 
+- Seeded random streams use [RustV binary encoding](docs/api/binary.md) for their little-endian seeds and preserve 0.0.9 draws. Rust hosts that used the precompiled `byteorder` binding can use native `to_le_bytes` and `from_le_bytes` or declare the crate in Cargo.
+
 - CSV index creation, validation and row lookup now use RustV and retain the existing on-disk format. Rust hosts that directly import the removed `csv-index` crate should list it in their Cargo manifest.
 
 - Column extrema, means, population variances and their parallel merges now run in RustV. The SDK no longer bundles `streaming-stats`. Native Rust code importing that crate directly can declare it in its own Cargo manifest. RustV `stats` calls are unchanged.

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Reproducible bounded sampling. Clones advance one shared generator.
-use byteorder::{ByteOrder, LittleEndian};
 use rand::{Rng, SeedableRng};
 use rand_hc::Hc128Rng;
 use std::sync::{Arc, Mutex};
@@ -11,7 +10,10 @@ pub async fn rv_hc128(seed: Option<u64>) -> Result<Generator, String> {
     let rng = match seed {
         Some(value) => {
             let mut bytes = [0u8; 32];
-            LittleEndian::write_u64(&mut bytes, value);
+            let encoded = super::binary::rv_pack_uint(value, 8, true)
+                .await
+                .map_err(|_| "could not encode random seed")?;
+            bytes[..8].copy_from_slice(&encoded);
             Hc128Rng::from_seed(bytes)
         }
         None => Hc128Rng::from_rng(rand::rngs::OsRng).map_err(|e| e.to_string())?,
