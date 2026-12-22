@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Snapshot once so parallel work observes the same rows. Only the private
+// copy is consumed. Jobs may finish in any order within the current batch.
+use std stats;
+use std task;
+
+host fn snapshot(stats.Table table) -> result<(stats.Table, int, int)>;
+host fn worker_limit(int requested, int available, int ceiling) -> int;
+host fn summarize(stats.Table copy, int start, int count, int workers) -> result<list<stats.Column>>;
+
+fn describe(stats.Table table, int jobs) -> result<list<stats.Column>> {
+    let (data, rows, count) = snapshot(table)?;
+    let capacity = worker_limit(0, task.cpu_count(), 16);
+    let width = worker_limit(jobs, capacity, capacity);
+    if width == 1 || count < 2 || rows < 1024 {
+        return summarize(data, 0, count, 1);
+    }
+    let mut result_columns = list<stats.Column>();
+    let mut start = 0;
+    while start < count {
+        let remaining = count - start;
+        let size = if remaining < width { remaining } else { width };
+        let mut indices = list<int>();
+        for i in 0..size { push(indices, start + i); }
+        // Collect in input order, including failures. Let the earliest
+        // selected column determine the error reported to the caller.
+        let completed = task.map_limit(indices, width, |index| summarize(data, index, 1, capacity))?;
+        for part in completed {
+            let columns = part?;
+            if list_len(columns) != 1 { return err("statistics worker did not finish"); }
+            push(result_columns, columns[0]);
+        }
+        start += size;
+    }
+    ok(result_columns)
+}

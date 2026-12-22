@@ -1,8 +1,40 @@
+use std encoding;
 use std csv;
 use std random;
 use std stats;
+use std task;
+
+fn parallel_columns() -> result<unit> {
+    let mut fields = list<bytes>();
+    let mut slots = list<int>();
+    for i in 0..35 {
+        push(fields, encoding.bytes(int_text(i)));
+        push(slots, 34 - i);
+    }
+    let table = stats.table(slots, false, true, true)?;
+    let mut rows = list<list<bytes>>();
+    for i in 0..1024 { push(rows, fields); }
+    stats.accumulate(table, rows)?;
+    // Use several full batches, a partial one and concurrent snapshots.
+    // Each scheduling policy must preserve the reverse selection.
+    let results = task.map_limit([0, 1, 2, 3, 16, ~0], 3, |jobs| stats.describe(table, jobs))?;
+    for row in results {
+        let summary = row?;
+        if list_len(summary) != list_len(slots) { return err("missing summary"); }
+        for i in 0..list_len(slots) {
+            if summary[i].mode != some(fields[slots[i]]) ||
+               summary[i].count != 1024 || summary[i].sum != some(int_text(1024 * slots[i])) {
+                return err("summary order");
+            }
+        }
+    }
+    let empty = stats.table(list<int>(), false, false, false)?;
+    if list_len(stats.describe(empty, ~0)?) != 0 { return err("empty selection"); }
+    ok(())
+}
 
 fn tables() -> result<unit> {
+    parallel_columns()?;
     let t = stats.table([2, 0, 1, 2], false, true, true)?;
     let row = [b"-5", hex"ff", b"name"];
     let mut rows = list<list<bytes>>();

@@ -4,7 +4,7 @@ import argparse
 import re
 from pathlib import Path
 
-from docs_api import ROOT, RUSTV_MODULES, collect, lantern_sources, rustv_headers, split_args
+from docs_api import ROOT, collect, lantern_sources, rustv_headers, rustv_sources, split_args
 
 DESTINATION = Path(__file__).resolve().parents[1] / "bootstrap/standard.api"
 EDITOR = DESTINATION.parent / "lsp/catalog.api"
@@ -44,8 +44,8 @@ def render(api):
     parameters["task", "scope"] = "T:send"
     parameters["core", "sorted_by"] = parameters["core", "sort_keys"]
     parameters["core", "sorted_with"] = parameters["core", "sort_with"]
-    for module in RUSTV_MODULES:
-        source = (ROOT / "core" / f"{module}.rv").read_text(encoding="utf-8")
+    for module, path in rustv_sources():
+        source = path.read_text(encoding="utf-8")
         for match, names in rustv_headers(source):
             if names:
                 parameters[module, match[2]] = "".join(match[3].split())
@@ -94,8 +94,8 @@ def editor_metadata(api):
                     label.isascii() and label.isidentifier() for label in labels)):
                 raise ValueError(f"invalid argument labels for {name}")
             rows.append(["args", name, *labels])
-    for module in RUSTV_MODULES:
-        source = (ROOT / "core" / f"{module}.rv").read_text(encoding="utf-8")
+    for module, path in rustv_sources():
+        source = path.read_text(encoding="utf-8")
         for name in re.findall(r"^trait (\w+)\s*\{", source, re.M):
             rows.append(["trait", f"{module}.{name}"])
     for row in rows:
@@ -131,7 +131,7 @@ def type_metadata(api, records):
     # Include handles, views and types nested inside callbacks or fields.
     # Generic RustV declarations also supply the parameter names and bounds.
     declared, comparisons = {}, {}
-    sources = [(module, ROOT / "core" / f"{module}.rv") for module in RUSTV_MODULES]
+    sources = list(rustv_sources())
     sources.extend(("lantern", path) for path in lantern_sources())
     sources.extend(("lantern", path) for path in sorted((ROOT / "native/lantern").glob("*.rv")))
     for module, source in sources:

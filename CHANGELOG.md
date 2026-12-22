@@ -66,7 +66,7 @@
 
 ### Changed
 
-- RustV now selects statistics worker limits and the fallback for `task.cpu_count`. The host reports process parallelism through the system runtime. The standard library no longer imports `num_cpus` directly.
+- RustV now schedules `stats.describe` batches in selection order and defines the fallback for `task.cpu_count`. The host reports process parallelism through the system runtime. The standard library no longer imports `num_cpus` or `crossbeam-channel` directly.
 
 - Native project packs can include the development dependencies for
   one binary or library unit-test target. Prepare once, compile the

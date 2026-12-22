@@ -120,6 +120,13 @@ def module_sources(source, directory):
 RUSTV_MODULES = ("algorithms", "binary", "collections", "editing", "encoding", "geo", "graph", "grid", "history", "io", "iter", "matrix", "music", "numeric", "option", "parallel", "pcm", "ranges", "resample", "result", "stats", "streams", "task", "test", "tween", "unicode", "url")
 
 
+def rustv_sources():
+    """A target-specific part can add declarations to a public module."""
+    for module in RUSTV_MODULES:
+        yield module, ROOT / "core" / f"{module}.rv"
+    yield "stats", ROOT / "core/stats_table.rv"
+
+
 def lantern_sources():
     core = ROOT / "core"
     yield from sorted(core.glob("lantern*.rv"))
@@ -297,6 +304,9 @@ def collect(*, records=None, rustv_functions=None):
     for group in SDK_PACKAGES:
         source = ROOT / "stdlib/packages" / group / "lib.rs"
         add_rust(group, source.read_text(), "sdk", prefix="")
+    sources = {}
+    for module, path in rustv_sources():
+        sources.setdefault(module, []).append(path)
     for group in modules():
         directory = STDLIB
         if group in ("parquet", "audio"):
@@ -310,8 +320,8 @@ def collect(*, records=None, rustv_functions=None):
         if group in ("glob", "csv", "time"):
             selected = {"glob": "paths", "csv": "row", "time": "now_rfc3339"}[group]
             add_rustv(group, (entry for entry in rustv_exports(ROOT / "core" / f"{group}.rv") if entry[0] == selected))
-        if group in RUSTV_MODULES:
-            add_rustv(group, rustv_exports(ROOT / "core" / f"{group}.rv"))
+        for path in sources.get(group, ()):
+            add_rustv(group, rustv_exports(path))
         if group == "url":
             # Ip is a read-only result of parsing. Retain field information
             # without advertising an unchecked positional constructor.

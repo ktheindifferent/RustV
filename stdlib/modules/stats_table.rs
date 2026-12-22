@@ -379,51 +379,71 @@ pub fn rv_ranked(
     }))
 }
 
-// CPU-heavy medians can run concurrently, with bounded work in flight and
-// deterministic output order. Use one shared pool across simultaneous calls.
-pub fn rv_describe(table: Table, jobs: u64) -> TaskFuture<Result<RvList<Column>, String>> {
-    Box::pin(async move {
-        let available = crate::task::rv_cpu_count().await;
-        let capacity = crate::task::worker_limit(0, available, 16).await as usize;
-        let jobs = crate::task::worker_limit(jobs, available, 16).await as usize;
+// Only this module can access the copy consumed by the RustV scheduler.
+// Snapshot under one lock before any parallel work is submitted.
+mod host {
+    use super::*;
+    pub(crate) use crate::task::worker_limit as rv_worker_limit;
+
+    pub(super) async fn rv_snapshot(mut table: Table) -> Result<(Table, u64, u64), String> {
+        if !table.options.summarize {
+            return Err("histograms do not track numeric summaries".into());
+        }
         worker(move || {
-            if !table.options.summarize {
-                return Err("histograms do not track numeric summaries".into());
-            }
             let data = table.snapshot()?;
-            let spec = table.options;
-            if jobs == 1 || data.cells.len() < 2 || data.rows < 1024 {
-                return data
-                    .cells
-                    .into_iter()
-                    .map(|s| s.summary(spec))
-                    .collect::<Result<Vec<_>, _>>()
-                    .map(RvList::new);
-            }
-            static POOL: OnceLock<ThreadPool> = OnceLock::new();
-            let pool = POOL.get_or_init(|| ThreadPool::with_name("rustv-stats".into(), capacity));
-            let mut cells = data.cells.into_iter();
-            let mut result = Vec::with_capacity(cells.len());
-            while cells.len() > 0 {
-                let (tx, rx) = crossbeam_channel::bounded(jobs);
-                for (i, cell) in cells.by_ref().take(jobs).enumerate() {
-                    let tx = tx.clone();
-                    pool.execute(move || {
-                        let _ = tx.send((i, cell.summary(spec)));
-                    });
-                }
-                drop(tx);
-                let mut completed: Vec<_> = rx.iter().collect();
-                completed.sort_unstable_by_key(|pair| pair.0);
-                for (_, column) in completed {
-                    result.push(column?);
-                }
-            }
-            if result.len() != table.columns.len() {
-                return Err("statistics worker did not finish".into());
-            }
-            Ok(RvList::new(result))
+            let rows = data.rows;
+            let count = data.cells.len() as u64;
+            table.data = Arc::new(Mutex::new(data));
+            Ok((table, rows, count))
         })
         .await
-    })
+    }
+
+    fn summarize(table: Table, start: u64, count: u64) -> Result<RvList<Column>, String> {
+        let cells = {
+            let mut data = table.data.lock().map_err(|e| e.to_string())?;
+            if start == 0 && count == data.cells.len() as u64 {
+                std::mem::take(&mut data.cells)
+            } else {
+                let cell = data
+                    .cells
+                    .get_mut(start as usize)
+                    .ok_or("invalid statistics column")?;
+                vec![std::mem::take(cell)]
+            }
+        };
+        cells
+            .into_iter()
+            .map(|cell| cell.summary(table.options))
+            .collect::<Result<Vec<_>, _>>()
+            .map(RvList::new)
+    }
+
+    pub(super) async fn rv_summarize(
+        table: Table,
+        start: u64,
+        count: u64,
+        workers: u64,
+    ) -> Result<RvList<Column>, String> {
+        if workers == 1 {
+            return worker(move || summarize(table, start, count)).await;
+        }
+        static POOL: OnceLock<ThreadPool> = OnceLock::new();
+        let pool =
+            POOL.get_or_init(|| ThreadPool::with_name("rustv-stats".into(), workers as usize));
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        pool.execute(move || {
+            let _ = tx.send(summarize(table, start, count));
+        });
+        rx.await.map_err(|_| "statistics worker did not finish")?
+    }
 }
+
+mod schedule {
+    #![allow(unused_braces, unused_parens, non_snake_case)]
+    use super::host;
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/stats_table.rs"));
+}
+pub use schedule::rv_describe;
