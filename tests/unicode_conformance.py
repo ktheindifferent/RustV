@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Check normalization, raw boundaries and public results against Unicode test data."""
+"""Check casing, normalization, raw boundaries and public results against Unicode test data."""
 import argparse
 import hashlib
 import json
@@ -50,6 +50,30 @@ def alphanumeric(archive):
     return chars
 
 
+def case_changes(archive):
+    # Default full mappings. Keep the test independent of table packing
+    # and of the Unicode version used by the local Python interpreter.
+    pairs = {}
+    for points, row in records(archive, "UnicodeData"):
+        if row[11] or row[12]:
+            cp = points.start
+            pairs[cp] = [chr(int(row[i], 16)) if row[i] else chr(cp) for i in (12, 11)]
+    for points, row in records(archive, "SpecialCasing"):
+        if not row[3]:
+            pairs[points.start] = ["".join(chr(int(word, 16)) for word in row[i].split()) for i in (0, 2)]
+    return [dict(code=cp, lower=lo, upper=up) for cp, (lo, up) in sorted(pairs.items())]
+
+
+def alphabet_ranges(chars):
+    ranges = []
+    for cp in sorted(map(ord, chars)):
+        if not ranges or ranges[-1]["end"] < cp:
+            ranges.append(dict(start=cp, end=cp + 1))
+        else:
+            ranges[-1]["end"] += 1
+    return ranges
+
+
 def breaks(archive, kind, chars):
     data = archive.read(f"auxiliary/{kind}BreakTest.txt").decode("utf-8")
     samples = []
@@ -77,7 +101,10 @@ use std json;
 json struct Sample(int line, list<text> parts, list<text> kept);
 json struct Emoji(int line, text value, bool wide);
 json struct Forms(int line, list<text> values);
-json struct Tests(list<Sample> graphemes, list<Sample> words, list<Sample> sentences,
+json struct Letters(int start, int end);
+json struct Change(int code, text lower, text upper);
+json struct Tests(list<Letters> alphabet, list<Change> changes,
+                  list<Sample> graphemes, list<Sample> words, list<Sample> sentences,
                   list<Emoji> emoji, list<Forms> normalization);
 
 fn positions(list<text> parts) -> list<(int, int)> {
@@ -91,8 +118,34 @@ fn positions(list<text> parts) -> list<(int, int)> {
     spans
 }
 
+fn check_case(list<Letters> alphabet, list<Change> changes) -> result<unit> {
+    let mut span = 0;
+    let mut next = 0;
+    for cp in 0..0x110000 {
+        if cp >= 0xd800 && cp < 0xe000 { continue; }
+        if span < list_len(alphabet) && cp == alphabet[span].end { span += 1; }
+        let expected = span < list_len(alphabet) && cp >= alphabet[span].start;
+        if text.is_alphanumeric(cp) != expected { return err(f"alphanumeric at {cp}"); }
+        let value = option_unwrap_or(text.from_codepoint(cp), "");
+        if next < list_len(changes) && cp == changes[next].code {
+            let row = changes[next];
+            if text.upper(value) != row.upper || text.lower(value) != row.lower ||
+                [for c in text.iter_uppercase(value) { c }] != text.codepoints(row.upper) ||
+                [for c in text.iter_lowercase(value) { c }] != text.codepoints(row.lower) {
+                return err(f"case mapping at {cp}");
+            }
+            next += 1;
+        } else if text.lower(value) != value || text.upper(value) != value {
+            return err(f"unexpected case change at {cp}");
+        }
+    }
+    if next != list_len(changes) { return err("unvisited case mappings"); }
+    ok(())
+}
+
 fn main() -> result<unit> {
     let tests = json.decode::<Tests>(embed_text("cases.json"))?;
+    check_case(tests.alphabet, tests.changes)?;
     for sample in tests.graphemes {
         let value = text_join(sample.parts, "");
         if u.graphemes(value) != sample.parts || u.count(value) != list_len(sample.parts) ||
@@ -176,6 +229,8 @@ def main():
         chars = alphanumeric(archive)
         data = {kind.lower() + "s": breaks(archive, kind, chars)
                 for kind in ("Grapheme", "Word", "Sentence")}
+        data["alphabet"] = alphabet_ranges(chars)
+        data["changes"] = case_changes(archive)
         data["normalization"] = list(normalization_cases(archive))
     data["emoji"] = []
     if args.emoji:
@@ -191,10 +246,11 @@ def main():
         helpers = [ROOT / f"core/unicode_{part}.rv"
                    for part in ("properties", "grapheme", "words", "sentences")]
         subprocess.run([args.compiler, "run", source, *helpers], check=True, timeout=180)
-    labels = {"normalization": "normalization rows", "emoji": "emoji sequences"}
+    labels = {"alphabet": "alphanumeric ranges", "changes": "case mappings",
+              "normalization": "normalization rows", "emoji": "emoji sequences"}
     counts = ", ".join(f"{len(samples):,} {labels.get(name, name)}"
                        for name, samples in data.items() if samples)
-    print(f"Unicode {VERSION} passed checks for {counts}")
+    print(f"Unicode {VERSION} passed checks for 1,112,064 scalars, {counts}")
 
 
 if __name__ == "__main__":

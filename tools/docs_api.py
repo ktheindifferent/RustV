@@ -132,6 +132,7 @@ def rustv_sources():
     """A target-specific part can add declarations to a public module."""
     for module in RUSTV_MODULES:
         yield module, ROOT / "core" / f"{module}.rv"
+    yield "text", ROOT / "core/text_case.rv"
     yield "bytes", ROOT / "core/byte_runs.rv"
     yield "bytes", ROOT / "core/byte_segments.rv"
     yield "csv", ROOT / "core/csv_file.rv"

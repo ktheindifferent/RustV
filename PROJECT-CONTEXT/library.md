@@ -137,6 +137,16 @@ through `playground/strings.rs`. Preserve the early-exit loop paths
 in `playground/segments.js` and carry parsed 64-bit words as decimal
 strings in JSON.
 
+`core/text_case.rv` uses the Unicode 18 property trie and translation
+pool in `core/unicode_case.bin`. Lowercasing a whole string delays
+a possible final sigma until the next significant character. Lazy
+views map one scalar at a time. Their Rust and browser adapters use
+`_case_one` and preserve U+0000 by marking unused positions with
+0x110000. Use `bootstrap/assets.rs` to supply bundled data in a
+separate namespace for each embedded module. This keeps library
+lookups independent of application files and works offline.
+`tests/synchronous.py` includes a same-name project asset.
+
 Run `python3 tools/contracts.py stdlib.text --stage 2` for character
 edits, controls, overlapping matches and radix round trips. Check
 `tests/text_edit.rv` natively and in `tests/docs_worker.cjs`, then
@@ -285,7 +295,8 @@ the shared blocks and mapping records in `core/unicode_*.bin`. Compile
 them into `build/unicode_text.rs` with `embed_bytes` so the SDK has no runtime data path. Keep the data license
 in `core/LICENSE.unicode.txt` with SDK and application notices.
 After rebuilding, run `python3 tests/unicode_conformance.py build/UCD.zip`
-to check raw boundaries, filtered public results and the normalization
+to check casing and alphanumeric membership for every scalar, raw
+boundaries, filtered public results and the normalization
 invariants for all five columns of each test case.
 Pass `--emoji build/emoji-test.txt` with the matching [emoji test data](https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt)
 to check cluster counts and truncation for every entry, plus width in

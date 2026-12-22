@@ -22,8 +22,15 @@ function* codepoints(text) {
     for (const ch of text) yield BigInt(ch.codePointAt(0));
 }
 
-function* mappedCodepoints(text, upper) {
-    for (const ch of text) yield* codepoints(upper ? ch.toUpperCase() : ch.toLowerCase());
+function* mappedCodepoints(text, upper, map) {
+    for (const ch of text) {
+        let packed = map(ch.codePointAt(0), upper);
+        for (let i = 0; i < 3; i++, packed >>= 21n) {
+            const value = packed & 0x1fffffn;
+            if (value === 0x110000n) break;
+            yield value;
+        }
+    }
 }
 
 function* wordParts(text) {
@@ -84,8 +91,10 @@ function segmentBindings(vm, def) {
     def("text.iter_words", "text", s => new SegmentView("text.Words", wordParts, s));
     def("text.iter_split", "text text", (s, sep) => new SegmentView("text.Split", splitParts, s, sep));
     def("text.iter_codepoints", "text", s => new SegmentView("text.Codepoints", codepoints, s));
-    def("text.iter_lowercase", "text", s => new SegmentView("text.Lowercase", mappedCodepoints, s, false));
-    def("text.iter_uppercase", "text", s => new SegmentView("text.Uppercase", mappedCodepoints, s, true));
+    def("text.iter_lowercase", "text", s =>
+        new SegmentView("text.Lowercase", mappedCodepoints, s, false, vm.wasm.text_case_map));
+    def("text.iter_uppercase", "text", s =>
+        new SegmentView("text.Uppercase", mappedCodepoints, s, true, vm.wasm.text_case_map));
     for (const mode of ["chunks", "chunks_exact", "windows"]) {
         def("bytes." + mode, "bytes int", (data, size, at) => {
             if (!size) throw new Diagnostic(at, "byte segment width must be non-zero");

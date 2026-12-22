@@ -247,6 +247,8 @@ fn callback(Event event) -> result<int> {
     for code in text.iter_lowercase("ΟΣİ") { text_push_codepoint(mapped, code); }
     for code in text.iter_uppercase("ß") { text_push_codepoint(mapped, code); }
     if mapped != "οσi̇SS" { return err("scalar casing"); }
+    if embed_bytes("unicode_case.bin") != b"project" || text.upper("ɷ") != "꟝" ||
+       text.lower("ΟΣ!") != "ος!" { return err("case tables"); }
     for word in text.iter_words("Åsa  想像") { push(words, text.upper(word)); }
     if words != ["ÅSA", "想像"] || text.lines("A\\nB") != ["A", "B"] { return err("words"); }
     print(".await pub async fn ");
@@ -421,6 +423,7 @@ def exercise(work):
     first, second = work / "types.rv", work / "logic.rv"
     first.write_text(TYPES)
     second.write_text(APP)
+    (work / "unicode_case.bin").write_bytes(b"project")
     generated = work / "generated.rs"
     caller = work / "caller.rs"
     caller.write_text(CALLER)

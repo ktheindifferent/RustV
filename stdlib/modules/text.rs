@@ -7,9 +7,9 @@ pub use storage::*;
 #[path = "text_segments.rs"]
 mod segments;
 pub use segments::{
-    rv_identifier_words, rv_iter_codepoints, rv_iter_lines, rv_iter_lowercase, rv_iter_split,
-    rv_iter_trimmed_lines, rv_iter_uppercase, rv_iter_words, Codepoints, Lines, Lowercase, Split,
-    TrimmedLines, Uppercase, Words,
+    rv_iter_codepoints, rv_iter_lines, rv_iter_lowercase, rv_iter_split, rv_iter_trimmed_lines,
+    rv_iter_uppercase, rv_iter_words, Codepoints, Lines, Lowercase, Split, TrimmedLines, Uppercase,
+    Words,
 };
 
 pub async fn rv_debug_literal(value: String) -> String {
@@ -46,17 +46,3 @@ pub async fn rv_starts_with(value: String, prefix: String) -> bool {
 #[path = "decimal.rs"]
 mod decimal;
 pub use decimal::{rv_decimal, rv_fixed, rv_parse_f32, rv_parse_f64, rv_scientific};
-pub async fn rv_lower(value: String) -> String {
-    value.to_lowercase()
-}
-pub async fn rv_upper(value: String) -> String {
-    value.to_uppercase()
-}
-
-fn scalar(value: u64) -> Option<char> {
-    char::from_u32(value.try_into().ok()?)
-}
-
-pub async fn rv_is_alphanumeric(value: u64) -> bool {
-    scalar(value).is_some_and(char::is_alphanumeric)
-}

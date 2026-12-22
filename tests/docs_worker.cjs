@@ -197,6 +197,15 @@ require("./pearlight.cjs")(options => {
         const program = run(fs.readFileSync(path.join(__dirname, file), "utf8"));
         assert.equal(program.status, 0, program.error || program.stderr || file);
     }
+    const casing = run('use std text; fn main() -> result<unit> {' +
+        ' if text.lower("꟝ΑΣ.́") != "ɷας.́" || text.upper("ɷ") != "꟝" ||' +
+        ' !text.is_alphanumeric(0xa7dd) || text.is_alphanumeric(~0) ||' +
+        ' text.identifier_words("HTTPServer_İΣ") != ["http", "server", "i̇σ"] {' +
+        ' return err("case tables"); }' +
+        ' let mut output = ""; for c in text.iter_uppercase("ﬃɷ") { text_push_codepoint(output, c); }' +
+        ' for c in text.iter_lowercase("ΟΣİ") { text_push_codepoint(output, c); }' +
+        ' if output != "FFI꟝οσi̇" { return err("case views"); } ok(()) }');
+    assert.equal(casing.status, 0, casing.error || casing.stderr);
     const conversions = run('use std text; fn main() -> result<unit> {' +
         ' if text.parse_u64("+18446744073709551615") != some(~0) ||' +
         ' text.parse_u64("18446744073709551616") != none() ||' +

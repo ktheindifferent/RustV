@@ -17,6 +17,19 @@ pub extern "C" fn text_is_whitespace(value: u64) -> bool {
     crate::unicode::shared::text_values::rv_is_whitespace(value)
 }
 
+#[no_mangle]
+pub extern "C" fn text_is_alphanumeric(value: u64) -> bool {
+    crate::unicode::shared::text_values::rv_is_alphanumeric(value)
+}
+
+// Three 21-bit scalars fit in a single positive WebAssembly i64.
+// A view can stop between expansions without buffering the whole string.
+#[no_mangle]
+pub extern "C" fn text_case_map(value: u32, upper: bool) -> u64 {
+    let (a, b, c) = crate::unicode::shared::text_values::rv__case_one(u64::from(value), upper);
+    a | (b << 21) | (c << 42)
+}
+
 fn pair(value: Option<strings::SplitPair>) -> Reply {
     Ok(json!(value.map(|p| (p.p_first, p.p_second))))
 }
@@ -24,6 +37,8 @@ fn pair(value: Option<strings::SplitPair>) -> Reply {
 pub(super) async fn dispatch(op: &str, args: &Value) -> Reply {
     let (a, b, c) = (&args[1], &args[2], &args[3]);
     match op {
+        "text.lower" => Ok(json!(strings::rv_lower(text(a)?).await)),
+        "text.upper" => Ok(json!(strings::rv_upper(text(a)?).await)),
         "text.trim" => Ok(json!(strings::rv_trim(text(a)?).await)),
         "text.trim_end" => Ok(json!(strings::rv_trim_end(text(a)?).await)),
         "text.ascii_lower" => Ok(json!(strings::rv_ascii_lower(text(a)?).await)),

@@ -490,8 +490,6 @@ function standard(vm) {
     segmentBindings(vm, def);
     def("text_contains", "text text", (s, part) => s.includes(part));
     def("text_replace", "text text text", (s, from, to, at) => joinText(Array.from(splitParts(s, from)), to, at));
-    def("text.lower", "text", value => value.toLowerCase());
-    def("text.upper", "text", value => value.toUpperCase());
     def("text.repeat", "text int", (value, count, at) => {
         if (!value.length) return "";
         checkText(value.length * Number(count), at);
@@ -500,7 +498,6 @@ function standard(vm) {
     def("text.byte_len", "text", s => BigInt(utf8.encode(s).length));
     def("text.starts_with", "text text", (s, prefix) => s.startsWith(prefix));
     def("text.ends_with", "text text", (s, suffix) => s.endsWith(suffix));
-    def("text.is_alphanumeric", "int", n => /[\p{Alphabetic}\p{Number}]/u.test(unicodeScalar(n) ?? ""));
     def("byte_at", "bytes int", (bytes, index) => indexOfSequence(bytes, index) ?? 256n);
     def("whitespace_width", "bytes int", (bytes, index) => {
         if (index >= bytes.length) return 0n;

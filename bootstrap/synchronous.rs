@@ -215,6 +215,15 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             if matches!(name, "bytes" | "text") {
                 inputs.push((Path::new("core/byte_search.rv"), include_str!("../core/byte_search.rv")));
             }
+            if name == "text" {
+                let source = Path::new("core/text_case.rv");
+                inputs.push((source, include_str!("../core/text_case.rv")));
+                dependencies.assets = super::assets::Assets::bundled(
+                    source,
+                    "unicode_case.bin",
+                    include_bytes!("../core/unicode_case.bin"),
+                );
+            }
             if name == "bytes" {
                 inputs.push((Path::new("core/byte_runs.rv"), include_str!("../core/byte_runs.rv")));
                 inputs.push((Path::new("core/byte_segments.rv"), include_str!("../core/byte_segments.rv")));
@@ -227,7 +236,11 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             if name == "music" {
                 inputs.push((Path::new("core/notes.rv"), include_str!("../core/notes.rv")));
             }
-            let items = compile_sources(&inputs, &mut dependencies)?;
+            let mut items = compile_sources(&inputs, &mut dependencies)?;
+            dependencies.assets.append(&mut items, true);
+            if name == "text" {
+                items.push_str(concat!("\n/*\n", include_str!("../core/LICENSE.unicode.txt"), "*/\n"));
+            }
             modules.insert(name, items);
             imports.extend(dependencies.standard);
         }

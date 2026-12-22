@@ -22,6 +22,8 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
+- `core/text.rv` handles scalar edits, windows, text cleanup, number conversion and searches. `core/text_case.rv` handles Unicode 18 classification, default case mappings and identifier words. Host iterators still own their traversal state. Check whole-string and per-scalar behavior with `tests/text_segments.rv` and `tests/unicode_conformance.py`.
+
 - `core/math.rv` defines 31 scalar functions. The native SDK, embedded and web builds share the same arithmetic, including full-width multiply and divide. The host supplies machine operations, casts and transcendental functions. See [scalar math](library.md#scalar-math).
 
 - `core/regex.rv` quotes literal patterns. `core/regex_template.rv` parses capture references for text, binary and streamed replacements. The host still compiles patterns and performs searches with `regex`. See [replacement templates](library.md#replacement-templates).

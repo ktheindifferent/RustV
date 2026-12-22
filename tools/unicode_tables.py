@@ -184,6 +184,58 @@ def widths(ucd):
     return trie(bytes(data), 2)
 
 
+def casing(ucd):
+    # Properties used by default case conversion and identifier splitting.
+    flags = {"Alphabetic": 1, "Lowercase": 2, "Uppercase": 4, "Cased": 8, "Case_Ignorable": 16}
+    data = bytearray(2 * LIMIT)
+    for points, fields in records(ucd, "DerivedCoreProperties"):
+        if mask := flags.get(fields[0]):
+            for cp in points:
+                data[cp * 2] |= mask
+    for points, (kind,) in records(ucd, "extracted/DerivedGeneralCategory"):
+        if kind.startswith("N"):
+            for cp in points:
+                data[cp * 2] |= 1
+
+    # Default full case mapping is independent of locale. SpecialCasing
+    # overrides the simple mappings and supplies multi-scalar expansions.
+    mapping = {}
+    for points, fields in records(ucd, "UnicodeData"):
+        cp = points.start
+        if fields[11] or fields[12]:
+            mapping[cp] = [(int(v, 16),) if v else (cp,) for v in (fields[12], fields[11])]
+    for points, fields in records(ucd, "SpecialCasing"):
+        if fields[3]:
+            # Context-sensitive final sigma is handled while walking the text.
+            if fields[3].split()[0] not in {"Final_Sigma", "tr", "az", "lt"}:
+                raise ValueError(f"unknown case mapping condition {fields[3]}")
+            continue
+        mapping[points.start] = [tuple(int(v, 16) for v in item.split()) for item in (fields[0], fields[2])]
+
+    # Share the same translations across whole ranges. Each mapping
+    # has three 21-bit deltas for each direction. Mark an unused position
+    # outside that range. Index zero means no mapping in either direction.
+    slots = {}
+    for cp, pair in sorted(mapping.items()):
+        if pair == [(cp,), (cp,)]:
+            continue
+        entry = bytearray()
+        for chars, limit in zip(pair, (2, 3)):
+            if not 1 <= len(chars) <= limit:
+                raise ValueError("invalid case mapping length")
+            for ch in chars:
+                entry.extend(((ch - cp) & 0x1fffff).to_bytes(3, "little"))
+            entry.extend(b"\xff" * (3 * (3 - len(chars))))
+        slot = slots.setdefault(bytes(entry), len(slots) + 1)
+        struct.pack_into("<H", data, cp * 2, (slot << 5) | data[cp * 2])
+    table = trie(bytes(data), 2)
+    # The first unused bytes after the block directory point to the pool.
+    struct.pack_into("<I", table, 2 * (LIMIT >> 12), len(table))
+    for item in slots:
+        table.extend(item)
+    return table
+
+
 def normalization(ucd):
     # Four bytes per scalar before compression. Store combining class,
     # quick-check bits (No in low nibble and Maybe in high nibble) and a
@@ -237,6 +289,7 @@ def tables(ucd):
     yield "graphemes", graphemes(ucd)
     yield "words", words(ucd)
     yield "widths", widths(ucd)
+    yield "case", casing(ucd)
     forms, mappings = normalization(ucd)
     yield "forms", forms
     yield "mappings", mappings

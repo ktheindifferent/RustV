@@ -238,6 +238,7 @@ function sdkBindings(vm, def) {
     const textPair = optional(([first, second]) =>
         new RecordValue("text.SplitPair", [["first", first], ["second", second]]));
     bind("text.alnum_count text.char_count text.nonspace_count", "text", BigInt);
+    bind("text.lower text.upper", "text");
     bind("text.trim text.trim_end text.ascii_lower text.has_control text.ascii_digits text.ascii_hex", "text");
     bind("text.has_control_except text.first_segment text.last_segment", "text text");
     bind("text.strip_prefix text.strip_suffix", "text text", optionalText);
@@ -258,6 +259,7 @@ function sdkBindings(vm, def) {
     bind("text.ellipsize", "text int text");
     bind("text.codepoints", "text", values => values.map(BigInt));
     bind("text.lines", "text");
+    def("text.is_alphanumeric", "int", n => Boolean(vm.wasm.text_is_alphanumeric(n)));
     def("text.is_whitespace", "int", n => Boolean(vm.wasm.text_is_whitespace(n)));
     bind("text.alphanumeric text.debug_literal text.identifier_words text.portable_name " +
         "text.strip_extension text.trim_end_slashes", "text");

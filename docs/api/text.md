@@ -127,7 +127,7 @@ Test a numeric code point for Unicode whitespace. Invalid values return `false`.
 
 ### `text.is_alphanumeric`
 
-Test a numeric code point for Unicode alphabetic or numeric properties. Invalid values and underscores return `false`.
+Test a numeric code point for Unicode alphabetic or numeric properties. RustV uses Unicode 18.0 on every target. Invalid values and underscores return `false`.
 
 ## Copy code points into a buffer
 
@@ -351,11 +351,11 @@ Remove trailing Unicode whitespace while preserving indentation at the beginning
 
 ### `text.lower`
 
-Apply Unicode lowercase mappings to every character. One input scalar can expand into multiple output scalars.
+Apply Unicode 18.0 default lowercase mappings to the whole string. The final Greek sigma in `text.lower("ΟΣ")` becomes `ς`. A following cased letter keeps the ordinary form `σ`. A single input can expand into multiple scalars. Use `text.iter_lowercase` for independent per-character mappings.
 
 ### `text.upper`
 
-Apply Unicode uppercase mappings to the whole string. For example, the German sharp s expands to `SS`.
+Apply Unicode 18.0 default uppercase mappings to the whole string. For example, the German sharp s expands to `SS`.
 
 ### `text.ascii_lower`
 

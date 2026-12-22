@@ -31,6 +31,7 @@ def main():
             "math.integer", "math.half_bits", "math.from_bfloat_bits"} <= set(functions["math"]["rustv"])
     assert {"text.char_windows", "text.char_offset", "text.ellipsize", "text.escape_html",
             "text.wrap", "text.dedent", "text.rsplit_once", "text.find", "text.split_once",
+            "text.lower", "text.upper", "text.identifier_words", "text.is_alphanumeric",
             "text.parse_radix", "text.from_codepoints"} <= set(functions["text"]["rustv"])
     assert "regex.escape" in functions["regex"]["rustv"]
     assert not functions["archive"]["other"]

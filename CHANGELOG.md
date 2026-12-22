@@ -85,7 +85,7 @@
 
 ### Changed
 
-- [Text editing](docs/api/text.md#textchar_windows), line cleanup, number conversion and [substring search](docs/api/text.md#textfind) share RustV implementations across the native SDK, embedded programs and the web. Sliding windows retain only the returned strings. Text and byte searches use the same two-way matcher.
+- [Text editing](docs/api/text.md#textchar_windows), line cleanup, number conversion and [substring search](docs/api/text.md#textfind) share RustV implementations across the native SDK, embedded programs and the web. Sliding windows retain only the returned strings. Text and byte searches use the same two-way matcher. [Case mapping](docs/api/text.md#textlower), alphanumeric tests and identifier splitting now use Unicode 18.0 on every target. If you stored derived keys using an older Unicode version, check for changes before rebuilding your index. For example, `text.upper("ɷ")` now returns `"꟝"` even with an older host toolchain.
 
 - Native programs, embedded libraries, compiled web programs and the playground now use the same RustV code for [integer scaling and distances](docs/api/math.md#calculate-a-percentage-with-large-totals), [16-bit floating-point formats](docs/api/math.md#store-a-value-in-16-bits), angle conversion and floating-point classification and ordering.
 

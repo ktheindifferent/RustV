@@ -3,6 +3,7 @@
 //! Use its synchronous functions for the SDK too.
 use crate::unicode::shared::{self, text_values as values};
 use rustv_std::RvList;
+use values::rv__case_one;
 pub use values::SplitPair;
 
 include!("text.rs");
@@ -16,6 +17,9 @@ macro_rules! forward {
 }
 
 forward! {
+    rv_lower(value: String) -> String;
+    rv_upper(value: String) -> String;
+    rv_is_alphanumeric(value: u64) -> bool;
     rv_ascii_hex(value: String) -> bool;
     rv_ascii_digits(value: String) -> bool;
     rv_parse_radix(value: String, radix: u64) -> Option<u64>;
@@ -77,6 +81,10 @@ pub async fn rv_contains_any(value: String, codepoints: RvList<u64>) -> bool {
 
 pub async fn rv_char_windows(value: String, width: u64, limit: u64) -> RvList<String> {
     RvList::new(values::rv_char_windows(value, width, limit).into_vec())
+}
+
+pub async fn rv_identifier_words(value: String) -> RvList<String> {
+    RvList::new(values::rv_identifier_words(value).into_vec())
 }
 
 pub async fn rv_lines(source: String) -> RvList<String> {

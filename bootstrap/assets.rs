@@ -12,6 +12,7 @@ const MAX_SIZE: usize = 32 * 1024 * 1024;
 pub(super) struct Assets {
     files: Vec<File>,
     size: usize,
+    bundled: bool,
 }
 
 struct File {
@@ -88,6 +89,24 @@ fn read(_: &Path, name: &str, _: usize) -> Result<(PathBuf, Vec<u8>)> {
 }
 
 impl Assets {
+    // A built-in RustV module has its own namespace and can only see
+    // files supplied by the compiler, even when used from a project
+    // with an identically named source or attachment.
+    pub(super) fn bundled(source: &Path, name: &str, data: &[u8]) -> Self {
+        Self {
+            files: vec![File {
+                source: source.to_owned(),
+                name: name.into(),
+                path: source.with_file_name(name),
+                data: data.to_vec(),
+                bytes: false,
+                text: false,
+            }],
+            size: data.len(),
+            bundled: true,
+        }
+    }
+
     pub(super) fn expression(
         &mut self,
         source: &Path,
@@ -98,15 +117,19 @@ impl Assets {
         // Resolve the declaring source too. Two links in one project can
         // name modules with different adjacent assets.
         #[cfg(not(target_arch = "wasm32"))]
-        let origin = source.canonicalize().map_err(|e| e.to_string())?;
+        let origin = (!self.bundled)
+            .then(|| source.canonicalize())
+            .transpose()
+            .map_err(|e| e.to_string())?;
         #[cfg(not(target_arch = "wasm32"))]
-        let source = origin.as_path();
+        let source = origin.as_deref().unwrap_or(source);
         let id = match self
             .files
             .iter()
             .position(|f| f.source.parent() == source.parent() && f.name == name)
         {
             Some(i) => i,
+            None if self.bundled => return Err(format!("missing bundled asset {name:?}")),
             None => {
                 if self.files.len() == MAX_FILES {
                     return Err("a program can embed at most 512 assets".into());
@@ -170,10 +193,10 @@ impl Assets {
     pub(super) fn append(&self, code: &mut String, inline: bool) {
         for (id, file) in self.files.iter().enumerate() {
             write!(code, "\nfn __rustv_data_{id}() -> &'static [u8] {{ ").unwrap();
-            if cfg!(target_arch = "wasm32") {
+            if cfg!(target_arch = "wasm32") && !self.bundled {
                 let relative = file.source.with_file_name(&file.name);
                 write!(code, "include_bytes!({relative:?})").unwrap();
-            } else if inline {
+            } else if inline || self.bundled {
                 code.push_str("b\"");
                 for b in &file.data {
                     write!(code, "\\x{b:02x}").unwrap();

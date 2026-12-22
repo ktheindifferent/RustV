@@ -1,4 +1,4 @@
-use rustv_std::{RvList, RvSequence};
+use rustv_std::RvSequence;
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -31,6 +31,11 @@ pub async fn rv_iter_codepoints(source: String) -> Codepoints {
     Codepoints(Arc::new(source))
 }
 
+fn mapped(ch: char, upper: bool) -> impl Iterator<Item = u64> {
+    let (a, b, c) = super::rv__case_one(u64::from(ch), upper);
+    IntoIterator::into_iter([a, b, c]).take_while(|&code| code < 0x110000)
+}
+
 /// Per-scalar casing retains expansions without allocating the mapped string.
 /// Whole-string casing (notably final sigma) is available through rv_lower.
 #[derive(Clone)]
@@ -40,7 +45,7 @@ impl RvSequence for Lowercase {
     type Item = u64;
 
     fn elements(&self) -> impl Iterator<Item = u64> + '_ {
-        self.0.chars().flat_map(char::to_lowercase).map(u64::from)
+        self.0.chars().flat_map(|ch| mapped(ch, false))
     }
 }
 
@@ -55,7 +60,7 @@ impl RvSequence for Uppercase {
     type Item = u64;
 
     fn elements(&self) -> impl Iterator<Item = u64> + '_ {
-        self.0.chars().flat_map(char::to_uppercase).map(u64::from)
+        self.0.chars().flat_map(|ch| mapped(ch, true))
     }
 }
 
@@ -92,32 +97,6 @@ impl RvSequence for Split {
 
 pub async fn rv_iter_split(source: String, separator: String) -> Split {
     Split(Arc::new((source, separator)))
-}
-
-/// Split Unicode words and camel-case identifiers, retaining acronym boundaries.
-pub async fn rv_identifier_words(value: String) -> RvList<String> {
-    let mut words = Vec::new();
-    let mut current = String::new();
-    let mut chars = value.chars().peekable();
-    let mut previous = None::<char>;
-    while let Some(ch) = chars.next() {
-        let boundary = ch.is_uppercase()
-            && previous.is_some_and(|p| {
-                p.is_lowercase()
-                    || p.is_uppercase() && chars.peek().is_some_and(|next| next.is_lowercase())
-            });
-        if (!ch.is_alphanumeric() || boundary) && !current.is_empty() {
-            words.push(std::mem::take(&mut current));
-        }
-        if ch.is_alphanumeric() {
-            current.extend(ch.to_lowercase());
-        }
-        previous = Some(ch);
-    }
-    if !current.is_empty() {
-        words.push(current);
-    }
-    RvList::new(words)
 }
 
 /// A reusable view over nonblank lines. Only yielded strings are copied.
