@@ -4,6 +4,7 @@
 // a nested expression or another operation after the call keeps the snapshot.
 // Zero means no transfer. Every candidate follows the assignment operator.
 fn rebind_argument(list<text> tokens, int first) -> int {
+    if first >= list_len(tokens) { return 0; }
     let target = type_token(tokens, first);
     let mut pos = first + 2;
     let name = type_token(tokens, pos);
@@ -45,7 +46,7 @@ fn rebind_argument(list<text> tokens, int first) -> int {
 // Bound the scan because the driver also checks each remaining suffix.
 fn return_end(list<text> tokens, int start, bool explicit, fn(text) -> bool imported) -> int {
     let count = list_len(tokens);
-    if start + 1 >= count { return 0; }
+    if start >= count || count - start <= 1 { return 0; }
     let next = tokens[start + 1];
     if !explicit && next == "}" { return start + 1; }
     if explicit && next == ";" && start + 2 < count && tokens[start + 2] == "}" {
@@ -118,7 +119,7 @@ fn return_end(list<text> tokens, int start, bool explicit, fn(text) -> bool impo
 // block the caller provides the first token inside its opening brace.
 fn final_input(list<text> tokens, int first, int block) -> int {
     let count = list_len(tokens);
-    if first + 4 >= count { return 0; }
+    if first >= count || count - first <= 4 { return 0; }
     let mut input = first + 3;
     let mut next = first;
     if tokens[first] == "let" {
@@ -183,6 +184,9 @@ fn final_input(list<text> tokens, int first, int block) -> int {
 // normal copy-on-write list. Bound the lookahead for wide generated files.
 fn local_list(list<text> tokens, int name, int first) -> int {
     let count = list_len(tokens);
+    // Only scan after a binding inside the token stream. Otherwise keep
+    // the regular copy-on-write list.
+    if name >= first || first >= count { return 0; }
     let target = tokens[name];
     let mut depth = 0;
     let mut pushed = false;
@@ -202,7 +206,7 @@ fn local_list(list<text> tokens, int name, int first) -> int {
         } else if word == target {
             let prev = tokens[pos - 1];
             let next = type_token(tokens, pos + 1);
-            let simple = prev == "(" && tokens[pos - 3] != "." && tokens[pos - 3] != ":";
+            let simple = pos >= 3 && prev == "(" && tokens[pos - 3] != "." && tokens[pos - 3] != ":";
             if simple && tokens[pos - 2] == "push" && next == "," {
                 pushed = true;
             } else if simple && tokens[pos - 2] == "list_len" && next == ")" {

@@ -67,3 +67,53 @@ fn test_compiler_generic_constraints() -> result<unit> {
         ok(())
     })
 }
+
+fn rule_kind(BoundRule rule) -> text {
+    match rule {
+        BoundRule::Accept { "accept" }
+        BoundRule::Elements { "elements" }
+        BoundRule::Reject(message) { if message == "" { "empty diagnostic" } else { "reject" } }
+    }
+}
+
+fn test_compiler_bound_matrix() -> result<unit> {
+    let bounds = ["integer", "signed", "float", "number", "add", "show", "<=", "ord", "hash", "eq", "json", "send"];
+    // Explicit expectations distinguish partial order, total order and hashing.
+    let cases = [
+        ("i64", ["float"]),
+        ("u32", ["signed", "float"]),
+        ("f64", ["integer", "ord", "hash"]),
+        ("text", ["integer", "signed", "float", "number"]),
+        ("bool", ["integer", "signed", "float", "number", "add"]),
+        ("fn", ["integer", "signed", "float", "number", "add", "show", "<=", "ord", "hash", "eq", "json"])
+    ];
+    for (name, rejected) in cases {
+        for bound in bounds {
+            let expected = if list_contains(rejected, bound) { "reject" } else { "accept" };
+            test.equal(rule_kind(bound_rule(name, bound, false, false)), expected);
+        }
+    }
+    for name in ["option", "tuple", "set", "array", "result", "box", "list"] {
+        for bound in ["<=", "ord", "hash", "eq", "json", "send"] {
+            test.equal(rule_kind(bound_rule(name, bound, false, false)), "elements");
+        }
+    }
+    for name in ["map", "task.Channel", "task.Receiver", "task.Sender", "task.Group", "task.Scope", "task.Pool"] {
+        test.equal(rule_kind(bound_rule(name, "send", false, false)), "elements");
+    }
+    for bound in ["hash", "json", "eq"] {
+        test.equal(rule_kind(bound_rule("map", bound, false, false)), "elements");
+    }
+    test.equal(rule_kind(bound_rule("map", "ord", false, false)), "reject");
+    trials(|n| {
+        let record = "Record" + int_text(n);
+        let bound = ["<=", "ord", "hash", "eq", "json"][n % 5];
+        test.equal(rule_kind(bound_rule(record, bound, true, true)), "elements");
+        test.equal(rule_kind(bound_rule(record, bound, true, false)), "reject");
+        test.equal(rule_kind(bound_rule(record, "send", true, false)), "elements");
+        let custom = "Trait" + int_text(n);
+        test.equal(rule_kind(bound_rule(record, custom, true, n % 2 == 0)),
+                   if n % 2 == 0 { "accept" } else { "reject" });
+        ok(())
+    })
+}

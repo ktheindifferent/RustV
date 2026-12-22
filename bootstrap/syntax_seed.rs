@@ -56,6 +56,7 @@ pub(super) enum rv_Primary {
 // Mirror compiler/transfers.rv. Only a single, unconditional argument may
 // consume the old binding before the assignment restores it.
 pub(super) fn rebind_argument(words: Arc<Vec<String>>, first: usize) -> Option<usize> {
+    if first >= words.len() { return None; }
     let word = |i: usize| words.get(i).map_or("", String::as_str);
     let identifier = |w: &str| w.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
     let name = word(first + 2);
@@ -89,6 +90,7 @@ pub(super) fn rebind_argument(words: Arc<Vec<String>>, first: usize) -> Option<u
 }
 
 pub(super) fn final_input(words: Arc<Vec<String>>, first: usize, block: usize) -> Option<usize> {
+    if first >= words.len() { return None; }
     let word = |i: usize| words.get(i).map(String::as_str);
     let mut input = first + 3;
     let mut next;
@@ -628,6 +630,7 @@ pub(super) fn callback_once(words: Arc<Vec<String>>, body: usize, at: usize, nam
 
 // Seed counterpart of local_list in compiler/transfers.rv.
 pub(super) fn local_list(words: Arc<Vec<String>>, name: usize, first: usize) -> Option<usize> {
+    if name >= first || first >= words.len() { return None; }
     let target = &words[name];
     let mut depth = 0;
     let mut pushed = false;
@@ -642,7 +645,7 @@ pub(super) fn local_list(words: Arc<Vec<String>>, name: usize, first: usize) -> 
             word if word == target => {
                 let prev = token(pos - 1);
                 let next = token(pos + 1);
-                let simple = prev == "(" && !matches!(token(pos - 3), "." | ":");
+                let simple = pos >= 3 && prev == "(" && !matches!(token(pos - 3), "." | ":");
                 if simple && token(pos - 2) == "push" && next == "," {
                     pushed = true;
                 } else if simple && token(pos - 2) == "list_len" && next == ")" {
@@ -675,6 +678,20 @@ pub(super) fn local_list(words: Arc<Vec<String>>, name: usize, first: usize) -> 
         }
     }
     None
+}
+
+#[test]
+fn transfer_bounds() {
+    for start in [0, 1, 2, usize::MAX - 2, usize::MAX - 1, usize::MAX] {
+        let empty = Arc::new(Vec::new());
+        assert_eq!(rebind_argument(empty.clone(), start), None);
+        assert_eq!(return_end(empty.clone(), start, false, |_| true), 0);
+        assert_eq!(final_input(empty.clone(), start, 0), None);
+        assert_eq!(local_list(empty, start, start), None);
+        assert_eq!(local_list(Arc::new(vec!["x".into()]), 0, start), None);
+    }
+    let partial = Arc::new(vec!["x".into(), "(".into(), "x".into()]);
+    assert_eq!(local_list(partial, 0, 1), None);
 }
 
 // Seed equivalent of compiler/arrays.rv for explicit length arguments.

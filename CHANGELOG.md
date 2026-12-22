@@ -167,6 +167,8 @@
 
 - The RustV type checker returns an unknown type for an out-of-range callback input even at the largest integer index. This matches the bootstrap checker and avoids an overflow when excluding the result slot.
 
+- Both compilers now skip list and value transfer optimizations when given incomplete token streams or stale positions. These checks prevent out-of-bounds reads and index arithmetic overflow in the lookahead.
+
 - The optional [HTTP client](docs/portable-sdk.md#add-the-http-client) shares the SDK's runtime on macOS. This fixes a panic on the first download in development kits with ZIP support.
 
 - When a string ends before its closing quote, all three compiler stages report the first bad escape at the string’s source location. Later stages use RustV to decode ASCII and Unicode escapes in strings, byte literals and interpolated text.

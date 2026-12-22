@@ -112,3 +112,78 @@ fn test_compiler_value_transfers() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_transfer_limits() -> result<unit> {
+    // A truncated declaration or stale token index must disable the fast path.
+    for i in [0, 1, 2, MAX_INT - 2, MAX_INT - 1, MAX_INT] {
+        test.equal(rebind_argument([], i), 0);
+        test.equal(return_end([], i, false, |name| true), 0);
+        test.equal(final_input([], i, 0), 0);
+        test.equal(local_list([], i, i), 0);
+        test.equal(local_list(["x"], 0, i), 0);
+    }
+    test.equal(local_list(["x"], 0, 0), 0);
+    test.equal(local_list(["x", "(", "x"], 0, 1), 0);
+    let target = ["x", "=", "x", ".", "with", "(", "(", ")", ",", "7", ")", "?", ";"];
+    test.equal(rebind_argument(target, 0), 2);
+    for bad in [["x", "=", "x", "(", "x", ")", ";"], ["v", "=", "m", ".", "1", "(", "v", ")", ";"],
+                ["x", "=", "x", ".", "with", "(", "x", ")", ";"]] {
+        test.equal(rebind_argument(bad, 0), 0);
+    }
+    test.equal(return_end(["x", ";", "}"], 0, true, |s| false), 1);
+    test.equal(return_end(["x", "}"], 0, false, |s| false), 1);
+    let expr = ["E", ":", ":", "One", "(", "m", ".", "get", "(", "s", ".", "0", ")",
+                "+", "E", ":", ":", "Two", "(", "a", ")", ")", ".", "0", "}"];
+    test.equal(return_end(expr, 0, false, |name| name == "m"), list_len(expr) - 1);
+    test.equal(return_end(expr, 0, false, |name| false), 0);
+    for bad in [["(", "x", ".", "?", ")", "}"], ["(", "x", "?", ")", "}"],
+                ["(", "x", ")", "+" , "5", "}"], ["(", "x", ".", "f", ".", "g", "(", ")", ")", "}"]] {
+        test.equal(return_end(bad, 0, false, |name| true), 0);
+    }
+    let put = ["map_insert", "(", "obj", ".", "data", ",", "key", ",", "x", ",", ")", ";", "}"];
+    test.equal(final_input(put, 0, 0), 8);
+    test.equal(final_input(["let", "mut", "y", "=", "x", ";", "}"], 0, 0), 4);
+    test.equal(final_input(["let", "y", "=", "x", ".", "key", ";", "}"], 0, 0), 0);
+    let body = ["{", "let", "mut", "x", "=", "item", ";", "push", "(", "v", ",", "x", ")", ";", "}"];
+    test.equal(final_input(body, 7, 1), 11);
+    test.equal(final_input(body, 7, 6), 0);
+    trials(|n| {
+        let stop = n % (list_len(target) + 1);
+        test.equal(rebind_argument(target[..stop], 0), if stop == list_len(target) { 2 } else { 0 });
+        let op = ["{", "@{", "}", "|", "||"][n % 5];
+        let mut changed = body;
+        list_insert(changed, 7, op);
+        test.equal(final_input(changed, 8, 1), 0);
+        let capture = ["{", "@{", "spawn", "fn", "|", "||"][n % 6];
+        let mut live = body;
+        list_insert(live, 14, capture);
+        test.equal(final_input(live, 7, 1), 0);
+        ok(())
+    })
+}
+
+fn test_compiler_list_transfer_bounds() -> result<unit> {
+    let local = ["let", "mut", "v", "=", "[", "]", ";", "push", "(", "v", ",", "x", ")", ";"];
+    let mut empty = local[..7];
+    push(empty, "}");
+    test.equal(local_list(empty, 2, 7), 0);
+    for use_site in [["spawn"], ["||"], ["|"], ["push", "="], ["list_len", "="],
+                     ["v", "[", "i", "]", "="], ["v", "[", "#", "]"], ["v", "[", "i", "*", "2", "]"],
+                     ["v", "[", "i", "+", "delta", "]"]] {
+        let mut input = local;
+        list_extend(input, use_site);
+        list_extend(input, [";", "}"]);
+        test.equal(local_list(input, 2, 7), 0);
+    }
+    trials(|n| {
+        let op = ["+", "-", "&", "%"][n % 4];
+        let mut input = local;
+        list_extend(input, ["{", "list_len", "(", "v", ")", ";", "v", "[", "i", op, int_text(n), "]", ";", "}"]);
+        let gap = n % 400;
+        list_extend(input, [for i in 0..gap { ";" }]);
+        let end = list_len(input);
+        push(input, "}");
+        test.equal(local_list(input, 2, 7), if end - 7 < 384 { end } else { 0 });
+        ok(())
+    })
+}

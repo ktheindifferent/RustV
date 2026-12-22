@@ -104,3 +104,77 @@ fn test_compiler_spelling_and_targets() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_nested_type_grammar() -> result<unit> {
+    let std = ["task", "parquet", "graph"];
+    let packages = ["ext"];
+    let aliases = map["g" => "graph"];
+    let examples = [
+        (["(", ")"], "()"),
+        (["(", "int", ")"], "u64"),
+        (["(", "text", ",", ")"], "(String,)"),
+        (["(", "text", ",", "int", ")"], "(String,u64,)"),
+        (["box", "<", "set", "<", "text", ">", ">"], "RvBox<RvSet<String>>"),
+        (["array", "<", "u8", ",", "@#N", ">"], "RvArray<u8,rv_N>"),
+        (["result", "<", "int", ">"], "std::result::Result<u64,String>"),
+        (["result", "<", "unit", ",", "E", ">"], "std::result::Result<(),rv_E>"),
+        (["T", ":", ":", "Item"], "rv_T::rv_Item"),
+        (["map_key_view", "<", "int", ",", "T", ">"], "RvMapKeys<u64,rv_T>"),
+        (["map_value_view", "<", "int", ",", "T", ">"], "RvMapValues<u64,rv_T>"),
+        (["g", ".", "Graph", "<", "int", ">"], "rustv_modules::graph::Graph<u64>"),
+        (["ext", ".", "lib", ".", "X"], "::ext::lib::X"),
+        (["parquet", ".", "Data"], "rustv_parquet::Data"),
+        (["lantern", ".", "Row", "<", "@#3", ",", "@#N", ",", ">"], "lantern::rv_Row<3,rv_N>"),
+        (["Pair", "<", "A", ",", "B", ">"], "rv_Pair<rv_A,rv_B>")
+    ];
+    for (words, expected) in examples {
+        let parsed = parse_type(words, 0, std, packages, aliases, false, false, 0);
+        test.equal((parsed.code, parsed.next, parsed.error), (expected, list_len(words), ""));
+    }
+    let callback = ["fn", "(", "int", ",", "text", ")", "-", ">", "bool"];
+    let async_code = parse_type(callback, 0, std, packages, aliases, false, false, 0);
+    test.equal(async_code.code, "RvFunction<(u64,String,),bool>");
+    let sync_code = parse_type(callback, 0, std, packages, aliases, true, false, 0);
+    test.equal(sync_code.code, "std::sync::Arc<dyn Fn(u64,String) -> bool + Send + Sync>");
+    test.equal(parse_type(["unknown", ".", "T"], 0, std, packages, aliases, false, false, 0).error,
+               "unknown type module");
+    for words in [["_"], [")"], ["(", ")?"], ["(", "int"], ["(", "int", ","], ["(", "_", ")"],
+                  ["ext", ".", "1"], ["lantern", "."], ["g", "."], ["fn", "(", "_"],
+                  ["fn", "(", ")", "-", ">", "_"], ["task", ".", "Slot"], ["task", ".", "Slot", "<", "_", ">"],
+                  ["array", "<", "int", ">"], ["result", "<", "int", ",", ">"]] {
+        let bad = parse_type(words, 0, std, packages, aliases, false, false, 0);
+        test.expect(bad.error != "" && bad.next <= list_len(words), "invalid nested type");
+    }
+    let trailing = parse_type_parameters(["T", ",", ">"], 0, "Row", false, false, []);
+    test.equal((trailing.names, trailing.next, trailing.error), (["rv_T"], 3, ""));
+    for words in [[">"], ["T"], ["T", ","], ["T", "U", ">"]] {
+        let invalid = parse_type_parameters(words, 0, "Row", false, false, []);
+        test.expect(invalid.error != "" && invalid.next <= list_len(words), "invalid parameter boundary");
+    }
+    let defaults = ["|", "a", ",", "b", "|", "map", "<", "text", ",", "list", "<", "int", ">", ">", ",", "y"];
+    test.equal(default_end(defaults, 0, list_len(defaults)), 14);
+    let params = ["(", "int", ",", "(", "text", ",", "bool", ")", ")", "pair", ",",
+                  "list", "<", "(", "int", ",", "text", ")", ">", "items", ")"];
+    test.equal(signature_layout(params, 0, list_len(params)).names, ["pair", "items"]);
+    trials(|n| {
+        let k = n % (list_len(callback) + 1);
+        let partial = parse_type(callback[..k], 0, std, packages, aliases, n % 2 == 0, false, 0);
+        test.expect(partial.next <= k, "callback parser advanced past EOF");
+        test.equal(partial.error == "", k == list_len(callback));
+        let layers = draw(n, 1) % 101;
+        let mut tokens = list<text>();
+        for i in 0..layers { list_extend(tokens, ["option", "<"]); }
+        push(tokens, "int");
+        list_extend(tokens, [for i in 0..layers { ">" }]);
+        let item = parse_type(tokens, 0, std, packages, aliases, false, false, 0);
+        if layers <= 96 {
+            test.equal(item.next, list_len(tokens));
+            test.equal(item.error, "");
+            test.equal(text.byte_len(item.code), 8*layers + 3);
+        } else {
+            test.equal(item.error, "type nesting exceeds 96 levels");
+            test.expect(item.next <= list_len(tokens), "type depth diagnostic outside the source");
+        }
+        ok(())
+    })
+}

@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std process;
+use std test;
+
+// The native runner executes one test per process. A child inherits the
+// case name and receives a separate operation and input through argv.
+fn guard_child(text op, int n) -> result<unit> {
+    let mut values = [10, 20, 30];
+    let mut fixed = array[10, 20, 30];
+    let mut data = b"abc";
+    let utf8 = "aéz";
+    match op {
+        "valid" {
+            values[n] = 255;
+            fixed[n] = values[n];
+            data[n] = fixed[n];
+            print(int_text(data[n]));
+            return ok(());
+        }
+        "list-read" { print(int_text(values[n])); }
+        "list-write" { values[n] = 9; }
+        "array-read" { print(int_text(fixed[n])); }
+        "array-write" { fixed[n] = 5; }
+        "byte-read" { print(int_text(bytes.index(data, n))); }
+        "byte-write" { data[n] = 1; }
+        "byte-value" { data[0] = n; }
+        "byte-add" { data[0] += n; }
+        "list-range" { print(int_text(list_len(values[..=n]))); }
+        "byte-range" { print(int_text(bytes.len(bytes.index_range(data, 0, some(n), true)))); }
+        "reverse" { print(int_text(bytes.len(data[n..0]))); }
+        "utf8" { print(utf8[..n]); }
+        "add" { print(int_text(MAX_INT + n)); }
+        "sub" { print(int_text(0 - n)); }
+        "mul" { print(int_text(MAX_INT * n)); }
+        "div" { print(int_text(1 / n)); }
+        "rem" { print(int_text(1 % n)); }
+        "signed-div" {
+            let divisor = 0i64 - option_ok_or(to_i64(n), "invalid divisor")?;
+            print(i64_text(-9223372036854775808i64 / divisor));
+        }
+        _ { return err("unknown guard"); }
+    }
+    // A missing check or a silent wrap must fail the parent's assertion.
+    print("past guard");
+    ok(())
+}
+
+fn require_guard(text op, int n, text diagnostic) -> result<unit> {
+    let child = process.start_self([path(op), path(int_text(n))])?;
+    let mut lines = list<text>();
+    while let some(line) = process.next_line(child)? { push(lines, line); }
+    let status = process.finish(child)?;
+    let output = text_join(lines, "\n");
+    if diagnostic == "" {
+        if status != 0 || output != "255" { return err(f"valid index {n}: exit {status}, {output}"); }
+    } else if status != 101 || !text_contains(output, diagnostic) || text_contains(output, "past guard") {
+        return err(f"{op}({n}): expected {diagnostic}, got exit {status}, {output}");
+    }
+    ok(())
+}
+
+fn test_language_checked_failures() -> result<unit> {
+    let argv = args();
+    if list_len(argv) != 0 {
+        if list_len(argv) != 2 { return err("unexpected child arguments"); }
+        return guard_child(path_text(argv[0])?, parse_int(path_text(argv[1])?)?);
+    }
+    for i in 0..3 { require_guard("valid", i, "")?; }
+    let indices = [
+        ("list-read", "list index out of bounds"), ("list-write", "list index out of bounds"),
+        ("array-read", "array index out of bounds"), ("array-write", "array index out of bounds"),
+        ("byte-read", "index out of bounds"), ("byte-write", "byte index out of bounds"),
+        ("list-range", "list range out of bounds"), ("byte-range", "byte range out of bounds")
+    ];
+    for (op, diagnostic) in indices {
+        require_guard(op, 3, diagnostic)?;
+        require_guard(op, MAX_INT, diagnostic)?;
+    }
+    require_guard("byte-value", 256, "byte value outside 0..=255")?;
+    require_guard("byte-add", 159, "byte value outside 0..=255")?;
+    require_guard("reverse", 1, "byte range out of bounds")?;
+    require_guard("utf8", 2, "off a UTF-8 boundary")?;
+    require_guard("utf8", MAX_INT, "text range out of bounds")?;
+    require_guard("add", 1, "overflow")?;
+    require_guard("sub", 1, "overflow")?;
+    require_guard("mul", 2, "overflow")?;
+    require_guard("div", 0, "divide by zero")?;
+    require_guard("rem", 0, "remainder")?;
+    require_guard("signed-div", 1, "overflow")?;
+    trials(|n| {
+        let (op, diagnostic) = indices[draw(n, 0) % list_len(indices)];
+        if n < 3 { require_guard("valid", n, "") } else { require_guard(op, n, diagnostic) }
+    })
+}
