@@ -776,6 +776,7 @@ check-interop: compiler
 	python3 tests/native_pack_verification.py build
 	python3 tests/native_library_copies.py build
 	python3 tests/sdk_only.py build/rustv0 build/rustv1
+	python3 tests/native_compact.py build
 	python3 tests/rust_import.py build/rustv-import build/rustv1
 	python3 tests/rust_import_numeric.py build/rustv-import build/rustv1
 	python3 tests/rust_import_paths.py build/rustv-import build/rustv1
