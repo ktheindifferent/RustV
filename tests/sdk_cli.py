@@ -88,13 +88,15 @@ with tempfile.TemporaryDirectory() as tmp:
         assert modules == sorted(set(modules)), (name, modules)
         assert modules == documented, (name, modules, documented)
         assert {"binary", "cli", "graph", "hash", "http", "io", "iter", "ranges", "unicode"} <= set(modules), modules
+        subprocess.run([driver, "run", ROOT / "tests/cli_parser.rv"], cwd=work, check=True)
         app = work / "test"
         subprocess.run([driver, "build", ROOT / "tests/cli_builders.rv", "-o", app], cwd=work, check=True)
         subprocess.run([app], cwd=work, check=True, timeout=15)
         if name == "rustv1":
             shell_checks(app, work)
         subprocess.run([driver, "build", ROOT / "tests/sdk_cli.rv", "-o", app], check=True)
-        result = subprocess.run([app, data], input=b"\0\xffA\0B", capture_output=True, timeout=15)
+        arguments = [app, data, "--long=" + str(data), "-s" + str(data)]
+        result = subprocess.run(arguments, input=b"\0\xffA\0B", capture_output=True, timeout=15)
         assert (result.returncode, result.stdout, result.stderr) == (0, b"A\0B", b""), result
         subprocess.run([driver, "build", ROOT / "examples/checksum.rv", "-o", app], check=True)
         got = subprocess.check_output([app, "-b"], input=b"")

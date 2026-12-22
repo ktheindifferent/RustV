@@ -65,6 +65,8 @@ with TemporaryDirectory(prefix="RustV targets ") as tmp:
         assert not entries["call", "lantern.run"]["installed"]
         assert "playground" not in entries["feature", "spawn"]["targets"]
         assert "web" not in entries["call", "encoding.open_aes256_gcm"]["targets"]
+        for operation in ("path", "path_text"):
+            assert "sync" in entries["call", operation]["targets"]
         assert "sync" in entries["call", "unicode.utf16"]["targets"]
         assert "sync" not in entries["call", "unicode.graphemes"]["targets"]
         for key in ("http.get", "fixed-arrays", "url.ip"):

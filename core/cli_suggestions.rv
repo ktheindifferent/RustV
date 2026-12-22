@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Jaro similarity over scalar values. Limit comparisons to the matching
+// window and skip lengths whose best possible score cannot exceed 0.7.
+use std math;
+use std text as utf8;
+
+fn _similarity(list<int> left, list<int> right) -> f64 {
+    let n = list_len(left);
+    let m = list_len(right);
+    if n == 0 || m == 0 || n > 10 * m || m > 10 * n { return 0f64; }
+    let size = if n > m { n } else { m };
+    let radius = if size < 4 { 0 } else { size / 2 - 1 };
+    let mut used = [false; m];
+    let mut matched = list<int>();
+    let mut next = map<int, int>();
+    for i in 0..n {
+        let cp = left[i];
+        let mut first = option_unwrap_or(map_get(next, cp), 0);
+        if i > radius && first < i - radius { first = i - radius; }
+        let end = if i + radius < m { i + radius + 1 } else { m };
+        let mut j = first;
+        while j < end && right[j] != cp { j += 1; }
+        if j < end {
+            list_replace(used, j, true);
+            push(matched, cp);
+            j += 1;
+        }
+        put(next, cp, j);
+    }
+    if list_len(matched) == 0 { return 0f64; }
+    let mut i = 0;
+    let mut out_of_order = 0;
+    for j in 0..m {
+        if !used[j] { continue; }
+        if matched[i] != right[j] { out_of_order += 1; }
+        i += 1;
+    }
+    let hits = math.real(i);
+    (hits / math.real(n) + hits / math.real(m) + math.real(i - out_of_order / 2) / hits) / 3f64
+}
+
+fn _closest(text word, list<text> choices) -> option<text> {
+    let codes = utf8.codepoints(word);
+    let mut best = 0.7f64;
+    let mut suggestion = none::<text>();
+    for name in choices {
+        let score = _similarity(codes, utf8.codepoints(name));
+        if score > best {
+            best = score;
+            suggestion = some(name);
+        }
+    }
+    suggestion
+}
+
+fn _switch_hint(_Context ctx, text word) -> option<text> {
+    let mut names = list<text>();
+    for arg in ctx.spec.args {
+        if arg.positional || arg.short_only { continue; }
+        push(names, arg.name);
+        list_extend(names, arg.aliases);
+        list_extend(names, arg.visible_aliases);
+    }
+    push(names, "help");
+    if ctx.spec.version != "" { push(names, "version"); }
+    _closest(utf8.drop_chars(word, 2), names)
+}
+
+fn _child_hint(_Context ctx, text word) -> option<text> {
+    if list_len(ctx.spec.children) == 0 { return none(); }
+    let mut names = list<text>();
+    for cmd in ctx.spec.children {
+        push(names, cmd.name);
+        list_extend(names, cmd.aliases);
+    }
+    push(names, "help");
+    _closest(word, names)
+}

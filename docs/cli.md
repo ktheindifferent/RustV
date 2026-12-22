@@ -85,7 +85,7 @@ Use `cli.required_unless(arg, names)` to require an argument unless the user sup
 
 Use `cli.command_alias(child, "colour")` to accept an alternative child name without listing it. `cli.selected` returns the canonical name. Duplicate names and aliases across siblings are rejected. `cli.long_about(spec, text)` sets a separate long description. `cli.alphabetical(spec)` sorts commands and flags in usage output. `cli.hide_default(arg)` and `cli.hide_choices(arg)` omit the corresponding help details while retaining the default and validation.
 
-Add alternate spellings with `cli.alias(arg, long, short)`. Pass an empty string for either unused spelling. Alternate spellings stay out of the help text. `cli.summary(arg, brief)` overrides only the short help description. `cli.help_template(spec, template)` customizes the layout with clap placeholders such as `{name}`, `{version}`, `{usage}` and `{all-args}`.
+Add alternate spellings with `cli.alias(arg, long, short)`. Pass an empty string for either unused spelling. Alternate spellings stay out of the help text. `cli.summary(arg, brief)` overrides only the short help description. `cli.help_template(spec, template)` customizes the layout with placeholders such as `{name}`, `{version}`, `{usage}` and `{all-args}`.
 
 `cli.parse_args(spec)` uses the process arguments. `cli.parse(spec, paths)` accepts an explicit `list<path>` without the executable name. Both return `result<cli.Matches, cli.Diagnostic>`. Parsing never exits. Diagnostics carry `message`, `status` and `stderr`. Use `cli.report(issue)` to write the message to the intended stream and return a status, or inspect the fields in a test.
 

@@ -81,6 +81,9 @@ fn running(int total, int n) -> int { return total + n; }
 fn label(int i, int n) -> text { return f"{i}={n}"; }
 
 fn callback(Event event) -> result<int> {
+    if path_text(path("assets/茶.png"))? != "assets/茶.png" {
+        return err("embedded path conversion");
+    }
     if octets.histogram(b"hello")[108] != 2 || octets.utf8_lossy(b"ok") != "ok" {
         return err("embedded byte operations");
     }

@@ -97,6 +97,15 @@ pub async fn rv_text_join(parts: RvList<String>, separator: String) -> String {
 pub async fn rv_text_split(text: String, separator: String) -> RvList<String> {
     RvList::new(text.split(&separator).map(str::to_owned).collect())
 }
+pub async fn rv_path(text: String) -> std::path::PathBuf {
+    std::path::PathBuf::from(text)
+}
+pub async fn rv_path_text(path: std::path::PathBuf) -> Result<String, String> {
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| "path contains non-UTF-8 bytes".into())
+}
+
 pub async fn rv_parse_int(text: String) -> Result<u64, String> {
     RvRead::rv_parse_int(&text)
 }

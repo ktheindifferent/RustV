@@ -482,7 +482,7 @@ works in a [portable Rust host](toolchain.md) with `--rust-host`.
 
 Run `rustv --modules --sync` to list the standard modules accepted by `emit-sync`. A generated module includes the dependencies of those imports automatically. For example, `use std stats;` brings in matrix operations and the sequence functions that they use. Your own source still needs an import to call another module directly.
 
-Synchronous code supports value operations, records, enums, lists, sets, maps, sorting, `print` and `stderr`. Calls return directly. A host can pass data into a callback and handle I/O after it returns.
+Synchronous code supports value operations, records, enums, lists, sets, maps, sorting, `print` and `stderr`. Use `path(name)` to build a native path from text. `path_text(value)` returns an error if the host supplies a path that cannot be represented as UTF-8. Neither conversion accesses the filesystem. Calls return directly. A host can pass data into a callback and handle I/O after it returns.
 
 | Task | Available imports |
 | --- | --- |

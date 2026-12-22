@@ -188,14 +188,6 @@ pub async fn rv_space_with_timeout(path: PathBuf, ms: u64) -> Result<RvSpace, St
 pub async fn rv_args() -> RvList<PathBuf> {
     RvList::new(std::env::args_os().skip(1).map(PathBuf::from).collect())
 }
-pub async fn rv_path(text: String) -> PathBuf {
-    PathBuf::from(text)
-}
-pub async fn rv_path_text(path: PathBuf) -> Result<String, String> {
-    path.into_os_string()
-        .into_string()
-        .map_err(|_| "path contains non-UTF-8 bytes".into())
-}
 pub async fn rv_stdout_terminal() -> bool {
     use std::io::IsTerminal;
     std::io::stdout().is_terminal()

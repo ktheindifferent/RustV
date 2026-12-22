@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Render help as blocks so headings, descriptions and option labels can
+// be arranged independently, including in user-provided templates.
+use std text as utf8;
+use std unicode as columns;
+
+fn _spaces(int width) -> text { utf8.repeat(" ", width) }
+
+fn _pad(text value, int width) -> text {
+    let size = columns.width(value);
+    if size >= width { return value; }
+    value + _spaces(width - size)
+}
+
+host fn terminal_columns() -> option<int>;
+
+fn _columns(Command spec) -> int {
+    if let some(fixed) = spec.fixed_width { return fixed; }
+    let screen = option_unwrap_or(terminal_columns(), 100);
+    if spec.width < screen { spec.width } else { screen }
+}
+
+fn _wrap_line(text line, int width) -> text {
+    if width == 0 || columns.width(line) <= width { return line; }
+    let mut used = 0;
+    let mut words = list<text>();
+    for word in text_split(line, " ") {
+        let size = columns.width(word);
+        if used != 0 && used + size + 1 > width {
+            push(words, "\n");
+            used = 0;
+        } else if used != 0 {
+            push(words, " ");
+            used += 1;
+        }
+        push(words, word);
+        used += size;
+    }
+    text_join(words, "")
+}
+
+fn _wrap(text input, int width, int indent) -> text {
+    let limit = if width > indent { width - indent } else { 0 };
+    let mut parts = list<text>();
+    for line in text_split(text_replace(input, "{n}", "\n"), "\n") {
+        push(parts, _wrap_line(line, limit));
+    }
+    text_replace(text_join(parts, "\n"), "\n", "\n" + _spaces(indent))
+}
+
+fn _option_name(Argument arg) -> text {
+    if arg.positional { return _argument_label(arg); }
+    let name = _argument_label(arg);
+    if arg.short_only { return name; }
+    if arg.short == "" { return "    " + name; }
+    "-" + arg.short + ", " + name
+}
+
+fn _notes(Argument arg, bool long) -> text {
+    let mut items = list<text>();
+    if !arg.hide_default {
+        if let some(value) = arg.default { push(items, "[default: " + _show_choice(value) + "]"); }
+    }
+    let mut aliases = list<text>();
+    for short in arg.visible_shorts { push(aliases, "-" + short); }
+    for name in arg.visible_aliases { push(aliases, "--" + name); }
+    if list_len(aliases) != 0 { push(items, "[aliases: " + text_join(aliases, ", ") + "]"); }
+    if !arg.hide_choices && list_len(arg.choices) != 0 && !(long && _explained(arg)) {
+        push(items, utf8.trim(_suggested_values(arg)));
+    }
+    text_join(items, " ")
+}
+
+fn _description(Argument arg, bool long, bool details) -> text {
+    let mut help = arg.help;
+    if !long {
+        help = option_unwrap_or(arg.summary, utf8.first_segment(arg.help, "\n\n"));
+        if arg.name == "help" && details { help = "Print help (see more with '--help')"; }
+    }
+    let notes = _notes(arg, long);
+    if help == "" { return notes; }
+    if notes == "" { return help; }
+    let gap = if long { "\n\n" } else { " " };
+    help + gap + notes
+}
+
+fn _choice_help(Argument arg, int width) -> text {
+    let mut widest = 0;
+    for choice in arg.choices {
+        let length = columns.width(choice);
+        if length > widest { widest = length; }
+    }
+    let mut lines = ["\n\n          Possible values:"];
+    for i in 0..list_len(arg.choices) {
+        let name = arg.choices[i];
+        let explanation = arg.descriptions[i];
+        let mut label = "          - " + name;
+        if explanation != "" {
+            label = "          - " + _pad(name + ":", widest + 2) + _wrap(explanation, width, 12);
+        }
+        push(lines, label);
+    }
+    text_join(lines, "\n")
+}
+
+fn _rows(list<Argument> args, bool long, bool details, int width) -> text {
+    let mut rows = list<(text, text, Argument)>();
+    let mut widest = 0;
+    for arg in args {
+        if arg.hidden { continue; }
+        let label = "  " + _option_name(arg);
+        let size = columns.width(label);
+        if size > widest { widest = size; }
+        push(rows, (label, _description(arg, long, details), arg));
+    }
+    let mut split = long;
+    let column = widest + 2;
+    if width != 0 && column * 5 > width * 2 {
+        for (_, help, _) in rows {
+            if column + columns.width(help) > width { split = true; }
+        }
+    }
+    let mut lines = list<text>();
+    for (label, help, arg) in rows {
+        let mut line = label;
+        if help != "" {
+            if split { line = line + "\n          " + _wrap(help, width, 10); }
+            else { line = _pad(label, column) + _wrap(help, width, column); }
+        }
+        if long && _explained(arg) { line = line + _choice_help(arg, width); }
+        push(lines, line);
+    }
+    text_join(lines, if long { "\n\n" } else { "\n" })
+}
+
+fn _command_help(Command spec, int width) -> text {
+    if list_len(spec.children) == 0 { return ""; }
+    let mut rows = list<(text, text)>();
+    let mut widest = 4;
+    for child in spec.children {
+        if child.hidden { continue; }
+        let length = columns.width(child.name);
+        if length > widest { widest = length; }
+        let about = if child.about != "" { child.about } else { option_unwrap_or(child.long_about, "") };
+        push(rows, (child.name, about));
+    }
+    push(rows, ("help", "Print this message or the help of the given subcommand(s)"));
+    if spec.alphabetical { list_sort(rows); }
+    let mut lines = list<text>();
+    for (name, about) in rows {
+        if about == "" { push(lines, "  " + name); }
+        else { push(lines, "  " + _pad(name, widest + 2) + _wrap(about, width, widest + 4)); }
+    }
+    text_join(lines, "\n")
+}
+
+// Expand only placeholders present in the template. Braces belonging to
+// an author, description or label are ordinary text.
+fn _expand(text template, map<text, text> fields) -> text {
+    let mut pieces = list<text>();
+    let mut start = 0;
+    let size = utf8.byte_len(template);
+    let mut cursor = 0;
+    while cursor < size {
+        if text_byte_at(template, cursor) != 123 { cursor += 1; continue; }
+        let begin = cursor;
+        cursor += 1;
+        while cursor < size && text_byte_at(template, cursor) != 125 { cursor += 1; }
+        if cursor == size { break; }
+        let key = option_unwrap_or(utf8.get_range(template, begin + 1, some(cursor), false), "");
+        if let some(value) = map_get(fields, key) {
+            push(pieces, option_unwrap_or(utf8.get_range(template, start, some(begin), false), ""));
+            push(pieces, value);
+            start = cursor + 1;
+        }
+        cursor += 1;
+    }
+    push(pieces, option_unwrap_or(utf8.get_range(template, start, none(), false), ""));
+    text_join(pieces, "")
+}
+
+fn _help(_Context ctx, bool full, bool required) -> Diagnostic {
+    let spec = ctx.spec;
+    let width = _columns(spec);
+    let detail = _has_details(spec);
+    let long = full && detail;
+    let mut about = spec.about;
+    if full { about = option_unwrap_or(spec.long_about, about); }
+    about = _wrap(about, width, 0);
+    let usage = _usage(ctx, list<text>());
+    let commands = _command_help(spec, width);
+    let operands = _rows(ctx.positionals, long, detail, width);
+    let options = _rows(_options(spec), long, detail, width);
+    let mut blocks = list<text>();
+    if commands != "" { push(blocks, "Commands:\n" + commands); }
+    if operands != "" { push(blocks, "Arguments:\n" + operands); }
+    if options != "" { push(blocks, "Options:\n" + options); }
+    let all = text_join(blocks, "\n\n");
+    let after = _wrap(option_unwrap_or(spec.after_help, ""), width, 0);
+    let mut output = if let some(template) = spec.template {
+        let author = option_unwrap_or(spec.author, "");
+        let mut fields = map<text, text>();
+        put(fields, "name", ctx.title);
+        put(fields, "bin", ctx.bin);
+        put(fields, "version", spec.version);
+        put(fields, "author", author);
+        put(fields, "about", about);
+        put(fields, "usage-heading", "Usage:");
+        put(fields, "usage", usage);
+        put(fields, "all-args", all);
+        put(fields, "options", options);
+        put(fields, "positionals", operands);
+        put(fields, "subcommands", commands);
+        put(fields, "before-help", "");
+        put(fields, "after-help", after);
+        for (key, value) in [("author", author), ("about", about)] {
+            let line = if value == "" { "" } else { value + "\n" };
+            let section = if value == "" { "" } else { "\n" + line };
+            put(fields, key + "-with-newline", line);
+            put(fields, key + "-section", section);
+        }
+        _expand(template, fields)
+    } else {
+        let mut sections = list<text>();
+        if about != "" { push(sections, about); }
+        push(sections, "Usage: " + usage);
+        if all != "" { push(sections, all); }
+        if after != "" { push(sections, after); }
+        text_join(sections, "\n\n")
+    };
+    if !utf8.ends_with(output, "\n") { output = output + "\n"; }
+    Diagnostic(output, if required { 2 } else { 0 }, required)
+}

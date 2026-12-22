@@ -122,7 +122,8 @@ RUSTV_MODULES = ("algorithms", "audio", "binary", "bytes", "cli", "collections",
 
 # These RustV records replace read-only host results. Keep their fields
 # in the editor without exporting unchecked positional constructors.
-READ_ONLY = {"bytes": ("SplitPair",), "color": ("Components", "Named", "Iteration", "Palette"), "seq": ("Partition",),
+READ_ONLY = {"bytes": ("SplitPair",), "cli": ("Diagnostic",),
+             "color": ("Components", "Named", "Iteration", "Palette"), "seq": ("Partition",),
              "terminal": ("Colors", "Size"),
              "url": ("Ip",), "uuid": ("Timestamp",), "wav": ("Info",)}
 

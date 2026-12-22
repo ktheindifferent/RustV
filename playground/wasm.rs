@@ -63,6 +63,13 @@ mod art {
     include!("../build/lantern_art.rs");
 }
 
+// The CLI help renderer measures display columns on both targets.
+mod unicode {
+    pub async fn rv_width(value: String) -> u64 {
+        unicode_width::UnicodeWidthStr::width(value.as_str()) as u64
+    }
+}
+
 #[path = "../stdlib/modules/cli.rs"]
 mod cli;
 #[allow(unused_imports)]

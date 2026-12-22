@@ -1,0 +1,447 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One scan per command. The outer levels wait for their selected child,
+// so a request for child help takes precedence over missing parent values.
+use std text as utf8;
+
+struct _Context(Command spec, text bin, text route, text title, list<Argument> positionals,
+                map<text, Argument> switches, map<text, Command> children);
+// Keep the cursor with the entries so the next switch can consume
+// the state by value without retaining a snapshot of repeated values.
+struct _State(map<text, _Value> entries, list<Argument> order, set<text> removed,
+              int position, int next, bool trailing, option<Argument> pending, list<path> values);
+
+fn _context(Command spec, text bin, text title) -> _Context {
+    let mut positionals = list<Argument>();
+    let mut switches = map<text, Argument>();
+    let mut children = map<text, Command>();
+    for arg in spec.args {
+        if arg.positional {
+            push(positionals, arg);
+        } else {
+            for word in _switch_names(arg, true) { put(switches, word, arg); }
+            for word in _switch_names(arg, false) { put(switches, word, arg); }
+        }
+    }
+    for child in spec.children {
+        put(children, child.name, child);
+        for name in child.aliases { put(children, name, child); }
+    }
+    _Context(spec, bin, bin, option_unwrap_or(spec.display_name, title), positionals, switches, children)
+}
+
+fn _begin(Command spec) -> _Context { _context(spec, spec.name, spec.name) }
+
+fn _sub(_Context parent, mut Command child) -> _Context {
+    child.width = parent.spec.width;
+    if parent.spec.fixed_width != none() { child.fixed_width = parent.spec.fixed_width; }
+    let mut ctx = _context(child, parent.bin + " " + child.name, parent.title + "-" + child.name);
+    ctx.route = _route(parent) + " " + child.name;
+    ctx
+}
+
+fn _state(int next) -> _State {
+    _State(map<text, _Value>(), list<Argument>(), set<text>(), 0, next, false, none(), list<path>())
+}
+
+fn _empty_value(bool supplied) -> _Value {
+    _Value(supplied, 0, list<text>(), list<int>(), list<path>())
+}
+
+fn _takes(Argument arg) -> bool { arg.kind != _Kind::Count && arg.kind != _Kind::Flag }
+
+fn _switch_label(Argument arg) -> text {
+    if arg.short_only { return "-" + arg.short; }
+    "--" + arg.name
+}
+
+fn _operand_label(Argument arg) -> text {
+    let name = if arg.label == "" { arg.name } else { arg.label };
+    "<" + name + ">"
+}
+
+fn _argument_label(Argument arg) -> text {
+    let suffix = if arg.kind == _Kind::Count || arg.positional && arg.repeat { "..." } else { "" };
+    if arg.positional {
+        let name = if arg.label == "" { arg.name } else { arg.label };
+        return _bracket(name, arg.required) + suffix;
+    }
+    let label = _switch_label(arg) + suffix;
+    if _takes(arg) { return label + " " + _operand_label(arg); }
+    label
+}
+
+fn _canonical(Argument arg, text value) -> result<text, Diagnostic> {
+    if list_len(arg.choices) == 0 { return ok(value); }
+    let key = _choice_key(arg, value);
+    for choice in arg.choices {
+        if _choice_key(arg, choice) == key {
+            if list_len(arg.choice_aliases) != 0 { return ok(choice); }
+            return ok(value);
+        }
+    }
+    for (name, alias) in arg.choice_aliases {
+        if _choice_key(arg, alias) == key { return ok(name); }
+    }
+    if value == "" { return err(_missing_value(arg)); }
+    err(_bad_value(arg, value, ""))
+}
+
+fn _number_value(Argument arg, text value) -> result<int, Diagnostic> {
+    let number = match parse_int(value) {
+        ok(n) { n }
+        err(reason) { return err(_bad_value(arg, value, reason)); }
+    };
+    if !_in_range(arg, number) {
+        if let some((low, high)) = arg.range {
+            let first = if arg.nonzero && low == 0 { 1 } else { low };
+            let reason = int_text(number) + " is not in " + int_text(first) + "..=" + int_text(high);
+            return err(_bad_value(arg, value, reason));
+        }
+        return err(_bad_value(arg, value, "number would be zero for non-zero type"));
+    }
+    ok(number)
+}
+
+fn _overlaps(Argument left, Argument right) -> bool {
+    list_contains(left.overrides, right.name) || list_contains(right.overrides, left.name)
+}
+
+fn _save(_Context ctx, mut _State state, Argument arg, path raw, bool supplied) -> result<_State, Diagnostic> {
+    let mut entry = _empty_value(supplied);
+    let mut track = supplied;
+    if let some(previous) = map_take(state.entries, arg.name) {
+        if !arg.repeat && arg.kind != _Kind::Count {
+            let problem = "the argument '" + _argument_label(arg) + "' cannot be used multiple times";
+            return err(_issue(ctx, problem, list<text>()));
+        }
+        entry = previous;
+        track = arg.kind == _Kind::Count;
+    }
+    if track {
+        let mut i = 0;
+        while i < list_len(state.order) {
+            let prior = state.order[i];
+            if prior.name == arg.name || _overlaps(prior, arg) {
+                if prior.name != arg.name {
+                    map_take(state.entries, prior.name);
+                    set_insert(state.removed, prior.name);
+                }
+                list_remove(state.order, i);
+            } else { i += 1; }
+        }
+        push(state.order, arg);
+    }
+    if arg.kind == _Kind::Count {
+        if entry.count < 255 { entry.count += 1; }
+    } else if arg.kind == _Kind::Path {
+        if raw == path("") { return err(_missing_value(arg)); }
+        push(entry.files, raw);
+    } else if arg.kind != _Kind::Flag {
+        let ok(value) = path_text(raw) else {
+            return err(_issue(ctx, "invalid UTF-8 was detected in one or more arguments", list<text>()));
+        };
+        if arg.kind == _Kind::Number { push(entry.numbers, _number_value(arg, value)?); }
+        else { push(entry.strings, _canonical(arg, value)?); }
+    }
+    put(state.entries, arg.name, entry);
+    ok(state)
+}
+
+// A detached value is committed when the next argument starts. An
+// unknown switch or a child's help request can be diagnosed first.
+fn _flush(_Context ctx, mut _State state) -> result<_State, Diagnostic> {
+    if let some(arg) = state.pending {
+        let values = state.values;
+        state.pending = none();
+        state.values = list<path>();
+        for value in values { state = _save(ctx, state, arg, value, true)?; }
+    }
+    ok(state)
+}
+
+fn _supplied(_State state, text name) -> bool {
+    if let some(value) = map_get(state.entries, name) { return value.supplied; }
+    false
+}
+
+fn _clashes(Argument left, Argument right) -> bool {
+    list_contains(left.conflicts, right.name) || list_contains(right.conflicts, left.name)
+}
+
+fn _required(Argument arg, _State state) -> bool {
+    if _supplied(state, arg.name) || set_contains(state.removed, arg.name) { return false; }
+    let mut needed = arg.required || list_len(arg.unless) > 0;
+    for other in state.order {
+        if !_supplied(state, other.name) { continue; }
+        if _clashes(arg, other) { return false; }
+        if list_contains(arg.unless, other.name) { needed = false; }
+    }
+    for other in state.order {
+        if _supplied(state, other.name) && list_contains(other.requires, arg.name) { return true; }
+    }
+    needed
+}
+
+fn _finish(_Context ctx, mut _State state, list<(text, Matches)> children) -> result<Matches, Diagnostic> {
+    state = _flush(ctx, state)?;
+    for arg in state.order {
+        if !_supplied(state, arg.name) { continue; }
+        let mut conflicts = list<text>();
+        let mut shown = list<text>();
+        for other in state.order {
+            if !_supplied(state, other.name) { continue; }
+            if _clashes(arg, other) { push(conflicts, _argument_label(other)); }
+            else if !other.hidden { push(shown, other.name); }
+        }
+        if list_len(conflicts) > 0 {
+            let others = if list_len(conflicts) == 1 { " '" + conflicts[0] + "'" }
+                else { ":\n  " + text_join(conflicts, "\n  ") };
+            let problem = "the argument '" + _argument_label(arg) + "' cannot be used with" + others;
+            return err(_issue(ctx, problem, shown));
+        }
+    }
+    let mut needed = set<text>();
+    for arg in ctx.spec.args {
+        if _required(arg, state) { set_insert(needed, arg.name); }
+    }
+    if set_len(needed) > 0 {
+        let mut missing = list<text>();
+        let mut shown = list<text>();
+        let mut conditional = list<text>();
+        for item in state.order { list_extend(shown, item.requires); }
+        for arg in ctx.spec.args {
+            if arg.positional || _supplied(state, arg.name) { continue; }
+            if arg.required || list_contains(shown, arg.name) || set_contains(needed, arg.name) {
+                push(missing, _argument_label(arg));
+                if list_len(arg.unless) > 0 { push(conditional, arg.name); }
+                else { push(shown, arg.name); }
+            }
+        }
+        list_extend(shown, _given(state, true));
+        list_extend(shown, conditional);
+        for arg in ctx.positionals {
+            if set_contains(needed, arg.name) {
+                push(missing, _argument_label(arg));
+                push(shown, arg.name);
+            }
+        }
+        let problem = "the following required arguments were not provided:\n  " + text_join(missing, "\n  ");
+        return err(_issue(ctx, problem, shown));
+    }
+    for arg in ctx.spec.args {
+        if let some(value) = arg.default {
+            if !map_contains(state.entries, arg.name) { state = _save(ctx, state, arg, path(value), false)?; }
+        }
+    }
+    ok(Matches(state.entries, children))
+}
+
+// A native option may have a non-Unicode filename attached to an ASCII
+// or Unicode switch. Display a lossy spelling only for the scan. Preserve
+// the original argument when storing a path or diagnosing malformed text.
+host fn display_raw(path value) -> text;
+host fn native_tail(path value, text prefix) -> path;
+
+fn _spelling(path raw) -> text {
+    if let ok(value) = path_text(raw) { return value; }
+    display_raw(raw)
+}
+
+fn _attached(path raw, text prefix) -> path {
+    let ok(value) = path_text(raw) else { return native_tail(raw, prefix); };
+    path(option_unwrap_or(utf8.get_range(value, utf8.byte_len(prefix), none(), false), ""))
+}
+
+fn _short(int cp) -> text { "-" + option_unwrap_or(utf8.from_codepoint(cp), "") }
+
+fn _builtin(_Context ctx, text key) -> bool {
+    key == "--help" || key == "-h" ||
+        (key == "--version" || key == "-V") && ctx.spec.version != ""
+}
+
+fn _known(_Context ctx, text key) -> bool {
+    map_contains(ctx.switches, key) || _builtin(ctx, key)
+}
+
+fn _as_operand(_Context ctx, _State state, text word) -> bool {
+    if state.trailing || word == "-" || !utf8.starts_with(word, "-") { return true; }
+    if state.position >= list_len(ctx.positionals) || !ctx.positionals[state.position].hyphen { return false; }
+    if utf8.starts_with(word, "--") { return !_known(ctx, utf8.first_segment(word, "=")); }
+    let letters = utf8.codepoints(word);
+    for i in 1..list_len(letters) {
+        if !_known(ctx, _short(letters[i])) { return true; }
+    }
+    false
+}
+
+fn _take_value(_Context ctx, _State state, Argument arg, list<path> argv, int index)
+    -> result<path, Diagnostic> {
+    if index >= list_len(argv) { return err(_missing_value(arg)); }
+    let raw = argv[index];
+    let word = _spelling(raw);
+    if arg.hyphen || word == "-" || !utf8.starts_with(word, "-") { return ok(raw); }
+    if word == "--" && index + 1 < list_len(argv) && state.position >= list_len(ctx.positionals) {
+        return err(_extra_operand(ctx, state, _spelling(argv[index + 1])));
+    }
+    if word != "--" {
+        if _as_operand(ctx, state, word) { return ok(raw); }
+        let long = utf8.starts_with(word, "--");
+        let key = if long { utf8.first_segment(word, "=") } else { utf8.take_chars(word, 2) };
+        if long && key != word && _known(ctx, key) {
+            let mut flag = key;
+            let mut unexpected = _builtin(ctx, key);
+            if let some(other) = map_get(ctx.switches, key) {
+                flag = _argument_label(other);
+                unexpected = !_takes(other);
+            }
+            if unexpected {
+                let extra = _spelling(_attached(raw, key + "="));
+                let why = "unexpected value '" + extra + "' for '" + flag + "' found; no more were expected";
+                let mut names = _given(state, false);
+                if let some(flag_arg) = map_get(ctx.switches, key) { push(names, flag_arg.name); }
+                else { push(names, utf8.drop_chars(key, 2)); }
+                return err(_issue(ctx, why, names));
+            }
+        }
+        if !_known(ctx, key) {
+            return err(_unknown(ctx, state, key, argv, index + 1));
+        }
+    }
+    err(_missing_value(arg))
+}
+
+fn _switches(_Context ctx, mut _State state, list<path> argv, text word)
+    -> result<_State, Diagnostic> {
+    let long = utf8.starts_with(word, "--");
+    let mut key = utf8.first_segment(word, "=");
+    let letters = if long { list<int>() } else { utf8.codepoints(word) };
+    let mut offset = 1;
+    let index = state.next;
+    state.next += 1;
+    loop {
+        if !long {
+            key = _short(letters[offset]);
+            offset += 1;
+        }
+        let attached = if long { word != key } else { offset < list_len(letters) };
+        if long && attached && _known(ctx, key) {
+            let mut label = key;
+            let mut names = _given(state, false);
+            let mut invalid = _builtin(ctx, key);
+            if invalid { push(names, utf8.drop_chars(key, 2)); }
+            if let some(arg) = map_get(ctx.switches, key) {
+                label = _argument_label(arg);
+                push(names, arg.name);
+                invalid = !_takes(arg);
+            }
+            if invalid {
+                let extra = _spelling(_attached(argv[index], key + "="));
+                let why = "unexpected value '" + extra + "' for '" + label + "' found; no more were expected";
+                return err(_issue(ctx, why, names));
+            }
+        }
+        if _known(ctx, key) { state = _flush(ctx, state)?; }
+        if key == "--help" || key == "-h" { return err(_help(ctx, long, false)); }
+        if (key == "--version" || key == "-V") && ctx.spec.version != "" { return err(_version(ctx)); }
+        let some(arg) = map_get(ctx.switches, key) else {
+            return err(_unknown(ctx, state, key, argv, index + 1));
+        };
+        if _takes(arg) {
+            if attached {
+                let prefix = if long { key + "=" } else {
+                    if letters[offset] == 61 { offset += 1; }
+                    utf8.take_chars(word, offset)
+                };
+                let raw = _attached(argv[index], prefix);
+                state = _save(ctx, state, arg, raw, true)?;
+                return ok(state);
+            }
+            let value = _take_value(ctx, state, arg, argv, state.next)?;
+            state.pending = some(arg);
+            push(state.values, value);
+            state.next += 1;
+            return ok(state);
+        }
+        let raw = argv[index];
+        state = _save(ctx, state, arg, raw, true)?;
+        if !attached { break; }
+    }
+    ok(state)
+}
+
+fn _help_command(mut _Context ctx, list<path> argv, int start) -> Diagnostic {
+    for index in start..list_len(argv) {
+        let name = _spelling(argv[index]);
+        if name == "help" {
+            if index + 1 < list_len(argv) {
+                let bad = _spelling(argv[index + 1]);
+                let problem = "error: unrecognized subcommand '" + bad + "'\n\nUsage: ";
+                return Diagnostic(problem + _route(ctx) + " help [COMMAND]...\n", 2, true);
+            }
+            let help = "Print this message or the help of the given subcommand(s)";
+            let info = "\n\nUsage: " + _route(ctx) + " help [COMMAND]...\n\nArguments:\n" +
+                "  [COMMAND]...  Print help for the subcommand(s)\n";
+            return Diagnostic(help + info, 0, false);
+        }
+        let some(child) = map_get(ctx.children, name) else { return _unknown_child(ctx, name); };
+        ctx = _sub(ctx, child);
+    }
+    _help(ctx, true, false)
+}
+
+fn _parse(Command spec, list<path> argv) -> result<Matches, Diagnostic> {
+    let mut parents = list<(_Context, _State)>();
+    let mut collecting = false;
+    let mut ctx = _begin(spec);
+    let mut state = _state(0);
+    while state.next < list_len(argv) {
+        let index = state.next;
+        let raw = argv[index];
+        let word = _spelling(raw);
+        if !state.trailing && word == "--" {
+            state.trailing = true;
+            state.next += 1;
+            continue;
+        }
+        if !state.trailing && !collecting {
+            if word == "help" && list_len(ctx.spec.children) > 0 {
+                return err(_help_command(ctx, argv, index + 1));
+            }
+            if let some(child) = map_get(ctx.children, word) {
+                push(parents, (ctx, state));
+                ctx = _sub(ctx, child);
+                state = _state(index + 1);
+                continue;
+            }
+        }
+        if _as_operand(ctx, state, word) {
+            if state.position >= list_len(ctx.positionals) {
+                return err(_extra_operand(ctx, state, word));
+            }
+            let arg = ctx.positionals[state.position];
+            if !collecting {
+                state = _flush(ctx, state)?;
+                state.pending = some(arg);
+            }
+            push(state.values, raw);
+            collecting = arg.repeat;
+            if arg.repeat && arg.hyphen { state.trailing = true; }
+            if !arg.repeat { state.position += 1; }
+            state.next += 1;
+        } else {
+            state = _switches(ctx, state, argv, word)?;
+            collecting = false;
+        }
+    }
+    state = _flush(ctx, state)?;
+    if ctx.spec.needs_command {
+        if list_len(state.order) == 0 { return err(_help(ctx, false, true)); }
+        return err(_missing_child(ctx));
+    }
+    let mut result = _finish(ctx, state, list<(text, Matches)>())?;
+    while let some((parent, outer)) = list_pop(parents) {
+        result = _finish(parent, outer, [(ctx.spec.name, result)])?;
+        ctx = parent;
+    }
+    ok(result)
+}

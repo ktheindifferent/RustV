@@ -23,7 +23,25 @@ diagnostics across consumers in `tests/cli_builders.rv`.
 `cli.Matches` in `core/cli.rv` is an opaque RustV record. Its typed lists
 retain source order and native paths. Track explicit presence separately
 from defaults. The child list contains at most one canonical name and its
-matches. Keep the byte-preserving path check in `tests/sdk_cli.rv`.
+matches. `core/cli_parse.rv` defers validation of detached values until
+the next recognized option or end of input to preserve error precedence.
+`core/cli_usage.rv`, `core/cli_suggestions.rv` and `core/cli_help.rv`
+render the same diagnostics in the SDK and playground. Keep the CLI
+sources in the stage comparison and run `tests/cli_parser.rv` on both
+targets after changing value handling or formatting.
+
+`stdlib/modules/cli.rs` adapts process arguments, output, non-Unicode
+paths and terminal dimensions. For attached file options, strip the
+recognized prefix from the original native argument so a lossy display
+string never replaces path data. Run `python3 tests/sdk_cli.py` to
+exercise these paths in `tests/sdk_cli.rv` and
+`python3 tests/terminal_detection.py` to check help wrapping in a
+pseudo-terminal and the fixed-width override.
+
+The CLI needs `path` and `path_text` in the playground. These conversions
+perform no device I/O, so all runtimes share them in `bootstrap/pure.rs`.
+Keep their synchronous coverage in `tests/synchronous.py` and check the
+inventory with `python3 tests/capabilities.py`.
 
 `core/cli_completion.rv` assigns IDs to commands and value menus. The
 four renderers for five shells quote data separately from script syntax.

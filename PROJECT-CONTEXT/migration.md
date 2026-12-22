@@ -22,7 +22,7 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
-- `core/cli.rv` and its `core/cli_*.rv` helpers build and validate commands, generate completions and manual pages and read parsed values. The [CLI adapter](library.md#command-definitions) still parses arguments with Clap and converts its output to a RustV snapshot.
+- `core/cli.rv` and its `core/cli_*.rv` helpers build and validate commands, generate completions and manual pages and read parsed values. The [argument parser](library.md#command-definitions) is also RustV. Native calls handle terminal dimensions, process I/O and non-Unicode arguments.
 - RustV creates, renders, detects and decodes normal QR symbols at all 40 versions and four correction levels in `core/qr*.rv`. The host supplies access to the SDK image planes and UTF-8 text. See [the QR notes](library.md#identifier-and-qr-dependencies).
 - `core/docopt.rv` reads usage text, matches arguments and implements all six lookups and parsing calls. The [parser notes](library.md#usage-patterns) cover alias resolution, ordering and capture storage. The Rust adapter only constructs a read-only `cli.Diagnostic`.
 - `core/seq.rv` supplies all 56 list operations for native and synchronous programs, compiled WebAssembly and the playground. The [sequence notes](library.md#ordered-sequence-callbacks) cover the allocation boundary, key order, snapshots and tests.
@@ -130,7 +130,8 @@ Read the stream and environment afresh for `stdout_colors` and
 `tools/docs_api.py`. Both `supports-color` and `is_ci` are retired.
 `stdlib/modules/terminal.rs` provides the OS query for one stream.
 `terminal.size` tries stdout, stderr and stdin in order and skips zero
-dimensions. `terminal_size` remains in the Clap graph. Run
+dimensions. CLI help reuses that query and the SDK has retired
+`terminal_size`. Run
 `python3 tests/terminal_detection.py` for isolated environment hints and
 independent pseudo-terminals on Unix. The installer also runs this suite.
 

@@ -135,16 +135,6 @@ pub async fn rv_args() -> RvList<PathBuf> {
     RvList::from_vec(runner::arguments())
 }
 
-pub async fn rv_path(text: String) -> PathBuf {
-    text.into()
-}
-
-pub async fn rv_path_text(path: PathBuf) -> Result<String, String> {
-    path.into_os_string()
-        .into_string()
-        .map_err(|_| "expected a UTF-8 path".into())
-}
-
 pub async fn rv_write_bytes(path: String, data: Arc<[u8]>) {
     runner::offer_file(path, data);
 }

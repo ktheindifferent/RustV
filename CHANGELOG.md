@@ -8,6 +8,7 @@
 
 ### Added
 
+- [Synchronous RustV](docs/embedded.md#scope) can convert text to a native path with `path` and check a host path for UTF-8 with `path_text`.
 - The [station project](docs/station-project.md) demonstrates a bounded worker pool, live queue inspection, deadline replay and safe retry. Upgrade a versioned library with a named argument and CSV column change, then compare the native bundle and offline browser report.
 
 - [`rustv console`](docs/toolchain.md#explore-a-library-in-the-native-console) opens a native session with the standard SDK or a local RustV library. Inspect signatures and inferred types, run expressions explicitly, keep bindings through errors and save the last successful experiment as a test.
@@ -72,7 +73,7 @@
 
 ### Changed
 
-- The native SDK and playground now use RustV for all 42 [command and argument builders](docs/api/cli.md) and all ten match readers. The readers preserve native paths, repeated values and the distinction between defaults and explicit arguments. The parser and the RustV generators for [shell completions and manual pages](docs/api/cli.md#clicompletion) share RustV validation of finished command definitions. Regenerate completion scripts to follow nested commands and suggest visible choices. Manual pages keep the title on one line and omit hidden operands from the synopsis. Rust hosts that import `clap_complete`, `clap_mangen` or `roff` should declare them in their own Cargo manifest.
+- All 57 [command-line functions](docs/api/cli.md) now have RustV implementations. The native SDK and playground share the parser, help layout, suggestions and diagnostics. Repeated values, defaults and explicit arguments stay distinct, and attached file options preserve native paths. The parser and [shell completion and manual page generators](docs/api/cli.md#clicompletion) validate the same command definitions. Regenerate completion scripts to follow nested commands and suggest visible choices. Manual pages keep the title on one line and omit hidden operands from the synopsis. Rust hosts that import `clap`, `clap_complete`, `clap_mangen` or `roff` should declare them in their own Cargo manifest.
 - [QR encoding, rendering, detection and decoding](docs/api/qr.md) now use the same RustV code in the native SDK and playground. The reader follows tilted and reflected grids and uses the encoder’s alignment positions to recover damaged version 21 symbols. Rust hosts that import `qrcode` or `rqrr` should declare them in their own Cargo manifest.
 
 - All six [usage-string parser functions](docs/api/docopt.md) now use RustV in the native SDK and playground. Unicode short options can take attached values without a panic. Rust hosts that import `docopt`, `lazy_static` or `strsim` 0.10 should declare them in their own Cargo manifest.

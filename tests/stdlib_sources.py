@@ -53,10 +53,11 @@ def main():
     assert not any(item["name"] in {"terminal.Colors", "terminal.Size"} for item in api)
     assert len(functions["qr"]["rustv"]) == 10 and not functions["qr"]["other"]
     assert not any(item["name"] == "qr.Code" for item in api)
-    assert len(functions["cli"]["rustv"]) == 54
+    assert len(functions["cli"]["rustv"]) == 57 and not functions["cli"]["other"]
+    assert {"cli.parse", "cli.parse_args", "cli.report"} <= set(functions["cli"]["rustv"])
     assert {"cli.command", "cli.subcommand", "cli.flag", "cli.visible_alias", "cli.manpage", "cli.completion"} <= set(functions["cli"]["rustv"])
     assert {"cli.child", "cli.get_path", "cli.numbers", "cli.has", "cli.selected"} <= set(functions["cli"]["rustv"])
-    assert not {"cli.Argument", "cli.Command", "cli.Matches"} & {item["name"] for item in api}
+    assert not {"cli.Argument", "cli.Command", "cli.Matches", "cli.Diagnostic"} & {item["name"] for item in api}
     assert len(functions["docopt"]["rustv"]) == 6 and not functions["docopt"]["other"]
     assert not any(item["name"] == "docopt.Matches" for item in api)
     assert functions["toml"]["rustv"] == ["toml.index", "toml.key", "toml.query"]

@@ -10,6 +10,8 @@ from module_examples import STAGES, SUFFIX
 
 CLIENT = r'''
 use std terminal;
+use std cli;
+use std text;
 
 fn level(terminal.Colors colors) -> int {
     if colors.truecolor {
@@ -25,6 +27,15 @@ fn level(terminal.Colors colors) -> int {
 }
 
 fn main() {
+    if list_len(args()) > 0 {
+        let heading = "Every section title should fit within the current terminal columns";
+        let spec = cli.command("notes", "", heading, list<cli.Argument>());
+        let app = if list_len(args()) > 1 { cli.fixed_width(spec, 0) } else { spec };
+        if let err(issue) = cli.parse(app, [path("--help")]) {
+            print(text.first_segment(issue.message, "\n"));
+        }
+        return;
+    }
     let out = level(terminal.stdout_colors());
     let err = level(terminal.stderr_colors());
     if let some(size) = terminal.size() {
@@ -66,7 +77,7 @@ def settings():
     yield {**attached, "CLICOLOR": "0", "CI": "false"}, int(os.name == "nt")
 
 
-def run(program, variables, ttys=None):
+def run(program, variables, ttys=None, args=()):
     # Keep runtime essentials and omit terminal and CI variables from the runner.
     env = {k: v for k, v in os.environ.items() if k.upper() in {"PATH", "SYSTEMROOT", "WINDIR"}}
     streams = dict(stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -84,7 +95,7 @@ def run(program, variables, ttys=None):
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
                 streams[name] = slave
                 readers[name] = master
-        result = subprocess.run([program], env={**env, **variables}, **streams, timeout=20, check=True)
+        result = subprocess.run([program, *args], env={**env, **variables}, **streams, timeout=20, check=True)
         data = result.stdout
         if data is None:
             import select
@@ -105,6 +116,10 @@ def test(folder):
             assert output == f"{expected} {expected} -", (driver, values, output, expected)
         if os.name == "posix":
             env = {"TERM": "xterm-256color"}
+            narrow = {"stderr": (30, 20)}
+            title = "Every section title should fit within the current terminal columns"
+            assert run(program, env, narrow, ["help"]) == "Every section title should fit"
+            assert run(program, env, narrow, ["help", "unwrapped"]) == title
             for streams, expected in [
                 ({"stdout": (81, 21)}, "2 0 81 21"),
                 ({"stderr": (82, 22)}, "0 2 82 22"),

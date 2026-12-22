@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+fn _route(_Context ctx) -> text {
+    let mut pieces = [ctx.bin];
+    for arg in ctx.spec.args {
+        if arg.required && !arg.positional { push(pieces, _argument_label(arg)); }
+    }
+    for operand in ctx.positionals {
+        if operand.required { push(pieces, _argument_label(operand)); }
+    }
+    text_join(pieces, " ")
+}
+
+fn _given(_State state, bool pending_value) -> list<text> {
+    let mut names = list<text>();
+    for arg in state.order {
+        if pending_value {
+            if let some(pending) = state.pending {
+                if !pending.repeat && pending.name == arg.name || _overlaps(pending, arg) { continue; }
+            }
+        }
+        if !arg.hidden && _supplied(state, arg.name) && !list_contains(names, arg.name) {
+            push(names, arg.name);
+        }
+    }
+    if !pending_value { return names; }
+    if let some(arg) = state.pending {
+        if !arg.hidden && (arg.repeat || !_supplied(state, arg.name)) && !list_contains(names, arg.name) {
+            push(names, arg.name);
+        }
+    }
+    names
+}
+
+fn _usage(_Context ctx, list<text> specific) -> text {
+    let mut pieces = [ctx.route];
+    let mut options = false;
+    let mut required = list<text>();
+    let mut switches = map<text, text>();
+    for arg in ctx.spec.args {
+        if arg.positional { continue; }
+        if arg.required { push(required, _argument_label(arg)); }
+        else if !arg.hidden {
+            put(switches, arg.name, _argument_label(arg));
+            options = true;
+        }
+    }
+    put(switches, "help", "--help");
+    if ctx.spec.version != "" { put(switches, "version", "--version"); }
+    if options && list_len(specific) == 0 { push(pieces, "[OPTIONS]"); }
+    list_extend(pieces, required);
+    for name in specific {
+        if let some(label) = map_take(switches, name) { push(pieces, label); }
+    }
+    for arg in ctx.positionals {
+        if arg.hidden { continue; }
+        if list_contains(specific, arg.name) {
+            let suffix = if arg.repeat { "..." } else { "" };
+            push(pieces, _operand_label(arg) + suffix);
+        } else {
+            push(pieces, _argument_label(arg));
+        }
+    }
+    if list_len(ctx.spec.children) != 0 {
+        if ctx.spec.needs_command { push(pieces, "<COMMAND>"); }
+        else if list_len(specific) == 0 { push(pieces, "[COMMAND]"); }
+    }
+    text_join(pieces, " ")
+}
+
+fn _failure(text problem) -> Diagnostic {
+    Diagnostic("error: " + problem + "\n\nFor more information, try '--help'.\n", 2, true)
+}
+
+fn _issue(_Context ctx, text problem, list<text> shown) -> Diagnostic {
+    _failure(problem + "\n\nUsage: " + _usage(ctx, shown))
+}
+
+fn _show_choice(text value) -> text {
+    if value == "" { return "\"\""; }
+    for cp in utf8.codepoints(value) {
+        if utf8.is_whitespace(cp) { return utf8.debug_literal(value); }
+    }
+    value
+}
+
+fn _suggested_values(Argument arg) -> text {
+    if list_len(arg.choices) == 0 { return ""; }
+    let mut words = list<text>();
+    for value in arg.choices { push(words, _show_choice(value)); }
+    "\n  [possible values: " + text_join(words, ", ") + "]"
+}
+
+fn _missing_value(Argument arg) -> Diagnostic {
+    _failure("a value is required for '" + _argument_label(arg) + "' but none was supplied" +
+        _suggested_values(arg))
+}
+
+fn _bad_value(Argument arg, text value, text detail) -> Diagnostic {
+    let reason = if detail == "" { _suggested_values(arg) } else { ": " + detail };
+    let mut problem = "invalid value '" + value + "' for '" + _argument_label(arg) + "'" + reason;
+    if detail == "" {
+        if let some(hint) = _closest(value, arg.choices) {
+            problem = problem + "\n\n  tip: a similar value exists: '" + hint + "'";
+        }
+    }
+    _failure(problem)
+}
+
+fn _unknown(_Context ctx, _State state, text word, list<path> argv, int next) -> Diagnostic {
+    let mut reason = "unexpected argument '" + word + "' found";
+    let mut shown = list<text>();
+    if utf8.starts_with(word, "--") {
+        shown = _given(state, true);
+        if let some(suggestion) = _switch_hint(ctx, word) {
+            let flag = "--" + suggestion;
+            if let some(arg) = map_get(ctx.switches, flag) {
+                for prior in state.order {
+                    if _overlaps(prior, arg) {
+                        shown = [for name in shown if name != prior.name { name }];
+                    }
+                }
+                if !arg.hidden { push(shown, arg.name); }
+            } else { push(shown, suggestion); }
+            reason = reason + "\n\n  tip: a similar argument exists: '" + flag + "'";
+            return _issue(ctx, reason, shown);
+        }
+        if list_len(ctx.spec.children) > 0 {
+            for index in next..list_len(argv) {
+                let name = _spelling(argv[index]);
+                if let some(cmd) = map_get(ctx.children, name) {
+                    if let some(hint) = _switch_hint(_sub(ctx, cmd), word) {
+                        let tip = "\n\n  tip: '" + cmd.name + " --" + hint + "' exists";
+                        return _issue(ctx, reason + tip, shown);
+                    }
+                }
+            }
+        }
+    }
+    if list_len(ctx.positionals) > 0 {
+        reason = reason + "\n\n  tip: to pass '" + word + "' as a value, use '-- " + word + "'";
+    }
+    _issue(ctx, reason, shown)
+}
+
+fn _extra_operand(_Context ctx, _State state, text word) -> Diagnostic {
+    if list_len(ctx.spec.children) > 0 {
+        if state.trailing && (map_contains(ctx.children, word) || word == "help") {
+            let problem = "unexpected argument '" + word + "' found\n\n  tip: subcommand '" +
+                word + "' exists; to use it, remove the '--' before it";
+            return _issue(ctx, problem, list<text>());
+        }
+        if let some(name) = _child_hint(ctx, word) {
+            let reason = "unrecognized subcommand '" + word + "'\n\n  tip: a similar subcommand exists: '" + name + "'";
+            return _issue(ctx, reason, list<text>());
+        }
+        if list_len(ctx.positionals) == 0 { return _unknown_child(ctx, word); }
+    }
+    _issue(ctx, "unexpected argument '" + word + "' found", list<text>())
+}
+
+fn _unknown_child(_Context ctx, text word) -> Diagnostic {
+    _issue(ctx, "unrecognized subcommand '" + word + "'", list<text>())
+}
+
+fn _missing_child(_Context ctx) -> Diagnostic {
+    let mut names = list<text>();
+    for cmd in ctx.spec.children {
+        if cmd.hidden { continue; }
+        push(names, cmd.name);
+        list_extend(names, cmd.aliases);
+    }
+    push(names, "help");
+    let problem = "'" + ctx.bin + "' requires a subcommand but one was not provided" +
+        "\n  [subcommands: " + text_join(names, ", ") + "]";
+    _issue(ctx, problem, list<text>())
+}
+
+fn _version(_Context ctx) -> Diagnostic {
+    Diagnostic(ctx.title + " " + ctx.spec.version + "\n", 0, false)
+}

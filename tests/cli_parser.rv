@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std cli;
+use std text;
+
+fn problem(cli.Command spec, list<path> words, text fragment) -> result<unit> {
+    let err(issue) = cli.parse(spec, words) else { return err("accepted " + fragment); };
+    if !issue.stderr || issue.status != 2 || text.find(issue.message, fragment) == none() {
+        return err("unexpected diagnostic " + issue.message);
+    }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let level = cli.count("verbose", "v", "Repeat for detail");
+    let one = cli.flag("one", "a", "Choose one");
+    let two = cli.overrides(cli.flag("two", "b", "Choose both"), "one");
+    let label = cli.allow_hyphen(cli.value("label", "l", "TEXT", "Heading"));
+    let number = cli.nonzero(cli.range(cli.number("limit", "n", "N", "Maximum"), 0, 4));
+    let values = cli.choices(cli.value("color", "c", "COLOR", "Palette"), ["orange", "purple"]);
+    let color = cli.ignore_case(cli.choice_alias(values, "purple", "violet"));
+    let files = cli.repeat(cli.operand("files", "FILES", "Inputs"));
+    let spec = cli.command("run", "1", "Demo", [one, two, level, label, number, color, files]);
+    let ok(m) = cli.parse(spec, [path("-vabvn3"), path("--color=VIOLET"), path("-l"), path("--help"),
+        path("--"), path("-n4"), path("--")]) else { return err("combined options"); };
+    if cli.has(m, "one") || !cli.has(m, "two") || cli.occurrences(m, "verbose") != 2 ||
+        cli.get_int(m, "limit") != some(3) || cli.get(m, "color") != some("purple") ||
+        cli.get(m, "label") != some("--help") || cli.paths(m, "files") != [path("-n4"), path("--")] {
+        return err("combined values");
+    }
+    let many = path("-" + text.repeat("v", 300));
+    let ok(capped) = cli.parse(spec, [many]) else { return err("cluster"); };
+    if cli.occurrences(capped, "verbose") != 255 { return err("saturating occurrences"); }
+    let vars = cli.command("set", "", "", [cli.repeat(label)]);
+    let mut options = list<path>();
+    for i in 0..256 {
+        push(options, path("-l" + int_text(i)));
+        push(options, path("--label"));
+        push(options, path("other"));
+    }
+    let ok(batch) = cli.parse(vars, options) else { return err("repeated options"); };
+    let labels = cli.values(batch, "label");
+    if list_len(labels) != 512 || labels[510] != "255" || labels[511] != "other" {
+        return err("repeated option order");
+    }
+    problem(spec, [path("--verbos")], "similar argument exists: '--verbose'")?;
+    problem(spec, [path("--color=oran")], "similar value exists: 'orange'")?;
+    problem(spec, [path("-n0")], "0 is not in 1..=4")?;
+    problem(spec, [path("-n5")], "5 is not in 1..=4")?;
+    problem(spec, [path("-n")], "a value is required")?;
+    problem(spec, [path("--one=oops")], "unexpected value 'oops'")?;
+    problem(spec, [path("-aa")], "cannot be used multiple times")?;
+
+    let root = cli.command("tasks", "", "Manage", [cli.required(cli.positional("group", "GROUP", ""))]);
+    let app = cli.subcommand(root, cli.command_alias(spec, "exec"));
+    let err(help) = cli.parse(app, [path("exec"), path("--help")]) else { return err("child help"); };
+    if help.status != 0 || help.stderr || text.find(help.message, "Usage: tasks <GROUP> run") == none() {
+        return err("help should take precedence over missing operands");
+    }
+    let err(version) = cli.parse(app, [path("run"), path("-V")]) else { return err("child version"); };
+    if version.message != "tasks-run 1\n" { return err("qualified child version"); }
+    problem(app, [path("run")], "required arguments")?;
+    let repeated = cli.command("send", "", "", [cli.repeat(cli.positional("words", "WORDS", ""))]);
+    let ok(given) = cli.parse(cli.subcommand(repeated, spec), [path("one"), path("run"), path("help")])
+        else { return err("variadic argument"); };
+    if cli.values(given, "words") != ["one", "run", "help"] { return err("variadic child name"); }
+    ok(())
+}
