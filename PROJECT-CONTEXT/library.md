@@ -293,6 +293,17 @@ for a public API guide. The full SDK collects all workspace packages.
 Run `python3 tests/sdk_package_list.py` and rebuild the manual after
 changing the declarations. Check the actual binding on all intended targets.
 
+`directory_tree` exposes the already locked `walkdir` dependency as a
+recursive SDK cursor. Keep traversal bounded per call, preserve native paths,
+and report but do not follow symbolic links. On Unix, trim trailing separators
+before validating or traversing a root, so a link spelled with a slash is rejected.
+Run `cargo test --locked
+--offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml
+--target-dir build/cargo -p directory_tree`, then build the manual and check
+the selected portable package. `tests/directory_tree.rv` checks traversal in
+single-entry batches. `check-standard` and `tests/portable_sdk.py` execute it,
+while `tests/sdk_signatures.py` checks its SDK signatures.
+
 The opt-in `temp_space` package wraps the existing `tempfile` dependency
 with cloneable file and directory guards. The final handle drop removes the
 entry. A copied `PathBuf` does not own it. Internal final-drop guards retain

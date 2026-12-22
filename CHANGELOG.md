@@ -8,6 +8,8 @@
 
 ### Added
 
+- The [`directory_tree` SDK package](docs/api/directory_tree.md) walks directories in bounded batches with a shared cursor. It reports depth, entry kind and skipped items, and leaves symbolic links unexpanded.
+
 - The opt-in [`temp_space` SDK package](docs/api/temp_space.md) creates temporary files and directories with unique names. Unix directories request owner-only permissions. Cloneable handles keep each entry alive until the final handle is dropped.
 
 - [Compact native packs](docs/native-projects.md#smaller-development-binaries) optimize dependencies during preparation with `--compact`. Use `--strip-symbols` with existing development packs to remove symbols from linked executables.
