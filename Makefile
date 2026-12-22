@@ -26,6 +26,7 @@ COMPILER_SOURCES += core/binary.rv stdlib/modules/binary_types.rs
 COMPILER_SOURCES += core/ranges.rv stdlib/modules/ranges_types.rs
 COMPILER_SOURCES += core/iter.rv stdlib/modules/iter_types.rs
 COMPILER_SOURCES += core/matrix.rv stdlib/modules/matrix_types.rs
+COMPILER_SOURCES += core/ui.rv stdlib/modules/ui_types.rs
 COMPILER_SOURCES += core/layout.rv stdlib/modules/layout_types.rs
 COMPILER_SOURCES += core/forms.rv stdlib/modules/forms_types.rs
 COMPILER_SOURCES += core/navigation.rv stdlib/modules/navigation_types.rs
@@ -70,7 +71,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary cli collections csv_file cuid docopt editing encoding forms geo glob graph grid history ids io iter layout matrix music navigation neural numeric object_id option parallel pcm random random_native ranges regex resample result seq stats stats_table streams task tensor terminal test time toml tween unicode url url_scope uuid uuid_native))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary cli collections csv_file cuid docopt editing encoding forms geo glob graph grid history ids io iter layout matrix music navigation neural numeric object_id option parallel pcm random random_native ranges regex resample result seq stats stats_table streams task tensor terminal test time toml tween ui unicode url url_scope uuid uuid_native))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -463,6 +464,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/iter.rs build/iter-stage2.rs
 	build/rustv2 emit-module core/matrix.rv -o build/matrix-stage2.rs
 	cmp build/matrix.rs build/matrix-stage2.rs
+	build/rustv2 emit-module core/ui.rv -o build/ui-stage2.rs
+	cmp build/ui.rs build/ui-stage2.rs
 	build/rustv2 emit-module core/layout.rv -o build/layout-stage2.rs
 	cmp build/layout.rs build/layout-stage2.rs
 	build/rustv2 emit-module core/forms.rv -o build/forms-stage2.rs
@@ -842,6 +845,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/matrix.py
 	build/rustv1 test tests/contracts/stdlib/tensor.rv tests/contracts/stdlib/neural.rv
 	build/rustv1 test tests/contracts/stdlib/navigation.rv tests/contracts/stdlib/layout.rv tests/contracts/stdlib/forms.rv
+	build/rustv1 test tests/contracts/stdlib/ui.rv
 	python3 tests/numeric.py
 	python3 tests/stream_traits.py
 	python3 tests/stats_numeric.py

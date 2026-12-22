@@ -2785,6 +2785,56 @@ Detect a keyboard repeat event from the platform during this update. To erase on
 
 Detect a key’s transition to the released state on this update. Check each frame to avoid missing the transition.
 
+## Edit a form in a window
+
+The [UI module](ui.md) owns interaction state. Lantern converts input and paints it. Click in the box or press Tab to focus it. Clear the name and press Enter to reveal the required-field warning. Turn on `text_input` for keyboard input and input methods.
+
+```rustv playground
+use lantern;
+use std forms;
+use std layout;
+use std ui;
+
+fn update(lantern.Frame page, lantern.Input e, ui.Panel old) -> result<option<ui.Panel>> {
+    if lantern.pressed(e,"Escape") { return ok(none()); }
+    let panel = lantern.panel_input(old,e)?;
+    let colors = lantern.panel_style(true);
+    let style = lantern.PanelStyle(colors.surface,colors.ink,colors.muted,
+        colors.border,colors.hover,0x8edeff,colors.on_accent,colors.warning,colors.selection);
+    lantern.clear(page,0x142633);
+    lantern.draw_panel(page,panel,style)?;
+    if ui.action(panel) == some("ok") {
+        print(forms.value(ui.model(panel),"name")?);
+    }
+    ok(some(panel))
+}
+
+fn main() -> result<unit> {
+    let form = forms.create([forms.required(forms.input("name","Name","Ada",28))])?;
+    let input = ui.control("name",layout.Rect(16,12,220,64));
+    let button = ui.submit("ok","Confirm",layout.Rect(16,86,220,32));
+    let mut window = lantern.window("Guest",252,134);
+    window.text_input = true;
+    lantern.run(window,ui.panel(form,[input,button])?,update)
+}
+```
+
+### `lantern.panel_input`
+
+Convert one frame of pointer, keyboard, committed text and clipboard input into a UI step. The pointer uses the release position for a click and the current sample for a drag. Tab or Shift+Tab changes focus. Enter accepts a field or activates a button. Escape clears focus. Ctrl or the platform command key enables word editing, selection and clipboard shortcuts. Paste inserts committed text. Cut removes selected text only after the clipboard accepts it.
+
+### `lantern.panel_style`
+
+Return a light or dark panel palette. Pass true for a dark background. Change colors on a mutable copy to match the rest of the app.
+
+### `lantern.PanelStyle`
+
+Build a palette from control background, text, secondary text, border, hover, accent, text on the accent, warning and selection colors in that order. Colors are RGB integers.
+
+### `lantern.draw_panel`
+
+Draw every control in order with the built-in comfortable face. Field bounds include the caption, input and a line for a hint or warning. Reserve at least 56 by 54 logical pixels for fields and 24 by 22 for buttons. Each side can be at most 8,192 with right and bottom edges at most 16,384. Use wider boxes for longer labels. Choice controls cycle forward when clicked, or backward on the left third. Text uses fixed-width scalar positions. For a custom font or complex shaping, pair `ui.step` with your own drawing and hit testing.
+
 ## Choose from a menu
 
 Use the arrows, W and S or a gamepad to move. Press Return or Space

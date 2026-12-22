@@ -502,6 +502,20 @@ fn main() -> result<unit> {
 
 This short timer resumes automatically. In Tea Break, `update` remembers a pause after `focus_lost` and waits for a fresh tap, Space, P or the south button. The example replay also tests losing and regaining focus between two frames.
 
+## Build a form with a live preview
+
+[Print Studio](../examples/lantern/print_studio.rv) uses the seven field types from [forms](api/forms.md). A [panel](api/ui.md) keeps a selection and a focused field. The [Lantern adapter](api/lantern.md#edit-a-form-in-a-window) handles input and draws the controls. The application draws a print proof from the same form on each frame.
+
+With a Lantern SDK, run `rustv run examples/lantern/print_studio.rv`. Change the ink set with a click near either end of its control. Drag the sun height or focus it and use the arrow keys. Use Tab and Shift+Tab to change fields. A missing title or invalid date prevents a save and focuses the first error. Revert restores the last saved edition. Save edition replaces the application's `edition` slot in the `rustv.print-studio` storage namespace. It contains the title, palette, settings, pickup date and notes in plain text.
+
+Export the app and its [sample input](../examples/lantern/print_studio.json) to a single local web page with the Lantern Web component.
+
+```sh
+rustv web --replay examples/lantern/print_studio.json examples/lantern/print_studio.rv -o print-studio.html
+```
+
+Choose **Watch example** under replays. Playback uses isolated storage and ends on a blue print with the title *Morning ferry*. To adapt the layout to a resizable native window, recompute rectangles on `event.resized`. Pass the old panel, its model and the new controls to `ui.replace` to keep focus and clamp the selection.
+
 ## Draw with touch or a pen
 
 [Turn the glass in Rose Window](index.html#play/rose). Drag with a mouse or finger, pinch to enlarge the flower and twist to rotate it. Press harder with a pen to widen the petals. On a laptop, choose **Replays → Watch example** to see a two-finger pinch and a pen stroke. [Read the example recording](tutorials/rose.json).

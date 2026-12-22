@@ -290,6 +290,30 @@ The clamped `int offset`, `int maximum`, half-open visible range `int first` to 
 
 The source `int index`, visible `layout.Rect bounds` and `int clipped` pixels to skip at the top of this item.
 
+### `ui.Role`
+
+Choose a form `Field`, ordinary `Action` button, validating `Submit` button or `Reset` button. Qualify the name as in `ui.Role::Field`.
+
+### `ui.Key`
+
+Keyboard commands `Idle`, `Tab`, `Enter`, `Escape`, `Space`, `Home`, `End`, `Left`, `Right`, `Up`, `Down`, `Backspace`, `Delete` and `All`. Use `ui.Key::All` to select the entire text.
+
+### `ui.Control`
+
+A control has `text name`, `ui.Role role`, `text caption` and `layout.Rect bounds`. A field reads its label and state from the form.
+
+### `ui.Event`
+
+A pointer sample has `bool pointer`, `bool inside`, `int x`, `int y`, `bool pressed`, `bool down`, `bool released` and optional scalar index `option<int> caret`. The same event can carry `ui.Key key`, modifiers `bool shift` and `bool word`, and `text committed` from the input method.
+
+### `ui.Panel`
+
+A [panel snapshot](api/ui.md) holds the form, controls, interaction state and one-step action. Use `ui.panel`.
+
+### `ui.Line`
+
+The visible `text value` begins at `int start` in the original value. Selection extends from `int left` to `int right`, exclusive. The optional `option<int> caret` is relative to the visible text. Positions count Unicode scalars.
+
 ### `neural.Network`
 
 A [dense predictor](api/neural.md) with validated widths, activation and finite parameters. Use `neural.initialize`, `neural.from_parameters` or `neural.decode`.
@@ -1779,6 +1803,10 @@ The initial configuration for `lantern.run`. Use `lantern.window` to set a title
 - **Input and sound** · `bool text_input` · `bool capture_mouse` · `bool audio` · `f32 volume`
 - **Desktop layout** · `bool adaptive` · `bool borderless` · `int min_width` · `int min_height`
 - **Drag and resize** · `int drag_width` · `int drag_height` · `int resize_border`
+
+### `lantern.PanelStyle`
+
+A [panel palette](api/lantern.md#edit-a-form-in-a-window) with RGB colors `int surface`, `int ink`, `int muted`, `int border`, `int hover`, `int accent`, `int on_accent`, `int warning` and `int selection`.
 
 ### `lantern.Menu`
 

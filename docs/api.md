@@ -186,6 +186,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`raster` · Decode, edit and encode images](api/raster.md)
 - [`resample` · Sample pixels and numeric signals](api/resample.md)
 - [`sdl` · Transform pixels, audio and byte buffers](api/sdl.md)
+- [`ui` · Build a point-and-click panel](api/ui.md)
 - [`wav` · Read and encode PCM audio](api/wav.md)
 
 ### System integration

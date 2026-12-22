@@ -14,7 +14,8 @@ const MINT = 0x95f5cc;
 
 struct Sea(nav.Terrain area, art.TileGrid tiles, art.Sprite chart, art.Sprite ferry);
 struct Voyage(grid.Cell at, list<grid.Cell> course, int index, f32 progress,
-    int fuel, list<grid.Cell> unlit, text notice);
+    int fuel, list<grid.Cell> unlit, text notice, option<nav.Route> closest,
+    option<grid.Cell> target, option<nav.Route> preview);
 
 fn channels() -> result<grid.Grid<int>> {
     let chart = [
@@ -41,7 +42,7 @@ fn channels() -> result<grid.Grid<int>> {
 
 fn start() -> Voyage {
     Voyage(grid.Cell(2, 6), list<grid.Cell>(), 0, 0.0, FUEL,
-        [grid.Cell(2, 1), grid.Cell(12, 1), grid.Cell(11, 6)], "")
+        [grid.Cell(2, 1), grid.Cell(12, 1), grid.Cell(11, 6)], "", none(), none(), none())
 }
 
 fn boat() -> result<art.Sprite> {
@@ -136,6 +137,9 @@ fn launch(mut Voyage s, nav.Route route) -> Voyage {
         s.course = route.cells;
         s.index = 1;
         s.fuel -= route.cost;
+        s.closest = none();
+        s.target = none();
+        s.preview = none();
         s.progress = 0.0;
         s.notice = "";
     }
@@ -202,15 +206,24 @@ fn frame(art.Frame page, art.Input e, Voyage previous, Sea sea) -> result<option
             }
         }
         let nearest = art.pressed(e, "Space");
-        let lights = nav.field(sea.area, s.unlit)?;
-        let mut route = nav.route(lights, s.at);
-        let stranded = option_unwrap_or(nav.distance(lights, s.at), ~0) > s.fuel;
-        if !nearest && !stranded {
+        // The chart, start and remaining lights stay fixed between voyages.
+        // Reuse both routes while the pointer stays in the same tile.
+        if is_none(s.closest) {
+            let lights = nav.field(sea.area, s.unlit)?;
+            s.closest = nav.route(lights, s.at);
+        }
+        let closest = option_ok_or(s.closest, "no reachable light")?;
+        let mut route = s.closest;
+        if !nearest && closest.cost <= s.fuel {
             if let some(dest) = target {
-                route = nav.astar(sea.area, s.at, dest)?;
+                if s.target != target {
+                    s.target = target;
+                    s.preview = nav.astar(sea.area, s.at, dest)?;
+                }
+                route = s.preview;
             }
         }
-        if stranded {
+        if closest.cost > s.fuel {
             s.notice = "OUT OF RANGE!  R TO RESTART";
         } else if let some(plan) = route {
             price = plan.cost;

@@ -16,7 +16,7 @@ GROUPS = {
                       "regex", "stats", "syntax", "text", "toml", "unicode", "uuid", "xml"],
     "Files and commands": ["archive", "cli", "docopt", "env", "fs", "glob", "io", "process", "storage", "streams", "terminal"],
     "Network and repositories": ["git", "http", "lfs", "net", "url"],
-    "Graphics and sound": ["audio", "color", "engine", "geo", "lantern", "layout", "music", "pcm", "qr", "raster", "resample", "sdl", "wav"],
+    "Graphics and sound": ["audio", "color", "engine", "geo", "lantern", "layout", "music", "pcm", "qr", "raster", "resample", "sdl", "ui", "wav"],
     "System integration": ["desktop", "document", "native", "service", "system", "vault"],
 }
 for package, category in GUIDES.items():

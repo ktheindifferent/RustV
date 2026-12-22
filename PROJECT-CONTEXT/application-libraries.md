@@ -14,7 +14,7 @@ Run `make compiler build/rustv2`, `python3 tools/contracts.py stdlib.tensor stdl
 
 `core/navigation.rv` indexes a heap by cell so a better route can move an existing entry up. A* and multi-goal fields search backwards. Charge the cost of the cell the actor enters on the forward journey. The forward budget search charges its neighbor instead. Sight lines compare rational crossing times and test both side cells at a corner. Clearance is a horizontal and vertical pass over the wall mask, including the exterior.
 
-Run `python3 tools/contracts.py stdlib.navigation` to compare both searches to repeated forward relaxation on generated boards. With the [Lantern SDK](lantern.md), run `build/lantern-local/rustv1 test examples/lantern/night_ferry.rv`. Set `RUSTV_LANTERN_REPLAY=examples/lantern/night_ferry.json` and `RUSTV_LANTERN_PREVIEW_FILE=build/voyage.png` when running the example with a fresh preview path. The replay should print `Harbor lit` with 48 fuel left.
+Run `python3 tools/contracts.py stdlib.navigation` to compare both searches to repeated forward relaxation on generated boards. With the [Lantern SDK](lantern.md), run `build/lantern-local/rustv1 test examples/lantern/night_ferry.rv`. Set `RUSTV_LANTERN_REPLAY=examples/lantern/night_ferry.json` and `RUSTV_LANTERN_PREVIEW_FILE=build/voyage.png` when running the example with a fresh preview path. The replay should print `Harbor lit` with 48 fuel left. Cache the closest route between voyages and the pointer route while a tile stays selected. Re-running both searches on every idle frame can dominate the interpreted replay.
 
 ## Forms and layout
 
@@ -23,3 +23,11 @@ Run `python3 tools/contracts.py stdlib.navigation` to compare both searches to r
 `core/layout.rv` uses half-open rectangles and checked extents. Track allocation removes saturated tracks before rounding cumulative proportional shares. This gives the last flexible track any remaining pixel without exceeding its cap. Virtual scrolling clips first and last rows without allocating the full list.
 
 Run `python3 tools/contracts.py stdlib.forms stdlib.layout` for malformed submissions, dates, whole-number extremes, 400 generated track sets and per-pixel scroll hits. Run `make docs && node tests/docs_api.cjs` to exercise the same guides in the playground. For character scans in interpreted helpers use `text.codepoints`. The worker lacks the core byte-at-offset call.
+
+## Interactive panels
+
+`core/ui.rv` is a value-based state machine. Store keyboard focus and pointer capture separately. A button requires both edges over the same control. Disabled controls block hits and skip traversal. A change of model or geometry preserves focus by name and cancels capture. Text offsets are scalar indices. Multiplication for stepped sliders uses `math.mul_div` and the low word of the exact remainder to round even at the full unsigned range.
+
+`native/lantern/panel.rv` shares geometry between drawing and hit testing. It uses the comfortable bitmap face at seven logical pixels per scalar, an 18-pixel line, a nine-pixel horizontal inset and nine-pixel endpoint padding for slider thumbs. Mouse clicks use release coordinates. Immediate actions live for one step. Pass changed models back through `ui.replace`. Windowed and browser inputs are normalized before calling `ui.step`.
+
+Run `python3 tools/contracts.py stdlib.ui`. Build the [Lantern SDK](lantern.md), test `examples/lantern/print_studio.rv`, then run it with `RUSTV_LANTERN_REPLAY=examples/lantern/print_studio.json` and a fresh `RUSTV_LANTERN_PREVIEW_FILE`. Expect `Saved Morning ferry / 12 prints` in isolated storage. Use the [web export](../docs/lantern.md#build-a-form-with-a-live-preview) to check the same recording. Rebuild the frontend before regenerating capabilities when a new helper imports a new standard module.

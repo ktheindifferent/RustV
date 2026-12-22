@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std ui;
+use std layout as l;
+use std forms as f;
+use std editing;
+
+fn ui_fixture() -> result<ui.Panel> {
+    let model = f.create([
+        f.required(f.input("name", "Name", "", 12)),
+        f.toggle("notify", "Notify", true),
+        f.slider("level", "Level", 20, 0, 100, 10),
+        f.choice("mode", "Mode", "", [("a", "A"), ("b", "B")]),
+        f.integer("count", "Count", 1, 1, 3),
+        f.memo("memo", "Memo", "", 100)
+    ])?;
+    let mut items = ui.fields(model, l.rows(l.Rect(10, 10, 101, 120), [l.fixed(20); 6], 0)?)?;
+    push(items, ui.button("help", "Help", l.Rect(10, 140, 30, 20)));
+    push(items, ui.reset("cancel", "Reset", l.Rect(42, 140, 30, 20)));
+    push(items, ui.submit("ok", "OK", l.Rect(74, 140, 30, 20)));
+    ui.panel(model, items)
+}
+
+fn test_ui_focus_and_commit() -> result<unit> {
+    let start = ui_fixture()?;
+    let tab = ui.key(ui.Key::Tab);
+    let mut back = tab;
+    back.shift = true;
+    let enter = ui.key(ui.Key::Enter);
+    let mut p = ui.step(start, back)?;
+    if ui.focused(p) != some("ok") || is_some(ui.focused(start)) {
+        return err("reverse tab");
+    }
+    p = ui.step(p, enter)?;
+    if is_some(ui.action(p)) || ui.focused(p) != some("name") ||
+        is_none(f.message(ui.model(p), "name")) {
+        return err("invalid focus");
+    }
+    p = ui.step(p, ui.typing("Ava"))?;
+    p = ui.step(p, enter)?;
+    if ui.action(p) != some("ok") || f.value(ui.model(p), "name")? != "Ava" {
+        return err("default action");
+    }
+    p = ui.step(p, tab)?;
+    if is_some(ui.action(p)) || ui.focused(p) != some("notify") {
+        return err("one action");
+    }
+    p = ui.step(p, ui.key(ui.Key::Space))?;
+    if f.checked(ui.model(p), "notify")? {
+        return err("toggle");
+    }
+    let data = f.enable(ui.model(p), "notify", false)?;
+    p = ui.replace(p, data, ui.controls(p))?;
+    if is_some(ui.focused(p)) || is_ok(ui.focus(p, some("notify"))) ||
+        is_some(ui.hit(p, 15, 32)) {
+        return err("disabled control");
+    }
+    p = ui.step(ui.step(p, tab)?, tab)?;
+    if ui.focused(p) != some("level") {
+        return err("skip disabled");
+    }
+    p = ui.step(p, ui.key(ui.Key::Escape))?;
+    if is_some(ui.focused(p)) || is_ok(ui.focus(p, some("oops"))) {
+        return err("unfocus");
+    }
+    if is_ok(ui.panel(data, list<ui.Control>())) || is_ok(ui.fields(data, list<l.Rect>())) ||
+        is_ok(ui.panel(f.create(list<f.Field>())?, [ui.control("ghost", l.Rect(0, 0, 1, 1))])) {
+        return err("schema mismatch");
+    }
+    ok(())
+}
+
+fn test_ui_pointer_and_choices() -> result<unit> {
+    let mut p = ui_fixture()?;
+    p = ui.step(p, ui.pointer(15, 145, true, true, false))?;
+    if ui.captured(p) != some("help") || ui.hovered(p) != some("help") ||
+        is_some(ui.action(p)) {
+        return err("press");
+    }
+    p = ui.step(p, ui.pointer(80, 145, false, false, true))?;
+    if is_some(ui.captured(p)) || is_some(ui.action(p)) {
+        return err("release outside");
+    }
+    p = ui.step(p, ui.pointer(30, 145, true, false, true))?;
+    if ui.action(p) != some("help") {
+        return err("tap");
+    }
+    p = ui.step(p, ui.pointer(65, 58, true, true, false))?;
+    if f.number(ui.model(p), "level")? != 60 || ui.slider_position(p, "level")? != 60 {
+        return err("midpoint rounding");
+    }
+    p = ui.step(p, ui.pointer(500, 200, false, true, false))?;
+    if ui.captured(p) != some("level") || f.number(ui.model(p), "level")? != 100 ||
+        is_some(ui.hovered(p)) {
+        return err("outside drag");
+    }
+    p = ui.step(p, ui.pointer(0, 0, false, false, true))?;
+    if f.number(ui.model(p), "level")? != 0 || is_some(ui.captured(p)) {
+        return err("release slider");
+    }
+    p = ui.step(p, ui.key(ui.Key::End))?;
+    p = ui.step(p, ui.key(ui.Key::Left))?;
+    if ui.slider_position(p, "level")? != 90 {
+        return err("keyboard slider");
+    }
+    p = ui.step(p, ui.pointer(89, 80, true, false, true))?;
+    if f.value(ui.model(p), "mode")? != "a" {
+        return err("choose first");
+    }
+    p = ui.step(p, ui.key(ui.Key::Down))?;
+    if f.value(ui.model(p), "mode")? != "b" {
+        return err("choose second");
+    }
+    p = ui.step(p, ui.key(ui.Key::Right))?;
+    if f.value(ui.model(p), "mode")? != "" {
+        return err("optional choice");
+    }
+    p = ui.step(p, ui.pointer(12, 80, true, false, true))?;
+    if f.value(ui.model(p), "mode")? != "b" {
+        return err("reverse choice");
+    }
+    p = ui.focus(p, some("count"))?;
+    for _ in 0..8 {
+        p = ui.step(p, ui.key(ui.Key::Up))?;
+    }
+    if f.number(ui.model(p), "count")? != 3 {
+        return err("count clamp");
+    }
+    p = ui.step(p, ui.pointer(48, 150, true, false, true))?;
+    if ui.action(p) != some("cancel") || f.dirty(ui.model(p)) {
+        return err("reset");
+    }
+    let extreme = f.create([f.slider("value", "Unsigned", 0, 0, ~0, 1)])?;
+    let wide = ui.panel(extreme, [ui.control("value", l.Rect(0, 0, ~0, 10))])?;
+    for x in [0, 1, 2, ~0 / 2, ~0 - 2, ~0 - 1] {
+        let moved = ui.step(wide, ui.pointer(x, 2, true, false, true))?;
+        if ui.slider_position(moved, "value")? != x {
+            return err("slider precision");
+        }
+    }
+    ok(())
+}
+
+fn test_ui_selection() -> result<unit> {
+    let mut p = ui.focus(ui_fixture()?, some("name"))?;
+    p = ui.step(p, ui.typing("Joë 🦀"))?;
+    let short = ui.lines(p, "name", 3, 1)?;
+    if short[0].value != "ë 🦀" || short[0].start != 2 || short[0].caret != some(3) ||
+        ui.line_index(short, 1, 0) != some(3) || ui.line_index(short, 0, 9) != some(5) {
+        return err("horizontal scrolling");
+    }
+    let mut down = ui.pointer(14, 19, true, true, false);
+    down.caret = some(1);
+    p = ui.step(p, down)?;
+    let mut release = ui.pointer(48, 19, false, false, true);
+    release.caret = some(4);
+    p = ui.step(p, release)?;
+    let selected = option_ok_or(ui.selection(p), "not selected")?;
+    let line = ui.lines(p, "name", 10, 1)?[0];
+    if editing.selected(selected) != "oë " || line.left != 1 || line.right != 4 {
+        return err("drag selection");
+    }
+    p = ui.step(p, ui.typing("u"))?;
+    if f.value(ui.model(p), "name")? != "Ju🦀" {
+        return err("replace selection");
+    }
+    p = ui.step(p, ui.key(ui.Key::All))?;
+    p = ui.step(p, ui.typing("this is a long name"))?;
+    if f.value(ui.model(p), "name")? != "this is a lo" {
+        return err("length limit");
+    }
+    let mut erase = ui.key(ui.Key::Backspace);
+    erase.word = true;
+    p = ui.step(p, erase)?;
+    if f.value(ui.model(p), "name")? != "this is a " {
+        return err("word deletion");
+    }
+    p = ui.focus(p, some("memo"))?;
+    p = ui.step(p, ui.typing("ab\r\n12345"))?;
+    p = ui.step(p, ui.key(ui.Key::Enter))?;
+    p = ui.step(p, ui.typing("😄X"))?;
+    let visible = ui.lines(p, "memo", 3, 2)?;
+    if list_len(visible) != 2 || visible[0].value != "45" || visible[1].value != "😄X" ||
+        visible[1].caret != some(2) || visible[1].start != 9 {
+        return err("memo wraps");
+    }
+    p = ui.step(p, ui.key(ui.Key::Up))?;
+    if option_ok_or(ui.selection(p), "missing")?.caret != 5 {
+        return err("move up");
+    }
+    p = ui.step(p, ui.key(ui.Key::Down))?;
+    if option_ok_or(ui.selection(p), "missing")?.caret != 11 {
+        return err("move down");
+    }
+    p = ui.focus(p, none())?;
+    if is_some(ui.selection(p)) || is_ok(ui.lines(p, "memo", 0, 1)) ||
+        is_ok(ui.lines(p, "level", 1, 1)) {
+        return err("invalid view");
+    }
+    ok(())
+}

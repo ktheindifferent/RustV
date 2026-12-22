@@ -51,6 +51,7 @@ pub mod iter;
 pub mod uuid;
 pub mod math;
 pub mod matrix;
+pub mod ui;
 pub mod layout;
 pub mod forms;
 pub mod navigation;

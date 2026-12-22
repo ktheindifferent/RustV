@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A real form with a live print preview and a versioned local save.
+// Set RUSTV_LANTERN_REPLAY to the matching JSON for an isolated session.
+use lantern as art;
+use std forms as f;
+use std layout as l;
+use std ui;
+use std storage;
+use std json;
+use std math;
+use std text;
+
+const APP = "rustv.print-studio";
+
+json struct Edition(text title, text palette, int height, bool border, int copies, text day, text note);
+struct Studio(ui.Panel panel, bool dark, text status);
+copy struct Inks(int sky, int sun, int far, int hill, int water, int dark, int light);
+
+fn schema() -> result<f.Form> {
+    f.create([
+        f.required(f.input("title", "Print title", "After the tide", 18)),
+        f.required(f.choice("palette", "Ink set", "coast", [("coast", "Coral coast"),
+            ("lagoon", "Blue lagoon"), ("pine", "Pine grove")])),
+        f.toggle("border", "Paper border", true),
+        f.slider("sun", "Sun height", 55, 0, 100, 5),
+        f.integer("copies", "Prints", 5, 1, 99),
+        f.date("day", "Pickup date", ""),
+        f.memo("note", "Notes", "Heavyweight matte paper", 120)
+    ])
+}
+
+fn controls(f.Form data) -> result<list<ui.Control>> {
+    let rows = l.rows(l.Rect(380, 94, 388, 344), [l.fixed(62), l.fixed(62), l.fixed(62),
+        l.fixed(62), l.flex(70, 1)], 4)?;
+    let top = l.columns(rows[1], [l.flex(60, 3), l.flex(60, 2)], 16)?;
+    let mid = l.columns(rows[3], [l.flex(60, 2), l.flex(60, 3)], 16)?;
+    let mut items = ui.fields(data, [rows[0], top[0], top[1], rows[2], mid[0], mid[1], rows[4]])?;
+    let actions = l.columns(l.Rect(380, 451, 388, 38), [l.fixed(108), l.flex(50, 1), l.fixed(142)], 10)?;
+    push(items, ui.button("color", "Light / dark", actions[0]));
+    push(items, ui.reset("reset", "Revert", actions[1]));
+    push(items, ui.submit("save", "Save edition", actions[2]));
+    ok(items)
+}
+
+fn encode_design(f.Form current) -> result<text> {
+    if !f.valid(current) {
+        return err("correct the marked fields");
+    }
+    let data = Edition(f.value(current, "title")?, f.value(current, "palette")?,
+        f.number(current, "sun")?, f.checked(current, "border")?, f.number(current, "copies")?,
+        f.value(current, "day")?, f.value(current, "note")?);
+    json.encode_record(data)
+}
+
+fn decode_design(text source) -> result<f.Form> {
+    let old: Edition = json.decode(source)?;
+    let data = f.bind(schema()?, [("title", old.title), ("palette", old.palette),
+        ("sun", int_text(old.height)), ("border", if old.border {
+        "1"
+    } else {
+        "0"
+    }),
+        ("copies", int_text(old.copies)), ("day", old.day), ("note", old.note)]);
+    f.commit(data?)
+}
+
+fn initial() -> result<Studio> {
+    let mut model = schema()?;
+    let mut message = "Ready";
+    if let some(save) = storage.load_versioned(APP, "edition", 1)? {
+        model = decode_design(save.data)?;
+        message = "Opened local edition";
+    }
+    ok(Studio(ui.panel(model, controls(model)?)?, false, message))
+}
+
+fn palette(text name) -> Inks {
+    if name == "lagoon" {
+        return Inks(0xb6dedd, 0xffe19f, 0x6dbdc4, 0x32719a, 0x3386ac, 0x122b51, 0xebf4e9);
+    }
+    if name == "pine" {
+        return Inks(0xffdeb0, 0xf48455, 0x8bb395, 0x267466, 0x4b9681, 0x123c40, 0xfff2ce);
+    }
+    Inks(0xf6be99, 0xf65e40, 0xcd8580, 0x804c60, 0x207e85, 0x153e4b, 0xffefd0)
+}
+
+fn bird(art.Frame page, f32 x, f32 y, int color) -> result<unit> {
+    art.line_thick(page, x - 6.0, y - 3.0, x, y, 1.4, color)?;
+    art.line_thick(page, x, y, x + 6.0, y - 4.0, 1.4, color)
+}
+
+fn poster(art.Frame page, f.Form model) -> result<unit> {
+    let c = palette(f.value(model, "palette")?);
+    let x = 60.0;
+    let y = 110.0;
+    art.rect(page, x, y, 236, 234, c.sky)?;
+    let elevation = math.from_int(f.number(model, "sun")?);
+    let sun = y + 120.0 - elevation * 0.75;
+    art.circle(page, x + 151.0, sun, 40.0, c.sun)?;
+    for i in 0..3 {
+        let base = y + 47.0 + math.from_int(i) * 10.0;
+        art.rect(page, x + 24.0 + math.from_int(i) * 12.0, base, 42 - i * 8, 2, c.light)?;
+    }
+    bird(page, x + 169.0, y + 29.0, c.dark)?;
+    bird(page, x + 195.0, y + 41.0, c.dark)?;
+    bird(page, x + 200.0, y + 19.0, c.dark)?;
+    let horizon = y + 133.0;
+    for i in 0..236 {
+        let a = math.from_int(i);
+        let h = math.saturating_int(33.0 + 17.0 * math.sin(a * 0.035) + 5.0 * math.sin(a * 0.075));
+        let hill = math.saturating_int(21.0 + 18.0 * math.sin(a * 0.027 + 1.0));
+        art.rect(page, x + a, horizon - math.from_int(h), 1, h, c.far)?;
+        art.rect(page, x + a, horizon - math.from_int(hill), 1, hill, c.hill)?;
+    }
+    art.rect(page, x, horizon, 236, 101, c.water)?;
+    for i in 0..44 {
+        let sea = horizon + 5.0 + math.from_int(i * 17 % 94);
+        let offset = math.from_int(i * 71 % 211);
+        art.rect(page, x + offset, sea, 4 + i % 15, 1, if i % 4 == 0 {
+            c.light
+        } else {
+            c.dark
+        })?;
+    }
+    for i in 0..15 {
+        let w = 44 - i * 2;
+        let at = x + 151.0 - math.from_int(w) / 2.0 + math.sin(math.from_int(i) * 2.0) * 8.0;
+        art.rect(page, at, horizon + math.from_int(i * 4), w, if i % 3 == 0 {
+            3
+        } else {
+            1
+        }, c.light)?;
+    }
+    // A little headland and a striped signal tower.
+    art.triangle(page, art.Vec2(x, horizon + 2.0), art.Vec2(x + 81.0, horizon - 9.0),
+        art.Vec2(x + 129.0, horizon + 29.0), c.dark)?;
+    art.triangle(page, art.Vec2(x, horizon), art.Vec2(x + 130.0, horizon + 29.0),
+        art.Vec2(x, horizon + 29.0), c.dark)?;
+    let tower = x + 69.0;
+    for i in 0..54 {
+        let wide = 6 + i / 10;
+        art.rect(page, tower - math.from_int(wide), horizon - 61.0 + math.from_int(i),
+            2 * wide, 1, if i / 10 % 2 == 0 {
+            c.light
+        } else {
+            c.sun
+        })?;
+    }
+    art.rect(page, tower - 4.0, horizon - 17.0, 8, 11, c.dark)?;
+    art.rect(page, tower - 7.0, horizon - 72.0, 14, 12, c.dark)?;
+    art.rect(page, tower - 4.0, horizon - 70.0, 8, 7, c.light)?;
+    art.rect(page, tower - 10.0, horizon - 63.0, 20, 3, c.dark)?;
+    art.triangle(page, art.Vec2(tower - 10.0, horizon - 72.0), art.Vec2(tower, horizon - 80.0),
+        art.Vec2(tower + 10.0, horizon - 72.0), c.dark)?;
+    if f.checked(model, "border")? {
+        art.rounded_outline(page, x + 6.0, y + 6.0, 224, 222, 0, c.light)?;
+    }
+    let title = f.value(model, "title")?;
+    let mut title_style = art.typeface("comfortable", 1);
+    title_style.letter_spacing = 2;
+    title_style.width = 236;
+    title_style.align = "center";
+    art.label(page, x, y + 250.0, title, c.dark, title_style)?;
+    art.rect(page, x + 92.0, y + 278.0, 52, 1, c.hill)?;
+    let mut small = art.typeface("ui", 1);
+    small.align = "center";
+    small.width = 236;
+    art.label(page, x, y + 287.0, "STUDIO    /    COASTAL SERIES", c.hill, small)
+}
+
+fn frame(art.Frame page, art.Input event, Studio old) -> result<option<Studio>> {
+    let mut p = art.panel_input(old.panel, event)?;
+    let mut dark = old.dark;
+    let mut message = old.status;
+    if let some(action) = ui.action(p) {
+        if action == "color" {
+            dark = !dark;
+        }
+        if action == "reset" {
+            message = "Restored saved values";
+        }
+        if action == "save" {
+            let current = ui.model(p);
+            let payload = encode_design(current)?;
+            match storage.save_versioned(APP, "edition", 1, payload) {
+                ok(_) {
+                    p = ui.replace(p, f.commit(current)?, ui.controls(p))?;
+                    message = if storage.persistent() {
+                        "Saved locally"
+                    } else {
+                        "Saved for this session"
+                    };
+                    print(f"Saved {f.value(current,"title")?} / {f.number(current,"copies")?} prints");
+                }
+                err(_) {
+                    message = "Unable to save this edition";
+                }
+            }
+        }
+    }
+    let style = art.panel_style(dark);
+    let form = ui.model(p);
+    let stage = if dark {
+        0x19232a
+    } else {
+        0xe0e9e6
+    };
+    art.clear(page, if dark {
+        0x12212c
+    } else {
+        0xf8f8f5
+    });
+    art.rect(page, 0.0, 0.0, 352, 520, stage)?;
+    art.circle(page, 43.0, 38.0, 13.0, style.accent)?;
+    art.rect(page, 39.0, 29.0, 8, 18, stage)?;
+    art.text(page, 68.0, 31.0, 2, "PRINT STUDIO", style.ink)?;
+    art.rounded_rect(page, 45.0, 97.0, 272, 338, 3, if dark {
+        0x101920
+    } else {
+        0xc1d2cd
+    })?;
+    art.rect(page, 42.0, 92.0, 272, 336, 0xfffdf4)?;
+    poster(page, form)?;
+    let text_style = art.typeface("comfortable", 1);
+    let series = f.value(form, "copies")?;
+    art.label(page, 43.0, 455.0, f"PROOF    /    {series} COPIES", style.ink, text_style)?;
+    art.label(page, 43.0, 475.0, "COASTAL SERIES    /    01", style.muted, text_style)?;
+    art.text(page, 380.0, 31.0, 2, "NEW EDITION", style.ink)?;
+    let state = if text_contains(message, "Unable") {
+        message
+    } else if f.dirty(form) {
+        "Unsaved changes"
+    } else {
+        message
+    };
+    art.label(page, 380.0, 59.0, state, style.muted, text_style)?;
+    art.draw_panel(page, p, style)?;
+    ok(some(Studio(p, dark, message)))
+}
+
+fn test_print_studio_round_trip() -> result<unit> {
+    let data = f.edit(schema()?, "title", "Café")?;
+    let next = decode_design(encode_design(data)?)?;
+    if f.value(next, "title")? != "Café" || f.dirty(next) || is_ok(decode_design("{}")) {
+        return err("invalid design");
+    }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let mut window = art.window("Print Studio", 800, 520);
+    window.fps = 30;
+    window.scale = 1;
+    window.text_input = true;
+    art.run(window, initial()?, frame)
+}

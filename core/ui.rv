@@ -1,0 +1,717 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A panel owns focus, pointer capture and the selection. Every step is a
+// value transformation and can be replayed without a window or clock.
+use std forms;
+use std editing;
+use std layout;
+use std math;
+use std text;
+
+copy enum Role {
+    Field, Action, Submit, Reset
+}
+copy enum Key {
+    Idle, Tab, Enter, Escape, Space, Home, End, Left, Right,
+    Up, Down, Backspace, Delete, All
+}
+
+eq struct Control(text name, Role role, text caption, layout.Rect bounds);
+eq struct Event(bool pointer, bool inside, int x, int y, bool pressed, bool down,
+    bool released, option<int> caret, Key key, bool shift, bool word, text committed);
+eq struct Panel(private forms.Form data, private list<Control> items,
+    private map<text, int> index, private text focus, private text hover,
+    private text capture, private int anchor, private int caret, private text action);
+eq struct Line(text value, int start, int left, int right, option<int> caret);
+
+fn control(text name, layout.Rect bounds) -> Control {
+    Control(name, Role::Field, "", bounds)
+}
+
+fn fields(forms.Form data, list<layout.Rect> boxes) -> result<list<Control>> {
+    let schema = forms.fields(data);
+    if list_len(boxes) != list_len(schema) {
+        return err("one rectangle per field required");
+    }
+    ok([for i, f in schema {
+        control(f.name, boxes[i])
+    }])
+}
+
+fn button(text name, text caption, layout.Rect bounds) -> Control {
+    Control(name, Role::Action, caption, bounds)
+}
+
+fn submit(text name, text caption, layout.Rect bounds) -> Control {
+    Control(name, Role::Submit, caption, bounds)
+}
+
+fn reset(text name, text caption, layout.Rect bounds) -> Control {
+    Control(name, Role::Reset, caption, bounds)
+}
+
+fn panel(forms.Form data, list<Control> items) -> result<Panel> {
+    let mut index = map<text, int>();
+    let mut default_button = false;
+    for i, item in items {
+        let r = item.bounds;
+        if !layout.valid(r) || r.width == 0 || r.height == 0 {
+            return err("invalid control bounds");
+        }
+        if text.trim(item.name) == "" || map_contains(index, item.name) {
+            return err("empty or duplicate control name");
+        }
+        if (item.role == Role::Field) != is_some(forms.field(data, item.name)) {
+            return err(f"control does not match schema {item.name}");
+        }
+        if item.role == Role::Submit {
+            if default_button {
+                return err("only one default submit button is allowed");
+            }
+            default_button = true;
+        }
+        if item.role != Role::Field && text.trim(item.caption) == "" {
+            return err("a button needs a caption");
+        }
+        put(index, item.name, i);
+    }
+    for f in forms.fields(data) {
+        if !map_contains(index, f.name) {
+            return err(f"missing control for {f.name}");
+        }
+    }
+    ok(Panel(data, items, index, "", "", "", 0, 0, ""))
+}
+
+fn model(Panel p) -> forms.Form {
+    p.data
+}
+fn controls(Panel p) -> list<Control> {
+    p.items
+}
+
+fn _name(text value) -> option<text> {
+    if value == "" {
+        none()
+    } else {
+        some(value)
+    }
+}
+
+fn focused(Panel p) -> option<text> {
+    _name(p.focus)
+}
+fn hovered(Panel p) -> option<text> {
+    _name(p.hover)
+}
+fn captured(Panel p) -> option<text> {
+    _name(p.capture)
+}
+fn action(Panel p) -> option<text> {
+    _name(p.action)
+}
+
+fn _active(Panel p, Control item) -> bool {
+    item.role != Role::Field || forms.enabled(p.data, item.name)
+}
+
+fn _item(Panel p, text name) -> option<Control> {
+    some(p.items[map_get(p.index, name)?])
+}
+
+fn hit(Panel p, int x, int y) -> option<text> {
+    let mut i = list_len(p.items);
+    while i > 0 {
+        i -= 1;
+        let item = p.items[i];
+        if layout.contains(item.bounds, x, y) {
+            if !_active(p, item) {
+                return none();
+            }
+            return some(item.name);
+        }
+    }
+    none()
+}
+
+fn _editable(forms.Kind kind) -> bool {
+    kind == forms.Kind::Input || kind == forms.Kind::Memo ||
+        kind == forms.Kind::Integer || kind == forms.Kind::Date
+}
+
+fn selection(Panel p) -> option<editing.Line> {
+    let field = forms.field(p.data, p.focus)?;
+    if !_editable(field.kind) {
+        return none();
+    }
+    let ok(value) = forms.value(p.data, p.focus) else {
+        return none();
+    };
+    some(editing.select(value, p.anchor, p.caret))
+}
+
+fn _focus(mut Panel p, text name) -> result<Panel> {
+    if name == p.focus {
+        return ok(p);
+    }
+    if forms.enabled(p.data, p.focus) {
+        p.data = forms.touch(p.data, p.focus)?;
+    }
+    p.focus = name;
+    p.anchor = 0;
+    p.caret = 0;
+    if let some(line) = selection(p) {
+        p.caret = text.char_count(line.value);
+        p.anchor = p.caret;
+    }
+    ok(p)
+}
+
+fn focus(mut Panel p, option<text> target) -> result<Panel> {
+    p.capture = "";
+    p.action = "";
+    let some(name) = target else {
+        return _focus(p, "");
+    };
+    let item = option_ok_or(_item(p, name), "unknown focus target")?;
+    if !_active(p, item) {
+        return err("cannot focus a disabled control");
+    }
+    _focus(p, name)
+}
+
+fn replace(Panel previous, forms.Form data, list<Control> items) -> result<Panel> {
+    let mut p = panel(data, items)?;
+    if let some(item) = _item(p, previous.focus) {
+        if _active(p, item) {
+            p.focus = item.name;
+            if let some(line) = selection(p) {
+                let clipped = editing.select(line.value, previous.anchor, previous.caret);
+                p.anchor = clipped.anchor;
+                p.caret = clipped.caret;
+            }
+        }
+    }
+    ok(p)
+}
+
+fn _traverse(Panel p, bool backwards) -> result<Panel> {
+    let n = list_len(p.items);
+    if n == 0 {
+        return ok(p);
+    }
+    let mut i = option_unwrap_or(map_get(p.index, p.focus), if backwards {
+        0
+    } else {
+        n - 1
+    });
+    for _ in 0..n {
+        i = if backwards {
+            (i + n - 1) % n
+        } else {
+            (i + 1) % n
+        };
+        if _active(p, p.items[i]) {
+            return _focus(p, p.items[i].name);
+        }
+    }
+    _focus(p, "")
+}
+
+fn pointer(int x, int y, bool pressed, bool down, bool released) -> Event {
+    Event(true, true, x, y, pressed, down, released, none(), Key::Idle, false, false, "")
+}
+
+fn key(Key code) -> Event {
+    Event(false, false, 0, 0, false, false, false, none(), code, false, false, "")
+}
+
+fn typing(text committed) -> Event {
+    let mut event = key(Key::Idle);
+    event.committed = committed;
+    event
+}
+
+fn _move_choice(mut Panel p, forms.Field f, bool backwards, bool extreme) -> result<Panel> {
+    let current = forms.value(p.data, f.name)?;
+    let n = list_len(f.choices);
+    let mut found = n;
+    for i, (value, _) in f.choices {
+        if value == current {
+            found = i;
+            break;
+        }
+    }
+    let next = if extreme {
+        if backwards {
+            0
+        } else {
+            n - 1
+        }
+    } else if found == n {
+        if backwards {
+            n - 1
+        } else {
+            0
+        }
+    } else if backwards {
+        if found == 0 && !f.required {
+            n
+        } else {
+            (found + n - 1) % n
+        }
+    } else {
+        if found == n - 1 && !f.required {
+            n
+        } else {
+            (found + 1) % n
+        }
+    };
+    p.data = forms.edit(p.data, f.name, if next == n {
+        ""
+    } else {
+        f.choices[next].0
+    })?;
+    ok(p)
+}
+
+fn _number(mut Panel p, forms.Field f, bool decrease, bool extreme) -> result<Panel> {
+    let mut n = f.minimum;
+    if let ok(actual) = forms.number(p.data, f.name) {
+        n = actual;
+    }
+    if extreme {
+        n = if decrease {
+            f.minimum
+        } else {
+            f.maximum
+        };
+    }
+    else if decrease && n - f.minimum >= f.step {
+        n -= f.step;
+    }
+    else if !decrease && f.maximum - n >= f.step {
+        n += f.step;
+    }
+    p.data = forms.edit(p.data, f.name, int_text(n))?;
+    if f.kind == forms.Kind::Integer {
+        p.caret = text.char_count(int_text(n));
+        p.anchor = p.caret;
+    }
+    ok(p)
+}
+
+// Both products may exceed 64 bits. Their difference is the remainder,
+// which fits in one word. Round midpoint ties toward the larger value.
+fn _scale(int value, int across, int divisor) -> int {
+    if divisor == 0 {
+        return 0;
+    }
+    let q = option_unwrap_or(math.mul_div(value, across, divisor), 0);
+    let rest = math.wrapping_sub(math.wrapping_mul(value, across), math.wrapping_mul(q, divisor));
+    if rest >= divisor - divisor / 2 {
+        return q + 1;
+    }
+    q
+}
+
+fn _slide(mut Panel p, Control item, forms.Field f, int x) -> result<Panel> {
+    let box = item.bounds;
+    let span = box.width - 1;
+    let pos = if x <= box.x {
+        0
+    } else if x - box.x > span {
+        span
+    } else {
+        x - box.x
+    };
+    let steps = (f.maximum - f.minimum) / f.step;
+    let slot = _scale(pos, steps, span);
+    p.data = forms.edit(p.data, f.name, int_text(f.minimum + slot * f.step))?;
+    ok(p)
+}
+
+fn slider_position(Panel p, text name) -> result<int> {
+    let f = option_ok_or(forms.field(p.data, name), "unknown slider")?;
+    if f.kind != forms.Kind::Slider {
+        return err("expected a slider");
+    }
+    let item = option_ok_or(_item(p, name), "unknown slider")?;
+    let n = forms.number(p.data, name)?;
+    let span = item.bounds.width - 1;
+    ok(_scale(n - f.minimum, span, f.maximum - f.minimum))
+}
+
+fn _activate(mut Panel p, Control item, bool backwards) -> result<Panel> {
+    if item.role == Role::Field {
+        let f = option_ok_or(forms.field(p.data, item.name), "missing field")?;
+        if f.kind == forms.Kind::Toggle {
+            let old = forms.value(p.data, item.name)?;
+            p.data = forms.edit(p.data, item.name, if old == "1" {
+                "0"
+            } else {
+                "1"
+            })?;
+        } else if f.kind == forms.Kind::Choice {
+            return _move_choice(p, f, backwards, false);
+        }
+    } else {
+        if item.role == Role::Submit {
+            p.data = forms.submit(p.data);
+            if let some(issue) = list_first(forms.issues(p.data)) {
+                return _focus(p, issue.name);
+            }
+        }
+        if item.role == Role::Reset {
+            p.data = forms.reset(p.data);
+            p.anchor = 0;
+            p.caret = 0;
+        }
+        p.action = item.name;
+    }
+    ok(p)
+}
+
+fn _point(mut Panel p, Event input) -> result<Panel> {
+    p.hover = if input.inside {
+        option_unwrap_or(hit(p, input.x, input.y), "")
+    } else {
+        ""
+    };
+    if input.pressed {
+        p.capture = p.hover;
+        p = _focus(p, p.hover)?;
+    }
+    if let some(item) = _item(p, p.capture) {
+        if !input.pressed && !input.released && !input.down {
+            p.capture = "";
+            return ok(p);
+        }
+        if let some(f) = forms.field(p.data, item.name) {
+            if f.kind == forms.Kind::Slider {
+                p = _slide(p, item, f, input.x)?;
+            } else if _editable(f.kind) {
+                if let some(pos) = input.caret {
+                    let n = text.char_count(forms.value(p.data, item.name)?);
+                    p.caret = if pos > n {
+                        n
+                    } else {
+                        pos
+                    };
+                    if input.pressed && !input.shift {
+                        p.anchor = p.caret;
+                    }
+                }
+            }
+        }
+        if input.released {
+            p.capture = "";
+            if item.name == p.hover {
+                let back = input.x - item.bounds.x < item.bounds.width / 3;
+                return _activate(p, item, back);
+            }
+        }
+    }
+    ok(p)
+}
+
+fn _memo_insert(editing.Line line, text committed, int limit) -> editing.Line {
+    let selected = editing.ordered(line);
+    let retained = text.char_count(line.value) - (selected.caret - selected.anchor);
+    if retained >= limit {
+        return line;
+    }
+    let plain = text_replace(text_replace(committed, "\r\n", "\n"), "\r", "\n");
+    let mut count = 0;
+    let mut clean = "";
+    for c in text.codepoints(plain) {
+        if c != 10 && c != 9 && (c < 32 || c >= 127 && c <= 159) {
+            continue;
+        }
+        text_push_codepoint(clean, c);
+        count += 1;
+        if count >= limit - retained {
+            break;
+        }
+    }
+    if count == 0 {
+        return line;
+    }
+    let value = option_unwrap_or(text.replace_chars(line.value, selected.anchor, selected.caret, clean), line.value);
+    let caret = selected.anchor + count;
+    editing.Line(value, caret, caret)
+}
+
+fn _vertical(editing.Line line, bool up, bool extend) -> editing.Line {
+    let codes = text.codepoints(line.value);
+    let count = list_len(codes);
+    let mut start = line.caret;
+    while start > 0 && codes[start - 1] != 10 {
+        start -= 1;
+    }
+    let col = line.caret - start;
+    let mut next = line.caret;
+    if up {
+        if start == 0 {
+            next = 0;
+        }
+        else {
+            next = start - 1;
+            while next > 0 && codes[next - 1] != 10 {
+                next -= 1;
+            }
+            next = if col < start - 1 - next {
+                next + col
+            } else {
+                start - 1
+            };
+        }
+    } else {
+        while next < count && codes[next] != 10 {
+            next += 1;
+        }
+        if next < count {
+            next += 1;
+            let mut i = 0;
+            while next < count && codes[next] != 10 && i < col {
+                i += 1;
+                next += 1;
+            }
+        }
+    }
+    editing.Line(line.value, if extend {
+        line.anchor
+    } else {
+        next
+    }, next)
+}
+
+fn _edit(mut Panel p, forms.Field field, Event input) -> result<Panel> {
+    let mut line = option_ok_or(selection(p), "no selection")?;
+    let code = input.key;
+    let memo = field.kind == forms.Kind::Memo;
+    if code == Key::All {
+        line = editing.select(line.value, 0, ~0);
+    } else if code == Key::Home || code == Key::End {
+        let motion = if code == Key::Home {
+            editing.Motion::Start
+        } else {
+            editing.Motion::End
+        };
+        line = editing.navigate(line, motion, input.shift);
+    } else if code == Key::Left || code == Key::Right {
+        let motion = if code == Key::Left {
+            if input.word {
+                editing.Motion::WordLeft
+            } else {
+                editing.Motion::Left
+            }
+        } else {
+            if input.word {
+                editing.Motion::WordRight
+            } else {
+                editing.Motion::Right
+            }
+        };
+        line = editing.navigate(line, motion, input.shift);
+    } else if code == Key::Backspace || code == Key::Delete {
+        line = editing.erase(line, code == Key::Backspace, input.word);
+    } else if memo && (code == Key::Up || code == Key::Down) {
+        line = _vertical(line, code == Key::Up, input.shift);
+    }
+    if memo && code == Key::Enter {
+        line = _memo_insert(line, "\n", field.maximum);
+    } else if input.committed != "" {
+        if memo {
+            line = _memo_insert(line, input.committed, field.maximum);
+        }
+        else {
+            let limit = if field.kind == forms.Kind::Integer {
+                20
+            } else {
+                field.maximum
+            };
+            line = editing.insert(line, input.committed, limit);
+        }
+    }
+    if forms.value(p.data, field.name)? != line.value {
+        p.data = forms.edit(p.data, field.name, line.value)?;
+    }
+    p.caret = line.caret;
+    p.anchor = line.anchor;
+    ok(p)
+}
+
+fn _default(Panel p) -> result<Panel> {
+    for item in p.items {
+        if item.role == Role::Submit {
+            return _activate(p, item, false);
+        }
+    }
+    _traverse(p, false)
+}
+
+fn step(mut Panel p, Event input) -> result<Panel> {
+    p.action = "";
+    if input.pointer {
+        p = _point(p, input)?;
+    }
+    let code = input.key;
+    if code == Key::Escape {
+        p.capture = "";
+        return _focus(p, "");
+    }
+    if p.capture != "" || p.action != "" || (code == Key::Idle && input.committed == "") {
+        return ok(p);
+    }
+    if code == Key::Tab {
+        return _traverse(p, input.shift);
+    }
+    let some(item) = _item(p, p.focus) else {
+        if code == Key::Enter {
+            return _default(p);
+        }
+        return ok(p);
+    };
+    if item.role != Role::Field {
+        if code == Key::Enter || code == Key::Space {
+            return _activate(p, item, false);
+        }
+        return ok(p);
+    }
+    let field = option_ok_or(forms.field(p.data, item.name), "missing field")?;
+    let kind = field.kind;
+    if kind == forms.Kind::Integer && (code == Key::Up || code == Key::Down) {
+        return _number(p, field, code == Key::Down, false);
+    }
+    if _editable(kind) {
+        if code == Key::Enter && (kind != forms.Kind::Memo || input.word) {
+            return _default(p);
+        }
+        return _edit(p, field, input);
+    }
+    let backward = code == Key::Left || code == Key::Up || code == Key::Home;
+    let forward = code == Key::Right || code == Key::Down || code == Key::End;
+    let extreme = code == Key::Home || code == Key::End;
+    if kind == forms.Kind::Slider {
+        if backward || forward {
+            return _number(p, field, code == Key::Left || code == Key::Down || code == Key::Home, extreme);
+        }
+        if code == Key::Enter {
+            return _default(p);
+        }
+    } else if kind == forms.Kind::Choice && (backward || forward) {
+        return _move_choice(p, field, backward, extreme);
+    } else if code == Key::Enter || code == Key::Space {
+        return _activate(p, item, input.shift);
+    }
+    ok(p)
+}
+
+// Store scalar offsets into the original string. A hard newline owns
+// one scalar and a soft wrap owns none. Put a caret on a wrap boundary
+// at the start of the next row.
+fn _spans(text value, int columns) -> list<(int, int)> {
+    let mut spans = list<(int, int)>();
+    let mut start = 0;
+    let mut pos = 0;
+    for c in text.codepoints(value) {
+        if c == 10 {
+            push(spans, (start, pos));
+            start = pos + 1;
+        } else if pos - start == columns {
+            push(spans, (start, pos));
+            start = pos;
+        }
+        pos += 1;
+    }
+    push(spans, (start, pos));
+    spans
+}
+
+fn _relative(int n, int a, int b) -> int {
+    if n < a {
+        return 0;
+    }
+    if n > b {
+        return b - a;
+    }
+    n - a
+}
+
+fn lines(Panel p, text name, int columns, int rows) -> result<list<Line>> {
+    if columns == 0 || rows == 0 || rows > 4096 {
+        return err("invalid text viewport");
+    }
+    let item = option_ok_or(forms.field(p.data, name), "missing field")?;
+    if !_editable(item.kind) {
+        return err("expected a text control");
+    }
+    let value = forms.value(p.data, name)?;
+    let focused = p.focus == name;
+    let cursor = if focused {
+        p.caret
+    } else {
+        0
+    };
+    let anchor = if focused {
+        p.anchor
+    } else {
+        0
+    };
+    let selected = editing.ordered(editing.select(value, anchor, cursor));
+    let mut spans = list<(int, int)>();
+    let mut current = 0;
+    if item.kind == forms.Kind::Memo {
+        spans = _spans(value, columns);
+        while current + 1 < list_len(spans) && spans[current + 1].0 <= cursor {
+            current += 1;
+        }
+    } else {
+        let n = text.char_count(value);
+        let left = math.saturating_sub(cursor, columns);
+        let end = if columns > n - left {
+            n
+        } else {
+            left + columns
+        };
+        push(spans, (left, end));
+    }
+    let first = math.saturating_sub(current + 1, rows);
+    let end = if rows > list_len(spans) - first {
+        list_len(spans)
+    } else {
+        first + rows
+    };
+    let mut out = list<Line>();
+    for i in first..end {
+        let (a, b) = spans[i];
+        let shown = option_unwrap_or(text.slice_chars(value, a, b), "");
+        let left = _relative(selected.anchor, a, b);
+        let right = _relative(selected.caret, a, b);
+        let pos = if focused && i == current {
+            some(cursor - a)
+        } else {
+            none()
+        };
+        push(out, Line(shown, a, left, right, pos));
+    }
+    ok(out)
+}
+
+fn line_index(list<Line> visible, int column, int row) -> option<int> {
+    if list_len(visible) == 0 {
+        return none();
+    }
+    let i = if row >= list_len(visible) {
+        list_len(visible) - 1
+    } else {
+        row
+    };
+    let line = visible[i];
+    let n = text.char_count(line.value);
+    math.checked_add(line.start, if column > n || row != i {
+        n
+    } else {
+        column
+    })
+}

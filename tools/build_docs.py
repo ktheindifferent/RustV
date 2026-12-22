@@ -428,6 +428,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
         raise ValueError("missing collections target boundary")
     libraries = {"lantern": api, "editing": [(ROOT / "core/editing.rv").read_text()],
                  "geo": [(ROOT / "core/geo.rv").read_text()],
+                 "ui": [(ROOT / "core/ui.rv").read_text()],
                  "layout": [(ROOT / "core/layout.rv").read_text()],
                  "forms": [(ROOT / "core/forms.rv").read_text()],
                  "navigation": [(ROOT / "core/navigation.rv").read_text()],

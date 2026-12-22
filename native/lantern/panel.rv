@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Fixed logical pixels with the built-in comfortable face. Keep input and
+// rendering on the same scalar grid, including cropped first lines.
+use lantern;
+use std ui;
+use std forms;
+use std layout;
+use std editing;
+use std text;
+use std math;
+
+copy struct PanelStyle(int surface, int ink, int muted, int border, int hover,
+    int accent, int on_accent, int warning, int selection);
+
+fn panel_style(bool dark) -> PanelStyle {
+    if dark {
+        return PanelStyle(0x1e3040, 0xeff6f9, 0xaac1ca, 0x405568, 0x2c4456,
+            0x75dfb0, 0x102e2b, 0xff987c, 0x3c6875);
+    }
+    PanelStyle(0xffffff, 0x172942, 0x51637a, 0xbdcbd6, 0xe9f1f6,
+        0x126455, 0xffffff, 0xb33827, 0xb6e6de)
+}
+
+fn _panel_key(lantern.Input e, bool shortcut) -> ui.Key {
+    if shortcut && lantern.pressed(e, "A") {
+        return ui.Key::All;
+    }
+    if lantern.pressed(e, "Tab") {
+        return ui.Key::Tab;
+    }
+    if lantern.pressed(e, "Escape") {
+        return ui.Key::Escape;
+    }
+    if lantern.pressed(e, "Return") {
+        return ui.Key::Enter;
+    }
+    if lantern.pressed(e, "Space") {
+        return ui.Key::Space;
+    }
+    for (name, key) in [("Left", ui.Key::Left), ("Right", ui.Key::Right),
+        ("Up", ui.Key::Up), ("Down", ui.Key::Down), ("Home", ui.Key::Home),
+        ("End", ui.Key::End), ("Backspace", ui.Key::Backspace), ("Delete", ui.Key::Delete)] {
+        if lantern.pressed(e, name) || lantern.repeated(e, name) {
+            return key;
+        }
+    }
+    ui.Key::Idle
+}
+
+fn _panel_geometry(layout.Rect box, bool memo) -> result<(int, int, int)> {
+    if !layout.valid(box) || box.width < 56 || box.height < 54 ||
+        box.width > 8192 || box.height > 8192 || box.x + box.width > 16384 ||
+        box.y + box.height > 16384 {
+        return err("a field needs at least 56 by 54 pixels within the drawing area");
+    }
+    let columns = (box.width - 18) / 7;
+    let rows = if memo {
+        (box.height - 36) / 18
+    } else {
+        1
+    };
+    let y = box.y + (box.height - rows * 18) / 2;
+    ok((columns, rows, y))
+}
+
+fn _panel_point(ui.Panel previous, mut ui.Event input) -> result<ui.Event> {
+    let mut target = ui.captured(previous);
+    if input.pressed {
+        target = if input.inside {
+            ui.hit(previous, input.x, input.y)
+        } else {
+            none()
+        };
+    }
+    let some(name) = target else {
+        return ok(input);
+    };
+    let some(f) = forms.field(ui.model(previous), name) else {
+        return ok(input);
+    };
+    if f.kind == forms.Kind::Choice || f.kind == forms.Kind::Toggle {
+        return ok(input);
+    }
+    for item in ui.controls(previous) {
+        if item.name != name {
+            continue;
+        }
+        let (columns, rows, y) = _panel_geometry(item.bounds, f.kind == forms.Kind::Memo)?;
+        if f.kind == forms.Kind::Slider {
+            let box = item.bounds;
+            let span = box.width - 19;
+            let distance = math.saturating_sub(input.x, box.x + 9);
+            let pos = if distance > span {
+                span
+            } else {
+                distance
+            };
+            // Keep the thumb inside the outline while preserving both endpoints.
+            input.x = box.x + (pos * (box.width - 1) + span / 2) / span;
+            return ok(input);
+        }
+        let shown = ui.lines(previous, name, columns, rows)?;
+        let column = math.saturating_sub(input.x, item.bounds.x + 6) / 7;
+        let row = math.saturating_sub(input.y, y) / 18;
+        input.caret = ui.line_index(shown, column, row);
+        return ok(input);
+    }
+    ok(input)
+}
+
+fn panel_input(ui.Panel previous, lantern.Input e) -> result<ui.Panel> {
+    // A fast click can finish at a different position from this frame's
+    // final pointer sample. Test the release at the recorded click.
+    let x = if e.clicked {
+        e.click_x
+    } else {
+        e.mouse_x
+    };
+    let y = if e.clicked {
+        e.click_y
+    } else {
+        e.mouse_y
+    };
+    let mut event = ui.pointer(math.saturating_int(x), math.saturating_int(y),
+        e.left_pressed, e.left, e.left_released);
+    event.inside = x >= 0.0 && y >= 0.0;
+    event.shift = lantern.down(e, "LeftShift") || lantern.down(e, "RightShift");
+    let shortcut = (lantern.down(e, "LeftCtrl") || lantern.down(e, "RightCtrl") ||
+        lantern.down(e, "LeftGui") || lantern.down(e, "RightGui")) &&
+        !lantern.down(e, "LeftAlt") && !lantern.down(e, "RightAlt");
+    event.word = shortcut;
+    event.key = _panel_key(e, shortcut);
+    if !shortcut || lantern.pressed(e, "V") || lantern.repeated(e, "V") {
+        event.committed = e.text;
+    }
+    if shortcut && (lantern.pressed(e, "C") || lantern.pressed(e, "X")) {
+        if let some(line) = ui.selection(previous) {
+            let selected = editing.selected(line);
+            if selected != "" && lantern.copy_selection(e, selected)? && lantern.pressed(e, "X") {
+                event.key = ui.Key::Delete;
+            }
+        }
+    }
+    if e.left_pressed || e.left || e.left_released {
+        event = _panel_point(previous, event)?;
+    }
+    ui.step(previous, event)
+}
+
+fn _panel_clean(text value, int columns) -> text {
+    let line = text.take_chars(value, columns);
+    let mut out = "";
+    for code in text.codepoints(line) {
+        if code < 32 || code == 127 {
+            text_append(out, " ");
+        }
+        else {
+            text_push_codepoint(out, code);
+        }
+    }
+    out
+}
+
+fn _panel_text(lantern.Frame page, f32 x, f32 y, text value, int color, int width, bool centered) -> result<unit> {
+    let shown = _panel_clean(value, width / 7);
+    if shown == "" {
+        return ok(());
+    }
+    let dx = if centered {
+        (width - text.char_count(shown) * 7) / 2
+    } else {
+        0
+    };
+    lantern.label(page, x + math.from_int(dx), y, shown, color, lantern.typeface("comfortable", 1))
+}
+
+fn _panel_button(lantern.Frame page, ui.Control item, ui.Panel p, PanelStyle style) -> result<unit> {
+    let r = item.bounds;
+    if !layout.valid(r) || r.width < 24 || r.height < 22 ||
+        r.width > 8192 || r.height > 8192 || r.x + r.width > 16384 ||
+        r.y + r.height > 16384 {
+        return err("a button needs at least 24 by 22 pixels within the drawing area");
+    }
+    let x = math.from_int(r.x);
+    let y = math.from_int(r.y);
+    let primary = item.role == ui.Role::Submit;
+    let hot = ui.hovered(p) == some(item.name);
+    let pressed = hot && ui.captured(p) == some(item.name);
+    let focus = ui.focused(p) == some(item.name);
+    let fill = if pressed {
+        style.selection
+    } else if primary {
+        style.accent
+    }
+    else if hot {
+        style.hover
+    } else {
+        style.surface
+    };
+    let stroke = if focus || hot {
+        style.accent
+    } else if primary {
+        fill
+    } else {
+        style.border
+    };
+    let ink = if primary && !pressed {
+        style.on_accent
+    } else {
+        style.ink
+    };
+    lantern.rounded_rect(page, x, y, r.width, r.height, 6, fill)?;
+    lantern.rounded_outline(page, x, y, r.width, r.height, 6, stroke)?;
+    if focus {
+        lantern.rounded_outline(page, x + 2.0, y + 2.0, r.width - 4, r.height - 4, 4, ink)?;
+    }
+    let top = y + math.from_int((r.height - 17) / 2) + if pressed {
+        1.0
+    } else {
+        0.0
+    };
+    _panel_text(page, x + 4.0, top, item.caption, ink, r.width - 8, true)
+}
+
+fn _panel_edit(lantern.Frame page, ui.Panel p, ui.Control item, forms.Field f, PanelStyle style, int ink) -> result<unit> {
+    let (cols, rows, top) = _panel_geometry(item.bounds, f.kind == forms.Kind::Memo)?;
+    let x = math.from_int(item.bounds.x + 9);
+    for i, line in ui.lines(p, item.name, cols, rows)? {
+        let y = math.from_int(top + i * 18);
+        if line.left < line.right {
+            lantern.rect(page, x + math.from_int(line.left * 7), y, (line.right - line.left) * 7, 18, style.selection)?;
+        }
+        _panel_text(page, x, y, line.value, ink, cols * 7, false)?;
+        if let some(caret) = line.caret {
+            lantern.rect(page, x + math.from_int(caret * 7) - 1.0, y, 1, 18, style.accent)?;
+        }
+    }
+    ok(())
+}
+
+fn _panel_field(lantern.Frame page, ui.Panel p, ui.Control item, forms.Field f, PanelStyle style) -> result<unit> {
+    let data = ui.model(p);
+    let name = item.name;
+    let r = item.bounds;
+    let _ = _panel_geometry(r, f.kind == forms.Kind::Memo)?;
+    let active = forms.enabled(data, name);
+    let focused = active && ui.focused(p) == some(name);
+    let hot = active && ui.hovered(p) == some(name);
+    let problem = forms.message(data, name);
+    let invalid = is_some(problem);
+    let border = if invalid {
+        style.warning
+    } else if focused || hot {
+        style.accent
+    }
+    else {
+        style.border
+    };
+    let ink = if active {
+        style.ink
+    } else {
+        style.muted
+    };
+    let fill = if hot && !focused || !active {
+        style.hover
+    } else {
+        style.surface
+    };
+    let value = forms.value(data, name)?;
+    let width = r.width;
+    let height = r.height - 32;
+    let x = math.from_int(r.x);
+    let top = math.from_int(r.y);
+    let y = top + 16.0;
+    let mid = y + math.from_int(height) / 2.0;
+    let caption = f.label + if f.required {
+        " *"
+    } else {
+        ""
+    };
+    let label = if f.kind == forms.Kind::Slider {
+        caption + "   " + text.take_chars(value, 20)
+    } else {
+        caption
+    };
+    _panel_text(page, x + 1.0, top, label, if focused {
+        style.accent
+    } else {
+        ink
+    }, width - 2, false)?;
+    let help = option_unwrap_or(problem, f.hint);
+    _panel_text(page, x + 1.0, y + math.from_int(height), help,
+        if invalid {
+        style.warning
+    } else {
+        style.muted
+    }, width - 2, false)?;
+    lantern.rounded_rect(page, x, y, width, height, 5, fill)?;
+    lantern.rounded_outline(page, x, y, width, height, 5, border)?;
+    if focused {
+        lantern.rounded_outline(page, x + 1.0, y + 1.0, width - 2, height - 2, 4, border)?;
+    }
+    if f.kind == forms.Kind::Toggle {
+        let checked = value == "1";
+        let color = if !active {
+            style.border
+        } else if checked {
+            style.accent
+        } else {
+            style.muted
+        };
+        lantern.rounded_rect(page, x + 7.0, mid - 7.0, 25, 14, 7, color)?;
+        lantern.circle(page, x + if checked {
+            25.0
+        } else {
+            14.0
+        }, mid, 5.0, style.surface)?;
+        _panel_text(page, x + 36.0, mid - 8.0, if checked {
+            "On"
+        } else {
+            "Off"
+        }, ink, width - 38, false)?;
+    } else if f.kind == forms.Kind::Slider {
+        let raw = if let ok(offset) = ui.slider_position(p, name) {
+            offset
+        } else {
+            0
+        };
+        let pos = 9 + (raw * (width - 19) + (width - 1) / 2) / (width - 1);
+        let accent = if active {
+            style.accent
+        } else {
+            style.muted
+        };
+        lantern.rounded_rect(page, x + 9.0, mid - 2.0, width - 18, 4, 2, style.border)?;
+        if pos > 9 {
+            lantern.rect(page, x + 9.0, mid - 2.0, pos - 9, 4, accent)?;
+        }
+        lantern.circle(page, x + math.from_int(pos), mid, 6.0, accent)?;
+        lantern.circle(page, x + math.from_int(pos), mid, 2.0, style.surface)?;
+    } else if f.kind == forms.Kind::Choice {
+        let mut current = "Choose";
+        for (key, title) in f.choices {
+            if value == key {
+                current = title;
+                break;
+            }
+        }
+        _panel_text(page, x + 16.0, mid - 8.0, current, ink, width - 32, true)?;
+        let right = x + math.from_int(width) - 9.0;
+        for i in 0..2 {
+            let dy = if i == 0 {
+                3.0
+            } else {
+                -3.0
+            };
+            lantern.line(page, x + 8.0, mid, x + 11.0, mid + dy, ink)?;
+            lantern.line(page, right, mid, right - 3.0, mid + dy, ink)?;
+        }
+    } else {
+        _panel_edit(page, p, item, f, style, ink)?;
+    }
+    ok(())
+}
+
+fn draw_panel(lantern.Frame page, ui.Panel p, PanelStyle style) -> result<unit> {
+    let data = ui.model(p);
+    for item in ui.controls(p) {
+        if let some(field) = forms.field(data, item.name) {
+            _panel_field(page, p, item, field, style)?;
+        } else {
+            _panel_button(page, item, p, style)?;
+        }
+    }
+    ok(())
+}

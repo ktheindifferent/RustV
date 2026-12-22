@@ -177,6 +177,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("time", StandardLibrary::Modules),
     ("toml", StandardLibrary::Modules),
     ("tween", StandardLibrary::Modules),
+    ("ui", StandardLibrary::Modules),
     ("unicode", StandardLibrary::Modules),
     ("url", StandardLibrary::Modules),
     ("uuid", StandardLibrary::Modules),
