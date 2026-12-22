@@ -304,6 +304,19 @@ In `core/graph.rv`, `reachable` includes zero steps. Transitive `closure` requir
 
 `stdlib/modules/io_handle.rs` separates owners from weak scoped copies. The lifetime token prevents starting more operations during cleanup. Only the owner can close or publish. Keep locks on workers, outside callbacks. See `tests/io_scopes.py` for escaped handles, cancellation from Rust, copy boundaries and the native reference programs. Also run `tests/streams.py` and `tests/file_streams.py`. File APIs remain native.
 
+## GNU tar output
+
+`core/archive.rv` emits GNU headers with zero owner IDs and timestamps.
+Keep the long-name and long-link records in that order. Their payloads
+include one NUL and use the original path spelling with native separators
+converted to slashes. The short name has a UTF-8-safe fallback. The
+checksum counts eight spaces. The stream ends with two zero blocks.
+The writer hands the host a list of buffers so the caller's file bytes
+can pass directly to the compressor. A failed member must invalidate the
+shared output even if validation failed before the first write.
+`tests/archive_writer.py` uses the independent zstd executable and
+Python tar reader. The full SDK supplies this module.
+
 ## XML events
 
 `core/xml.rv` reads UTF-8 fragments and files with one tokenizer. It

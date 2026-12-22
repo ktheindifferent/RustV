@@ -226,7 +226,7 @@ build/audio.rs: core/audio.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $<)
 
 # Export one private runtime for synchronous standard library modules.
-NATIVE_CORE := build/csv_index.rs build/glob_walk.rs build/random_stream.rs build/wav.rs build/windows_arguments.rs build/xml.rs
+NATIVE_CORE := build/archive.rs build/csv_index.rs build/glob_walk.rs build/random_stream.rs build/wav.rs build/windows_arguments.rs build/xml.rs
 build/table_summary.rs: core/table_summary.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --export-runtime $<)
 
@@ -955,6 +955,7 @@ build/gitbox-research-export: ports/gitbox/examples/research_export.rv $(GITBOX_
 	build/rustv1 build $< $(GITBOX_EXPORT_SOURCES) -o $@
 
 check-gitbox: gitbox build/gitbox-research-export
+	python3 tests/archive_writer.py
 	python3 tests/git_fetch_update.py build/rustv1
 	python3 tests/gitbox_export_api.py build/gitbox-research-export
 	python3 tests/gitbox.py build/gitbox

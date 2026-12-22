@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std archive;
+use std encoding;
+use std bytes as buf;
+use std text as t;
+
+fn discard() -> result<unit> {
+    let writer = archive.create(path("previous"))?;
+    archive.file(writer, "unfinished", b"ignored", 0o644)
+}
+
+fn reject(text name, option<text> link) -> result<unit> {
+    let writer = archive.create(path("previous"))?;
+    let alias = writer;
+    archive.file(writer, "first", b"good", 0o644)?;
+    if let some(target) = link {
+        if is_ok(archive.link(alias, name, target)) { return err("accepted bad link"); }
+    } else if is_ok(archive.file(alias, name, b"ignored", 0o644)) {
+        return err("accepted bad name");
+    }
+    if is_ok(archive.finish(writer)) { return err("published partial output"); }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    discard()?;
+    if is_ok(archive.create_with_mode(path("previous"), 0o1000)) { return err("bad mode"); }
+    let nul = encoding.text(hex"610062")?;
+    for name in ["", ".", "./x", "/x", "..", "ok/../x", nul, t.repeat("x", 103) + nul] {
+        reject(name, none())?;
+    }
+    reject("bad", some(""))?;
+    reject("bad", some(nul))?;
+    reject("bad", some(t.repeat("p", 105) + nul))?;
+    let empty = archive.create(path("out/empty.tar.zst"))?;
+    archive.finish(empty)?;
+
+    let writer = archive.create_with_mode(path("out/entries.tar.zst"), 0o640)?;
+    let alias = writer;
+    archive.file(writer, "d//./a", b"hello", 0o7644)?;
+    archive.file(alias, t.repeat("x", 100), b"", 0o600)?;
+    let name = t.repeat("z", 99) + "é/leaf";
+    archive.file(writer, name, encoding.bytes(t.repeat("a", 512)), 0o755)?;
+    archive.file(alias, "binary", buf.concat(encoding.bytes(t.repeat("b", 511)), b"xy"), 0o400)?;
+    archive.link(writer, "d/read", "../binary")?;
+    archive.link(writer, t.repeat("l", 101), t.repeat("p", 511))?;
+    archive.finish(alias)?;
+    if is_ok(archive.finish(writer)) || is_ok(archive.file(alias, "x", b"", 0o600)) {
+        return err("writer still available");
+    }
+    ok(())
+}

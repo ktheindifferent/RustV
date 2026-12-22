@@ -73,6 +73,8 @@
 
 ### Changed
 
+- The [archive writer](docs/api/archive.md) builds GNU tar records in RustV and streams them to Zstandard. It rejects embedded NUL bytes in member names and link targets, including long names. An invalid member closes every copy of the writer and leaves the destination unchanged. Remove NUL bytes from generated names before exporting.
+
 - [XML element and event readers](docs/api/xml.md) now use one RustV parser. File readers keep their shared cursor across partial tags, comments and references. The SDK no longer depends on `quick-xml`.
 
 - All 35 [byte buffer functions](docs/api/bytes.md) have RustV implementations. Lazy and eager line reads share the same range rules. Printable runs retain the original byte offsets in both UTF-16 alignments. Native, embedded and browser builds preserve a leading byte order mark and replace malformed prefixes without losing the following character.

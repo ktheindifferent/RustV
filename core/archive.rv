@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// GNU tar records, long names and padding for a streaming tar.zst file.
+use host;
+use std bytes as buf;
+
+host fn zeroes(int count) -> bytes;
+host fn text_data(text value) -> bytes;
+host fn windows() -> bool;
+
+struct _Field(bytes short, bytes extended);
+
+fn _octal(mut bytes header, int offset, int width, mut int number) -> bytes {
+    let mut pos = offset + width - 1;
+    while pos > offset {
+        pos -= 1;
+        header[pos] = 48 + (number & 7);
+        number >>= 3;
+    }
+    header
+}
+
+fn _size(mut bytes header, mut int size) -> bytes {
+    if size < (1 << 33) { return _octal(header, 124, 12, size); }
+    // A GNU binary field begins with the marker bit, most significant byte first.
+    header[124] = 128;
+    for i in 0..8 {
+        header[135 - i] = size & 255;
+        size >>= 8;
+    }
+    header
+}
+
+fn _header(bytes name, bytes target, int kind, int mode, int size) -> bytes {
+    let mut header = zeroes(512);
+    for i in 0..buf.len(name) { header[i] = byte_at(name, i); }
+    let permissions = mode & 0o777;
+    header = _octal(header, 100, 8, permissions);
+    header = _octal(header, 108, 8, 0);
+    header = _octal(header, 116, 8, 0);
+    header = _size(header, size);
+    header = _octal(header, 136, 12, 0);
+    header[156] = kind;
+    for i in 0..buf.len(target) { header[157 + i] = byte_at(target, i); }
+    let magic = b"ustar  ";
+    for i in 0..7 { header[257 + i] = byte_at(magic, i); }
+    // Count the eight checksum bytes as spaces, including the terminator.
+    let mut checksum = 8 * 32;
+    for i in 0..512 { checksum += byte_at(header, i); }
+    _octal(header, 148, 8, checksum)
+}
+
+fn _pad(int size) -> int {
+    (512 - size % 512) % 512
+}
+
+fn _portable(mut bytes data, bool windows_paths) -> bytes {
+    if windows_paths {
+        for i in 0..buf.len(data) {
+            if byte_at(data, i) == 92 { data[i] = 47; }
+        }
+    }
+    data
+}
+
+fn _drive(bytes data) -> bool {
+    let letter = byte_at(data, 0) | 32;
+    letter >= 97 && letter <= 122 && byte_at(data, 1) == 58
+}
+
+fn _relative(bytes data, bool windows_paths) -> bool {
+    let size = buf.len(data);
+    if size == 0 || byte_at(data, 0) == 47 || (windows_paths && _drive(data)) { return false; }
+    let mut start = 0;
+    for i in 0..size + 1 {
+        if i == size || byte_at(data, i) == 47 {
+            if byte_at(data, start) == 46 {
+                if start == 0 && i == 1 { return false; }
+                if i == start + 2 && byte_at(data, start + 1) == 46 { return false; }
+            }
+            start = i + 1;
+        }
+    }
+    true
+}
+
+// Windows treats the drive or network share as a separate component.
+// Only link targets can have a prefix. Member names must stay relative.
+fn _prefix(bytes raw) -> int {
+    if _drive(raw) { return 2; }
+    if !buf.starts_with(raw, b"//") { return 0; }
+    let size = buf.len(raw);
+    let mut i = 2;
+    while i < size && byte_at(raw, i) != 47 { i += 1; }
+    if i == 2 || i == size { return 0; }
+    let start = i + 1;
+    i = start;
+    while i < size && byte_at(raw, i) != 47 { i += 1; }
+    if i == start { return 0; }
+    i
+}
+
+// Fit whole components into the 100-byte GNU name or link field.
+// Collapse repeated separators and interior dots. An initial dot or
+// root is meaningful on a link target. Keep a trailing separator.
+fn _short(bytes raw, int prefix) -> (bytes, bool) {
+    let mut field = zeroes(100);
+    let size = buf.len(raw);
+    if prefix > 100 { return (b"", true); }
+    for i in 0..prefix { field[i] = byte_at(raw, i); }
+    let mut used = prefix;
+    let root = byte_at(raw, prefix) == 47;
+    if root {
+        let end = if prefix == 0 { 1 } else { prefix + 2 };
+        if end > 100 { return (field, true); }
+        for i in used..end { field[i] = 47; }
+        used = end;
+    }
+    let mut separate = prefix > 0;
+    let mut start = prefix;
+    for i in prefix..size + 1 {
+        if i != size && byte_at(raw, i) != 47 { continue; }
+        if start < i && !(start > prefix && i == start + 1 && byte_at(raw, start) == 46) {
+            if separate {
+                if used == 100 { return (field, true); }
+                field[used] = 47;
+                used += 1;
+            }
+            separate = true;
+            if i - start > 100 - used { return (field[0..used], true); }
+            for j in start..i {
+                field[used] = byte_at(raw, j);
+                used += 1;
+            }
+        }
+        start = i + 1;
+    }
+    if size > 0 && byte_at(raw, size - 1) == 47 {
+        if used == 100 { return (field, true); }
+        field[used] = 47;
+        used += 1;
+    }
+    (field[0..used], false)
+}
+
+fn _member(bytes raw) -> _Field {
+    let (name, extended) = _short(raw, 0);
+    if !extended { return _Field(name, b""); }
+    // Long names carry a fallback for readers that ignore GNU extensions.
+    // Cut the original spelling on a UTF-8 boundary before normalization.
+    let mut end = 100;
+    while (byte_at(raw, end) & 0xc0) == 0x80 { end -= 1; }
+    let (prefix, _) = _short(raw[0..end], 0);
+    // Whole components already in the field survive past a shorter
+    // fallback when redundant separators made the spelling longer.
+    if buf.len(prefix) < buf.len(name) {
+        let tail = name[buf.len(prefix) + 1..];
+        return _Field(buf.join([prefix, hex"00", tail], b""), raw);
+    }
+    _Field(prefix, raw)
+}
+
+fn _link(bytes raw, bool windows_paths) -> _Field {
+    let prefix = if windows_paths { _prefix(raw) } else { 0 };
+    let (name, extended) = _short(raw, prefix);
+    if extended { return _Field(name, raw); }
+    _Field(name, b"")
+}
+
+fn _extension(mut list<bytes> parts, int kind, bytes data) -> list<bytes> {
+    let size = buf.len(data);
+    if size > 0 {
+        push(parts, _header(b"././@LongLink", b"", kind, 0o644, size + 1));
+        push(parts, data);
+        push(parts, zeroes(1 + _pad(size + 1)));
+    }
+    parts
+}
+
+fn _label(_Field member) -> text {
+    if let some(end) = buf.find_byte(member.short, 0, 0) {
+        return buf.utf8_lossy(member.short[0..end]);
+    }
+    buf.utf8_lossy(member.short)
+}
+
+fn _records(bytes spelling, option<bytes> target, bytes data, int mode, bool windows_paths)
+    -> result<list<bytes>> {
+    let raw = _portable(spelling, windows_paths);
+    if !_relative(raw, windows_paths) { return err("expected a relative archive member"); }
+    if buf.find_byte(raw, 0, 0) != none() {
+        return err("provided value contains a nul byte when setting path for ");
+    }
+    let member = _member(raw);
+    let mut parts = list<bytes>();
+    parts = _extension(parts, 76, member.extended);
+    if let some(destination) = target {
+        if buf.len(destination) == 0 {
+            return err("paths in archives must have at least one component when setting link name for " +
+                       _label(member));
+        }
+        if buf.find_byte(destination, 0, 0) != none() {
+            return err("provided value contains a nul byte when setting link name for " +
+                       _label(member));
+        }
+        let link = _link(_portable(destination, windows_paths), windows_paths);
+        parts = _extension(parts, 75, link.extended);
+        push(parts, _header(member.short, link.short, 50, 0o777, 0));
+    } else {
+        let size = buf.len(data);
+        push(parts, _header(member.short, b"", 48, mode, size));
+        if size != 0 { push(parts, data); }
+        let pad = _pad(size);
+        if pad > 0 { push(parts, zeroes(pad)); }
+    }
+    ok(parts)
+}
+
+// Sending the result as a whole lets the host close the same output slot
+// on validation failure and I/O failure, including through another alias.
+struct Writer(private host.Handle output);
+
+host fn stage(path destination, int mode) -> result<host.Handle>;
+host fn append(host.Handle output, text name, result<list<bytes>> parts) -> result<unit>;
+host fn publish(host.Handle output, bytes end) -> result<unit>;
+
+fn create(path destination) -> result<Writer> {
+    create_with_mode(destination, 0o600)
+}
+
+fn create_with_mode(path destination, int mode) -> result<Writer> {
+    if mode > 0o777 { return err("invalid file mode"); }
+    ok(Writer(stage(destination, mode)?))
+}
+
+fn file(Writer writer, text name, bytes data, int mode) -> result<unit> {
+    let parts = _records(text_data(name), none(), data, mode, windows());
+    append(writer.output, name, parts)
+}
+
+fn link(Writer writer, text name, text target) -> result<unit> {
+    let parts = _records(text_data(name), some(text_data(target)), b"", 0o777, windows());
+    append(writer.output, name, parts)
+}
+
+fn finish(Writer writer) -> result<unit> {
+    publish(writer.output, zeroes(1024))
+}

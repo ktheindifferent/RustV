@@ -27,6 +27,9 @@ def main():
             "encoding.sha1_parts", "encoding.sha1_bucket", "encoding.sha256",
             "encoding.sha256_parts", "encoding.u64_le", "encoding.uint_le", "encoding.uint_be",
             "encoding.read_uint_le", "encoding.read_uint_be", "encoding.decode_utf16"} <= set(functions["encoding"]["rustv"])
+    assert not functions["archive"]["other"]
+    assert len(functions["archive"]["rustv"]) == 5
+    assert not any(item["name"] == "archive.Writer" for item in api)
     assert not functions["bytes"]["other"]
     assert len(functions["bytes"]["rustv"]) == 35
     assert not {"bytes.SplitPair", "bytes.AsciiRun", "bytes.AsciiRuns", "bytes.Chunks",

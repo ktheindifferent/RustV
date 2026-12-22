@@ -22,6 +22,8 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
+- `core/archive.rv` replaces `tar` and defines all five archive operations. `stdlib/modules/archive.rs` owns the shared Zstandard stream, temporary file and commit. `notify` still depends on `filetime`. Compare decompressed records and failed writes with `python3 tests/archive_writer.py` and repository snapshots with `python3 tests/gitbox.py build/gitbox`.
+
 - `core/xml.rv` replaces `quick-xml` for text and file inputs. The private native runtime in `core/table_summary.rv` exports byte operations to the cursor. Keep the named fill callback in `_step` and the direct reader assignment in `elements` so the compiler transfers the open-tag stack. See [XML events](library.md#xml-events) and run `python3 tests/xml_stream.py`.
 
 - All 30 Unicode functions have RustV bodies in `core/unicode.rv` and `core/unicode_*.rv`. The stdlib no longer imports `unicode-normalization`, `unicode-segmentation` or `unicode-width`. The CLI uses the same width code in the browser. CSV counts individual scalars via `core/utf8_decode.rv` and `core/unicode_width.rv`. `stdlib/modules/unicode.rs` passes shared storage to the generated module and adapts the RustV cluster reader to `RvSequence`. See [Unicode boundaries](library.md#unicode-boundaries) for table regeneration and conformance checks.
