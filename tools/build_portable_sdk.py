@@ -79,7 +79,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("bytes", [ROOT / "core/bytes.rv"], "emit-sync")
     translate("checksum", [ROOT / "core/checksum.rv"], "emit-sync", "--slices")
     translate("table_summary", [ROOT / "core/table_summary.rv"], "emit-sync", "--export-runtime")
-    for name in ("csv_index", "glob_walk", "random_stream", "wav"):
+    for name in ("csv_index", "glob_walk", "random_stream", "wav", "windows_arguments"):
         translate(name, [ROOT / "core" / (name + ".rv")], "emit-sync", "--use-runtime",
                   "crate::native_core::rustv")
     if not headless:

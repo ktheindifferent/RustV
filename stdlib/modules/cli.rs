@@ -761,8 +761,18 @@ pub async fn rv_parse(spec: Command, args: RvList<PathBuf>) -> Result<Matches, D
     parse(spec, args.elements())
 }
 
+#[cfg(windows)]
+#[path = "windows_arguments.rs"]
+mod windows_arguments;
+
 pub async fn rv_parse_args(spec: Command) -> Result<Matches, Diagnostic> {
-    parse(spec, wild::args_os().skip(1).map(PathBuf::from))
+    // Windows wildcard expansion can traverse directories. Keep it off
+    // the executor, and leave shell expansion to the shell on Unix.
+    #[cfg(windows)]
+    let args = worker(windows_arguments::read).await.into_iter();
+    #[cfg(not(windows))]
+    let args = std::env::args_os().map(PathBuf::from);
+    parse(spec, args.skip(1))
 }
 
 pub fn rv_report(diagnostic: Diagnostic) -> TaskFuture<u64> {

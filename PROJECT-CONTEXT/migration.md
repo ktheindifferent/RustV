@@ -143,9 +143,17 @@ meaning of a final `**` and resume the cursor after a read failure.
 `stdlib/modules/glob.rs` binds native path operations and holds the shared
 cursor. Take the cursor out of the mutex while still holding the guard
 to avoid copying pending paths. The two public adapters count as Rust
-functions. The `glob` archive remains for `clang-sys` and `wild`.
+functions. The `glob` archive remains for `clang-sys`.
 The installer runs the same fixtures, including an absolute path and
 concurrent reads. On Linux include a directory with a non-UTF-8 name.
+
+`core/windows_arguments.rv` replaces `wild` for `cli.parse_args`. Preserve
+the raw UTF-16 units until expansion succeeds. Only the search pattern
+uses a question mark in place of an unpaired surrogate. The host copies
+the original command line and converts native paths. RustV folds ASCII
+case only for this use of `core/glob_walk.rv`. Run `python3 tests/windows_arguments.py`
+for three-stage quoting tests on any host and installed command-line
+behavior on Windows. Keep explicit `cli.parse` paths literal.
 
 ### Timestamps
 

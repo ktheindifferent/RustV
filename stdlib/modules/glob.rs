@@ -83,6 +83,12 @@ mod host {
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/glob_walk.rs"));
 
+#[cfg(windows)]
+pub(crate) fn command_matches(pattern: String) -> rustv::RvList<PathBuf> {
+    let (root, skip, supported) = host::root(&pattern);
+    rustv::rv_command_matches(host::scalars(&pattern), true, root, skip, supported)
+}
+
 #[derive(Clone)]
 pub struct Paths(Arc<Mutex<Option<rustv::rv_Walk>>>);
 

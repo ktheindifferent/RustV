@@ -209,8 +209,8 @@ def exercise(dist, target, *, language_only=False, previous=()):
         # the checkout, including checks that need no native backend.
         for check in ("source_diagnostics.py", "inference_holes.py", "value_transfers.py",
                       "stream_traits.py", "parallel.py", "target_parity.py", "glob_paths.py",
-                      "terminal_colors.py", "terminal_detection.py", "csv_index.py", "toml_queries.py",
-                      "wav_codec.py", "wav_read.py", "color_core.py", "seeded.py",
+                      "windows_arguments.py", "terminal_colors.py", "terminal_detection.py",
+                      "csv_index.py", "toml_queries.py", "wav_codec.py", "wav_read.py", "color_core.py", "seeded.py",
                       "indexed_reads.py", "integer_math.py", "library_functions.py", "supertraits.py",
                       "runtime_selection.py", "storage.py", "desktop_actions.py", "scene_motion.py"):
             subprocess.run([sys.executable, ROOT / "tests" / check, primary], cwd=work,

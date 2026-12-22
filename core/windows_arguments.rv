@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read the original UTF-16 command line so quoting can protect a
+// wildcard even when the rest of the same argument is a pattern.
+struct Argument(list<u16> units, option<text> pattern);
+
+fn _gap(u16 c) -> bool { c == 32u16 || c == 9u16 }
+
+fn _meta(u16 c) -> bool {
+    c == 42u16 || c == 63u16 || c == 91u16 || c == 93u16
+}
+
+// Keep the original code units for an unmatched argument. In the search
+// expression alone, retain the SDK's '?' for an unpaired surrogate.
+fn _decode(list<u16> units) -> text {
+    let mut result = "";
+    let mut i = 0;
+    while i < list_len(units) {
+        let mut c = option_unwrap_or(to_int(units[i]), 0);
+        i += 1;
+        if c >= 0xd800 && c < 0xe000 {
+            if c < 0xdc00 && i < list_len(units) && units[i] >= 0xdc00u16 && units[i] < 0xe000u16 {
+                let low = option_unwrap_or(to_int(units[i]), 0);
+                c = 0x10000 + ((c - 0xd800) << 10) + (low - 0xdc00);
+                i += 1;
+            } else { c = 63; }
+        }
+        text_push_codepoint(result, c);
+    }
+    result
+}
+
+fn arguments(list<u16> line) -> list<Argument> {
+    let n = list_len(line);
+    let mut result = list<Argument>();
+    let mut i = 0;
+    while i < n {
+        if _gap(line[i]) {
+            i += 1;
+            continue;
+        }
+        let mut raw = list<u16>();
+        let mut pattern = list<u16>();
+        let mut quoted = false;
+        let mut expand = false;
+        while i < n {
+            let mut c = line[i];
+            i += 1;
+            if !quoted && _gap(c) { break; }
+            if c == 34u16 {
+                if !quoted {
+                    quoted = true;
+                    continue;
+                }
+                quoted = false;
+                if i == n || _gap(line[i]) { break; }
+                // Adjacent text stays in this argument, including a
+                // second double quote immediately after the closing one.
+                c = line[i];
+                i += 1;
+            } else if c == 92u16 {
+                let start = i - 1;
+                while i < n && line[i] == 92u16 { i += 1; }
+                let slashes = i - start;
+                let before_quote = i < n && line[i] == 34u16;
+                let keep = if before_quote { slashes / 2 } else { slashes };
+                for j in 0..keep {
+                    push(raw, 92u16);
+                    push(pattern, 92u16);
+                }
+                if !before_quote { continue; }
+                i += 1;
+                if (slashes & 1) == 0 {
+                    if quoted { break; }
+                    continue;
+                }
+                c = 34u16;
+            }
+            push(raw, c);
+            if _meta(c) {
+                if quoted {
+                    push(pattern, 91u16);
+                    push(pattern, c);
+                    push(pattern, 93u16);
+                    continue;
+                }
+                expand = true;
+            }
+            push(pattern, c);
+        }
+        let search = if expand { some(_decode(pattern)) } else { none() };
+        push(result, Argument(raw, search));
+    }
+    result
+}
+
+// Expand only unquoted patterns with at least one successful match.
+// Keep the original slashes, quoting result and non-Unicode path otherwise.
+fn expand(list<u16> line, fn(list<u16>) -> path original, fn(text) -> list<path> search) -> list<path> {
+    let mut output = list<path>();
+    for arg in arguments(line) {
+        if let some(pattern) = arg.pattern {
+            let matches = search(pattern);
+            if list_len(matches) > 0 {
+                for name in matches { push(output, name); }
+                continue;
+            }
+        }
+        push(output, original(arg.units));
+    }
+    output
+}

@@ -10,7 +10,7 @@ host fn basename(path name) -> option<list<int>>;
 enum Rule { Literal(int), One, Star, Class(bool, list<(int, int)>) }
 struct Component(list<int> source, list<Rule> rules, bool recursive);
 enum Work { Expand(Entry, int), Consider(Entry, int), Failure(text) }
-struct Walk(list<Component> parts, bool folders, list<Work> stack);
+struct Walk(list<Component> parts, bool folders, bool folded, list<Work> stack);
 
 fn _separator(int code, bool windows) -> bool {
     code == 47 || (windows && code == 92)
@@ -95,13 +95,32 @@ fn _component(list<int> codes) -> result<Component> {
     ok(Component(codes, rules, false))
 }
 
-fn _accepts(Rule rule, int value) -> bool {
+// Only command-line expansion folds ASCII case. Keep the regular
+// filesystem cursor case-sensitive, including on Windows.
+fn _lower(int code) -> int {
+    if code >= 65 && code <= 90 { code + 32 } else { code }
+}
+
+fn _same(int a, int b, bool folded) -> bool {
+    a == b || (folded && _lower(a) == _lower(b))
+}
+
+fn _in_span(int low, int high, int value, bool folded) -> bool {
+    if low <= value && value <= high { return true; }
+    if !folded { return false; }
+    let a = _lower(low);
+    let b = _lower(high);
+    let c = _lower(value);
+    a >= 97 && b <= 122 && a <= c && c <= b
+}
+
+fn _accepts(Rule rule, int value, bool folded) -> bool {
     match rule {
         Rule::One { true }
-        Rule::Literal(c) { value == c }
+        Rule::Literal(c) { _same(value, c, folded) }
         Rule::Class(inverted, spans) {
             for (low, high) in spans {
-                if low <= value && value <= high { return !inverted; }
+                if _in_span(low, high, value, folded) { return !inverted; }
             }
             inverted
         }
@@ -109,9 +128,16 @@ fn _accepts(Rule rule, int value) -> bool {
     }
 }
 
-fn _matches(Component part, list<int> name) -> bool {
+fn _matches(Component part, list<int> name, bool folded) -> bool {
     let n = list_len(part.rules);
-    if n == 0 { return part.source == name; }
+    if n == 0 {
+        if !folded { return part.source == name; }
+        if list_len(part.source) != list_len(name) { return false; }
+        for i in 0..list_len(name) {
+            if !_same(part.source[i], name[i], true) { return false; }
+        }
+        return true;
+    }
     let mut rule = 0;
     let mut index = 0;
     let mut after_star = 0;
@@ -124,7 +150,7 @@ fn _matches(Component part, list<int> name) -> bool {
                 retry = index;
                 continue;
             }
-            if _accepts(part.rules[rule], name[index]) {
+            if _accepts(part.rules[rule], name[index], folded) {
                 index += 1;
                 rule += 1;
                 continue;
@@ -145,7 +171,7 @@ fn prepare(list<int> pattern, bool windows, path root, int skip, bool supported)
     let n = list_len(pattern);
     let mut parts = list<Component>();
     let mut stack = list<Work>();
-    if !supported || n == 0 { return ok(Walk(parts, false, stack)); }
+    if !supported || n == 0 { return ok(Walk(parts, false, false, stack)); }
     let folders = _separator(pattern[n - 1], windows);
     let mut start = skip;
     let mut recursive = false;
@@ -159,7 +185,7 @@ fn prepare(list<int> pattern, bool windows, path root, int skip, bool supported)
     }
     let (_, directory) = status(root);
     push(stack, Work::Expand(Entry(root, directory), 0));
-    ok(Walk(parts, folders, stack))
+    ok(Walk(parts, folders, false, stack))
 }
 
 fn _literal(Entry parent, list<int> codes) -> option<Entry> {
@@ -216,7 +242,7 @@ fn advance(mut Walk state) -> (Walk, result<option<path>>) {
                     // which the system directory reader omits.
                     if part.source[0] == 46 {
                         for special in [[46], [46, 46]] {
-                            if _matches(part, special) {
+                            if _matches(part, special, state.folded) {
                                 let leaf = if list_len(special) == 1 { "." } else { ".." };
                                 let name = joined(item.name, leaf, true);
                                 push(state.stack, Work::Expand(Entry(name, true), index + 1));
@@ -231,10 +257,28 @@ fn advance(mut Walk state) -> (Walk, result<option<path>>) {
         if next == count {
             if item.directory { return (state, ok(some(item.name))); }
         } else if let some(name) = basename(item.name) {
-            if _matches(state.parts[next], name) {
+            if _matches(state.parts[next], name, state.folded) {
                 push(state.stack, Work::Expand(item, next + 1));
             }
         }
     }
     (state, ok(none()))
+}
+
+// Command-line expansion skips unreadable entries and passes invalid
+// patterns back to the caller as ordinary arguments.
+fn command_matches(list<int> pattern, bool windows, path root, int skip, bool supported) -> list<path> {
+    let mut matches = list<path>();
+    let ok(initial) = prepare(pattern, windows, root, skip, supported) else { return matches; };
+    let mut state = initial;
+    state.folded = true;
+    loop {
+        let (next, item) = advance(state);
+        state = next;
+        if let ok(value) = item {
+            let some(name) = value else { break; };
+            push(matches, name);
+        }
+    }
+    matches
 }

@@ -202,7 +202,7 @@ build/audio.rs: core/audio.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $<)
 
 # Export one private runtime for synchronous standard library modules.
-NATIVE_CORE := build/csv_index.rs build/glob_walk.rs build/random_stream.rs build/wav.rs
+NATIVE_CORE := build/csv_index.rs build/glob_walk.rs build/random_stream.rs build/wav.rs build/windows_arguments.rs
 build/table_summary.rs: core/table_summary.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --export-runtime $<)
 
@@ -579,6 +579,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/file_time.rs build/file_time-stage2.rs
 	python3 tests/calendar_time.py
 	python3 tests/glob_paths.py
+	python3 tests/windows_arguments.py
 	build/rustv2 emit-sync core/calendar.rv core/http_retry.rv -o build/http_retry-stage2.rs
 	cmp build/http_retry.rs build/http_retry-stage2.rs
 	python3 tests/http_retry.py

@@ -38,6 +38,8 @@ Combine a command name, version, description and argument list into a reusable s
 
 Parse the current program’s arguments without printing or exiting. Success returns matches. Help and version diagnostics have status zero. Invalid syntax typically yields status 2.
 
+On Windows, unquoted patterns such as `*.txt` and `[a-z]?.rv` expand to matching paths. Matching ignores ASCII case. Put double quotes around a wildcard to pass it literally. A malformed pattern or a pattern with no matches passes through unchanged. On Unix the shell controls expansion. Use `cli.parse` with an explicit path list to skip expansion on every platform.
+
 ### `cli.report`
 
 Write the diagnostic message to its chosen stream, flush and return its status. Output failure returns 1. The caller decides whether to exit.

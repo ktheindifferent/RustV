@@ -80,7 +80,7 @@
 
 - All six [terminal functions](docs/api/terminal.md) now have RustV definitions, including color detection and stream selection for window size. Malformed hexadecimal colors containing non-ASCII text return `none()`. Rust hosts importing the removed `owo-colors` or `supports-color` bindings should declare them in Cargo.
 
-- [Filesystem globs and in-memory filters](docs/api/glob.md) now run in RustV. The SDK drops its direct `glob` dependency. A question mark still matches a Unicode character in a filesystem pattern and a byte in a slash-separated filter.
+- [Filesystem globs and in-memory filters](docs/api/glob.md) now run in RustV. On Windows [`cli.parse_args`](docs/api/cli.md#cliparse_args) uses RustV for quoting and wildcard expansion and runs directory searches on a worker. A question mark still matches a Unicode character in a filesystem pattern and a byte in a slash-separated filter. Rust hosts using the removed `glob` or `wild` bindings should declare them in Cargo.
 
 - Later compiler stages use RustV to recognize reserved names and find the end of expression fields and format suffixes in interpolated strings. The native console shares those rules.
 
