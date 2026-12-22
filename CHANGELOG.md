@@ -79,6 +79,9 @@
 - The editor and `watch check --fast` reuse unrelated functions across record, trait and method edits. The editor waits 2 ms for an isolated change and still groups bursts of typing. The [benchmark tools](docs/toolchain.md#replay-editor-changes) report maximum edit latency and compare 100-file native builds.
 
 ### Fixed
+- [Native dependency packs](docs/native-projects.md#reuse-compiled-dependencies) now work with Python 3.9 and 3.10 using the SDK’s existing TOML parser. Update `rustv-import` and `native_pack.py` together. Python 3.11 and later still use `tomllib`.
+  Switching interpreters preserves generated manifest ordering, including
+  manifests embedded in a binary.
 
 - Bundled cross-builds select the matching prebuilt linker and runtime automatically. Rebuild and re-export prebuilt Windows GNU targets for compatibility with newer MinGW `nanosleep64` references.
 
