@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_projection_bounds() -> result<unit> {
+    let parts = [0, 11, 12, 13];
+    let callable = TypeTerm(TypeKind::Function, 1, 3);
+    test.equal(projected_type(callable, parts, Projection::Output), 13);
+    test.equal(projected_type(callable, parts, Projection::Input(0)), 11);
+    test.equal(projected_type(callable, parts, Projection::Input(2)), 0);
+    test.equal(projected_type(TypeTerm(TypeKind::Function, 0, 0), [], Projection::Input(0)), 0);
+    test.equal(projected_type(TypeTerm(TypeKind::Result, 1, 2), parts, Projection::Payload), 11);
+    test.equal(projected_type(TypeTerm(TypeKind::Result, 1, 2), parts, Projection::Error), 12);
+    test.equal(projected_type(TypeTerm(TypeKind::Map, 1, 2), parts, Projection::IterIndex(7)), 11);
+    test.equal(projected_type(TypeTerm(TypeKind::Map, 1, 2), parts, Projection::IterValue(7, 9)), 12);
+    test.equal(projected_type(TypeTerm(TypeKind::Text, 0, 0), [], Projection::IterValue(7, 9)), 9);
+    trials(|n| {
+        let tuple = TypeTerm(TypeKind::Tuple, 1, 3);
+        test.equal(projected_type(tuple, parts, Projection::Tuple(n)), if n < 3 { parts[1 + n] } else { 0 });
+        test.equal(projected_type(callable, parts, Projection::Input(n)), if n < 2 { parts[1 + n] } else { 0 });
+        ok(())
+    })
+}
+
+fn test_compiler_unification() -> result<unit> {
+    let variable = TypeTerm(TypeKind::Variable, 0, 0);
+    let terms = [variable, variable, TypeTerm(TypeKind::Text, 0, 0), TypeTerm(TypeKind::List, 0, 1),
+                 TypeTerm(TypeKind::List, 1, 1), TypeTerm(TypeKind::List, 2, 1), variable];
+    let parts = [1, 2, 0];
+    let identity = [0, 1, 2, 3, 4, 5, 6];
+    test.equal(type_root([0, 2, 1], 2), 0);
+    test.expect(can_bind_type(terms, parts, identity, 1, 3) == BindingCheck::Recursive, "occurs check");
+    test.expect(can_bind_type(terms, parts, identity, 1, 4) == BindingCheck::Valid, "valid binding");
+    test.expect(can_bind_type(terms, parts, identity, 1, 5) == BindingCheck::Opaque, "unknown binding");
+    let later = infer_types(terms, parts, [TypeEdge(2, 1, Projection::Item(2)),
+                                          TypeEdge(6, 1, Projection::Direct), TypeEdge(1, 4, Projection::Direct)]);
+    test.equal(later.waiting, [0]);
+    test.equal(type_root(later.links, 6), 4);
+    test.equal(list_len(later.conflicts), 0);
+    let cycle = infer_types(terms, parts, [TypeEdge(1, 3, Projection::Direct)]);
+    test.equal(list_len(cycle.conflicts), 1);
+    test.equal(cycle.links, identity);
+    trials(|n| {
+        let size = n % 129;
+        let conflicts = [for i in 0..size { TypeEdge(2, 3, Projection::Direct) }];
+        let answer = infer_types(terms, parts, conflicts);
+        test.equal(list_len(answer.conflicts), if size > 64 { 64 } else { size });
+        for i, issue in answer.conflicts {
+            test.equal((issue.edge, issue.expected, issue.actual), (i, 2, 3));
+        }
+        let mut chain = [for i in 0..size { i + 1 }];
+        push(chain, size);
+        test.equal(type_root(chain, 0), size);
+        test.equal(answer.links, identity);
+        ok(())
+    })
+}

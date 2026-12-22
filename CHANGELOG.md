@@ -8,6 +8,8 @@
 
 ### Added
 
+- The [RustV contract suite](docs/contract-tests.md) exercises compiler, language and standard library behavior with boundary inputs and repeatable generated trials. Inspect missing calls, review compiler line and branch coverage and replay a single failing input.
+
 - [URL path segments](docs/api/url.md#work-with-one-path-segment) can be encoded and decoded in embedded modules, compiled WebAssembly and the playground. All targets share the RustV implementation. The native SDK also checks continuation paths and credentials in RustV after resolving the target.
 
 - [Synchronous RustV](docs/embedded.md#scope) can convert text to a native path with `path` and check a host path for UTF-8 with `path_text`.
@@ -148,6 +150,8 @@
 - The editor and `watch check --fast` reuse unrelated functions across record, trait and method edits. The editor waits 2 ms for an isolated change and still groups bursts of typing. The [benchmark tools](docs/toolchain.md#replay-editor-changes) report maximum edit latency and compare 100-file native builds.
 
 ### Fixed
+
+- The RustV type checker returns an unknown type for an out-of-range callback input even at the largest integer index. This matches the bootstrap checker and avoids an overflow when excluding the result slot.
 
 - The optional [HTTP client](docs/portable-sdk.md#add-the-http-client) shares the SDK's runtime on macOS. This fixes a panic on the first download in development kits with ZIP support.
 

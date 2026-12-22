@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std bytes;
+use std encoding;
+use std text;
+
+fn test_bytes_ranges() -> result<unit> {
+    test.equal(bytes.from_octets([0, 255]), some(hex"00ff"));
+    for invalid in [256, MAX_INT] {
+        test.expect(is_none(bytes.from_octets([0, invalid])), "byte overflow");
+        test.expect(is_none(bytes.get_range(b"a", 0, some(invalid), true)), "inclusive overflow");
+    }
+    test.equal(bytes.get_range(b"abc", 1, some(2), true), some(b"bc"));
+    test.expect(is_none(bytes.get_range(b"", 0, none(), true)), "missing inclusive end");
+    trials(|n| {
+        let size = n % 97;
+        let raw = sample_bytes(n, size);
+        test.equal(bytes.len(raw), size);
+        test.expect(is_none(bytes.get(raw, size)) && is_none(bytes.get(raw, MAX_INT)), "past end");
+        if size > 0 {
+            test.equal(bytes.get(raw, size - 1), some(bytes.index(raw, size - 1)));
+            test.equal(bytes.index(raw, 0), draw(n, 0) & 255);
+        }
+        let start = draw(n, 1) % (size + 3);
+        let end = draw(n, 2) % (size + 3);
+        let included = (n & 1) == 1;
+        let stop = if included { end + 1 } else { end };
+        let part = bytes.get_range(raw, start, some(end), included);
+        test.equal(is_some(part), start <= stop && stop <= size);
+        if let some(slice) = part {
+            test.equal(bytes.len(slice), stop - start);
+            test.equal(bytes.index_range(raw, start, some(end), included), raw[start..stop]);
+        }
+        let split = n % (size + 1);
+        test.equal(bytes.concat(raw[..split], raw[split..]), raw);
+        test.equal(bytes.join([raw[..split], raw[split..]], b""), raw);
+        let mut counts = [for i in 0..256 { 0 }];
+        for i in 0..size { counts[byte_at(raw, i)] += 1; }
+        test.equal(bytes.histogram(raw), counts);
+        ok(())
+    })
+}
+
+fn test_bytes_search() -> result<unit> {
+    test.equal(bytes.find(b"ababa", b"aba"), some(0));
+    test.equal(bytes.rfind(b"ababa", b"aba"), some(2));
+    test.equal(bytes.find(b"abc", b""), some(0));
+    test.equal(bytes.rfind(b"abc", b""), some(3));
+    test.expect(is_none(bytes.find_byte(b"x", 0, 256)) && is_none(bytes.find_not(b"x", MAX_INT, 0)), "range");
+    trials(|n| {
+        let raw = sample_bytes(n, n % 83);
+        let size = bytes.len(raw);
+        let target = if size > 0 { byte_at(raw, n % size) } else { 0 };
+        let mut first = none::<int>();
+        let mut other = none::<int>();
+        let mut all = true;
+        let mut any = false;
+        for i in 0..size {
+            let c = byte_at(raw, i);
+            if c == target && is_none(first) { first = some(i); }
+            if c != target && is_none(other) { other = some(i); }
+            if c < 2 { any = true; } else { all = false; }
+        }
+        test.equal(bytes.find_byte(raw, 0, target), first);
+        test.equal(bytes.find_not(raw, 0, target), other);
+        test.equal(bytes.contains(raw, target), is_some(first));
+        test.equal(bytes.option_in_set(some(target), raw), is_some(first));
+        test.expect(!bytes.option_in_set(none(), raw), "absent byte");
+        test.equal(bytes.contains_any(raw, hex"0001"), any);
+        test.equal(bytes.all_in_set(raw, hex"0001"), all);
+        let width = draw(n, 1) % 12 + 1;
+        let needle = if width <= size && n % 3 == 0 { raw[size - width..] } else { sample_bytes(n, width) };
+        let mut left = none::<int>();
+        let mut right = none::<int>();
+        for i in 0..size {
+            if i + width <= size && raw[i..i + width] == needle {
+                if is_none(left) { left = some(i); }
+                right = some(i);
+            }
+        }
+        test.equal(bytes.find(raw, needle), left);
+        test.equal(bytes.rfind(raw, needle), right);
+        test.equal(bytes.contains_window(raw, width, needle), is_some(left));
+        test.expect(!bytes.contains_window(raw, width + 1, needle), "unequal window width");
+        let prefix = left == some(0);
+        let suffix = width <= size && right == some(size - width);
+        test.equal(bytes.starts_with(raw, needle), prefix);
+        test.equal(bytes.ends_with(raw, needle), suffix);
+        test.equal(bytes.strip_prefix(raw, needle), if prefix { some(raw[width..]) } else { none() });
+        test.equal(bytes.strip_suffix(raw, needle), if suffix { some(raw[..size - width]) } else { none() });
+        let a = bytes.split_once(raw, needle);
+        let b = bytes.rsplit_once(raw, needle);
+        test.equal(is_some(a), is_some(left));
+        test.equal(is_some(b), is_some(right));
+        if let some(pair) = a {
+            test.equal(some(bytes.len(pair.first)), left);
+            test.equal(bytes.join([pair.first, pair.second], needle), raw);
+        }
+        if let some(pair) = b {
+            test.equal(some(bytes.len(pair.first)), right);
+            test.equal(bytes.join([pair.first, pair.second], needle), raw);
+        }
+        ok(())
+    })
+}
+
+fn test_bytes_text() -> result<unit> {
+    test.expect(!bytes.plain_utf8(b"a\0") && bytes.valid_utf8(b"a\0"), "control");
+    test.equal(bytes.utf8_lossy(hex"e28241"), "�A");
+    test.expect(is_err(bytes.ascii_runs(b"", "unknown", 1, 1, 1, 1, false)), "unknown encoding");
+    let sample = bytes.ascii_runs(b"ab\0cd", "ascii", 1, 1, 1, 1, false)?;
+    test.equal(sample.total, 2);
+    test.equal(sample.entries[0].text, "a");
+    trials(|n| {
+        let data = sample_bytes(n, n % 88);
+        let size = bytes.len(data);
+        let lossy = bytes.utf8_lossy(data);
+        test.expect(text.byte_len(lossy) <= 3 * size, "replacement output too long");
+        let decoded = encoding.text(data);
+        test.equal(bytes.valid_utf8(data), is_ok(decoded));
+        if let ok(s) = decoded { test.equal(lossy, s); }
+        if bytes.plain_utf8(data) { test.expect(is_ok(decoded), "plain implies UTF-8"); }
+        let mode = ["ascii", "utf-16le", "utf-16be"][n % 3];
+        let runs = bytes.ascii_runs(data, mode, 1, 0, n % 5, n % 7, false)?;
+        test.expect(list_len(runs.entries) <= n % 7 && runs.total >= list_len(runs.entries), "entry cap");
+        for item in runs.entries {
+            test.expect(item.offset < size && item.length > 0 && item.length <= size - item.offset, "run extent");
+            test.expect(text.byte_len(item.text) <= n % 5, "preview cap");
+        }
+        ok(())
+    })
+}
+
+fn test_bytes_segments() -> result<unit> {
+    test.equal(bytes.first_lines(b"a\r\nb\nc", 2), [b"a\r\n", b"b\n"]);
+    test.equal(bytes.line_range(b"a\r\nb\nc\r", 2, 3), [b"b", b"c\r"]);
+    test.equal(bytes.line_range(b"a\n", 0, MAX_INT), list<bytes>());
+    trials(|n| {
+        let size = n % 65;
+        let data = sample_bytes(n, size);
+        let width = if n == MAX_INT { n } else { n % 13 + 1 };
+        let chunks = [for chunk in bytes.chunks(data, width) { chunk }];
+        let exact = [for chunk in bytes.chunks_exact(data, width) { chunk }];
+        let views = [for window in bytes.windows(data, width) { window }];
+        test.equal(bytes.join(chunks, b""), data);
+        test.equal(list_len(exact), size / width);
+        test.equal(bytes.join(exact, b""), data[..size - (size % width)]);
+        test.equal(list_len(views), if size < width { 0 } else { size - width + 1 });
+        for i, window in views { test.equal(window, data[i..i + width]); }
+        let first = [for line in bytes.iter_first_lines(data, n) { line }];
+        test.equal(first, bytes.first_lines(data, n));
+        test.expect(list_len(first) <= n && bytes.starts_with(data, bytes.join(first, b"")), "first lines");
+        let range = [for line in bytes.iter_line_range(data, 1, n) { line }];
+        test.equal(range, bytes.line_range(data, 1, n));
+        test.expect(list_len(range) <= n, "line count");
+        ok(())
+    })
+}

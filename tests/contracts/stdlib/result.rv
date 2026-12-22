@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std result as r;
+use std test;
+
+fn forbidden_result() -> int {
+    test.expect(false, "unexpected callback on skipped result");
+    0
+}
+
+fn test_result_combinators() -> result<unit> {
+    let bad = err::<int>("first");
+    let second = err::<int>("second");
+    test.equal(r.zip(bad, second), err("first"));
+    test.equal(r.zip3(ok(1), bad, second), err("first"));
+    test.equal(r.try_zip_with(bad, second, |a,b| ok(forbidden_result())), bad);
+    test.equal(r.inspect(bad, |x| { forbidden_result(); }), bad);
+    test.equal(r.map(bad, |x| forbidden_result()), bad);
+    test.equal(r.and_then(bad, |x| ok(forbidden_result())), bad);
+    test.equal(r.ensure(bad, |x| forbidden_result() == 0, |x| "new"), bad);
+    test.equal(r.unwrap_or_else(bad, |e| 7), 7);
+    test.equal(r.unzip(r.zip(bad, second)), (bad, bad));
+    trials(|n| {
+        let value = ok::<int>(n);
+        test.equal(r.ok(value), some(n));
+        test.equal(r.err(bad), some("first"));
+        test.expect(r.contains(value, n) && !r.contains(bad, n), "value");
+        test.expect(!r.contains_err(value, "first") && r.contains_err(bad, "first"), "error");
+        test.equal(r.or_else(bad, |e| ok::<int>(n)), value);
+        test.equal(r.fold(value, |x| x, |e| forbidden_result()), n);
+        test.equal(r.map_or(bad, n, |x| forbidden_result()), n);
+        test.equal(r.map_both(bad, |x| forbidden_result(), |e| n), err::<int, int>(n));
+        test.equal(r.map_err(bad, |e| e + int_text(n)), err("first" + int_text(n)));
+        test.equal(r.map(value, |x| x ^ 1)?, n ^ 1);
+        test.equal(r.and_then(value, |x| ok(x))?, n);
+        test.equal(r.flatten(ok(value))?, n);
+        test.equal(r.transpose(ok::<option<int>>(some(n))), some(value));
+        test.equal(r.inspect_err(value, |e| { forbidden_result(); }), value);
+        test.equal(r.inspect_err(bad, |e| { test.equal(e, "first"); }), bad);
+        test.equal(r.inspect(value, |x| { test.equal(x, n); }), value);
+        test.expect(r.is_ok_and(value, |x| x == n) && !r.is_ok_and(bad, |x| true), "ok predicate");
+        test.expect(r.is_err_and(bad, |e| e == "first") && !r.is_err_and(value, |e| true), "error predicate");
+        test.equal(r.ensure(value, |x| x < 128, |x| "limit"), if n < 128 { value } else { err("limit") });
+        test.equal(r.zip_with(value, value, |a,b| a ^ b)?, 0);
+        test.equal(r.try_zip_with(value, value, |a,b| err::<int>("stop")), err("stop"));
+        test.equal(r.unzip(r.zip(value, value)), (value, value));
+        test.equal(r.zip3(value, value, value)?, (n, n, n));
+        ok(())
+    })
+}
+
+fn test_result_order_and_cleanup() -> result<unit> {
+    let failed = err::<int>("open");
+    test.equal(r.using(failed, |handle| ok(forbidden_result()), |handle| { forbidden_result(); ok(()) }), err(["open"]));
+    trials(|n| {
+        let mut rows = list<result<int, int>>();
+        let mut values = list<int>();
+        let mut errors = list<int>();
+        let mut good = list<(int, int)>();
+        let mut bad = list<(int, int)>();
+        for i in 0..n % 25 {
+            let x = draw(n, i);
+            if x % 3 == 2 { push(rows, err(x)); push(errors, x); push(bad, (i, x)); }
+            else { push(rows, ok(x)); push(values, x); push(good, (i, x)); }
+        }
+        test.equal(r.partition(rows), (values, errors));
+        test.equal(r.partition_indexed(rows), (good, bad));
+        test.equal(list_len(good) + list_len(bad), list_len(rows));
+        test.equal(r.collect_all(rows), if list_len(bad) == 0 { ok(values) } else { err(errors) });
+        test.equal(r.validate(rows, |row| row), if list_len(bad) == 0 { ok(values) } else { err(bad) });
+        test.equal(r.collect(rows), if list_len(bad) == 0 { ok(values) } else { err(errors[0]) });
+        test.equal(r.first_ok(rows), if list_len(good) == 0 { err(errors) } else { ok(values[0]) });
+        let outcome = r.using(ok::<int>(n), |v| if v % 2 == 0 { ok(v) } else { err("body") },
+                              |v| if v % 4 < 2 { ok(()) } else { err("close") });
+        let expected: result<int, list<text>> = match n % 4 {
+            0 { ok(n) }
+            1 { err(["body"]) }
+            2 { err(["close"]) }
+            _ { err(["body", "close"]) }
+        };
+        test.equal(outcome, expected);
+        ok(())
+    })
+}

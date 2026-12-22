@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_trait_interfaces() -> result<unit> {
+    let items = [Requirement("get", ["key"], false), Requirement("size", [], true)];
+    test.expect(is_none(required_method(items, "absent")), "unknown method");
+    let some(method) = required_method(items, "get") else { return err("lookup"); };
+    test.equal(method.labels, ["key"]);
+    test.equal(check_contract("Map", items, [method]).message, "");
+    test.expect(check_contract("Map", items, []).message != "", "missing required method");
+    test.expect(check_contract("Map", items, [Requirement("get", [], false)]).message != "", "missing label");
+    test.expect(check_contract("Map", items, [Requirement("get", ["id"], false)]).message != "", "wrong label");
+    test.equal(projection_type(["Item"], "Self", 0).code, "Self::rv_Item");
+    test.equal(projection_type(["Item"], "T", 0).code, "rv_T::rv_Item");
+    test.expect(projection_type([], "Self", 0).error != "", "missing associated name");
+    trials(|n| {
+        let count = n % 19;
+        let names = [for i in 0..count { "Item" + int_text(i) }];
+        test.equal(check_associated("Row", names, names).message, "");
+        let mut extra = names;
+        push(extra, if count == 0 { "Other" } else { names[0] });
+        let issue = check_associated("Row", names, extra);
+        test.expect(issue.message != "" && issue.index == count, "duplicate or unknown type");
+        let missing = check_associated("Row", names, []);
+        test.equal(missing.message == "", count == 0);
+        let mut methods = [for name in names { Requirement(name, [], false) }];
+        let declared = methods;
+        push(methods, Requirement("outside", [], false));
+        let invalid = check_contract("Row", declared, methods);
+        test.expect(invalid.message != "" && invalid.index == count, "extra method");
+        ok(())
+    })
+}
+
+fn test_compiler_generic_constraints() -> result<unit> {
+    let valid = parse_bounds(["integer", "+", "send"], 0, "T", false, []);
+    test.equal(valid.next, 3);
+    test.equal(valid.code, " + RvInteger + Send + Sync + 'static");
+    for bad in [["eq", "+", "eq"], ["float", "+", "ord"], ["show"], ["missing"], ["integer", "+"]] {
+        let result = parse_bounds(bad, 0, "T", true, []);
+        test.expect(result.error != "" && result.next <= list_len(bad), "invalid bound");
+    }
+    let BoundProof::Conflict = bound_proof("float", "hash") else { return err("hashable float"); };
+    let BoundProof::Missing = bound_proof("number", "ord") else { return err("total ordering"); };
+    test.equal(parameter_problem("T", ["integer"], "eq"), "");
+    test.equal(parameter_problem("T", ["show", "eq"], "ord"), "declare " + "\x60T: show + ord\x60 in the type parameters");
+    test.expect(parameter_problem("T", ["float"], "integer") != "", "incompatible bound");
+    let BoundRule::Elements = bound_rule("list", "ord", false, false) else { return err("elements"); };
+    let BoundRule::Reject(_) = bound_rule("f64", "ord", false, false) else { return err("ordered float"); };
+    let BoundRule::Accept = bound_rule("text", "add", false, false) else { return err("text addition"); };
+    trials(|n| {
+        let size = n % 15 + 1;
+        let mut parents = [for i in 0..size { if i == 0 { list<int>() } else { [i - 1] } }];
+        let masks = [for i in 0..size { 1 << i }];
+        let (combined, cycle) = inherited_bounds(parents, masks);
+        test.equal(cycle, list<int>());
+        test.equal(combined, [for i in 0..size { (1 << (i + 1)) - 1 }]);
+        parents[0] = [size - 1];
+        let (invalid, path) = inherited_bounds(parents, masks);
+        test.equal(invalid, list<int>());
+        test.equal(list_len(path), size + 1);
+        test.equal(list_first(path), list_last(path));
+        for id in path { test.expect(id < size, "cycle escapes trait list"); }
+        let integer = ["i8", "u8", "i16", "u16", "i32", "u32", "i64", "int"][n % 8];
+        let BoundRule::Accept = bound_rule(integer, "integer", false, false) else { return err("integer"); };
+        let BoundRule::Reject(_) = bound_rule(integer, "float", false, false) else { return err("float"); };
+        ok(())
+    })
+}

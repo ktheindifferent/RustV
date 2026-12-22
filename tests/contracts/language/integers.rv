@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+use std test;
+
+fn test_integer_representation() -> result<unit> {
+    test.expect(is_err(parse_int("18446744073709551616")), "unsigned overflow");
+    test.expect(is_err(parse_i64("-9223372036854775809")), "signed underflow");
+    test.equal(parse_i64("-9223372036854775808")?, -9223372036854775808i64);
+    test.equal(parse_i64("9223372036854775807")?, 9223372036854775807i64);
+    test.expect(is_none(to_int(-1i64)) && is_none(to_u8(-1i8)), "negative to unsigned");
+    for bad in ["", "+", "-1", " 1", "1 ", "1.0", "\0", "９", "0x10", "1_0"] {
+        test.expect(is_err(parse_int(bad)), "not unsigned decimal");
+    }
+    trials(|n| {
+        test.equal(parse_int(int_text(n))?, n);
+        test.equal(parse_int("+" + int_text(n))?, n);
+        test.equal(is_some(to_u8(n)), n <= 255);
+        test.equal(is_some(to_u16(n)), n <= 65535);
+        test.equal(is_some(to_u32(n)), n <= 0xffffffff);
+        test.equal(is_some(to_i8(n)), n < 128);
+        test.equal(is_some(to_i16(n)), n < 32768);
+        test.equal(is_some(to_i32(n)), n < 0x80000000);
+        test.equal(is_some(to_i64(n)), n < (1 << 63));
+        if let some(signed) = to_i64(n) {
+            test.equal(to_int(signed), some(n));
+            test.equal(parse_i64(i64_text(-signed))?, -signed);
+        }
+        ok(())
+    })
+}
+
+fn test_checked_arithmetic() -> result<unit> {
+    test.expect(is_none(math.checked_div(-128i8, -1i8)), "signed overflow");
+    test.expect(is_none(math.checked_rem(-128i8, -1i8)), "signed remainder overflow");
+    test.expect(is_none(math.checked_sub(0u16, 1u16)), "borrow");
+    test.equal(math.checked_mul(-128i8, 1i8), some(-128i8));
+    test.equal(math.saturating_add(127i8, 1i8), 127i8);
+    test.equal(math.wrapping_add(127i8, 1i8), -128i8);
+    test.equal(math.overflowing_mul(255u8, 2u8), (254u8, true));
+    trials(|n| {
+        let m = draw(n, 17);
+        test.equal(is_some(math.checked_add(n, m)), m <= MAX_INT - n);
+        test.equal(is_some(math.checked_sub(n, m)), n >= m);
+        test.equal(is_some(math.checked_mul(n, m)), n == 0 || m <= MAX_INT / n);
+        test.equal(math.mul_div(n, MAX_INT, MAX_INT), some(n));
+        test.expect(is_none(math.checked_div(n, 0)) && is_none(math.checked_rem(n, 0)), "division by zero");
+        let d = m % 255 + 1;
+        let some(q) = math.checked_div(n, d) else { return err("divisor"); };
+        let some(r) = math.checked_rem(n, d) else { return err("remainder"); };
+        test.expect(r < d && q * d + r == n, "quotient identity");
+        test.equal(is_some(math.checked_shl(m, n)), n < 64);
+        test.equal(is_some(math.checked_shr(m, n)), n < 64);
+        test.equal(m << n, m << (n % 64));
+        test.equal(m >> n, m >> (n % 64));
+        test.equal(math.rotate_left(math.rotate_right(m, n), n), m);
+        test.equal(math.count_zeros(n) + math.count_ones(n), 64);
+        ok(())
+    })
+}
+
+fn test_narrow_ops_exhaustive() {
+    // All byte operands, with a wider oracle and no dependence on random sampling.
+    for x in 0..256 {
+        for y in 0..256 {
+            let a = option_unwrap_or(to_u8(x), 0u8);
+            let b = option_unwrap_or(to_u8(y), 0u8);
+            test.equal(math.checked_add(a, b), to_u8(x + y));
+            test.equal(math.checked_mul(a, b), to_u8(x * y));
+            test.equal(math.checked_sub(a, b), if x < y { none() } else { to_u8(x - y) });
+            test.equal(math.checked_div(a, b), if y == 0 { none() } else { to_u8(x / y) });
+            test.equal(math.checked_rem(a, b), if y == 0 { none() } else { to_u8(x % y) });
+        }
+    }
+}

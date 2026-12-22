@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// Mutate in token space. Never compile or execute the generated fragments.
+fn header_noise(int n) -> list<text> {
+    let tokens = ["<", ">", ",", "(", ")", ":", "=", "{", "}", "[", "]", "->", ";", "fn",
+                  "const", "T", "where", "N", "array", "impl", "for", "struct", "type", "enum",
+                  "let", "if", "else", "match", "return", "0", "int", "_", "x", "trait", "pub"];
+    [for i in 0..n % 48 { tokens[draw(n, i) % list_len(tokens)] }]
+}
+
+fn test_compiler_symbols() -> result<unit> {
+    let words = ["enum", "A", "{", "B", ",", "C", "(", "int", ")", "}",
+                 "impl", "T", "<", "A", ">", "for", "X", "{", "fn", "f", "(", ")", "{", "}", "}"];
+    let found = source_symbols(words);
+    test.equal(list_len(found), 3);
+    test.equal(found[2].owner, 16);
+    test.equal(implementation_owner(words, 11, 17), 16);
+    test.equal(header_end(words, 20), 22);
+    let variants = variant_spans(words, 2);
+    test.equal((variants[0].name, variants[0].close), (3, 3));
+    test.equal((variants[1].name, variants[1].close), (5, 8));
+    test.equal(definition_ranges(["pub", "type", "T", "=", "int", ";"]), [(2, 5)]);
+    let body = function_bodies(["{", "embed_text", "{", "}", "}"], [0]);
+    test.equal((body[0].opening, body[0].closing, body[0].external_input), (0, 4, true));
+    test.equal(list_len(function_bodies(["{", "{" , "}"], [0])), 0);
+    trials(|n| {
+        let count = n % (list_len(words) + 1);
+        for input in [words[..count], header_noise(n)] {
+            let end = list_len(input);
+            test.expect(header_end(input, 0) <= end, "header past EOF");
+            for item in source_symbols(input) {
+                test.expect(item.first < item.end && item.end <= end && item.owner < end, "symbol bounds");
+                for span in item.variants {
+                    test.expect(span.name < end && span.name <= span.close && span.close <= end, "payload bounds");
+                }
+            }
+            for (first, stop) in definition_ranges(input) {
+                test.expect(first < stop && stop < end, "definition bounds");
+            }
+            for i, token in input {
+                if token == "{" {
+                    for range in function_bodies(input, [i]) {
+                        test.expect(i == range.opening && i < range.closing && range.closing < end, "body bounds");
+                        test.equal(input[range.closing], "}");
+                    }
+                }
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_lengths() -> result<unit> {
+    let fixed = ["array", "<", "array", "<", "T", ",", "2", ">", ",", "(", "8", ">", ">", "1", ")", ">"];
+    test.equal(array_lengths(fixed), [(6, 7), (9, 15)]);
+    test.equal(length_argument_end(fixed, 9), 15);
+    test.equal(after_arguments(fixed, 1, 16), 16);
+    test.equal(length_scope(["{", "{", "}", "}"], 0), 3);
+    let words = ["struct", "Row", "<", "T", ",", "const", "N", ">", "(", "T", "n", ")", ";"];
+    let ok(params) = length_parameters(words) else { return err("valid length"); };
+    test.equal(list_len(params), 1);
+    let p = params[0];
+    test.equal((p.name, p.slot, p.owner), (6, 1, 1));
+    test.expect(is_err(length_parameters(["fn", "f", "<", "const", "A", ",", "const", "B", ">", "("])), "two lengths");
+    test.equal(length_uses(["Row", "<", "int", ",", "3", ">"], |key| some(1)), [(4, 5)]);
+    test.equal(length_uses(["Row", "<", "int", ",", "_", ">"], |key| some(1)), list<(int, int)>());
+    test.expect(!decimal_length("") && !decimal_length("1_0"), "nondecimal length");
+    trials(|n| {
+        test.equal(decimal_length(int_text(n)), n <= 0xffffffff);
+        let input = header_noise(n);
+        let size = list_len(input);
+        let stop = after_arguments(input, 0, size);
+        test.expect(stop <= size && length_argument_end(input, 0) <= size, "argument range");
+        for (lo, hi) in array_lengths(input) { test.expect(lo <= hi && hi < size, "length bounds"); }
+        if let ok(items) = length_parameters(input) {
+            for item in items {
+                test.expect(item.name < size && item.owner < size && item.stop <= size, "parameter position");
+            }
+        }
+        for (lo, hi) in length_uses(input, |key| some(n % 4)) {
+            test.expect(lo < hi && hi <= size, "length slot");
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_defaults_and_predicates() -> result<unit> {
+    let params = ["(", "T", "a", "=", "f", "(", "1", ",", "2", ")", ",", "int", "b", ")"];
+    let positions = [(1, 2, 10), (11, 12, 13)];
+    test.equal(type_spans(params, 0, 13), positions);
+    test.equal(parameter_spans(0, 13, |i| text_byte_at(params[i], 0), |i| default_end(params, i, 13)), positions);
+    test.equal(scan_default(4, 13, |i| params[i]), 10);
+    let header = ["fn", "f", "<", "T", ">", "(", ")", "where", "T", ":", "eq", ",", "T", ":", "send", "{"];
+    let valid = where_predicates(header, 2, 7, 15);
+    test.equal(valid.error, "");
+    test.equal(list_len(valid.bounds), 2);
+    test.expect(!valid.bounds[0].append && valid.bounds[1].append, "second constraint");
+    test.equal(bound_end(header, 10, 15), 11);
+    test.expect(where_clauses(header[..10])[0].error != "", "empty predicate");
+    test.expect(where_predicates(header, 1, 7, 15).error != "", "non-generic header");
+    trials(|n| {
+        let words = header_noise(n);
+        let end = list_len(words);
+        if end > 0 {
+            for (lo, label, hi) in type_spans(words, 0, end) {
+                test.expect(lo <= label && label < hi && hi <= end, "argument span");
+            }
+        }
+        let pos = n % (end + 1);
+        let stop = default_end(words, pos, end);
+        test.expect(pos <= stop && stop <= end, "default span");
+        for item in where_clauses(words) {
+            test.expect(item.keyword < end && item.end <= end, "where clause position");
+            for bound in item.bounds {
+                test.expect(bound.insert <= item.keyword && bound.start < bound.end && bound.end <= end, "bound range");
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_diagnostic_positions() -> result<unit> {
+    test.expect(statement_start("let") && !statement_start("letter"), "keyword boundary");
+    test.equal(flow_warnings(["return", ";", "x", "=", "x", ";"]), [(2, 1), (2, 2)]);
+    test.equal(flow_warnings(["if", "false", "{", "}"]), [(1, 3)]);
+    let broken = ["{", "let", "x", "=", ";", "x", ";", "}"];
+    let Recovery::Body = recovery_plan(broken, 0, 7, 4, false) else { return err("later reference"); };
+    let Recovery::Semicolon = recovery_plan(broken, 0, 7, 4, true) else { return err("missing end"); };
+    let Recovery::Remove(start, stop) = recovery_plan(broken, 0, 5, 4, false) else { return err("unused"); };
+    test.equal((start, stop), (1, 5));
+    trials(|n| {
+        let mut input = ["{"];
+        list_extend(input, header_noise(n));
+        let end = list_len(input);
+        push(input, "}");
+        let at = n % end + 1;
+        if let Recovery::Remove(a, b) = recovery_plan(input, 0, end, at, false) {
+            test.expect(0 < a && a <= at && at < b && b <= end, "edit out of body");
+        }
+        for (index, rule) in flow_warnings(input) {
+            test.expect(index < list_len(input) && rule > 0 && rule <= 5, "warning span");
+        }
+        ok(())
+    })
+}

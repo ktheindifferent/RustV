@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn test_compiler_type_tokens() -> result<unit> {
+    let aliases = map["jobs" => "task"];
+    test.equal(tuple_type([]), "()");
+    test.equal(tuple_type(["A", "B"]), "(A,B,)");
+    test.equal(type_token(["x"], MAX_INT), "");
+    test.equal(type_name_at([], 0).next, 0);
+    test.equal(expected_type_token(["}"], 0, ">").error, "expected >, got }");
+    test.equal(builtin_type("int"), "u64");
+    test.equal(builtin_type("not_a_type"), "");
+    test.expect(reserved_name("let") && !reserved_name("letter") && reserved_type("result"), "reserved words");
+    test.equal(named_type("Row", ["<", "T", ">"], 0, [], [], aliases, false, false, 0).code, "Row<rv_T>");
+    let slot = ["jobs", ".", "Slot", "<", "text", ">"];
+    test.equal(parse_type(slot, 0, ["task"], [], aliases, false, false, 0).code, "rustv_modules::task::Slot<String>");
+    let args = parse_type_arguments(["int", ",", "_", ",", ">"], 0, [], [], aliases, false);
+    test.equal(args.types, ["u64", "_"]);
+    test.equal(args.next, 5);
+    test.expect(parse_type_arguments([">"], 0, [], [], aliases, false).error != "", "empty arguments");
+    let params = parse_type_parameters(["T", ",", "const", "N", ">"], 0, "A", false, false, []);
+    test.equal(params.names, ["rv_T", "rv_N"]);
+    test.equal(params.bounds[1], "const rv_N: usize");
+    for bad in [["T", ",", "T", ">"], ["int", ">"], ["A", ">"], ["T", ":", "json", ">"], ["const"]] {
+        test.expect(parse_type_parameters(bad, 0, "A", false, false, []).error != "", "invalid type parameter");
+    }
+    trials(|n| {
+        let name = "item_" + int_text(n);
+        test.equal(type_name_at([name], 0).code, name);
+        test.expect(!reserved_name(name) && !reserved_type(name), "unreserved name");
+        let typ = ["array", "<", "int", ",", int_text(n), ">"];
+        let parsed = parse_type(typ, 0, [], [], aliases, true, false, 0);
+        test.equal(parsed.error == "", n <= 0xffffffff);
+        test.expect(parsed.next <= list_len(typ), "type cursor");
+        let depth = n % 100;
+        let bounded = parse_type(["int"], 0, [], [], aliases, false, false, depth);
+        test.equal(bounded.error == "", depth <= 96);
+        let tokens = ["map", "<", "text", ",", "list", "<", "T", ">", ">"];
+        let cut = n % (list_len(tokens) + 1);
+        let item = parse_type(tokens[..cut], 0, [], [], aliases, false, false, 0);
+        test.expect(item.next <= cut, "type token past EOF");
+        if cut >= 2 { test.equal(item.error == "", cut == list_len(tokens)); }
+        let generic = parse_type_arguments(tokens[..cut], 0, [], [], aliases, false);
+        test.expect(generic.error != "" && generic.next <= cut, "unterminated arguments");
+        ok(())
+    })
+}
+
+fn test_compiler_signatures() -> result<unit> {
+    let aliases = map<text, text>();
+    let words = ["mut", "fn", "(", "int", ",", "text", ")", "-", ">", "bool", "cb", ",",
+                 "int", "limit", "=", "7", ")", "-", ">", "text"];
+    let parsed = parse_signature(words, 0, [], [], aliases, false, false);
+    test.equal(parsed.output.code, "String");
+    test.equal(list_len(parsed.params), 2);
+    let callback = parsed.params[0];
+    test.expect(callback.writable && callback.callback && callback.arity == 2, "writable callback");
+    test.equal(callback.code, "impl RvAction<(u64,String,),bool>");
+    test.expect(parse_signature(words, 0, [], [], aliases, true, true).output.error != "", "exported callback");
+    let layout = signature_layout(words, 0, list_len(words));
+    test.equal(layout.names, ["cb", "limit"]);
+    test.equal(layout.defaults, [1]);
+    test.equal((layout.slots[0].position, layout.slots[0].arity, layout.slots[0].writable), (0, 2, true));
+    trials(|n| {
+        let end = n % (list_len(words) + 1);
+        let input = words[..end];
+        let partial = parse_signature(input, 0, [], [], aliases, n % 2 == 0, false);
+        test.expect(partial.output.next <= end, "signature cursor past EOF");
+        test.equal(partial.output.error == "", end == 17 || end == 20);
+        let shape = signature_layout(input, 0, end);
+        test.expect(shape.count <= 2 && list_len(shape.names) <= shape.count, "arity bound");
+        for slot in shape.slots { test.expect(slot.position < shape.count, "callback index"); }
+        for slot in shape.defaults { test.expect(slot < shape.count, "default index"); }
+        ok(())
+    })
+}
+
+fn test_compiler_spelling_and_targets() -> result<unit> {
+    for reserved in ["", "_", "Self", "fn", "1x", "x-y", "a.b", "a::b", "gen", "x\0", "é"] {
+        test.expect(!runtime_component(reserved), "invalid runtime component");
+    }
+    test.equal(target_access("N----", 4, "", true, true, true), "full");
+    test.equal(target_access("NP---", 3, "", true, true, true), "portable");
+    test.equal(target_access("-----", 0, "", true, true, true), "host");
+    test.equal(target_access("NP---", 1, "http", false, false, false), "http");
+    test.equal(target_access("NP---", 1, "lantern", true, false, false), "lantern");
+    test.equal(target_access("NP---", 1, "graphics", false, false, true), "graphics");
+    trials(|n| {
+        let suffix = int_text(n);
+        let a = "ab_" + suffix;
+        let b = "ba_" + suffix;
+        let size = text.byte_len(a);
+        test.expect(runtime_component(a) && !runtime_component(a + "/"), "identifier grammar");
+        let limit = n % 2 + 1;
+        let distance = spelling_distance(size, size, limit, |i, j| {
+            test.expect(i < size && j < size, "spelling comparison past end");
+            text_byte_at(a, i) == text_byte_at(b, j)
+        });
+        test.equal(distance, 1);
+        test.equal(spelling_distance(size, size, limit, |i, j| true), 0);
+        test.equal(spelling_distance(0, size, limit, |i, j| false), limit + 1);
+        test.equal(target_access("NPSWP", n % 5, "http", true, true, true), "");
+        ok(())
+    })
+}

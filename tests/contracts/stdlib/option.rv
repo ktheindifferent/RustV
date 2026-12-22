@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std option as o;
+use std test;
+
+fn forbidden_option() -> int {
+    test.expect(false, "unexpected callback on skipped branch");
+    0
+}
+
+fn test_option_combinators() -> result<unit> {
+    let empty = none::<int>();
+    test.equal(o.map(empty, |x| forbidden_option()), empty);
+    test.equal(o.and_then(empty, |x| some(forbidden_option())), empty);
+    test.equal(o.inspect(empty, |x| { forbidden_option(); }), empty);
+    test.equal(o.try_map(empty, |x| ok::<int>(forbidden_option()))?, empty);
+    test.equal(o.try_filter(empty, |x| ok::<bool>(forbidden_option() > 0))?, empty);
+    test.equal(o.try_zip_with(empty, some(1), |x,y| ok::<int>(forbidden_option()))?, empty);
+    test.expect(is_err(o.transpose(some(err::<int>("stop")))), "transpose error");
+    trials(|n| {
+        let v = some(n);
+        let other = some(n ^ 1);
+        test.equal(o.map(v, |x| x ^ 1), other);
+        test.equal(o.map_or(empty, n, |x| forbidden_option()), n);
+        test.equal(o.and_then(v, |x| if x == n { some(x) } else { none() }), v);
+        test.equal(o.filter(v, |x| x < n), empty);
+        test.equal(o.fold(v, forbidden_option, |x| x), n);
+        test.equal(o.unwrap_or_else(v, forbidden_option), n);
+        test.equal(o.ok_or_else(v, forbidden_option), ok::<int, int>(n));
+        test.equal(o.or_else(empty, || v), v);
+        test.equal(o.flatten(some(v)), v);
+        test.equal(o.inspect(v, |x| { test.equal(x, n); }), v);
+        test.expect(o.is_none_or(empty, |x| false) && !o.is_some_and(empty, |x| true), "empty predicate");
+        test.equal(o.is_some_and(v, |x| x == n), o.contains(v, n));
+        test.expect(o.contains(v, n) && !o.contains(other, n), "payload equality");
+        test.equal(o.xor(v, other), empty);
+        test.equal(o.xor(v, empty), v);
+        test.equal(o.merge_with(v, other, |a,b| a ^ b), some(1));
+        test.equal(o.merge_with(empty, v, |a,b| forbidden_option()), v);
+        test.equal(o.zip_with(v, other, |a,b| a ^ b), some(1));
+        test.equal(o.unzip(o.zip(v, other)), (v, other));
+        test.equal(o.unzip(o.zip(v, empty)), (empty, empty));
+        test.equal(o.unzip3(o.zip3(v, other, v)), (v, other, v));
+        test.equal(o.unzip3(o.zip3(v, other, empty)), (empty, empty, empty));
+        test.equal(o.try_map(v, |x| ok::<int>(x ^ 1))?, other);
+        test.equal(o.try_filter(v, |x| ok::<bool>(x < 256))?, if n < 256 { v } else { empty });
+        test.equal(o.try_zip_with(v, other, |a,b| err::<int>("stop")), err("stop"));
+        test.equal(o.transpose(some(ok::<int>(n)))?, v);
+        ok(())
+    })
+}
+
+fn test_option_positions() -> result<unit> {
+    trials(|n| {
+        let mut values = list<option<int>>();
+        let mut items = list<int>();
+        let mut indices = list<(int, int)>();
+        let mut gaps = list<int>();
+        for i in 0..n % 33 {
+            let x = draw(n, i);
+            if x % 3 == 0 { push(values, none()); push(gaps, i); }
+            else { push(values, some(x)); push(items, x); push(indices, (i, x)); }
+        }
+        test.equal(o.first_some(values), list_first(items));
+        test.equal(o.indexed(values), indices);
+        test.equal(o.missing(values), gaps);
+        test.equal(o.compact(values), items);
+        test.equal(o.collect(values), if list_len(gaps) == 0 { some(items) } else { none() });
+        test.equal(list_len(indices) + list_len(gaps), list_len(values));
+        ok(())
+    })
+}

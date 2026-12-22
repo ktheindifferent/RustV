@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std bytes;
+use std encoding;
+use std text;
+
+fn test_compiler_integer_literals() -> result<unit> {
+    for name in ["int", "i8", "i16", "i32", "i64", "u8", "u16", "u32"] {
+        test.expect(integer_type(name), name);
+        test.equal(signed_integer_type(name), name != "int" && text_byte_at(name, 0) == 105);
+    }
+    for bad in ["", "u64", "f32", "i9", "i8x", "I8"] {
+        test.expect(!integer_type(bad) && !signed_integer_type(bad), "unknown width");
+    }
+    for invalid in ["", "_1", "1_", "0x", "0b2", "0o8", "1__2", "999!"] {
+        let Magnitude::Invalid = parse_magnitude(invalid, 1) else { return err("malformed magnitude"); };
+    }
+    let Magnitude::Overflow = parse_magnitude("18446744073709551616", MAX_INT)
+        else { return err("overflow by one"); };
+    trials(|n| {
+        let spelling = int_text(n);
+        let size = text.byte_len(spelling);
+        for literal in [spelling, f"0x{n:x}", f"0b{n:b}", f"0o{n:o}"] {
+            let Magnitude::Number(value) = parse_magnitude(literal, n) else { return err("exact limit"); };
+            test.equal(value, n);
+            if n > 0 {
+                let Magnitude::Overflow = parse_magnitude(literal, n - 1) else { return err("over limit"); };
+            }
+        }
+        test.equal(suffix_end(encoding.bytes(spelling + "i32!"), size), size + 3);
+        test.equal(suffix_end(encoding.bytes(spelling + "u64"), size), size);
+        test.expect(signed_literal(spelling + "i8") && !signed_literal(spelling + "i8x"), "signed suffix");
+        let digit_code = text_byte_at(f"{n:x}", 0);
+        test.expect(hex_value(digit_code) < 16 && hex_value(256) == 16, "hex range");
+        ok(())
+    })
+}
+
+fn test_compiler_escapes() -> result<unit> {
+    test.equal(field_escape(b"x41", 0), (3, 65));
+    test.equal(field_escape(b"u{1_f331}", 0), (9, 0x1f331));
+    test.equal(field_escape(encoding.bytes("雪!"), 0), (3, 0));
+    for bad in ["x80", "u{}", "u{d800}", "u{110000}", "u{1_}", "u{1234567}", "u{"] {
+        let data = encoding.bytes(bad);
+        let (end, code) = field_escape(data, 0);
+        test.equal(code, 0);
+        test.expect(end <= bytes.len(data), "escape consumed past end");
+    }
+    trials(|n| {
+        let code = n % 0x110001;
+        let literal = "u{" + f"{code:x}" + "}";
+        let raw = encoding.bytes(literal);
+        let (end, scalar) = field_escape(raw, 0);
+        test.equal(end, bytes.len(raw));
+        let valid = code < 0x110000 && (code < 0xd800 || code > 0xdfff);
+        test.equal(scalar, if valid { code } else { 0 });
+        let state = Escape::Unicode(code, 6, false);
+        test.equal(is_ok(escape_step(state, 125)), valid);
+        test.expect(is_err(escape_step(state, 48)), "seventh hex digit");
+        let raw_tail = sample_bytes(n, n % 33);
+        let (pos, value) = field_escape(raw_tail, 0);
+        test.expect(pos <= bytes.len(raw_tail) && value <= 0x10ffff, "invalid decoded range");
+        ok(())
+    })
+}
+
+fn test_compiler_interpolation() -> result<unit> {
+    let data = encoding.bytes("f\"{ \"雪\" }\"");
+    test.expect(formatted_quote(data, 1) && !formatted_quote(b"if\"", 2), "prefix");
+    test.equal(list_len(nested_strings(data, 0)), 0);
+    let spans = nested_strings(data, 1);
+    test.equal(list_len(spans), 1);
+    test.equal((spans[0].start, spans[0].end), (4, 9));
+    test.equal(interpolation_end(b"x::y:04}", 0), some((7, some(4))));
+    test.expect(is_none(interpolation_end(b"// }", 0)), "comment consumed brace");
+    test.equal(format_tail(b"01024.20f", false)?, "01024.20");
+    test.expect(is_err(format_tail(b"08", true)), "aligned zero padding");
+    for bad in ["", "0", "1025", ".21", "+x", "#", "8x!", "9999999999999999999999999"] {
+        test.expect(is_err(format_tail(encoding.bytes(bad), false)), "invalid format");
+    }
+    trials(|n| {
+        let s = sample_bytes(n, n % 67);
+        let size = bytes.len(s);
+        let mut last = 0;
+        for span in nested_strings(s, n % 5) {
+            test.expect(last <= span.start && span.start < span.end && span.end <= size, "string range");
+            test.equal(byte_at(s, span.start), 34);
+            test.equal(byte_at(s, span.end - 1), 34);
+            last = span.end;
+        }
+        if let some((end, format)) = interpolation_end(s, 0) {
+            test.expect(end < size && byte_at(s, end) == 125, "field end");
+            if let some(i) = format { test.expect(i < end && byte_at(s, i) == 58, "format position"); }
+        }
+        let width = n % 1100;
+        let tail = encoding.bytes(int_text(width) + "x");
+        let (consumed, parsed) = format_digits(tail, 0, 1024);
+        test.equal(consumed + 1, bytes.len(tail));
+        test.equal(parsed, width);
+        test.equal(is_ok(format_tail(tail, false)), width > 0 && width <= 1024);
+        ok(())
+    })
+}

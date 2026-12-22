@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+use std bytes;
+use std encoding;
+
+fn test_list_array_snapshots() -> result<unit> {
+    let empty = array<int, 0>[];
+    test.equal(array_len(empty), 0);
+    test.expect(is_none(array_get(empty, 0)), "empty array");
+    trials(|n| {
+        let original = array[n, n ^ 1, n ^ 2];
+        let mut values = array_to_list(original);
+        let saved = values;
+        let i = if n > 256 { n } else { n % 5 };
+        test.equal(array_get(original, i), list_get(values, i));
+        let old = list_replace(values, i, 7);
+        test.equal(old, array_get(original, i));
+        if i < 3 { test.equal(values[i], 7); } else { test.equal(values, saved); }
+        test.equal(saved, [n, n ^ 1, n ^ 2]);
+        test.equal(list_first(saved), some(n));
+        test.equal(list_last(saved), some(n ^ 2));
+        test.expect(is_none(list_get_range(saved, 0, some(MAX_INT), true)), "inclusive upper bound");
+        test.expect(is_none(list_get_range(saved, 2, some(1), false)), "reversed range");
+        test.equal(list_get_range(saved, 3, none(), false), some(list<int>()));
+        let k = n % 4;
+        let mut working = saved;
+        let tail = list_split_off(working, k);
+        test.equal(list_len(tail), 3 - k);
+        list_extend(working, tail);
+        test.equal(working, saved);
+        list_insert(working, k, 99);
+        test.equal(list_remove(working, k), 99);
+        test.equal(working, saved);
+        list_swap(working, 0, 2);
+        test.equal(list_swap_remove(working, 1), n ^ 1);
+        test.equal(list_pop(working), some(n));
+        list_truncate(working, MAX_INT);
+        test.equal(working, [n ^ 2]);
+        list_truncate(working, 0);
+        test.expect(is_none(list_pop(working)), "pop on empty");
+        test.equal(array_to_list(original), saved);
+        ok(())
+    })
+}
+
+fn test_ordered_snapshots() -> result<unit> {
+    trials(|n| {
+        let mut m = map<int, int>();
+        let mut s = set<int>();
+        let mut expected = list<int>();
+        for i in 0..n % 43 {
+            let key = draw(n, i) % 17;
+            let seen = list_contains(expected, key);
+            test.equal(map_contains(m, key), seen);
+            test.equal(set_contains(s, key), seen);
+            if !seen { push(expected, key); }
+            test.equal(map_set(m, key, key + 1), if seen { some(key + 1) } else { none() });
+            set_insert(s, key);
+        }
+        list_sort(expected);
+        test.equal(map_len(m), list_len(expected));
+        test.equal(set_len(s), list_len(expected));
+        test.equal(map_keys(m), expected);
+        test.equal(set_values(s), expected);
+        test.equal(map_first_key(m), list_first(expected));
+        test.equal(map_last_key(m), list_last(expected));
+        let keys = map_iter_keys(m);
+        let values = map_iter_values(m);
+        let prior = s;
+        let saved = m;
+        test.expect(is_none(map_get_before(m, 0)), "predecessor below minimum");
+        let mut prev = none::<int>();
+        for key in expected {
+            test.equal(map_get_before(m, key), prev);
+            prev = some(key + 1);
+        }
+        for key in expected {
+            test.equal(map_take(m, key), some(key + 1));
+            test.expect(is_none(map_take(m, key)), "take twice");
+            set_remove(s, key);
+        }
+        put(m, MAX_INT, 0);
+        test.equal(map_get(m, MAX_INT), some(0));
+        map_clear(m);
+        set_clear(s);
+        test.equal(map_len(m) + set_len(s), 0);
+        test.equal([for key in keys { key }], expected);
+        test.equal([for v in values { v }], map_values(saved));
+        test.equal(set_values(prior), expected);
+        let even = set_from([0, 2, 4, 6, 8, 10, 12, 14, 16]);
+        let shared = set_intersection(prior, even);
+        let unique = set_difference(prior, even);
+        test.expect(set_is_subset(shared, even) && set_is_disjoint(unique, even), "set membership");
+        test.equal(set_values(set_union(shared, unique)), expected);
+        test.equal(set_len(set_symmetric_difference(prior, even)), list_len(expected) + 9 - 2 * set_len(shared));
+        ok(())
+    })
+}
+
+fn test_utf8_and_bytes() -> result<unit> {
+    test.equal(whitespace_width(encoding.bytes("\u{3000}"), 0), 3);
+    test.equal(whitespace_width(hex"e380", 0), 0);
+    trials(|n| {
+        let value = sample_text(n);
+        let raw = encoding.bytes(value);
+        let size = text.byte_len(value);
+        test.equal(byte_at(raw, size), 256);
+        test.equal(text_byte_at(value, MAX_INT), 256);
+        for i in 0..size { test.equal(byte_at(raw, i), text_byte_at(value, i)); }
+        let code = n % 0x110001;
+        let mut line = value;
+        let valid = code < 0x110000 && (code < 0xd800 || code > 0xdfff);
+        test.equal(text_push_codepoint(line, code), valid);
+        if valid {
+            test.equal(text.char_count(line), text.char_count(value) + 1);
+            test.expect(text.byte_len(line) <= size + 4, "too many bytes per scalar");
+        } else { test.equal(line, value); }
+        text_clear(line);
+        text_append(line, value);
+        test.equal(line, value);
+        test.equal(bytes.len(raw), size);
+        test.equal(text_join(text_split(value, "/"), "/"), value);
+        ok(())
+    })
+}

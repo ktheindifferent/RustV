@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_call_graphs() -> result<unit> {
+    test.equal(direct_calls([]), list<(int, bool)>());
+    test.equal(direct_calls([CallBody(255, [1], true), CallBody(1, [], true)]), [(256, true), (1, true)]);
+    test.equal(direct_calls([CallBody(256, [1], true), CallBody(1, [], true)]), [(0, false), (1, true)]);
+    test.equal(dependent_bodies([], []), list<bool>());
+    trials(|n| {
+        let size = n % 23 + 1;
+        let first = draw(n, 1) % size;
+        let mut callers = [for i in 0..size { if i + 1 == size { list<int>() } else { [i + 1, i + 1] } }];
+        let found = dependent_bodies(callers, [first, first]);
+        test.equal(found, [for i in 0..size { i >= first }]);
+        callers[size - 1] = [0];
+        test.equal(dependent_bodies(callers, [first]), [for i in 0..size { true }]);
+        let mut chain = [for i in 0..size { CallBody(1, if i == 0 { [] } else { [i - 1] }, true) }];
+        let planned = direct_calls(chain);
+        test.equal(list_len(planned), size);
+        for i in 0..size {
+            test.equal(planned[i], if i < 4 { (i + 1, true) } else { (0, false) });
+        }
+        chain[0] = CallBody(1, [size - 1], true);
+        test.equal(direct_calls(chain), [for i in 0..size { (0, false) }]);
+        ok(())
+    })
+}
+
+fn test_compiler_layout() -> result<unit> {
+    test.equal(layout_cycle(0, [], []), list<int>());
+    test.equal(solve_layout(1, 0, [LayoutRule(0, 0, [])]).cycle, [0, 0]);
+    trials(|n| {
+        let size = n % 31 + 1;
+        let mut edges = [for i in 1..size { LayoutRule(i - 1, i, []) }];
+        let start = draw(n, 2) % size;
+        push(edges, LayoutRule(size - 1, start, [1, 1]));
+        let blocked = solve_layout(size, 2, edges);
+        test.equal(blocked.cycle, list<int>());
+        test.equal(blocked.active, [false, false]);
+        push(edges, LayoutRule(0, size, []));
+        push(edges, LayoutRule(0, size + 1, [0]));
+        let live = solve_layout(size, 2, edges);
+        test.equal(live.active, [true, true]);
+        let mut expected = [for i in start..size { i }];
+        push(expected, start);
+        test.equal(live.cycle, expected);
+        ok(())
+    })
+}
+
+fn test_compiler_exits() -> result<unit> {
+    test.equal(flow_fallthrough([FlowAction::Close, FlowAction::Stop]), list<int>());
+    test.equal(flow_fallthrough([FlowAction::Block, FlowAction::Tail, FlowAction::Close]), list<int>());
+    test.equal(flow_fallthrough([FlowAction::Block, FlowAction::Closure, FlowAction::Stop,
+                                 FlowAction::Close, FlowAction::Close]), [4]);
+    test.equal(flow_fallthrough([FlowAction::Block, FlowAction::Repeat, FlowAction::Close,
+                                 FlowAction::Close]), list<int>());
+    trials(|n| {
+        let size = n % 33;
+        let steps = [for i in 0..size { i }];
+        let limit = draw(n, 0) % (size + 1);
+        let expected = [for i in 0..size - limit { size - 1 - i }];
+        let keep = n % 2 == 0;
+        let plan = cleanup_plan(ExitKind::Break, steps, size, limit, 0, keep);
+        test.equal(plan.actions, expected);
+        test.equal(plan.preserve, keep && limit < size);
+        test.equal(cleanup_plan(ExitKind::Continue, steps, size, limit, 0, false).actions, expected);
+        test.equal(cleanup_plan(ExitKind::Propagate, steps, 0, size, limit, true).actions, expected);
+        test.equal(cleanup_plan(ExitKind::Tail, steps, limit, 0, size, true).actions, expected);
+        test.equal(cleanup_plan(ExitKind::Return, steps, size, size, size, false).actions,
+                   [for i in 0..size { size - 1 - i }]);
+        let mut actions = [for i in 0..size { FlowAction::Block }];
+        if keep { push(actions, FlowAction::Stop); }
+        for i in 0..size { push(actions, FlowAction::Close); }
+        test.equal(flow_fallthrough(actions), if keep { list<int>() } else { [for i in size..size + size { i }] });
+        ok(())
+    })
+}
+
+fn test_compiler_exhaustiveness() -> result<unit> {
+    let axis = PatternAxis(2, [0], [1]);
+    test.equal(search_patterns([axis], [1], [0], 0, 0).state, 2);
+    test.equal(pattern_gap([axis], 1, 2).path, [1]);
+    test.equal(pattern_gap([], 0, 0).state, 1);
+    test.equal(pattern_gap([], 1, 0).state, 0);
+    trials(|n| {
+        // Compare the interval search with enumeration on a small domain.
+        let size = n % 19 + 1;
+        let mut lo = list<int>();
+        let mut hi = list<int>();
+        let rows = draw(n, 0) % 8;
+        for i in 0..rows {
+            let x = draw(n, i + 1) % size;
+            push(lo, x);
+            push(hi, x + 1 + draw(n, i + 9) % (size - x));
+        }
+        let mut missing = none::<int>();
+        for x in 0..size {
+            let mut exists = false;
+            for i in 0..rows { if lo[i] <= x && x < hi[i] { exists = true; } }
+            if !exists { missing = some(x); break; }
+        }
+        let axes = [PatternAxis(size, lo, hi)];
+        let found = pattern_gap(axes, rows, 1000);
+        test.equal(found.state, if is_some(missing) { 1 } else { 0 });
+        test.expect(found.remaining <= 1000, "budget increased");
+        if rows > 0 { test.equal(list_first(found.path), missing); }
+        let limited = pattern_gap(axes, rows, n % 4);
+        test.expect(limited.state == 2 || limited.state == found.state, "uncertain result reported as covered");
+        test.expect(limited.remaining <= n % 4, "remaining budget");
+        ok(())
+    })
+}

@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std math;
+use std text;
+
+fn test_compiler_folding() -> result<unit> {
+    test.equal(fold_operation(Opcode::Add, 8, 255, 8, 1), none::<int>());
+    test.equal(fold_operation(Opcode::Multiply, 16, 255, 16, 257), some(65535));
+    test.equal(fold_operation(Opcode::ShiftLeft, 8, 128, 64, 1), some(0));
+    test.equal(fold_operation(Opcode::ShiftRight, 8, 128, 64, 9), some(64));
+    test.expect(is_none(fold_operation(Opcode::Add, 8, 0, 16, 0)), "mixed widths");
+    test.expect(is_none(fold_operation(Opcode::ShiftLeft, 1, 0, 64, 0)), "boolean shift");
+    test.expect(is_none(fold_operation(Opcode::ShiftRight, 8, 1, 8, 1)), "narrow shift count");
+    test.expect(is_none(fold_operation(Opcode::Subtract, 1, 0, 1, 1)), "boolean subtraction");
+    test.equal(fold_operation(Opcode::And, 1, 0, 1, 1), some(0));
+    test.equal(fold_operation(Opcode::Or, 1, 0, 1, 1), some(1));
+    trials(|n| {
+        for m in [0, 1, draw(n, 0), MAX_INT] {
+            test.equal(fold_operation(Opcode::Add, 64, n, 64, m), math.checked_add(n, m));
+            test.equal(fold_operation(Opcode::Subtract, 64, n, 64, m), math.checked_sub(n, m));
+            test.equal(fold_operation(Opcode::Multiply, 64, n, 64, m), math.checked_mul(n, m));
+            test.equal(fold_operation(Opcode::Divide, 64, n, 64, m), math.checked_div(n, m));
+            test.equal(fold_operation(Opcode::Remainder, 64, n, 64, m), math.checked_rem(n, m));
+            test.equal(fold_operation(Opcode::BitXor, 64, n, 64, m), some(n ^ m));
+            test.equal(fold_operation(Opcode::BitAnd, 64, n, 64, m), some(n & m));
+            test.equal(fold_operation(Opcode::BitOr, 64, n, 64, m), some(n | m));
+            test.equal(fold_operation(Opcode::Equal, 64, n, 64, m), some(if n == m { 1 } else { 0 }));
+            test.equal(fold_operation(Opcode::Unequal, 64, n, 64, m), some(if n != m { 1 } else { 0 }));
+            test.equal(fold_operation(Opcode::Less, 64, n, 64, m), some(if n < m { 1 } else { 0 }));
+            test.equal(fold_operation(Opcode::Greater, 64, n, 64, m), some(if n > m { 1 } else { 0 }));
+            test.equal(fold_operation(Opcode::LessEqual, 64, n, 64, m), some(if n <= m { 1 } else { 0 }));
+            test.equal(fold_operation(Opcode::GreaterEqual, 64, n, 64, m), some(if n >= m { 1 } else { 0 }));
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_operator_order() -> result<unit> {
+    test.equal(reductions([8, 9, 8]), [(1, 1), (0, 0), (0, 2)]);
+    test.equal(binary_open("x", Opcode::Add), "xRvAdd::rv_plus(");
+    test.equal(binary_middle("x", Opcode::LessEqual), "x <= ");
+    test.equal(binary_close("x", Opcode::BitAnd), "x))");
+    test.equal(binary_pair("Option::None", Opcode::Unequal, "Option::None"), "false");
+    test.equal(binary_pair("x", Opcode::Equal, "Option::None"), "::core::option::Option::is_none(&(x))");
+    test.equal(binary_expression(["v"], []), "v");
+    let ops = [Opcode::Store, Opcode::Or, Opcode::And, Opcode::Equal, Opcode::Unequal, Opcode::Less,
+               Opcode::LessEqual, Opcode::Greater, Opcode::GreaterEqual, Opcode::BitOr, Opcode::BitXor,
+               Opcode::BitAnd, Opcode::ShiftLeft, Opcode::ShiftRight, Opcode::Add, Opcode::Subtract,
+               Opcode::Multiply, Opcode::Divide, Opcode::Remainder];
+    let levels = [0, 1, 2, 3, 3, 3, 3, 3, 3, 4, 5, 6, 7, 7, 8, 8, 9, 9, 9];
+    for i, op in ops {
+        test.equal(binary_operator(op), levels[i]);
+        test.expect(plan_operation(op, true, false, false).snapshot, "borrowed update");
+        test.expect(!plan_operation(op, true, false, true).snapshot, "scalar update");
+        let left = "x";
+        let right = "y";
+        test.equal(binary_expression([left, right], [BinaryStep(op, 0, 1, 0)]), binary_pair(left, op, right));
+    }
+    test.expect(plan_operation(Opcode::Equal, false, true, false).rule == OperandRule::Same, "tag equality");
+    test.expect(plan_operation(Opcode::Add, false, false, false).rule == OperandRule::Sum, "addition");
+    trials(|n| {
+        let count = n % 30;
+        let priorities = [for i in 0..count { draw(n, i) % 9 + 1 }];
+        let order = reductions(priorities);
+        let mut live = [for i in 0..=count { true }];
+        test.equal(list_len(order), count);
+        for (lhs, op) in order {
+            test.expect(lhs <= op && op < count && live[lhs] && live[op + 1], "invalid slot");
+            live[op + 1] = false;
+        }
+        test.equal(live, [for i in 0..=count { i == 0 }]);
+        let expression = binary_expression(["x", "y"], [BinaryStep(Opcode::Add, 0, 1, n)]);
+        if n == 0 { test.equal(expression, "RvAdd::rv_plus(x,y)"); }
+        else { test.expect(text_contains(expression, "SITES[" + int_text(n - 1) + "]"), "site index"); }
+        test.expect(text.byte_len(expression) < 128, "simple expression length");
+        ok(())
+    })
+}

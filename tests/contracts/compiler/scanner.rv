@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std bytes;
+use std encoding;
+
+fn test_scanner_tokens() -> result<unit> {
+    let source = encoding.bytes("π");
+    let stop = scan_tokens(source);
+    test.equal(list_len(stop), 1);
+    test.equal((stop[0].start, stop[0].end), (0, 0));
+    let spans = scan_tokens(encoding.bytes("x.0.1 1..=3 // ignored\n\"é\""));
+    let mut offsets = list<(int, int)>();
+    for span in spans { push(offsets, (span.start, span.end)); }
+    test.equal(offsets, [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (6, 7),
+                         (7, 10), (10, 11), (23, 27)]);
+    trials(|n| {
+        let raw = sample_bytes(n, n % 97);
+        let tokens = scan_tokens(raw);
+        let size = bytes.len(raw);
+        test.expect(list_len(tokens) <= size, "more tokens than bytes");
+        let mut last = 0;
+        for i, span in tokens {
+            test.expect(last <= span.start && span.start < size && span.start <= span.end
+                && span.end <= size, "out-of-order token");
+            if span.start == span.end { test.equal(i + 1, list_len(tokens)); }
+            last = span.end;
+        }
+        let c = n % 257;
+        let is_digit = c >= 48 && c <= 57;
+        let is_letter = c == 95 || c >= 65 && c <= 90 || c >= 97 && c <= 122;
+        test.equal(digit(c), is_digit);
+        test.equal(letter(c), is_letter);
+        test.equal(word_byte(c), is_digit || is_letter);
+        let digits = int_text(n);
+        let end = bytes.len(encoding.bytes(digits));
+        let word = encoding.bytes(digits + "_a!");
+        test.equal(digits_end(word, 0), end + 1);
+        test.equal(word_span(word, 0).end, end + 2);
+        test.equal(number_span(encoding.bytes(digits + ".."), 0, byte_at(word, 0)).end, end);
+        test.equal(number_span(encoding.bytes(digits + "."), 0, byte_at(word, 0)).kind, 3);
+        test.equal(comment_span(encoding.bytes("//" + digits + "\n!"), 0).end, end + 2);
+        test.equal(string_span(encoding.bytes("\"" + digits + "\\\""), 0).kind, 3);
+        test.equal(string_span(encoding.bytes("\"" + digits + "\""), 0).end, end + 2);
+        test.equal(operator_end(61, 61, end), end + 2);
+        test.equal(operator_end(62, 61, end), end + 1);
+        ok(())
+    })
+}

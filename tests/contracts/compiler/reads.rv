@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn binding_tokens(list<text> words) -> list<ReadToken> {
+    let mut tokens = list<ReadToken>();
+    for word in words {
+        let place = if word == "s" || word == "i" { "p_" + word } else { "" };
+        let integer = if word == "0" { "0u64" } else { "" };
+        push(tokens, ReadToken(word, place, word == "s", word == "s", false, integer));
+    }
+    tokens
+}
+
+fn test_compiler_borrowed_reads() -> result<unit> {
+    let tokens = binding_tokens(["s", ".", "key", ".", "0", ","]);
+    test.equal(read_end(tokens, 0, 6), 5);
+    test.equal(read_comma(tokens, 0, 6), 5);
+    test.equal(read_field("p_s", tokens, 1, 6), some("p_s.p_key.0"));
+    test.equal(read_place(tokens, 0, 6), some("p_s.p_key.0"));
+    test.equal(read_reference(tokens, 0, 6), some("&p_s.p_key.0"));
+    test.equal(read_text(tokens, 0, 6), some("String::as_str(&p_s.p_key.0)"));
+    test.equal(read_list(true, "a", "n"), "RvList::slice_ref(&a,n)");
+    test.expect(read_offset(binding_tokens(["i", "+", "1"]), 0, 3), "simple offset");
+    test.expect(!read_offset(binding_tokens(["i", "+", "s"]), 0, 3), "computed offset");
+    test.equal(read_reference(binding_tokens(["s", "[", "0", "]"]), 0, 4), some("RvList::element_ref(&p_s,0u64)"));
+    test.expect(is_none(read_reference(binding_tokens(["s", "[", "2", "]"]), 0, 4)), "unresolved integer");
+    test.equal(read_piece(true, tokens, 0, 1), some("std::sync::Arc::<[u8]>::as_ref(&p_s)"));
+    test.equal(read_buffer(false, "rustv_modules::text::rv_byte_len", binding_tokens(["s"])),
+               some("(String::as_str(&p_s).len() as u64)"));
+    let pair = binding_tokens(["s", ",", "i"]);
+    test.equal(read_pair(true, "rv_list_get", pair, "p_i"), some("RvRead::rv_list_get(&p_s,p_i)"));
+    test.equal(read_json("get", pair, 2), some("rustv_modules::json::Value::get(&p_s, String::as_str(&p_i)).cloned()"));
+    test.equal(read_text_loop("rustv_modules::text::rv_lines", binding_tokens(["s"])),
+               some("String::as_str(&p_s).lines().map(str::to_owned)"));
+    test.expect(is_none(read_text_loop("rustv_modules::text::rv_lines", binding_tokens(["i"]))), "mutable input");
+    trials(|n| {
+        let end = n % 7;
+        let partial = tokens[..end];
+        test.expect(read_end(partial, 0, end) <= end && read_comma(partial, 0, end) <= end, "end of read");
+        test.equal(is_some(read_place(partial, 0, end)), end == 1 || end == 3 || end == 5 || end == 6);
+        test.expect(is_none(read_pair(true, "rv_list_get", partial, "x")), "incomplete pair");
+        test.expect(is_none(read_json("get", partial, 2)), "incomplete JSON operands");
+        let op = read_operation("rv_list_get", n);
+        let code = read_value(op, "rv_list_get", pair, "p_i");
+        test.equal(is_some(code), n == 2);
+        ok(())
+    })
+}
+
+fn test_compiler_joins_and_comparisons() -> result<unit> {
+    test.expect(read_left_edge("if") && !read_left_edge("."), "left boundary");
+    test.expect(read_right_edge("}") && !read_right_edge("["), "right boundary");
+    test.expect(read_comparator("!=") && !read_comparator("="), "comparison operator");
+    test.expect(read_literal("true") && !read_literal("truth"), "literal boundary");
+    test.expect(is_none(read_join([])), "empty operands");
+    test.equal(read_join(binding_tokens(["s", ",", "\"-\""])), some("RvList::<String>::as_slice(&p_s).join(\"-\")"));
+    trials(|n| {
+        let count = n % 67;
+        let mut words = ["["];
+        for i in 0..count {
+            if i > 0 { push(words, ","); }
+            push(words, "\"x\"");
+        }
+        list_extend(words, ["]", ",", "\"-\""]);
+        let join = read_join(binding_tokens(words));
+        test.equal(is_some(join), count > 0 && count <= 64);
+        if let some(code) = join {
+            test.equal(code, "[" + text_join([for i in 0..count { "\"x\"" }], ",") + "].join(\"-\")");
+        }
+        let safe = n % 2 == 0;
+        let right = if safe { ["==", "s", ".", "key", ";"] } else { ["==", "s", "(", ")", ";"] };
+        let left = ["return"];
+        test.equal(read_comparison(|i| type_token(left, i), |i| type_token(right, i), |w| w == "s"), safe);
+        let before = ["==", "]", "0", "[", "s", "return"];
+        test.expect(read_comparison(|i| type_token(before, i), |i| if i == 0 { ";" } else { "" },
+                                    |w| w == "s"), "already evaluated indexed operand");
+        ok(())
+    })
+}
+
+fn test_compiler_value_transfers() -> result<unit> {
+    test.equal(rebind_argument(["x", "=", "f", "(", "x", ")", ";"], 0), 4);
+    test.equal(rebind_argument(["x", "=", "f", "(", "x", ",", "x", ")", ";"], 0), 0);
+    test.equal(final_input(["let", "y", "=", "x", ";", "}"], 0, 0), 3);
+    test.equal(final_input(["let", "y", "=", "x", ";", "x", "}"], 0, 0), 0);
+    test.equal(return_end(["text", ".", "view", "(", "x", ")", ";", "}"], 0, true, |w| w == "text"), 6);
+    test.equal(return_end(["text", ".", "view", "(", "x", ")", ";", "}"], 0, true, |w| false), 0);
+    let local = ["let", "mut", "v", "=", "[", "]", ";", "push", "(", "v", ",", "x", ")", ";", "v", "}"];
+    test.equal(local_list(local, 2, 7), 14);
+    trials(|n| {
+        let size = n % 70;
+        let mut steps = ["push", "(", "v", ",", "x", ")", ";"];
+        list_extend(steps, [for i in 0..size { ";" }]);
+        push(steps, "}");
+        test.equal(final_input(steps, 0, 0), if size + 3 <= 64 { 4 } else { 0 });
+        let stop = 7 + n % 10;
+        let position = local_list(local[..stop], 2, 7);
+        test.expect(position == 0 || position < stop, "list transfer past edit");
+        let mut body = ["f", "("];
+        for i in 0..size {
+            if i > 0 { push(body, ","); }
+            push(body, "x");
+        }
+        let close = list_len(body);
+        list_extend(body, [")", "}"]);
+        let end = return_end(body, 0, false, |w| false);
+        test.equal(end, if close - 1 <= 64 { close + 1 } else { 0 });
+        let order = ["x", "=", "f", "(", "x", ")", ";"];
+        let k = n % 8;
+        test.equal(rebind_argument(order[..k], 0), if k == 7 { 4 } else { 0 });
+        ok(())
+    })
+}

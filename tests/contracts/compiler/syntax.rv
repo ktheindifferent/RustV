@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std encoding;
+use std text;
+
+fn test_compiler_statements() -> result<unit> {
+    test.expect(assignment_at(["x", "[", "y", "[", "0", "]", "]", ".", "x", "+="], 0), "nested write");
+    test.expect(!assignment_at(["x", "[", "y", "]", "=="], 0), "comparison is a read");
+    test.equal(binding_statement(["mut", "x"], 0).next, 2);
+    let Statement::Failure(_) = binding_statement(["mut"], 0).form else { return err("missing name"); };
+    test.equal(required_token("", ")"), "unexpected end of file");
+    test.equal(required_token("@}", ")"), "expected ) before the end of the interpolation field");
+    let Statement::Failure(_) = parse_statement(["break", ";"], 0, false).form else { return err("loop scope"); };
+    let Statement::BreakValue = parse_statement(["break", "7"], 0, true).form else { return err("break value"); };
+    let Statement::Assignment = parse_statement(["x", ">", ">", "=", "1"], 0, false).form else { return err("shift"); };
+    let Statement::Return(value) = parse_statement(["return", ";"], 0, false).form else { return err("return"); };
+    test.expect(!value, "void return");
+    let starts = ["let", "for", "defer", "return", "while", "loop", "break", "continue", "spawn", "if", "match", "x"];
+    trials(|n| {
+        let word = starts[n % list_len(starts)];
+        let words = [word, ["mut", ";", "x", "{", "=", "(", "["][draw(n, 1) % 7], "=", "1", ";"];
+        for end in 0..=list_len(words) {
+            let tokens = words[..end];
+            let parsed = parse_statement(tokens, 0, n % 2 == 1);
+            test.expect(parsed.next <= end, "statement cursor");
+            test.expect(binding_statement(tokens, 0).next <= end, "binding cursor");
+            if end <= 1 { test.expect(!assignment_at(tokens, 0), "truncated assignment"); }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_primary() -> result<unit> {
+    test.expect(collection_at(["<", "T", ">", "(", ")"], 0, true), "constructor");
+    test.expect(!collection_at(["<", "T"], 0, true), "comparison");
+    test.equal(literal_code(["if", "\"a\""], 1, "\"a\"", "==", false), "\"a\"");
+    test.equal(literal_code(["if", "\"a\""], 1, "\"a\"", "==", true), "String::from(\"a\")");
+    test.equal(wrap_primary("(", ")", false, 2).next, 2);
+    let Primary::Failure(_) = parse_primary(["await_rust", "("], 0, false, false, true).form
+        else { return err("await requires async"); };
+    let Primary::Negative(number) = parse_primary(["-", "128i8"], 0, false, false, false).form
+        else { return err("signed minimum"); };
+    test.equal(number, "128i8");
+    let Primary::Code(value) = parse_primary(["none", "(", ")"], 0, false, false, false).form
+        else { return err("none"); };
+    test.equal(value, "Option::None");
+    test.equal(byte_expression("\"0f\"", true, true), some("rustv_modules::native::literal(b\"\\x0f\")"));
+    for bad in ["\"0\"", "\"gg\"", "\"00", "\"00\"x"] {
+        test.expect(is_none(byte_expression(bad, true, false)), "invalid hex literal");
+    }
+    let tokens = ["none", "b", "hex", "true", "if", "try", "match", "loop", "(", "[", "!", "~", "-", "@text",
+                  "@}", "list", "set", "map", "array", "embed_bytes", "embed_text", "ok", "err", "borrow", "some"];
+    trials(|n| {
+        let raw = sample_bytes(n, n % 30);
+        let hex = encoding.hex(raw);
+        let some(code) = byte_expression("\"" + hex + "\"", true, false) else { return err("hex spelling"); };
+        test.equal(text.byte_len(code), text.byte_len("std::sync::Arc::<[u8]>::from(&b\"\"[..])") + 4 * (n % 30));
+        test.expect(is_none(byte_expression("\"" + hex + "0\"", true, false)), "half byte");
+        let input = [tokens[n % list_len(tokens)], "(", "\"x\"", ")"];
+        for end in 0..=4 {
+            let primary = parse_primary(input[..end], 0, n % 2 == 0, false, n % 3 == 0);
+            test.expect(primary.next <= end, "primary cursor");
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_patterns() -> result<unit> {
+    let PatternHead::Empty = parse_pattern_head(["none", "(", ")"], 0, 0, false, false, false).form
+        else { return err("empty pattern"); };
+    let PatternHead::Wrapped(word) = parse_pattern_head(["some", "("], 0, 0, false, false, false).form
+        else { return err("wrapped pattern"); };
+    test.equal(word, "some");
+    let PatternPath::Fields(name) = parse_pattern_path(["Tag", ":", ":", "{"], 0).form
+        else { return err("named variant"); };
+    test.equal(name, "Tag");
+    let PatternField::Rest = parse_pattern_field(["..", "}"], 0).form else { return err("rest"); };
+    let PatternField::Failure(_) = parse_pattern_field(["..", ","], 0).form else { return err("rest in middle"); };
+    let PatternField::Named(field) = parse_pattern_field(["x", ":"], 0).form else { return err("binding"); };
+    test.equal(field, "x");
+    trials(|n| {
+        let depth = n % 100;
+        let head = parse_pattern_head(["_"], 0, depth, false, false, false);
+        test.equal(head.next, 1);
+        if let PatternHead::Failure(_) = head.form { test.expect(depth > 96, "within limit"); }
+        else { test.expect(depth <= 96, "past limit"); }
+        let size = n % 5;
+        let words = ["Name", ":", ":", "{"][..size];
+        let parsed = parse_pattern_path(words, 0);
+        test.expect(parsed.next <= size && parse_pattern_field(words, 0).next <= size, "pattern cursor");
+        let rest = parse_pattern_head(words, 0, 0, true, false, false);
+        test.expect(rest.next <= size + int_from_flag(size == 0), "pattern EOF cursor");
+        ok(())
+    })
+}
+
+fn test_compiler_records() -> result<unit> {
+    let original = ["struct", "A", "(", "list", "<", "int", ">", "x", ",", "text", "y", ")", ";"];
+    test.equal(record_layout(original), some([7, 10]));
+    for end in 0..list_len(original) { test.expect(is_none(record_layout(original[..end])), "incomplete record"); }
+    test.equal(source_unit(0, "", [], []), "mod source_0 { use super::*;\n\n}\n");
+    trials(|n| {
+        let id = "X" + int_text(n);
+        let restricted = n % 2 == 0;
+        let record = render_record(id, "", true, restricted, "", "", ["p_key: u64"], ["p_key: u64"], ["p_key"]);
+        test.equal(text_contains(record, "pub(crate) fn rv_" + id), restricted);
+        test.equal(text_contains(record, "pub fn rv_" + id), !restricted);
+        let unit = source_unit(n, record, [id], ["adapt"]);
+        test.expect(text_contains(unit, "pub use self::source_" + int_text(n) + "::{" + id + "};"), "export");
+        test.expect(text_contains(unit, "pub(crate) use self::source_" + int_text(n) + "::{adapt};"), "host visibility");
+        let fields = [CsvField("x", "u64", ""), CsvField("y", "String", "old")];
+        let schema = render_csv_schema(id, "", "", fields, ["u64", "String"], [], restricted);
+        test.expect(text_contains(schema, "p_x: row.read()?,p_y: row.read_or(old)?"), "ordered fields");
+        test.equal(text_contains(schema, "const STRICT: bool = true"), restricted);
+        test.expect(text.byte_len(schema) < 1024 && !text_contains(schema, "ALIASES"), "unrequested aliases");
+        ok(())
+    })
+}

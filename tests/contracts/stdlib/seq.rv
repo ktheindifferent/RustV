@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std seq;
+use std test;
+
+fn test_sequence_shapes() -> result<unit> {
+    test.expect(is_err(seq.chunks([1], 0)) && is_err(seq.windows([1], 0)), "zero width");
+    test.expect(is_err(seq.step_by([1], 0)), "zero step");
+    test.expect(is_err(seq.generate(MAX_INT, |i| { test.expect(false, "callback before allocation check"); i })),
+                "unrepresentable allocation");
+    test.equal(seq.rotated([0, 1, 2], -9223372036854775808i64), [1, 2, 0]);
+    test.equal(seq.rotated([0, 1, 2], 1i64), [1, 2, 0]);
+    trials(|n| {
+        let size = n % 33;
+        let xs = seq.generate(size, |i| i)?;
+        test.equal(xs, [for i in 0..size { i }]);
+        let width = if n == MAX_INT { n } else { draw(n, 0) % 9 + 1 };
+        test.equal(seq.cycle_at(xs, n), if size == 0 { none() } else { some(n % size) });
+        let chunks = seq.chunks(xs, width)?;
+        test.equal(seq.flatten(chunks), xs);
+        for i, row in chunks {
+            test.expect(list_len(row) > 0 && list_len(row) <= width, "chunk size");
+            if i + 1 != list_len(chunks) { test.equal(list_len(row), width); }
+        }
+        let windows = seq.windows(xs, width)?;
+        test.equal(list_len(windows), if width > size { 0 } else { size - width + 1 });
+        for i, row in windows { test.equal(row, xs[i..i + width]); }
+        test.equal(seq.step_by(xs, width)?, [for i in 0..size if i % width == 0 { i }]);
+        let limit = draw(n, 4) % (size + 1);
+        test.equal(seq.take_while(xs, |x| x < limit), xs[..limit]);
+        test.equal(seq.drop_while(xs, |x| x < limit), xs[limit..]);
+        let ys = xs[..limit];
+        let pairs = seq.zip(xs, ys);
+        test.equal(list_len(pairs), limit);
+        test.equal(seq.unzip(pairs), (ys, ys));
+        test.equal(is_ok(seq.zip_exact(xs, ys)), size == limit);
+        test.equal(seq.zip_with(xs, ys, |a,b| a + b), [for i in ys { i * 2 }]);
+        let longest = seq.zip_longest(xs, ys, |a,b| (a, b));
+        test.equal(list_len(longest), size);
+        for i, row in longest { test.equal(row, (some(i), list_get(ys, i))); }
+        let interleaved = seq.interleave(xs, ys);
+        test.equal(list_len(interleaved), size + limit);
+        for i in 0..limit { test.equal(interleaved[i * 2..i * 2 + 2], [i, i]); }
+        test.equal(interleaved[2 * limit..], xs[limit..]);
+        let separated = seq.intersperse(xs, MAX_INT);
+        test.equal(list_len(separated), if size == 0 { 0 } else { size * 2 - 1 });
+        for i, x in separated { test.equal(x, if i % 2 == 0 { i / 2 } else { MAX_INT }); }
+        test.equal(seq.pairwise(xs, |a,b| (a,b)), [for i in 1..size { (i - 1, i) }]);
+        ok(())
+    })
+}
+
+fn test_sequence_selection() -> result<unit> {
+    trials(|n| {
+        let size = n % 37;
+        let items = [for i in 0..size { draw(n, i) % 7 }];
+        let key = n % 9;
+        let mut indexed = list<(int, int)>();
+        let mut unique = list<int>();
+        let mut first = none::<int>();
+        let mut last = none::<int>();
+        let mut low = 0;
+        let mut high = 0;
+        for i, x in items {
+            push(indexed, (i, x));
+            if !list_contains(unique, x) { push(unique, x); }
+            if x == key { if is_none(first) { first = some(i); } last = some(i); }
+            if x < key { low += 1; }
+            if x <= key { high += 1; }
+        }
+        test.equal(seq.enumerate(items), indexed);
+        test.equal(seq.unique(items), unique);
+        test.equal(seq.unique_by(items, |x| x), unique);
+        test.equal(seq.position(items, |x| x == key), first);
+        test.equal(seq.rposition(items, |x| x == key), last);
+        test.equal(seq.find(items, |x| x == key), bool_then_some(is_some(first), key));
+        test.equal(seq.find_map(items, |x| bool_then_some(x == key, x)), bool_then_some(is_some(first), key));
+        test.equal(seq.any(items, |x| x == key), is_some(first));
+        test.equal(seq.all(items, |x| x < key), low == size);
+        let mut sorted = items;
+        list_sort(sorted);
+        test.equal(seq.lower_bound(sorted, key), low);
+        test.equal(seq.upper_bound(sorted, key), high);
+        test.equal(seq.partition_point(sorted, |x| x <= key), high);
+        test.equal(seq.binary_search(sorted, key), bool_then_some(low != high, low));
+        test.equal(seq.min_by(items, |x| x), list_first(sorted));
+        test.equal(seq.max_by(items, |x| x), list_last(sorted));
+        let mut left = items[..size / 2];
+        let mut right = items[size / 2..];
+        list_sort(left);
+        list_sort(right);
+        test.equal(seq.merge(left, right), sorted);
+        test.equal(seq.merge_by(left, right, |x| x), sorted);
+        let runs = seq.chunk_by(sorted, |x| x);
+        test.equal(list_len(runs), list_len(unique));
+        test.equal(seq.flatten(runs), sorted);
+        let bins = seq.group_by(items, |x| x);
+        let counts = seq.count_by(items, |x| x);
+        test.equal(map_len(counts), list_len(unique));
+        for k in unique {
+            let group = [for x in items if x == k { x }];
+            test.equal(map_get(bins, k), some(group));
+            test.equal(map_get(counts, k), some(list_len(group)));
+        }
+        ok(())
+    })
+}
+
+fn test_sequence_callbacks() -> result<unit> {
+    let input = [1, 2, 3];
+    test.equal(seq.try_for_each(input, |x| {
+        test.expect(x <= 2, "continued after failure");
+        if x == 2 { err("second") } else { ok(()) }
+    }), err("second"));
+    test.equal(seq.try_find(input, |x| if x == 1 { ok(true) } else { err("late") })?, some(1));
+    test.equal(seq.try_map(input, |x| err::<int>(int_text(x))), err("1"));
+    trials(|n| {
+        let size = n % 32;
+        let xs = [for i in 0..size { i }];
+        let limit = draw(n, 0) % (size + 1);
+        let expected = xs[..limit];
+        let doubled = [for x in xs { x * 2 }];
+        test.equal(seq.map(xs, |x| 2 * x), doubled);
+        test.equal(seq.map_indexed(xs, |i,x| i + x), doubled);
+        test.equal(seq.try_map(xs, |x| ok::<int>(2 * x))?, doubled);
+        test.equal(seq.try_map_indexed(xs, |i,x| ok::<int>(i + x))?, doubled);
+        test.equal(seq.filter(xs, |x| x < limit), expected);
+        test.equal(seq.try_filter(xs, |x| ok::<bool>(x < limit))?, expected);
+        test.equal(seq.filter_map(xs, |x| bool_then_some(x < limit, x)), expected);
+        test.equal(seq.filter_map_indexed(xs, |i,x| bool_then_some(i < limit, x)), expected);
+        test.equal(seq.try_filter_map(xs, |x| ok::<option<int>>(bool_then_some(x < limit, x)))?, expected);
+        test.equal(seq.try_filter_map_indexed(xs, |i,x| ok::<option<int>>(bool_then_some(i < limit, x)))?, expected);
+        test.equal(seq.flat_map(xs, |x| [x, x]), seq.interleave(xs, xs));
+        let split = seq.partition(xs, |x| x < limit);
+        test.equal((split.matched, split.rest), (expected, xs[limit..]));
+        test.equal(seq.try_find_map(xs, |x| ok::<option<int>>(bool_then_some(x == limit, x)))?, list_get(xs, limit));
+        test.equal(seq.try_find(xs, |x| ok::<bool>(x == limit))?, list_get(xs, limit));
+        let sum = size * (size + 1) / 2;
+        test.equal(seq.fold(xs, 0, |a,x| a + x + 1), sum);
+        test.equal(seq.reduce(xs, |a,x| a + x), bool_then_some(size > 0, sum - size));
+        test.equal(seq.try_fold(xs, 0, |a,x| ok::<int>(a + x + 1))?, sum);
+        test.equal(seq.scan(xs, 0, |a,x| a + x + 1), [for i in 1..=size { i * (i + 1) / 2 }]);
+        let rejected = seq.try_for_each(xs, |x| if x == limit { err("stop") } else { ok(()) });
+        test.equal(is_err(rejected), limit < size);
+        ok(())
+    })
+}

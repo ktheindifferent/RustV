@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std random;
+
+fn test_property_runner_bounds() -> result<unit> {
+    test.expect(is_err(test.each::<int>([], |v| ok(()))), "no rows");
+    test.expect(is_err(test.table::<int>([], |v| ok(()))), "empty table");
+    test.expect(is_err(test.property(0, 0, |v| ok(()))), "no trials");
+    test.expect(is_err(test.integers(0, 1, 0, |v| true)), "empty domain");
+    test.expect(is_err(test.check(0, 0, |v| v, test.shrink_int, |v| ok(()))), "no checks");
+    let some(cycle) = test.check(0, 1, |v| v, |v| [v], |v| err("cycle"))? else { return err("reduction"); };
+    test.equal(cycle.attempts, 4096);
+    trials(|n| {
+        let bad = n ^ 1;
+        let values = [n, bad, bad];
+        test.equal(test.each(values, |v| if v == n { ok(()) } else { err("no") }), err("case 1: no"));
+        test.equal(test.table([("a", n), ("b", bad)], |v| err(int_text(v))),
+                   err(f"case 0 (a): {n}\ncase 1 (b): {bad}"));
+        let first = random.int_at(n, 0);
+        test.equal(test.property(n, 3, |v| err("stop")), err(f"seed {n}, case 0 (trial {first}): stop"));
+        let limit = n % 257 + 1;
+        test.integers(n, 3, limit, |x| x < limit)?;
+        let smaller = test.shrink_int(n);
+        test.expect(list_len(smaller) <= 64 && list_is_sorted(smaller), "reduction budget");
+        for value in smaller { test.expect(value < n, "not smaller"); }
+        if n > 0 { test.equal(list_last(smaller), some(n - 1)); }
+        let some(failure) = test.check(n, 1, |v| limit + 5, test.shrink_int,
+            |v| if v < limit { ok(()) } else { err("large") })? else { return err("expected failure"); };
+        test.equal((failure.index, failure.trial, failure.value), (0, first, limit));
+        test.expect(failure.attempts <= 4096, "reduction stopped late");
+        ok(())
+    })
+}

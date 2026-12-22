@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std bytes;
+use std encoding;
+use std text;
+
+fn test_encoding_alphabets() -> result<unit> {
+    test.equal(encoding.hex(hex"00af"), "00af");
+    test.equal(encoding.hex_upper(hex"00af"), "00AF");
+    test.equal(encoding.base64(hex"fbff"), "+/8=");
+    test.equal(encoding.decode64("Zm9v")?, b"foo");
+    for bad in ["A", "AA", "AAAAA", "AB==", "AAB=", "AA=A", "AA==\n", "é==", "===="] {
+        test.expect(is_err(encoding.decode64(bad)), "invalid padding, length or alphabet");
+    }
+    trials(|n| {
+        let size = n % 129;
+        let raw = sample_bytes(n, size);
+        let lower = encoding.hex(raw);
+        let upper = encoding.hex_upper(raw);
+        test.equal(text.byte_len(lower), 2 * size);
+        test.equal(text.byte_len(upper), 2 * size);
+        test.equal(encoding.unhex(lower)?, raw);
+        test.equal(encoding.unhex(upper)?, raw);
+        test.expect(is_err(encoding.unhex(lower + "1")), "partial byte");
+        test.expect(is_err(encoding.unhex(upper + "0g")), "invalid pair");
+        test.equal(encoding.hex_int(n), f"{n:x}");
+        let base = encoding.base64(raw);
+        test.equal(text.byte_len(base), ((size + 2) / 3) * 4);
+        test.equal(encoding.decode64(base)?, raw);
+        test.expect(is_err(encoding.decode64(base + "!")), "trailing symbol");
+        ok(())
+    })
+}
+
+fn test_encoding_fields() -> result<unit> {
+    for width in [0, 9, 1 << 32, MAX_INT] {
+        test.expect(is_err(encoding.uint_be(0, width)) && is_err(encoding.uint_le(0, width)), "field width");
+        test.expect(is_none(encoding.read_uint_le(b"12345678", 0, width)), "read width");
+        test.expect(is_none(encoding.read_uint_be(b"12345678", 0, width)), "read width");
+    }
+    test.equal(encoding.decode_utf16(hex"3dd800de", true, 4), some("😀"));
+    test.equal(encoding.decode_utf16(hex"d83dde00", false, 3), none::<text>());
+    test.equal(encoding.decode_utf16(hex"feff", false, 3), some("\u{feff}"));
+    for bad in [hex"ff", hex"d800", hex"d8000061", hex"dc00", hex"dc00d800"] {
+        test.expect(is_none(encoding.decode_utf16(bad, false, MAX_INT)), "invalid UTF-16");
+    }
+    trials(|n| {
+        let width = n % 8 + 1;
+        let value = n & (MAX_INT >> (64 - 8 * width));
+        let le = encoding.uint_le(value, width)?;
+        let be = encoding.uint_be(value, width)?;
+        test.equal(bytes.len(le), width);
+        test.equal(bytes.len(be), width);
+        test.equal(encoding.u64_le(n), encoding.uint_le(n, 8)?);
+        for i in 0..width {
+            test.equal(byte_at(le, i), (value >> (8 * i)) & 255);
+            test.equal(byte_at(be, width - i - 1), byte_at(le, i));
+        }
+        if width < 8 {
+            let high = 1 << (width * 8);
+            test.expect(is_err(encoding.uint_le(high, width)) && is_err(encoding.uint_be(high, width)), "field overflow");
+        }
+        test.equal(encoding.read_uint_le(bytes.concat(b"!", le), 1, width), some(value));
+        test.equal(encoding.read_uint_be(bytes.concat(b"!", be), 1, width), some(value));
+        for offset in [1, MAX_INT] {
+            test.expect(is_none(encoding.read_uint_le(le, offset, width)), "offset overflow");
+            test.expect(is_none(encoding.read_uint_be(be, offset, width)), "short read");
+        }
+        if let some(s) = encoding.decode_utf16(sample_bytes(n, n % 35), n & 1 == 1, n % 16) {
+            test.expect(text.byte_len(s) <= n % 16, "UTF-8 output cap");
+        }
+        ok(())
+    })
+}
+
+// Public digest formats and split-input interoperability.
+fn test_encoding_digests() -> result<unit> {
+    test.equal(encoding.sha1(b"abc"), "a9993e364706816aba3e25717850c26c9cd0d89d");
+    test.equal(encoding.sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    test.equal(encoding.sha1_bucket("abc", 0), 0);
+    test.equal(encoding.sha1_bucket("abc", MAX_INT), 0xa999);
+    trials(|n| {
+        let size = n % 130;
+        let raw = sample_bytes(n, size);
+        let cut = draw(n, 0) % (size + 1);
+        let parts = [raw[..cut], b"", raw[cut..]];
+        let a = encoding.sha1_parts(parts);
+        let b = encoding.sha256_parts(parts);
+        test.equal(a, encoding.sha1(raw));
+        test.equal(b, encoding.sha256(raw));
+        test.equal(text.byte_len(a), 40);
+        test.equal(text.byte_len(b), 64);
+        let count = n % 257 + 1;
+        test.expect(encoding.sha1_bucket(sample_text(n), count) < count, "bucket outside table");
+        ok(())
+    })
+}

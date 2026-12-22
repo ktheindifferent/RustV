@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std bytes;
+use std text;
+use std url;
+
+// Parsing and resolution only. These cases do not contact a server.
+fn test_url_scope() -> result<unit> {
+    let root = "https://example.org/v1";
+    let page = root + "/list";
+    test.equal(url.scoped(root, page, "?page=1")?, page + "?page=1");
+    for outside in ["/v11", "/", "../", "//other.example/v1", "http://example.org/v1",
+                    "/v1/%2f", "/v1/%5C", "/v1/%25", "https://name@example.org/v1", "#fragment"] {
+        test.expect(is_err(url.scoped(root, page, outside)), "scope check");
+    }
+    for bad in ["%", "%2", "%zx", "%ff", "%c0%80", "%ed%a0%80", "%f4%90%80%80"] {
+        test.expect(is_err(url.decode_segment(bad)), "malformed segment");
+    }
+    test.equal(url.segment("a/b +%"), "a%2Fb%20%2B%25");
+    test.equal(url.decode_segment("%252F+")?, "%2F+");
+    trials(|n| {
+        let s = sample_text(n);
+        let encoded = url.segment(s);
+        test.equal(url.decode_segment(encoded)?, s);
+        test.expect(text.byte_len(encoded) <= 3 * text.byte_len(s), "segment too long");
+        test.expect(!text_contains(encoded, "/") && !text_contains(encoded, "?"), "raw delimiter");
+        test.expect(is_err(url.decode_segment(encoded + "%")), "partial escape");
+        let next = "/v1/page" + int_text(n);
+        test.equal(url.scoped(root, page, next)?, "https://example.org" + next);
+        test.expect(is_err(url.scoped(root, page, "/v1" + int_text(n))), "prefix match across segment");
+        ok(())
+    })
+}
+
+fn test_url_ip() -> result<unit> {
+    for bad in ["", "00.0.0.0", "256.0.0.0", "1.2.3", "1.1.1.1:80", "1:::2", "1::2::", "1:2:3:4:5:6:7:8:9"] {
+        test.expect(is_none(url.ip(bad)), "non-address");
+    }
+    let some(local) = url.ip("0:0:0:0:0:0:0:1") else { return err("IPv6"); };
+    test.equal(local.text, "::1");
+    test.equal(local.version, 6);
+    test.equal(bytes.len(local.octets), 16);
+    trials(|n| {
+        let x = n & 255;
+        let y = (n >> 8) & 255;
+        let s = f"192.0.{x}.{y}";
+        let some(ip) = url.ip(s) else { return err("IPv4"); };
+        test.equal(ip.text, s);
+        test.equal(ip.version, 4);
+        test.equal(ip.octets, option_unwrap_or(bytes.from_octets([192, 0, x, y]), b""));
+        test.expect(is_none(url.ip(f"192.0.{x}.{y + 256}")), "octet overflow");
+        if let some(v) = url.ip(sample_text(n)) {
+            test.expect(v.version == 4 || v.version == 6, "version");
+            test.equal(bytes.len(v.octets), if v.version == 4 { 4 } else { 16 });
+        }
+        ok(())
+    })
+}

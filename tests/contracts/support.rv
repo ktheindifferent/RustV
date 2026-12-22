@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One trial depends only on its input. No clock, OS entropy or global RNG.
+use std env;
+use std random;
+use std bytes;
+
+const MAX_INT = 18446744073709551615;
+
+fn trials(fn(int) -> result<unit> check) -> result<unit> {
+    if let some(value) = env.get("RUSTV_REPLAY") {
+        return check(parse_int(value)?);
+    }
+    let seed = parse_int(option_unwrap_or(env.get("RUSTV_SEED"), "42"))?;
+    let count = parse_int(option_unwrap_or(env.get("RUSTV_CASES"), "64"))?;
+    if count == 0 || count > 100000 { return err("choose 1 to 100000 trials"); }
+    let trace = env.get("RUSTV_TRIAL_TRACE") == some("1");
+    // Include empty, singleton, and both sides of common representation limits.
+    let edges = [0, 1, 2, 7, 8, 15, 16, 31, 32, 63, 64, 127, 128, 255, 256,
+                 65535, 65536, 0xffffffff, 0x100000000, 1 << 63, MAX_INT - 1, MAX_INT];
+    let fixed = list_len(edges);
+    for i in 0..fixed + count {
+        let value = if i < fixed { edges[i] } else { random.int_at(seed, i - fixed) };
+        // The runner keeps the last marker if an assertion or a panic stops this case.
+        if trace { stderr(f"RustV trial {value}"); }
+        if let err(reason) = check(value) { return err(f"input {value}: {reason}"); }
+    }
+    ok(())
+}
+
+fn draw(int value, int index) -> int { random.int_at(value, index) }
+
+fn sample_bytes(int value, int size) -> bytes {
+    let mut octets = list<int>();
+    for i in 0..size { push(octets, draw(value, i) & 255); }
+    option_unwrap_or(bytes.from_octets(octets), b"")
+}
+
+fn sample_text(int value) -> text {
+    let pieces = ["a", "Z", "0", " ", "\\", "\"", "/", "\n", "\r", "\t", "\0", "%",
+                  "é", "e\u{301}", "雪", "🌱", "\u{feff}", "\u{10ffff}", "👩‍💻", "\u{7f}"];
+    let mut out = "";
+    for i in 0..value % 24 { out += pieces[draw(value, i) % list_len(pieces)]; }
+    out
+}

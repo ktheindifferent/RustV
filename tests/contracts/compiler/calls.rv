@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn test_compiler_arguments() -> result<unit> {
+    let ok(exact) = argument_steps(2, [0, 1], [], []) else { return err("ordered arguments"); };
+    test.equal(list_len(exact), 0);
+    let ok(defaulted) = argument_steps(3, [2, 0], [1, 2], [0]) else { return err("defaults"); };
+    test.equal((defaulted[0].slot, defaulted[0].temporary, defaulted[0].optional), (2, true, true));
+    test.equal((defaulted[1].slot, defaulted[1].temporary, defaulted[1].optional), (0, false, false));
+    trials(|n| {
+        let size = 1 + n % 24;
+        let missing = draw(n, 1) % size;
+        let mut slots = list<int>();
+        for i in 0..size { if i != missing { push(slots, i); } }
+        list_reverse(slots);
+        let err(index) = argument_steps(size, slots, [], []) else { return err("missing required slot"); };
+        test.equal(index, missing);
+        let ok(plan) = argument_steps(size, slots, [missing], []) else { return err("missing optional slot"); };
+        test.equal([for step in plan { step.slot }], slots);
+        for step in plan { test.expect(step.slot < size && step.temporary && !step.optional, "evaluation order"); }
+        let arity = n % 6;
+        let (params, args, inputs) = reference_arguments(size, [(missing, arity, false)], false, true);
+        test.equal(list_len(params), size);
+        test.equal(list_len(args), size);
+        test.equal(list_len(inputs), size);
+        test.expect(text_contains(args[missing], ".rv_call("), "stored callback");
+        test.equal(params[missing], "arg" + int_text(missing));
+        let (sync, wrapped, _) = reference_arguments(size, [(missing, arity, true)], true, false);
+        test.expect(text_contains(sync[missing], "dyn Fn(") && !text_contains(wrapped[missing], ".rv_call"), "sync");
+        ok(())
+    })
+}
+
+fn test_compiler_callbacks() -> result<unit> {
+    test.equal(closure_input("list", "", ["u64"], false), "RvList<u64>");
+    test.equal(closure_input("fn", "", ["T"], false), "RvFunction<(),T>");
+    test.equal(closure_input("tuple", "", ["X"], true), "(X,)");
+    test.equal(closure_input("unknown", "", [], true), "_");
+    test.equal(closure_signature(["x", "y"], ["u64", "_"], false), "x: u64,y");
+    test.equal(closure_signature(["x"], ["_"], true), "(x,)");
+    test.equal(closure_signature(["x"], ["u64"], true), "(x,): (u64,)");
+    test.expect(!callback_value([], 0, true, true, true), "empty input");
+    test.expect(callback_value(["f", "(", ")", "?"], 0, false, false, false), "propagation");
+    test.expect(!callback_value(["f", ":", ":", "<", "list", "<", "T", ">", ">", ","], 0, true, true, false),
+                "named callback");
+    test.expect(!callback_once(["{", "f", "\"{f}\"", "}"], 0, 1, "f"), "formatted use");
+    trials(|n| {
+        let count = n % 12;
+        let mut words = ["{"];
+        for i in 0..count { push(words, "x"); }
+        push(words, "f");
+        let at = count + 1;
+        test.expect(!callback_once(words, 0, at, "f"), "unfinished body");
+        push(words, "}");
+        test.expect(callback_once(words, 0, at, "f"), "single use");
+        test.expect(!callback_once(words, 0, MAX_INT, "f"), "invalid position");
+        list_insert(words, 1, if n % 2 == 0 { "while" } else { "f" });
+        test.expect(!callback_once(words, 0, at + 1, "f"), "repeat use");
+        test.expect(!callback_value(words, list_len(words), true, true, true), "end of input");
+        let values = [for i in 0..count { "v" + int_text(i) }];
+        let types = [for i in 0..count { "_" }];
+        test.equal(closure_signature(values, types, false), text_join(values, ","));
+        test.equal(closure_signature(values, types, true), tuple_type(values));
+        ok(())
+    })
+}
+
+fn test_compiler_method_dispatch() -> result<unit> {
+    let direct = MethodCandidate(true, false, false, true, true);
+    let hidden = MethodCandidate(true, false, false, false, false);
+    let MethodChoice::Missing = select_method(false, false, []) else { return err("empty choice"); };
+    let MethodChoice::Ambiguous = select_method(false, false, [direct, hidden]) else { return err("ambiguous"); };
+    let MethodChoice::Hidden(_) = select_method(true, false, [hidden]) else { return err("private method"); };
+    let MethodChoice::WrongReceiver(_) = select_method(true, true, [direct]) else { return err("associated call"); };
+    trials(|n| {
+        let count = n % 8;
+        let mut choices = [for i in 0..count { MethodCandidate(false, false, false, true, true) }];
+        push(choices, direct);
+        let MethodChoice::Use(index) = select_method(true, false, choices) else { return err("method"); };
+        test.equal(index, count);
+        let params = [for i in 0..count { i + 4 }];
+        let call = MethodCall(1, 2, 3, 4, 5, params, 0, count, false);
+        test.equal(method_receiver(call), some((1, 4, 3)));
+        test.expect(is_none(check_method(call, count + 1, false, false, false)), "arity");
+        let some(checked) = check_method(call, count, false, true, true) else { return err("arity"); };
+        test.equal(method_expression(checked, "x", "f", "", "", "setup; ", 0),
+                   "{ let __receiver = x; setup; (__receiver).rv_f() }");
+        let MethodInput::Opaque = method_input(call, count) else { return err("out-of-range argument"); };
+        let pending = MethodCall(1, 2, 3, 4, 5, [], 7, count, true);
+        test.expect(is_none(method_receiver(pending)), "unsolved receiver");
+        for i in 0..count {
+            let MethodInput::Known(slot) = method_input(call, i) else { return err("slot"); };
+            test.equal(slot, params[i]);
+            let MethodInput::Project(base, pos) = method_input(pending, i) else { return err("project"); };
+            test.equal((base, pos), (7, i));
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_invocations() -> result<unit> {
+    let x = CallInteger::Unknown;
+    test.expect(plan_call(x, x, false, false, false) == Invocation::Indirect, "unknown");
+    test.expect(plan_call(x, x, false, false, true) == Invocation::Direct, "direct");
+    test.expect(plan_call(x, x, false, true, true) == Invocation::Plain, "synchronous");
+    test.expect(plan_call(x, x, true, true, true) == Invocation::Scalar, "scalar");
+    trials(|n| {
+        let widths = [8, 16, 32, 64];
+        let a = widths[n % 4];
+        let b = widths[draw(n, 1) % 4];
+        let signed = CallInteger::Signed(a);
+        let unsigned = CallInteger::Unsigned(a);
+        test.equal(fits_integer(signed, CallInteger::Signed(b)), a <= b);
+        test.equal(fits_integer(unsigned, CallInteger::Unsigned(b)), a <= b);
+        test.equal(fits_integer(unsigned, CallInteger::Signed(b)), a < b);
+        test.expect(!fits_integer(signed, CallInteger::Unsigned(b)), "negative source");
+        let plan = plan_call(unsigned, CallInteger::Signed(b), true, false, false);
+        test.equal(plan == Invocation::Widen, a < b);
+        ok(())
+    })
+}

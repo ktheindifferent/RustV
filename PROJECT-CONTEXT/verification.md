@@ -11,6 +11,7 @@ Run commands from the repository root. See [toolchain prerequisites](../docs/too
 | Randomized frontend checks | `python3 tests/compiler_fuzz.py --native --seed 0 --cases 5500` checks acceptance, messages and UTF-8 spans on all three stages. Repeat with `--declarations` for headers. The optional native check sends each distinct accepted program to the last driver's `check --lib` without executing it. This catches mistakes shared by every frontend, such as calling a trait method on a boolean at declaration seed 3451. Replay a failure with the same flags, its `--seed` and `--cases 1`. Add minimal regressions to focused tests. |
 | Compiler heap and instruction counts | [Profile translation](../docs/toolchain.md#profile-translation) with `tools/profile_frontend.py`. Keep the four input hashes and optimization levels identical. Use the total number of DHAT blocks across all four workloads for the allocation goal and median instructions on generic headers for the generic goal. [Compare repeated runs](development.md#reproduce-the-measurements) with `tools/compare_frontend.py`. Run `python3 tests/frontend_profile.py` and `python3 tests/frontend_benchmark.py` for peak accounting, hash mismatches and editor distributions. |
 | Seed and regenerated compiler | `make check-bootstrap` and `make check-language` |
+| [RustV contract tests](../docs/contract-tests.md) | `python3 tools/contracts.py --list` for the live inventory, `python3 tools/contracts.py compiler language --stage 2` for direct frontend and core-language cases, `python3 tests/contract_runner.py` for failure and replay behavior. |
 | Function values | `python3 tests/library_functions.py` checks native programs, synchronous hosts, explicit callbacks in `no_std` exports and diagnostics. `tests/language_programs.py --web` includes the same program. |
 | Library signatures | `python3 tests/library_catalog.py` checks function values across native modules and translates the synchronous engine references. `tests/catalog_types.py` supplies concrete lengths and stream implementations for generated examples. Run `tests/standard_labels.py`, `tests/standard_records.py` and `tests/library_types.py` with Python to exercise reordered calls, fields and type parameters. Add `--engine build/lantern-local/lantern-engine` to compile the engine checks with the pinned library. |
 | Library and interop | `make check-standard` and `make check-interop` |
@@ -208,6 +209,20 @@ Use `python3 tools/bench_native.py --updates --reference PREVIOUS --rounds 12 --
 Run `make bench-native` for the [native kernels](../docs/toolchain.md#native-execution-speed). The `records` case uses a local binding and the `fields` case uses two direct accesses. Keep `tools/kernels/native.rv`, `.rs` and `.c` aligned with the Python oracle in `tools/bench_native.py`. Use `--reference` to rotate the earlier and current RustV drivers alongside the other languages in the same run. Choose rounds divisible by the number of compilers for balanced ordering. Report the host, iteration count and metric. Avoid timing gates on shared runners.
 
 ## Native coverage
+
+The [contract runner](../tools/contracts.py) maps direct calls in
+`tests/contracts/stdlib/MODULE.rv` to `stdlib_progress.functions()`.
+Add assertions for successful results, rejection or safe boundary behavior
+and output extents. Use `trials` in `tests/contracts/support.rv` for bounded
+generated inputs. Keep test names unique across files. The compiler suites
+pass all frontend files to `rustv test --lcov`. Only lines inside
+`compiler/` count toward the reported execution totals. Test the driver
+separately with the randomized frontend checks above.
+
+For callback input projections the final type slot holds the output.
+Check the arity before subtracting one. Incrementing an unchecked index
+overflowed on the largest integer, unlike the seed's checked slice access.
+Reproduce with `python3 tools/contracts.py compiler.inference --replay 18446744073709551615`.
 
 `bootstrap/parser.rs`, `bootstrap/patterns.rs` and `bootstrap/cleanup.rs` allocate distinct arm probes for conditional blocks, selected match bodies and both propagation exits. The hit array in `bootstrap/test_hits.rs` counts each path at most once per case. `bootstrap/test_coverage.rs` groups decisions by source token, so multiple decisions on one line retain separate LCOV block numbers. Merge only resolved counters across workspace members. Preserve earlier reports if collection is incomplete. Run `python3 tests/test_coverage.py` and `python3 tests/workspaces.py` for exact fractions, missed branches, line counts, package filters and output protection.
 
