@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Reed-Solomon correction on one shortened QR block at a time.
+fn _inverse(int nonzero) -> int {
+    let mut power = nonzero;
+    let mut inverse = 1;
+    for i in 1..8 {
+        power = _product(power, power);
+        inverse = _product(inverse, power);
+    }
+    inverse
+}
+
+fn _syndromes(list<int> block, int degree) -> list<int> {
+    let mut syndromes = list<int>();
+    let mut root = 1;
+    let mut clean = true;
+    for i in 0..degree {
+        let mut value = 0;
+        for word in block { value = _product(value, root) ^ word; }
+        if value != 0 { clean = false; }
+        push(syndromes, value);
+        root = _product(root, 2);
+    }
+    if clean { return list<int>(); }
+    syndromes
+}
+
+// Berlekamp-Massey, constant coefficient first. Keep the previous
+// locator from the last increase in degree and its discrepancy.
+fn _locator(list<int> syndromes) -> option<list<int>> {
+    let n = list_len(syndromes);
+    let mut locator = [0; n + 1];
+    list_replace(locator, 0, 1);
+    let mut previous = locator;
+    let mut degree = 0;
+    let mut shift = 1;
+    let mut scale = 1;
+    for i in 0..n {
+        let mut delta = syndromes[i];
+        for j in 1..degree + 1 {
+            delta = delta ^ _product(locator[j], syndromes[i - j]);
+        }
+        if delta == 0 { shift += 1; continue; }
+        let old = locator;
+        let factor = _product(delta, scale);
+        for j in shift..n + 1 {
+            let term = _product(previous[j - shift], factor);
+            list_replace(locator, j, locator[j] ^ term);
+        }
+        if 2 * degree <= i {
+            degree = i + 1 - degree;
+            if degree * 2 > n { return none(); }
+            previous = old;
+            scale = _inverse(delta);
+            shift = 1;
+        } else { shift += 1; }
+    }
+    list_split_off(locator, degree + 1);
+    some(locator)
+}
+
+fn _polynomial(list<int> terms, int x) -> int {
+    let mut value = 0;
+    let mut i = list_len(terms);
+    while i > 0 {
+        i -= 1;
+        value = _product(value, x) ^ terms[i];
+    }
+    value
+}
+
+fn _repair(mut list<int> block, int parity) -> option<list<int>> {
+    let syndromes = _syndromes(block, parity);
+    if list_len(syndromes) == 0 { return some(block); }
+    let locator = _locator(syndromes)?;
+    let degree = list_len(locator) - 1;
+
+    // Keep the low coefficients of the syndrome and locator product.
+    let mut evaluator = list<int>();
+    for i in 0..degree {
+        let mut term = 0;
+        for j in 0..i + 1 { term = term ^ _product(locator[j], syndromes[i - j]); }
+        push(evaluator, term);
+    }
+
+    // Search the positions actually present in the block. Forney's
+    // denominator at each root is x times the formal derivative.
+    let mut fixed = 0;
+    let mut x = 1;
+    let mut i = list_len(block);
+    while i > 0 {
+        i -= 1;
+        if _polynomial(locator, x) == 0 {
+            let mut denominator = 0;
+            let mut power = x;
+            for j in 1..degree + 1 {
+                if j % 2 != 0 { denominator = denominator ^ _product(locator[j], power); }
+                power = _product(power, x);
+            }
+            if denominator == 0 { return none(); }
+            let magnitude = _product(_polynomial(evaluator, x), _inverse(denominator));
+            list_replace(block, i, block[i] ^ magnitude);
+            fixed += 1;
+        }
+        x = _product(x, 0x8e);
+    }
+    if fixed != degree || list_len(_syndromes(block, parity)) != 0 { return none(); }
+    some(block)
+}
+
+// Read the interleaved columns back into contiguous data and parity
+// blocks. The short blocks have no entry in the final data column.
+fn _recover(list<int> words, int version, int correction) -> option<list<int>> {
+    let count = _block_counts(correction)[version - 1];
+    let parity = _parity_lengths(correction)[version - 1];
+    let capacity = _capacity(version, count, parity);
+    if list_len(words) != capacity + count * parity { return none(); }
+    let width = capacity / count;
+    let short = count - capacity % count;
+    let mut bytes = list<int>();
+    for i in 0..count {
+        let mut block = list<int>();
+        for j in 0..width { push(block, words[j * count + i]); }
+        if i >= short { push(block, words[width * count + i - short]); }
+        let length = list_len(block);
+        for j in 0..parity { push(block, words[capacity + j * count + i]); }
+        let mut corrected = _repair(block, parity)?;
+        list_split_off(corrected, length);
+        list_extend(bytes, corrected);
+    }
+    some(bytes)
+}

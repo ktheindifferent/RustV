@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std encoding;
+use std qr;
+use std raster;
+use std text as utf8;
+
+// Version 1 fixtures store one 21-bit row per integer, left bit first.
+// These exercise segments that qr.encode does not emit.
+fn fixture(list<int> rows) -> result<image> {
+    let mut pixels = [0xffffffff; 29 * 29];
+    let mut y = 4;
+    for row in rows {
+        for x in 0..21 {
+            if ((row >> (20 - x)) & 1) != 0 {
+                list_replace(pixels, y * 29 + x + 4, 0x000000ff);
+            }
+        }
+        y += 1;
+    }
+    raster.resize(image_from_pixels(29, 29, pixels)?, 116, 116, "nearest")
+}
+
+// Erase a square of data away from the finder, timing and format marks.
+fn erase(qr.Code code, int side) -> result<image> {
+    let source = image_bytes(qr.image(code, 4, 1, false)?);
+    let patch = buf.join([hex"ffffffff"; side], b"");
+    let mut pieces = list<bytes>();
+    let mut at = 0;
+    for y in 60..60 + side {
+        let start = 4 * (y * 109 + 60);
+        push(pieces, source[at..start]);
+        push(pieces, patch);
+        at = start + side * 4;
+    }
+    push(pieces, source[at..buf.len(source)]);
+    raster.resize(image_rgba(109, 109, buf.join(pieces, b""))?, 327, 327, "nearest")
+}
+
+fn main() -> result<unit> {
+    // Three ECI widths, UTF-8 bytes, a numeric group and an alphanumeric pair.
+    let mixed = fixture([
+        0x1fcb7f, 0x105a41, 0x17595d, 0x17465d, 0x17515d, 0x105841, 0x1fd57f,
+        0x001f00, 0x1a6776, 0x080055, 0x02dfe3, 0x0ab0d3, 0x04e9d1, 0x001e2c,
+        0x1fd856, 0x10428f, 0x174d06, 0x175865, 0x174d45, 0x105c8b, 0x1fdbb2
+    ])?;
+    if qr.read(mixed)? != ["☃005B0"] { return err("mixed segments"); }
+    if qr.read(raster.flip(mixed, true)?)? != ["☃005B0"] { return err("reflection"); }
+
+    // A terminal ECI indicator with no assignment number.
+    let truncated = fixture([
+        0x1fc57f, 0x104a41, 0x17555d, 0x174a5d, 0x17455d, 0x104a41, 0x1fd57f,
+        0x001200, 0x1df9c4, 0x01aaaa, 0x07c155, 0x0692aa, 0x0fc555, 0x001eaa,
+        0x1fd555, 0x105aa8, 0x175155, 0x174aa8, 0x175155, 0x105eaa, 0x1fd957
+    ])?;
+    let err(short) = qr.read_bytes(truncated) else { return err("incomplete ECI"); };
+    if short != "DataUnderflow(Expected more bits to decode)" { return err(short); }
+
+    let kanji = hex"81409ffce040ebbf";
+    let picture = qr.image(qr.encode(kanji, "Q")?, 4, 5, false)?;
+    if qr.read_bytes(picture)? != [kanji] { return err("Shift JIS bytes"); }
+    let message = utf8.repeat("x", 711);
+    let code = qr.encode(encoding.bytes(message), "M")?;
+    if qr.version(code) != 21 { return err("wrong correction fixture"); }
+    if qr.read(erase(code, 22)?)? != [message] { return err("version 21 alignment"); }
+    let err(problem) = qr.read_bytes(erase(code, 28)?) else { return err("excess damage"); };
+    if problem != "Ecc(Too many errors to correct)" { return err(problem); }
+    ok(())
+}

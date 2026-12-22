@@ -689,6 +689,7 @@ fn main() -> result<unit> {
 }
 """),
     ("qr-encode", (ROOT / "tests/qr_encode.rv").read_text()),
+    ("qr-read", (ROOT / "tests/qr_read.rv").read_text()),
     ("qr-render", (ROOT / "tests/qr_render.rv").read_text()),
     ("qr-transforms", r"""
 use std qr;

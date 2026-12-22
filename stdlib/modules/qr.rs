@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Immutable QR symbols with independent text, vector and pixel renderers.
 use super::raster;
-use image::DynamicImage;
 use rustv_std::{prelude::TaskFuture, worker, Image, RvList};
 use std::sync::Arc;
 
@@ -13,7 +12,9 @@ mod rustv {
 }
 
 mod host {
-    use super::{raster, Arc, Image};
+    use super::{raster, rustv, Arc, Image};
+    use image::DynamicImage;
+    use rqrr::BitGrid;
 
     pub(super) fn rv_dimensions(edge: u64) -> Result<(), String> {
         raster::size(edge, edge).map(|_| ())
@@ -21,6 +22,31 @@ mod host {
 
     pub(super) fn rv_picture(edge: u64, rgba: Arc<[u8]>) -> Result<Image, String> {
         Image::from_rgba(edge, edge, &rgba)
+    }
+
+    pub(super) fn rv_as_text(data: Arc<[u8]>) -> Result<String, String> {
+        std::str::from_utf8(&data)
+            .map(str::to_owned)
+            .map_err(|e| e.to_string())
+    }
+
+    pub(super) fn rv_grids(source: Image) -> Result<rustv::RvList<(u64, Arc<[u8]>)>, String> {
+        let gray = DynamicImage::ImageRgba8(raster::pixels(source)?).into_luma8();
+        let mut grids = Vec::new();
+        if gray.width() >= 21 && gray.height() >= 21 {
+            let mut scanner = rqrr::PreparedImage::prepare(gray);
+            for symbol in scanner.detect_grids() {
+                let n = symbol.grid.size();
+                let mut cells = Vec::with_capacity(n * n);
+                for y in 0..n {
+                    for x in 0..n {
+                        cells.push(symbol.grid.bit(y, x) as u8);
+                    }
+                }
+                grids.push((n as u64, Arc::from(cells)));
+            }
+        }
+        Ok(rustv::RvList::from_vec(grids))
     }
 }
 
@@ -60,38 +86,14 @@ pub fn rv_unicode(code: Code, margin: u64, invert: bool) -> TaskFuture<Result<St
     Box::pin(worker(move || rustv::rv_unicode(code, margin, invert)))
 }
 
-fn scan(source: Image) -> Result<Vec<Vec<u8>>, String> {
-    let gray = DynamicImage::ImageRgba8(raster::pixels(source)?).into_luma8();
-    if gray.width() < 21 || gray.height() < 21 {
-        return Ok(Vec::new());
-    }
-    let mut scanner = rqrr::PreparedImage::prepare(gray);
-    scanner
-        .detect_grids()
-        .into_iter()
-        .map(|grid| {
-            let mut bytes = Vec::new();
-            grid.decode_to(&mut bytes).map_err(|e| e.to_string())?;
-            Ok(bytes)
-        })
-        .collect()
-}
-
 pub fn rv_read_bytes(source: Image) -> TaskFuture<Result<RvList<Arc<[u8]>>, String>> {
     Box::pin(worker(move || {
-        Ok(RvList::from_vec(
-            scan(source)?.into_iter().map(Arc::from).collect(),
-        ))
+        Ok(RvList::from_vec(rustv::rv_read_bytes(source)?.into_vec()))
     }))
 }
 
 pub fn rv_read(source: Image) -> TaskFuture<Result<RvList<String>, String>> {
     Box::pin(worker(move || {
-        let text = scan(source)?
-            .into_iter()
-            .map(String::from_utf8)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
-        Ok(RvList::from_vec(text))
+        Ok(RvList::from_vec(rustv::rv_read(source)?.into_vec()))
     }))
 }

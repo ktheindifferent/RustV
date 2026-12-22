@@ -9,7 +9,7 @@ from module_examples import ROOT, STAGES, examples, run
 with tempfile.TemporaryDirectory(prefix="rustv-qr-") as directory:
     work = Path(directory)
     for stage in STAGES:
-        for name in ("qr", "qr_render", "qr_encode"):
+        for name in ("qr", "qr_render", "qr_encode", "qr_read"):
             assert run(work, ROOT / f"tests/{name}.rv", stage) == ""
     count = examples(work, "qr", 3)
     print(f"QR and raster checks passed for {len(STAGES)} compiler stages and {count} examples")

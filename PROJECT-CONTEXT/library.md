@@ -43,7 +43,15 @@ scaling. The last terminal row has an unused lower half even on a light
 background. Run `python3 tests/qr.py` and `python3 tests/docs.py` to check
 the native and browser fixtures.
 
-The native and browser QR readers share [the decoder](../stdlib/modules/qr.rs). Update `rqrr` in both `stdlib/modules/Cargo.toml` and `playground/Cargo.toml` so their lockfiles both use [a corrected version of `lru`](https://rustsec.org/advisories/RUSTSEC-2026-0002.html). Follow the [mirror update procedure](../stdlib/vendor/README.md#updating-the-mirror), then run `make compiler docs`, `build/rustv1 run tests/qr.rv` and `python3 tests/docs.py`.
+The [QR adapter](../stdlib/modules/qr.rs) uses `rqrr` to locate and sample
+grids. Read each grid in row-major order. `core/qr_decode.rv` reuses
+the encoder's format bits and data positions. `core/qr_repair.rv` restores
+interleaved blocks and verifies every corrected syndrome. Retry a reflected
+grid on format or block failure before interpreting payloads. The version
+21 case in `tests/qr_read.rv` needs an alignment center at 94, as in the
+encoder, to recover a partially erased message.
+
+Update `rqrr` in both `stdlib/modules/Cargo.toml` and `playground/Cargo.toml` so their lockfiles both use [a corrected version of `lru`](https://rustsec.org/advisories/RUSTSEC-2026-0002.html). Follow the [mirror update procedure](../stdlib/vendor/README.md#updating-the-mirror), then run `make compiler docs`, `build/rustv1 run tests/qr.rv` and `python3 tests/docs.py`.
 
 ## Integer arithmetic
 
