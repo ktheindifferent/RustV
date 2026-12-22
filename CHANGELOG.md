@@ -121,6 +121,8 @@
 
 ### Fixed
 
+- `make check-bootstrap` runs the [scheduler example](docs/api/test.md#control-a-scheduler-clock) with its documented `--virtual-time` flag. Ordinary fixture tests and benchmarks still use the real clock.
+
 - Multi-file code generation skips empty Rust import groups for source files containing only host declarations. The web module inventory test now distinguishes the internal runner from standard imports.
 
 - The incremental SDK build test now isolates the graph module even when new RustV sources join the SDK.

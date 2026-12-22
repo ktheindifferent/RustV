@@ -50,8 +50,16 @@ fn bench_double() -> bool { return double(3) == 6; }
     fixtures.joinpath("raw").write_bytes(b"\xff")
     examples = re.findall(r'^\x60{3}rustv(?: playground[^\n]*)?\n(.*?)^\x60{3}', (ROOT / "docs/api/test.md").read_text(),
                           re.MULTILINE | re.DOTALL)
+    # Exercise the complete clock example exactly as documented. The
+    # project tests and benchmarks below should still use real time.
+    clock = root / "clock.rv"
     for index, source in enumerate(examples):
-        (sub / f"example{index}.rv").write_text(source.split("fn main()")[0])
+        if "fn test_budget()" in source:
+            clock.write_text(source, encoding="utf-8")
+        else:
+            (sub / f"example{index}.rv").write_text(source.split("fn main()")[0])
+    output = run("test", "--virtual-time", clock)
+    assert "test_budget" in output and "1 passed, 0 failed" in output, output
     (work / "inputs.test.rv").write_text('''use std test;
 fn test_fixture_paths() {
     test.expect(is_err(test.fixture("../main.rv")), "no parent traversal");

@@ -347,7 +347,9 @@ fixtures below `tests/fixtures/` there and in the playground. The browser
 uses its attachment map and never requests a path from the host.
 Keep UTF-8 failures separate from missing files. The station sign lesson
 and the `std test` reference share `docs/tutorials/tests/fixtures/greeting.txt`.
-Preserve its five bytes. Run `python3 tests/test_runner.py` and, after
+Preserve its five bytes. Keep the complete `test_budget` example outside
+the ordinary fixture project so it can run with `--virtual-time`.
+Run `python3 tests/test_runner.py` and, after
 `make docs`, `node tests/browser_fixtures.cjs`.
 
 ## Local volume candidates
