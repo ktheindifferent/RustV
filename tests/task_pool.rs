@@ -12,6 +12,41 @@ use std::{
 };
 use tokio::sync::{Barrier, Notify};
 
+#[tokio::test]
+async fn process_capacity() {
+    assert_eq!(
+        rv_cpu_count().await,
+        std::thread::available_parallelism().map_or(1, |count| count.get() as u64),
+    );
+}
+
+mod policy {
+    #![allow(unused_braces, unused_parens, non_snake_case)]
+    mod host {
+        pub(super) async fn rv_available_cpus() -> Option<u64> {
+            None
+        }
+    }
+    include!("../build/task.rs");
+
+    #[tokio::test]
+    async fn unavailable_and_oversized_requests() {
+        assert_eq!(rv_cpu_count().await, 1);
+        for available in [0, 1, 2, 12, 16, 17, u64::MAX] {
+            for requested in [0, 1, 7, 16, 17, u64::MAX] {
+                let capacity = available.clamp(1, 16);
+                let expected = if requested == 0 {
+                    capacity
+                } else {
+                    capacity.min(requested)
+                };
+                assert_eq!(rv__worker_limit(requested, available, 16).await, expected);
+            }
+        }
+        assert_eq!(rv__worker_limit(2, 8, 0).await, 1);
+    }
+}
+
 async fn bounded(test: impl Future<Output = ()>) {
     tokio::time::timeout(Duration::from_secs(15), test)
         .await

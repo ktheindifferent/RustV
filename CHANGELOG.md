@@ -66,6 +66,8 @@
 
 ### Changed
 
+- RustV now selects statistics worker limits and the fallback for `task.cpu_count`. The host reports process parallelism through the system runtime. The standard library no longer imports `num_cpus` directly.
+
 - Native project packs can include the development dependencies for
   one binary or library unit-test target. Prepare once, compile the
   harness with `build` or run matching host tests with `test`.

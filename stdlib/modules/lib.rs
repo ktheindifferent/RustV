@@ -428,9 +428,18 @@ pub mod task {
     pub use super::task_pool::*;
     use super::*;
 
-    pub async fn rv_cpu_count() -> u64 {
-        num_cpus::get() as u64
+    mod host {
+        pub(super) async fn rv_available_cpus() -> Option<u64> {
+            std::thread::available_parallelism().ok().map(|count| count.get() as u64)
+        }
     }
+    mod policy {
+        #![allow(unused_braces, unused_parens, non_snake_case)]
+        use super::host;
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/task.rs"));
+    }
+    pub use policy::rv_cpu_count;
+    pub(crate) use policy::rv__worker_limit as worker_limit;
 
     pub type Signals = Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>;
     pub async fn rv_signals() -> Signals {

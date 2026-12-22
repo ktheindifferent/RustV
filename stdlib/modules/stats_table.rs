@@ -382,48 +382,48 @@ pub fn rv_ranked(
 // CPU-heavy medians can run concurrently, with bounded work in flight and
 // deterministic output order. Use one shared pool across simultaneous calls.
 pub fn rv_describe(table: Table, jobs: u64) -> TaskFuture<Result<RvList<Column>, String>> {
-    Box::pin(worker(move || {
-        if !table.options.summarize {
-            return Err("histograms do not track numeric summaries".into());
-        }
-        let data = table.snapshot()?;
-        let spec = table.options;
-        let capacity = num_cpus::get().clamp(1, 16);
-        let jobs = if jobs == 0 {
-            capacity
-        } else {
-            jobs.min(capacity as u64) as usize
-        };
-        if jobs == 1 || data.cells.len() < 2 || data.rows < 1024 {
-            return data
-                .cells
-                .into_iter()
-                .map(|s| s.summary(spec))
-                .collect::<Result<Vec<_>, _>>()
-                .map(RvList::new);
-        }
-        static POOL: OnceLock<ThreadPool> = OnceLock::new();
-        let pool = POOL.get_or_init(|| ThreadPool::with_name("rustv-stats".into(), capacity));
-        let mut cells = data.cells.into_iter();
-        let mut result = Vec::with_capacity(cells.len());
-        while cells.len() > 0 {
-            let (tx, rx) = crossbeam_channel::bounded(jobs);
-            for (i, cell) in cells.by_ref().take(jobs).enumerate() {
-                let tx = tx.clone();
-                pool.execute(move || {
-                    let _ = tx.send((i, cell.summary(spec)));
-                });
+    Box::pin(async move {
+        let available = crate::task::rv_cpu_count().await;
+        let capacity = crate::task::worker_limit(0, available, 16).await as usize;
+        let jobs = crate::task::worker_limit(jobs, available, 16).await as usize;
+        worker(move || {
+            if !table.options.summarize {
+                return Err("histograms do not track numeric summaries".into());
             }
-            drop(tx);
-            let mut completed: Vec<_> = rx.iter().collect();
-            completed.sort_unstable_by_key(|pair| pair.0);
-            for (_, column) in completed {
-                result.push(column?);
+            let data = table.snapshot()?;
+            let spec = table.options;
+            if jobs == 1 || data.cells.len() < 2 || data.rows < 1024 {
+                return data
+                    .cells
+                    .into_iter()
+                    .map(|s| s.summary(spec))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(RvList::new);
             }
-        }
-        if result.len() != table.columns.len() {
-            return Err("statistics worker did not finish".into());
-        }
-        Ok(RvList::new(result))
-    }))
+            static POOL: OnceLock<ThreadPool> = OnceLock::new();
+            let pool = POOL.get_or_init(|| ThreadPool::with_name("rustv-stats".into(), capacity));
+            let mut cells = data.cells.into_iter();
+            let mut result = Vec::with_capacity(cells.len());
+            while cells.len() > 0 {
+                let (tx, rx) = crossbeam_channel::bounded(jobs);
+                for (i, cell) in cells.by_ref().take(jobs).enumerate() {
+                    let tx = tx.clone();
+                    pool.execute(move || {
+                        let _ = tx.send((i, cell.summary(spec)));
+                    });
+                }
+                drop(tx);
+                let mut completed: Vec<_> = rx.iter().collect();
+                completed.sort_unstable_by_key(|pair| pair.0);
+                for (_, column) in completed {
+                    result.push(column?);
+                }
+            }
+            if result.len() != table.columns.len() {
+                return Err("statistics worker did not finish".into());
+            }
+            Ok(RvList::new(result))
+        })
+        .await
+    })
 }
