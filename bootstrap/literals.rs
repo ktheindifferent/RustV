@@ -16,6 +16,20 @@ pub(super) fn quoted(chars: &mut impl Iterator<Item = char>) -> Result<String> {
     }
 }
 
+#[cfg(rv_scanner)]
+pub(super) fn escape(chars: &mut impl Iterator<Item = char>) -> Result<char> {
+    use super::scanner::{rv_escape_step, rv_Escape};
+    let mut state = rv_Escape::v_Start;
+    loop {
+        let ch = chars.next().map_or(0x110000, u64::from);
+        state = rv_escape_step(state, ch)?;
+        if let rv_Escape::v_Value(code) = state {
+            return char::from_u32(code as u32).ok_or_else(|| "invalid Unicode scalar value".into());
+        }
+    }
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn escape(chars: &mut impl Iterator<Item = char>) -> Result<char> {
     Ok(match chars.next() {
         Some('n') => '\n',
@@ -44,6 +58,7 @@ pub(super) fn escape(chars: &mut impl Iterator<Item = char>) -> Result<char> {
     })
 }
 
+#[cfg(not(rv_scanner))]
 fn unicode_escape(chars: &mut impl Iterator<Item = char>) -> Result<char> {
     if chars.next() != Some('{') {
         return Err("expected \\u{...} with a Unicode scalar value".into());

@@ -145,6 +145,8 @@
 
 ### Fixed
 
+- When a string ends before its closing quote, all three compiler stages report the first bad escape at the string’s source location. Later stages use RustV to decode ASCII and Unicode escapes in strings, byte literals and interpolated text.
+
 - The [gzip reader](docs/api/gzip.md) again enforces the 65,535-byte limits on filenames and comments. Errors distinguish truncated input, malformed headers and checksum failures. An invalid DEFLATE distance now returns `corrupt deflate stream` immediately. Check the error result if you previously matched a later checksum or end-of-file error.
 
 - Named functions that take callbacks now work as arguments to other [higher-order functions](docs/language.md#function-values). This includes local generic functions and standard operations such as `seq.map` in native programs, embedded modules and compiled WebAssembly.

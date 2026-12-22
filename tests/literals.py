@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Check escaped strings and decimal literals in all three compilers."""
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -9,6 +10,12 @@ from module_examples import ROOT, STAGES, SUFFIX
 cases = [
     (r'"\x0"', "expected two hex digits"),
     (r'"\xg0"', "expected two hex digits"),
+    (r'"\x80"', r"\x escapes are ASCII only"),
+    (r'"\xff"', r"\x escapes are ASCII only"),
+    (r'"\x雪1"', "expected two hex digits"),
+    (r'"\u{D_F_F_F}"', "invalid Unicode scalar value"),
+    (r'"\u{11_0000}"', "invalid Unicode scalar value"),
+    (r'"\u{000_0_0_0_0}"', "expected one to six hex digits"),
     (r'b"\x80"', r"\x escapes are ASCII only"),
     (r'"\z"', "invalid escape"),
     (r'"\u0041"', "expected \\u{...}"),
@@ -30,6 +37,20 @@ cases = [
 cases.extend(('"\\u{' + digits + '}"', "expected one to six hex digits")
              for digits in ("", "zz", "1234567", "_a", "1_", "1__2"))
 
+# The first escape error takes priority even without a closing quote.
+inputs = [(token, message, ";\n}\n") for token, message in cases]
+inputs.extend((token, message, "") for token, message in [
+    ('"abc\\', "invalid escape"),
+    (r'"abc\z', "invalid escape"),
+    (r'"abc\x', "expected two hex digits"),
+    (r'"abc\xA', "expected two hex digits"),
+    (r'"abc\u', r"expected \u{...}"),
+    (r'"abc\u{', "unterminated Unicode escape"),
+    (r'"abc\u{1_2', "unterminated Unicode escape"),
+    (r'"abc\u{11_0000}', "invalid Unicode scalar value"),
+    (r'"abc\u{10ffff}', "unterminated string"),
+])
+
 with tempfile.TemporaryDirectory() as folder:
     module = Path(folder) / "literals.rs"
     bad = Path(folder) / "invalid.rv"
@@ -41,12 +62,19 @@ with tempfile.TemporaryDirectory() as folder:
         generated.add(module.read_bytes())
         subprocess.run([driver, "build", source, "-o", program], check=True)
         assert subprocess.check_output([program]).decode() == "雪🦀\n"
-        for token, message in cases:
+        for token, message, suffix in inputs:
             prefix = '    let s = "雪"; let v = '
-            bad.write_text("fn main() {\n" + prefix + token + ";\n}\n", encoding="utf-8")
+            bad.write_text("fn main() {\n" + prefix + token + suffix, encoding="utf-8")
             result = subprocess.run([driver, "emit-module", bad, "-o", module], capture_output=True, text=True)
             column = len(prefix) + (2 if token.startswith('b"') else 1)
             assert result.returncode and f":2:{column}: {message}" in result.stderr, (
                 driver, token, result.stderr)
     assert len(generated) == 1, "bootstrap stages disagree on literal values"
-print(f"All compiler stages matched on literal values and {len(cases)} invalid inputs")
+    steps = Path(folder) / f"escape-steps{SUFFIX}"
+    subprocess.run([STAGES[-1], "emit-sync", ROOT / "compiler/integers.rv", ROOT / "compiler/escapes.rv",
+                    "-o", module], check=True)
+    subprocess.run(["rustc", "--edition=2021", "-O", "-C", "overflow-checks=yes",
+                    ROOT / "tests/escape_steps.rs", "-o", steps], check=True, timeout=90,
+                   env=dict(os.environ, RUSTV_ESCAPES=str(module)))
+    subprocess.run([steps], check=True, timeout=30)
+print(f"All compiler stages matched on literal values and {len(inputs)} invalid inputs")

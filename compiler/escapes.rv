@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The caller has consumed the backslash. Step through source scalars
+// so nested interpolations keep the byte position of the next character.
+// U+110000 signals end of input. A completed escape holds one scalar.
+copy enum Escape {
+    Start, High, Low(int), Brace, Unicode(int, int, bool), Value(int)
+}
+
+fn escape_step(Escape state, int ch) -> result<Escape> {
+    match state {
+        Escape::Start {
+            match ch {
+                110 { ok(Escape::Value(10)) }
+                114 { ok(Escape::Value(13)) }
+                116 { ok(Escape::Value(9)) }
+                48 { ok(Escape::Value(0)) }
+                34 | 39 | 92 { ok(Escape::Value(ch)) }
+                120 { ok(Escape::High) }
+                117 { ok(Escape::Brace) }
+                _ { err("invalid escape") }
+            }
+        }
+        Escape::High {
+            let digit = hex_value(ch);
+            if digit >= 16 { return err("expected two hex digits after \\x"); }
+            ok(Escape::Low(digit))
+        }
+        Escape::Low(high) {
+            let digit = hex_value(ch);
+            if digit >= 16 { return err("expected two hex digits after \\x"); }
+            if high >= 8 {
+                return err("\\x escapes are ASCII only. Use \\u{...} for text or hex\"...\" for bytes");
+            }
+            ok(Escape::Value(high * 16 + digit))
+        }
+        Escape::Brace {
+            if ch != 123 { return err("expected \\u{...} with a Unicode scalar value"); }
+            ok(Escape::Unicode(0, 0, false))
+        }
+        Escape::Unicode(code, digits, separator) {
+            if ch == 0x110000 { return err("unterminated Unicode escape"); }
+            if digits > 0 && !separator {
+                if ch == 125 {
+                    if code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) {
+                        return err("invalid Unicode scalar value");
+                    }
+                    return ok(Escape::Value(code));
+                }
+                if ch == 95 { return ok(Escape::Unicode(code, digits, true)); }
+            }
+            let digit = hex_value(ch);
+            if digit >= 16 || digits >= 6 {
+                return err("expected one to six hex digits in \\u{...}");
+            }
+            ok(Escape::Unicode(code * 16 + digit, digits + 1, false))
+        }
+        Escape::Value(value) { ok(Escape::Value(value)) }
+    }
+}

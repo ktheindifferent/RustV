@@ -73,6 +73,8 @@ Run `python3 tests/edit_sessions.py` for incremental versus fresh diagnostics an
 
 ## Interpolated text
 
+Each escape consumes exactly the characters inspected, including an invalid final digit. This matters when locating the next field. `compiler/escapes.rv` uses the same digit values as integer and hex byte literals in later stages. If a string span is incomplete, the driver checks its escapes before reporting a missing closing quote.
+
 `bootstrap/interpolation.rs` hides nested quoted values from both outer scanners and the formatter using byte-for-byte padding. Restore the original bytes only when scanning each expression. This preserves source coordinates, escape layers and compatibility with `\"`. Colons inside calls, subscripts and records belong to the expression. `docs/highlight.js` tracks the same boundaries in UTF-16 for editor selections. Run `python3 tests/interpolation.py`, `node tests/docs_api.cjs` and `node tests/docs_worker.cjs <<< '[]'` after rebuilding the compiler and manual.
 
 `compiler/formats.rv` validates the static suffix after any fill and alignment. Keep it equivalent to `seed_format_tail` in `bootstrap/interpolation.rs`, including diagnostic priority on malformed input. Build format literals only from validated tokens and quote the final literal. Bind each field once and count the percent sign in both numeric padding and alignment. Run `python3 tests/format_fields.py` for stage agreement, compiled examples and Python comparisons.

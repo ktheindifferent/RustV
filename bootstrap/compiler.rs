@@ -2484,7 +2484,11 @@ mod scanner {
             starts.push(start);
             if span.p_start == span.p_end {
                 match source.as_bytes().get(start) {
-                    Some(b'"') => return Err("unterminated string".into()),
+                    Some(b'"') => {
+                        // An escape may have failed before the missing closing quote.
+                        super::literals::quoted(&mut source[start + 1..].chars())?;
+                        return Err("unterminated string".into());
+                    }
                     Some(b'0'..=b'9') => return Err("missing fractional digits".into()),
                     Some(128..=255) => {
                         if let Some(c) = source.get(start..).and_then(|s| s.chars().next()) {

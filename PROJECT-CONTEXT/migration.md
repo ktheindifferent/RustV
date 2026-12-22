@@ -299,6 +299,8 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+- `compiler/escapes.rv` decodes escapes as a sequence of source scalars. The iterator in `bootstrap/literals.rs` feeds ordinary strings and interpolation through that decoder in later stages. End of input uses the scalar sentinel `0x110000`. Keep the seed independent. Run `python3 tests/literals.py` to compare diagnostics, all scalar escapes and input consumption against the seed in `tests/escape_steps.rs`.
+
 - `reference_arguments` in `compiler/closure_types.rv` builds callback parameters, invocation arguments and stored input types for named functions. The Rust seed stays in `bootstrap/function_values.rs`. Exercise local, generic, writable and standard callbacks with `python3 tests/function_values.py`.
 
 - `compiler/transfers.rv` recognizes simple returns and selects the last inputs to positional calls, including nested standard module calls. The parser supplies the import and binding test. Keep `bootstrap/syntax_seed.rs` in sync and compare emitted calls with `python3 tests/value_transfers.py`. See [native call planning](architecture.md#native-call-planning).
