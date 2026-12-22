@@ -157,6 +157,8 @@ embedded_modules! {
     "history" => include_str!("../stdlib/modules/history_types.rs"),
     "iter" => include_str!("../stdlib/modules/iter_types.rs"),
     "matrix" => include_str!("../stdlib/modules/matrix_types.rs"),
+    "neural" => include_str!("../stdlib/modules/neural_types.rs"),
+    "tensor" => include_str!("../stdlib/modules/tensor_types.rs"),
     "music" => include_str!("../stdlib/modules/music_types.rs"),
     "numeric" => include_str!("../stdlib/modules/numeric_types.rs"),
     "option" => "",

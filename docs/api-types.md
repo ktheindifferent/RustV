@@ -238,6 +238,34 @@ An [adaptive integration result](api/numeric.md#integrate-a-function). The absol
 
 `f64 value` · `f64 error` · `int evaluations`
 
+### `neural.Network`
+
+A [dense predictor](api/neural.md) with validated widths, activation and finite parameters. Use `neural.initialize`, `neural.from_parameters` or `neural.decode`.
+
+### `neural.Activation`
+
+Select `neural.Activation::Relu`, `Tanh`, `Sigmoid` or `Linear` for all hidden layers.
+
+### `neural.Loss`
+
+Choose `neural.Loss::Squared` for regression or `neural.Loss::CrossEntropy` for categorical probability targets.
+
+### `neural.Gradient`
+
+The scalar `f64 loss`, derivatives `list<f64> parameters` in network order and input derivatives `tensor.Tensor inputs`.
+
+### `neural.Trainer`
+
+A network, two Adam moment vectors and a step counter. Use [checkpoints](api/neural.md#resume-a-shuffled-epoch) for continued training.
+
+### `neural.Scaler`
+
+Per-feature training means and population standard deviations. Use `neural.fit_scaler` before processing held-out rows.
+
+### `tensor.Tensor`
+
+A [dense array](api/tensor.md) with a private shape and finite double-precision values. Use `tensor.shape` and `tensor.data` for snapshots. Index it with one unsigned integer per axis.
+
 ### `matrix.Matrix`
 
 A [rectangular matrix](api/matrix.md) of finite numbers in row-major order. The first value of row `i` is `data[i * columns]`. Use `matrix.from_rows` to check the shape and entries.

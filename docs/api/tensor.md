@@ -1,0 +1,276 @@
+# Compute with tensors
+
+Use `std tensor` for dense, finite `f64` arrays. Axes and indices start at zero. Values follow row-major order, so the last index changes fastest. A tensor can have up to 32 axes and 16,777,216 elements. Every dimension must be positive. An empty shape represents one scalar. Operations preserve their inputs.
+
+## Arrange a batch
+
+Put samples on axis zero. A reshape preserves storage order. Use `permute` to move the features themselves.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let batch = t.from_rows([[1f64,2f64,3f64], [4f64,5f64,6f64]])?;
+    let flat = t.reshape(batch, [6])?;
+    let columns = t.permute(batch, [1,0])?;
+    let changed = t.with_value(columns, [0,1], 9f64)?;
+    if t.at(batch, [1,0]) != some(4f64) || t.shape(changed) != [3,2] {
+        return err("batch");
+    }
+    let values = t.data(changed);
+    print(f"rank {t.rank(batch)}, {t.size(flat)} entries");
+    print(f"first feature {values[0]:.0} {values[1]:.0}");
+    ok(())
+}
+```
+
+```text
+rank 2, 6 entries
+first feature 1 9
+```
+
+### `tensor.from_rows`
+
+Construct a rank-two [tensor](../api-types.md#tensortensor) from nonempty rows of equal length.
+
+### `tensor.shape`
+
+Return the ordered list of dimensions. Editing this list leaves the tensor unchanged.
+
+### `tensor.rank`
+
+Return the number of dimensions.
+
+### `tensor.size`
+
+Return the number of stored elements.
+
+### `tensor.data`
+
+Return a flat snapshot for a file, a chart or a [matrix](matrix.md#build-and-inspect-a-matrix).
+
+### `tensor.at`
+
+Read one value. A missing or extra axis and an out-of-range index give `none()`.
+
+### `tensor.with_value`
+
+Replace a single element. An invalid index or a nonfinite value returns an error.
+
+### `tensor.reshape`
+
+Give the same values a new shape with the same element count.
+
+### `tensor.permute`
+
+Specify the source axis for each output axis, using each exactly once. For example, `[0,2,3,1]` moves channels from the second to the last axis of an image batch.
+
+## Look up embeddings
+
+Use token numbers to select rows. Repeated tokens pick the same vector. Split the result and join it again on the sequence axis.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let table = t.create([3,2], [1f64,0f64, 0f64,1f64, 2f64,3f64])?;
+    let tokens = t.gather(table, 0, [2,1,2])?;
+    let first = t.slice(tokens, 0, 0, 1)?;
+    let rest = t.slice(tokens, 0, 1, 3)?;
+    let joined = t.concat([first,rest], 0)?;
+    print(f"{t.size(joined)} embedding values");
+    ok(())
+}
+```
+
+```text
+6 embedding values
+```
+
+### `tensor.create`
+
+Build from a shape and an exact number of flat values. Reject a nonfinite value or invalid shape.
+
+### `tensor.gather`
+
+Select a nonempty list of indices along one axis, preserving order and duplicates.
+
+### `tensor.slice`
+
+Take the nonempty interval from `start` up to, and excluding, `end` along one axis.
+
+### `tensor.concat`
+
+Join one or more tensors on the chosen axis. The other dimensions must match exactly.
+
+## Apply a calibration
+
+Combine different shapes by aligning their trailing dimensions. Each pair must agree or include a one. An absent leading axis behaves like a one. Arithmetic uses a zero stride to reuse the same value across a larger axis.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let x = t.from_rows([[1f64,2f64], [3f64,4f64]])?;
+    let bias = t.create([2], [1f64,-1f64])?;
+    let gain = t.filled([1], 2f64)?;
+    let y = t.multiply(t.add(x, bias)?, gain)?;
+    let raw = t.subtract(t.divide(y, gain)?, t.broadcast(bias, [2,2])?)?;
+    if raw != x { return err("calibration"); }
+    let clipped = t.map_values(y, |v| if v > 6f64 { 6f64 } else { v })?;
+    for value in t.data(clipped) { print(f"{value:.0}"); }
+    ok(())
+}
+```
+
+```text
+4
+2
+6
+6
+```
+
+### `tensor.filled`
+
+Repeat one finite number throughout the requested shape.
+
+### `tensor.broadcast`
+
+Expand singleton axes into the requested shape. A smaller rank or incompatible dimension returns an error.
+
+### `tensor.add`
+
+Add corresponding values after broadcasting. All four arithmetic operations check the result for nonfinite values.
+
+### `tensor.subtract`
+
+Subtract the second tensor from the first after broadcasting.
+
+### `tensor.multiply`
+
+Multiply element by element after broadcasting. Use `tensor.matmul` for matrix products.
+
+### `tensor.divide`
+
+Divide element by element after broadcasting. A zero divisor returns an error.
+
+### `tensor.map_values`
+
+Apply a scalar function in storage order. Stop at the first nonfinite result.
+
+## Classify a batch
+
+Transform two samples with a shared weight matrix. Center and scale the features of each sample, then compute class probabilities. Log probabilities remain useful when a small probability rounds to zero.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let batch = t.from_rows([[2f64,0f64], [0f64,2f64]])?;
+    let weights = t.from_rows([[1f64,-1f64], [-1f64,1f64]])?;
+    let scores = t.matmul(t.layer_norm(batch, 1e-6f64)?, weights)?;
+    let probabilities = t.softmax(scores, 1)?;
+    let log_p = t.log_softmax(scores, 1)?;
+    let confidence = t.maximum(probabilities, 1)?;
+    let totals = t.sum(probabilities, 1)?;
+    let averages = t.mean(probabilities, 0)?;
+    let classes = t.argmax(log_p, 1)?;
+    print(f"labels {classes[0]} {classes[1]}");
+    print(f"confidence {t.data(confidence)[0]:.2}");
+    print(f"row sum {t.data(totals)[0]:.2}, class mean {t.data(averages)[0]:.2}");
+    ok(())
+}
+```
+
+```text
+labels 0 1
+confidence 0.98
+row sum 1.00, class mean 0.50
+```
+
+### `tensor.matmul`
+
+Multiply the final two axes as matrices. For `[...,m,k]` and `[...,k,n]` the result ends in `[m,n]`. All leading axes broadcast. Both inputs need rank two or higher.
+
+### `tensor.layer_norm`
+
+Subtract the mean of each final-axis vector and divide by the square root of its population variance plus a positive finite `epsilon`. A constant vector becomes zeros. Apply learned gain and bias separately with broadcasting.
+
+### `tensor.softmax`
+
+Normalize exponentials on one axis after subtracting its maximum. The output keeps the original shape.
+
+### `tensor.log_softmax`
+
+Compute natural log probabilities directly from centered scores and the log of the exponential sum. Preserve the input shape.
+
+### `tensor.sum`
+
+Sum with a rounding correction, removing the chosen axis. Reducing a vector gives a scalar.
+
+### `tensor.mean`
+
+Average the values along an axis, removing it. Each term is scaled before summation.
+
+### `tensor.maximum`
+
+Take the largest value along the chosen axis and remove that axis.
+
+### `tensor.argmax`
+
+Return the first index of the largest value along the chosen axis. The integer list follows row-major order of the remaining axes.
+
+## Attend to previous tokens
+
+With equal scores the causal mask produces a running mean. Set `causal` to `false` for access to every key, including when the query and key lengths differ.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let query = t.filled([3,2], 0f64)?;
+    let values = t.create([3,1], [1f64,3f64,8f64])?;
+    let context = t.attention(query, query, values, true)?;
+    for value in t.data(context) { print(f"{value:.0}"); }
+    ok(())
+}
+```
+
+```text
+1
+2
+4
+```
+
+### `tensor.attention`
+
+Apply scaled dot-product attention. Query and key share their last dimension `d`. Key and value share their sequence length on the preceding axis. Leading batch or head dimensions must match exactly. For each query, divide dot products by `sqrt(d)` and use softmax weights to combine value vectors. Causal mode requires equal sequence lengths and includes the current token. Only one score row is kept at a time. Running time is quadratic for self-attention.
+
+## Filter an image
+
+A filter can compare neighboring pixels. Here a single channel and one filter produce the horizontal difference at each adjacent pair. Pool the strongest response.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let pixels = t.create([1,2,3,1], [1f64,3f64,4f64, 0f64,5f64,3f64])?;
+    let edge = t.create([1,2,1,1], [-1f64,1f64])?;
+    let response = t.conv2d(pixels, edge, 1, 0)?;
+    let peak = t.max_pool2d(response, 2, 2)?;
+    print(f"strongest edge {t.data(peak)[0]:.0}");
+    ok(())
+}
+```
+
+```text
+strongest edge 5
+```
+
+### `tensor.conv2d`
+
+Cross-correlate `[batch,height,width,channels]` with filters shaped `[height,width,input channels,output channels]`. Use a positive stride on both axes and symmetric zero padding of up to 16,777,216 cells per side. A window must fit the padded input. Drop incomplete trailing windows. A bias vector can be added afterward.
+
+### `tensor.max_pool2d`
+
+Take each channel’s maximum independently over square windows. Supply a positive window and stride. The input uses the same channels-last layout as `conv2d`. There is no padding.

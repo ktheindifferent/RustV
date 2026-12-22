@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const USAGE: &str = "usage: rustv1 web [--playground] [--console | --controls TEXT] [--replay FILE.json] PROJECT -o APP.html [-- ARG...] | rustv1 web [--console] PROJECT -o APP.wasm";
-pub(super) const MODULES: &[&str] = &["algorithms", "binary", "bytes", "collections", "color", "csv", "editing", "encoding", "error", "geo", "graph", "grid", "history", "io", "iter", "json", "math", "matrix", "music", "numeric", "option", "pcm", "random", "ranges", "raster",
-                           "resample", "result", "sdl", "seq", "stats", "storage", "text", "tween", "unicode", "url"];
+pub(super) const MODULES: &[&str] = &["algorithms", "binary", "bytes", "collections", "color", "csv", "editing", "encoding", "error", "geo", "graph", "grid", "history", "io", "iter", "json", "math", "matrix", "music", "neural", "numeric", "option", "pcm", "random", "ranges", "raster",
+                           "resample", "result", "sdl", "seq", "stats", "storage", "tensor", "text", "tween", "unicode", "url"];
 const ENTRY: &str = include_str!("../web/entry.rs");
 
 // The seed compiler is dependency-free. Only the Base64 alphabet enters the

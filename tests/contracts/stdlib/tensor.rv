@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+use std tensor as t;
+
+fn tensor_near(t.Tensor actual, list<f64> expected) -> bool {
+    let values = t.data(actual);
+    if list_len(values) != list_len(expected) {
+        return false;
+    }
+    for i, x in values {
+        if !math.finite64(x) || math.abs64(x - expected[i]) > 1e-11f64 {
+            return false;
+        }
+    }
+    true
+}
+
+fn test_tensor_shape_and_selection() -> result<unit> {
+    let scalar = t.create(list<int>(), [7f64])?;
+    if t.rank(scalar) != 0 || t.size(scalar) != 1 ||
+        t.at(scalar, list<int>()) != some(7f64) || t.at(scalar, [0]) != none() {
+        return err("scalar");
+    }
+    let a = t.from_rows([[1f64, 2f64, 3f64], [4f64, 5f64, 6f64]])?;
+    let b = t.with_value(a, [1, 0], 8f64)?;
+    if t.at(b, [1, 0]) != some(8f64) || t.at(a, [1, 0]) != some(4f64) ||
+        t.at(b, [2, 0]) != none() || t.at(a, [~0]) != none() ||
+        t.shape(t.reshape(a, [6])?) != [6] {
+        return err("snapshot or bounds");
+    }
+    let rev = t.gather(a, 1, [2, 0, 2])?;
+    if !tensor_near(rev, [3f64, 1f64, 3f64, 6f64, 4f64, 6f64]) ||
+        t.concat([t.slice(a, 1, 0, 1)?, t.slice(a, 1, 1, 3)?], 1)? != a ||
+        !tensor_near(t.permute(a, [1, 0])?, [1f64, 4f64, 2f64, 5f64, 3f64, 6f64]) {
+        return err("selection");
+    }
+    let cube = t.create([2, 3, 4], [for i in 0..24 {
+        math.real(i)
+    }])?;
+    let rotated = t.permute(cube, [2, 0, 1])?;
+    if t.permute(rotated, [1, 2, 0])? != cube {
+        return err("axis order");
+    }
+    for i in 0..2 {
+        for j in 0..3 {
+            for k in 0..4 {
+                if t.at(rotated, [k, i, j]) != some(math.real(i * 12 + j * 4 + k)) {
+                    return err("strides");
+                }
+            }
+        }
+    }
+    ok(())
+}
+
+fn test_tensor_broadcast_and_reductions() -> result<unit> {
+    let a = t.create([2, 1], [2f64, 4f64])?;
+    let b = t.create([3], [2f64, 1f64, 2f64])?;
+    let c = t.multiply(a, b)?;
+    if t.shape(c) != [2, 3] || !tensor_near(c, [4f64, 2f64, 4f64, 8f64, 4f64, 8f64]) ||
+        t.divide(c, b)? != t.broadcast(a, [2, 3])? ||
+        t.subtract(t.add(a, b)?, a)? != t.broadcast(b, [2, 3])? ||
+        t.map_values(b, |v| v * v)? != t.multiply(b, b)? {
+        return err("broadcast");
+    }
+    if !tensor_near(t.sum(c, 0)?, [12f64, 6f64, 12f64]) || !tensor_near(t.mean(c, 0)?, [6f64, 3f64, 6f64]) ||
+        !tensor_near(t.maximum(c, 1)?, [4f64, 8f64]) || t.argmax(c, 1)? != [0, 0] ||
+        t.argmax(c, 0)? != [1, 1, 1] {
+        return err("reductions or ties");
+    }
+    let total = t.sum(t.create([3], [1e16f64, 1f64, -1e16f64])?, 0)?;
+    if t.rank(total) != 0 || t.data(total) != [1f64] {
+        return err("compensated sum");
+    }
+    let logits = t.from_rows([[1000f64, -1000f64], [1000f64, -1000f64]])?;
+    if !tensor_near(t.softmax(logits, 0)?, [0.5f64, 0.5f64, 0.5f64, 0.5f64]) ||
+        !tensor_near(t.log_softmax(logits, 1)?, [0f64, -2000f64, 0f64, -2000f64]) ||
+        !tensor_near(t.layer_norm(t.create([2], [1e300f64, -1e300f64])?, 1e-8f64)?, [1f64, -1f64]) ||
+        !tensor_near(t.layer_norm(t.filled([2], 1e300f64)?, 1e-8f64)?, [0f64, 0f64]) {
+        return err("stable normalization");
+    }
+    ok(())
+}
+
+fn test_tensor_projection() -> result<unit> {
+    let a = t.create([2, 1, 2, 3], [for i in 0..12 {
+        math.real(i)
+    }])?;
+    let b = t.create([1, 3, 3, 2], [for i in 0..18 {
+        math.real(i % 7)
+    }])?;
+    let c = t.matmul(a, b)?;
+    if t.shape(c) != [2, 3, 2, 2] {
+        return err("batch broadcast");
+    }
+    for g in 0..2 {
+        for h in 0..3 {
+            for i in 0..2 {
+                for j in 0..2 {
+                    let mut dot = 0f64;
+                    for k in 0..3 {
+                        dot += math.real(g * 6 + i * 3 + k) * math.real((h * 6 + k * 2 + j) % 7);
+                    }
+                    if t.at(c, [g, h, i, j]) != some(dot) {
+                        return err("batch product");
+                    }
+                }
+            }
+        }
+    }
+    let q = t.filled([2, 3, 2], 0f64)?;
+    let v = t.create([2, 3, 1], [1f64, 3f64, 8f64, 7f64, 3f64, 2f64])?;
+    if !tensor_near(t.attention(q, q, v, true)?, [1f64, 2f64, 4f64, 7f64, 5f64, 4f64]) ||
+        !tensor_near(t.attention(q, q, v, false)?, [4f64, 4f64, 4f64, 4f64, 4f64, 4f64]) {
+        return err("causal attention");
+    }
+    let scores = t.create([1, 1], [1f64])?;
+    let keys = t.create([2, 1], [0f64, math.ln64(3f64)])?;
+    let values = t.create([2, 2], [1f64, 0f64, 0f64, 1f64])?;
+    if !tensor_near(t.attention(scores, keys, values, false)?, [0.25f64, 0.75f64]) {
+        return err("cross attention");
+    }
+    ok(())
+}
+
+fn test_tensor_images() -> result<unit> {
+    let x = t.create([1, 2, 2, 2], [1f64, 8f64, 2f64, 7f64, 3f64, 6f64, 4f64, 5f64])?;
+    let kernel = t.create([1, 1, 2, 2], [1f64, -1f64, 1f64, 1f64])?;
+    let pair = t.conv2d(x, kernel, 1, 0)?;
+    if t.shape(pair) != [1, 2, 2, 2] || !tensor_near(pair, [9f64, 7f64, 9f64, 5f64, 9f64, 3f64, 9f64, 1f64]) ||
+        !tensor_near(t.max_pool2d(x, 2, 2)?, [4f64, 8f64]) {
+        return err("channel order");
+    }
+    let patch = t.create([1, 2, 2, 1], [1f64, 2f64, 3f64, 4f64])?;
+    let filter = t.reshape(patch, [2, 2, 1, 1])?;
+    if !tensor_near(t.conv2d(patch, filter, 1, 1)?, [4f64, 11f64, 6f64, 14f64, 30f64, 14f64, 6f64, 11f64, 4f64]) ||
+        !tensor_near(t.conv2d(patch, filter, 2, 1)?, [4f64, 6f64, 6f64, 4f64]) {
+        return err("padding or stride");
+    }
+    ok(())
+}
+
+fn test_tensor_invalid_inputs() -> result<unit> {
+    let a = t.filled([2, 3], 1f64)?;
+    let bad = math.from_bits64(0x7ff8000000000001);
+    if is_ok(t.filled([~0, 2], 0f64)) || is_ok(t.create([0], list<f64>())) ||
+        is_ok(t.filled([for _ in 0..33 {
+        1
+    }], 0f64)) || is_ok(t.create([1], [bad])) ||
+        is_ok(t.from_rows([[1f64], [1f64, 2f64]])) || is_ok(t.reshape(a, [5])) ||
+        is_ok(t.with_value(a, [0, 0], bad)) || is_ok(t.with_value(a, [0, 3], 1f64)) ||
+        is_ok(t.map_values(a, |_| bad)) {
+        return err("invalid data");
+    }
+    if is_ok(t.permute(a, [0, 0])) || is_ok(t.gather(a, 1, [3])) ||
+        is_ok(t.slice(a, 0, 1, 1)) || is_ok(t.slice(a, 1, 0, ~0)) ||
+        is_ok(t.broadcast(a, [3])) || is_ok(t.concat([a, t.reshape(a, [3, 2])?], 1)) ||
+        is_ok(t.add(t.filled([4097, 1], 0f64)?, t.filled([4097], 0f64)?)) {
+        return err("invalid axes and shape expansion");
+    }
+    if is_ok(t.divide(a, t.filled([1], 0f64)?)) || is_ok(t.mean(a, ~0)) ||
+        is_ok(t.matmul(a, a)) || is_ok(t.softmax(a, 2)) || is_ok(t.layer_norm(a, 0f64)) ||
+        is_ok(t.attention(a, a, t.reshape(a, [3, 2])?, false)) ||
+        is_ok(t.max_pool2d(a, 0, 0)) || is_ok(t.conv2d(a, a, 0, ~0)) ||
+        is_ok(t.conv2d(t.filled([1, 1, 1, 1], 1f64)?, t.filled([1, 1, 1, 1], 1f64)?, 1, ~0)) {
+        return err("invalid arithmetic or operator dimensions");
+    }
+    ok(())
+}

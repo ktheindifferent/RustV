@@ -51,6 +51,8 @@ pub mod iter;
 pub mod uuid;
 pub mod math;
 pub mod matrix;
+pub mod neural;
+pub mod tensor;
 pub mod numeric;
 pub mod parallel;
 #[cfg(feature = "full")]

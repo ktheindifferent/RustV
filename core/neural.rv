@@ -1,0 +1,610 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A dense network stores each input-by-output weight matrix followed by
+// its bias vector. The final layer returns raw scores for both objectives.
+use std tensor;
+use std math;
+use std random;
+use std bytes as buf;
+
+copy enum Activation {
+    Relu, Tanh, Sigmoid, Linear
+}
+copy enum Loss {
+    CrossEntropy, Squared
+}
+
+eq struct Network(private list<int> widths, private Activation hidden, private list<f64> weights);
+eq struct Trainer(private Network net, private list<f64> first, private list<f64> second,
+    private int updates);
+eq struct Gradient(f64 loss, list<f64> parameters, tensor.Tensor inputs);
+eq struct Scaler(private tensor.Tensor center, private tensor.Tensor spread);
+
+fn parameter_count(list<int> widths) -> result<int> {
+    if list_len(widths) < 2 || list_len(widths) > 65 {
+        return err("expected one to 64 dense layers");
+    }
+    let mut total = 0;
+    for i, width in widths {
+        if width == 0 || width > 1_048_576 {
+            return err("invalid dense layer width");
+        }
+        if i > 0 {
+            total +=(widths[i - 1] + 1) * width;
+            if total > 1_048_576 {
+                return err("network exceeds 1048576 parameters");
+            }
+        }
+    }
+    ok(total)
+}
+
+fn from_parameters(list<int> widths, Activation hidden, list<f64> parameters) -> result<Network> {
+    if parameter_count(widths)? != list_len(parameters) {
+        return err("wrong number of network parameters");
+    }
+    for value in parameters {
+        if !math.finite64(value) {
+            return err("nonfinite network parameter");
+        }
+    }
+    ok(Network(widths, hidden, parameters))
+}
+
+fn initialize(list<int> widths, Activation hidden, int seed) -> result<Network> {
+    let _ = parameter_count(widths)?;
+    let mut parameters = list<f64>();
+    for layer in 1..list_len(widths) {
+        let inputs = widths[layer - 1];
+        let outputs = widths[layer];
+        let limit = if hidden == Activation::Relu && layer + 1 < list_len(widths) {
+            math.sqrt64(6f64 / math.real(inputs))
+        } else {
+            math.sqrt64(6f64 / math.real(inputs + outputs))
+        };
+        for _ in 0..inputs * outputs {
+            let unit = math.real(random.int_at(seed, list_len(parameters)) >> 11) / 9007199254740992f64;
+            push(parameters, limit * (unit * 2f64 - 1f64));
+        }
+        for _ in 0..outputs {
+            push(parameters, 0f64);
+        }
+    }
+    ok(Network(widths, hidden, parameters))
+}
+
+fn widths(Network net) -> list<int> {
+    net.widths
+}
+fn activation(Network net) -> Activation {
+    net.hidden
+}
+fn parameters(Network net) -> list<f64> {
+    net.weights
+}
+
+fn _batch(tensor.Tensor values) -> result<(int, int)> {
+    let shape = tensor.shape(values);
+    if list_len(shape) != 2 {
+        return err("expected a batch of rows");
+    }
+    ok((shape[0], shape[1]))
+}
+
+fn _sigmoid(f64 value) -> f64 {
+    let e = math.exp64(-math.abs64(value));
+    if value < 0f64 {
+        e / (1f64 + e)
+    } else {
+        1f64 / (1f64 + e)
+    }
+}
+
+fn _activate(Activation kind, f64 x) -> f64 {
+    match kind {
+        Activation::Relu {
+            if x > 0f64 {
+                x
+            } else {
+                0f64
+            }
+        }
+        Activation::Tanh {
+            let z = math.exp_m1_64(-2f64 * math.abs64(x));
+            let v = -z / (2f64 + z);
+            if x < 0f64 {
+                -v
+            } else {
+                v
+            }
+        }
+        Activation::Sigmoid {
+            _sigmoid(x)
+        }
+        Activation::Linear {
+            x
+        }
+    }
+}
+
+fn _slope(Activation kind, f64 y) -> f64 {
+    match kind {
+        Activation::Relu {
+            if y > 0f64 {
+                1f64
+            } else {
+                0f64
+            }
+        }
+        Activation::Tanh {
+            1f64 - y * y
+        }
+        Activation::Sigmoid {
+            y * (1f64 - y)
+        }
+        Activation::Linear {
+            1f64
+        }
+    }
+}
+
+fn _forward(Network net, tensor.Tensor inputs, bool training) -> result<list<tensor.Tensor>> {
+    let (rows, count) = _batch(inputs)?;
+    if count != net.widths[0] {
+        return err("network input width differs from batch");
+    }
+    // The derivative pass needs each activation. Inference retains only
+    // the current layer. Bound the whole tape, including the input batch.
+    if training {
+        let mut units = 0;
+        for width in net.widths {
+            units += width;
+        }
+        if units > 16_777_216 / rows {
+            return err("training batch is too large");
+        }
+    }
+    let mut tape = list<tensor.Tensor>();
+    let mut current = inputs;
+    let mut start = 0;
+    for layer in 1..list_len(net.widths) {
+        if training {
+            push(tape, current);
+        }
+        let a = net.widths[layer - 1];
+        let b = net.widths[layer];
+        let end = start + a * b;
+        let weights = tensor.create([a, b], net.weights[start..end])?;
+        let bias = tensor.create([b], net.weights[end..end + b])?;
+        current = tensor.add(tensor.matmul(current, weights)?, bias)?;
+        if layer + 1 < list_len(net.widths) && net.hidden != Activation::Linear {
+            current = tensor.map_values(current, |v| _activate(net.hidden, v))?;
+        }
+        start = end + b;
+    }
+    push(tape, current);
+    ok(tape)
+}
+
+fn forward(Network net, tensor.Tensor inputs) -> result<tensor.Tensor> {
+    let outputs = _forward(net, inputs, false)?;
+    ok(outputs[0])
+}
+
+fn probabilities(Network net, tensor.Tensor inputs) -> result<tensor.Tensor> {
+    tensor.softmax(forward(net, inputs)?, 1)
+}
+
+fn classify(Network net, tensor.Tensor inputs) -> result<list<int>> {
+    tensor.argmax(forward(net, inputs)?, 1)
+}
+
+fn one_hot(list<int> labels, int classes) -> result<tensor.Tensor> {
+    if classes == 0 || list_len(labels) == 0 || classes > 16_777_216 / list_len(labels) {
+        return err("invalid one-hot shape");
+    }
+    let mut values = list<f64>();
+    for label in labels {
+        if label >= classes {
+            return err("class index outside range");
+        }
+        for i in 0..classes {
+            push(values, if i == label {
+                1f64
+            } else {
+                0f64
+            });
+        }
+    }
+    tensor.create([list_len(labels), classes], values)
+}
+
+fn confusion(list<int> actual, list<int> predicted, int classes) -> result<tensor.Tensor> {
+    if list_len(actual) != list_len(predicted) || list_len(actual) == 0 ||
+        classes == 0 || classes > 4096 {
+        return err("invalid confusion matrix dimensions");
+    }
+    let mut counts = [for _ in 0..classes * classes {
+        0f64
+    }];
+    for i, label in actual {
+        if label >= classes || predicted[i] >= classes {
+            return err("class index outside range");
+        }
+        counts[label * classes + predicted[i]] += 1f64;
+    }
+    tensor.create([classes, classes], counts)
+}
+
+fn accuracy(list<int> actual, list<int> predicted) -> result<f64> {
+    if list_len(actual) != list_len(predicted) || list_len(actual) == 0 {
+        return err("accuracy needs equal nonempty label lists");
+    }
+    let mut correct = 0;
+    for i, label in actual {
+        if label == predicted[i] {
+            correct += 1;
+        }
+    }
+    ok(math.real(correct) / math.real(list_len(actual)))
+}
+
+// Cross entropy accepts dense targets, including label smoothing. Use
+// the actual row mass in its derivative even within the sum tolerance.
+fn _objective(tensor.Tensor outputs, tensor.Tensor targets, Loss method) -> result<(f64, tensor.Tensor)> {
+    let (rows, columns) = _batch(outputs)?;
+    if tensor.shape(outputs) != tensor.shape(targets) {
+        return err("target shape mismatch");
+    }
+    let mut total = 0f64;
+    let mut delta = list<f64>();
+    let expected = tensor.data(targets);
+    if method == Loss::CrossEntropy {
+        if columns < 2 {
+            return err("cross entropy needs at least two classes");
+        }
+        let logs = tensor.data(tensor.log_softmax(outputs, 1)?);
+        for row in 0..rows {
+            let mut mass = 0f64;
+            for j in 0..columns {
+                let k = row * columns + j;
+                if expected[k] < 0f64 || expected[k] > 1f64 {
+                    return err("invalid class probability");
+                }
+                mass += expected[k];
+                total -= expected[k] * logs[k] / math.real(rows);
+            }
+            if math.abs64(mass - 1f64) > 1e-8f64 {
+                return err("class probabilities must sum to one");
+            }
+            for j in 0..columns {
+                let k = row * columns + j;
+                push(delta, (mass * math.exp64(logs[k]) - expected[k]) / math.real(rows));
+            }
+        }
+    } else {
+        let scale = 1f64 / math.real(tensor.size(outputs));
+        for i, value in tensor.data(outputs) {
+            let error = value - expected[i];
+            total += scale * error * error;
+            push(delta, (2f64 * scale) * error);
+        }
+    }
+    if !math.finite64(total) {
+        return err("nonfinite network loss");
+    }
+    ok((total, tensor.create([rows, columns], delta)?))
+}
+
+fn loss(Network net, tensor.Tensor inputs, tensor.Tensor targets, Loss method) -> result<f64> {
+    let (value, _) = _objective(forward(net, inputs)?, targets, method)?;
+    ok(value)
+}
+
+fn gradients(Network net, tensor.Tensor inputs, tensor.Tensor targets, Loss method) -> result<Gradient> {
+    let tape = _forward(net, inputs, true)?;
+    let (value, derivative) = _objective(tape[list_len(tape) - 1], targets, method)?;
+    let mut delta = derivative;
+    let mut end = list_len(net.weights);
+    let mut changes = [for _ in 0..end {
+        0f64
+    }];
+    for reverse in 1..list_len(tape) {
+        let layer = list_len(tape) - reverse;
+        let previous = tape[layer - 1];
+        let a = net.widths[layer - 1];
+        let b = net.widths[layer];
+        let start = end - (a + 1) * b;
+        let weights = tensor.create([a, b], net.weights[start..end - b])?;
+        let dw = tensor.matmul(tensor.permute(previous, [1, 0])?, delta)?;
+        let db = tensor.sum(delta, 0)?;
+        for i, change in tensor.data(dw) {
+            changes[start + i] = change;
+        }
+        for i, change in tensor.data(db) {
+            changes[end - b + i] = change;
+        }
+        delta = tensor.matmul(delta, tensor.permute(weights, [1, 0])?)?;
+        if layer > 1 && net.hidden != Activation::Linear {
+            let slope = tensor.map_values(previous, |y| _slope(net.hidden, y))?;
+            delta = tensor.multiply(delta, slope)?;
+        }
+        end = start;
+    }
+    ok(Gradient(value, changes, delta))
+}
+
+fn adam(Network net) -> Trainer {
+    let zeros = [for _ in net.weights {
+        0f64
+    }];
+    Trainer(net, zeros, zeros, 0)
+}
+
+fn model(Trainer training) -> Network {
+    training.net
+}
+fn updates(Trainer training) -> int {
+    training.updates
+}
+
+// Adam with bias correction. Clipping uses one global L2 norm, evaluated
+// relative to its largest component to avoid overflow before rescaling.
+fn step(mut Trainer training, tensor.Tensor inputs, tensor.Tensor targets, Loss method,
+    f64 rate, f64 clip) -> result<Trainer> {
+    if !math.finite64(rate) || rate <= 0f64 || !math.finite64(clip) || clip < 0f64 {
+        return err("expected positive learning rate and nonnegative gradient limit");
+    }
+    if training.updates == ~0 {
+        return err("optimizer step counter exhausted");
+    }
+    let gradient = gradients(training.net, inputs, targets, method)?;
+    let mut scale = 1f64;
+    if clip > 0f64 {
+        let mut high = 0f64;
+        for v in gradient.parameters {
+            high = math.max64(high, math.abs64(v));
+        }
+        if high > 0f64 {
+            let mut total = 0f64;
+            for v in gradient.parameters {
+                let relative = v / high;
+                total += relative * relative;
+            }
+            scale = math.min64(1f64, (clip / high) / math.sqrt64(total));
+        }
+    }
+    training.updates += 1;
+    let count = math.real(training.updates);
+    let first_scale = 1f64 - math.pow64(0.9f64, count);
+    let second_scale = 1f64 - math.pow64(0.999f64, count);
+    for i, raw in gradient.parameters {
+        let g = raw * scale;
+        let m = 0.9f64 * training.first[i] + 0.1f64 * g;
+        let v = 0.999f64 * training.second[i] + 0.001f64 * g * g;
+        let update = (m / first_scale) / (math.sqrt64(v / second_scale) + 1e-8f64);
+        let weight = training.net.weights[i] - rate * update;
+        if !math.finite64(weight) || !math.finite64(m) || !math.finite64(v) {
+            return err("nonfinite optimizer update");
+        }
+        training.first[i] = m;
+        training.second[i] = v;
+        training.net.weights[i] = weight;
+    }
+    ok(training)
+}
+
+fn epoch(mut Trainer training, tensor.Tensor inputs, tensor.Tensor targets, Loss method,
+    int batch_size, f64 rate, f64 clip, int seed) -> result<Trainer> {
+    let (rows, _) = _batch(inputs)?;
+    let (n, _) = _batch(targets)?;
+    if n != rows || batch_size == 0 {
+        return err("invalid training batch size or row count");
+    }
+    let order = random.shuffled([for i in 0..rows {
+        i
+    }], seed);
+    let mut start = 0;
+    while start < rows {
+        let end = if batch_size < rows - start {
+            start + batch_size
+        } else {
+            rows
+        };
+        let indices = order[start..end];
+        training = step(training, tensor.gather(inputs, 0, indices)?,
+            tensor.gather(targets, 0, indices)?, method, rate, clip)?;
+        start = end;
+    }
+    ok(training)
+}
+
+// Fit once on training rows. A constant feature maps to zero but keeps
+// a scale of one so the original value can be recovered.
+fn fit_scaler(tensor.Tensor inputs) -> result<Scaler> {
+    let (rows, columns) = _batch(inputs)?;
+    let data = tensor.data(inputs);
+    let mut means = tensor.data(tensor.mean(inputs, 0)?);
+    let mut scales = list<f64>();
+    let root = math.sqrt64(math.real(rows));
+    for j in 0..columns {
+        let mut deviation = 0f64;
+        let mut constant = true;
+        for i in 0..rows {
+            let value = data[i * columns + j];
+            if value != data[j] {
+                constant = false;
+            }
+            deviation = math.hypot64(deviation, (value - means[j]) / root);
+        }
+        if constant {
+            means[j] = data[j];
+        }
+        push(scales, if constant || deviation == 0f64 {
+            1f64
+        } else {
+            deviation
+        });
+    }
+    ok(Scaler(tensor.create([columns], means)?, tensor.create([columns], scales)?))
+}
+
+fn standardize(Scaler scaler, tensor.Tensor inputs) -> result<tensor.Tensor> {
+    let (_, count) = _batch(inputs)?;
+    if count != tensor.size(scaler.center) {
+        return err("scaler feature count mismatch");
+    }
+    tensor.divide(tensor.subtract(inputs, scaler.center)?, scaler.spread)
+}
+
+fn unscale(Scaler scaler, tensor.Tensor inputs) -> result<tensor.Tensor> {
+    let (_, count) = _batch(inputs)?;
+    if count != tensor.size(scaler.center) {
+        return err("scaler feature count mismatch");
+    }
+    tensor.add(tensor.multiply(inputs, scaler.spread)?, scaler.center)
+}
+
+// Eight-byte little-endian words preserve the exact parameter bits. Bound
+// temporary integer storage to one chunk even for a full-size network.
+fn _put(mut list<int> out, int word) -> list<int> {
+    for i in 0..8 {
+        push(out, (word >> (8 * i)) & 255);
+    }
+    out
+}
+
+fn _pack(list<f64> values) -> bytes {
+    let mut chunks = list<bytes>();
+    let mut octets = list<int>();
+    for value in values {
+        let word = math.bits64(value);
+        for i in 0..8 {
+            push(octets, (word >> (8 * i)) & 255);
+        }
+        if list_len(octets) == 8192 {
+            push(chunks, option_unwrap_or(buf.from_octets(octets), b""));
+            octets = list<int>();
+        }
+    }
+    push(chunks, option_unwrap_or(buf.from_octets(octets), b""));
+    buf.join(chunks, b"")
+}
+
+fn _word(bytes input, int offset) -> int {
+    let mut value = 0;
+    for i in 0..8 {
+        value |= byte_at(input, offset + i) << (8 * i);
+    }
+    value
+}
+
+fn _unpack(bytes input, int start, int n) -> result<list<f64>> {
+    let mut values = list<f64>();
+    for i in 0..n {
+        let value = math.from_bits64(_word(input, start + 8 * i));
+        if !math.finite64(value) {
+            return err("nonfinite checkpoint value");
+        }
+        push(values, value);
+    }
+    ok(values)
+}
+
+fn _header(Network net) -> bytes {
+    let code = match net.hidden {
+        Activation::Relu {
+            0
+        }
+        Activation::Tanh {
+            1
+        }
+        Activation::Sigmoid {
+            2
+        }
+        Activation::Linear {
+            3
+        }
+    };
+    let mut octets = [code, list_len(net.widths), 0, 0];
+    for width in net.widths {
+        octets = _put(octets, width);
+    }
+    option_unwrap_or(buf.from_octets(octets), b"")
+}
+
+fn encode(Network net) -> bytes {
+    buf.join([b"RVN1", _header(net), _pack(net.weights)], b"")
+}
+
+fn checkpoint(Trainer training) -> bytes {
+    let count = option_unwrap_or(buf.from_octets(_put(list<int>(), training.updates)), b"");
+    buf.join([b"RVA1", _header(training.net), _pack(training.net.weights),
+        count, _pack(training.first), _pack(training.second)], b"")
+}
+
+fn _read(bytes input, bool optimizer) -> result<Network> {
+    let magic = if optimizer {
+        b"RVA1"
+    } else {
+        b"RVN1"
+    };
+    let length = buf.len(input);
+    if length < 8 || !buf.starts_with(input, magic) || byte_at(input, 6) != 0 || byte_at(input, 7) != 0 {
+        return err("invalid network header");
+    }
+    let hidden = match byte_at(input, 4) {
+        0 {
+            Activation::Relu
+        }
+        1 {
+            Activation::Tanh
+        }
+        2 {
+            Activation::Sigmoid
+        }
+        3 {
+            Activation::Linear
+        }
+        _ {
+            return err("unknown hidden activation");
+        }
+    };
+    let count = byte_at(input, 5);
+    let start = 8 + count * 8;
+    if count < 2 || count > 65 || length < start {
+        return err("invalid width table");
+    }
+    let mut sizes = list<int>();
+    for i in 0..count {
+        push(sizes, _word(input, 8 + i * 8));
+    }
+    let n = parameter_count(sizes)?;
+    let extra = if optimizer {
+        8 + 16 * n
+    } else {
+        0
+    };
+    if length != start + n * 8 + extra {
+        return err("invalid network length");
+    }
+    ok(Network(sizes, hidden, _unpack(input, start, n)?))
+}
+
+fn decode(bytes input) -> result<Network> {
+    _read(input, false)
+}
+
+fn resume(bytes input) -> result<Trainer> {
+    let net = _read(input, true)?;
+    let n = list_len(net.weights);
+    let start = 8 + 8 * (list_len(net.widths) + n);
+    let count = _word(input, start);
+    let first = _unpack(input, start + 8, n)?;
+    let second = _unpack(input, start + 8 + n * 8, n)?;
+    for i, v in second {
+        if v < 0f64 || count == 0 && (first[i] != 0f64 || v != 0f64) {
+            return err("invalid Adam moments");
+        }
+    }
+    ok(Trainer(net, first, second, count))
+}

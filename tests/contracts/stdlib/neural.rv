@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std neural as n;
+use std tensor as t;
+use std bytes as buf;
+use std math;
+
+fn neural_close(f64 x, f64 y) -> bool {
+    math.finite64(x) && math.abs64(x - y) < 2e-7f64
+}
+
+fn test_neural_derivatives() -> result<unit> {
+    let x = t.from_rows([[0.2f64, 0.5f64], [-0.4f64, 0.8f64]])?;
+    let targets = t.from_rows([[1f64, 0f64], [0.2f64, 0.8f64]])?;
+    let widths = [2, 3, 2, 2];
+    let h = 1e-5f64;
+    for hidden in [n.Activation::Tanh, n.Activation::Sigmoid, n.Activation::Linear, n.Activation::Relu] {
+        let net = n.initialize(widths, hidden, 407)?;
+        if net != n.initialize(widths, hidden, 407)? || n.widths(net) != widths ||
+            n.activation(net) != hidden {
+            return err("seeded model");
+        }
+        for method in [n.Loss::Squared, n.Loss::CrossEntropy] {
+            let g = n.gradients(net, x, targets, method)?;
+            if !neural_close(g.loss, n.loss(net, x, targets, method)?) ||
+                list_len(g.parameters) != n.parameter_count(widths)? {
+                return err("loss and layout");
+            }
+            let parameters = n.parameters(net);
+            for i, p in parameters {
+                let mut changed = parameters;
+                changed[i] = p + h;
+                let upper = n.loss(n.from_parameters(widths, hidden, changed)?, x, targets, method)?;
+                changed[i] = p - h;
+                let lower = n.loss(n.from_parameters(widths, hidden, changed)?, x, targets, method)?;
+                if !neural_close(g.parameters[i], (upper - lower) / (2f64 * h)) {
+                    return err(f"parameter gradient {i}");
+                }
+            }
+            for i, p in t.data(x) {
+                let index = [i / 2, i % 2];
+                let upper = n.loss(net, t.with_value(x, index, p + h)?, targets, method)?;
+                let lower = n.loss(net, t.with_value(x, index, p - h)?, targets, method)?;
+                if !neural_close(t.data(g.inputs)[i], (upper - lower) / (2f64 * h)) {
+                    return err(f"input gradient {i}");
+                }
+            }
+        }
+    }
+    ok(())
+}
+
+fn test_neural_classification() -> result<unit> {
+    let x = t.from_rows([[0f64, 0f64], [0f64, 1f64], [1f64, 0f64], [1f64, 1f64]])?;
+    let expected = [0, 1, 1, 0];
+    let y = n.one_hot(expected, 2)?;
+    let net = n.initialize([2, 6, 2], n.Activation::Tanh, 42)?;
+    let mut fit = n.adam(net);
+    let method = n.Loss::CrossEntropy;
+    for _ in 0..120 {
+        fit = n.step(fit, x, y, method, 0.05f64, 0.5f64)?;
+    }
+    let trained = n.model(fit);
+    let actual = n.classify(trained, x)?;
+    let score = n.accuracy(expected, actual)?;
+    if n.updates(fit) != 120 || score != 1f64 || n.loss(trained, x, y, method)? > 0.03f64 ||
+        n.loss(net, x, y, method)? < 0.1f64 || n.parameters(net) == n.parameters(trained) {
+        return err("XOR training");
+    }
+    if t.data(n.confusion([0, 0, 1, 1], [0, 1, 1, 1], 2)?) != [1f64, 1f64, 0f64, 2f64] {
+        return err("confusion");
+    }
+    let probabilities = n.probabilities(trained, x)?;
+    for mass in t.data(t.sum(probabilities, 1)?) {
+        if !neural_close(mass, 1f64) {
+            return err("probability sum");
+        }
+    }
+    let stored = n.checkpoint(fit);
+    let restored = n.resume(stored)?;
+    if restored != fit || n.decode(n.encode(trained))? != trained ||
+        n.encode(n.decode(n.encode(trained))?) != n.encode(trained) {
+        return err("round trip");
+    }
+    let a = n.epoch(fit, x, y, method, 3, 0.02f64, 1f64, 3)?;
+    let b = n.epoch(restored, x, y, method, 3, 0.02f64, 1f64, 3)?;
+    if a != b || n.updates(a) != 122 || n.updates(fit) != 120 {
+        return err("resume tail batch");
+    }
+    ok(())
+}
+
+fn test_neural_regression_and_scaling() -> result<unit> {
+    let constant = t.filled([7, 2], 0.1f64)?;
+    if n.standardize(n.fit_scaler(constant)?, constant)? != t.filled([7, 2], 0f64)? {
+        return err("repeated feature remains exactly zero");
+    }
+    let raw = t.from_rows([[1f64, 4f64], [3f64, 4f64]])?;
+    let scaler = n.fit_scaler(raw)?;
+    let data = n.standardize(scaler, raw)?;
+    for i, value in [-1f64, 0f64, 1f64, 0f64] {
+        if !neural_close(t.data(data)[i], value) {
+            return err("feature scaling");
+        }
+    }
+    let restored = t.data(n.unscale(scaler, data)?);
+    for i, value in t.data(raw) {
+        if !neural_close(restored[i], value) {
+            return err("inverse scaling");
+        }
+    }
+    if is_ok(n.standardize(scaler, t.filled([1, 1], 1f64)?)) {
+        return err("feature count");
+    }
+    let y = t.create([2, 1], [-2f64, 4f64])?;
+    let net = n.from_parameters([2, 1], n.Activation::Linear, [0f64, 0f64, 0f64])?;
+    let mut training = n.adam(net);
+    for _ in 0..160 {
+        training = n.step(training, data, y, n.Loss::Squared, 0.1f64, 0f64)?;
+    }
+    if n.loss(n.model(training), data, y, n.Loss::Squared)? > 0.0001f64 {
+        return err("regression");
+    }
+    let known = n.from_parameters([2, 1], n.Activation::Relu, [3f64, 0f64, 1f64])?;
+    let outputs = t.data(n.forward(known, data)?);
+    if !neural_close(outputs[0], -2f64) || !neural_close(outputs[1], 4f64) ||
+        !neural_close(n.loss(known, data, y, n.Loss::Squared)?, 0f64) {
+        return err("linear output");
+    }
+    ok(())
+}
+
+fn test_neural_invalid_training() -> result<unit> {
+    let inf = math.from_bits64(0x7ff0000000000000);
+    if is_ok(n.initialize([0, 2], n.Activation::Tanh, 0)) ||
+        is_ok(n.initialize([~0, ~0], n.Activation::Linear, 0)) ||
+        is_ok(n.parameter_count([2048, 1024])) || is_ok(n.parameter_count([1])) ||
+        is_ok(n.from_parameters([1, 1], n.Activation::Linear, [inf, 1f64])) ||
+        is_ok(n.from_parameters([1, 2], n.Activation::Linear, [1f64, 2f64])) {
+        return err("bad model");
+    }
+    let x = t.filled([1, 2], 1f64)?;
+    let y = n.one_hot([1], 2)?;
+    let net = n.initialize([2, 2], n.Activation::Tanh, 0)?;
+    let start = n.adam(net);
+    let loss = n.Loss::CrossEntropy;
+    if is_ok(n.loss(net, x, x, loss)) || is_ok(n.classify(net, t.reshape(x, [2])?)) ||
+        is_ok(n.gradients(net, x, t.filled([1, 3], 1f64)?, loss)) ||
+        is_ok(n.step(start, x, y, loss, inf, 0f64)) || is_ok(n.step(start, x, y, loss, 0.1f64, -1f64)) ||
+        is_ok(n.epoch(start, x, y, loss, 0, 0.01f64, 1f64, 0)) || is_ok(n.one_hot([2], 2)) ||
+        is_ok(n.accuracy([1], [0, 1])) || is_ok(n.confusion([2], [0], 2)) {
+        return err("bad batch");
+    }
+    let huge = n.from_parameters([1, 2], n.Activation::Linear, [0f64, 0f64, 1000f64, -1000f64])?;
+    if n.loss(huge, t.filled([1, 1], 1f64)?, y, loss)? != 2000f64 {
+        return err("unstable logits");
+    }
+    ok(())
+}
+
+fn test_neural_checkpoint_validation() -> result<unit> {
+    let net = n.initialize([1, 1], n.Activation::Linear, 26)?;
+    let encoded = n.encode(net);
+    let snapshot = n.checkpoint(n.adam(net));
+    for i in 0..buf.len(encoded) {
+        if is_ok(n.decode(encoded[0..i])) {
+            return err("short network");
+        }
+    }
+    for i in 0..buf.len(snapshot) {
+        if is_ok(n.resume(snapshot[0..i])) {
+            return err("short checkpoint");
+        }
+    }
+    if is_ok(n.decode(snapshot)) || is_ok(n.resume(encoded)) ||
+        is_ok(n.decode(buf.concat(encoded, b"x"))) || is_ok(n.resume(buf.concat(snapshot, b"x"))) {
+        return err("wrong kind or trailing bytes");
+    }
+    for index in [0, 4, 5, 6, 7, 15] {
+        let mut changed = encoded;
+        changed[index] = 255;
+        if is_ok(n.decode(changed)) {
+            return err("bad header");
+        }
+    }
+    let mut nan = encoded;
+    nan[30] = 248;
+    nan[31] = 127;
+    if is_ok(n.decode(nan)) {
+        return err("nonfinite weight");
+    }
+    let mut negative = snapshot;
+    negative[buf.len(snapshot) - 1] = 191;
+    if is_ok(n.resume(negative)) {
+        return err("negative variance");
+    }
+    ok(())
+}

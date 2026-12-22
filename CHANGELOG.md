@@ -8,6 +8,8 @@
 
 ### Added
 
+- [Tensors](docs/api/tensor.md) support broadcasting, batched products, image filters and causal attention. [Dense networks](docs/api/neural.md) can learn from batches, report gradients, save a predictor or resume Adam from a checkpoint. The [shape classifier](examples/shape_classifier.rv) trains and evaluates a small model without a download.
+
 - The [RustV contract suite](docs/contract-tests.md) exercises the core language and calls every tracked public RustV standard library function and RustV compiler function. Boundary cases and repeatable generated trials cover invalid input, output limits and behavior against reference models. The offline manual explains how to check for missing calls, review compiler line and branch coverage and replay a failing input.
 
 - [URL path segments](docs/api/url.md#work-with-one-path-segment) can be encoded and decoded in embedded modules, compiled WebAssembly and the playground. All targets share the RustV implementation. The native SDK also checks continuation paths and credentials in RustV after resolving the target.

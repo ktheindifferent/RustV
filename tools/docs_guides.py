@@ -10,8 +10,8 @@ from sdk_packages import GUIDES
 DIRECTORY = ROOT / "docs/api"
 TYPE_NAME = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?")
 GROUPS = {
-    "Language and tasks": ["core", "algorithms", "collections", "error", "graph", "grid", "history", "iter", "log", "math", "matrix", "numeric", "option", "parallel", "random", "ranges", "result",
-                           "seq", "task", "test", "time", "tween"],
+    "Language and tasks": ["core", "algorithms", "collections", "error", "graph", "grid", "history", "iter", "log", "math", "matrix", "neural", "numeric", "option", "parallel", "random", "ranges", "result",
+                           "seq", "task", "tensor", "test", "time", "tween"],
     "Text and data": ["binary", "bytes", "crypto", "csv", "editing", "encoding", "hash", "ids", "json", "parquet",
                       "regex", "stats", "syntax", "text", "toml", "unicode", "uuid", "xml"],
     "Files and commands": ["archive", "cli", "docopt", "env", "fs", "glob", "io", "process", "storage", "streams", "terminal"],

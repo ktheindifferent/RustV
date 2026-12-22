@@ -70,6 +70,10 @@ pub mod json;
 pub mod math;
 #[path = "../stdlib/modules/matrix.rs"]
 pub mod matrix;
+#[path = "../stdlib/modules/neural.rs"]
+pub mod neural;
+#[path = "../stdlib/modules/tensor.rs"]
+pub mod tensor;
 #[path = "../stdlib/modules/numeric.rs"]
 pub mod numeric;
 #[path = "../stdlib/modules/seeded.rs"]
