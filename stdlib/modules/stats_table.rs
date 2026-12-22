@@ -2,12 +2,22 @@
 //! Mergeable column summaries for binary records. Only opt-in median and
 //! frequency tracking retain measurements, or one entry per distinct field.
 use super::series::median;
-use ::stats::{Commute, MinMax, OnlineStats};
 use crate::csv_format::Rows;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use threadpool::ThreadPool;
+
+mod summary {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/table_summary.rs"));
+}
+use summary::rustv::{self as moments, rv_Extent as Extent, rv_Moments as Moments};
+
+impl Default for Moments {
+    fn default() -> Self {
+        moments::rv_empty_moments()
+    }
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
@@ -33,13 +43,13 @@ struct Options {
 struct State {
     kind: Kind,
     missing: u64,
-    size: MinMax<u64>,
-    strings: MinMax<Arc<[u8]>>,
-    integers: MinMax<i64>,
-    reals: MinMax<f64>,
+    size: Option<Extent<u64>>,
+    strings: Option<Extent<Arc<[u8]>>>,
+    integers: Option<Extent<i64>>,
+    reals: Option<Extent<f64>>,
     total: i128,
     sum: Option<f64>,
-    samples: OnlineStats,
+    samples: Moments,
     values: Vec<f64>,
     counts: HashMap<Arc<[u8]>, u64>,
 }
@@ -83,15 +93,15 @@ impl State {
         if !spec.summarize {
             return;
         }
-        self.size.add(field.len() as u64);
+        self.size = moments::rv_include(self.size.take(), field.len() as u64);
         if field.is_empty() {
             self.missing += 1;
             if spec.zeros {
-                self.samples.add_null();
+                self.samples = moments::rv_sample(self.samples, 0.0);
             }
             return;
         }
-        self.strings.add(field.clone());
+        self.strings = moments::rv_include(self.strings.take(), field.clone());
         let Ok(s) = std::str::from_utf8(&field) else {
             self.kind = Kind::Bytes;
             return;
@@ -101,7 +111,7 @@ impl State {
         }
         let x = if let Ok(i) = s.parse::<i64>() {
             self.kind = self.kind.max(Kind::Integer);
-            self.integers.add(i);
+            self.integers = moments::rv_include(self.integers.take(), i);
             if let Some(sum) = self.sum.as_mut() {
                 *sum += i as f64;
             } else {
@@ -117,8 +127,8 @@ impl State {
             self.kind = Kind::Text;
             return;
         };
-        self.samples.add(x);
-        self.reals.add(x);
+        self.samples = moments::rv_sample(self.samples, x);
+        self.reals = moments::rv_include_real(self.reals.take(), x);
         if spec.median {
             self.values.push(x);
         }
@@ -127,10 +137,10 @@ impl State {
     fn combine(&mut self, mut other: State) {
         self.kind = self.kind.max(other.kind);
         self.missing += other.missing;
-        self.size.merge(other.size);
-        self.strings.merge(other.strings);
-        self.integers.merge(other.integers);
-        self.reals.merge(other.reals);
+        self.size = moments::rv_merge_extent(self.size.take(), other.size);
+        self.strings = moments::rv_merge_extent(self.strings.take(), other.strings);
+        self.integers = moments::rv_merge_extent(self.integers.take(), other.integers);
+        self.reals = moments::rv_merge_real(self.reals.take(), other.reals);
         if self.sum.is_some() || other.sum.is_some() {
             self.sum = Some(
                 self.sum.unwrap_or(self.total as f64) + other.sum.unwrap_or(other.total as f64),
@@ -138,11 +148,7 @@ impl State {
         } else {
             self.total += other.total;
         }
-        if self.samples.len() == 0 {
-            self.samples = other.samples;
-        } else if other.samples.len() != 0 {
-            self.samples.merge(other.samples);
-        }
+        self.samples = moments::rv_combine(self.samples, other.samples);
         self.values.append(&mut other.values);
         for (field, count) in other.counts {
             *self.counts.entry(field).or_default() += count;
@@ -152,8 +158,8 @@ impl State {
     fn summary(mut self, spec: Options) -> Result<Column, String> {
         let numeric = matches!(self.kind, Kind::Float | Kind::Integer);
         if numeric
-            && (!self.samples.mean().is_finite()
-                || !self.samples.variance().is_finite()
+            && (!self.samples.p_mean.is_finite()
+                || !self.samples.p_variance.is_finite()
                 || self.sum.is_some_and(|x| !x.is_finite()))
         {
             return Err("statistical overflow".into());
@@ -165,14 +171,14 @@ impl State {
             Kind::Empty => ("empty", None, None, None),
             Kind::Integer => (
                 "integer",
-                self.integers.min().map(format),
-                self.integers.max().map(format),
+                self.integers.as_ref().map(|v| format(&v.p_low)),
+                self.integers.as_ref().map(|v| format(&v.p_high)),
                 Some(self.total.to_string()),
             ),
             Kind::Float => (
                 "float",
-                self.reals.min().map(format),
-                self.reals.max().map(format),
+                self.reals.as_ref().map(|v| format(&v.p_low)),
+                self.reals.as_ref().map(|v| format(&v.p_high)),
                 self.sum.map(|v| v.to_string()),
             ),
             Kind::Text | Kind::Bytes => (
@@ -181,8 +187,8 @@ impl State {
                 } else {
                     "text"
                 },
-                self.strings.min().cloned(),
-                self.strings.max().cloned(),
+                self.strings.as_ref().map(|v| v.p_low.clone()),
+                self.strings.as_ref().map(|v| v.p_high.clone()),
                 None,
             ),
         };
@@ -198,16 +204,16 @@ impl State {
         }
         Ok(Column {
             p_kind: kind.into(),
-            p_count: self.size.len() as u64,
+            p_count: self.size.as_ref().map_or(0, |v| v.p_count),
             p_missing: self.missing,
-            p_min_length: self.size.min().copied(),
-            p_max_length: self.size.max().copied(),
+            p_min_length: self.size.as_ref().map(|v| v.p_low),
+            p_max_length: self.size.as_ref().map(|v| v.p_high),
             p_minimum: min,
             p_maximum: max,
             p_sum: sum,
-            p_mean: numeric.then(|| self.samples.mean()),
-            p_variance: numeric.then(|| self.samples.variance()),
-            p_stddev: numeric.then(|| self.samples.stddev()),
+            p_mean: numeric.then_some(self.samples.p_mean),
+            p_variance: numeric.then_some(self.samples.p_variance),
+            p_stddev: numeric.then(|| moments::rv_deviation(self.samples)),
             p_median: if numeric && spec.median {
                 median(&mut self.values)
             } else {

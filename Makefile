@@ -54,7 +54,7 @@ SDK_INPUTS := $(RUNTIME_SOURCES) $(wildcard ports/gitbox/storage/*.rs stdlib/pac
 
 RUST_HOST := $(shell rustc -vV | sed -n 's/^host: //p')
 VENDOR_INPUTS := tools/vendor_sdk.py stdlib/Cargo.lock tools/rust-import/Cargo.lock playground/Cargo.lock \
-                 tools/portable-driver/Cargo.lock ports/gitbox/compat/Cargo.lock stdlib/vendor/graphics.lock stdlib/vendor/crates.txt \
+                 tools/portable-driver/Cargo.lock ports/gitbox/compat/Cargo.lock stdlib/vendor/graphics.lock stdlib/vendor/crates.txt stdlib/vendor/retired.sha256 \
                  $(wildcard stdlib/vendor/receipts.sha256 stdlib/vendor/*.crate)
 IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.toml tools/rust-import/Cargo.lock
 
@@ -165,6 +165,9 @@ build/music.rs: core/notes.rv
 build/checksum.rs: core/checksum.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
 
+build/table_summary.rs: core/table_summary.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync $<)
+
 SDL_KERNELS := $(sort $(wildcard stdlib/sdl/src/*.rv)) core/mesh.rv core/ink.rv core/stamp.rv
 SDL_SUPPORT := $(wildcard stdlib/sdl/adapter/* stdlib/sdl/cmake/*) stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) tools/rustv_sdl.py
 build/sdl_slices.rs: $(SDL_KERNELS) $(SDL_SUPPORT) build/rustv0 Makefile
@@ -185,7 +188,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-$(SDK_ARTIFACTS) &: $(SDK_INPUTS) build/sdl_slices.rs build/checksum.rs $(CORE_MODULES) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+$(SDK_ARTIFACTS) &: $(SDK_INPUTS) build/sdl_slices.rs build/checksum.rs build/table_summary.rs $(CORE_MODULES) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
 	trap 'rm -f "$$started"' EXIT; \
 	python3 tools/build_std.py; \
@@ -500,6 +503,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	build/test-light-pass
 	build/rustv2 emit-sync --slices core/checksum.rv -o build/checksum-stage2.rs
 	cmp build/checksum.rs build/checksum-stage2.rs
+	build/rustv2 emit-sync core/table_summary.rv -o build/table_summary-stage2.rs
+	cmp build/table_summary.rs build/table_summary-stage2.rs
 	python3 tests/launch.py
 	python3 tests/projects.py
 	python3 tests/package_namespaces.py

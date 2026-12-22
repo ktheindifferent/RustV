@@ -40,6 +40,8 @@
 
 ### Changed
 
+- Column extrema, means, population variances and their parallel merges now run in RustV. The SDK no longer bundles `streaming-stats`. Native Rust code importing that crate directly can declare it in its own Cargo manifest. RustV `stats` calls are unchanged.
+
 - The compiler now decides in RustV when to borrow values for comparisons, indexing, text loops, joins, buffer and JSON reads. The independent Rust bootstrap retains the same rules.
 
 - Repeated [native project builds](docs/native-projects.md) check both the editable source and the generated Rust against the current importer before reusing a translation. `project import SOURCE -o PORT --keep-lowered` optionally saves the checked output for build tools.

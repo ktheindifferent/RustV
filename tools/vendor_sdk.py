@@ -17,6 +17,7 @@ MANIFESTS = (ROOT / "stdlib", ROOT / "tools/rust-import", ROOT / "playground",
              ROOT / "tools/portable-driver", ROOT / "ports/gitbox/compat")
 GRAPHICS = VENDOR / "graphics.lock"
 RECEIPTS = VENDOR / "receipts.sha256"
+RETIRED = VENDOR / "retired.sha256"
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 CHECKSUM = PurePosixPath(".cargo-checksum.json")
 
@@ -233,6 +234,41 @@ def bundled(build):
     return [*(destination / path.name for path in registry()), destination / "SHA256SUMS"]
 
 
+def retire_sources(build, archives):
+    """Move verified, retired build outputs aside when upgrading a checkout."""
+    for line in RETIRED.read_text().splitlines():
+        match = re.fullmatch(r"([0-9a-f]{64})  ([0-9a-f]{64})  "
+                             r"([A-Za-z0-9_-]+-\d+\.\d+\.\d+[a-zA-Z0-9.+-]*)", line)
+        if not match:
+            raise ValueError(f"invalid retirement record in {RETIRED}")
+        digest, pin, stem = match.groups()
+        if VENDOR / (stem + ".crate") in archives:
+            continue
+        stage = build / "registry" / stem
+        archive = build / "sources/crates" / (stem + ".crate")
+        obsolete = []
+        if stage.is_symlink():
+            raise ValueError(f"unexpected source link: {stage}")
+        if stage.exists():
+            receipt = stage / CHECKSUM
+            if receipt.is_symlink() or not receipt.is_file() or receipt.stat().st_size > 8 * 1024 * 1024:
+                raise ValueError(f"invalid retired receipt: {receipt}")
+            data = receipt.read_bytes()
+            if hashlib.sha256(data).hexdigest() != pin or json.loads(data)["package"] != digest:
+                raise ValueError(f"modified retired receipt: {receipt}")
+            verify_files(stage, json.loads(data)["files"], data)
+            obsolete.append(stage)
+        if archive.is_symlink() or archive.exists():
+            if archive.is_symlink() or archive.parent.is_symlink() or archive.parent.parent.is_symlink():
+                raise ValueError(f"unexpected source link: {archive}")
+            verified(archive, digest)
+            obsolete.append(archive)
+        if obsolete:
+            saved = Path(tempfile.mkdtemp(prefix="retired-", dir=build))
+            for path in obsolete:
+                path.rename(saved / path.name)
+
+
 def prepare(build, *, record=False):
     """Prepare Cargo source replacement and original archives for all SDKs."""
     destination = build / "sources/crates"
@@ -242,6 +278,7 @@ def prepare(build, *, record=False):
         raise ValueError("build/registry must be a real directory")
     unpacked.mkdir(parents=True, exist_ok=True)
     archives = registry()
+    retire_sources(build, archives)
     stale = set(VENDOR.glob("*.crate")) - archives.keys()
     stale.update(set(unpacked.iterdir()) - {unpacked / path.stem for path in archives})
     if stale:

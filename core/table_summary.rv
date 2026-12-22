@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One summary per column. The first observation supplies both limits.
+// Equal extrema retain the earlier value, including the sign of zero.
+use std math;
+
+struct Extent<T>(int count, T low, T high);
+
+fn merge_extent<T: ord>(option<Extent<T>> left, option<Extent<T>> right) -> option<Extent<T>> {
+    let some(a) = left else { return right; };
+    let some(b) = right else { return left; };
+    let low = if b.low < a.low { b.low } else { a.low };
+    let high = if b.high > a.high { b.high } else { a.high };
+    some(Extent(a.count + b.count, low, high))
+}
+
+fn include<T: ord>(option<Extent<T>> state, T value) -> option<Extent<T>> {
+    merge_extent(state, some(Extent(1, value, value)))
+}
+
+// Floating-point numbers have a partial ordering. The column reader
+// admits finite inputs only.
+fn merge_real(option<Extent<f64>> left, option<Extent<f64>> right) -> option<Extent<f64>> {
+    let some(a) = left else { return right; };
+    let some(b) = right else { return left; };
+    let low = if b.low < a.low { b.low } else { a.low };
+    let high = if b.high > a.high { b.high } else { a.high };
+    some(Extent(a.count + b.count, low, high))
+}
+
+fn include_real(option<Extent<f64>> state, f64 value) -> option<Extent<f64>> {
+    merge_real(state, some(Extent(1, value, value)))
+}
+
+// Welford's population variance. Preserve the operation order when a
+// stream is split across record batches and recombined by the caller.
+copy struct Moments(int count, f64 mean, f64 variance);
+
+fn empty_moments() -> Moments { Moments(0, 0f64, 0f64) }
+
+fn sample(Moments state, f64 value) -> Moments {
+    let count = state.count + 1;
+    let n = math.real(count);
+    let delta = value - state.mean;
+    let mean = state.mean + delta / n;
+    let squares = state.variance * math.real(state.count) + delta * (value - mean);
+    Moments(count, mean, squares / n)
+}
+
+fn combine(Moments a, Moments b) -> Moments {
+    if a.count == 0 { return b; }
+    if b.count == 0 { return a; }
+    let left = math.real(a.count);
+    let right = math.real(b.count);
+    let n = left + right;
+    let mean = (left * a.mean + right * b.mean) / n;
+    let delta = a.mean - b.mean;
+    let within = (left * a.variance + right * b.variance) / n;
+    let between = left * right * (delta * delta) / (n * n);
+    Moments(a.count + b.count, mean, within + between)
+}
+
+fn deviation(Moments state) -> f64 { math.sqrt64(state.variance) }

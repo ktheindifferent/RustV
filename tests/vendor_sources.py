@@ -108,6 +108,44 @@ with tempfile.TemporaryDirectory() as td:
         vendor_sdk.prepare(build)
     assert target.stat().st_mtime_ns == mtime
 
+    # Retire only generated outputs pinned by the old lock and file list.
+    # Simulate dropping the first binding from the dependency graph.
+    with patch.object(vendor_sdk, "RETIRED", build / "retired.sha256"):
+        pin = hashlib.sha256(original).hexdigest()
+        vendor_sdk.RETIRED.write_text(f"{digest}  {pin}  {archive.stem}\n")
+        vendor_sdk.retire_sources(build, ordered)
+        assert stage.is_dir() and not list(build.glob("retired-*"))
+        prior = build / "sources/crates" / archive.name
+        receipt.write_text("{}")
+        with rejected("modified retired receipt"):
+            vendor_sdk.retire_sources(build, {})
+        receipt.write_bytes(original)
+        target.write_text("edited")
+        with rejected("modified SDK source file"):
+            vendor_sdk.retire_sources(build, {})
+        target.write_bytes(pristine)
+        prior.unlink()
+        prior.symlink_to(archive)
+        with rejected("unexpected source link"):
+            vendor_sdk.retire_sources(build, {})
+        prior.unlink()
+        prior.write_bytes(archive.read_bytes())
+        assert stage.is_dir()
+        vendor_sdk.retire_sources(build, {})
+        saved, = build.glob("retired-*")
+        assert not stage.exists() and not prior.exists()
+        (saved / stage.name).rename(stage)
+        (saved / prior.name).rename(prior)
+        assert target.read_bytes() == pristine and prior.read_bytes() == archive.read_bytes()
+        vendor_sdk.RETIRED.write_text(f"{digest}  {pin}  ../{archive.stem}\n")
+        with rejected("invalid retirement record"):
+            vendor_sdk.retire_sources(build, {})
+    unknown = root / "other-0.1.0"
+    unknown.mkdir()
+    with rejected("unexpected archives"):
+        vendor_sdk.prepare(build)
+    unknown.rmdir()
+
     def check_cached():
         vendor_sdk.verify_files(stage, json.loads(original)["files"], original)
 
