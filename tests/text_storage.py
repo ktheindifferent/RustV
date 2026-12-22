@@ -36,6 +36,12 @@ def check_storage(work):
                    check=True, timeout=60)
     code = host.read_text(encoding="utf-8")
     assert "rv_builder_append_view(p_many," in code
+    assert "View::byte_len(&p_sprout)" in code
+    assert "View::read_byte(&p_sprout,p_max)" in code
+    assert "View::read_scalar(&p_sprout,0u64)" in code
+    assert "View::read_scalar(RvList::element_ref(&p_snapshots,0u64),0u64)" in code
+    assert "rv_view_byte(Clone::clone(&p_active)," in code
+    assert "rv_view_scalar(Clone::clone(&p_active)," in code
     host.write_text(code + HOST, encoding="utf-8")
     app = work / "shares"
     subprocess.run(["rustc", "--edition=2021", "-A", "warnings", host, "-o", app], check=True, timeout=90)

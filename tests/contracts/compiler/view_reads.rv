@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_borrowed_view_reads() -> result<unit> {
+    let view = ReadToken("value", "p_value", false, false, false, "");
+    let index = ReadToken("offset", "p_offset", false, false, false, "");
+    let comma = ReadToken(",", "", false, false, false, "");
+    let open = ReadToken("(", "", false, false, false, "");
+    let close = ReadToken(")", "", false, false, false, "");
+    let length = "rustv_modules::text::rv_view_len";
+    test.equal(read_value(read_operation(length, 1), length, [view], ""),
+               some("rustv_modules::text::View::byte_len(&p_value)"));
+    test.expect(is_none(read_value(read_operation(length, 1), length, [view, open, close], "")),
+                "evaluate computed receiver");
+    for kind in ["byte", "scalar"] {
+        let reader = "rustv_modules::text::rv_view_" + kind;
+        let expected = "rustv_modules::text::View::read_" + kind + "(&p_value,p_offset)";
+        let op = read_operation(reader, 2);
+        test.equal(read_value(op, reader, [view, comma, index], "p_offset"), some(expected));
+        test.expect(is_none(read_value(op, reader, [view, comma, index, open, close], "p_offset()")),
+                    "offset callback can replace the view");
+        test.expect(is_none(read_value(op, reader, [view, open, close, comma, index], "p_offset")),
+                    "evaluate computed view");
+        test.expect(is_none(read_value(read_operation(reader, 1), reader, [view], "")), "missing offset");
+    }
+    ok(())
+}

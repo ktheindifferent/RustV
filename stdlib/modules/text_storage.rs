@@ -31,6 +31,23 @@ impl View {
         &self.backing[self.start..self.end]
     }
 
+    // Generated code can borrow a stable receiver for these reads.
+    #[doc(hidden)]
+    #[inline]
+    pub fn byte_len(&self) -> u64 { (self.end - self.start) as u64 }
+
+    #[doc(hidden)]
+    #[inline]
+    pub fn read_byte(&self, index: u64) -> Option<u8> {
+        self.as_str().as_bytes().get(usize::try_from(index).ok()?).copied()
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    pub fn read_scalar(&self, offset: u64) -> Option<u32> {
+        self.as_str().get(usize::try_from(offset).ok()?..)?.chars().next().map(u32::from)
+    }
+
     // Internal callers have already checked both UTF-8 boundaries.
     pub(crate) fn part(&self, start: usize, end: usize) -> Self {
         debug_assert!(self.as_str().get(start..end).is_some());
@@ -60,14 +77,14 @@ pub async fn rv_subview(value: View, start: u64, end: u64) -> Option<View> {
     Some(value.part(start, end))
 }
 
-pub async fn rv_view_len(value: View) -> u64 { (value.end - value.start) as u64 }
+pub async fn rv_view_len(value: View) -> u64 { value.byte_len() }
 
 pub async fn rv_view_byte(value: View, index: u64) -> Option<u8> {
-    value.as_str().as_bytes().get(usize::try_from(index).ok()?).copied()
+    value.read_byte(index)
 }
 
 pub async fn rv_view_scalar(value: View, offset: u64) -> Option<u32> {
-    value.as_str().get(usize::try_from(offset).ok()?..)?.chars().next().map(u32::from)
+    value.read_scalar(offset)
 }
 
 pub async fn rv_view_find(value: View, needle: String) -> Option<u64> {

@@ -16,6 +16,8 @@ fn extend(mut t.Builder data) -> t.Builder {
     data
 }
 
+fn position(mut fn() -> int next) -> int { next() }
+
 fn main() -> result<unit> {
     let view = t.view("A🌱éZ");
     let sprout = part(view);
@@ -23,6 +25,16 @@ fn main() -> result<unit> {
         t.view_byte(sprout, 0) != some(240u8) || t.view_scalar(sprout, 0) != some(127793u32) ||
         t.view_scalar(sprout, 1) != none() || t.view_byte(sprout, 4) != none() ||
         t.view_find(view, "é") != some(5) { return err("slice"); }
+    let snapshots: list<t.View> = [sprout];
+    if t.view_len(snapshots[0]) != 4 || t.view_scalar(snapshots[0], 0) != some(127793u32) {
+        return err("stored view");
+    }
+    let mut active = view;
+    let before = t.view_byte(active, position(|| { active = sprout; 0 }));
+    let next = t.view_scalar(active, position(|| { active = view; 0 }));
+    if before != some(65u8) || next != some(127793u32) || active != view {
+        return err("view evaluation order");
+    }
     let max = 18446744073709551615;
     if t.view_byte(sprout, max) != none() || t.view_scalar(sprout, max) != none() ||
         t.subview(view, 3, 7) != none() || t.subview(view, 0, 9) != none() ||

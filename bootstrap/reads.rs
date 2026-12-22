@@ -244,11 +244,16 @@ impl Reads<'_> {
                 | "rv_text_contains",
                 2,
             ) => return self.buffer_read(target, words),
+            ("rustv_modules::text::rv_view_len", 1) => {
+                let first = self.reference(words)?;
+                return Some(format!("rustv_modules::text::View::byte_len({first})"));
+            }
             ("rv_list_first" | "rv_list_last" | "rv_map_len" | "rv_set_len", 1) => {
                 let first = self.reference(words)?;
                 return Some(format!("RvRead::{target}({first})"));
             }
-            ("rv_list_get" | "rv_byte_at" | "rv_text_byte_at" | "rv_whitespace_width", 2) => true,
+            ("rustv_modules::text::rv_view_byte" | "rustv_modules::text::rv_view_scalar", 2)
+            | ("rv_list_get" | "rv_byte_at" | "rv_text_byte_at" | "rv_whitespace_width", 2) => true,
             ("rv_list_contains" | "rv_set_contains" | "rv_map_contains" | "rv_map_get", 2) => false,
             _ => return None,
         };
@@ -278,7 +283,12 @@ impl Reads<'_> {
         } else {
             self.reference(key)?
         };
-        Some(format!("RvRead::{target}({first},{second})"))
+        let reader = match target {
+            "rustv_modules::text::rv_view_byte" => "rustv_modules::text::View::read_byte",
+            "rustv_modules::text::rv_view_scalar" => "rustv_modules::text::View::read_scalar",
+            _ => return Some(format!("RvRead::{target}({first},{second})")),
+        };
+        Some(format!("{reader}({first},{second})"))
     }
 }
 

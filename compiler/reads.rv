@@ -11,6 +11,7 @@ fn read_operation(text target, int count) -> ReadOp {
             "rustv_modules::text::rv_byte_len" | "rustv_modules::text::rv_char_count" |
             "rustv_modules::text::rv_ascii_digits" | "rustv_modules::text::rv_ascii_hex" { ReadOp::Text }
             "rustv_modules::bytes::rv_len" { ReadOp::Bytes }
+            "rustv_modules::text::rv_view_len" |
             "rv_list_first" | "rv_list_last" | "rv_map_len" | "rv_set_len" { ReadOp::Reference }
             _ { ReadOp::Pass }
         };
@@ -21,6 +22,7 @@ fn read_operation(text target, int count) -> ReadOp {
             "rustv_modules::text::rv_starts_with" | "rustv_modules::text::rv_ends_with" |
             "rv_text_contains" { ReadOp::Text }
             "rustv_modules::bytes::rv_starts_with" | "rustv_modules::bytes::rv_ends_with" { ReadOp::Bytes }
+            "rustv_modules::text::rv_view_byte" | "rustv_modules::text::rv_view_scalar" |
             "rv_list_get" | "rv_byte_at" | "rv_text_byte_at" | "rv_whitespace_width" { ReadOp::Index }
             "rv_list_contains" | "rv_set_contains" | "rv_map_contains" | "rv_map_get" { ReadOp::Key }
             _ { ReadOp::Pass }
@@ -158,7 +160,12 @@ fn read_pair(bool index, text target, list<ReadToken> tokens, text argument) -> 
     } else if end == start + 1 && read_literal(word) {
         "&" + argument
     } else { read_reference(tokens, start, end)? };
-    some(text_join(["RvRead::", target, "(", first, ",", second, ")"], ""))
+    let reader = match target {
+        "rustv_modules::text::rv_view_byte" { "rustv_modules::text::View::read_byte" }
+        "rustv_modules::text::rv_view_scalar" { "rustv_modules::text::View::read_scalar" }
+        _ { "RvRead::" + target }
+    };
+    some(text_join([reader, "(", first, ",", second, ")"], ""))
 }
 
 fn read_value(ReadOp op, text target, list<ReadToken> tokens, text argument) -> option<text> {
@@ -175,6 +182,9 @@ fn read_value(ReadOp op, text target, list<ReadToken> tokens, text argument) -> 
         ReadOp::Bytes { read_buffer(true, target, tokens) }
         ReadOp::Reference {
             let first = read_reference(tokens, 0, end)?;
+            if target == "rustv_modules::text::rv_view_len" {
+                return some("rustv_modules::text::View::byte_len(" + first + ")");
+            }
             some("RvRead::" + target + "(" + first + ")")
         }
         ReadOp::Index { read_pair(true, target, tokens, argument) }
