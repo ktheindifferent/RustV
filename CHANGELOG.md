@@ -40,6 +40,8 @@
 
 ### Changed
 
+- CSV index creation, validation and row lookup now use RustV and retain the existing on-disk format. Rust hosts that directly import the removed `csv-index` crate should list it in their Cargo manifest.
+
 - Column extrema, means, population variances and their parallel merges now run in RustV. The SDK no longer bundles `streaming-stats`. Native Rust code importing that crate directly can declare it in its own Cargo manifest. RustV `stats` calls are unchanged.
 
 - The compiler now decides in RustV when to borrow values for comparisons, indexing, text loops, joins, buffer and JSON reads. The independent Rust bootstrap retains the same rules.

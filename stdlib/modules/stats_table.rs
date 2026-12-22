@@ -3,15 +3,11 @@
 //! frequency tracking retain measurements, or one entry per distinct field.
 use super::series::median;
 use crate::csv_format::Rows;
+use crate::native_core::rustv::{self as moments, rv_Extent as Extent, rv_Moments as Moments};
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use threadpool::ThreadPool;
-
-mod summary {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/table_summary.rs"));
-}
-use summary::rustv::{self as moments, rv_Extent as Extent, rv_Moments as Moments};
 
 impl Default for Moments {
     fn default() -> Self {

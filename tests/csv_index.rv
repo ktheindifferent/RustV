@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std csv;
+
+fn main() -> result<unit> {
+    let format = csv.dialect();
+    let data = path("events.csv");
+    let original = path("previous.idx");
+    let updated = path("current.idx");
+    csv.create_index(data, updated, format)?;
+    for source in [csv.indexed(data, original, format)?, csv.indexed(data, updated, format)?,
+                   csv.index_memory(data, format)?] {
+        if csv.index_count(source)? != some(4096) { return err("count"); }
+        let rows = csv.lookup(source, [4095, 0, 1307, 4095])?;
+        if rows[0] != [b"4095", b"line\nbreak"] || rows[1] != [b"0", b"line\nbreak"]
+            || rows[2] != [b"1307", hex"ff"] || rows[3] != rows[0] { return err("lookup"); }
+        let err(message) = csv.seek(source, 18446744073709551615) else { return err("huge row"); };
+        if message != "invalid record index 18446744073709551615 (there are 4096 records)" {
+            return err(message);
+        }
+    }
+    let mut raw = format;
+    raw.headers = false;
+    csv.create_index(data, path("raw.idx"), raw)?;
+    let source = csv.indexed(data, original, raw)?;
+    if csv.lookup(source, [0])? != [[b"id", b"note"]] { return err("header"); }
+    let empty = path("empty.csv");
+    csv.create_index(empty, path("empty.idx"), format)?;
+    if csv.index_count(csv.index_memory(empty, format)?)? != some(0)
+        || csv.index_count(csv.indexed(empty, path("empty.idx"), format)?)? != some(0) {
+        return err("empty");
+    }
+    if let ok(value) = csv.create_index(path("bad.csv"), updated, format) {
+        return err("published a partial index");
+    }
+    for invalid in ["truncated.idx", "huge.idx", "misaligned.idx", "wrong.idx"] {
+        if let ok(value) = csv.indexed(data, path(invalid), format) { return err(invalid); }
+    }
+    let outside = csv.indexed(data, path("outside.idx"), format)?;
+    let err(message) = csv.seek(outside, 0) else { return err("outside"); };
+    if message != "CSV index points outside the input file" { return err(message); }
+    ok(())
+}

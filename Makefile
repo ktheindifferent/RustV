@@ -165,8 +165,13 @@ build/music.rs: core/notes.rv
 build/checksum.rs: core/checksum.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
 
+# Export one private runtime for synchronous standard library modules.
+NATIVE_CORE := build/csv_index.rs
 build/table_summary.rs: core/table_summary.rv build/rustv0 Makefile
-	$(call emit_source,build/rustv0 emit-sync $<)
+	$(call emit_source,build/rustv0 emit-sync --export-runtime $<)
+
+$(NATIVE_CORE): build/%.rs: core/%.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $<)
 
 SDL_KERNELS := $(sort $(wildcard stdlib/sdl/src/*.rv)) core/mesh.rv core/ink.rv core/stamp.rv
 SDL_SUPPORT := $(wildcard stdlib/sdl/adapter/* stdlib/sdl/cmake/*) stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) tools/rustv_sdl.py
@@ -188,7 +193,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-$(SDK_ARTIFACTS) &: $(SDK_INPUTS) build/sdl_slices.rs build/checksum.rs build/table_summary.rs $(CORE_MODULES) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+$(SDK_ARTIFACTS) &: $(SDK_INPUTS) build/sdl_slices.rs build/checksum.rs build/table_summary.rs $(NATIVE_CORE) $(CORE_MODULES) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
 	trap 'rm -f "$$started"' EXIT; \
 	python3 tools/build_std.py; \
@@ -503,8 +508,12 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	build/test-light-pass
 	build/rustv2 emit-sync --slices core/checksum.rv -o build/checksum-stage2.rs
 	cmp build/checksum.rs build/checksum-stage2.rs
-	build/rustv2 emit-sync core/table_summary.rv -o build/table_summary-stage2.rs
+	build/rustv2 emit-sync --export-runtime core/table_summary.rv -o build/table_summary-stage2.rs
 	cmp build/table_summary.rs build/table_summary-stage2.rs
+	@set -eu; for module in $(basename $(notdir $(NATIVE_CORE))); do \
+	    build/rustv2 emit-sync --use-runtime crate::native_core::rustv core/$$module.rv -o build/$$module-stage2.rs; \
+	    cmp build/$$module.rs build/$$module-stage2.rs; \
+	done
 	python3 tests/launch.py
 	python3 tests/projects.py
 	python3 tests/package_namespaces.py
@@ -716,6 +725,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/net.py
 	python3 tests/crypto.py
 	python3 tests/data.py
+	python3 tests/csv_index.py
 	python3 tests/terminal.py
 	build/rustv0 build tests/qr.rv -o build/test-qr-seed
 	build/test-qr-seed
