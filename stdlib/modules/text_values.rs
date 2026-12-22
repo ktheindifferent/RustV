@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The shared Unicode runtime already embeds the RustV text module.
+//! Use its synchronous functions for the SDK too.
+use crate::unicode::shared::{self, text_values as values};
+use rustv_std::RvList;
+pub use values::SplitPair;
+
+include!("text.rs");
+
+macro_rules! forward {
+    ($($name:ident($($arg:ident: $ty:ty),*) -> $out:ty;)*) => {$(
+        pub async fn $name($($arg: $ty),*) -> $out {
+            values::$name($($arg),*)
+        }
+    )*};
+}
+
+forward! {
+    rv_ascii_hex(value: String) -> bool;
+    rv_ascii_digits(value: String) -> bool;
+    rv_parse_radix(value: String, radix: u64) -> Option<u64>;
+    rv_parse_u64(value: String) -> Option<u64>;
+    rv_radix(value: u64, base: u64, width: u64, upper: bool) -> Result<String, String>;
+    rv_has_control(value: String) -> bool;
+    rv_has_control_except(value: String, allowed: String) -> bool;
+    rv_is_whitespace(value: u64) -> bool;
+    rv_nonspace_count(value: String) -> u64;
+    rv_alnum_count(value: String) -> u64;
+    rv_portable_name(value: String) -> bool;
+    rv_alphanumeric(value: String) -> String;
+    rv_codepoint(value: String) -> Option<u64>;
+    rv_from_codepoint(value: u64) -> Option<String>;
+    rv_escape_html(value: String) -> String;
+    rv_char_index(value: String, byte: u64) -> Option<u64>;
+    rv_ascii_lower(value: String) -> String;
+    rv_clean_lines(input: String, max_blank: u64) -> String;
+    rv_dedent(value: String) -> String;
+    rv_trim(value: String) -> String;
+    rv_trim_start(value: String) -> String;
+    rv_trim_end(value: String) -> String;
+    rv_trim_ascii_identifier(value: String, extra: String) -> String;
+    rv_trim_end_slashes(value: String) -> String;
+    rv_strip_extension(value: String) -> String;
+    rv_strip_prefix(value: String, prefix: String) -> Option<String>;
+    rv_strip_suffix(value: String, suffix: String) -> Option<String>;
+    rv_strip_edges(value: String, prefix: String, suffix: String) -> Result<String, String>;
+    rv_char_count(value: String) -> u64;
+    rv_char_offset(value: String, index: u64) -> Option<u64>;
+    rv_char_at(value: String, index: u64) -> Option<String>;
+    rv_slice_chars(value: String, start: u64, end: u64) -> Option<String>;
+    rv_replace_chars(value: String, start: u64, end: u64, replacement: String) -> Option<String>;
+    rv_split_at_char(value: String, index: u64) -> Option<SplitPair>;
+    rv_take_chars(value: String, count: u64) -> String;
+    rv_drop_chars(value: String, count: u64) -> String;
+    rv_ellipsize(value: String, width: u64, marker: String) -> String;
+    rv_truncate_utf8(value: String, bytes: u64) -> String;
+    rv_find(value: String, needle: String) -> Option<u64>;
+    rv_rfind(value: String, needle: String) -> Option<u64>;
+    rv_first_segment(value: String, separator: String) -> String;
+    rv_last_segment(value: String, separator: String) -> String;
+    rv_rsplit_once(value: String, separator: String) -> Option<SplitPair>;
+}
+
+// The standalone runtime and the SDK use separate list types.
+// Move their vectors between the wrappers without copying elements.
+pub async fn rv_codepoints(value: String) -> RvList<u64> {
+    RvList::new(values::rv_codepoints(value).into_vec())
+}
+
+pub async fn rv_from_codepoints(values: RvList<u64>) -> Option<String> {
+    values::rv_from_codepoints(shared::RvList::new(values.into_vec()))
+}
+
+pub async fn rv_contains_any(value: String, codepoints: RvList<u64>) -> bool {
+    values::rv_contains_any(value, shared::RvList::new(codepoints.into_vec()))
+}
+
+pub async fn rv_char_windows(value: String, width: u64, limit: u64) -> RvList<String> {
+    RvList::new(values::rv_char_windows(value, width, limit).into_vec())
+}
+
+pub async fn rv_lines(source: String) -> RvList<String> {
+    RvList::new(values::rv_lines(source).into_vec())
+}
+
+pub async fn rv_split_delimiters(value: String, delimiters: String) -> RvList<String> {
+    RvList::new(values::rv_split_delimiters(value, delimiters).into_vec())
+}
+
+pub async fn rv_wrap(value: String, width: u64) -> Result<RvList<String>, String> {
+    Ok(RvList::new(values::rv_wrap(value, width)?.into_vec()))
+}
+
+pub async fn rv_split_once(value: String, separator: String) -> Result<RvList<String>, String> {
+    Ok(RvList::new(
+        values::rv_split_once(value, separator)?.into_vec(),
+    ))
+}

@@ -71,6 +71,7 @@ mod unicode {
     #[forbid(unsafe_code)]
     pub(crate) mod shared {
         include!(concat!(env!("RUSTV_CORE_DIR"), "/unicode_text.rs"));
+        pub(crate) use self::rustv_modules::text as text_values;
     }
 
     pub async fn rv_width(value: String) -> u64 {
@@ -106,7 +107,7 @@ mod stats;
 #[path = "../stdlib/modules/storage.rs"]
 mod storage;
 #[allow(unused_imports)]
-#[path = "../stdlib/modules/text.rs"]
+#[path = "../stdlib/modules/text_values.rs"]
 mod text_ops;
 use text_ops as text;
 #[path = "../stdlib/modules/hash.rs"]

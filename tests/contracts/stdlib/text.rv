@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as t;
+use std test;
+
+fn test_text_carets() -> result<unit> {
+    test.equal(t.char_index("🌱", 1), none());
+    test.equal(t.char_at("🌱", 1), none());
+    test.equal(t.slice_chars("x", 1, 0), none());
+    test.equal(t.replace_chars("", 0, MAX_INT, "x"), none());
+    test.equal(t.truncate_utf8("a雪🌱", 6), "a雪");
+    test.equal(t.char_windows("a雪🌱", 2, MAX_INT), ["a雪", "雪🌱"]);
+    test.equal(t.char_windows("a雪🌱", MAX_INT, MAX_INT), list<text>());
+    test.equal(t.ellipsize("a雪🌱", 2, "…"), "a…");
+    test.equal(t.ellipsize("a雪🌱", 1, "🌱🌱"), "🌱");
+    test.equal(t.from_codepoint(0x110000), none());
+    test.equal(t.from_codepoints([65, 0xd800]), none());
+    test.expect(t.contains_any("a雪🌱", [0xd800, 0x110000, MAX_INT, 65, 0x96ea]), "lookup");
+    trials(|n| {
+        let value = sample_text(n);
+        let points = t.codepoints(value);
+        let size = list_len(points);
+        test.equal(t.char_count(value), size);
+        test.equal(t.from_codepoints(points), some(value));
+        let i = n % (size + 1);
+        let some(at) = t.char_offset(value, i) else { return err("missing caret"); };
+        test.equal(t.char_index(value, at), some(i));
+        let some(parts) = t.split_at_char(value, i) else { return err("missing split"); };
+        test.equal(parts.first, value[..at]);
+        test.equal(parts.second, value[at..]);
+        test.equal(t.take_chars(value, i), parts.first);
+        test.equal(t.drop_chars(value, i), parts.second);
+        test.equal(t.slice_chars(value, i, size), some(parts.second));
+        test.equal(t.replace_chars(value, i, i, "x"), some(parts.first + "x" + parts.second));
+        if i < size {
+            let some(c) = t.char_at(value, i) else { return err("missing character"); };
+            test.equal(t.codepoint(c), some(points[i]));
+            test.equal(t.from_codepoint(points[i]), some(c));
+        }
+        ok(())
+    })
+}
+
+fn test_text_search_and_cleanup() -> result<unit> {
+    test.equal(t.find("🌙aaaaa", "aaa"), some(4));
+    test.equal(t.rfind("🌙aaaaa", "aaa"), some(6));
+    test.equal(t.rfind("🌙", ""), some(4));
+    test.equal(t.find("", ""), some(0));
+    test.equal(t.first_segment("abc", ""), "");
+    test.equal(t.last_segment("a.b.", "."), "");
+    test.equal(t.split_once("🥝.b.c", ".")?, ["🥝", "b.c"]);
+    let some(pair) = t.rsplit_once("🥝.b.c", ".") else { return err("missing separator"); };
+    test.equal(pair.first, "🥝.b");
+    test.equal(pair.second, "c");
+    test.expect(is_err(t.split_once("x", "\0")), "absent separator");
+    test.equal(t.strip_prefix("🌱z", "🌱"), some("z"));
+    test.equal(t.strip_suffix("🌱z", "z"), some("🌱"));
+    test.equal(t.strip_edges("🌱z", "🌱", "z")?, "");
+    test.expect(is_err(t.strip_edges("aaa", "aa", "aa")), "overlap");
+    test.equal(t.strip_extension("α.b.c"), "α.b");
+    test.equal(t.trim_end_slashes("x///"), "x");
+    test.equal(t.trim_ascii_identifier("--雪7++", "雪"), "雪7");
+    test.equal(t.trim_start("\u{2003}x "), "x ");
+    test.equal(t.trim_end(" x\u{85}"), " x");
+    test.equal(t.trim("\t🌱\r"), "🌱");
+    test.equal(t.lines("\nA\r\nB\r"), ["", "A", "B\r"]);
+    test.equal(t.dedent("\ta\r\n\t  b\n"), "a\r\n  b\n");
+    test.equal(t.clean_lines(" a \r\n\n \nb\0c", 1), "a\n\nb c");
+    test.equal(t.split_delimiters("ab:雪 ", ":"), ["ab", ":", "雪", " "]);
+    test.equal(t.wrap("ab c\n雪🌱x", 2)?, ["ab", "c", "雪🌱", "x"]);
+    test.expect(is_err(t.wrap("", 0)), "zero width");
+    test.equal(t.escape_html("<'\"&>"), "&lt;&#39;&quot;&amp;&gt;");
+    test.expect(t.has_control("\u{9f}") && !t.has_control_except("x\t", "\t"), "control");
+    test.expect(t.is_whitespace(0x85) && !t.is_whitespace(0xfeff), "white space");
+    test.equal(t.ascii_lower("AÉZ"), "aÉz");
+    test.equal(t.nonspace_count(" 1　🌱"), 2);
+    test.equal(t.alnum_count("α🌱9"), 2);
+    test.equal(t.alphanumeric("α🌱9"), "α9");
+    test.expect(t.portable_name("α.1") && !t.portable_name(".."), "filename");
+    ok(())
+}
+
+fn test_text_radices() -> result<unit> {
+    test.expect(t.ascii_hex("09aF") && !t.ascii_digits("９"), "ASCII");
+    test.equal(t.parse_u64("+18446744073709551615"), some(MAX_INT));
+    test.equal(t.parse_u64("18446744073709551616"), none());
+    test.equal(t.parse_radix("+", 10), none());
+    test.equal(t.parse_radix("1", 37), none());
+    test.expect(is_err(t.radix(0, 2, 4097, false)), "padding limit");
+    trials(|n| {
+        let base = 2 + n % 35;
+        let digits = t.radix(n, base, n % 65, n % 2 == 0)?;
+        test.equal(t.parse_radix(digits, base), some(n));
+        test.equal(t.parse_u64(int_text(n)), some(n));
+        ok(())
+    })
+}

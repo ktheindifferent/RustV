@@ -26,6 +26,10 @@ def dependencies(name):
         item = min(needed - visited)
         visited.add(item)
         sources = [ROOT / "core" / (item + ".rv")]
+        if item in ("bytes", "text"):
+            sources.append(ROOT / "core/byte_search.rv")
+        if item == "bytes":
+            sources.extend(ROOT / "core" / part for part in ("byte_runs.rv", "byte_segments.rv", "utf8_decode.rv"))
         if item == "music":
             sources.append(ROOT / "core/notes.rv")
         if item == "random":

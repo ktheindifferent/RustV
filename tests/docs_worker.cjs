@@ -197,6 +197,19 @@ require("./pearlight.cjs")(options => {
         const program = run(fs.readFileSync(path.join(__dirname, file), "utf8"));
         assert.equal(program.status, 0, program.error || program.stderr || file);
     }
+    const conversions = run('use std text; fn main() -> result<unit> {' +
+        ' if text.parse_u64("+18446744073709551615") != some(~0) ||' +
+        ' text.parse_u64("18446744073709551616") != none() ||' +
+        ' text.parse_radix("ffffffffffffffff", 16) != some(~0) ||' +
+        ' text.radix(~0, 16, 0, true)? != "FFFFFFFFFFFFFFFF" ||' +
+        ' text.rfind("🌱aaa", "aa") != some(5) || text.char_offset("🌱", ~0) != none() ||' +
+        ' !text.is_whitespace(0x85) || text.is_whitespace(0xfeff) {' +
+        ' return err("text conversions"); } ok(()) }');
+    assert.equal(conversions.status, 0, conversions.error || conversions.stderr);
+    for (const call of ['lines(text.repeat("a\\n", 16385))', 'codepoints(text.repeat("🌱", 16385))']) {
+        assert.match(run('use std text; fn main() { let large = text.' + call + '; }').error,
+            /collection is too large for the playground/);
+    }
     // Stopping early must not allocate a list of every line or overlapping window.
     const views = run('use std bytes; use std encoding; use std text; fn main() -> int {' +
         ' let data = encoding.bytes(text.repeat("x", 32768));' +

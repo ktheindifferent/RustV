@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Share Unicode, literal and number formatting rules with the native SDK.
-use super::{integers, number, real, text, Reply, MAX_ITEMS, MAX_TEXT};
+use super::{flag, integers, number, real, text, Reply, MAX_ITEMS, MAX_TEXT};
 use crate::{text_ops as strings, RvList};
 use serde_json::{json, Value};
 
@@ -11,9 +11,84 @@ fn items(values: RvList<String>) -> Reply {
     Ok(json!(values.into_vec()))
 }
 
+// Scalar predicates also run inside character loops.
+#[no_mangle]
+pub extern "C" fn text_is_whitespace(value: u64) -> bool {
+    crate::unicode::shared::text_values::rv_is_whitespace(value)
+}
+
+fn pair(value: Option<strings::SplitPair>) -> Reply {
+    Ok(json!(value.map(|p| (p.p_first, p.p_second))))
+}
+
 pub(super) async fn dispatch(op: &str, args: &Value) -> Reply {
     let (a, b, c) = (&args[1], &args[2], &args[3]);
     match op {
+        "text.trim" => Ok(json!(strings::rv_trim(text(a)?).await)),
+        "text.trim_end" => Ok(json!(strings::rv_trim_end(text(a)?).await)),
+        "text.ascii_lower" => Ok(json!(strings::rv_ascii_lower(text(a)?).await)),
+        "text.ascii_hex" => Ok(json!(strings::rv_ascii_hex(text(a)?).await)),
+        "text.ascii_digits" => Ok(json!(strings::rv_ascii_digits(text(a)?).await)),
+        "text.has_control" => Ok(json!(strings::rv_has_control(text(a)?).await)),
+        "text.has_control_except" => Ok(json!(
+            strings::rv_has_control_except(text(a)?, text(b)?).await
+        )),
+        "text.char_count" => Ok(json!(strings::rv_char_count(text(a)?).await)),
+        "text.nonspace_count" => Ok(json!(strings::rv_nonspace_count(text(a)?).await)),
+        "text.strip_prefix" => Ok(json!(strings::rv_strip_prefix(text(a)?, text(b)?).await)),
+        "text.strip_suffix" => Ok(json!(strings::rv_strip_suffix(text(a)?, text(b)?).await)),
+        "text.strip_edges" => Ok(json!(
+            strings::rv_strip_edges(text(a)?, text(b)?, text(c)?).await?
+        )),
+        "text.first_segment" => Ok(json!(strings::rv_first_segment(text(a)?, text(b)?).await)),
+        "text.last_segment" => Ok(json!(strings::rv_last_segment(text(a)?, text(b)?).await)),
+        "text.split_once" => items(strings::rv_split_once(text(a)?, text(b)?).await?),
+        "text.rsplit_once" => pair(strings::rv_rsplit_once(text(a)?, text(b)?).await),
+        "text.find" => Ok(json!(strings::rv_find(text(a)?, text(b)?).await)),
+        "text.rfind" => Ok(json!(strings::rv_rfind(text(a)?, text(b)?).await)),
+        // Unlike a byte offset into bounded input, a parsed word may
+        // exceed the exact integer range of a JavaScript number.
+        "text.parse_u64" => Ok(json!(strings::rv_parse_u64(text(a)?)
+            .await
+            .map(|n| n.to_string()))),
+        "text.parse_radix" => Ok(json!(strings::rv_parse_radix(text(a)?, number(b)?)
+            .await
+            .map(|n| n.to_string()))),
+        "text.radix" => Ok(json!(
+            strings::rv_radix(number(a)?, number(b)?, number(c)?, flag(&args[4])?).await?
+        )),
+        "text.from_codepoint" => Ok(json!(strings::rv_from_codepoint(number(a)?).await)),
+        "text.codepoint" => Ok(json!(strings::rv_codepoint(text(a)?).await)),
+        "text.from_codepoints" => Ok(json!(strings::rv_from_codepoints(integers(a)?).await)),
+        "text.char_offset" => Ok(json!(strings::rv_char_offset(text(a)?, number(b)?).await)),
+        "text.char_index" => Ok(json!(strings::rv_char_index(text(a)?, number(b)?).await)),
+        "text.char_at" => Ok(json!(strings::rv_char_at(text(a)?, number(b)?).await)),
+        "text.slice_chars" => Ok(json!(
+            strings::rv_slice_chars(text(a)?, number(b)?, number(c)?).await
+        )),
+        "text.replace_chars" => Ok(json!(
+            strings::rv_replace_chars(text(a)?, number(b)?, number(c)?, text(&args[4])?,).await
+        )),
+        "text.split_at_char" => pair(strings::rv_split_at_char(text(a)?, number(b)?).await),
+        "text.take_chars" => Ok(json!(strings::rv_take_chars(text(a)?, number(b)?).await)),
+        "text.drop_chars" => Ok(json!(strings::rv_drop_chars(text(a)?, number(b)?).await)),
+        "text.ellipsize" => Ok(json!(
+            strings::rv_ellipsize(text(a)?, number(b)?, text(c)?).await
+        )),
+        "text.lines" => {
+            let value = text(a)?;
+            if value.lines().nth(MAX_ITEMS).is_some() {
+                return Err("collection is too large for the playground".into());
+            }
+            items(strings::rv_lines(value).await)
+        }
+        "text.codepoints" => {
+            let value = text(a)?;
+            if value.chars().nth(MAX_ITEMS).is_some() {
+                return Err("collection is too large for the playground".into());
+            }
+            Ok(json!(strings::rv_codepoints(value).await.into_vec()))
+        }
         "text.alnum_count" => Ok(json!(strings::rv_alnum_count(text(a)?).await)),
         "text.alphanumeric" => Ok(json!(strings::rv_alphanumeric(text(a)?).await)),
         "text.clean_lines" => Ok(json!(strings::rv_clean_lines(text(a)?, number(b)?).await)),

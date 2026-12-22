@@ -192,6 +192,7 @@ pub mod task {
 }
 
 pub mod error;
+#[path = "text_values.rs"]
 pub mod text;
 pub mod unicode;
 

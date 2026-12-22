@@ -312,7 +312,7 @@ Keep the longest prefix that fits the requested byte budget. The boundary moves 
 
 ### `text.char_windows`
 
-Collect up to `limit` overlapping windows of `width` Unicode scalars each. A zero width, zero limit or insufficient input returns an empty list.
+Collect up to `limit` overlapping windows of `width` Unicode scalars each. A zero width, zero limit or insufficient input returns an empty list. Each window copies just its own bytes. Collection stops as soon as it reaches the limit.
 
 ### `text.contains_any`
 
@@ -492,7 +492,7 @@ Split on the first exact separator and return a two-element list. Either side ca
 
 ### `text.rsplit_once`
 
-Split on the last exact separator. A match yields a record with `first` and `second` fields, either of which may be empty. No match yields `none()`.
+Split on the last exact separator. Overlapping matches count, so `text.rsplit_once("aaa", "aa")` splits after the first `a`. A match yields a record with `first` and `second` fields, either of which may be empty. No match yields `none()`.
 
 ## Parse a delimited field
 

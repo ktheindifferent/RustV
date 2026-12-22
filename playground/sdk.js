@@ -234,7 +234,31 @@ function sdkBindings(vm, def) {
         invoke(left.type === "uuid.Value" ? "uuid.equal" : "color.equal", [left, right], at).Ok;
 
     const decimal = x => new Double(Number(x));
-    bind("text.alnum_count", "text", BigInt);
+    const optionalText = (value, at) => value === null ? none : some(vm.track(value, at));
+    const textPair = optional(([first, second]) =>
+        new RecordValue("text.SplitPair", [["first", first], ["second", second]]));
+    bind("text.alnum_count text.char_count text.nonspace_count", "text", BigInt);
+    bind("text.trim text.trim_end text.ascii_lower text.has_control text.ascii_digits text.ascii_hex", "text");
+    bind("text.has_control_except text.first_segment text.last_segment", "text text");
+    bind("text.strip_prefix text.strip_suffix", "text text", optionalText);
+    fallible("text.strip_edges", "text text text");
+    fallible("text.split_once", "text text");
+    bind("text.rsplit_once", "text text", textPair);
+    bind("text.find text.rfind", "text text", optional(BigInt));
+    bind("text.parse_u64 text.codepoint", "text", optional(BigInt));
+    bind("text.parse_radix text.char_index text.char_offset", "text int", optional(BigInt));
+    fallible("text.radix", "int int int bool");
+    bind("text.from_codepoint", "int", optionalText);
+    bind("text.from_codepoints", "list<int>", optionalText);
+    bind("text.char_at", "text int", optionalText);
+    bind("text.slice_chars", "text int int", optionalText);
+    bind("text.replace_chars", "text int int text", optionalText);
+    bind("text.split_at_char", "text int", textPair);
+    bind("text.drop_chars text.take_chars", "text int");
+    bind("text.ellipsize", "text int text");
+    bind("text.codepoints", "text", values => values.map(BigInt));
+    bind("text.lines", "text");
+    def("text.is_whitespace", "int", n => Boolean(vm.wasm.text_is_whitespace(n)));
     bind("text.alphanumeric text.debug_literal text.identifier_words text.portable_name " +
         "text.strip_extension text.trim_end_slashes", "text");
     bind("text.trim_start text.dedent", "text");

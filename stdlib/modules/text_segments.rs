@@ -94,10 +94,6 @@ pub async fn rv_iter_split(source: String, separator: String) -> Split {
     Split(Arc::new((source, separator)))
 }
 
-pub async fn rv_lines(source: String) -> RvList<String> {
-    RvList::new(source.lines().map(str::to_owned).collect())
-}
-
 /// Split Unicode words and camel-case identifiers, retaining acronym boundaries.
 pub async fn rv_identifier_words(value: String) -> RvList<String> {
     let mut words = Vec::new();
@@ -122,34 +118,6 @@ pub async fn rv_identifier_words(value: String) -> RvList<String> {
         words.push(current);
     }
     RvList::new(words)
-}
-// A few common separators are cheaper to scan in place. Index a longer
-// user-supplied alphabet once instead of rescanning it for every scalar.
-pub(super) fn characters(value: &str) -> impl Fn(char) -> bool + '_ {
-    let lookup = (value.len() > 16).then(|| value.chars().collect::<std::collections::HashSet<_>>());
-    move |ch| match &lookup {
-        Some(set) => set.contains(&ch),
-        None => value.contains(ch),
-    }
-}
-
-pub async fn rv_split_delimiters(value: String, delimiters: String) -> RvList<String> {
-    let separator = characters(&delimiters);
-    let mut parts = Vec::new();
-    let mut start = 0;
-    for (i, ch) in value.char_indices() {
-        if ch.is_whitespace() || separator(ch) {
-            if start != i {
-                parts.push(value[start..i].to_owned());
-            }
-            parts.push(ch.to_string());
-            start = i + ch.len_utf8();
-        }
-    }
-    if start != value.len() {
-        parts.push(value[start..].to_owned());
-    }
-    RvList::new(parts)
 }
 
 /// A reusable view over nonblank lines. Only yielded strings are copied.

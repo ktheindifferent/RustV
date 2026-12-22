@@ -104,7 +104,7 @@ pub mod error;
 pub mod option;
 #[path = "../stdlib/modules/result.rs"]
 pub mod result;
-#[path = "../stdlib/modules/text.rs"]
+#[path = "../stdlib/modules/text_values.rs"]
 pub mod text;
 #[path = "../stdlib/modules/unicode.rs"]
 pub mod unicode;

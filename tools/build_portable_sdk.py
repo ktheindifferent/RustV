@@ -88,7 +88,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("color", [ROOT / "core" / (name + ".rv") for name in colors], "emit-sync")
     translate("seeded", [ROOT / "core/random_draw.rv", ROOT / "core/seeded.rv"], "emit-sync")
     translate("bytes", [ROOT / "core" / (name + ".rv")
-                        for name in ("bytes", "byte_runs", "byte_segments", "utf8_decode")], "emit-sync")
+                        for name in ("bytes", "byte_search", "byte_runs", "byte_segments", "utf8_decode")], "emit-sync")
     translate("checksum", [ROOT / "core/checksum.rv"], "emit-sync", "--slices")
     translate("zip_writer", [ROOT / "core/zip_layout.rv", ROOT / "core/zip_writer.rv"], "emit-sync")
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")

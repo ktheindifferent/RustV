@@ -490,139 +490,17 @@ function standard(vm) {
     segmentBindings(vm, def);
     def("text_contains", "text text", (s, part) => s.includes(part));
     def("text_replace", "text text text", (s, from, to, at) => joinText(Array.from(splitParts(s, from)), to, at));
-    def("text.trim", "text", value => value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, ""));
-    def("text.trim_end", "text", value => value.replace(/\p{White_Space}+$/u, ""));
     def("text.lower", "text", value => value.toLowerCase());
     def("text.upper", "text", value => value.toUpperCase());
-    def("text.ascii_lower", "text", value => value.replace(/[A-Z]/g, c => c.toLowerCase()));
     def("text.repeat", "text int", (value, count, at) => {
         if (!value.length) return "";
         checkText(value.length * Number(count), at);
         return value.repeat(Number(count));
     });
-    def("text.char_count", "text", s => BigInt([...s].length));
     def("text.byte_len", "text", s => BigInt(utf8.encode(s).length));
-    def("text.nonspace_count", "text", s => BigInt([...s.replace(/\p{White_Space}/gu, "")].length));
     def("text.starts_with", "text text", (s, prefix) => s.startsWith(prefix));
     def("text.ends_with", "text text", (s, suffix) => s.endsWith(suffix));
-    def("text.strip_prefix", "text text", (s, prefix) => s.startsWith(prefix) ? some(s.slice(prefix.length)) : none);
-    def("text.strip_suffix", "text text", (s, suffix) => s.endsWith(suffix) ? some(s.slice(0, s.length - suffix.length)) : none);
-    def("text.strip_edges", "text text text", (s, prefix, suffix, at) => {
-        const end = s.length - suffix.length;
-        if (prefix.length > end || !s.startsWith(prefix) || !s.endsWith(suffix)) {
-            return err("unexpected string boundaries");
-        }
-        return ok(vm.track(s.slice(prefix.length, end), at));
-    });
-    def("text.first_segment", "text text", (s, separator) => {
-        const i = s.indexOf(separator);
-        return i < 0 ? s : s.slice(0, i);
-    });
-    def("text.last_segment", "text text", (s, separator) => {
-        const i = s.lastIndexOf(separator);
-        return i < 0 ? s : s.slice(i + separator.length);
-    });
-    def("text.split_once", "text text", (s, separator) => {
-        const i = s.indexOf(separator);
-        return i < 0 ? err("missing separator " + JSON.stringify(separator)) : ok([s.slice(0, i), s.slice(i + separator.length)]);
-    });
-    def("text.rsplit_once", "text text", (s, separator) => {
-        const i = s.lastIndexOf(separator);
-        return i < 0 ? none : some(new RecordValue("text.SplitPair",
-            [["first", s.slice(0, i)], ["second", s.slice(i + separator.length)]]));
-    });
-    function offset(s, i) { return i < 0 ? none : some(BigInt(utf8.encode(s.slice(0, i)).length)); }
-    def("text.find", "text text", (s, value) => offset(s, s.indexOf(value)));
-    def("text.rfind", "text text", (s, value) => offset(s, s.lastIndexOf(value)));
-    def("text.parse_u64", "text", s => parseIntValue(s, 10n));
-    def("text.parse_radix", "text int", parseIntValue);
-    def("text.radix", "int int int bool", (value, base, width, upper, at) => {
-        if (base < 2n || base > 36n || width > 4096n) return err("expected a base from 2 to 36 and a width up to 4096");
-        const digits = value.toString(Number(base)).padStart(Number(width), "0");
-        return ok(vm.track(upper ? digits.toUpperCase() : digits, at));
-    });
-    def("text.from_codepoint", "int", n => {
-        const ch = unicodeScalar(n);
-        return ch === null ? none : some(ch);
-    });
-    def("text.codepoint", "text", s => [...s].length === 1 ? some(BigInt(s.codePointAt(0))) : none);
-    // A scalar index addresses a complete character, even when the JS
-    // string uses a surrogate pair. Use -1 only for an invalid boundary.
-    function boundary(value, index) {
-        if (index > BigInt(value.length)) return -1;
-        const n = Number(index);
-        let position = 0, i = 0;
-        for (const ch of value) {
-            if (position === n) break;
-            position++;
-            i += ch.length;
-        }
-        return position === n ? i : -1;
-    }
-    def("text.char_offset", "text int", (value, index) => offset(value, boundary(value, index)));
-    def("text.char_index", "text int", (value, byte) => {
-        const bytes = utf8.encode(value);
-        if (byte > BigInt(bytes.length)) return none;
-        const end = Number(byte);
-        if (end < bytes.length && (bytes[end] & 0xc0) === 0x80) return none;
-        let n = 0;
-        for (let i = 0; i < end; i++) if ((bytes[i] & 0xc0) !== 0x80) n++;
-        return some(BigInt(n));
-    });
-    def("text.char_at", "text int", (value, index) => {
-        const ch = value.codePointAt(boundary(value, index));
-        return ch === undefined ? none : some(String.fromCodePoint(ch));
-    });
-    def("text.slice_chars", "text int int", (value, start, end) => {
-        const a = boundary(value, start), b = boundary(value, end);
-        return a < 0 || b < a ? none : some(value.slice(a, b));
-    });
-    def("text.replace_chars", "text int int text", (value, start, end, replacement, at) => {
-        const a = boundary(value, start), b = boundary(value, end);
-        if (a < 0 || b < a) return none;
-        return some(joinText([value.slice(0, a), replacement, value.slice(b)], "", at));
-    });
-    def("text.split_at_char", "text int", (value, index) => {
-        const at = boundary(value, index);
-        return at < 0 ? none : some(new RecordValue("text.SplitPair",
-            [["first", value.slice(0, at)], ["second", value.slice(at)]]));
-    });
-    def("text.take_chars", "text int", (value, count) => {
-        const at = boundary(value, count);
-        return at < 0 ? value : value.slice(0, at);
-    });
-    def("text.drop_chars", "text int", (value, count) => {
-        const at = boundary(value, count);
-        return at < 0 ? "" : value.slice(at);
-    });
-    def("text.ellipsize", "text int text", (value, width, marker, at) => {
-        const stop = boundary(value, width);
-        if (stop < 0 || stop === value.length) return value;
-        const cut = boundary(marker, width);
-        if (cut >= 0) return marker.slice(0, cut);
-        const keep = boundary(value, width - BigInt([...marker].length));
-        return joinText([value.slice(0, keep), marker], "", at);
-    });
-    def("text.has_control", "text", value => /\p{Cc}/u.test(value));
-    def("text.has_control_except", "text text", (value, allowed) => {
-        const controls = new Set();
-        for (const ch of allowed) if (/\p{Cc}/u.test(ch)) controls.add(ch);
-        for (const ch of value) if (/\p{Cc}/u.test(ch) && !controls.has(ch)) return true;
-        return false;
-    });
-    def("text.from_codepoints", "list", (items, at) => {
-        const chars = [];
-        for (const value of items) {
-            const ch = unicodeScalar(requireType(value, "int", at));
-            if (ch === null) return none;
-            chars.push(ch);
-        }
-        return some(joinText(chars, "", at));
-    });
-    def("text.is_whitespace", "int", n => /\p{White_Space}/u.test(unicodeScalar(n) ?? ""));
     def("text.is_alphanumeric", "int", n => /[\p{Alphabetic}\p{Number}]/u.test(unicodeScalar(n) ?? ""));
-    def("text.ascii_digits", "text", s => !/[^0-9]/.test(s));
-    def("text.ascii_hex", "text", s => !/[^0-9a-fA-F]/.test(s));
     def("byte_at", "bytes int", (bytes, index) => indexOfSequence(bytes, index) ?? 256n);
     def("whitespace_width", "bytes int", (bytes, index) => {
         if (index >= bytes.length) return 0n;

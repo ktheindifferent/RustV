@@ -260,7 +260,8 @@ a following ASCII character is still read. Check inclusive bounds before
 adding one to an end index. `tests/byte_search.rs` compares the generated
 functions with the host across all scalars and malformed inputs.
 
-`core/bytes.rv` uses two-way substring search with constant extra space.
+`core/byte_search.rv` supplies two-way substring search to
+`core/bytes.rv` and `core/text.rv` with constant extra space.
 It checks eight possible end bytes per word and falls back to the linear
 matcher for frequent candidates. Keep the high-bit tests independent
 across lanes and never load an incomplete word. `stdlib/modules/stamped_read.rs`

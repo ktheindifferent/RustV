@@ -29,6 +29,9 @@ def main():
             "encoding.read_uint_le", "encoding.read_uint_be", "encoding.decode_utf16"} <= set(functions["encoding"]["rustv"])
     assert {"math.isqrt", "math.mul_div", "math.hypot_int", "math.total_less",
             "math.integer", "math.half_bits", "math.from_bfloat_bits"} <= set(functions["math"]["rustv"])
+    assert {"text.char_windows", "text.char_offset", "text.ellipsize", "text.escape_html",
+            "text.wrap", "text.dedent", "text.rsplit_once", "text.find", "text.split_once",
+            "text.parse_radix", "text.from_codepoints"} <= set(functions["text"]["rustv"])
     assert "regex.escape" in functions["regex"]["rustv"]
     assert not functions["archive"]["other"]
     assert len(functions["archive"]["rustv"]) == 5

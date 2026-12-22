@@ -1,0 +1,643 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Scalar iteration is borrowed on all compiled targets.
+use std text as raw;
+
+fn _digit(int c) -> int {
+    if c >= 48 && c <= 57 { return c - 48; }
+    if c >= 65 && c <= 90 { return c - 55; }
+    if c >= 97 && c <= 122 { return c - 87; }
+    36
+}
+
+fn ascii_hex(text value) -> bool {
+    for c in raw.iter_codepoints(value) {
+        if _digit(c) >= 16 { return false; }
+    }
+    true
+}
+
+fn ascii_digits(text value) -> bool {
+    for c in raw.iter_codepoints(value) {
+        if c < 48 || c > 57 { return false; }
+    }
+    true
+}
+
+fn parse_radix(text value, int radix) -> option<int> {
+    if radix < 2 || radix > 36 { return none(); }
+    let threshold = ~0 / radix;
+    let last = ~0 % radix;
+    let mut first = true;
+    let mut found = false;
+    let mut number = 0;
+    for c in raw.iter_codepoints(value) {
+        if first && c == 43 {
+            first = false;
+            continue;
+        }
+        first = false;
+        let digit = _digit(c);
+        if digit >= radix || number > threshold || (number == threshold && digit > last) {
+            return none();
+        }
+        number = number * radix + digit;
+        found = true;
+    }
+    if found { some(number) } else { none() }
+}
+
+fn parse_u64(text value) -> option<int> { raw.parse_radix(value, 10) }
+
+fn radix(mut int value, int base, int width, bool upper) -> result<text> {
+    if base < 2 || base > 36 || width > 4096 {
+        return err("expected a base from 2 to 36 and a width up to 4096");
+    }
+    let offset = if upper { 55 } else { 87 };
+    let mut digits = list<int>();
+    loop {
+        let d = value % base;
+        push(digits, if d < 10 { d + 48 } else { d + offset });
+        value = value / base;
+        if value == 0 { break; }
+    }
+    let mut out = "";
+    let mut n = list_len(digits);
+    for _ in n..width { text_push_codepoint(out, 48); }
+    while n > 0 {
+        n -= 1;
+        text_push_codepoint(out, digits[n]);
+    }
+    ok(out)
+}
+
+fn _control(int c) -> bool { c < 32 || (c >= 127 && c < 160) }
+
+fn has_control(text value) -> bool {
+    for c in raw.iter_codepoints(value) {
+        if _control(c) { return true; }
+    }
+    false
+}
+
+// There are only 65 control characters. Keep DEL and C1 in the
+// upper mask so even a long sequence of exceptions needs one pass.
+fn has_control_except(text value, text allowed) -> bool {
+    let mut low = 0;
+    let mut high = 0;
+    for c in raw.iter_codepoints(allowed) {
+        if c < 32 { low = low | (1 << c); }
+        if c >= 127 && c < 160 { high = high | (1 << (c - 127)); }
+    }
+    for c in raw.iter_codepoints(value) {
+        if c < 32 && (low & (1 << c)) == 0 { return true; }
+        if c >= 127 && c < 160 && (high & (1 << (c - 127))) == 0 { return true; }
+    }
+    false
+}
+
+// White_Space in the Unicode property list.
+fn is_whitespace(int value) -> bool {
+    if value >= 9 && value <= 13 { return true; }
+    if value >= 0x2000 && value <= 0x200a { return true; }
+    match value {
+        32 | 0x85 | 0xa0 | 0x1680 | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000 { true }
+        _ { false }
+    }
+}
+
+fn nonspace_count(text value) -> int {
+    let mut count = 0;
+    for c in raw.iter_codepoints(value) {
+        if !raw.is_whitespace(c) { count += 1; }
+    }
+    count
+}
+
+fn alnum_count(text value) -> int {
+    let mut count = 0;
+    for c in raw.iter_codepoints(value) {
+        if raw.is_alphanumeric(c) { count += 1; }
+    }
+    count
+}
+
+fn portable_name(text value) -> bool {
+    if value == "" || value == "." || value == ".." { return false; }
+    for c in raw.iter_codepoints(value) {
+        if c != 45 && c != 46 && c != 95 && !raw.is_alphanumeric(c) { return false; }
+    }
+    true
+}
+
+fn alphanumeric(text value) -> text {
+    let mut out = "";
+    for c in raw.iter_codepoints(value) {
+        if raw.is_alphanumeric(c) { text_push_codepoint(out, c); }
+    }
+    out
+}
+
+fn codepoint(text value) -> option<int> {
+    let mut result: option<int> = none();
+    for c in raw.iter_codepoints(value) {
+        if result != none() { return none(); }
+        result = some(c);
+    }
+    result
+}
+
+fn from_codepoint(int value) -> option<text> {
+    let mut out = "";
+    if text_push_codepoint(out, value) { some(out) } else { none() }
+}
+
+fn codepoints(text value) -> list<int> {
+    let mut points = list<int>();
+    for c in raw.iter_codepoints(value) { push(points, c); }
+    points
+}
+
+fn from_codepoints(list<int> values) -> option<text> {
+    let mut out = "";
+    for c in values {
+        if !text_push_codepoint(out, c) { return none(); }
+    }
+    some(out)
+}
+
+fn escape_html(text value) -> text {
+    let mut found = false;
+    for c in raw.iter_codepoints(value) {
+        if c == 34 || c == 38 || c == 39 || c == 60 || c == 62 {
+            found = true;
+            break;
+        }
+    }
+    if !found { return value; }
+    let mut out = "";
+    for c in raw.iter_codepoints(value) {
+        match c {
+            34 { text_append(out, "&quot;"); }
+            38 { text_append(out, "&amp;"); }
+            39 { text_append(out, "&#39;"); }
+            60 { text_append(out, "&lt;"); }
+            62 { text_append(out, "&gt;"); }
+            _ { text_push_codepoint(out, c); }
+        }
+    }
+    out
+}
+
+// Code point indices include the caret immediately after the final
+// scalar. A byte index in the middle of a scalar has no such caret.
+fn _width(int c) -> int {
+    if c < 128 { return 1; }
+    if c < 2048 { return 2; }
+    if c < 65536 { return 3; }
+    4
+}
+
+fn char_index(text value, int byte) -> option<int> {
+    if byte > raw.byte_len(value) { return none(); }
+    let mut index = 0;
+    let mut pos = 0;
+    for c in raw.iter_codepoints(value) {
+        if pos == byte { return some(index); }
+        pos += _width(c);
+        if pos > byte { return none(); }
+        index += 1;
+    }
+    if pos == byte { some(index) } else { none() }
+}
+
+fn ascii_lower(text value) -> text {
+    let mut out = "";
+    for c in raw.iter_codepoints(value) {
+        text_push_codepoint(out, if c >= 65 && c <= 90 { c + 32 } else { c });
+    }
+    out
+}
+
+fn contains_any(text value, list<int> codepoints) -> bool {
+    let n = list_len(codepoints);
+    if n == 0 { return false; }
+    if n <= 4 {
+        for c in raw.iter_codepoints(value) {
+            for i in 0..n {
+                if codepoints[i] == c { return true; }
+            }
+        }
+        return false;
+    }
+    let mut wanted = set<int>();
+    for c in codepoints {
+        if c <= 0x10ffff && (c < 0xd800 || c > 0xdfff) { set_insert(wanted, c); }
+    }
+    for c in raw.iter_codepoints(value) {
+        if set_contains(wanted, c) { return true; }
+    }
+    false
+}
+
+// Keep whitespace pending until a visible scalar follows it. A line
+// break discards trailing whitespace and a CRLF pair counts once.
+fn clean_lines(text input, int max_blank) -> text {
+    let mut out = "";
+    let mut spaces = "";
+    let mut breaks = 0;
+    let mut cr = false;
+    let mut started = false;
+    for c in raw.iter_codepoints(input) {
+        if cr && c == 10 {
+            cr = false;
+            continue;
+        }
+        cr = c == 13;
+        if cr || c == 10 || c == 12 {
+            if breaks <= max_blank { breaks += 1; }
+            text_clear(spaces);
+            continue;
+        }
+        let ch = if c != 9 && _control(c) { 32 } else { c };
+        if raw.is_whitespace(ch) {
+            if started { text_push_codepoint(spaces, ch); }
+            continue;
+        }
+        if started {
+            for _ in 0..breaks { text_push_codepoint(out, 10); }
+            text_append(out, spaces);
+            text_clear(spaces);
+        }
+        started = true;
+        breaks = 0;
+        text_push_codepoint(out, ch);
+    }
+    out
+}
+
+// Width is measured in scalars. Test only whether a word would fit
+// after the next space, then split it if it exceeds a whole line.
+fn wrap(text value, int width) -> result<list<text>> {
+    if width == 0 { return err("wrap width must be positive"); }
+    let mut output = list<text>();
+    for paragraph in raw.iter_split(value, "\n") {
+        let mut line = "";
+        let mut used = 0;
+        for word in raw.iter_words(paragraph) {
+            if used > 0 {
+                let mut size = 0;
+                for _ in raw.iter_codepoints(word) {
+                    size += 1;
+                    if size >= width - used { break; }
+                }
+                if size >= width - used {
+                    push(output, line);
+                    line = "";
+                    used = 0;
+                } else {
+                    text_push_codepoint(line, 32);
+                    used += 1;
+                }
+            }
+            for c in raw.iter_codepoints(word) {
+                if used == width {
+                    push(output, line);
+                    line = "";
+                    used = 0;
+                }
+                text_push_codepoint(line, c);
+                used += 1;
+            }
+        }
+        push(output, line);
+    }
+    ok(output)
+}
+
+fn lines(text source) -> list<text> {
+    [for line in raw.iter_lines(source) { line }]
+}
+
+fn split_delimiters(text value, text delimiters) -> list<text> {
+    let mut extra = set<int>();
+    for c in raw.iter_codepoints(delimiters) { set_insert(extra, c); }
+    let mut parts = list<text>();
+    let mut word = "";
+    for c in raw.iter_codepoints(value) {
+        if raw.is_whitespace(c) || set_contains(extra, c) {
+            if word != "" {
+                push(parts, word);
+                text_clear(word);
+            }
+            let mut symbol = "";
+            text_push_codepoint(symbol, c);
+            push(parts, symbol);
+        } else {
+            text_push_codepoint(word, c);
+        }
+    }
+    if word != "" { push(parts, word); }
+    parts
+}
+
+// Indentation is a common prefix of spaces and tabs. Blank lines
+// do not set the prefix but can lose it in the second pass.
+fn dedent(text value) -> text {
+    let mut prefix = "";
+    let mut shared = 0;
+    for line in raw.iter_lines(value) {
+        let mut indent = 0;
+        let mut blank = true;
+        let mut leading = true;
+        for c in raw.iter_codepoints(line) {
+            if !raw.is_whitespace(c) {
+                blank = false;
+                break;
+            }
+            if c != 9 && c != 32 { leading = false; }
+            if leading { indent += 1; }
+        }
+        if blank { continue; }
+        if shared == 0 {
+            for i in 0..indent { text_push_codepoint(prefix, text_byte_at(line, i)); }
+            shared = indent;
+        } else {
+            let mut n = 0;
+            while n < indent && n < shared && text_byte_at(line, n) == text_byte_at(prefix, n) {
+                n += 1;
+            }
+            shared = n;
+        }
+        if shared == 0 { return value; }
+    }
+    if shared == 0 { return value; }
+
+    let mut out = "";
+    let mut first = true;
+    for line in raw.iter_split(value, "\n") {
+        if !first { text_push_codepoint(out, 10); }
+        first = false;
+        let mut n = 0;
+        while n < shared && text_byte_at(line, n) == text_byte_at(prefix, n) { n += 1; }
+        if n == shared {
+            if let some(rest) = raw.get_range(line, shared, none(), false) { text_append(out, rest); }
+        } else {
+            text_append(out, line);
+        }
+    }
+    out
+}
+
+// Keep the original allocation if no edge changed. Callers provide
+// valid byte offsets by traversing scalars or a known prefix/suffix.
+fn _span(text value, int first, int last) -> text {
+    if first == 0 && last == raw.byte_len(value) { return value; }
+    if first >= last { return ""; }
+    value[first..last]
+}
+
+fn _trim(text value, bool left, bool right) -> text {
+    let mut leading = left;
+    let mut first = 0;
+    let mut last = 0;
+    let mut pos = 0;
+    for c in raw.iter_codepoints(value) {
+        pos += _width(c);
+        if raw.is_whitespace(c) {
+            if leading { first = pos; }
+        } else {
+            if !right { break; }
+            leading = false;
+            last = pos;
+        }
+    }
+    if !right { last = raw.byte_len(value); }
+    _span(value, first, last)
+}
+
+fn trim(text value) -> text { _trim(value, true, true) }
+fn trim_start(text value) -> text { _trim(value, true, false) }
+fn trim_end(text value) -> text { _trim(value, false, true) }
+
+fn trim_ascii_identifier(text value, text extra) -> text {
+    let mut keep = set<int>();
+    for c in raw.iter_codepoints(extra) { set_insert(keep, c); }
+    let mut pos = 0;
+    let mut first = raw.byte_len(value);
+    let mut last = 0;
+    for c in raw.iter_codepoints(value) {
+        let end = pos + _width(c);
+        if _digit(c) < 36 || set_contains(keep, c) {
+            if last == 0 { first = pos; }
+            last = end;
+        }
+        pos = end;
+    }
+    _span(value, first, last)
+}
+
+fn trim_end_slashes(text value) -> text {
+    let mut end = raw.byte_len(value);
+    while end > 0 && text_byte_at(value, end - 1) == 47 { end -= 1; }
+    _span(value, 0, end)
+}
+
+fn strip_extension(text value) -> text {
+    let mut pos = raw.byte_len(value);
+    while pos > 0 {
+        pos -= 1;
+        if text_byte_at(value, pos) == 46 { return _span(value, 0, pos); }
+    }
+    value
+}
+
+fn strip_prefix(text value, text prefix) -> option<text> {
+    if !raw.starts_with(value, prefix) { return none(); }
+    let end = raw.byte_len(value);
+    some(_span(value, raw.byte_len(prefix), end))
+}
+
+fn strip_suffix(text value, text suffix) -> option<text> {
+    if !raw.ends_with(value, suffix) { return none(); }
+    let end = raw.byte_len(value) - raw.byte_len(suffix);
+    some(_span(value, 0, end))
+}
+
+fn strip_edges(text value, text prefix, text suffix) -> result<text> {
+    let first = raw.byte_len(prefix);
+    let size = raw.byte_len(value);
+    if !raw.starts_with(value, prefix) || raw.byte_len(suffix) > size - first ||
+        !raw.ends_with(value, suffix) {
+        return err("unexpected string boundaries");
+    }
+    ok(_span(value, first, size - raw.byte_len(suffix)))
+}
+
+fn char_count(text value) -> int {
+    let mut count = 0;
+    for _ in raw.iter_codepoints(value) { count += 1; }
+    count
+}
+
+// Text is always UTF-8. Stepping between known character boundaries
+// needs only the leading byte, even for non-BMP scalars.
+fn _next(int byte) -> int {
+    if byte < 128 { return 1; }
+    if byte < 224 { return 2; }
+    if byte < 240 { return 3; }
+    4
+}
+
+// Include the caret immediately after the final scalar. Reject huge
+// indices before walking through a short string, even on 32-bit targets.
+fn _advance(int size, mut int at, int count, fn(int) -> int read) -> option<int> {
+    if count > size - at { return none(); }
+    for _ in 0..count {
+        if at == size { return none(); }
+        at += _next(read(at));
+    }
+    some(at)
+}
+
+fn char_offset(text value, int index) -> option<int> {
+    _advance(raw.byte_len(value), 0, index, |i| text_byte_at(value, i))
+}
+
+fn char_at(text value, int index) -> option<text> {
+    let size = raw.byte_len(value);
+    let start = _advance(size, 0, index, |i| text_byte_at(value, i))?;
+    if start == size { return none(); }
+    let end = start + _next(text_byte_at(value, start));
+    some(value[start..end])
+}
+
+fn _range(int size, int start, int end, fn(int) -> int read) -> option<(int, int)> {
+    if end < start || end > size { return none(); }
+    let first = _advance(size, 0, start, |i| read(i))?;
+    let last = _advance(size, first, end - start, |i| read(i))?;
+    some((first, last))
+}
+
+fn slice_chars(text value, int start, int end) -> option<text> {
+    let bounds = _range(raw.byte_len(value), start, end, |i| text_byte_at(value, i))?;
+    some(_span(value, bounds.0, bounds.1))
+}
+
+fn replace_chars(text value, int start, int end, text replacement) -> option<text> {
+    let bounds = _range(raw.byte_len(value), start, end, |i| text_byte_at(value, i))?;
+    if bounds.0 == 0 && bounds.1 == raw.byte_len(value) { return some(replacement); }
+    some(text_join([value[..bounds.0], replacement, value[bounds.1..]], ""))
+}
+
+fn split_at_char(text value, int index) -> option<SplitPair> {
+    let at = _advance(raw.byte_len(value), 0, index, |i| text_byte_at(value, i))?;
+    some(SplitPair(value[..at], value[at..]))
+}
+
+fn take_chars(text value, int count) -> text {
+    let size = raw.byte_len(value);
+    let some(end) = _advance(size, 0, count, |i| text_byte_at(value, i)) else { return value; };
+    _span(value, 0, end)
+}
+
+fn drop_chars(text value, int count) -> text {
+    let size = raw.byte_len(value);
+    let some(start) = _advance(size, 0, count, |i| text_byte_at(value, i)) else { return ""; };
+    _span(value, start, size)
+}
+
+fn ellipsize(text value, int width, text marker) -> text {
+    let size = raw.byte_len(value);
+    let some(end) = _advance(size, 0, width, |i| text_byte_at(value, i)) else { return value; };
+    if end == size { return value; }
+    if let some(stop) = _advance(raw.byte_len(marker), 0, width, |i| text_byte_at(marker, i)) {
+        return _span(marker, 0, stop);
+    }
+    let keep = width - raw.char_count(marker);
+    let cut = option_unwrap_or(_advance(size, 0, keep, |i| text_byte_at(value, i)), 0);
+    value[..cut] + marker
+}
+
+fn truncate_utf8(text value, int bytes) -> text {
+    if bytes >= raw.byte_len(value) { return value; }
+    let mut end = bytes;
+    while end > 0 && (text_byte_at(value, end) & 0xc0) == 0x80 { end -= 1; }
+    _span(value, 0, end)
+}
+
+// Move the two boundaries independently. Even very wide windows
+// require only the storage for the returned strings.
+fn char_windows(text value, int width, int limit) -> list<text> {
+    let mut out = list<text>();
+    let size = raw.byte_len(value);
+    if limit == 0 || width == 0 || width > size { return out; }
+    let some(start) = _advance(size, 0, width, |i| text_byte_at(value, i)) else { return out; };
+    let mut first = 0;
+    let mut last = start;
+    loop {
+        push(out, value[first..last]);
+        if last == size || list_len(out) == limit { break; }
+        first += _next(text_byte_at(value, first));
+        last += _next(text_byte_at(value, last));
+    }
+    out
+}
+
+// All matches begin and end at a UTF-8 boundary. For a nonempty
+// pattern its leading byte is never a continuation byte.
+fn _position(int size, int width, bool reverse, fn(int) -> int read,
+             fn(int) -> int letter) -> option<int> {
+    if width > size { return none(); }
+    if reverse {
+        let plan = _prepare(width, |i| letter(width - 1 - i));
+        let at = _scan(plan, size, |i| read(size - 1 - i),
+                      |i| _word(i, |j| read(size - 1 - j)), |i| letter(width - 1 - i))?;
+        return some(size - width - at);
+    }
+    let plan = _prepare(width, |i| letter(i));
+    _scan(plan, size, |i| read(i), |i| _word(i, |j| read(j)), |i| letter(i))
+}
+
+fn find(text value, text needle) -> option<int> {
+    _position(raw.byte_len(value), raw.byte_len(needle), false,
+              |i| text_byte_at(value, i), |i| text_byte_at(needle, i))
+}
+
+fn rfind(text value, text needle) -> option<int> {
+    _position(raw.byte_len(value), raw.byte_len(needle), true,
+              |i| text_byte_at(value, i), |i| text_byte_at(needle, i))
+}
+
+fn first_segment(text value, text separator) -> text {
+    let at = _position(raw.byte_len(value), raw.byte_len(separator), false,
+                       |i| text_byte_at(value, i), |i| text_byte_at(separator, i));
+    if let some(end) = at { return _span(value, 0, end); }
+    value
+}
+
+fn last_segment(text value, text separator) -> text {
+    let end = raw.byte_len(value);
+    let width = raw.byte_len(separator);
+    let at = _position(end, width, true, |i| text_byte_at(value, i), |i| text_byte_at(separator, i));
+    if let some(start) = at { return _span(value, start + width, end); }
+    value
+}
+
+fn split_once(text value, text separator) -> result<list<text>> {
+    let width = raw.byte_len(separator);
+    let some(at) = _position(raw.byte_len(value), width, false, |i| text_byte_at(value, i),
+                             |i| text_byte_at(separator, i))
+    else { return err("missing separator " + raw.debug_literal(separator)); };
+    let after = at + width;
+    ok([value[..at], value[after..]])
+}
+
+eq struct SplitPair(text first, text second);
+
+fn rsplit_once(text value, text separator) -> option<SplitPair> {
+    let width = raw.byte_len(separator);
+    let at = _position(raw.byte_len(value), width, true, |i| text_byte_at(value, i),
+                       |i| text_byte_at(separator, i))?;
+    let after = at + width;
+    some(SplitPair(value[..at], value[after..]))
+}

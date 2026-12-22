@@ -149,7 +149,7 @@ fn synchronous_values(source: &str) -> String {
 macro_rules! embedded_modules {
     ($($name:literal => $types:expr),* $(,)?) => {
         pub(super) fn supports(name: &str) -> bool {
-            matches!(name, "error" | "math" | "text" $(| $name)*)
+            matches!(name, "error" | "math" $(| $name)*)
         }
 
         const EMBEDDED: &[(&str, &str, &str)] = &[
@@ -186,6 +186,7 @@ embedded_modules! {
     "result" => "",
     "seq" => include_str!("../stdlib/modules/seq_types.rs"),
     "stats" => include_str!("../stdlib/modules/stats_series.rs"),
+    "text" => include_str!("../stdlib/modules/text_types.rs"),
     "tween" => "",
     "unicode" => "",
     "url" => "pub type Ip = rv_Ip;\n",
@@ -209,6 +210,9 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 ..Default::default()
             };
             let mut inputs = vec![(Path::new(&filename), source)];
+            if matches!(name, "bytes" | "text") {
+                inputs.push((Path::new("core/byte_search.rv"), include_str!("../core/byte_search.rv")));
+            }
             if name == "bytes" {
                 inputs.push((Path::new("core/byte_runs.rv"), include_str!("../core/byte_runs.rv")));
                 inputs.push((Path::new("core/byte_segments.rv"), include_str!("../core/byte_segments.rv")));
@@ -323,12 +327,6 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
     if text || bytes {
         code.push_str("use super::RvList;\n");
     }
-    if text {
-        code.push_str("pub mod text {\n");
-        code.push_str(&text_module());
-        code.push_str("\nuse std::convert::{TryFrom as _, TryInto as _};\n");
-        code.push_str("\n}\n");
-    }
     for &(name, _, types) in EMBEDDED {
         let Some(items) = embedded.remove(name) else { continue };
         code.push_str(&format!(
@@ -340,6 +338,10 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
             code.push_str(&synchronous_values(types).replace("use super::super::RvList;", "use super::RvList;"));
             code.push_str("\n}\npub use self::host::*;\n");
             code.push_str("pub type Line = rv_Line;\n");
+        } else if name == "text" {
+            code.push_str(&text_module());
+            code.push_str(types);
+            code.push_str("\nuse std::convert::{TryFrom as _, TryInto as _};\n");
         } else if name == "bytes" {
             code.push_str(&bytes_module());
         } else if matches!(name, "iter" | "seq") {

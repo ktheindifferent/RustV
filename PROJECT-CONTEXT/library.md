@@ -119,6 +119,29 @@ The `integer` bound and its host traits in `bootstrap/scalar.rs` cover all eight
 
 Run `python3 tests/widths.py` for all six narrow widths, C type spellings, constants, checked conversions, rotations and signed arithmetic. Use `python3 tests/integer_math.py` for three-stage equality, 4,096 pairs on each 64-bit type against a wide-integer reference, shifts up to the largest `int`, and freestanding code. Use `python3 tests/native_library.py` for C99 and C++17 and `tests/language_programs.py` for native and compiled WebAssembly.
 
+## Text algorithms
+
+`core/text.rv` and `core/byte_search.rv` share the substring matcher
+with byte buffers. A byte match on a nonempty UTF-8 needle is necessarily
+aligned. Empty needles select the first or last caret. Pass readers to
+the synchronous matcher so closures borrow the input. Walk two byte
+positions for scalar windows and keep simple slice bounds so
+`RvRead::rv_text_slice` copies only the selected bytes.
+
+`bootstrap/synchronous.rs` compiles text once per standalone module.
+The SDK reuses that implementation through the Unicode runtime and
+`stdlib/modules/text_values.rs`. Convert lists at the boundary. Keep
+the `SplitPair` type and its Rust traits in `text_types.rs` and
+expose only its fields to RustV. The playground calls the same code
+through `playground/strings.rs`. Preserve the early-exit loop paths
+in `playground/segments.js` and carry parsed 64-bit words as decimal
+strings in JSON.
+
+Run `python3 tools/contracts.py stdlib.text --stage 2` for character
+edits, controls, overlapping matches and radix round trips. Check
+`tests/text_edit.rv` natively and in `tests/docs_worker.cjs`, then
+run `python3 tests/synchronous.py` to test standalone imports.
+
 ## Shared text storage
 
 `stdlib/modules/text_storage.rs` backs `text.View` and `text.Builder` with shared strings. Only make a subview after checking both UTF-8 boundaries relative to the current view. Keep the entire backing buffer alive while any view references it. Unique builders update in place. Preserve snapshots by copying on a later edit. Inline the exact same storage implementation in `bootstrap/synchronous.rs`.

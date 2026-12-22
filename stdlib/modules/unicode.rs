@@ -18,6 +18,7 @@ pub async fn rv_equivalent(left: String, right: String) -> bool {
 #[forbid(unsafe_code)]
 pub(crate) mod shared {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/unicode_text.rs"));
+    pub(crate) use self::rustv_modules::text as text_values;
 
     pub(super) fn input(view: super::View) -> self::rustv_modules::text::View {
         self::rustv_modules::text::View::from_parts(view.into_parts())

@@ -111,8 +111,6 @@ function segmentBindings(vm, def) {
     }
     def("text_split", "text text", (s, sep, at) => collect(splitParts(s, sep), at));
     def("text_words", "text", (s, at) => collect(wordParts(s), at));
-    def("text.lines", "text", (s, at) => collect(lineParts(s), at));
-    def("text.codepoints", "text", (s, at) => collect(codepoints(s), at));
     def("bytes.first_lines", "bytes int", (data, count, at) =>
         collect(lineParts(data, 1n, count, true), at));
     def("bytes.line_range", "bytes int int", (data, first, last, at) =>
