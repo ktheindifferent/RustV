@@ -16,6 +16,7 @@ pub mod color;
 pub mod crypto;
 pub mod docopt;
 pub mod geo;
+pub mod glob;
 pub mod graph;
 pub mod grid;
 pub mod hash;
@@ -222,40 +223,6 @@ pub mod csv {
         include!(env!("RUSTV_CSV_RS"));
     }
     pub use writer::rv_row;
-}
-pub mod glob {
-    pub type Paths = Arc<std::sync::Mutex<::glob::Paths>>;
-    pub fn rv_open(pattern: String) -> TaskFuture<Result<Paths, String>> {
-        Box::pin(async move {
-            worker(move || {
-                ::glob::glob(&pattern)
-                    .map(|p| Arc::new(std::sync::Mutex::new(p)))
-                    .map_err(|e| e.to_string())
-            })
-            .await
-        })
-    }
-    pub fn rv_next(paths: Paths) -> TaskFuture<Result<Option<PathBuf>, String>> {
-        Box::pin(async move {
-            worker(move || {
-                paths
-                    .lock()
-                    .map_err(|_| "glob iterator unavailable")?
-                    .next()
-                    .transpose()
-                    .map_err(|e| e.to_string())
-            })
-            .await
-        })
-    }
-    use super::*;
-    #[allow(unused, non_snake_case)]
-    mod collect {
-        use super::{rv_next, rv_open};
-        use rustv_std::*;
-        include!(env!("RUSTV_GLOB_RS"));
-    }
-    pub use collect::{rv_matches_segments, rv_paths};
 }
 pub mod xml {
     use super::RvList;

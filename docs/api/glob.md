@@ -26,9 +26,13 @@ Collect every filesystem match into a list. No matches give an empty list. Inval
 
 Start a filesystem glob and return a cursor over the matches. Pattern syntax errors surface here. File access errors can occur later while advancing.
 
+Within a filename, `?` consumes one Unicode character and `*` consumes zero or more. Use `[a-z]` for a range, `[!0-9]` to exclude digits or `[?]` for a literal question mark. The matcher includes hidden files. A pattern that starts with a literal dot can also match `.` and `..`.
+
+A complete `**` component can cross directories. Use `src/**/*.rv` for files directly in `src` or below it. A final `**` lists directories. A trailing separator also limits results to directories. The search follows directory links. Use [directory_tree](directory_tree.md) for bounded batches without following links.
+
 ### `glob.next`
 
-Advance the shared cursor by one path. At the end the result is `ok(none())`. Propagate traversal errors before testing the option.
+Advance the shared cursor by one path. Entries are sorted by native name within each directory. At the end the result is `ok(none())`. Propagate traversal errors before testing the option. If you handle an error and continue, the cursor can still visit other directories.
 
 ## Filter a list of names
 

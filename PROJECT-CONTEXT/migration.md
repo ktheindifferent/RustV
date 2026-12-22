@@ -44,6 +44,17 @@ filters. The last star in each loop is the only one that needs to retry.
 Run `python3 tests/glob_paths.py` for comparison against a set of every
 reachable end position and pass a compiler path to check a previous SDK.
 
+`core/glob_walk.rv` runs synchronously on the file worker. It validates
+Unicode patterns before splitting components, then sorts each directory
+and advances an explicit stack. Preserve the separate directory-only
+meaning of a final `**` and resume the cursor after a read failure.
+`stdlib/modules/glob.rs` binds native path operations and holds the shared
+cursor. Take the cursor out of the mutex while still holding the guard
+to avoid copying pending paths. The two public adapters count as Rust
+functions. The `glob` archive remains for `clang-sys` and `wild`.
+The installer runs the same fixtures, including an absolute path and
+concurrent reads. On Linux include a directory with a non-UTF-8 name.
+
 ### Timestamps
 
 `core/time.rv` parses [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339.html#section-5.6)

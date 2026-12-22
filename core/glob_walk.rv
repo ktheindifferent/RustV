@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Filesystem globs use Unicode scalars. Keep the host path alongside its
+// directory bit so even a non-text directory can lead to a matching file.
+ord struct Entry(path name, bool directory);
+host fn joined(path folder, text leaf, bool keep_dot) -> path;
+host fn status(path name) -> (bool, bool);
+host fn children(path folder) -> result<list<Entry>>;
+host fn basename(path name) -> option<list<int>>;
+
+enum Rule { Literal(int), One, Star, Class(bool, list<(int, int)>) }
+struct Component(list<int> source, list<Rule> rules, bool recursive);
+enum Work { Expand(Entry, int), Consider(Entry, int), Failure(text) }
+struct Walk(list<Component> parts, bool folders, list<Work> stack);
+
+fn _separator(int code, bool windows) -> bool {
+    code == 47 || (windows && code == 92)
+}
+
+fn _problem(int index, text reason) -> text {
+    f"Pattern syntax error near position {index}: {reason}"
+}
+
+fn _end(list<int> codes, int start) -> result<int> {
+    // The first ] in a class, including right after !, is a literal.
+    let mut end = start + 2;
+    if end < list_len(codes) && codes[start + 1] == 33 { end += 1; }
+    while end < list_len(codes) {
+        if codes[end] == 93 { return ok(end); }
+        end += 1;
+    }
+    err(_problem(start, "invalid range pattern"))
+}
+
+fn _validate(list<int> pattern, bool windows) -> result<unit> {
+    // Validate the entire pattern before splitting. Most error positions
+    // include the root and all earlier components, even on Windows.
+    let whole = "recursive wildcards must form a single path component";
+    let n = list_len(pattern);
+    let mut i = 0;
+    while i < n {
+        if pattern[i] == 91 {
+            i = _end(pattern, i)? + 1;
+        } else if pattern[i] == 42 && i + 1 < n && pattern[i + 1] == 42 {
+            if i + 2 < n && pattern[i + 2] == 42 {
+                return err(_problem(i + 2, "wildcards are either regular `*` or recursive `**`"));
+            }
+            if i > 0 && !_separator(pattern[i - 1], windows) {
+                return err(_problem(i - 1, whole));
+            }
+            i += 2;
+            if i < n && !_separator(pattern[i], windows) { return err(_problem(i, whole)); }
+        } else { i += 1; }
+    }
+    ok(())
+}
+
+fn _component(list<int> codes) -> result<Component> {
+    let mut rules = list<Rule>();
+    if codes == [42, 42] { return ok(Component(codes, rules, true)); }
+    let mut i = 0;
+    let mut wild = false;
+    while i < list_len(codes) {
+        let c = codes[i];
+        if c == 91 {
+            // A separator can split an otherwise valid class. Report
+            // that failure relative to this component, as in 0.0.9.
+            let end = _end(codes, i)?;
+            let inverted = codes[i + 1] == 33;
+            i += if inverted { 2 } else { 1 };
+            let mut spans = list<(int, int)>();
+            while i < end {
+                let first = codes[i];
+                if i + 2 < end && codes[i + 1] == 45 {
+                    push(spans, (first, codes[i + 2]));
+                    i += 3;
+                } else {
+                    push(spans, (first, first));
+                    i += 1;
+                }
+            }
+            push(rules, Rule::Class(inverted, spans));
+            i = end;
+            wild = true;
+        } else if c == 42 {
+            push(rules, Rule::Star);
+            wild = true;
+        } else if c == 63 {
+            push(rules, Rule::One);
+            wild = true;
+        } else { push(rules, Rule::Literal(c)); }
+        i += 1;
+    }
+    // No wildcards means we can look up a literal without reading its parent.
+    if !wild { return ok(Component(codes, list<Rule>(), false)); }
+    ok(Component(codes, rules, false))
+}
+
+fn _accepts(Rule rule, int value) -> bool {
+    match rule {
+        Rule::One { true }
+        Rule::Literal(c) { value == c }
+        Rule::Class(inverted, spans) {
+            for (low, high) in spans {
+                if low <= value && value <= high { return !inverted; }
+            }
+            inverted
+        }
+        Rule::Star { false }
+    }
+}
+
+fn _matches(Component part, list<int> name) -> bool {
+    let n = list_len(part.rules);
+    if n == 0 { return part.source == name; }
+    let mut rule = 0;
+    let mut index = 0;
+    let mut after_star = 0;
+    let mut retry = 0;
+    while index < list_len(name) {
+        if rule < n {
+            if let Rule::Star = part.rules[rule] {
+                rule += 1;
+                after_star = rule;
+                retry = index;
+                continue;
+            }
+            if _accepts(part.rules[rule], name[index]) {
+                index += 1;
+                rule += 1;
+                continue;
+            }
+        }
+        if after_star == 0 { return false; }
+        retry += 1;
+        index = retry;
+        rule = after_star;
+    }
+    if rule == n { return true; }
+    if let Rule::Star = part.rules[rule] { return rule + 1 == n; }
+    false
+}
+
+fn prepare(list<int> pattern, bool windows, path root, int skip, bool supported) -> result<Walk> {
+    _validate(pattern, windows)?;
+    let n = list_len(pattern);
+    let mut parts = list<Component>();
+    let mut stack = list<Work>();
+    if !supported || n == 0 { return ok(Walk(parts, false, stack)); }
+    let folders = _separator(pattern[n - 1], windows);
+    let mut start = skip;
+    let mut recursive = false;
+    for i in skip..(n + 1) {
+        if i < n && !_separator(pattern[i], windows) { continue; }
+        if i == n && start == n && skip != n { break; }
+        let part = _component(pattern[start..i])?;
+        if !recursive || !part.recursive { push(parts, part); }
+        recursive = part.recursive;
+        start = i + 1;
+    }
+    let (_, directory) = status(root);
+    push(stack, Work::Expand(Entry(root, directory), 0));
+    ok(Walk(parts, folders, stack))
+}
+
+fn _literal(Entry parent, list<int> codes) -> option<Entry> {
+    let mut leaf = "";
+    for code in codes { text_push_codepoint(leaf, code); }
+    let name = joined(parent.name, leaf, false);
+    let (exists, directory) = status(name);
+    if leaf == "." || leaf == ".." {
+        if !parent.directory { return none(); }
+    } else if !exists { return none(); }
+    some(Entry(name, directory))
+}
+
+fn _ordered(path folder) -> result<list<Entry>> {
+    // Sort while this is still the only reference to the directory.
+    let mut entries = children(folder)?;
+    list_sort_unstable(entries);
+    ok(entries)
+}
+
+// Pop work in depth-first order. Returning the rest of the stack even
+// after a read failure allows the next call to resume with a sibling.
+fn advance(mut Walk state) -> (Walk, result<option<path>>) {
+    let count = list_len(state.parts);
+    while let some(work) = list_pop(state.stack) {
+        let (item, index, expand) = match work {
+            Work::Failure(message) { return (state, err(message)); }
+            Work::Expand(entry, i) { (entry, i, true) }
+            Work::Consider(entry, i) { (entry, i, false) }
+        };
+        if index == count {
+            if !state.folders || item.directory { return (state, ok(some(item.name))); }
+            continue;
+        }
+        let part = state.parts[index];
+        if expand && !part.recursive && list_len(part.rules) == 0 {
+            if let some(child) = _literal(item, part.source) {
+                push(state.stack, Work::Expand(child, index + 1));
+            }
+            continue;
+        }
+
+        // At ** the same entry can both start a deeper search and
+        // satisfy the next component. Visit the latter first.
+        if item.directory && (expand || part.recursive) {
+            match _ordered(item.name) {
+                err(problem) { push(state.stack, Work::Failure(problem)); }
+                ok(entries) {
+                    let size = list_len(entries);
+                    for j in 0..size {
+                        push(state.stack, Work::Consider(entries[size - j - 1], index));
+                    }
+                    // Only a literal leading dot can introduce . and ..
+                    // which the system directory reader omits.
+                    if part.source[0] == 46 {
+                        for special in [[46], [46, 46]] {
+                            if _matches(part, special) {
+                                let leaf = if list_len(special) == 1 { "." } else { ".." };
+                                let name = joined(item.name, leaf, true);
+                                push(state.stack, Work::Expand(Entry(name, true), index + 1));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if expand { continue; }
+        let next = if part.recursive { index + 1 } else { index };
+        if next == count {
+            if item.directory { return (state, ok(some(item.name))); }
+        } else if let some(name) = basename(item.name) {
+            if _matches(state.parts[next], name) {
+                push(state.stack, Work::Expand(item, next + 1));
+            }
+        }
+    }
+    (state, ok(none()))
+}

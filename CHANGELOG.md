@@ -72,7 +72,7 @@
 
 ### Changed
 
-- [In-memory glob filters](docs/api/glob.md#filter-a-list-of-names) now run in RustV. A question mark still matches one byte and a complete `**` matches zero or more components.
+- [Filesystem globs and in-memory filters](docs/api/glob.md) now run in RustV. The SDK drops its direct `glob` dependency. A question mark still matches a Unicode character in a filesystem pattern and a byte in a slash-separated filter.
 
 - Later compiler stages use RustV to recognize reserved names and find the end of expression fields and format suffixes in interpolated strings. The native console shares those rules.
 
