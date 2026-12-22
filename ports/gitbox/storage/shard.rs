@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use arrow_array::{Array, RecordBatch, StringArray};
 use arrow_schema::Schema;
+use crate::Sha1;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use parquet::arrow::{ArrowWriter, ProjectionMask};
 use parquet::basic::{Compression, ZstdLevel};
@@ -18,7 +19,6 @@ use parquet::file::metadata::KeyValue;
 use parquet::file::properties::WriterProperties;
 use parquet::file::reader::{FileReader, SerializedFileReader};
 use serde_json::{Value, json};
-use sha1::{Digest, Sha1};
 
 pub const DEFAULT_TARGET_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -2555,7 +2555,7 @@ fn logical_row_id(batch: &RecordBatch, row: usize, path: &Path) -> Result<String
         hasher.update(value.len().to_be_bytes());
         hasher.update(value);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hasher.finish())
 }
 
 fn validate_input_manifest_against_row(
@@ -3376,13 +3376,13 @@ fn file_sha1(path: &Path) -> Result<String, String> {
         }
         hasher.update(&buffer[..count]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hasher.finish())
 }
 
 fn sha1_bytes(bytes: &[u8]) -> String {
     let mut hasher = Sha1::new();
     hasher.update(bytes);
-    format!("{:x}", hasher.finalize())
+    hasher.finish()
 }
 
 #[cfg(unix)]

@@ -23,7 +23,8 @@ def main():
     # Constructors, private helpers and host-only entry points do not
     # inflate the count of functions defined in RustV.
     assert "binary.Decoder" not in found and "encoding._hex" not in found
-    assert {"encoding.base64", "encoding.hex"} <= set(functions["encoding"]["rustv"])
+    assert {"encoding.base64", "encoding.hex", "encoding.sha1",
+            "encoding.sha1_parts", "encoding.sha1_bucket"} <= set(functions["encoding"]["rustv"])
     assert "csv.row" in functions["csv"]["rustv"]
     assert "csv.open" in functions["csv"]["other"]
     assert len(functions["ids"]["rustv"]) == 21 and not functions["ids"]["other"]

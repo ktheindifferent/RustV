@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 #[allow(dead_code)]
 mod shard;
+use rustv_modules::encoding::Sha1;
 use rustv_std::{prelude::TaskFuture, worker};
 use std::path::PathBuf;
 

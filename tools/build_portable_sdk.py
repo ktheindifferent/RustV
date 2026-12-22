@@ -62,6 +62,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         if name == "music":
             sources.append(ROOT / "core/notes.rv")
         translate(name, sources, "emit-module")
+    translate("digests", [ROOT / "core/sha1.rv", ROOT / "core/sha1_api.rv"], "emit-sync")
     translate("checksum", [ROOT / "core/checksum.rv"], "emit-sync", "--slices")
     translate("table_summary", [ROOT / "core/table_summary.rv"], "emit-sync", "--export-runtime")
     for name in ("csv_index", "random_stream"):

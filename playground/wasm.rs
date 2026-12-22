@@ -70,6 +70,9 @@ use byte_ops as bytes;
 
 #[allow(non_camel_case_types, non_snake_case, unused_parens, unused_braces)]
 mod encoding {
+    pub(super) mod digests {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/digests.rs"));
+    }
     use super::*;
     use crate as rustv_modules;
     include!(concat!(env!("RUSTV_CORE_DIR"), "/encoding.rs"));

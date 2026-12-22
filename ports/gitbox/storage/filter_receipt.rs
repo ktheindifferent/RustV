@@ -6,9 +6,9 @@
 //! they never contain the matched repository text. Files are canonical JSON
 //! with a SHA-1 over the canonical document excluding the digest field.
 
+use crate::Sha1;
 use crate::research::{DANGEROUS_RULESET_VERSION, RETAINED_BYTES_VERSION, ResearchDisposition};
 use serde_json::{Map, Value};
-use sha1::{Digest, Sha1};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -883,7 +883,7 @@ fn valid_sha1_hex(value: &str) -> bool {
 fn sha1_bytes(contents: &[u8]) -> String {
     let mut digest = Sha1::new();
     digest.update(contents);
-    format!("{:x}", digest.finalize())
+    digest.finish()
 }
 
 fn safe_parent(path: &Path) -> Result<PathBuf, String> {

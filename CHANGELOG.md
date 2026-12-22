@@ -98,7 +98,7 @@
 
 - All targets parse and format `url.ip` literals in RustV, including IPv4-mapped IPv6 addresses, canonical zero-run compression and network-order octets.
 
-- Native, compiled web and playground programs now use the same RustV implementation of hexadecimal and Base64 encoding and decoding, including integer formatting and error positions. The browser builds no longer need the `hex` or `base64` crates. Run `python3 tools/stdlib_progress.py` to inspect remaining dependencies.
+- Native, compiled web and playground programs share RustV implementations of hexadecimal and Base64 conversion and [SHA-1](docs/api/encoding.md#encodingsha1). The same SHA-1 code handles file digests and GitBox storage in the SDK. Existing files and receipts remain compatible. Large files can take [longer to hash](PROJECT-CONTEXT/migration.md#file-digests). The browser builds no longer need the `hex`, `base64` or `sha1` crates. Run `python3 tools/stdlib_progress.py` to inspect remaining dependencies.
 
 - Direct loops over code points, lines and words can borrow immutable strings and fields. Mutable inputs keep their initial snapshot. `unicode.utf16_len` counts ASCII text in one pass.
 

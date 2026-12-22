@@ -278,7 +278,7 @@ pub fn rv_capabilities(sdk: PathBuf) -> TaskFuture<String> {
 }
 pub fn rv_profile(sdk: PathBuf) -> TaskFuture<Result<String, String>> {
     Box::pin(worker(move || {
-        use sha1::{Digest, Sha1};
+        use crate::encoding::Sha1;
         let tools = installed_converters(&sdk).unwrap_or_default();
         let formats: Vec<_> = ["pdf", "office", "ebook"]
             .into_iter()
@@ -290,7 +290,9 @@ pub fn rv_profile(sdk: PathBuf) -> TaskFuture<Result<String, String>> {
         }
         let manifest = fs::read(sdk.join("engines/usr/share/rustv-engine-packages.tsv"))
             .map_err(|e| format!("cannot read SDK engine inventory: {e}"))?;
-        let hash = format!("{:x}", Sha1::digest(&manifest));
+        let mut digest = Sha1::new();
+        digest.update(&manifest);
+        let hash = digest.finish();
         Ok(format!("{}-{}", formats.join("-"), &hash[..12]))
     }))
 }

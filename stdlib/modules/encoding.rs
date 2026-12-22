@@ -49,18 +49,29 @@ pub fn rv_open_aes256_gcm(
 ) -> TaskFuture<Result<Arc<[u8]>, String>> {
     Box::pin(super::crypto::rv_open(key, nonce, sealed, associated))
 }
+
+// The synchronous module reads borrowed file chunks with no asynchronous
+// callback per byte. Native files and in-memory programs share all rounds.
+mod digests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/digests.rs"));
+}
+use digests::rustv as hashes;
+#[cfg(not(target_family = "wasm"))]
+#[path = "digest_stream.rs"]
+mod stream;
+#[cfg(not(target_family = "wasm"))]
+pub use stream::Sha1;
+
 pub async fn rv_sha1(bytes: Arc<[u8]>) -> String {
-    use sha1::Digest;
-    format!("{:x}", sha1::Sha1::digest(bytes))
+    hashes::rv_sha1(bytes)
 }
 pub async fn rv_sha1_parts(parts: RvList<Arc<[u8]>>) -> String {
-    use sha1::{Digest, Sha1};
-    let mut digest = Sha1::new();
-    for part in parts.elements() {
-        digest.update(part);
-    }
-    format!("{:x}", digest.finalize())
+    hashes::rv_sha1_parts(hashes::RvList::new(parts.into_vec()))
 }
+pub async fn rv_sha1_bucket(value: String, dimensions: u64) -> u64 {
+    hashes::rv_sha1_bucket(value, dimensions)
+}
+
 pub async fn rv_u64_le(value: u64) -> Arc<[u8]> {
     Arc::from(value.to_le_bytes())
 }
@@ -115,14 +126,6 @@ pub async fn rv_read_uint_be(data: Arc<[u8]>, offset: u64, width: u64) -> Option
     read_uint(&data, offset, width, false)
 }
 
-/// First two digest bytes in network order, reduced to a caller-selected dimension.
-pub async fn rv_sha1_bucket(value: String, dimensions: u64) -> u64 {
-    use sha1::Digest;
-    let hash = sha1::Sha1::digest(value.as_bytes());
-    u64::from(u16::from_be_bytes([hash[0], hash[1]]))
-        .checked_rem(dimensions)
-        .unwrap_or(0)
-}
 pub async fn rv_sha256(bytes: Arc<[u8]>) -> String {
     use sha2::Digest;
     format!("{:x}", sha2::Sha256::digest(bytes))

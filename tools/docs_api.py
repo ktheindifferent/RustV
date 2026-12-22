@@ -124,6 +124,7 @@ def rustv_sources():
     """A target-specific part can add declarations to a public module."""
     for module in RUSTV_MODULES:
         yield module, ROOT / "core" / f"{module}.rv"
+    yield "encoding", ROOT / "core/sha1_api.rv"
     yield "ids", ROOT / "core/object_id.rv"
     yield "ids", ROOT / "core/cuid.rv"
     yield "ids", ROOT / "core/cuid_state.rv"

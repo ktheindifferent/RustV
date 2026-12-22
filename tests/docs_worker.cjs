@@ -14,6 +14,9 @@ const run = (source, args = [], stdin = "") => execute({binary, source, args, st
     const checked = run(`use std encoding;
         fn main() -> result<unit> {
             let data = encoding.unhex("Ab00FF")?;
+            if encoding.sha1(b"abc") != "a9993e364706816aba3e25717850c26c9cd0d89d" {
+                return err("SHA-1 digest mismatch");
+            }
             print(encoding.hex(data));
             print(encoding.hex_upper(data));
             print(encoding.hex_int(~0));

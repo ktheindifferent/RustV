@@ -713,13 +713,13 @@ pub mod fs {
     }
     pub fn rv_digest(path: PathBuf) -> TaskFuture<Result<Digest, String>> {
         Box::pin(worker(move || {
-            use sha1::{Digest as _, Sha1};
+            use crate::encoding::Sha1;
             let mut file = regular_reader(&path)?;
             let mut hasher = Sha1::new();
             let size = std::io::copy(&mut file, &mut hasher).map_err(|e| e.to_string())?;
             Ok(Digest {
                 p_size: size,
-                p_sha1: format!("{:x}", hasher.finalize()),
+                p_sha1: hasher.finish(),
             })
         }))
     }

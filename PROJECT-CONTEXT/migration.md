@@ -35,6 +35,25 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 - `core/cuid.rv` formats both CUID generations. `core/cuid_state.rv` uses a process-wide counter for CUID1 and a per-thread counter for CUID2. Initialize the state in RustV once per process or worker, then publish through `task.Slot`. `core/sha3.rv` implements SHA3-512 as specified in [FIPS 202](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.202.pdf). `python3 tests/cuid.py` checks saved text, generated IDs and fixed inputs against Python integers and hashlib, including the single-byte padding case.
 - For generated standard modules keep non-API helpers prefixed with `_` and re-export the public functions explicitly from the enclosing Rust module. The API extractor in `tools/docs_api.py` skips these helpers. Verify the complete signature tables with `python3 tools/standard_signatures.py`. Update the generation lists in both `Makefile` and `tools/build_portable_sdk.py`.
 
+### File digests
+
+`core/sha1.rv` implements the legacy digest from [FIPS 180-4, section 6.1](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.180-4.pdf).
+Compile it with `core/sha1_api.rv` using `emit-sync` so file reads can
+borrow chunks without allocating a future for each byte. Native storage
+uses `stdlib/modules/digest_stream.rs` to implement `io::Write`. Preserve
+the little-endian stamp prefix and big-endian bucket prefix. Exercise
+padding, split input, file metadata and UTF-8 with `python3 tests/digests.py`.
+Run `python3 tests/gitbox_receipts.py build/gitbox` after rebuilding the CLI.
+The Rust adapter under `ports/gitbox/compat` still supports a prebuilt
+worker without an SDK. That adapter and the WebSocket dependency
+`tungstenite` still require the mirrored `sha1` crate.
+
+On Linux x86-64, five interleaved reads of a warm 32 MiB file gave a
+median of 294 MiB/s with this port and 552 MiB/s with 0.0.9. Recheck
+with `python3 tools/bench_digests.py /path/to/0.0.9/rustv build/rustv1`.
+This measures `fs.digest` including file reads. Each timed output must
+match the byte count and Python's digest.
+
 ## Compiler ports
 
 - `compiler/lengths.rv` indexes declarations and generic arguments using the spans in `compiler/parameter_spans.rv`. Keep the token vector shared during the walk through `scanner::with_words`. The host evaluates scalar lengths and supplies the slot lookup across files. See [the compiler notes](architecture.md#compiler) for the independent seed and tests.

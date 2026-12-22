@@ -57,7 +57,7 @@ pub fn rv_scoped_file_info(
     relative: String,
 ) -> TaskFuture<Result<ScopedFileInfo, String>> {
     Box::pin(worker(move || {
-        use sha1::{Digest, Sha1};
+        use crate::encoding::Sha1;
         let file = confined_file(&root, Path::new(&relative)).map_err(|e| e.to_string())?;
         let m = file.metadata().map_err(|e| e.to_string())?;
         let mut digest = Sha1::new();
@@ -78,11 +78,11 @@ pub fn rv_scoped_file_info(
         }
         #[cfg(not(unix))]
         std::io::copy(&mut &file, &mut digest).map_err(|e| e.to_string())?;
-        let digest = digest.finalize();
+        let (p_stamp, p_change_stamp) = digest.stamp();
         Ok(ScopedFileInfo {
             p_size: m.len(),
-            p_stamp: format!("{digest:x}"),
-            p_change_stamp: u64::from_le_bytes(digest[..8].try_into().unwrap()),
+            p_stamp,
+            p_change_stamp,
         })
     }))
 }

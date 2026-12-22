@@ -12,6 +12,23 @@ mod research_policy;
 mod shards;
 mod worker;
 
+// The standalone Rust adapter can run with just a prebuilt worker and no
+// RustV SDK. Shared storage code uses the SDK digest in RustV packages.
+use sha1::Digest;
+struct Sha1(sha1::Sha1);
+
+impl Sha1 {
+    fn new() -> Self {
+        Self(sha1::Sha1::new())
+    }
+    fn update(&mut self, data: impl AsRef<[u8]>) {
+        self.0.update(data)
+    }
+    fn finish(self) -> String {
+        format!("{:x}", self.0.finalize())
+    }
+}
+
 pub mod filter_receipt {
     pub use crate::receipts::{
         FILTERED_RECEIPT_SCHEMA_VERSION, FilteredFinding, FilteredOutcome, FilteredReceipt,

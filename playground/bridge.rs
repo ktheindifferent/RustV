@@ -723,7 +723,7 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
         "random.fractal_noise" => Ok(json!(seeded::rv_fractal_noise(
             number(a)?, real(b)? as f32, real(c)? as f32, number(&v[4])?
         ).await?)),
-        "encoding.sha1" => Ok(json!(wire_hex(sha1::Sha1::digest(bytes(a)?).as_slice()))),
+        "encoding.sha1" => Ok(json!(crate::encoding::digests::rustv::rv_sha1(bytes(a)?))),
         "encoding.sha256" => Ok(json!(wire_hex(sha2::Sha256::digest(bytes(a)?).as_slice()))),
         "encoding.hex" => Ok(json!(crate::encoding::rv_hex(bytes(a)?).await)),
         "encoding.hex_upper" => Ok(json!(crate::encoding::rv_hex_upper(bytes(a)?).await)),

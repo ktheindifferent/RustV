@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use sha1::{Digest, Sha1};
+use crate::Sha1;
 
 /// Changes whenever dangerous-content matching semantics change.
 pub const DANGEROUS_RULESET_VERSION: &str = "gitbox-dangerous-prompts-v1";
@@ -42,7 +42,7 @@ impl ResearchPolicy {
         );
         let mut digest = Sha1::new();
         digest.update(canonical.as_bytes());
-        let digest = format!("{:x}", digest.finalize());
+        let digest = digest.finish();
         format!("{base_profile}-research-v1-{}", &digest[..12])
     }
 }

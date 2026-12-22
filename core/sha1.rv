@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Legacy SHA-1 interoperability for existing file digests, UUIDs and SDK
+// profiles. FIPS 180-4 section 6.1. Word operations are modulo 2^32.
+use std math;
+
+type Sha1Words = array<u32, 5>;
+type Sha1Block = array<u32, 16>;
+struct _Sha1(Sha1Words words, Sha1Block tail, int size);
+
+fn _sha1_start() -> _Sha1 {
+    _Sha1(array[0x67452301u32, 0xefcdab89u32, 0x98badcfeu32, 0x10325476u32, 0xc3d2e1f0u32], array[0u32; 16], 0)
+}
+
+fn _sha1_step(Sha1Words cur, u32 term, u32 word) -> Sha1Words {
+    let sum = math.wrapping_add(math.rotate_left(cur[0], 5), term);
+    let next = math.wrapping_add(math.wrapping_add(cur[4], word), sum);
+    array[next, cur[0], math.rotate_left(cur[1], 30), cur[2], cur[3]]
+}
+
+fn _sha1_block(Sha1Words state, Sha1Block block) -> Sha1Words {
+    let mut schedule = array[0u32; 80];
+    for i in 0..16 { schedule[i] = block[i]; }
+    for i in 16..80 {
+        let mix = schedule[i-3] ^ schedule[i-8] ^ schedule[i-14] ^ schedule[i-16];
+        schedule[i] = math.rotate_left(mix, 1);
+    }
+    // The four groups use different constants and boolean functions.
+    let mut v = state;
+    for i in 0..20 {
+        let choose = (v[1] & v[2]) | ((~v[1]) & v[3]);
+        v = _sha1_step(v, math.wrapping_add(choose, 0x5a827999u32), schedule[i]);
+    }
+    for i in 20..40 {
+        v = _sha1_step(v, math.wrapping_add(v[1] ^ v[2] ^ v[3], 0x6ed9eba1u32), schedule[i]);
+    }
+    for i in 40..60 {
+        let majority = (v[1] & v[2]) | (v[1] & v[3]) | (v[2] & v[3]);
+        v = _sha1_step(v, math.wrapping_add(majority, 0x8f1bbcdcu32), schedule[i]);
+    }
+    for i in 60..80 {
+        v = _sha1_step(v, math.wrapping_add(v[1] ^ v[2] ^ v[3], 0xca62c1d6u32), schedule[i]);
+    }
+    for i in 0..5 { v[i] = math.wrapping_add(state[i], v[i]); }
+    v
+}
+
+fn _sha1_word(int value) -> u32 { option_unwrap_or(to_u32(value), 0u32) }
+
+// Leave the unused portion of the last block zeroed for the next update.
+// The synchronous adapter reads borrowed file chunks without copying them.
+fn _sha1_feed(_Sha1 state, int size, fn(int) -> int read) -> _Sha1 {
+    let mut words = state.words;
+    let mut block = state.tail;
+    let mut used = state.size & 63;
+    let mut i = 0;
+    while i < size {
+        if used == 0 && size - i >= 64 {
+            while size - i >= 64 {
+                for j in 0..16 {
+                    block[j] = _sha1_word((read(i) << 24) | (read(i+1) << 16) | (read(i+2) << 8) | read(i+3));
+                    i += 4;
+                }
+                words = _sha1_block(words, block);
+            }
+            block = array[0u32; 16];
+            continue;
+        }
+        let index = used >> 2;
+        block[index] = block[index] | (_sha1_word(read(i)) << (24 - ((used & 3) << 3)));
+        used += 1;
+        i += 1;
+        if used == 64 {
+            words = _sha1_block(words, block);
+            block = array[0u32; 16];
+            used = 0;
+        }
+    }
+    _Sha1(words, block, state.size + size)
+}
+
+fn _sha1_finish(_Sha1 state) -> Sha1Words {
+    let mut words = state.words;
+    let mut block = state.tail;
+    let used = state.size & 63;
+    let index = used >> 2;
+    block[index] = block[index] | (128u32 << (24 - ((used & 3) << 3)));
+    if used >= 56 {
+        words = _sha1_block(words, block);
+        block = array[0u32; 16];
+    }
+    block[14] = _sha1_word((state.size >> 29) & 0xffffffff);
+    block[15] = _sha1_word((state.size << 3) & 0xffffffff);
+    _sha1_block(words, block)
+}
+
+fn _sha1_render(Sha1Words digest) -> text {
+    let mut out = "";
+    for i in 0..5 { out += f"{digest[i]:08x}"; }
+    out
+}
+
+fn _sha1_hex(_Sha1 state) -> text { _sha1_render(_sha1_finish(state)) }
+
+// The file API also exposes the first eight digest bytes as a little-endian
+// change stamp. Hash the data once for both representations.
+fn _sha1_stamp(_Sha1 state) -> (text, int) {
+    let words = _sha1_finish(state);
+    let prefix = (option_unwrap_or(to_int(words[0]), 0) << 32) | option_unwrap_or(to_int(words[1]), 0);
+    (_sha1_render(words), math.swap_bytes64(prefix))
+}
