@@ -76,6 +76,32 @@ $5 a.b
 
 Escape regex metacharacters in a literal search term. Use the returned string when constructing the pattern, before calling `regex.compile`.
 
+## Use captures in a replacement
+
+Put braces around a name when letters or digits follow it. Here
+`${id}A` appends the letter A to the captured digits. The spelling
+`$idA` would look up a group named `idA`. Use `$$` for one dollar sign.
+
+```rustv playground
+use std regex;
+
+fn main() -> result<unit> {
+    let ticket = regex.compile("RV-(?P<id>[0-9]+)")?;
+    print(regex.replace(ticket, "RV-23 and RV-42", "$$${id}A", 0, false));
+    return ok(());
+}
+```
+
+```text
+$23A and $42A
+```
+
+`$0` copies the whole match. An unknown group or a group that did
+not participate contributes an empty string. The same rules apply to
+byte buffers and streamed records. In the playground, the entire
+replacement result must fit in 128 KiB of UTF-8, including the unchanged
+text after the last match.
+
 ### `regex.replace`
 
 Replace up to `limit` non-overlapping matches in text. Zero replaces all. Set `literal` to keep replacement bytes unchanged or pass `false` to expand captures such as `$1`.

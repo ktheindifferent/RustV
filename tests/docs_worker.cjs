@@ -538,6 +538,15 @@ fn main() -> result<unit> {
     }
     assert.match(request(["sdl.memory", [0, 1], "grow"], [1]).Err, /24 MiB/);
     assert.equal(request(["sdl.stream_size", file]).Ok, full.length);
+    const pattern = request(["regex.compile", "(?P<name>.+)"]).Ok;
+    const replace = (text, rule) => request(["regex.replace", pattern, text, rule, "0", false]);
+    assert.equal(replace("雪", "$$:$name:$1").Ok, "$:雪:雪");
+    const block = "🌱".repeat(512);
+    assert.equal(replace(block, "$1".repeat(64)).Ok, block.repeat(64));
+    assert.match(replace(block, "$1".repeat(65)).Err, /regex output exceeds/);
+    const first = request(["regex.compile", "a"]).Ok;
+    const tail = request(["regex.replace", first, "ax", "b".repeat(131072), "1", true]);
+    assert.match(tail.Err, /regex output exceeds/);
 }
 {
     // A sprite retains exactly one copy of its source, with no persistent

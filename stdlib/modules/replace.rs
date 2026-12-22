@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Byte regexes preserve non-UTF-8 data, including unmatched bytes.
 use super::io::{Reader, Writer};
-use regex::bytes::{NoExpand, Regex, RegexBuilder};
+use super::regex_text::Template;
+use regex::bytes::{Regex, RegexBuilder};
 use rustv_std::{prelude::TaskFuture, worker};
 use std::{
     borrow::Cow,
@@ -13,10 +14,6 @@ pub type BytePattern = Arc<Regex>;
 
 pub async fn rv_matches_bytes(pattern: BytePattern, input: Arc<[u8]>) -> bool {
     pattern.is_match(&input)
-}
-
-pub async fn rv_escape(text: String) -> String {
-    regex::escape(&text)
 }
 
 pub async fn rv_compile_bytes(
@@ -42,29 +39,11 @@ pub async fn rv_replace(
     literal: bool,
 ) -> String {
     let count = usize::try_from(limit).unwrap_or(usize::MAX);
-    let result = if literal {
-        pattern.replacen(&input, count, regex::NoExpand(&replacement))
-    } else {
-        pattern.replacen(&input, count, replacement.as_str())
-    };
+    let plan = Template::new(replacement.as_str(), literal);
+    let result = pattern.replacen(&input, count, &plan);
     match result {
         Cow::Borrowed(_) => input,
         Cow::Owned(value) => value,
-    }
-}
-
-fn replace<'a>(
-    pattern: &Regex,
-    input: &'a [u8],
-    replacement: &[u8],
-    limit: u64,
-    literal: bool,
-) -> Cow<'a, [u8]> {
-    let count = usize::try_from(limit).unwrap_or(usize::MAX);
-    if literal {
-        pattern.replacen(input, count, NoExpand(replacement))
-    } else {
-        pattern.replacen(input, count, replacement)
     }
 }
 
@@ -76,7 +55,9 @@ pub fn rv_replace_bytes(
     literal: bool,
 ) -> TaskFuture<Arc<[u8]>> {
     Box::pin(worker(move || {
-        match replace(&pattern, &input, &replacement, limit, literal) {
+        let plan = Template::new(&*replacement, literal);
+        let count = usize::try_from(limit).unwrap_or(usize::MAX);
+        match pattern.replacen(&input, count, &plan) {
             Cow::Borrowed(_) => input,
             Cow::Owned(value) => value.into(),
         }
@@ -99,6 +80,8 @@ pub fn rv_replace_records(
             let separator = u8::try_from(separator).map_err(|_| "expected a byte delimiter")?;
             input.with_reader(|source| {
                 let mut writer = BufWriter::new(sink);
+                let plan = Template::new(&*replacement, literal);
+                let max = usize::try_from(limit).unwrap_or(usize::MAX);
                 let mut record = Vec::new();
                 let mut count = 0u64;
                 loop {
@@ -110,7 +93,7 @@ pub fn rv_replace_records(
                     if terminated {
                         record.pop();
                     }
-                    let result = replace(&pattern, &record, &replacement, limit, literal);
+                    let result = pattern.replacen(&record, max, &plan);
                     writer.write_all(&result)?;
                     if terminated {
                         writer.write_all(&[separator])?;

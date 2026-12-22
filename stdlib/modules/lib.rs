@@ -55,8 +55,10 @@ pub mod numeric;
 pub mod parallel;
 #[cfg(feature = "full")]
 pub mod syntax;
+mod regex_text;
 mod replace;
 pub mod regex {
+    pub use super::regex_text::rv_escape;
     pub use super::replace::*;
     use super::{Arc, RvList};
 

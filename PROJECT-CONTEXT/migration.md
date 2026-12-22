@@ -22,6 +22,8 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
+- `core/regex.rv` quotes literal patterns. `core/regex_template.rv` parses capture references for text, binary and streamed replacements. The host still compiles patterns and performs searches with `regex`. See [replacement templates](library.md#replacement-templates).
+
 - `core/zip_writer.rv` validates and assembles archives through `core/zip_layout.rv` and the RustV checksum and DEFLATE kernels. The SDK package now has only the runtime as a dependency. The optional `portable-zip` feature in `stdlib/modules` keeps the precompiled host library in full kits and portable kits with the package. See [ZIP output](library.md#zip-output).
 
 - `stdlib/packages/gzip` uses RustV DEFLATE, gzip framing and CRC through `stdlib/compression.rs`. Its only Cargo dependency is the SDK runtime. The native raster module reads SVGZ through the same decoder. Invalid distances fail at the first invalid reference, which can precede the old checksum error. The Rust host ZIP binding and transitive image dependencies still resolve `flate2`. See [gzip](library.md#gzip) for the reader bounds and compatibility checks.

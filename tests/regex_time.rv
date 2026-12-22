@@ -30,6 +30,22 @@ fn check(regex.Pattern pattern) -> result<unit> {
         ok(value) { return err("accepted invalid regex"); }
         err(message) {}
     }
+    let marked = regex.compile("(?P<name>a+)(?P<β>b)?")?;
+    if regex.escape("雪.+*?()|[]{}^$#&-~\\!,: ") != "雪\\.\\+\\*\\?\\(\\)\\|\\[\\]\\{\\}\\^\\$\\#\\&\\-\\~\\\\!,: " {
+        return err("literal search");
+    }
+    if regex.replace(marked, "ab a", "$$:$name:${β}:$2:${0}:$missing", 0, false) != "$:a:b:b:ab: $:a:::a:" ||
+        regex.replace(marked, "ab ab", "$1x!${1}x$01${+2}", 1, false) != "!axab ab" ||
+        regex.replace(marked, "ab", "${$1", 0, false) != "${a" ||
+        regex.replace(marked, "ab", "$18446744073709551616", 0, false) != "" ||
+        regex.replace(marked, "ab", "$name", 0, true) != "$name" {
+        return err("capture expansion");
+    }
+    let raw = regex.compile_bytes("(?-u)(?P<x>\\xff)", false, false, false)?;
+    if regex.replace_bytes(raw, hex"00ff", b"$$$x$0", 0, false) != hex"0024ffff" ||
+        regex.replace_bytes(raw, hex"ff", hex"247bff24317d", 0, false) != hex"247bffff7d" {
+        return err("binary capture expansion");
+    }
     if time.format_rfc3339(0)? != "1970-01-01T00:00:00.000Z" ||
        time.parse_rfc3339("1970-01-01T01:00:00.123456+01:00")? != 123 {
         return err("epoch or offset conversion");

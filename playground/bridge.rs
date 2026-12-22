@@ -846,6 +846,7 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
             settings::rv_set_text(handle!(a, Document), handle!(b, Query), text(c)?).await?,
         )),
         "toml.parse" => save(Object::Json(Arc::new(settings::rv_parse(text(a)?).await?))),
+        "regex.escape" => Ok(json!(crate::regex_text::rv_escape(text(a)?).await)),
         "url.segment" => Ok(json!(crate::ip::rv_segment(text(a)?).await)),
         "url.decode_segment" => Ok(json!(crate::ip::rv_decode_segment(text(a)?).await?)),
         "url.ip" => Ok(json!(crate::ip::rv_ip(text(a)?).await.map(|ip| {
@@ -1203,7 +1204,6 @@ fn data(op: &str, v: &Value) -> Reply {
                     .collect::<Result<_, _>>()?,
             ))
         }
-        "regex.escape" => Ok(json!(regex::escape(string(a)?))),
         "regex.compile" => save(Object::Pattern(
             regex::RegexBuilder::new(string(a)?)
                 .size_limit(2 << 20)
@@ -1231,26 +1231,28 @@ fn data(op: &str, v: &Value) -> Reply {
         "regex.replace" => {
             let (input, replacement) = (string(b)?, string(c)?);
             let count = number(&v[4])?;
-            let literal = flag(&v[5])?;
+            let plan = crate::regex_text::Template::new(replacement, flag(&v[5])?);
             let mut output = String::new();
+            let mut append = |part: &str| {
+                if part.len() > MAX_TEXT - output.len() {
+                    return Err("regex output exceeds the playground limit".to_string());
+                }
+                output.push_str(part);
+                Ok(())
+            };
             let mut end = 0;
             for (index, cap) in pattern!().captures_iter(input).enumerate() {
                 if count != 0 && index as u64 >= count {
                     break;
                 }
                 let m = cap.get(0).ok_or("missing complete match")?;
-                output.push_str(&input[end..m.start()]);
-                if literal {
-                    output.push_str(replacement);
-                } else {
-                    cap.expand(replacement, &mut output);
-                }
-                if output.len() > MAX_TEXT {
-                    return Err("regex output exceeds the playground limit".into());
+                append(&input[end..m.start()])?;
+                for part in plan.text(&cap) {
+                    append(part)?;
                 }
                 end = m.end();
             }
-            output.push_str(&input[end..]);
+            append(&input[end..])?;
             Ok(json!(output))
         }
         _ => Err("unknown SDK call".into()),

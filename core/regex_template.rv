@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Text and binary replacements use the same capture syntax. Spans borrow
+// the original template, whose literal pieces need not be valid UTF-8.
+copy enum Piece { Literal(int, int), Name(int, int), Group(int) }
+
+fn _letter(int ch) -> bool {
+    return (ch >= 48 && ch <= 57) || (ch >= 65 && ch <= 90) ||
+        (ch >= 97 && ch <= 122) || ch == 95;
+}
+
+fn _reference(bytes data, int start, int end) -> Piece {
+    let mut pos = start;
+    if byte_at(data, pos) == 43 { pos += 1; }
+    if pos >= end { return Piece::Name(start, end); }
+    let mut value = 0;
+    while pos < end {
+        let ch = byte_at(data, pos);
+        if ch < 48 || ch > 57 { return Piece::Name(start, end); }
+        let digit = ch - 48;
+        if value > (~0 - digit) / 10 { return Piece::Name(start, end); }
+        value = value * 10 + digit;
+        pos += 1;
+    }
+    Piece::Group(value)
+}
+
+// Find the closing brace once. A missing brace or a name containing bad
+// UTF-8 leaves the dollar literal. A later reference can still be valid.
+fn _brace(bytes data, int start, int size) -> (int, int) {
+    let mut pos = start;
+    let mut last_bad = 0;
+    while pos < size && byte_at(data, pos) != 125 {
+        let (code, next) = _utf8_point(data, pos, size);
+        if code == none() { last_bad = next; }
+        pos = next;
+    }
+    (pos, last_bad)
+}
+
+fn replacement(bytes data, int size) -> list<Piece> {
+    let mut pieces = list<Piece>();
+    let mut literal = 0;
+    let mut pos = 0;
+    let mut closing = 0;
+    let mut invalid = 0;
+    while pos < size {
+        let at = pos;
+        pos += 1;
+        if byte_at(data, at) != 36 { continue; }
+        let next = byte_at(data, pos);
+        if next == 36 {
+            // A run of dollar pairs needs one span. An odd trailing
+            // dollar may still introduce a capture.
+            pos += 1;
+            while byte_at(data, pos) == 36 && byte_at(data, pos + 1) == 36 { pos += 2; }
+            push(pieces, Piece::Literal(literal, at + (pos - at) / 2));
+            literal = pos;
+            continue;
+        }
+        let braced = next == 123;
+        let mut start = pos;
+        let mut end = start;
+        if braced {
+            start += 1;
+            if closing < start {
+                let (stop, bad) = _brace(data, start, size);
+                closing = stop;
+                invalid = bad;
+            }
+            if closing == size || invalid > start { continue; }
+            end = closing;
+            pos = end + 1;
+        } else {
+            while _letter(byte_at(data, end)) { end += 1; }
+            if end == start { continue; }
+            pos = end;
+        }
+        if literal < at { push(pieces, Piece::Literal(literal, at)); }
+        push(pieces, _reference(data, start, end));
+        literal = pos;
+    }
+    if literal < size { push(pieces, Piece::Literal(literal, size)); }
+    pieces
+}

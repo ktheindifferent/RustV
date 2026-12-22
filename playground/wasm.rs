@@ -20,6 +20,8 @@ mod seeded;
 use seeded as random;
 #[path = "../stdlib/modules/ip.rs"]
 mod ip;
+#[path = "../stdlib/modules/regex_text.rs"]
+mod regex_text;
 #[path = "../stdlib/modules/math.rs"]
 mod math;
 #[path = "../native/replay_format.rs"]

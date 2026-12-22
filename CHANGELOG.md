@@ -77,6 +77,8 @@
 
 ### Changed
 
+- [Regular expressions](docs/api/regex.md#use-captures-in-a-replacement) now share RustV literal escaping and capture syntax across text, byte buffers and streamed records. A stream parses the replacement once and resets the limit for each record.
+
 - Later compiler stages and the formatter use RustV to find quoted strings inside interpolation fields. An explicit stack keeps the existing nesting limit and preserves byte offsets for diagnostics, including fields with escaped quotes.
 
 - The [ZIP writer](docs/api/zip_writer.md) validates file names, compresses data and writes ZIP and ZIP64 records in RustV. Applications and the SDK share the record layout. Packages still expose the precompiled Rust `zip` library to host programs. ZIP bytes can change across SDKs. Compare member names and contents when checking older archives.
@@ -150,6 +152,8 @@
 - The editor and `watch check --fast` reuse unrelated functions across record, trait and method edits. The editor waits 2 ms for an isolated change and still groups bursts of typing. The [benchmark tools](docs/toolchain.md#replay-editor-changes) report maximum edit latency and compare 100-file native builds.
 
 ### Fixed
+
+- The playground checks its 128 KiB output limit before copying each part of a regex replacement, including the unchanged suffix.
 
 - The RustV type checker returns an unknown type for an out-of-range callback input even at the largest integer index. This matches the bootstrap checker and avoids an overflow when excluding the result slot.
 
