@@ -20,6 +20,11 @@ It checks names before relations and each child before its next sibling.
 Run `python3 tests/sdk_cli.py` and `python3 tests/docs.py` to compare
 diagnostics across consumers in `tests/cli_builders.rv`.
 
+`cli.Matches` in `core/cli.rv` is an opaque RustV record. Its typed lists
+retain source order and native paths. Track explicit presence separately
+from defaults. The child list contains at most one canonical name and its
+matches. Keep the byte-preserving path check in `tests/sdk_cli.rv`.
+
 `core/cli_completion.rv` assigns IDs to commands and value menus. The
 four renderers for five shells quote data separately from script syntax.
 Keep the same order for `cli.rv` then sorted `cli_*.rv` in both SDK builds

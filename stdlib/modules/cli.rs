@@ -6,8 +6,8 @@ use clap::{
     parser::ValueSource,
     Arg, ArgAction, ColorChoice,
 };
-use rustv_std::{prelude::TaskFuture, worker, RvList};
-use std::{io::Write, path::PathBuf, sync::Arc};
+use rustv_std::{prelude::TaskFuture, worker, RvList, RvMap};
+use std::{io::Write, path::PathBuf};
 
 #[allow(
     dead_code,
@@ -24,14 +24,15 @@ mod definitions {
 }
 use definitions::rv__Kind as Kind;
 pub use definitions::{
-    rv_after_help, rv_alias, rv_allow_hyphen, rv_alphabetical, rv_author, rv_choice_alias,
-    rv_choices, rv_command, rv_command_alias, rv_completion, rv_conflicts, rv_count,
-    rv_default_value, rv_describe_choices, rv_display_name, rv_file, rv_fixed_width, rv_flag,
-    rv_help_template, rv_help_width, rv_hidden, rv_hidden_command, rv_hide_choices,
-    rv_hide_default, rv_ignore_case, rv_long_about, rv_manpage, rv_nonzero, rv_number, rv_operand,
-    rv_overrides, rv_path_hint, rv_positional, rv_range, rv_repeat, rv_require_command,
-    rv_required, rv_required_unless, rv_requires, rv_short_only, rv_subcommand, rv_summary,
-    rv_value, rv_visible_alias,
+    rv_after_help, rv_alias, rv_allow_hyphen, rv_alphabetical, rv_author, rv_child,
+    rv_choice_alias, rv_choices, rv_command, rv_command_alias, rv_completion, rv_conflicts,
+    rv_count, rv_default_value, rv_describe_choices, rv_display_name, rv_file, rv_fixed_width,
+    rv_flag, rv_get, rv_get_int, rv_get_path, rv_has, rv_help_template, rv_help_width, rv_hidden,
+    rv_hidden_command, rv_hide_choices, rv_hide_default, rv_ignore_case, rv_long_about, rv_manpage,
+    rv_nonzero, rv_number, rv_numbers, rv_occurrences, rv_operand, rv_overrides, rv_path_hint,
+    rv_paths, rv_positional, rv_range, rv_repeat, rv_require_command, rv_required,
+    rv_required_unless, rv_requires, rv_selected, rv_short_only, rv_subcommand, rv_summary,
+    rv_value, rv_values, rv_visible_alias,
 };
 pub type Argument = definitions::rv_Argument;
 pub type Command = definitions::rv_Command;
@@ -220,7 +221,7 @@ impl Command {
     }
 }
 
-pub type Matches = Arc<clap::ArgMatches>;
+pub type Matches = definitions::rv_Matches;
 
 #[derive(Clone)]
 pub struct Diagnostic {
@@ -243,7 +244,7 @@ async fn parse(
         })?;
     spec.build()
         .try_get_matches_from(std::iter::once(PathBuf::from(name)).chain(argv))
-        .map(Arc::new)
+        .map(|parsed| snapshot(&parsed))
         .map_err(|err| Diagnostic {
             p_status: err.exit_code() as u64,
             p_stderr: err.use_stderr(),
@@ -292,38 +293,7 @@ pub fn rv_report(diagnostic: Diagnostic) -> TaskFuture<u64> {
     }))
 }
 
-pub async fn rv_has(matches: Matches, name: String) -> bool {
-    matches.try_contains_id(&name).unwrap_or(false)
-        && matches.value_source(&name) == Some(ValueSource::CommandLine)
-}
-
-pub async fn rv_get(matches: Matches, name: String) -> Option<String> {
-    matches.try_get_one::<String>(&name).ok().flatten().cloned()
-}
-
-pub async fn rv_get_int(matches: Matches, name: String) -> Option<u64> {
-    matches.try_get_one::<u64>(&name).ok().flatten().copied()
-}
-
-pub async fn rv_get_path(matches: Matches, name: String) -> Option<PathBuf> {
-    matches
-        .try_get_one::<PathBuf>(&name)
-        .ok()
-        .flatten()
-        .cloned()
-}
-
-pub async fn rv_occurrences(matches: Matches, name: String) -> u64 {
-    matches
-        .try_get_one::<u8>(&name)
-        .ok()
-        .flatten()
-        .copied()
-        .unwrap_or(0)
-        .into()
-}
-
-fn many<T: Clone + Send + Sync + 'static>(matches: &Matches, name: &str) -> RvList<T> {
+fn many<T: Clone + Send + Sync + 'static>(matches: &clap::ArgMatches, name: &str) -> RvList<T> {
     let values = matches
         .try_get_many::<T>(name)
         .ok()
@@ -334,25 +304,34 @@ fn many<T: Clone + Send + Sync + 'static>(matches: &Matches, name: &str) -> RvLi
     RvList::new(values.collect())
 }
 
-pub async fn rv_values(matches: Matches, name: String) -> RvList<String> {
-    many(&matches, &name)
-}
-
-pub async fn rv_numbers(matches: Matches, name: String) -> RvList<u64> {
-    many(&matches, &name)
-}
-
-pub async fn rv_paths(matches: Matches, name: String) -> RvList<PathBuf> {
-    many(&matches, &name)
-}
-
-pub async fn rv_selected(matches: Matches) -> Option<String> {
-    matches.subcommand_name().map(str::to_owned)
-}
-
-pub async fn rv_child(matches: Matches, name: String) -> Option<Matches> {
-    matches
+// Copy out the typed values once. No parser handles or borrowed strings
+// cross the SDK boundary, including in nested matches.
+fn snapshot(parsed: &clap::ArgMatches) -> Matches {
+    let mut entries = RvMap::new();
+    for id in parsed.ids() {
+        let name = id.as_str();
+        let value = definitions::rv__Value {
+            p_supplied: parsed.value_source(name) == Some(ValueSource::CommandLine),
+            p_count: parsed
+                .try_get_one::<u8>(name)
+                .ok()
+                .flatten()
+                .copied()
+                .unwrap_or(0)
+                .into(),
+            p_strings: many(parsed, name),
+            p_numbers: many(parsed, name),
+            p_files: many(parsed, name),
+        };
+        entries.insert(name.to_owned(), value);
+    }
+    let children = parsed
         .subcommand()
-        .filter(|(id, _)| *id == name)
-        .map(|(_, child)| Arc::new(child.clone()))
+        .map(|(name, child)| (name.to_owned(), snapshot(child)))
+        .into_iter()
+        .collect();
+    Matches {
+        p_entries: entries,
+        p_children: RvList::new(children),
+    }
 }

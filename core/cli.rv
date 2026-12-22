@@ -223,3 +223,49 @@ fn completion(Command spec, text shell) -> result<text> {
     if shell == "fish" { return ok(_fish(spec.name, data)); }
     ok(_bourne(spec.name, data, shell == "zsh"))
 }
+
+// A default has a value but no command-line occurrence. Keep native paths
+// separate from text and retain only the canonical name of a selected child.
+struct _Value(bool supplied, int count, list<text> strings, list<int> numbers, list<path> files);
+struct Matches(private map<text, _Value> entries, private list<(text, Matches)> children);
+
+fn has(Matches matches, text name) -> bool {
+    if let some(value) = map_get(matches.entries, name) { return value.supplied; }
+    false
+}
+
+fn occurrences(Matches matches, text name) -> int {
+    if let some(value) = map_get(matches.entries, name) { return value.count; }
+    0
+}
+
+fn values(Matches matches, text name) -> list<text> {
+    if let some(value) = map_get(matches.entries, name) { return value.strings; }
+    list<text>()
+}
+
+fn numbers(Matches matches, text name) -> list<int> {
+    if let some(value) = map_get(matches.entries, name) { return value.numbers; }
+    list<int>()
+}
+
+fn paths(Matches matches, text name) -> list<path> {
+    if let some(value) = map_get(matches.entries, name) { return value.files; }
+    list<path>()
+}
+
+fn get(Matches matches, text name) -> option<text> { list_first(values(matches, name)) }
+fn get_int(Matches matches, text name) -> option<int> { list_first(numbers(matches, name)) }
+fn get_path(Matches matches, text name) -> option<path> { list_first(paths(matches, name)) }
+
+fn selected(Matches matches) -> option<text> {
+    if let some((name, _)) = list_first(matches.children) { return some(name); }
+    none()
+}
+
+fn child(Matches matches, text name) -> option<Matches> {
+    if let some((chosen, sub)) = list_first(matches.children) {
+        if chosen == name { return some(sub); }
+    }
+    none()
+}

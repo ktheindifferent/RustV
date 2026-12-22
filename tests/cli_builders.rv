@@ -86,7 +86,33 @@ fn validation() -> result<unit> {
     ok(())
 }
 
+fn readers() -> result<unit> {
+    let fallback = cli.default_value(cli.value("mode", "m", "NAME", ""), "local");
+    let child = cli.command("run", "", "", [
+        fallback, cli.count("detail", "d", ""), cli.repeat(cli.number("job", "j", "N", "")),
+        cli.repeat(cli.value("label", "l", "TEXT", "")), cli.repeat(cli.operand("file", "FILE", ""))
+    ]);
+    let app = cli.subcommand(cli.command("tasks", "", "", list<cli.Argument>()), cli.command_alias(child, "go"));
+    let ok(parsed) = cli.parse(app, [path("go"), path("-dd"), path("-j2"), path("-j3"),
+        path("-lred"), path("--label=blue"), path("read me"), path("log")]) else { return err("readers"); };
+    if cli.selected(parsed) != some("run") || cli.has(parsed, "detail") { return err("selection"); }
+    if let some(old) = cli.child(parsed, "go") { return err("alias is not a selected name"); }
+    let some(found) = cli.child(parsed, "run") else { return err("child not found"); };
+    if cli.has(found, "mode") || cli.get(found, "mode") != some("local") { return err("default"); }
+    if !cli.has(found, "detail") || cli.occurrences(found, "detail") != 2 { return err("count"); }
+    if cli.get_int(found, "job") != some(2) || cli.numbers(found, "job") != [2, 3] { return err("numbers"); }
+    if cli.get(found, "label") != some("red") || cli.values(found, "label") != ["red", "blue"] { return err("text"); }
+    if cli.get_path(found, "file") != some(path("read me")) ||
+        cli.paths(found, "file") != [path("read me"), path("log")] { return err("paths"); }
+    if cli.get(found, "job") != none() || cli.get_int(found, "file") != none() ||
+        cli.occurrences(found, "job") != 0 || list_len(cli.paths(found, "missing")) != 0 {
+        return err("wrong reader");
+    }
+    ok(())
+}
+
 fn main() -> result<unit> {
+    readers()?;
     validation()?;
     scripts()?;
     manual()?;
