@@ -822,6 +822,10 @@ pub(super) fn request(
                         return Ok("null".into());
                     };
                     let mut text = item.signature.clone();
+                    if let Some(targets) = super::super::capabilities::describe(&name) {
+                        text.push_str("\n\n");
+                        text.push_str(&targets);
+                    }
                     if !item.summary.is_empty() {
                         text.push_str("\n\n");
                         text.push_str(&item.summary);

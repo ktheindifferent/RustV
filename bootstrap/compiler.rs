@@ -2,6 +2,8 @@
 mod abi;
 mod assets;
 mod constants;
+#[cfg_attr(target_arch = "wasm32", allow(dead_code, unused_imports))]
+mod capabilities;
 mod lengths;
 mod record_rules;
 mod declarations;
@@ -333,6 +335,7 @@ struct Libraries {
     coverage: Option<test_coverage::Coverage>,
     assets: assets::Assets,
     playground: Option<PlaygroundCalls>,
+    target: Option<capabilities::Target>,
     compiled_web: bool,
     synchronous: bool,
     inline: bool,
@@ -556,7 +559,7 @@ fn compile_units<S: AsRef<str>>(
     let native = libraries.playground.as_ref().map(|calls| &calls.native_core);
     let mut errors = Vec::new();
     for ((input, source), pending) in sources.iter().zip(checks) {
-        declarations.validate(pending, native, |offset, message| {
+        declarations.validate(pending, native, libraries.target, |offset, message| {
             errors.push(source_error(report, input, source.as_ref(), offset, message));
             errors.len() < limit
         });
@@ -632,6 +635,7 @@ fn compile_file(
         probes: None,
         assets: std::mem::take(&mut libraries.assets),
         playground: libraries.playground.take(),
+        target: libraries.target,
         asset_source: libraries.abi.is_none().then(|| input.to_owned()),
         compiled_web: libraries.compiled_web,
         synchronous: libraries.synchronous,
@@ -673,6 +677,17 @@ fn compile_file(
         {
             return Err(parse_error(&parser, "native libraries support use std math and use native".into()));
         }
+        if let Some(target) = libraries.target {
+            let restriction = match kind.as_str() {
+                "rust" => target.check("feature", "cargo"),
+                "lantern" if parser.at("engine") => target.check("module", "engine"),
+                "lantern" | "native" | "host" => target.check("module", &kind),
+                _ => None,
+            };
+            if let Some(message) = restriction {
+                return Err(parse_error(&parser, message));
+            }
+        }
         let mut imported = kind.clone();
         match kind.as_str() {
             "native" if libraries.synchronous => {
@@ -705,6 +720,9 @@ fn compile_file(
             "std" | "rust" | "sdk" => {
                 let module = parser.name().map_err(|e| parse_error(&parser, e))?;
                 imported = module.clone();
+                if let Some(message) = libraries.target.and_then(|target| target.check(&kind, &module)) {
+                    return Err(parse_error(&parser, message));
+                }
                 if libraries.synchronous && (kind != "std" || !synchronous::supports(&module)) {
                     return Err(parse_error(&parser, format!(
                         "cannot embed `use {kind} {module};`\n  = synchronous modules support a subset of std, \
@@ -1042,8 +1060,8 @@ fn compile_command(
         launch::help();
         println!("\nWatch and share\n  {}\n  rustv play [PROJECT] [--no-open] [--once] [--port N] [--native | --compiled | --tests]\n  rustv package [PROJECT] [--native | --compiled] [-o OUTPUT]", watch::USAGE);
         println!("  {}", library::USAGE);
-        println!("\nDevelopment SDK\n  rustv doctor [--quick]\n  rustv lsp [--stdio]\n  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]\n  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path] [--lantern]");
-        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv types [--json] [--locked] [PROJECT | SOURCE...]\n  rustv tree [--json] [--locked] [PROJECT]\n  rustv check | test | lock | tree | sources --workspace [--package NAME] [DIRECTORY]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv doc [--private] [--json] [--check] [--locked] [--stdout | -o FILE] [PROJECT | SOURCE...]\n  rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]\n  rustv fix [--check | --dry-run] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--virtual-time] [--record-time FILE | --replay-time FILE [--repeat N]] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--min-branch-coverage PERCENT] [--bench [--iterations N]]\n  rustv bench [PROJECT] [--filter TEXT] [--iterations N] [--samples N] [--save NAME] [--compare NAME] [--history]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]\n  rustv check --fast [--json] [--lib] [--locked] [PROJECT]\n    Run RustV source checks without rustc or Cargo.\n  rustv build [-O] [--locked] [--incremental-dir DIR] [PROJECT] [-o PROGRAM]\n  rustv run [--tasks FILE] [PROJECT] [-- ARG...]\n  rustv tasks [--json] FILE\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
+        println!("\nDevelopment SDK\n  rustv doctor [--quick]\n  rustv lsp [--stdio] [--for MODE]\n  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]\n  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path] [--lantern]");
+        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv types [--json] [--locked] [PROJECT | SOURCE...]\n  rustv tree [--json] [--locked] [PROJECT]\n  rustv check | test | lock | tree | sources --workspace [--package NAME] [DIRECTORY]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv doc [--private] [--json] [--check] [--locked] [--stdout | -o FILE] [PROJECT | SOURCE...]\n  rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]\n  rustv fix [--check | --dry-run] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--virtual-time] [--record-time FILE | --replay-time FILE [--repeat N]] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--min-branch-coverage PERCENT] [--bench [--iterations N]]\n  rustv bench [PROJECT] [--filter TEXT] [--iterations N] [--samples N] [--save NAME] [--compare NAME] [--history]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]\n  rustv capabilities [--json] [NAME]\n  rustv check --fast [--for installed|full|portable|sync|web|playground] [--json] [--lib] [--locked] [PROJECT]\n    Run RustV source checks without rustc or Cargo.\n  rustv build [-O] [--locked] [--incremental-dir DIR] [PROJECT] [-o PROGRAM]\n  rustv run [--tasks FILE] [PROJECT] [-- ARG...]\n  rustv tasks [--json] FILE\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
         return Ok(());
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -1112,6 +1130,10 @@ fn compile_command(
     if args.len() == 1 && args[0] == "--version" {
         println!("rustv {}", include_str!("../VERSION").trim());
         return Ok(());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if args.first().is_some_and(|arg| arg == "capabilities") {
+        return capabilities::run(&args[1..]);
     }
     #[cfg(not(target_arch = "wasm32"))]
     if args.first().is_some_and(|arg| arg == "--modules") {
@@ -1187,24 +1209,25 @@ fn compile_command(
         if module_only {
             args.remove(args.iter().position(|arg| arg == "--lib").unwrap());
         }
+        let target = capabilities::Target::take(&mut args)?;
         let fast = args.iter().position(|arg| arg == "--fast");
         if let Some(index) = fast {
             args.remove(index);
         }
         if workspace::Group::requested(&args[1..]) {
-            return workspace::Group::load(&args[1..])?.check(fast.is_some(), module_only, cache_dir);
+            return workspace::Group::load(&args[1..])?.check(fast.is_some() || target.is_some(), module_only, cache_dir, target);
         }
         if args[1..].iter().any(|arg| arg != "--locked" && arg.as_encoded_bytes().starts_with(b"-")) {
             return Err("usage: rustv1 check [--fast] [--lib] [--locked] [--incremental-dir DIR] PROJECT".into());
         }
         let mut sources = args.split_off(1);
         project = workspace::expand(&mut sources, None)?;
-        if fast.is_some() {
+        if fast.is_some() || target.is_some() {
             if cache_dir.is_some() {
                 return Err("--incremental-dir applies to full checks. Omit it for --fast".into());
             }
             let ownership = project.map(|p| p.packages).unwrap_or_default();
-            return frontend::source_check(&sources, module_only, buffers.map(|b| &b.files), None, &ownership);
+            return frontend::source_check(&sources, module_only, buffers.map(|b| &b.files), None, &ownership, target);
         }
         args.extend(sources);
         // Keep metadata out of the source directory, even when rustc fails.
@@ -1346,6 +1369,12 @@ fn compile_command(
                 .map(Path::to_owned)
         });
         libraries.incremental_project = project.map(|root| root.canonicalize().unwrap_or(root));
+    }
+    #[cfg(portable_sdk)]
+    if application && !synchronous {
+        // The requested packs can be external to the running SDK. Check
+        // portable restrictions here, then validate components per pack.
+        libraries.target = Some(capabilities::Target::portable_build());
     }
     libraries.test_harness = harness.is_some();
     // Emitted modules can be used with a separate host. Only executable

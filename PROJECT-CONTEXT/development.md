@@ -18,7 +18,7 @@ after SDK changes. Publication remains a separate decision.
 | 2 | Detailed system errors and discarded results | `tests/detailed_errors.py` |
 | 3 | Shared deadlines and cancellation | `tests/task_deadlines.py`, `tests/io_scopes.py` |
 | 4 | Native failure locations, callers and spawn sites | `tests/runtime_sites.py` |
-| 5 | Planned shared target guidance | Check calls, features and installed components |
+| 5 | Shared CLI, LSP and manual target checks | `tests/capabilities.py`, `tests/portable_sdk.py`, `tests/targets.cjs` |
 | 6 | [Initial six-host upgrade run](https://github.com/ktheindifferent/RustV/actions/runs/50895095784) succeeded. Repeat with the finished SDK | `tests/language_sdk.py`, `tests/installers.py` |
 | 7 | Versioned offline library ZIPs | `tests/library_archive.py` |
 | 8 | Incremental record and trait checks | `tests/edit_sessions.py` and benchmarks below |

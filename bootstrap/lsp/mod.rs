@@ -134,7 +134,7 @@ fn feature(
     features::request(method, params, doc, &index, api, hints)
 }
 
-fn serve() -> Result<()> {
+fn serve(target: Option<super::capabilities::Target>) -> Result<()> {
     let mut input = std::io::stdin().lock();
     let mut open = Buffers::new();
     let mut initialized = false;
@@ -142,7 +142,7 @@ fn serve() -> Result<()> {
     let mut shutdown = false;
     let mut catalog = None;
     let mut hints = hints::Hints::default();
-    let checker = check::Checker::start()?;
+    let checker = check::Checker::start(target)?;
     while let Some(data) = protocol::read(&mut input)? {
         let Ok(request) = json::parse(&data) else {
             error("null", -32700, "Parse error")?;
@@ -247,12 +247,14 @@ fn serve() -> Result<()> {
 }
 
 pub(super) fn run(args: &[OsString]) -> Result<()> {
-    match args {
-        [option] if option == "--check-stream" => check::stream(),
+    let mut args = args.to_vec();
+    let target = super::capabilities::Target::take(&mut args)?;
+    match args.as_slice() {
+        [option] if option == "--check-stream" => check::stream(target),
         [option] if option == "--check-snapshot" => check::snapshot(false),
         [option] if option == "--types-snapshot" => check::snapshot(true),
-        [option] if option == "--stdio" => serve(),
-        [] => serve(),
-        _ => Err("usage: rustv lsp [--stdio]".into()),
+        [option] if option == "--stdio" => serve(target),
+        [] => serve(target),
+        _ => Err("usage: rustv lsp [--stdio] [--for installed|full|portable|sync|web|playground]".into()),
     }
 }

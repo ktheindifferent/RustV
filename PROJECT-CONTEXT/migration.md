@@ -8,6 +8,8 @@ After `make build/vendor.toml`, run `python3 tools/stdlib_progress.py`. Use `--j
 
 For the compiler run `make build/rustv2 && python3 tools/bootstrap_report.py`. The report checks generated code across stages. Compiler logic in `bootstrap/*.rs` still runs in later stages, so identical output alone does not establish self-hosting. Keep the seed independent of generated code. Place replacements in `compiler/*.rv`, invoke them under `cfg(rv_scanner)` and check failure diagnostics and successful output against the seed. The shared runtime path validator in `compiler/embedded.rv` has a seed in `bootstrap/synchronous.rs` and coverage in `tests/shared_sync.py`.
 
+The compiler checks target support in `compiler/targets.rv` with a Rust seed in `bootstrap/capabilities.rs`. The host reads installed pack metadata and builds diagnostic text. `python3 tests/capabilities.py` compares all three stages without an SDK.
+
 ## Standard library ports
 
 - `core/encoding.rv` implements hexadecimal text, integer formatting and strict padded Base64. Preserve invalid symbol offsets, padding priority and the final unused bits check. The native SDK, compiled WebAssembly and playground use that source. The standalone harness in `tests/encoding_core.py` uses a host oracle and a public RustV client. BSON still uses both crates transitively. The `hex` package remains a precompiled SDK binding.

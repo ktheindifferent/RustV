@@ -13,13 +13,15 @@ class Client {
         return value;
     }
 
-    constructor(executable, log, notify) {
+    constructor(executable, log, notify, target = "") {
         this.next = 0;
         this.pending = new Map();
         this.buffer = Buffer.alloc(0);
         this.log = log;
         this.notify = notify;
-        this.child = spawn(Client.executable(executable), ['lsp', '--stdio'], {
+        const args = ['lsp', '--stdio'];
+        if (target) args.push('--for', target);
+        this.child = spawn(Client.executable(executable), args, {
             windowsHide: true, cwd: os.homedir(), stdio: 'pipe',
         });
         this.child.stdout.on('data', bytes => {

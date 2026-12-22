@@ -66,6 +66,16 @@ def check_profile(driver, packs, work, env):
     profiles = json.loads(subprocess.check_output([driver, "--modules", "--json"], cwd=work, env=env,
                                                   text=True, timeout=30))
     assert profiles["native"] == sorted(modules)
+    table = json.loads(subprocess.check_output([driver, "capabilities", "--json"], cwd=work,
+                                               env=env, text=True, timeout=30))
+    assert table["profile"] == "portable"
+    assert modules == {row["name"] for row in table["entries"] if row["kind"] == "std" and row["installed"]}
+    source = work / "unavailable.rv"
+    source.write_text("use std http;\nfn main() {}\n", encoding="utf-8")
+    for args in (["check", "--for", "installed", source], ["build", source, "-o", work / "unavailable"]):
+        error = subprocess.run([driver, *args], cwd=work, env=env, capture_output=True, text=True, timeout=30)
+        assert error.returncode and "unavailable.rv:1:9: std http" in error.stderr, error
+        assert "full SDK" in error.stderr, error
     for mode, key in (("--sync", "synchronous"), ("--web", "compiledWeb")):
         actual = subprocess.check_output([driver, "--modules", mode], cwd=work, env=env, text=True, timeout=30)
         assert actual.splitlines() == profiles[key] and "binary" in profiles[key], (mode, actual)

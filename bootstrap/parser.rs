@@ -490,6 +490,7 @@ pub(super) struct Parser {
     pub(super) probes: Option<(usize, Vec<Probe>)>,
     pub(super) assets: super::assets::Assets,
     pub(super) playground: Option<super::PlaygroundCalls>,
+    pub(super) target: Option<super::capabilities::Target>,
     pub(super) asset_source: Option<std::path::PathBuf>,
     pub(super) compiled_web: bool,
     pub(super) synchronous: bool,
@@ -705,7 +706,22 @@ impl Parser {
         super::spelling::unknown(kind, name, imports.map(String::as_str))
     }
 
+    fn check_feature(&self, feature: &str) -> Result<()> {
+        match self.target.and_then(|target| target.check("feature", feature)) {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
     fn restricted_item(&self, module: &str, item: &str) -> Option<String> {
+        if (self.synchronous || self.compiled_web) && module == "stats" && operations::native_statistics(item) {
+            return Some(format!("stats.{item} requires the native table runtime\n  = Use `rustv build` with a native SDK."));
+        }
+        if let Some(target) = self.target {
+            if let Some(message) = target.check("call", &format!("{module}.{item}")) {
+                return Some(message);
+            }
+        }
         if self.synchronous {
             match module {
                 "url" if !matches!(item, "ip" | "Ip") => {
@@ -716,9 +732,6 @@ impl Parser {
                 }
                 _ => {}
             }
-        }
-        if (self.synchronous || self.compiled_web) && module == "stats" && operations::native_statistics(item) {
-            return Some(format!("stats.{item} requires the native table runtime"));
         }
         None
     }
@@ -1594,6 +1607,11 @@ impl Parser {
         };
         let lantern_name = target.trim_start_matches("lantern::rv_");
         if self.synchronous {
+            if matches!(target, "rv_sleep" | "rv_await_rust") {
+                if let Some(message) = self.target.and_then(|t| t.check("call", &target[3..])) {
+                    return Err(message);
+                }
+            }
             match target {
                 "rv_await_rust" => return Err("await_rust needs the async runtime".into()),
                 "rv_sleep" => return Err("sleep needs the async runtime".into()),
@@ -2745,6 +2763,7 @@ impl Parser {
                 out.push_str(&self.declarations.constants[&name].declaration(&name));
             } else if self.at("host") {
                 self.discard()?;
+                self.check_feature("host-functions")?;
                 if !host_declarations {
                     return Err("host fn requires an embedded module. Use check --fast --lib, emit-sync, emit-module or a Rust host".into());
                 }
@@ -2765,6 +2784,7 @@ impl Parser {
                 || (self.at("csv") && self.standard.contains("csv"))
             {
                 let format = self.take()?;
+                self.check_feature(if format == "csv" { "csv-records" } else { "json-records" })?;
                 out.push_str(&self.record(Some(&format), None, DataProperties::default())?);
             } else {
                 let export = self.at("export");
@@ -3375,6 +3395,10 @@ impl Parser {
                 }
             }
             v_Spawn => {
+                if let Err(message) = self.check_feature("spawn") {
+                    self.discard()?;
+                    return Err(message);
+                }
                 if self.playground.is_some() {
                     self.discard()?;
                     return Err("spawn requires the native scheduler".into());

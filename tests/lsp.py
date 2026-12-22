@@ -189,7 +189,7 @@ fn bonus() -> int { return 2; }
         assert hint["activeParameter"] == 1 and hint["signatures"][0]["parameters"] == [
             {"label": "list<T> items"}, {"label": "fn(T) -> U transform"}], hint
         if manual is not None:
-            assert hover == signature + description, hover
+            assert hover == signature + "\n\nTargets include full, portable, sync, web, playground" + description, hover
             sample = """use std iter as it;
 use std http as h;
 use sdk gzip;

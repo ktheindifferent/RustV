@@ -13,7 +13,7 @@ const projectTargets = (() => {
         for (const [name, data] of assets) {
             if (name.endsWith(".rv")) sources.push([name, decoder.decode(data)]);
         }
-        const calls = new Map(), blockers = new Map();
+        const calls = new Map(), blockers = new Map(), features = new Set();
         const full = new Set(), graphics = new Set(), excluded = new Set();
         const packages = new Set(), crates = new Set();
         let main = false, native = false, host = false, engine = false, testCount = 0, testFiles = 0;
@@ -32,6 +32,25 @@ const projectTargets = (() => {
                 const {start, end} = site;
                 const line = text.slice(0, start).split("\n").length;
                 group.set(key, {file, start, end, line, label, api});
+            }
+            const language = [
+                ["fixed-arrays", /\barray\s*(?=[<[])/g],
+                ["const-lengths", /(?:<|,)\s*const\s+\w+/g],
+                ["spawn", /\bspawn\b/g],
+                ["json-records", /\bjson\s+(?:sparse\s+)?struct\b/g],
+                ["csv-records", /\bcsv\s+struct\b/g],
+                ["host-functions", /\bhost\s+fn\b/g],
+            ];
+            for (const [key, pattern] of language) {
+                const found = pattern.exec(declarations.program);
+                if (!found) continue;
+                const modes = profiles.features[key];
+                features.add(key);
+                if (!modes.includes("web")) excluded.add(key);
+                if (!modes.includes("playground")) {
+                    const start = found.index;
+                    record(blockers, key, {start, end: start + found[0].length}, key);
+                }
             }
             for (const item of declarations.imports) {
                 const {kind, name} = item;
@@ -56,7 +75,7 @@ const projectTargets = (() => {
                 const {name} = site, entry = entries.get(name);
                 record(calls, name, site, name, name);
                 if (entry.platform === "standard") standard(entry.module);
-                if (entry.module === "io" && !entry.browser) excluded.add(name);
+                if (!entry.targets.includes("web") && !excluded.has(entry.module)) excluded.add(name);
                 if (profiles.fullCalls.includes(name)) full.add(name);
                 if (entry.module === "lantern") {
                     graphics.add("lantern");
@@ -70,7 +89,7 @@ const projectTargets = (() => {
         }
         const drawing = ["lantern.run", "lantern.sketch", "lantern.frame"].some(name => calls.has(name));
         const playable = main && drawing && !blockers.size;
-        return {files: sources.length, calls, blockers, full, graphics, excluded, packages,
+        return {files: sources.length, calls, blockers, features, full, graphics, excluded, packages,
             crates, main, native, host, engine, drawing, playable, testCount, testFiles};
     }
 
@@ -128,14 +147,15 @@ function targetControls(read, select, tests, discoverTests) {
 
     function browser(report) {
         const {calls, blockers, drawing, excluded, playable} = report;
-        if (blockers.size) return 'These imports or calls need a native toolchain. Choose a file to select the source.';
+        if (blockers.size) return 'The playground cannot run the listed imports, calls or language features. Choose a file to select the source.';
         if (report.testCount && !report.main) return 'Choose <strong>Run tests</strong> to check this library without a main function.';
-        if (!calls.size) return 'No calls from the API index found yet. Press Run to check the program.';
+        if (!calls.size && !report.features.size) return 'No calls from the API index found yet. Press Run to check the program.';
         let text = 'The playground supports the listed calls. Press Run to try this code.';
+        if (report.features.has("fixed-arrays")) text += ' Fixed arrays are supported.';
+        if (excluded.size) text += ' The compiled Web SDK omits ' + list(excluded) + '.';
         if (playable) {
             text += ' Choose <a href="#guide/lantern-web/save-a-game-in-the-playground">HTML</a> after a successful run.';
-            if (excluded.size) text += ' The compiled Web SDK omits ' + list(excluded) + '.';
-            else text += ' For compiled WebAssembly, check the <a href="#guide/lantern-web/what-runs-in-a-compiled-game">Web SDK limits</a>.';
+            if (!excluded.size) text += ' For compiled WebAssembly, check the <a href="#guide/lantern-web/what-runs-in-a-compiled-game">Web SDK limits</a>.';
         } else if (drawing) text += ' Add a main function before exporting.';
         else if (report.main) text += ' Choose <a href="#guide/cli/export-a-console-program">HTML</a> after a successful run to save an offline console.';
         return text;
