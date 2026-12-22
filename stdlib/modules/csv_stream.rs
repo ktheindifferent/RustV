@@ -2,7 +2,7 @@
 //! Buffered binary-safe CSV I/O and csv-index random access. The shared
 //! handles serialize operations, and all device access runs off the executor.
 use crate::csv_format::{codec, from_rows, Dialect, Row, Rows};
-use crate::csv_typed::{check_header, decode_record, write_header, Record};
+use crate::csv_typed::{check_header, column_names, decode_record, Record};
 use crate::io::{rv_commit, rv_stage, rv_stdout, Writer};
 use ::csv::ByteRecord;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
@@ -424,9 +424,18 @@ enum Layout {
 }
 
 struct Encoder {
-    writer: ::csv::Writer<Sink>,
+    writer: BufWriter<Sink>,
+    format: codec::rv__Encoder,
     headers: bool,
     layout: Option<Layout>,
+}
+
+impl Encoder {
+    fn row(&mut self, fields: Fields) -> Result<(), String> {
+        let (format, line) = codec::rv__append(self.format, fields)?;
+        self.format = format;
+        self.writer.write_all(&line).map_err(|e| e.to_string())
+    }
 }
 
 #[derive(Clone)]
@@ -434,15 +443,16 @@ pub struct Output(Arc<Mutex<Option<Encoder>>>);
 
 pub fn rv_writer(file: Option<PathBuf>, dialect: Dialect) -> TaskFuture<Result<Output, String>> {
     Box::pin(async move {
-        let mut spec = dialect.writer()?;
-        spec.has_headers(false);
+        let headers = dialect.p_headers;
+        let format = codec::rv__encoder(dialect)?;
         let writer = match file {
             Some(p) => rv_stage(p).await?,
             None => rv_stdout().await,
         };
         Ok(Output(Arc::new(Mutex::new(Some(Encoder {
-            writer: spec.from_writer(Sink(writer)),
-            headers: dialect.p_headers,
+            writer: BufWriter::with_capacity(32768, Sink(writer)),
+            format,
+            headers,
             layout: None,
         })))))
     })
@@ -452,7 +462,7 @@ impl Output {
     fn with(
         self,
         layout: Layout,
-        write: impl FnOnce(&mut ::csv::Writer<Sink>, bool) -> Result<(), String> + Send + 'static,
+        write: impl FnOnce(&mut Encoder, bool) -> Result<(), String> + Send + 'static,
     ) -> TaskFuture<Result<(), String>> {
         Box::pin(worker(move || {
             let mut state = self.0.lock().map_err(|e| e.to_string())?;
@@ -461,7 +471,7 @@ impl Output {
                 Some(existing) if existing != layout => {
                     Err("cannot change the CSV output schema".into())
                 }
-                previous => write(&mut encoder.writer, previous.is_none() && encoder.headers),
+                previous => write(encoder, previous.is_none() && encoder.headers),
             };
             if result.is_err() {
                 // Retire every alias after a failed write. No partial staged
@@ -475,24 +485,23 @@ impl Output {
 
 fn write_rows(output: Output, rows: Rows) -> TaskFuture<Result<(), String>> {
     output.with(Layout::Raw, move |writer, _| {
-        for row in rows.elements() {
-            writer
-                .write_record(row.elements())
-                .map_err(|e| e.to_string())?;
+        for row in rows.into_vec() {
+            writer.row(Fields::new(row.into_vec()))?;
         }
         Ok(())
     })
 }
 
-pub fn rv_write_record<T: Record + serde::Serialize + Send + 'static>(
+pub fn rv_write_record<T: Record + Send + 'static>(
     output: Output,
     record: T,
 ) -> TaskFuture<Result<(), String>> {
     output.with(Layout::Typed(TypeId::of::<T>()), move |writer, header| {
         if header {
-            write_header::<T, _>(writer)?;
+            let names = codec::RvList::new(column_names::<T>());
+            writer.row(codec::rv__labels(names))?;
         }
-        writer.serialize(record).map_err(|e| e.to_string())
+        writer.row(Fields::new(record.csv_fields()))
     })
 }
 

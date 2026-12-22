@@ -1,49 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Fixed-column records for native streams and in-memory WebAssembly programs.
 use crate::csv_format::{codec, rv_dialect, Dialect};
-use ::csv::{ByteRecord, DeserializeErrorKind, ErrorKind, QuoteStyle, Terminator, WriterBuilder};
+use ::csv::{ByteRecord, DeserializeErrorKind, ErrorKind};
 use rustv_std::RvList;
-use serde::{de::DeserializeOwned, Serialize};
+use serde::de::DeserializeOwned;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-fn byte(value: u64) -> Result<u8, String> {
-    value
-        .try_into()
-        .map_err(|_| format!("CSV control byte {value} exceeds 255"))
-}
-
-impl Dialect {
-    pub(crate) fn writer(&self) -> Result<WriterBuilder, String> {
-        let style = match self.p_quote_style.as_str() {
-            "necessary" => QuoteStyle::Necessary,
-            "always" => QuoteStyle::Always,
-            "never" => QuoteStyle::Never,
-            "non_numeric" => QuoteStyle::NonNumeric,
-            _ => return Err("unknown CSV quote style".into()),
-        };
-        let terminator = match self.p_record_end {
-            Some(end) => Terminator::Any(byte(end)?),
-            None if self.p_crlf => Terminator::CRLF,
-            None => Terminator::Any(b'\n'),
-        };
-        let mut builder = WriterBuilder::new();
-        builder
-            .buffer_capacity(32768)
-            .flexible(self.p_flexible)
-            .delimiter(byte(self.p_delimiter)?)
-            .quote(byte(self.p_quote)?)
-            .quote_style(if self.p_quoting {
-                style
-            } else {
-                QuoteStyle::Never
-            })
-            .double_quote(self.p_double_quote)
-            .escape(byte(self.p_escape.unwrap_or(92))?)
-            .terminator(terminator);
-        Ok(builder)
-    }
-}
+/// One field per column, produced by a compiler-generated record adapter.
+pub type Encoded = Vec<Arc<[u8]>>;
 
 /// A header name and whether its field is optional, in declaration order.
 pub trait Record {
@@ -51,29 +16,56 @@ pub trait Record {
     /// Accepted input spelling and canonical output name.
     const ALIASES: &'static [(&'static str, &'static str)] = &[];
     const STRICT: bool = false;
+    fn csv_fields(&self) -> Encoded;
 }
 
 // Only a single scalar or optional scalar can occupy a column. In particular
 // a variable length sequence must never shift the following fields.
 pub trait Cell {
     const OPTIONAL: bool;
+    fn encode(&self) -> Arc<[u8]>;
 }
 
-macro_rules! cells {
-    ($($scalar:ty),*) => {$(
-        impl Cell for $scalar { const OPTIONAL: bool = false; }
-        impl Cell for Option<$scalar> { const OPTIONAL: bool = true; }
+macro_rules! cell {
+    ($scalar:ty, |$value:ident| $encode:expr) => {
+        impl Cell for $scalar {
+            const OPTIONAL: bool = false;
+            fn encode(&self) -> Arc<[u8]> {
+                let $value = self;
+                Arc::from($encode.as_bytes())
+            }
+        }
+        impl Cell for Option<$scalar> {
+            const OPTIONAL: bool = true;
+            fn encode(&self) -> Arc<[u8]> {
+                self.as_ref().map_or_else(Arc::default, Cell::encode)
+            }
+        }
+    };
+}
+
+cell!(String, |v| v);
+cell!(bool, |v| if *v { "true" } else { "false" });
+cell!(f32, |v| codec::rv__float(v.to_bits() as u64, true));
+cell!(f64, |v| codec::rv__float(v.to_bits(), false));
+
+macro_rules! integers {
+    ($signed:literal, $($t:ty),*) => {$(
+        cell!($t, |v| codec::rv__integer(*v as u64, $signed));
     )*};
 }
-cells!(String, bool, u8, i8, u16, i16, u32, i32, u64, i64, f32, f64);
+integers!(true, i8, i16, i32, i64);
+integers!(false, u8, u16, u32, u64);
+
+pub(crate) fn column_names<T: Record>() -> Vec<String> {
+    T::COLUMNS
+        .iter()
+        .map(|(name, _)| (*name).to_owned())
+        .collect()
+}
 
 pub async fn rv_columns<T: Record>() -> RvList<String> {
-    RvList::new(
-        T::COLUMNS
-            .iter()
-            .map(|(name, _)| (*name).to_owned())
-            .collect(),
-    )
+    RvList::new(column_names::<T>())
 }
 
 pub(crate) fn check_header<T: Record>(header: &ByteRecord) -> Result<(), String> {
@@ -197,30 +189,26 @@ pub async fn rv_decode_with<T: Record + DeserializeOwned + Clone>(
     decode(data, dialect)
 }
 
-pub(crate) fn write_header<T: Record, W: std::io::Write>(
-    writer: &mut ::csv::Writer<W>,
-) -> Result<(), String> {
-    writer
-        .write_record(T::COLUMNS.iter().map(|&(name, _)| name))
-        .map_err(|e| e.to_string())
+fn encode<T: Record>(records: RvList<T>, dialect: Dialect) -> Result<Vec<u8>, String> {
+    let mut data = Vec::new();
+    codec::rv__encode_records(
+        dialect,
+        codec::RvList::new(column_names::<T>()),
+        records.as_slice().len() as u64,
+        |i| codec::RvList::new(records.as_slice()[i as usize].csv_fields()),
+        |line| {
+            data.extend_from_slice(&line);
+            Ok(())
+        },
+    )?;
+    Ok(data)
 }
 
-fn encode<T: Record + Serialize>(records: RvList<T>, dialect: Dialect) -> Result<Vec<u8>, String> {
-    let mut writer = dialect.writer()?.has_headers(false).from_writer(Vec::new());
-    if dialect.p_headers {
-        write_header::<T, _>(&mut writer)?;
-    }
-    for record in records.as_slice() {
-        writer.serialize(record).map_err(|e| e.to_string())?;
-    }
-    writer.into_inner().map_err(|e| e.to_string())
-}
-
-pub async fn rv_encode<T: Record + Serialize>(records: RvList<T>) -> Result<String, String> {
+pub async fn rv_encode<T: Record>(records: RvList<T>) -> Result<String, String> {
     String::from_utf8(encode(records, rv_dialect().await)?).map_err(|e| e.to_string())
 }
 
-pub async fn rv_encode_with<T: Record + Serialize>(
+pub async fn rv_encode_with<T: Record>(
     records: RvList<T>,
     dialect: Dialect,
 ) -> Result<Arc<[u8]>, String> {

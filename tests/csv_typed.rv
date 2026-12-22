@@ -1,14 +1,48 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std csv as c;
 use std json;
+use std math;
 use std text;
 
 type Note = option<text>;
 csv struct Item(text label, int count, bool ready, Note note);
 csv struct Pair<T>(T left, T right);
 csv struct Measure(i64 delta, f64 mean);
+csv struct Floats(f32 small, f64 large);
+
+fn decimals() -> result<unit> {
+    let rows = [
+        Floats(math.from_bits(0x80000000), math.from_bits64(0x8000000000000000)),
+        Floats(math.from_bits(1), math.from_bits64(1)),
+        Floats(math.from_bits(0x7f7fffff), math.from_bits64(0x7fefffffffffffff)),
+        Floats(0.000001, 0.00001f64),
+        Floats(0.0000001, 0.000001f64),
+        Floats(1000000000000.0, 1000000000000000.0f64),
+        Floats(10000000000000.0, 10000000000000000.0f64),
+        Floats(0.1, 0.1f64),
+    ];
+    let saved = c.encode(rows)?;
+    let expected = "small,large\n-0.0,-0.0\n1e-45,5e-324\n3.4028235e38,1.7976931348623157e308\n" +
+        "0.000001,0.00001\n1e-7,1e-6\n1000000000000.0,1000000000000000.0\n1e13,1e16\n0.1,0.1\n";
+    if saved != expected { return err("decimal spelling " + saved); }
+    let parsed = c.decode::<Floats>(saved)?;
+    for i in 0..list_len(rows) {
+        if math.bits(rows[i].small) != math.bits(parsed[i].small) ||
+           math.bits64(rows[i].large) != math.bits64(parsed[i].large) {
+            return err("decimal precision");
+        }
+    }
+    let extreme = [Floats(math.from_bits(0xff800000), math.from_bits64(0x7ff0000000000000)),
+                   Floats(math.from_bits(0x7fc00001), math.from_bits64(0xfff8000000000001))];
+    if c.encode(extreme)? != "small,large\n-inf,inf\nNaN,NaN\n" { return err("non-finite"); }
+    if c.encode([Measure(-9223372036854775808i64, 0.0f64)])? != "delta,mean\n-9223372036854775808,0.0\n" {
+        return err("signed minimum");
+    }
+    ok(())
+}
 
 fn main() -> result<unit> {
+    decimals()?;
     if c.columns::<Item>() != ["label", "count", "ready", "note"] { return err("column order"); }
     let header = "label,count,ready,note\n";
     if c.encode(list<Item>())? != header { return err("empty schema"); }

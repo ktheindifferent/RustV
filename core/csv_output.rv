@@ -150,3 +150,37 @@ fn _line(list<bytes> row, _Output format) -> bytes {
     line[at] = format.end;
     line
 }
+
+// Integer fields arrive sign extended to the word size. This also handles
+// the most negative signed value without trying to negate a signed word.
+fn _integer(int bits, bool signed) -> text {
+    if signed && (bits >> 63) != 0 { return "-" + int_text((~bits) + 1); }
+    int_text(bits)
+}
+
+copy struct _Encoder(_Output format, bool flexible, option<int> width);
+
+fn _encoder(Dialect spec) -> result<_Encoder> {
+    ok(_Encoder(_output(spec)?, spec.flexible, none()))
+}
+
+fn _append(mut _Encoder writer, list<bytes> row) -> result<(_Encoder, bytes)> {
+    writer.width = _width(writer.width, list_len(row), writer.flexible, "")?;
+    ok((writer, _line(row, writer.format)))
+}
+
+fn _labels(list<text> names) -> list<bytes> {
+    let mut fields = list<bytes>();
+    for name in names { push(fields, text_data(name)); }
+    fields
+}
+
+// Fetch rows on demand and send each encoded line to the caller. The
+// declaration provides the header even when there are no records.
+fn _encode_records(Dialect spec, list<text> names, int count, fn(int) -> list<bytes> fields,
+                   mut fn(bytes) -> result<unit> write) -> result<unit> {
+    let format = _output(spec)?;
+    if spec.headers { write(_line(_labels(names), format))?; }
+    for i in 0..count { write(_line(fields(i), format))?; }
+    ok(())
+}
