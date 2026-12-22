@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Validate finished definitions. A modifier may replace an earlier invalid
+// setting, and every consumer must see the same eventual diagnostic.
+use std text as utf8;
+
+fn _valid_name(text name) -> bool {
+    if name == "" || utf8.starts_with(name, "-") || utf8.has_control(name) { return false; }
+    for cp in utf8.codepoints(name) {
+        if cp == 61 || utf8.is_whitespace(cp) { return false; }
+    }
+    true
+}
+
+fn _choice_key(Argument arg, text choice) -> text {
+    if arg.insensitive { return utf8.ascii_lower(choice); }
+    choice
+}
+
+fn _in_range(Argument arg, int number) -> bool {
+    if arg.nonzero && number == 0 { return false; }
+    if let some((low, high)) = arg.range { return low <= number && number <= high; }
+    true
+}
+
+fn _valid_default(Argument arg, text value, set<text> allowed) -> bool {
+    if arg.kind == _Kind::Number {
+        let ok(number) = parse_int(value) else { return false; };
+        return _in_range(arg, number);
+    }
+    if arg.kind == _Kind::Path { return value != ""; }
+    list_len(arg.choices) == 0 || set_contains(allowed, _choice_key(arg, value))
+}
+
+fn _validate_argument(Argument arg) -> result<unit> {
+    let name = arg.name;
+    if arg.short_only && (arg.positional || arg.short == "" ||
+        list_len(arg.aliases) != 0 || list_len(arg.visible_aliases) != 0) {
+        return err("short-only option " + name + " needs a short name and no long aliases");
+    }
+    let switch = arg.kind == _Kind::Flag || arg.kind == _Kind::Count;
+    if switch && (arg.default != none() || arg.repeat || arg.hyphen) {
+        return err("flag " + name + " cannot take a value");
+    }
+    if arg.required && list_len(arg.unless) != 0 {
+        return err(name + " is both required and conditionally required");
+    }
+    if arg.path_hint && arg.kind != _Kind::Path && arg.kind != _Kind::Text {
+        return err("path hint requires a path or text for " + name);
+    }
+    if arg.insensitive && list_len(arg.choices) == 0 {
+        return err("ignore_case requires choices for " + name);
+    }
+    if list_len(arg.choices) > 0 && arg.kind != _Kind::Text {
+        return err("choices require a text value for " + name);
+    }
+    if arg.nonzero && arg.kind != _Kind::Number {
+        return err("nonzero requires a number for " + name);
+    }
+    if let some((low, high)) = arg.range {
+        if arg.kind != _Kind::Number || low > high || arg.nonzero && high == 0 {
+            return err("invalid number range for " + name);
+        }
+    }
+    if list_len(arg.descriptions) > 0 && list_len(arg.descriptions) != list_len(arg.choices) {
+        return err("each choice for " + name + " needs one description");
+    }
+    let mut allowed = set<text>();
+    for choice in arg.choices {
+        if !set_insert(allowed, _choice_key(arg, choice)) && list_len(arg.choice_aliases) != 0 {
+            return err("duplicate choice for " + name);
+        }
+    }
+    for (choice, alias) in arg.choice_aliases {
+        if alias == "" || !list_contains(arg.choices, choice) || !set_insert(allowed, _choice_key(arg, alias)) {
+            return err("invalid choice alias for " + name);
+        }
+    }
+    if let some(value) = arg.default {
+        if !_valid_default(arg, value, allowed) { return err("invalid default for " + name); }
+    }
+    ok(())
+}
+
+fn _validate_command(Command spec) -> result<unit> {
+    if !_valid_name(spec.name) { return err("invalid command name " + utf8.debug_literal(spec.name)); }
+    if spec.width < 1 || spec.width > 4096 { return err("expected a help width between 1 and 4096"); }
+    for name in spec.aliases { if !_valid_name(name) { return err("invalid command alias"); } }
+    if option_unwrap_or(spec.fixed_width, 0) > 4096 {
+        return err("expected a fixed help width between 0 and 4096");
+    }
+    if spec.needs_command && list_len(spec.children) == 0 {
+        return err("require_command needs at least one subcommand");
+    }
+    let mut names = set<text>();
+    let mut longs = set<text>();
+    let mut shorts = set<text>();
+    set_insert(longs, "help");
+    set_insert(shorts, "h");
+    if spec.version != "" {
+        set_insert(longs, "version");
+        set_insert(shorts, "V");
+    }
+    let mut optional = false;
+    let mut variadic = false;
+    for arg in spec.args {
+        set_insert(names, arg.name);
+        let mut long_names = [arg.name];
+        list_extend(long_names, arg.aliases);
+        list_extend(long_names, arg.visible_aliases);
+        for name in long_names {
+            if !_valid_name(name) || !set_insert(longs, name) {
+                return err("invalid or duplicate argument " + utf8.debug_literal(name));
+            }
+        }
+        let mut short_names = [arg.short];
+        list_extend(short_names, arg.short_aliases);
+        list_extend(short_names, arg.visible_shorts);
+        for name in short_names {
+            if name == "" { continue; }
+            let codes = utf8.codepoints(name);
+            if list_len(codes) != 1 || !utf8.is_alphanumeric(codes[0]) || !set_insert(shorts, name) {
+                return err("invalid or duplicate short option " + utf8.debug_literal(name));
+            }
+        }
+        if arg.positional {
+            if list_len(long_names) > 1 || list_len(short_names) > 1 {
+                return err("positional arguments cannot have aliases");
+            }
+            if variadic || optional && arg.required {
+                return err("put required operands first and repeated operands last");
+            }
+            optional = optional || !arg.required;
+            variadic = variadic || arg.repeat;
+        }
+    }
+    for arg in spec.args {
+        for links in [arg.requires, arg.conflicts, arg.overrides, arg.unless] {
+            for other in links {
+                if other == arg.name || !set_contains(names, other) {
+                    return err("invalid relation from " + arg.name + " to " + other);
+                }
+            }
+        }
+        _validate_argument(arg)?;
+    }
+    ok(())
+}
+
+// Visit each child before checking its next sibling so the first reported
+// problem stays stable even when several declarations are invalid.
+fn _validate(Command spec) -> result<unit> {
+    let mut stack = [(spec, 0, set<text>())];
+    while let some((cmd, index, seen)) = list_pop(stack) {
+        let mut names = seen;
+        if index == 0 {
+            _validate_command(cmd)?;
+            set_insert(names, "help");
+        }
+        if index >= list_len(cmd.children) { continue; }
+        let child = cmd.children[index];
+        let mut spellings = [child.name];
+        list_extend(spellings, child.aliases);
+        for name in spellings {
+            if !set_insert(names, name) { return err("duplicate subcommand " + utf8.debug_literal(name)); }
+        }
+        push(stack, (cmd, index + 1, names));
+        push(stack, (child, 0, set<text>()));
+    }
+    ok(())
+}

@@ -14,10 +14,11 @@
 `core/cli.rv` supplies the 42 argument and command builders. The public
 `cli.Argument` and `cli.Command` types keep all fields private. Represent
 recursive children with a list so old and derived definitions can share
-storage. `stdlib/modules/cli.rs` consumes the values when building Clap
-arguments. Validate at the point of use, so invalid intermediate choices
-or ranges can be replaced before parsing. Run `python3 tests/sdk_cli.py`
-and `python3 tests/docs.py` for the snapshot cases in `tests/cli_builders.rv`.
+storage. `core/cli_validation.rv` checks the finished definition at the
+point of use so modifiers can replace intermediate choices or ranges.
+It checks names before relations and each child before its next sibling.
+Run `python3 tests/sdk_cli.py` and `python3 tests/docs.py` to compare
+diagnostics across consumers in `tests/cli_builders.rv`.
 
 `core/cli_completion.rv` assigns IDs to commands and value menus. The
 four renderers for five shells quote data separately from script syntax.
@@ -26,8 +27,7 @@ and the stage comparison. `python3 tests/sdk_cli.py` runs the generated
 scripts with available shells and `tests/docs.py` exercises the model in
 the playground.
 
-`cli.manpage` validates a definition with the same command builder as
-`cli.parse`. `core/cli_manual.rv` renders section 1 roff in the SDK and
+`core/cli_manual.rv` renders section 1 roff in the SDK and
 playground. Keep control arguments on a single line and escape leading
 dots in text. Include the extra source in the Makefile, stage comparison
 and `tools/build_portable_sdk.py`. The browser dispatch is in

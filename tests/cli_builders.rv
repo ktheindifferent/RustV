@@ -56,7 +56,38 @@ fn scripts() -> result<unit> {
     ok(())
 }
 
+fn invalid(cli.Command spec, text expected) -> result<unit> {
+    let err(note) = cli.manpage(spec) else { return err("invalid manual"); };
+    let err(reason) = cli.completion(spec, "fish") else { return err("invalid script"); };
+    let err(issue) = cli.parse(spec, [path("--help")]) else { return err("invalid parse"); };
+    if note != expected || reason != expected || issue.status != 2 || !issue.stderr ||
+        issue.message != "error: invalid command specification: " + expected + "\n" {
+        return err("inconsistent diagnostic for " + expected);
+    }
+    ok(())
+}
+
+fn validation() -> result<unit> {
+    let jobs = cli.range(cli.nonzero(cli.number("jobs", "j", "N", "")), 0, 4);
+    let bad = cli.default_value(jobs, "0");
+    let child = cli.command("add", "", "", [bad]);
+    let root = cli.command("tasks", "1", "", [cli.visible_alias(jobs, "workers", "λ")]);
+    let nested = cli.subcommand(cli.subcommand(root, child), child);
+    invalid(nested, "invalid default for jobs")?;
+    let valid = cli.command("add", "", "", [cli.default_value(bad, "4")]);
+    let suite = cli.subcommand(root, valid);
+    invalid(cli.subcommand(suite, cli.command_alias(child, "other")), "duplicate subcommand \"add\"")?;
+    let named = cli.choice_alias(cli.choices(cli.value("mode", "m", "NAME", ""), ["fast"]), "fast", "FAST");
+    invalid(cli.command("tasks", "", "", [cli.ignore_case(named)]), "invalid choice alias for mode")?;
+    invalid(cli.command("tasks", "", "", [cli.requires(jobs, "missing")]), "invalid relation from jobs to missing")?;
+    invalid(cli.command("tasks", "", "", [cli.range(jobs, 0, 0)]), "invalid number range for jobs")?;
+    let ok(args) = cli.parse(suite, [path("-λ2"), path("add")]) else { return err("valid replacement"); };
+    if cli.get_int(args, "jobs") != some(2) { return err("unicode short name"); }
+    ok(())
+}
+
 fn main() -> result<unit> {
+    validation()?;
     scripts()?;
     manual()?;
     let base = cli.number("jobs", "j", "N", "Workers");

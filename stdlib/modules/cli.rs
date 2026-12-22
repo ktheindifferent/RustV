@@ -7,7 +7,7 @@ use clap::{
     Arg, ArgAction, ColorChoice,
 };
 use rustv_std::{prelude::TaskFuture, worker, RvList};
-use std::{collections::HashSet, io::Write, path::PathBuf, sync::Arc};
+use std::{io::Write, path::PathBuf, sync::Arc};
 
 #[allow(
     dead_code,
@@ -20,11 +20,6 @@ use std::{collections::HashSet, io::Write, path::PathBuf, sync::Arc};
 mod definitions {
     use crate as rustv_modules;
     use rustv_std::prelude::*;
-    mod host {
-        pub(super) async fn rv_validate(spec: super::rv_Command) -> Result<(), String> {
-            spec.build().map(drop)
-        }
-    }
     include!(concat!(env!("RUSTV_CORE_DIR"), "/cli.rs"));
 }
 use definitions::rv__Kind as Kind;
@@ -41,29 +36,12 @@ pub use definitions::{
 pub type Argument = definitions::rv_Argument;
 pub type Command = definitions::rv_Command;
 
-fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && !name.starts_with('-')
-        && !name.contains(|c: char| c.is_whitespace() || c.is_control() || c == '=')
-}
-
 impl Argument {
-    fn build(self) -> Result<Arg, String> {
+    fn build(self) -> Arg {
         let takes_value = !matches!(self.p_kind, Kind::v_Flag | Kind::v_Count);
         let mut arg = Arg::new(self.p_name.clone())
             .required(self.p_required)
             .hide(self.p_hidden);
-        if self.p_short_only
-            && (self.p_positional
-                || self.p_short.is_empty()
-                || !self.p_aliases.as_slice().is_empty()
-                || !self.p_visible_aliases.as_slice().is_empty())
-        {
-            return Err(format!(
-                "short-only option {} needs a short name and no long aliases",
-                self.p_name
-            ));
-        }
         if !self.p_positional {
             if !self.p_short_only {
                 arg = arg.long(self.p_name.clone());
@@ -72,64 +50,27 @@ impl Argument {
                 .aliases(self.p_aliases.into_vec())
                 .visible_aliases(self.p_visible_aliases.into_vec());
             for alias in self.p_short_aliases.into_vec() {
-                arg = arg.short_alias(alias.chars().next().ok_or("empty short alias")?);
+                arg = arg.short_alias(alias.chars().next().expect("validated short alias"));
             }
             for alias in self.p_visible_shorts.into_vec() {
-                arg = arg.visible_short_alias(alias.chars().next().ok_or("empty short alias")?);
+                arg = arg.visible_short_alias(alias.chars().next().expect("validated short alias"));
             }
             if let Some(short) = self.p_short.chars().next() {
                 arg = arg.short(short);
             }
         }
-        if !takes_value && (self.p_default.is_some() || self.p_repeat || self.p_hyphen) {
-            return Err(format!("flag {} cannot take a value", self.p_name));
-        }
         if !self.p_unless.as_slice().is_empty() {
-            if self.p_required {
-                return Err(format!(
-                    "{} is both required and conditionally required",
-                    self.p_name
-                ));
-            }
             arg = arg.required_unless_present_any(self.p_unless.into_vec());
         }
         if self.p_path_hint {
-            if !matches!(self.p_kind, Kind::v_Path | Kind::v_Text) {
-                return Err(format!(
-                    "path hint requires a path or text for {}",
-                    self.p_name
-                ));
-            }
             arg = arg.value_hint(clap::ValueHint::AnyPath);
         }
         if self.p_insensitive {
-            if self.p_choices.as_slice().is_empty() {
-                return Err(format!("ignore_case requires choices for {}", self.p_name));
-            }
             arg = arg.ignore_case(true);
-        }
-        if !self.p_choices.as_slice().is_empty() && self.p_kind != Kind::v_Text {
-            return Err(format!("choices require a text value for {}", self.p_name));
-        }
-        if self.p_nonzero && self.p_kind != Kind::v_Number {
-            return Err(format!("nonzero requires a number for {}", self.p_name));
         }
         let bounds = self
             .p_range
             .map(|(low, high)| low.max(u64::from(self.p_nonzero))..=high);
-        if let Some(range) = &bounds {
-            if self.p_kind != Kind::v_Number || range.is_empty() {
-                return Err(format!("invalid number range for {}", self.p_name));
-            }
-        }
-        if !self.p_descriptions.as_slice().is_empty()
-            && self.p_descriptions.len() != self.p_choices.len()
-        {
-            return Err(format!(
-                "each choice for {} needs one description",
-                self.p_name
-            ));
-        }
         let insensitive = self.p_insensitive;
         let key = move |name: &str| {
             if insensitive {
@@ -141,17 +82,10 @@ impl Argument {
         let mut canonical = std::collections::HashMap::new();
         if !self.p_choice_aliases.as_slice().is_empty() {
             for choice in self.p_choices.as_slice() {
-                if canonical.insert(key(choice), choice.clone()).is_some() {
-                    return Err(format!("duplicate choice for {}", self.p_name));
-                }
+                canonical.insert(key(choice), choice.clone());
             }
             for (value, alias) in self.p_choice_aliases.as_slice() {
-                if alias.is_empty()
-                    || !self.p_choices.as_slice().contains(value)
-                    || canonical.insert(key(alias), value.clone()).is_some()
-                {
-                    return Err(format!("invalid choice alias for {}", self.p_name));
-                }
+                canonical.insert(key(alias), value.clone());
             }
         }
         let action = match self.p_kind {
@@ -174,21 +108,6 @@ impl Argument {
             }
         }
         if let Some(value) = self.p_default {
-            if self.p_kind == Kind::v_Number && value.parse::<u64>().is_err()
-                || self.p_nonzero && value.parse::<u64>() == Ok(0)
-                || bounds
-                    .as_ref()
-                    .is_some_and(|r| value.parse::<u64>().is_ok_and(|n| !r.contains(&n)))
-                || !self.p_choices.as_slice().is_empty()
-                    && !canonical.contains_key(&key(&value))
-                    && !self.p_choices.as_slice().iter().any(|choice| {
-                        *choice == value
-                            || self.p_insensitive && choice.eq_ignore_ascii_case(&value)
-                    })
-                || self.p_kind == Kind::v_Path && value.is_empty()
-            {
-                return Err(format!("invalid default for {}", self.p_name));
-            }
             arg = arg.default_value(value);
         }
         arg =
@@ -249,20 +168,13 @@ impl Argument {
         for name in self.p_requires.into_vec() {
             arg = arg.requires(name);
         }
-        Ok(arg
-            .conflicts_with_all(self.p_conflicts.into_vec())
-            .overrides_with_all(self.p_overrides.into_vec()))
+        arg.conflicts_with_all(self.p_conflicts.into_vec())
+            .overrides_with_all(self.p_overrides.into_vec())
     }
 }
 
 impl Command {
-    fn build(self) -> Result<clap::Command, String> {
-        if !valid_name(&self.p_name) {
-            return Err(format!("invalid command name {:?}", self.p_name));
-        }
-        if !(1..=4096).contains(&self.p_width) {
-            return Err("expected a help width between 1 and 4096".into());
-        }
+    fn build(self) -> clap::Command {
         let mut cmd = clap::Command::new(self.p_name)
             .color(ColorChoice::Never)
             .hide(self.p_hidden)
@@ -273,28 +185,14 @@ impl Command {
         if let Some(text) = self.p_long_about {
             cmd = cmd.long_about(text);
         }
-        if self
-            .p_aliases
-            .as_slice()
-            .iter()
-            .any(|name| !valid_name(name))
-        {
-            return Err("invalid command alias".into());
-        }
         cmd = cmd.aliases(self.p_aliases.into_vec());
         if let Some(name) = self.p_author {
             cmd = cmd.author(name);
         }
         if let Some(width) = self.p_fixed_width {
-            if width > 4096 {
-                return Err("expected a fixed help width between 0 and 4096".into());
-            }
             cmd = cmd.term_width(width as usize);
         }
-        let mut names = HashSet::new();
-        let mut shorts = HashSet::from(['h']);
         if !self.p_version.is_empty() {
-            shorts.insert('V');
             cmd = cmd.version(self.p_version);
         }
         if !self.p_about.is_empty() {
@@ -310,82 +208,15 @@ impl Command {
             cmd = cmd.display_name(name);
         }
         if self.p_needs_command {
-            if self.p_children.as_slice().is_empty() {
-                return Err("require_command needs at least one subcommand".into());
-            }
             cmd = cmd.subcommand_required(true).arg_required_else_help(true);
         }
-        let mut optional = false;
-        let mut variadic = false;
-        let mut long_names = HashSet::new();
-        let args: Vec<_> = self.p_args.elements().collect();
-        for arg in &args {
-            names.insert(arg.p_name.clone());
-            for name in std::iter::once(&arg.p_name)
-                .chain(arg.p_aliases.as_slice())
-                .chain(arg.p_visible_aliases.as_slice())
-            {
-                if !valid_name(name)
-                    || name == "help"
-                    || name == "version" && cmd.get_version().is_some()
-                    || !long_names.insert(name.clone())
-                {
-                    return Err(format!("invalid or duplicate argument {name:?}"));
-                }
-            }
-            for name in std::iter::once(&arg.p_short)
-                .chain(arg.p_short_aliases.as_slice())
-                .chain(arg.p_visible_shorts.as_slice())
-            {
-                if let Some(short) = name.chars().next() {
-                    if name.chars().count() != 1
-                        || !short.is_alphanumeric()
-                        || !shorts.insert(short)
-                    {
-                        return Err(format!("invalid or duplicate short option {name:?}"));
-                    }
-                }
-            }
-            if arg.p_positional {
-                if !arg.p_aliases.as_slice().is_empty()
-                    || !arg.p_short_aliases.as_slice().is_empty()
-                    || !arg.p_visible_aliases.as_slice().is_empty()
-                    || !arg.p_visible_shorts.as_slice().is_empty()
-                {
-                    return Err("positional arguments cannot have aliases".into());
-                }
-                if variadic || optional && arg.p_required {
-                    return Err("put required operands first and repeated operands last".into());
-                }
-                optional |= !arg.p_required;
-                variadic |= arg.p_repeat;
-            }
+        for arg in self.p_args.into_vec() {
+            cmd = cmd.arg(arg.build());
         }
-        for arg in args {
-            for other in arg
-                .p_requires
-                .as_slice()
-                .iter()
-                .chain(arg.p_conflicts.as_slice())
-                .chain(arg.p_overrides.as_slice())
-                .chain(arg.p_unless.as_slice())
-            {
-                if !names.contains(other) || *other == arg.p_name {
-                    return Err(format!("invalid relation from {} to {other}", arg.p_name));
-                }
-            }
-            cmd = cmd.arg(arg.build()?);
-        }
-        let mut children = HashSet::from(["help".to_owned()]);
         for child in self.p_children.into_vec() {
-            for name in std::iter::once(&child.p_name).chain(child.p_aliases.as_slice()) {
-                if !children.insert(name.clone()) {
-                    return Err(format!("duplicate subcommand {name:?}"));
-                }
-            }
-            cmd = cmd.subcommand(child.build()?);
+            cmd = cmd.subcommand(child.build());
         }
-        Ok(cmd)
+        cmd
     }
 }
 
@@ -398,14 +229,19 @@ pub struct Diagnostic {
     pub p_stderr: bool,
 }
 
-fn parse(spec: Command, argv: impl IntoIterator<Item = PathBuf>) -> Result<Matches, Diagnostic> {
+async fn parse(
+    spec: Command,
+    argv: impl IntoIterator<Item = PathBuf>,
+) -> Result<Matches, Diagnostic> {
     let name = spec.p_name.clone();
-    let command = spec.build().map_err(|e| Diagnostic {
-        p_status: 2,
-        p_stderr: true,
-        p_message: format!("error: invalid command specification: {e}\n"),
-    })?;
-    command
+    definitions::rv__validate(spec.clone())
+        .await
+        .map_err(|e| Diagnostic {
+            p_status: 2,
+            p_stderr: true,
+            p_message: format!("error: invalid command specification: {e}\n"),
+        })?;
+    spec.build()
         .try_get_matches_from(std::iter::once(PathBuf::from(name)).chain(argv))
         .map(Arc::new)
         .map_err(|err| Diagnostic {
@@ -416,7 +252,7 @@ fn parse(spec: Command, argv: impl IntoIterator<Item = PathBuf>) -> Result<Match
 }
 
 pub async fn rv_parse(spec: Command, args: RvList<PathBuf>) -> Result<Matches, Diagnostic> {
-    parse(spec, args.elements())
+    parse(spec, args.elements()).await
 }
 
 #[cfg(windows)]
@@ -429,8 +265,11 @@ pub async fn rv_parse_args(spec: Command) -> Result<Matches, Diagnostic> {
     #[cfg(windows)]
     let args = worker(windows_arguments::read).await.into_iter();
     #[cfg(not(windows))]
-    let args = std::env::args_os().map(PathBuf::from);
-    parse(spec, args.skip(1))
+    let args = std::env::args_os()
+        .map(PathBuf::from)
+        .collect::<Vec<_>>()
+        .into_iter();
+    parse(spec, args.skip(1)).await
 }
 
 pub fn rv_report(diagnostic: Diagnostic) -> TaskFuture<u64> {
