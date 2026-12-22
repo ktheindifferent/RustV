@@ -202,8 +202,9 @@ COLOR_SOURCES := core/color.rv core/color_spaces.rv core/color_gradient.rv core/
 build/color.rs: $(COLOR_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(COLOR_SOURCES))
 
-UNICODE_SOURCES := core/unicode_properties.rv core/unicode_grapheme.rv core/unicode_words.rv core/unicode_sentences.rv core/unicode_views.rv
-build/unicode_breaks.rs: $(UNICODE_SOURCES) core/unicode_graphemes.bin core/unicode_words.bin build/rustv0 Makefile
+UNICODE_SOURCES := core/utf8_decode.rv core/unicode_properties.rv core/unicode_grapheme.rv \
+    core/unicode_words.rv core/unicode_sentences.rv core/unicode_views.rv core/unicode_width.rv core/unicode_columns.rv
+build/unicode_breaks.rs: $(UNICODE_SOURCES) core/unicode_graphemes.bin core/unicode_words.bin core/unicode_widths.bin build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(UNICODE_SOURCES))
 
 CSV_SOURCES := core/csv.rv core/csv_columns.rv core/csv_cursor.rv core/csv_decimal.rv core/csv_float.rv core/csv_input.rv core/csv_output.rv

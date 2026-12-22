@@ -65,8 +65,14 @@ mod art {
 
 // The CLI help renderer measures display columns on both targets.
 mod unicode {
+    #[allow(unused, nonstandard_style)]
+    #[forbid(unsafe_code)]
+    pub(crate) mod breaks {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/unicode_breaks.rs"));
+    }
+
     pub async fn rv_width(value: String) -> u64 {
-        unicode_width::UnicodeWidthStr::width(value.as_str()) as u64
+        breaks::rv_width(value)
     }
 }
 

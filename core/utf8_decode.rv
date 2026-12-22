@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Decode one scalar from a nonempty byte range. On error consume only
+// the maximal valid prefix of an incomplete sequence, or the single
+// invalid leading byte. Leave the next candidate for the next call.
+fn _utf8_point(bytes data, int start, int end) -> (option<int>, int) {
+    let first = byte_at(data, start);
+    let mut i = start + 1;
+    if first < 128 { return (some(first), i); }
+    if first < 0xc2 || first > 0xf4 { return (none(), i); }
+    let mut count = 1;
+    let mut code = first & 31;
+    if first >= 0xf0 { count = 3; code = first & 7; }
+    else if first >= 0xe0 { count = 2; code = first & 15; }
+    while count > 0 {
+        if i == end { return (none(), i); }
+        let next = byte_at(data, i);
+        if next < 0x80 || next > 0xbf { return (none(), i); }
+        // Exclude overlong forms, UTF-16 surrogates and values above U+10FFFF.
+        if i == start + 1 && ((first == 0xe0 && next < 0xa0) ||
+            (first == 0xed && next >= 0xa0) || (first == 0xf0 && next < 0x90) ||
+            (first == 0xf4 && next >= 0x90)) { return (none(), i); }
+        code = (code << 6) | (next & 63);
+        count -= 1;
+        i += 1;
+    }
+    (some(code), i)
+}

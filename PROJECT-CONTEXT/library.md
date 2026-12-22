@@ -229,18 +229,29 @@ emoji and regional indicators. The terminal boundary is always valid.
 ranges before filtering for letters and numbers. Keep the raw and
 significant preceding scalars separate so format characters never
 hide a paragraph break. The lookahead for abbreviations runs only at
-the end of a possible terminator sequence. Normalization and display
-widths still use their pinned libraries.
+the end of a possible terminator sequence.
+
+`core/unicode_width.rv` measures presentation sequences inside each
+cluster. `core/unicode_columns.rv` reuses that measurement when fitting
+or wrapping text. The native and browser CLI call the same RustV code.
+CSV tab stops measure each printable scalar instead. If `_utf8_point`
+in `core/utf8_decode.rv` rejects a sequence, the whole cell counts by
+bytes. Run `python3 tests/csv_tabs.py` for that distinction. Normalization
+still uses its pinned library.
 
 `tools/unicode_tables.py` reads a local
 [UCD.zip](https://www.unicode.org/Public/18.0.0/ucd/UCD.zip) and checks
 the version by digest. Run `python3 tools/unicode_tables.py build/UCD.zip`
 to verify the tables and add `--write` for intentional updates. Store
-the shared blocks in `core/unicode_graphemes.bin` and `core/unicode_words.bin`. Compile them with
+the shared blocks in `core/unicode_graphemes.bin`, `core/unicode_words.bin`
+and `core/unicode_widths.bin`. Compile them with
 `embed_bytes` so the SDK has no runtime data path. Keep the data license
 in `core/LICENSE.unicode.txt` with SDK and application notices.
 After rebuilding, run `python3 tests/unicode_conformance.py build/UCD.zip`
 to check all three kinds of raw boundaries and filtered public results.
+Pass `--emoji build/emoji-test.txt` with the matching [emoji test data](https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt)
+to check cluster counts and truncation for every entry, plus width in
+both modes for fully qualified emoji and components.
 
 Keep existing `text` scalar and byte operations available in freestanding synchronous embeds. A Unicode range is half-open and counts extended grapheme clusters. Byte conversion accepts the final boundary. For column formatting, measure clusters with the same rule used when splitting.
 

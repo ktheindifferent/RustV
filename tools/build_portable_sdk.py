@@ -74,8 +74,9 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         if name == "music":
             sources.append(ROOT / "core/notes.rv")
         translate(name, sources, "emit-module")
-    unicode_sources = [ROOT / f"core/unicode_{part}.rv" for part in
-                       ("properties", "grapheme", "words", "sentences", "views")]
+    unicode_sources = [ROOT / "core/utf8_decode.rv"]
+    unicode_sources += [ROOT / f"core/unicode_{part}.rv" for part in
+                        ("properties", "grapheme", "words", "sentences", "views", "width", "columns")]
     translate("unicode_breaks", unicode_sources, "emit-sync", "--inline")
     csv_sources = ("csv", "csv_columns", "csv_cursor", "csv_decimal", "csv_float", "csv_input", "csv_output")
     translate("csv", [ROOT / f"core/{name}.rv" for name in csv_sources], "emit-sync", "--inline")

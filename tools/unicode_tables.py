@@ -103,6 +103,87 @@ def words(ucd):
     return trie(bytes(data), 2)
 
 
+def widths(ucd):
+    # East Asian Width supplies the full-width forms and the ambiguous
+    # characters. The SDK also treats ambiguous line breaks as wide in
+    # CJK text, excluding letters and modifier symbols.
+    wide = set()
+    ambiguous = {0x387}
+    for points, (kind,) in records(ucd, "EastAsianWidth"):
+        if kind in ("F", "W"):
+            wide.update(points)
+        elif kind == "A":
+            ambiguous.update(points)
+    for points, (kind,) in records(ucd, "LineBreak"):
+        if kind == "AI":
+            ambiguous.update(points)
+    for points, fields in records(ucd, "UnicodeData"):
+        parts = fields[4].split()
+        if len(parts) == 2 and parts[1] == "0338" and int(parts[0], 16) in ambiguous:
+            ambiguous.add(points.start)
+    marks = set()
+    for points, (kind,) in records(ucd, "extracted/DerivedGeneralCategory"):
+        if kind.startswith("L") or kind == "Sk":
+            ambiguous.difference_update(points)
+        if kind.startswith("M"):
+            marks.update(points)
+
+    # Zero-width selectors, combining marks, non-leading Hangul jamo and
+    # prepended controls. Some visible fillers and Khmer symbols have
+    # explicit widths in the RustV column model.
+    zero = {0x605, 0x70f, 0x890, 0x891, 0x8e2, 0xa8fa}
+    ignorable = set()
+    for points, fields in records(ucd, "DerivedCoreProperties"):
+        if fields[0] in ("Default_Ignorable_Code_Point", "Grapheme_Extend"):
+            zero.update(points)
+        if fields[0] == "Default_Ignorable_Code_Point":
+            ignorable.update(points)
+    for points, (kind,) in records(ucd, "HangulSyllableType"):
+        if kind in ("V", "T"):
+            zero.update(points)
+    prepend = set()
+    for points, (kind,) in records(ucd, "auxiliary/GraphemeBreakProperty"):
+        if kind == "Prepend":
+            prepend.update(points)
+    for points, (kind,) in records(ucd, "PropList"):
+        if kind == "Prepended_Concatenation_Mark":
+            prepend.difference_update(points)
+    zero.update(prepend)
+    data = bytearray([5, 0]) * LIMIT
+    for cp in ambiguous:
+        data[cp * 2] = 9
+    for cp in wide:
+        data[cp * 2] = 10
+    for cp in zero:
+        data[cp * 2] = 0
+    for cp in (0x2d7f, 0xff9e, 0xff9f):
+        data[cp * 2] = 5
+    for cp in (0x115f, 0x17a4):
+        data[cp * 2] = 10
+    data[0x17d8 * 2] = 15
+
+    # Additional context inside a cluster can change the scalar width.
+    for points, (kind,) in records(ucd, "emoji/emoji-data"):
+        if kind in ("Emoji_Presentation", "Emoji_Modifier_Base"):
+            for cp in points:
+                data[cp * 2] |= 16 if kind == "Emoji_Presentation" else 32
+    for line in ucd.read("emoji/emoji-variation-sequences.txt").decode("utf-8").splitlines():
+        row = line.partition("#")[0].strip()
+        if row:
+            cp, selector = (int(item, 16) for item in row.split(";")[0].split())
+            if selector == 0xfe0f:
+                data[2 * cp] |= 64
+            elif data[2 * cp] & 16 and not 0x1f200 <= cp <= 0x1f2ff:
+                data[2 * cp] |= 128
+    for cp in ignorable & marks:
+        data[cp * 2 + 1] = 1
+    for points, (kind,) in records(ucd, "extracted/DerivedCombiningClass"):
+        if int(kind) > 1:
+            for cp in points:
+                data[cp * 2 + 1] |= 2
+    return trie(bytes(data), 2)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ucd", type=Path)
@@ -111,7 +192,7 @@ def main():
     if hashlib.sha256(args.ucd.read_bytes()).hexdigest() != SHA256:
         parser.error(f"expected Unicode {VERSION} UCD.zip (SHA-256 {SHA256})")
     with zipfile.ZipFile(args.ucd) as ucd:
-        for name, generate in (("graphemes", graphemes), ("words", words)):
+        for name, generate in (("graphemes", graphemes), ("words", words), ("widths", widths)):
             table = generate(ucd)
             output = CORE / f"unicode_{name}.bin"
             if args.write:

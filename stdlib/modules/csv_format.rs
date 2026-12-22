@@ -58,15 +58,7 @@ pub(crate) mod codec {
 
 mod host {
     use std::sync::Arc;
-    use unicode_width::UnicodeWidthChar;
-
-    pub(super) fn rv_cell_width(data: Arc<[u8]>, start: u64, end: u64) -> u64 {
-        let cell = &data[start as usize..end as usize];
-        match std::str::from_utf8(cell) {
-            Ok(text) => text.chars().map(|c| c.width().unwrap_or(0) as u64).sum(),
-            Err(_) => cell.len() as u64,
-        }
-    }
+    pub(super) use crate::unicode::breaks::rv__tab_width as rv_cell_width;
 
     pub(super) fn rv_text_data(input: String) -> Arc<[u8]> {
         input.into_bytes().into()

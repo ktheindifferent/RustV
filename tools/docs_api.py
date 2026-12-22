@@ -133,7 +133,7 @@ def rustv_sources():
     for module in RUSTV_MODULES:
         yield module, ROOT / "core" / f"{module}.rv"
     yield "csv", ROOT / "core/csv_file.rv"
-    for part in ("grapheme", "words", "sentences", "views"):
+    for part in ("grapheme", "words", "sentences", "views", "width", "columns"):
         yield "unicode", ROOT / f"core/unicode_{part}.rv"
     yield "color", ROOT / "core/color_spaces.rv"
     yield "color", ROOT / "core/color_gradient.rv"

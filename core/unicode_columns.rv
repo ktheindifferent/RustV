@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Split only at cluster boundaries. Retain the column count with the byte
+// offset so ellipsizing can reuse the exact width of a shortened marker.
+use std text;
+
+copy struct _Cluster(int end, int columns, bool newline);
+
+fn _cluster(text.View value, int start) -> _Cluster {
+    let mut cursor = _start();
+    let mut cell = _empty_display();
+    let mut pos = start;
+    while let some(point) = text.view_scalar(value, pos) {
+        let code = option_unwrap_or(to_int(point), 0);
+        cursor = _advance(cursor, code);
+        if cursor.boundary && pos != start { break; }
+        cell = _display(cell, code, false);
+        pos += _size(code);
+    }
+    _Cluster(pos, cell.width, cell.last == 10 || cell.last == 13)
+}
+
+fn _prefix(text.View value, int columns) -> (int, int) {
+    let size = text.view_len(value);
+    let mut used = 0;
+    let mut pos = 0;
+    while pos < size {
+        let cell = _cluster(value, pos);
+        if cell.columns > columns - used { break; }
+        used += cell.columns;
+        pos = cell.end;
+    }
+    (pos, used)
+}
+
+fn split_columns(text.View value, int columns) -> (text.View, text.View) {
+    let (end, _) = _prefix(value, columns);
+    let left = option_unwrap_or(text.subview(value, 0, end), value);
+    let right = option_unwrap_or(text.subview(value, end, text.view_len(value)), value);
+    (left, right)
+}
+
+fn truncate(text value, int columns) -> text {
+    let input = text.view(value);
+    let (end, _) = _prefix(input, columns);
+    _piece(input, 0, end)
+}
+
+fn ellipsize(text value, int columns, text marker) -> text {
+    if width(value) <= columns { return value; }
+    let suffix = text.view(marker);
+    let (end, used) = _prefix(suffix, columns);
+    truncate(value, columns - used) + _piece(suffix, 0, end)
+}
+
+fn pad(text value, int columns, text alignment) -> result<text> {
+    let used = width(value);
+    let mut space = 0;
+    if used < columns { space = columns - used; }
+    if space > 16 * 1024 * 1024 { return err("padding exceeds 16 MiB"); }
+    let mut left = 0;
+    if alignment == "right" { left = space; }
+    else if alignment == "center" { left = space / 2; }
+    else if alignment != "left" { return err("expected left, center or right alignment"); }
+    if space == 0 { return ok(value); }
+    ok(text.repeat(" ", left) + value + text.repeat(" ", space - left))
+}
+
+fn wrap(text value, int columns) -> result<list<text>> {
+    if columns == 0 { return err("line width must be positive"); }
+    let input = text.view(value);
+    let size = text.view_len(input);
+    let mut lines = list<text>();
+    let mut start = 0;
+    let mut used = 0;
+    let mut pos = 0;
+    while pos < size {
+        let cell = _cluster(input, pos);
+        if cell.newline {
+            push(lines, _piece(input, start, pos));
+            start = cell.end;
+            used = 0;
+        } else {
+            if used > 0 && used + cell.columns > columns {
+                push(lines, _piece(input, start, pos));
+                start = pos;
+                used = 0;
+            }
+            used += cell.columns;
+        }
+        pos = cell.end;
+    }
+    push(lines, _piece(input, start, size));
+    ok(lines)
+}

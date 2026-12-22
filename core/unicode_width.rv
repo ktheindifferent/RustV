@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Measure each extended grapheme cluster independently. The low nibble
+// packs ordinary and CJK widths. Other bits describe context-sensitive
+// emoji, combining marks and presentation selectors.
+use std text as utf8;
+
+const EMOJI_DEFAULT = 16;
+const TONE_BASE = 32;
+const EMOJI_STYLE = 64;
+const TEXT_STYLE = 128;
+const TRANSPARENT = 256;
+const ABOVE_OVERLAY = 512;
+
+fn _width_data(int code) -> int {
+    if code < 161 {
+        if code == 35 || code == 42 || (code >= 48 && code <= 57) { return 5 | EMOJI_STYLE; }
+        return 5;
+    }
+    let data = embed_bytes("unicode_widths.bin");
+    _word(data, _page(data, code) + (code & 63) * 2)
+}
+
+// Elastic tab stops count individual printable scalars in valid UTF-8.
+fn _print_width(int code) -> int {
+    if code < 32 || (code >= 127 && code < 160) { return 0; }
+    _width_data(code) & 3
+}
+
+fn _coeng_letter(int code) -> bool {
+    if code < 0x1780 || code > 0x17af { return false; }
+    if code <= 0x179d {
+        return code != 0x1783 && code != 0x1788 && code != 0x178d && code != 0x1794 &&
+               code != 0x1799 && code != 0x179a;
+    }
+    code == 0x17a0 || code == 0x17a2 || code == 0x17a7 ||
+    code == 0x17ab || code == 0x17ac || code == 0x17af
+}
+
+fn _quotation(int code) -> bool {
+    code == 0x2018 || code == 0x2019 || code == 0x201c || code == 0x201d
+}
+
+// In CJK mode the solidus overlay can widen <, = and > through
+// intervening marks. A quotation selector can also take precedence
+// when an emoji selector intervenes before the overlay.
+const RELATION = 1;
+const QUOTE = 2;
+const QUOTE_EMOJI = 3;
+const WIDEN = 4;
+const NARROW = 5;
+
+fn _overlay(int previous, int code, int props) -> int {
+    if code >= 60 && code <= 62 { return RELATION; }
+    if _quotation(code) { return QUOTE; }
+    if previous == 0 || ((props & (TRANSPARENT | ABOVE_OVERLAY)) == 0 && code != 0x200d) {
+        return 0;
+    }
+    if code == 0xfe0f {
+        if previous == QUOTE { return QUOTE_EMOJI; }
+        return previous;
+    }
+    if code == 0xfe00 || code == 0xfe02 {
+        if previous == RELATION { return 0; }
+        if previous == QUOTE_EMOJI { return NARROW; }
+    }
+    if previous == RELATION { return WIDEN; }
+    if previous == QUOTE || previous == QUOTE_EMOJI { return 0; }
+    previous
+}
+
+// Track the previous contribution so a presentation selector or skin
+// tone can replace it. A joiner can combine two emoji into one glyph.
+copy struct _Display(int width, int last, int props, int added,
+                     bool emoji, bool joiner, bool joined, int overlay, bool coeng);
+
+fn _empty_display() -> _Display {
+    _Display(0, 0, 0, 0, false, false, false, 0, false)
+}
+
+fn _display(_Display state, int code, bool cjk) -> _Display {
+    let props = _width_data(code);
+    let mut width = state.width;
+    let mut last = code;
+    let mut size = props & 3;
+    if cjk { size = (props >> 2) & 3; }
+    let mut emoji = (props & EMOJI_DEFAULT) != 0 && size == 2;
+    let modifier = code >= 0x1f3fb && code <= 0x1f3ff;
+    let mut joined = state.joiner;
+    if (modifier && (state.props & TONE_BASE) != 0) ||
+       (code == 0xfe0f && (state.props & EMOJI_STYLE) != 0) {
+        width -= state.added;
+        joined = state.joined;
+        emoji = true;
+        size = 2;
+    } else if code == 0xfe0e && !cjk && (state.props & TEXT_STYLE) != 0 {
+        width -= state.added;
+        size = 1;
+    } else if code >= 0xfe00 && code <= 0xfe02 && _quotation(state.last) {
+        width -= state.added;
+        size = 1;
+        if code == 0xfe01 { size = 2; }
+    } else if code == 0x16d67 {
+        // Kirat Rai E composes with AA, E and O. Preserve a composed
+        // vowel for one more step in the decomposed spelling of AU.
+        if state.last == 0x16d63 { last = 0x16d69; size = 0; }
+        if state.last == 0x16d67 { last = 0x16d68; size = 0; }
+        if state.last == 0x16d69 { last = 0x16d6a; size = 0; }
+    } else if code == 0x16d68 && state.last == 0x16d63 {
+        last = 0x16d6a;
+        size = 0;
+    } else if code == 0x16d68 && (state.last == 0x16d67 || state.last == 0x16d69) {
+        // AI supplies two E signs. The first completes the preceding
+        // vowel and the second can still combine with a following E.
+        last = 0x16d67;
+    } else if code == 10 && state.last == 13 {
+        size = 0;
+    } else if code == 0x338 && state.overlay != 0 {
+        if state.overlay == RELATION || state.overlay == WIDEN { size = 1; }
+        if state.overlay == NARROW { width -= 1; }
+    } else if state.coeng && _coeng_letter(code) {
+        size = 0;
+    }
+    if code >= 0x1f1e6 && code <= 0x1f1ff && state.last >= 0x1f1e6 && state.last <= 0x1f1ff {
+        emoji = true;
+    }
+    if emoji && joined { size = 0; }
+    let transparent = (props & TRANSPARENT) != 0 || code == 0x200d;
+    let mut overlay = 0;
+    if cjk { overlay = _overlay(state.overlay, code, props); }
+    let coeng = code == 0x17d2 || (state.coeng && transparent);
+    _Display(width + size, last, props, size, emoji, state.emoji && code == 0x200d,
+             joined, overlay, coeng)
+}
+
+fn _measure(text value, bool cjk) -> int {
+    let mut cursor = _start();
+    let mut total = 0;
+    let mut cell = _empty_display();
+    for code in utf8.iter_codepoints(value) {
+        cursor = _advance(cursor, code);
+        if cursor.boundary {
+            total += cell.width;
+            cell = _empty_display();
+        }
+        cell = _display(cell, code, cjk);
+    }
+    total + cell.width
+}
+
+fn width(text value) -> int { _measure(value, false) }
+fn width_cjk(text value) -> int { _measure(value, true) }
+
+// Malformed UTF-8 switches the whole tab-separated cell to byte width.
+fn _tab_width(bytes data, int start, int end) -> int {
+    let mut i = start;
+    let mut total = 0;
+    while i < end {
+        let (point, next) = _utf8_point(data, i, end);
+        let some(code) = point else { return end - start; };
+        total += _print_width(code);
+        i = next;
+    }
+    total
+}

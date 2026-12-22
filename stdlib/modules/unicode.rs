@@ -3,7 +3,6 @@
 use rustv_std::{RvList, RvSequence};
 use std::sync::Arc;
 use unicode_normalization::{is_nfc, is_nfd, is_nfkc, is_nfkd, UnicodeNormalization};
-use unicode_width::UnicodeWidthStr;
 
 enum Form {
     Nfc,
@@ -46,7 +45,7 @@ pub async fn rv_equivalent(left: String, right: String) -> bool {
 
 #[allow(unused, nonstandard_style)]
 #[forbid(unsafe_code)]
-mod breaks {
+pub(crate) mod breaks {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/unicode_breaks.rs"));
 
     pub(super) fn input(view: super::View) -> self::rustv_modules::text::View {
@@ -137,91 +136,28 @@ pub async fn rv_sentences(value: String) -> RvList<String> {
     RvList::new(breaks::rv_sentences(value).into_vec())
 }
 
-// Measure the very same units we can split. Width is an estimate, without
-// terminal escape processing, tab expansion or font shaping across clusters.
-fn width(value: &str) -> u64 {
-    clusters(value).map(|(_, g)| g.width() as u64).sum()
-}
-
 pub async fn rv_width(value: String) -> u64 {
-    width(&value)
+    breaks::rv_width(value)
 }
 
 pub async fn rv_width_cjk(value: String) -> u64 {
-    clusters(&value).map(|(_, g)| g.width_cjk() as u64).sum()
-}
-
-fn prefix(value: &str, mut columns: u64) -> &str {
-    for (start, cluster) in clusters(value) {
-        let size = cluster.width() as u64;
-        if size > columns {
-            return &value[..start];
-        }
-        columns -= size;
-    }
-    value
+    breaks::rv_width_cjk(value)
 }
 
 pub async fn rv_truncate(value: String, columns: u64) -> String {
-    prefix(&value, columns).to_owned()
+    breaks::rv_truncate(value, columns)
 }
 
 pub async fn rv_ellipsize(value: String, columns: u64, marker: String) -> String {
-    if width(&value) <= columns {
-        return value;
-    }
-    let suffix = prefix(&marker, columns);
-    let mut line = prefix(&value, columns - width(suffix)).to_owned();
-    line.push_str(suffix);
-    line
+    breaks::rv_ellipsize(value, columns, marker)
 }
 
 pub async fn rv_pad(value: String, columns: u64, alignment: String) -> Result<String, String> {
-    let spaces = columns.saturating_sub(width(&value));
-    if spaces > 16 * 1024 * 1024 {
-        return Err("padding exceeds 16 MiB".into());
-    }
-    let left = match alignment.as_str() {
-        "left" => 0,
-        "right" => spaces,
-        "center" => spaces / 2,
-        _ => return Err("expected left, center or right alignment".into()),
-    };
-    if spaces == 0 {
-        return Ok(value);
-    }
-    Ok(format!(
-        "{}{}{}",
-        " ".repeat(left as usize),
-        value,
-        " ".repeat((spaces - left) as usize)
-    ))
+    breaks::rv_pad(value, columns, alignment)
 }
 
 pub async fn rv_wrap(value: String, columns: u64) -> Result<RvList<String>, String> {
-    if columns == 0 {
-        return Err("line width must be positive".into());
-    }
-    let mut lines = Vec::new();
-    let mut start = 0;
-    let mut used = 0;
-    for (at, cluster) in clusters(&value) {
-        if matches!(cluster, "\r" | "\n" | "\r\n") {
-            lines.push(value[start..at].to_owned());
-            start = at + cluster.len();
-            used = 0;
-            continue;
-        }
-        let size = cluster.width() as u64;
-        if used > 0 && used + size > columns {
-            lines.push(value[start..at].to_owned());
-            start = at;
-            used = 0;
-        }
-        used += size;
-    }
-    lines.push(value[start..].to_owned());
-    Ok(RvList::new(lines))
+    breaks::rv_wrap(value, columns).map(|lines| RvList::new(lines.into_vec()))
 }
 
 use super::text::View;
@@ -241,16 +177,8 @@ pub async fn rv_grapheme_view(value: View, start: u64, end: u64) -> Option<View>
 }
 
 pub async fn rv_split_columns(value: View, columns: u64) -> (View, View) {
-    let data = value.as_str();
-    let mut left = columns;
-    let mut end = 0;
-    for (_, cluster) in clusters(data) {
-        let needed = cluster.width() as u64;
-        if needed > left { break; }
-        left -= needed;
-        end += cluster.len();
-    }
-    (value.part(0, end), value.part(end, data.len()))
+    let (head, tail) = breaks::rv_split_columns(breaks::input(value), columns);
+    (breaks::output(head), breaks::output(tail))
 }
 
 #[allow(unused_parens, unused_braces, non_camel_case_types, non_snake_case)]

@@ -392,7 +392,8 @@ with zipfile.ZipFile(BUILD / "rustv-docs.zip") as archive:
     assert not api["lantern.line_layout"]["browser"]
     notices = archive.read("compiled/third-party.txt")
     assert b"blake3 1.8.9" in notices and b"image 0.25.2" in notices
-    for retired in (b"qrcode 0.14.1", b"docopt 1.1.1", b"rqrr 0.11.0", b"g2p 1.1.0", b"lru 0.18.5"):
+    for retired in (b"qrcode 0.14.1", b"docopt 1.1.1", b"rqrr 0.11.0", b"g2p 1.1.0", b"lru 0.18.5",
+                    b"unicode-width 0.2.3"):
         assert retired not in notices, retired
     assert (ROOT / "core/LICENSE.color.txt").read_bytes() in notices
     assert (ROOT / "core/LICENSE.unicode.txt").read_bytes() in notices
