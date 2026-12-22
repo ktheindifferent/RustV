@@ -122,8 +122,9 @@ $(STAGE2): $(COMPONENTS) build/rustv1
 build/rustv1: $(COMPILER_SOURCES) $(STAGE1)
 	$(call compile_stage,)
 
-DRIVER_LIBS = $(foreach name,sha2 rustix,--extern $(name)=build/$(filter stdlib-deps/lib$(name)-%.rlib,$(file <build/sdk-deps.list)))
-build/rustv-linux-driver: $(COMPILER_SOURCES) bootstrap/build_reuse.rs $(STAGE1) build/sdk-deps.list
+DRIVER_LIBS = $(foreach name,rustix,--extern $(name)=build/$(filter stdlib-deps/lib$(name)-%.rlib,$(file <build/sdk-deps.list)))
+build/rustv-linux-driver: export RUSTV_CORE_DIR := $(abspath build)
+build/rustv-linux-driver: $(COMPILER_SOURCES) bootstrap/build_reuse.rs bootstrap/sdk_digest.rs stdlib/modules/sha256_stream.rs $(STAGE1) build/digests.rs build/sdk-deps.list
 	$(call compile_stage,, -C opt-level=2 -C target-feature=+crt-static --cfg bundled_driver -L dependency=build/stdlib-deps $(DRIVER_LIBS))
 
 build/rustv-linker: bootstrap/linux_linker.rs build/toolchain.id
@@ -168,7 +169,7 @@ build/music.rs: core/notes.rv
 build/cuid.rs: core/cuid_state.rv core/sha3.rv
 build/uuid_native.rs: core/uuid.rv core/uuid_clock.rv
 
-DIGEST_SOURCES := core/sha1.rv core/sha1_api.rv core/uuid_digest.rv
+DIGEST_SOURCES := core/digest_blocks.rv core/sha1.rv core/sha1_api.rv core/uuid_digest.rv core/sha256.rv core/sha256_api.rv
 build/digests.rs: $(DIGEST_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(DIGEST_SOURCES))
 
@@ -537,6 +538,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/checksum.rs build/checksum-stage2.rs
 	build/rustv2 emit-sync $(DIGEST_SOURCES) -o build/digests-stage2.rs
 	cmp build/digests.rs build/digests-stage2.rs
+	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 --cfg rv_scanner --test tests/digest_driver.rs -o build/test-digest-driver
+	build/test-digest-driver
 	build/rustv2 emit-sync --export-runtime core/table_summary.rv -o build/table_summary-stage2.rs
 	cmp build/table_summary.rs build/table_summary-stage2.rs
 	@set -eu; for module in $(basename $(notdir $(NATIVE_CORE))); do \

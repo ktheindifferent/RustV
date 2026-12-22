@@ -5,7 +5,7 @@ use super::{
     compile_sources, driver_path, link, incremental::ModuleFile, read_source, synchronous,
     targets, Libraries, LinkPlan, Result,
 };
-use sha2::{Digest, Sha256};
+use crate::sdk_digest::Sha256;
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -89,7 +89,7 @@ impl targets::Options {
             let mut hash = Sha256::new();
             hash.update([u8::from(config.tests)]);
             hash.update(host.as_os_str().as_encoded_bytes());
-            let slot = format!("{:x}", hash.finalize());
+            let slot = hash.finish();
             let dir = root.join(target).join("rust-host").join(&slot[..24]);
             let mut option = OsString::from("incremental=");
             option.push(&dir);

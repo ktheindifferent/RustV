@@ -3,7 +3,7 @@
 //! and its inventory. Neither the download nor the offline folder supplies
 //! the expected digest. Publish each component by directory rename.
 use super::{driver_path, launch::Work, Result};
-use sha2::{Digest, Sha256};
+use crate::sdk_digest::Sha256;
 use std::{ffi::OsString, fs, io, path::Path, process::Command};
 
 const USAGE: &str =
@@ -50,7 +50,7 @@ fn digest(path: &Path) -> Result<String> {
     let mut hasher = Sha256::new();
     let mut input = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     io::copy(&mut input, &mut hasher).map_err(|e| e.to_string())?;
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hasher.finish())
 }
 
 fn read(path: &Path) -> Result<String> {

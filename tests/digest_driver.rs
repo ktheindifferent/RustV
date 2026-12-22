@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The compiler forks hash state before computing cache keys and raw receipts.
+#[path = "../bootstrap/sdk_digest.rs"]
+mod sdk_digest;
+use sdk_digest::Sha256;
+use std::io::{self, Write};
+
+#[test]
+fn cloned_state_and_wire_bytes() {
+    let mut initial = Sha256::new();
+    initial.update(b"a");
+    let mut full = initial.clone();
+    full.write_all(b"bc").unwrap();
+    assert_eq!(
+        full.clone().into_bytes(),
+        [
+            0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae,
+            0x22, 0x23, 0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61,
+            0xf2, 0x00, 0x15, 0xad
+        ]
+    );
+    assert_eq!(
+        full.finish(),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(
+        initial.finish(),
+        "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"
+    );
+}
+
+#[test]
+fn stream_into_hash() {
+    let mut hash = Sha256::new();
+    let bytes = vec![b'a'; 1_000_000];
+    assert_eq!(io::copy(&mut &bytes[..], &mut hash).unwrap(), 1_000_000);
+    assert_eq!(
+        hash.finish(),
+        "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+    );
+}

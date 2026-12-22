@@ -1,7 +1,7 @@
 // Freshness for executables built with the bundled Linux backend. The receipt
 // lives on the executable inode and is published with it in one rename.
+use crate::sdk_digest::Sha256;
 use rustix::fs::{fgetxattr, fsetxattr, OFlags, XattrFlags};
-use sha2::{Digest, Sha256};
 use std::env;
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, ErrorKind};
@@ -84,7 +84,7 @@ fn sdk_inputs(sdk: &Path) -> io::Result<Hash> {
     ] {
         scan(&mut hash, &sdk.join(name))?;
     }
-    Ok(hash.finalize().into())
+    Ok(hash.into_bytes())
 }
 
 pub struct BuildKey {
@@ -181,7 +181,7 @@ impl BuildKey {
         Some(Self {
             sdk,
             sdk_hash,
-            key: hash.finalize().into(),
+            key: hash.into_bytes(),
         })
     }
 
@@ -191,7 +191,7 @@ impl BuildKey {
         io::copy(file, &mut hash)?;
         let mut receipt = [0; 64];
         receipt[..32].copy_from_slice(&self.key);
-        receipt[32..].copy_from_slice(&hash.finalize());
+        receipt[32..].copy_from_slice(&hash.into_bytes());
         Ok(receipt)
     }
 

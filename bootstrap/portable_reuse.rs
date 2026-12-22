@@ -2,7 +2,7 @@
 //! Opt-in local link cache for portable builds. One slot per program and
 //! target. Entries are data, never executed in place. Hits still pass the
 //! normal checks and the all-target staging barrier.
-use sha2::{Digest, Sha256};
+use crate::sdk_digest::Sha256;
 use std::env;
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
@@ -185,14 +185,14 @@ impl Cache {
         // complete list remains part of the validity check inside that slot.
         let program = manifest.map(|manifest| {
             name(&mut hash, manifest);
-            let slot = format!("{:x}", hash.clone().finalize());
+            let slot = hash.clone().finish();
             field(&mut hash, &(sources.len() as u64).to_le_bytes());
             slot
         });
         for (file, _) in sources {
             name(&mut hash, file);
         }
-        let slot = program.unwrap_or_else(|| format!("{:x}", hash.clone().finalize()));
+        let slot = program.unwrap_or_else(|| hash.clone().finish());
         // Only ordinary incremental applications use the translated
         // input key. Translation, diagnostics and pack validation have
         // already run. Keep the source key for other link modes.
@@ -353,7 +353,7 @@ impl Cache {
         let path = self.root.join(target).join(format!("{}.rvc", self.slot));
         Some(Entry {
             path,
-            key: hash.finalize().into(),
+            key: hash.into_bytes(),
         })
     }
 }
@@ -374,7 +374,7 @@ fn copy_payload(input: &mut File, output: &mut File, mode: u32) -> io::Result<Ha
     loop {
         match input.read(&mut buffer) {
             Ok(0) if empty => return Err(io::ErrorKind::UnexpectedEof.into()),
-            Ok(0) => return Ok(hash.finalize().into()),
+            Ok(0) => return Ok(hash.into_bytes()),
             Ok(n) => {
                 let bytes = &buffer[..n];
                 output.write_all(bytes)?;

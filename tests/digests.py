@@ -17,6 +17,9 @@ use std io;
 
 fn main() -> result<unit> {
     print(encoding.sha1_parts([]));
+    print(encoding.sha256_parts([]));
+    let stamp = fs.file_stamp(path("data"))?;
+    print(fs.sha256_stamped(path("data"), stamp)?);
     let file = fs.digest(path("data"))?;
     let info = fs.scoped_file_info(path("."), "data")?;
     print(f"{file.size} {file.sha1} {info.stamp} {info.change_stamp}");
@@ -30,9 +33,13 @@ fn main() -> result<unit> {
         let some(second) = io.read_line()? else { return err("missing second part"); };
         let a = encoding.unhex(first)?;
         let b = encoding.unhex(second)?;
-        let full = encoding.sha1(encoding.unhex(first + second)?);
-        if encoding.sha1_parts([b"", a, b"", b, b""]) != full { return err("parts"); }
-        print(full);
+        let input = encoding.unhex(first + second)?;
+        let parts = [b"", a, b"", b, b""];
+        let full = encoding.sha1(input);
+        let sha256 = encoding.sha256(input);
+        if encoding.sha1_parts(parts) != full { return err("SHA-1 parts"); }
+        if encoding.sha256_parts(parts) != sha256 { return err("SHA-256 parts"); }
+        print(full + " " + sha256);
     }
     ok(())
 }
@@ -59,7 +66,8 @@ def test(folder):
     sample = rand.randbytes(131072 + 57)
     data = folder / "data"
     data.write_bytes(sample)
-    expected = [hashlib.sha1(b"").hexdigest(),
+    expected = [hashlib.sha1(b"").hexdigest(), hashlib.sha256(b"").hexdigest(),
+                hashlib.sha256(sample).hexdigest(),
                 f"{len(sample)} {hashlib.sha1(sample).hexdigest()} {file_stamp(data)}"]
     for word in ["", "a", "å", "水\0α", "🐈"]:
         prefix = int.from_bytes(hashlib.sha1(word.encode()).digest()[:2], "big")
@@ -67,16 +75,16 @@ def test(folder):
     lines = []
     for size in [*range(193), 511, 512, 513, 8191, 8192, 8193, 1000000]:
         buf = b"a" * size if size == 1000000 else rand.randbytes(size)
-        for cut in sorted({0, 1, size // 2, size, rand.randrange(size + 1)} if size < 1000000 else {63}):
+        for cut in sorted({0, min(1, size), size // 2, size, rand.randrange(size + 1)} if size < 1000000 else {63}):
             lines.extend([buf[:cut].hex(), buf[cut:].hex()])
-            expected.append(hashlib.sha1(buf).hexdigest())
+            expected.append(hashlib.sha1(buf).hexdigest() + " " + hashlib.sha256(buf).hexdigest())
     for stage in STAGES:
         subprocess.run([stage, "build", source, "-o", program], check=True, timeout=180)
         result = subprocess.check_output([program], cwd=folder, encoding="utf-8",
                                          input="\n".join(lines)+"\n", timeout=60)
         for i, (want, got) in enumerate(zip(expected, result.splitlines(), strict=True)):
             assert got == want, (stage, i, got, want)
-        print(stage.name, len(lines)//2, "SHA-1 splits, bucket values and file stamps passed")
+        print(stage.name, len(lines)//2, "SHA-1 and SHA-256 splits, bucket values and file stamps passed")
 
 
 if __name__ == "__main__":

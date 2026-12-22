@@ -25,8 +25,8 @@ LIBRARIES = {"rustv_std", "rustv_modules"}
 
 
 def build_driver(output, env, host, *flags):
-    # Both optimized host drivers use the same SHA-256 dependency as the
-    # standard modules. No build helper is needed at application link time.
+    # Only the independent Rust seed needs the SHA-256 crate. Stage 1
+    # consumes the same generated RustV implementation as the SDK.
     for event in cargo_events("tools/portable-driver/Cargo.toml", BUILD / "portable-driver",
                               env, "--target", host, "--release", *flags):
         if event.get("executable") and event["target"]["name"] == "rustv-portable-driver":
@@ -64,7 +64,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         if name == "music":
             sources.append(ROOT / "core/notes.rv")
         translate(name, sources, "emit-module")
-    translate("digests", [ROOT / "core/sha1.rv", ROOT / "core/sha1_api.rv", ROOT / "core/uuid_digest.rv"], "emit-sync")
+    digests = ("digest_blocks", "sha1", "sha1_api", "uuid_digest", "sha256", "sha256_api")
+    translate("digests", [ROOT / "core" / (name + ".rv") for name in digests], "emit-sync")
     translate("checksum", [ROOT / "core/checksum.rv"], "emit-sync", "--slices")
     translate("table_summary", [ROOT / "core/table_summary.rv"], "emit-sync", "--export-runtime")
     for name in ("csv_index", "random_stream"):
@@ -72,7 +73,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
                   "crate::native_core::rustv")
     if not headless:
         generate_graphics(generated, translate)
-    build_driver(sdk / ("rustv1" + SUFFIX), env, host, "--features", "stage1")
+    build_driver(sdk / ("rustv1" + SUFFIX), env, host, "--no-default-features", "--features", "stage1")
     shutil.copy2(sdk / ("rustv1" + SUFFIX), sdk / ("rustv" + SUFFIX))
     return env
 

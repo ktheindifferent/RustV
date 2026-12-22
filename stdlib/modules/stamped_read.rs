@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Snapshot-checked operations on regular files, each on one blocking worker.
 use super::{
+    encoding::Sha256,
     file_stamp::{metadata_stamp, FileStamp},
     fs::{read_limited, regular_reader},
 };
 use memchr::memmem::Finder;
 use rustv_std::{prelude::TaskFuture, worker};
-use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom},
@@ -79,7 +79,7 @@ pub fn rv_sha256_stamped(path: PathBuf, stamp: FileStamp) -> TaskFuture<Result<S
             if count != stamp.p_size {
                 return Err("file size differs from stamp".into());
             }
-            Ok(format!("{:x}", hash.finalize()))
+            Ok(hash.finish())
         })
     }))
 }

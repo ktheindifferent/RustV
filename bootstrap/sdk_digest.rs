@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The portable seed must build before any RustV source is available.
+//! Later stages share the SDK implementation for reuse and component checks.
+#[cfg(rv_scanner)]
+mod digests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/digests.rs"));
+}
+#[cfg(rv_scanner)]
+use digests::rustv as hashes;
+#[cfg(rv_scanner)]
+// The bundled Linux driver only records the raw bytes.
+#[cfg_attr(bundled_driver, allow(dead_code))]
+#[path = "../stdlib/modules/sha256_stream.rs"]
+mod stream;
+
+#[cfg(not(rv_scanner))]
+mod stream {
+    use sha2::Digest;
+    use std::io;
+
+    #[derive(Clone, Default)]
+    pub struct Sha256(sha2::Sha256);
+
+    impl Sha256 {
+        pub fn new() -> Self {
+            Self::default()
+        }
+        pub fn update(&mut self, data: impl AsRef<[u8]>) {
+            self.0.update(data);
+        }
+        pub fn finish(self) -> String {
+            format!("{:x}", self.0.finalize())
+        }
+        pub fn into_bytes(self) -> [u8; 32] {
+            self.0.finalize().into()
+        }
+    }
+
+    impl io::Write for Sha256 {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            self.0.write(data)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
+}
+
+pub(crate) use stream::Sha256;

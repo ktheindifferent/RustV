@@ -61,6 +61,11 @@ use digests::rustv as hashes;
 mod stream;
 #[cfg(not(target_family = "wasm"))]
 pub use stream::Sha1;
+#[cfg(not(target_family = "wasm"))]
+#[path = "sha256_stream.rs"]
+mod stream256;
+#[cfg(not(target_family = "wasm"))]
+pub use stream256::Sha256;
 
 pub async fn rv_sha1(bytes: Arc<[u8]>) -> String {
     hashes::rv_sha1(bytes)
@@ -127,14 +132,8 @@ pub async fn rv_read_uint_be(data: Arc<[u8]>, offset: u64, width: u64) -> Option
 }
 
 pub async fn rv_sha256(bytes: Arc<[u8]>) -> String {
-    use sha2::Digest;
-    format!("{:x}", sha2::Sha256::digest(bytes))
+    hashes::rv_sha256(bytes)
 }
 pub async fn rv_sha256_parts(parts: RvList<Arc<[u8]>>) -> String {
-    use sha2::{Digest, Sha256};
-    let mut digest = Sha256::new();
-    for part in parts.elements() {
-        digest.update(part);
-    }
-    format!("{:x}", digest.finalize())
+    hashes::rv_sha256_parts(hashes::RvList::new(parts.into_vec()))
 }

@@ -43,7 +43,7 @@ fn option(prefix: &str, path: &Path) -> OsString {
 
 /// A full runtime digest check belongs in doctor, outside the link hot path.
 pub fn verify(pack: &Path, target: &str, manifest: &str) -> Result<()> {
-    use sha2::{Digest, Sha256};
+    use crate::sdk_digest::Sha256;
     linker(manifest)?;
     let mut files = std::collections::BTreeSet::new();
     for line in manifest.lines() {
@@ -57,7 +57,7 @@ pub fn verify(pack: &Path, target: &str, manifest: &str) -> Result<()> {
         let mut file = fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut hash = Sha256::new();
         std::io::copy(&mut file, &mut hash).map_err(|e| e.to_string())?;
-        if format!("{:x}", hash.finalize()) != digest {
+        if hash.finish() != digest {
             return Err(format!("runtime digest mismatch for {}", path.display()));
         }
     }

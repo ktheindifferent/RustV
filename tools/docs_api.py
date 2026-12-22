@@ -126,6 +126,7 @@ def rustv_sources():
         yield module, ROOT / "core" / f"{module}.rv"
     yield "uuid", ROOT / "core/uuid_native.rv"
     yield "encoding", ROOT / "core/sha1_api.rv"
+    yield "encoding", ROOT / "core/sha256_api.rv"
     yield "ids", ROOT / "core/object_id.rv"
     yield "ids", ROOT / "core/cuid.rv"
     yield "ids", ROOT / "core/cuid_state.rv"

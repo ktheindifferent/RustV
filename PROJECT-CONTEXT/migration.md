@@ -38,18 +38,26 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ### File digests
 
-`core/sha1.rv` implements the legacy digest from [FIPS 180-4, section 6.1](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.180-4.pdf).
-Compile it with `core/sha1_api.rv` using `emit-sync` so file reads can
-borrow chunks without allocating a future for each byte. Native storage
-uses `stdlib/modules/digest_stream.rs` to implement `io::Write`. Preserve
-the little-endian stamp prefix and big-endian bucket prefix. Exercise
-padding, split input, file metadata and UTF-8 with `python3 tests/digests.py`.
-Run `python3 tests/gitbox_receipts.py build/gitbox` after rebuilding the CLI.
-The Rust adapter under `ports/gitbox/compat` still supports a prebuilt
-worker without an SDK. That adapter and the WebSocket dependency
-`tungstenite` still require the mirrored `sha1` crate.
+`core/sha1.rv` and `core/sha256.rv` share the block and length code in
+`core/digest_blocks.rv`. See [FIPS 180-4, sections 5 and 6](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.180-4.pdf).
+Run `make build/digests.rs` to compile `DIGEST_SOURCES` together with
+`emit-sync`. The `io::Write` adapters in `stdlib/modules/digest_stream.rs`
+and `sha256_stream.rs` borrow file chunks without a future per byte.
+Keep the little-endian stamp prefix and big-endian bucket prefix.
+Check padding, split input, file metadata and UTF-8 with
+`python3 tests/digests.py`. Run `python3 tests/gitbox_receipts.py build/gitbox`
+after rebuilding the CLI.
 
-On Linux x86-64, five interleaved reads of a warm 32 MiB file gave a
+`bootstrap/sdk_digest.rs` uses the same RustV SHA-256 implementation for
+SDK components, runtime checks and cache receipts in later stages.
+`make check-bootstrap` compares generated code and tests cloned state,
+raw bytes and streaming with `tests/digest_driver.rs`. Only the independent
+portable seed enables the driver's `seed` feature. It and the Rust import
+tool still need `sha2`. The standalone GitBox adapter under
+`ports/gitbox/compat` uses both hash crates. The WebSocket dependency
+`tungstenite` also requires `sha1`.
+
+On Linux x86-64, five interleaved SHA-1 reads of a warm 32 MiB file gave a
 median of 294 MiB/s with this port and 552 MiB/s with 0.0.9. Recheck
 with `python3 tools/bench_digests.py /path/to/0.0.9/rustv build/rustv1`.
 This measures `fs.digest` including file reads. Each timed output must

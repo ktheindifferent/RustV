@@ -6,7 +6,6 @@ mod json_input;
 use crate::identifiers as uuid;
 use crate::{cli, color, hash, qr, raster, seeded, settings, Image, RvList};
 use serde_json::{json, Value};
-use sha2::Digest;
 use std::{
     cell::RefCell,
     future::Future,
@@ -724,7 +723,7 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
             number(a)?, real(b)? as f32, real(c)? as f32, number(&v[4])?
         ).await?)),
         "encoding.sha1" => Ok(json!(crate::encoding::digests::rustv::rv_sha1(bytes(a)?))),
-        "encoding.sha256" => Ok(json!(wire_hex(sha2::Sha256::digest(bytes(a)?).as_slice()))),
+        "encoding.sha256" => Ok(json!(crate::encoding::digests::rustv::rv_sha256(bytes(a)?))),
         "encoding.hex" => Ok(json!(crate::encoding::rv_hex(bytes(a)?).await)),
         "encoding.hex_upper" => Ok(json!(crate::encoding::rv_hex_upper(bytes(a)?).await)),
         "encoding.hex_int" => Ok(json!(crate::encoding::rv_hex_int(number(a)?).await)),

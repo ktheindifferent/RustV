@@ -1,5 +1,5 @@
 //! Per-user duplex named pipes, addressed by the caller's logical socket path.
-use sha2::{Sha256, Digest};
+use crate::encoding::Sha256;
 use std::{io, os::windows::{ffi::OsStrExt, io::AsRawHandle}, path::{Path,PathBuf}, pin::Pin,
     sync::{Arc,atomic::{AtomicU64, Ordering}}, time::Duration};
 use tokio::{io::{AsyncRead, AsyncWrite, AsyncWriteExt, AsyncBufReadExt, BufReader}, sync::Mutex,
@@ -22,7 +22,7 @@ fn pipe_name(path:&Path)->io::Result<String> {
     for unit in std::path::absolute(path)?.as_os_str().encode_wide() {
         key.update(unit.to_le_bytes());
     }
-    Ok(format!(r"\\.\pipe\RustV-{:x}",key.finalize()))
+    Ok(format!(r"\\.\pipe\RustV-{}",key.finish()))
 }
 
 fn create(name:&str, first:bool)->io::Result<NamedPipeServer> {
