@@ -74,6 +74,7 @@ for lesson in json.loads(files["docs/tutorials/lessons.json"].read_text()):
 for name in ("rustv1", "rustv-import", "sdk.version", "cargo_build.py", "native_pack.py", "native_pack.rv",
              "native_libraries.py",
              "librustv_std.rlib",
+             "native_test.rv",
              "librustv_modules.rlib", "librustv_parquet.rlib", "librustv_audio.rlib", "librustv_lantern.rlib",
              "librustv_visual_check.rmeta", "librustv_visual_check.rlib"):
     files[name] = build / name

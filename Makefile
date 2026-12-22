@@ -78,7 +78,7 @@ build/rustv-import: $(IMPORT_INPUTS) build/toolchain.id build/vendor.toml
 
 .PHONY: bootstrap compiler sdk bench check-bootstrap FORCE
 .DEFAULT_GOAL := bootstrap
-SDK_HELPERS := build/cargo_build.py build/native_pack.py build/native_pack.rv build/native_libraries.py
+SDK_HELPERS := build/cargo_build.py build/native_pack.py build/native_pack.rv build/native_libraries.py build/native_test.rv
 bootstrap: build/rustv0 build/rustv-import build/sdk.version $(SDK_HELPERS)
 compiler: build/rustv build/rustv-import build/sdk.version $(SDK_HELPERS)
 
@@ -767,6 +767,7 @@ check-standard: compiler build/rustv0 build/rustv2
 
 check-interop: compiler
 	python3 tests/native_project.py build/rustv1
+	python3 tests/native_test.py build
 	python3 tests/native_pack.py build
 	python3 tests/native_libraries.py build
 	python3 tests/native_pack_verification.py build

@@ -48,6 +48,12 @@
 
 ### Changed
 
+- Native project packs can include the development dependencies for
+  one binary or library unit-test target. Prepare once, compile the
+  harness with `build` or run matching host tests with `test`.
+  Packages without development dependencies can reuse an existing
+  application pack with `--test-from-build` and a new output directory.
+
 - [Seeded random streams](docs/api/random.md) use RustV for little-endian seed encoding, the HC-128 generator and bounded sampling. They preserve 0.0.9 draws. Rust hosts importing the removed `rand_hc` or `byteorder` bindings should declare them in Cargo. Native `to_le_bytes` and `from_le_bytes` also cover fixed-width byte conversions.
 
 - CSV index creation, validation and row lookup now use RustV and retain the existing on-disk format. Rust hosts that directly import the removed `csv-index` crate should list it in their Cargo manifest.

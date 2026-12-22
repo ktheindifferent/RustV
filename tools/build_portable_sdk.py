@@ -354,7 +354,7 @@ def main():
         vendor_sdk.prepare(BUILD)
         base = build_drivers(sdk, default, host, version, headless=args.headless)
         install_importer(sdk, host)
-        for name in ("native_pack.py", "native_pack.rv", "native_libraries.py"):
+        for name in ("native_pack.py", "native_pack.rv", "native_libraries.py", "native_test.rv"):
             shutil.copy2(ROOT / "tools" / name, sdk / name)
         shutil.copy2(ROOT / "LICENSE", sdk)
         if many:
