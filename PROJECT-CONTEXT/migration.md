@@ -22,7 +22,7 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
-- `core/cli.rv` builds commands and arguments. The [CLI adapter](library.md#command-definitions) still validates and parses them with Clap and supplies match lookups, documentation and shell scripts.
+- `core/cli.rv` and `core/cli_manual.rv` build command definitions and generate manual pages. The [CLI adapter](library.md#command-definitions) still validates and parses them with Clap and supplies match lookups and shell scripts.
 - RustV creates, renders, detects and decodes normal QR symbols at all 40 versions and four correction levels in `core/qr*.rv`. The host supplies access to the SDK image planes and UTF-8 text. See [the QR notes](library.md#identifier-and-qr-dependencies).
 - `core/docopt.rv` reads usage text, matches arguments and implements all six lookups and parsing calls. The [parser notes](library.md#usage-patterns) cover alias resolution, ordering and capture storage. The Rust adapter only constructs a read-only `cli.Diagnostic`.
 - `core/seq.rv` supplies all 56 list operations for native and synchronous programs, compiled WebAssembly and the playground. The [sequence notes](library.md#ordered-sequence-callbacks) cover the allocation boundary, key order, snapshots and tests.

@@ -72,7 +72,7 @@
 
 ### Changed
 
-- The native SDK and playground now use RustV for all 42 [command and argument builders](docs/api/cli.md). Aliases, defaults, range limits and nested commands preserve earlier definitions when you derive a new one.
+- The native SDK and playground now use RustV for all 42 [command and argument builders](docs/api/cli.md). They also share the RustV [manual page generator](docs/api/cli.md#climanpage). It keeps the title on one line and omits hidden operands from the synopsis. Rust hosts that import `clap_mangen` or `roff` should declare them in their own Cargo manifest.
 - [QR encoding, rendering, detection and decoding](docs/api/qr.md) now use the same RustV code in the native SDK and playground. The reader follows tilted and reflected grids and uses the encoder’s alignment positions to recover damaged version 21 symbols. Rust hosts that import `qrcode` or `rqrr` should declare them in their own Cargo manifest.
 
 - All six [usage-string parser functions](docs/api/docopt.md) now use RustV in the native SDK and playground. Unicode short options can take attached values without a panic. Rust hosts that import `docopt`, `lazy_static` or `strsim` 0.10 should declare them in their own Cargo manifest.

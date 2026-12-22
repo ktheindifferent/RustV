@@ -41,6 +41,7 @@ rustv_value_types!(list, map);
 include!("../bootstrap/collections.rs");
 include!("../bootstrap/maps.rs");
 include!("../bootstrap/sets.rs");
+include!("../bootstrap/sorting.rs");
 include!("../bootstrap/scalar.rs");
 include!("../bootstrap/pure.rs");
 include!("../bootstrap/slices.rs");

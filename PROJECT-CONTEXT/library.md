@@ -19,6 +19,13 @@ arguments. Validate at the point of use, so invalid intermediate choices
 or ranges can be replaced before parsing. Run `python3 tests/sdk_cli.py`
 and `python3 tests/docs.py` for the snapshot cases in `tests/cli_builders.rv`.
 
+`cli.manpage` validates a definition with the same command builder as
+`cli.parse`. `core/cli_manual.rv` renders section 1 roff in the SDK and
+playground. Keep control arguments on a single line and escape leading
+dots in text. Include the extra source in the Makefile, stage comparison
+and `tools/build_portable_sdk.py`. The browser dispatch is in
+`playground/bridge.rs` and `playground/sdk.js`.
+
 ## Usage patterns
 
 `core/docopt.rv` compiles each usage line to groups in child-first order.

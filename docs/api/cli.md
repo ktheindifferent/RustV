@@ -588,21 +588,34 @@ Render a shell completion script for `bash`, `elvish`, `fish`, `powershell` or `
 
 ## Render a manual page
 
-Run this native example to write roff source to standard output. Redirect the output to `notes.1` to inspect the generated page.
+List the section headings in a generated manual page. To save the full page in a terminal, use `io.write_text(page)?` in place of the loop and redirect the output to `notes.1`.
 
-```rustv
+```rustv playground
 use std cli;
-use std io;
+use std text;
 
 fn main() -> result<unit> {
     let spec = cli.command("notes", "1.0", "List notes", [
         cli.flag("all", "a", "Show all")
     ]);
     let named = cli.author(spec, "Notes maintainers");
-    return io.write_text(cli.manpage(named)?);
+    let page = cli.manpage(named)?;
+    for line in text.lines(page) {
+        if text.starts_with(line, ".SH ") { print(line); }
+    }
+    return ok(());
 }
+```
+
+```text
+.SH NAME
+.SH SYNOPSIS
+.SH DESCRIPTION
+.SH OPTIONS
+.SH VERSION
+.SH AUTHORS
 ```
 
 ### `cli.manpage`
 
-Generate a native command’s manual page as roff source. The result contains the text of the page. Rendering and declaration errors propagate.
+Return section 1 roff source for a command, including its visible arguments, subcommands and author. Invalid declarations return an error.

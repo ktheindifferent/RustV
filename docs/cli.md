@@ -106,7 +106,7 @@ anything into a user's shell.
 
 Pass a declared value and a short spelling to `cli.choice_alias(arg, "uuid7", "u7")`. Either spelling yields `"uuid7"` from `cli.get`. Aliases must be distinct from other spellings in the same option, including when `cli.ignore_case` is set. An unknown target yields a command diagnostic.
 
-`cli.fixed_width(spec, columns)` sets an explicit wrapping width up to 4096 for the whole command tree. Zero preserves the source layout. `cli.hidden_command(child)` leaves a subcommand callable while omitting it from help. Use `cli.author(spec, name)` to add author metadata and `cli.manpage(spec)?` to render the native command as roff text. An application decides where to save the result.
+`cli.fixed_width(spec, columns)` sets an explicit wrapping width up to 4096 for the whole command tree. Zero preserves the source layout. `cli.hidden_command(child)` leaves a subcommand callable while omitting it from help. Use `cli.author(spec, name)` to add author metadata and `cli.manpage(spec)?` to render the command as roff text in the SDK or playground. An application decides where to save the result.
 
 [Try the argument parser](index.html#play/flags) and inspect `--help` without installing the native SDK.
 

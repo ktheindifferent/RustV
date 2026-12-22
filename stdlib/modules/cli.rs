@@ -11,13 +11,20 @@ use std::{collections::HashSet, io::Write, path::PathBuf, sync::Arc};
 
 #[allow(
     dead_code,
+    unused_imports,
     unused_parens,
     unused_braces,
     non_camel_case_types,
     non_snake_case
 )]
 mod definitions {
+    use crate as rustv_modules;
     use rustv_std::prelude::*;
+    mod host {
+        pub(super) async fn rv_validate(spec: super::rv_Command) -> Result<(), String> {
+            spec.build().map(drop)
+        }
+    }
     include!(concat!(env!("RUSTV_CORE_DIR"), "/cli.rs"));
 }
 use definitions::rv__Kind as Kind;
@@ -26,22 +33,12 @@ pub use definitions::{
     rv_choices, rv_command, rv_command_alias, rv_conflicts, rv_count, rv_default_value,
     rv_describe_choices, rv_display_name, rv_file, rv_fixed_width, rv_flag, rv_help_template,
     rv_help_width, rv_hidden, rv_hidden_command, rv_hide_choices, rv_hide_default, rv_ignore_case,
-    rv_long_about, rv_nonzero, rv_number, rv_operand, rv_overrides, rv_path_hint, rv_positional,
-    rv_range, rv_repeat, rv_require_command, rv_required, rv_required_unless, rv_requires,
-    rv_short_only, rv_subcommand, rv_summary, rv_value, rv_visible_alias,
+    rv_long_about, rv_manpage, rv_nonzero, rv_number, rv_operand, rv_overrides, rv_path_hint,
+    rv_positional, rv_range, rv_repeat, rv_require_command, rv_required, rv_required_unless,
+    rv_requires, rv_short_only, rv_subcommand, rv_summary, rv_value, rv_visible_alias,
 };
 pub type Argument = definitions::rv_Argument;
 pub type Command = definitions::rv_Command;
-
-#[cfg(not(target_family = "wasm"))]
-pub async fn rv_manpage(spec: Command) -> Result<String, String> {
-    let command = spec.build()?;
-    let mut bytes = Vec::new();
-    clap_mangen::Man::new(command)
-        .render(&mut bytes)
-        .map_err(|error| error.to_string())?;
-    String::from_utf8(bytes).map_err(|error| error.to_string())
-}
 
 pub async fn rv_completion(spec: Command, shell: String) -> Result<String, String> {
     let target = shell

@@ -418,6 +418,7 @@ function sdkBindings(vm, def) {
     bind("cli.after_help cli.author cli.display_name cli.help_template cli.command_alias cli.long_about", "cli.Command text", cmd);
     bind("cli.help_width cli.fixed_width", "cli.Command int", cmd);
     bind("cli.require_command cli.hidden_command cli.alphabetical", "cli.Command", cmd);
+    fallible("cli.manpage", "cli.Command");
     fallible("cli.completion", "cli.Command text");
     function parseResponse(answer, wrap, at) {
         if ("Err" in answer) throw new Diagnostic(at, answer.Err);

@@ -61,6 +61,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     for name in ("algorithms", "binary", "cli", "collections", "csv", "cuid", "docopt", "editing", "encoding", "geo", "glob", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "object_id", "option", "parallel", "pcm", "random", "random_native", "ranges",
                  "resample", "result", "seq", "stats", "stats_table", "streams", "task", "terminal", "test", "time", "toml", "tween", "unicode", "url", "uuid", "uuid_native"):
         sources = [ROOT / "core" / (name + ".rv")]
+        if name == "cli":
+            sources.append(ROOT / "core/cli_manual.rv")
         if name == "cuid":
             sources.extend([ROOT / "core/cuid_state.rv", ROOT / "core/sha3.rv"])
         if name == "uuid_native":

@@ -967,6 +967,7 @@ async fn command(op: &str, v: &Value) -> Reply {
         "cli.fixed_width" => save(Object::Command(
             cli::rv_fixed_width(spec!(), number(b)?).await,
         )),
+        "cli.manpage" => Ok(json!(cli::rv_manpage(spec!()).await?)),
         "cli.completion" => Ok(json!(cli::rv_completion(spec!(), text(b)?).await?)),
         "cli.parse" => {
             let argv = RvList::from_vec(strings(b)?.into_iter().map(PathBuf::from).collect());

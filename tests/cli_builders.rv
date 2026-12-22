@@ -2,7 +2,28 @@
 use std cli;
 use std text;
 
+fn manual() -> result<unit> {
+    let flag = cli.flag("all", "a", "User's files\n.example");
+    let hidden = cli.hidden(cli.operand("private", "PRIVATE", "Internal path"));
+    let spec = cli.command("show", "2", "Files\n\nMore", [flag, hidden]);
+    let named = cli.display_name(spec, "File viewer\n.Title");
+    let source = cli.manpage(cli.author(named, "RustV"))?;
+    for part in [".TH \"File viewer .Title\" 1", ".SH SYNOPSIS", "Files\n.PP\nMore",
+                 "\\fB\\-a\\fR, \\fB\\-\\-all\\fR", "User\\*(Aqs files\n\\&.example",
+                 ".SH VERSION\nv2", ".SH AUTHORS\nRustV"] {
+        if text.find(source, part) == none() { return err("missing manual text " + part); }
+    }
+    if text.find(source, "PRIVATE") != none() || text.find(source, "Internal path") != none() {
+        return err("hidden operand in manual");
+    }
+    if let ok(page) = cli.manpage(cli.command("bad name", "", "", [flag])) {
+        return err("invalid manual accepted");
+    }
+    ok(())
+}
+
 fn main() -> result<unit> {
+    manual()?;
     let base = cli.number("jobs", "j", "N", "Workers");
     let limited = cli.default_value(cli.range(base, 2, 4), "3");
     let named = cli.visible_alias(limited, "threads", "t");

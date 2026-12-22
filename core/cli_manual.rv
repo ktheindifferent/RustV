@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Section 1 manual pages. Escape text separately from roff requests.
+use std text as utf8;
+
+fn _inline(text value) -> text {
+    let slashes = text_replace(value, "\\", "\\\\");
+    let literal = text_replace(text_replace(slashes, "-", "\\-"), "'", "\\*(Aq");
+    text_replace(literal, "\n.", "\n\\&.")
+}
+
+fn _plain(text value) -> text {
+    if utf8.starts_with(value, ".") { return "\\&" + _inline(value); }
+    _inline(value)
+}
+
+fn _bold(text value) -> text { "\\fB" + _inline(value) + "\\fR" }
+fn _italic(text value) -> text { "\\fI" + _inline(value) + "\\fR" }
+
+fn _bracket(text value, bool needed) -> text {
+    if needed { "<" + value + ">" } else { "[" + value + "]" }
+}
+
+fn _heading(text value) -> text {
+    let flattened = text_replace(text_replace(value, "\n", " "), "\r", " ");
+    let line = text_replace(text_replace(flattened, "\\", "\\\\"), "\"", "\\(dq");
+    if utf8.find(line, " ") != none() { return "\"" + line + "\""; }
+    line
+}
+
+fn _man_lines(text value, bool paragraphs) -> text {
+    let mut lines = list<text>();
+    for line in utf8.lines(value) {
+        if paragraphs && utf8.trim(line) == "" { push(lines, ".PP\n"); }
+        else { push(lines, _plain(line) + "\n"); }
+    }
+    text_join(lines, "")
+}
+
+fn _option_key(Argument arg) -> text {
+    if arg.short == "" { return arg.name; }
+    let ch = text_byte_at(arg.short, 0);
+    let suffix = if ch >= 97 && ch <= 122 { "0" } else { "1" };
+    utf8.ascii_lower(arg.short) + suffix
+}
+
+fn _explained(Argument arg) -> bool {
+    if arg.hide_choices { return false; }
+    for help in arg.descriptions {
+        if help != "" { return true; }
+    }
+    false
+}
+
+fn _has_details(Command spec) -> bool {
+    if spec.long_about != none() { return true; }
+    for arg in spec.args {
+        if arg.hidden { continue; }
+        let line = option_unwrap_or(arg.summary, utf8.first_segment(arg.help, "\n\n"));
+        if line != arg.help || _explained(arg) { return true; }
+    }
+    false
+}
+
+fn _options(Command spec) -> list<Argument> {
+    let mut options = list<Argument>();
+    for arg in spec.args {
+        if !arg.hidden && !arg.positional { push(options, arg); }
+    }
+    let help = if _has_details(spec) { "Print help (see a summary with '-h')" } else { "Print help" };
+    push(options, flag("help", "h", help));
+    if spec.version != "" { push(options, flag("version", "V", "Print version")); }
+    if spec.alphabetical { return sorted_by(options, |arg| _option_key(arg)); }
+    options
+}
+
+fn _switch(Argument arg, bool brief) -> text {
+    if arg.short_only {
+        let pad = if brief { " " } else { "" };
+        return _bold("-" + arg.short + pad);
+    }
+    let long = _bold("--" + arg.name);
+    if arg.short == "" { return long; }
+    let separator = if brief { "|" } else { ", " };
+    _bold("-" + arg.short) + separator + long
+}
+
+fn _operand(Argument arg) -> text {
+    let label = if arg.label == "" { arg.name } else { arg.label };
+    _bracket(_italic(label), arg.required)
+}
+
+fn _synopsis(Command spec, list<Argument> options) -> text {
+    let mut pieces = [_bold(spec.name), " "];
+    for arg in options {
+        push(pieces, _bracket(_switch(arg, true), arg.required));
+        if arg.kind == _Kind::Count { push(pieces, "..."); }
+        push(pieces, " ");
+    }
+    for arg in spec.args {
+        if arg.positional && !arg.hidden { push(pieces, _operand(arg) + " "); }
+    }
+    if list_len(spec.children) > 0 {
+        push(pieces, _bracket(_italic("subcommands"), spec.needs_command));
+    }
+    text_join(pieces, "")
+}
+
+fn _possible(Argument arg) -> text {
+    if arg.hide_choices || list_len(arg.choices) == 0 { return ""; }
+    let breaks = ".br\n\n.br\n";
+    if !_explained(arg) {
+        let names = _inline(text_join(arg.choices, ", "));
+        return breaks + "[" + _italic("possible values: ") + names + "]\n";
+    }
+    let mut items = [breaks, _italic("Possible values:"), "\n.RS 14\n"];
+    for i in 0..list_len(arg.choices) {
+        let help = arg.descriptions[i];
+        let extra = if help == "" { "" } else { ": " + help };
+        push(items, ".IP \\(bu 2\n" + _plain(arg.choices[i] + extra) + "\n");
+    }
+    push(items, ".RE\n");
+    text_join(items, "")
+}
+
+fn _manual_option(Argument arg) -> text {
+    let mut title = if arg.positional { _operand(arg) } else { _switch(arg, false) };
+    if !arg.positional && arg.label != "" {
+        title = title + " " + _italic("<" + arg.label + ">");
+    }
+    if !arg.hide_default {
+        if let some(value) = arg.default { title = title + " [default: " + _inline(value) + "]"; }
+    }
+    ".TP\n" + title + "\n" + _plain(arg.help) + "\n" + _possible(arg)
+}
+
+fn _children(Command spec, text name) -> text {
+    let mut entries = list<(text, text)>();
+    for child in spec.children {
+        if child.hidden { continue; }
+        let about = if child.about != "" { child.about } else { option_unwrap_or(child.long_about, "") };
+        push(entries, (child.name, about));
+    }
+    push(entries, ("help", "Print this message or the help of the given subcommand(s)"));
+    if spec.alphabetical { list_sort(entries); }
+    let mut lines = [".SH SUBCOMMANDS\n"];
+    for (child, description) in entries {
+        push(lines, ".TP\n" + _plain(name + "-" + child + "(1)") + "\n");
+        push(lines, _man_lines(description, false));
+    }
+    text_join(lines, "")
+}

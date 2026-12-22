@@ -186,3 +186,30 @@ fn fixed_width(mut Command spec, int columns) -> Command {
     spec.fixed_width = some(columns);
     spec
 }
+
+host fn validate(Command spec) -> result<unit>;
+
+fn manpage(Command spec) -> result<text> {
+    validate(spec)?;
+    let title = option_unwrap_or(spec.display_name, spec.name);
+    let source = _heading(spec.name + " " + spec.version);
+    let mut lines = [".ie \\n(.g .ds Aq \\(aq\n.el .ds Aq '\n",
+        ".TH " + _heading(title) + " 1  " + source + " \n", ".SH NAME\n"];
+    let mut name = title;
+    if spec.about != "" { name = name + " - " + spec.about; }
+    else if let some(value) = spec.long_about { name = name + " - " + value; }
+    push(lines, _plain(name) + "\n");
+    let options = _options(spec);
+    push(lines, ".SH SYNOPSIS\n" + _synopsis(spec, options) + "\n.SH DESCRIPTION\n");
+    push(lines, _man_lines(option_unwrap_or(spec.long_about, spec.about), true));
+    push(lines, ".SH OPTIONS\n");
+    for arg in options { push(lines, _manual_option(arg)); }
+    for arg in spec.args {
+        if arg.positional && !arg.hidden { push(lines, _manual_option(arg)); }
+    }
+    if list_len(spec.children) > 0 { push(lines, _children(spec, title)); }
+    if let some(extra) = spec.after_help { push(lines, ".SH EXTRA\n" + _man_lines(extra, false)); }
+    if spec.version != "" { push(lines, ".SH VERSION\nv" + _inline(spec.version) + "\n"); }
+    if let some(author) = spec.author { push(lines, ".SH AUTHORS\n" + _plain(author) + "\n"); }
+    ok(text_join(lines, ""))
+}
