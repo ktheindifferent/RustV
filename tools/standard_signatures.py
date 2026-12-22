@@ -175,7 +175,7 @@ def type_metadata(api, records):
 def record_metadata(records):
     rows = []
     for name, fields in sorted(records.items()):
-        if not fields or any(not field.strip() or any(c in field for c in "\t\r\n") for field in fields):
+        if any(not field.strip() or any(c in field for c in "\t\r\n") for field in fields):
             raise ValueError(f"invalid record metadata for {name}")
         rows.append("\t".join(["record", name, *fields]) + "\n")
     return ("# SPDX-License-Identifier: GPL-3.0-only\n"

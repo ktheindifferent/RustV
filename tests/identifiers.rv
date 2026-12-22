@@ -1,4 +1,6 @@
 use std cli;
+use std collections;
+use std task;
 use std encoding;
 use std ids;
 use std text;
@@ -64,6 +66,33 @@ fn generated() -> result<unit> {
         }
     }
     return ok(());
+}
+
+fn series(ids.Sequence source, int count) -> result<list<text>> {
+    let mut items = list<text>();
+    let mut previous = "";
+    for i in 0..count {
+        let id = ids.next(source)?;
+        let name = ids.ulid_text(id);
+        if name <= previous { return err("non-increasing concurrent ULIDs"); }
+        previous = name;
+        push(items, name);
+    }
+    ok(items)
+}
+
+fn shared_sequence() -> result<unit> {
+    let source = ids.sequence();
+    let jobs = task.map_limit([256, 256, 256, 256, 256, 256, 256, 256], 8, |n| series(source, n))?;
+    let mut items = list<text>();
+    for job in jobs {
+        let ids_list = job?;
+        for id in ids_list { push(items, id); }
+    }
+    if collections.hash_set_len(collections.hash_set(items)) != 2048 {
+        return err("duplicate concurrent ULIDs");
+    }
+    ok(())
 }
 
 fn other_ids() -> result<unit> {
@@ -136,5 +165,6 @@ fn main() -> result<unit> {
     fixed_ids()?;
     generated()?;
     other_ids()?;
+    shared_sequence()?;
     return check_cli();
 }

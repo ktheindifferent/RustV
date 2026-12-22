@@ -756,6 +756,9 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/test-color-seed
 	build/rustv1 build tests/color.rv -o build/test-color
 	build/test-color
+	python3 tests/ulid.py
+	build/rustv1 build core/ids.rv tests/ulid_step.rv -o build/test-ulid
+	timeout 20 build/test-ulid
 	build/rustv1 build core/ids.rv tests/nanoid.rv -o build/test-nanoid
 	timeout 20 build/test-nanoid
 	build/rustv0 build tests/identifiers.rv -o build/test-ids-seed

@@ -140,15 +140,11 @@ def rustv_headers(code):
         # The enclosing SDK module exports only the public entry points.
         if match[2].startswith("_"):
             continue
-        # A private SDK record is an opaque type. An advertised constructor
-        # would both expose its storage and bypass its public factories.
-        if match[1] != "fn" and re.search(r"\bprivate\s+", code[match.end():code.index(";", match.end())]):
-            continue
         params = [arg.partition(":")[0].strip() for arg in split_args(match[3] or "")]
         yield match, params
 
 
-def rustv_exports(source):
+def rustv_exports(source, group=None, records=None):
     # Match balanced callback parentheses before looking for the return type.
     # A positional record also contributes a callable constructor.
     code = source.read_text()
@@ -164,6 +160,15 @@ def rustv_exports(source):
             types.append(typ if typ.startswith("mut fn(") else typ.removeprefix("mut "))
         if match[1] != "fn":
             result = match[2]
+            # The presence of a private field removes the constructor.
+            # Still describe the public fields, including an empty list
+            # for opaque types. Do not expose private names in the SDK.
+            if any(ty.startswith("private ") for ty in types):
+                if records is not None:
+                    records[f"{group}.{result}"] = [
+                        f"{type_name(group, ty)} {field}" for ty, field in zip(types, names, strict=True)
+                        if not ty.startswith("private ")]
+                continue
             if params:
                 result += "<" + ", ".join(params) + ">"
         yield match[2], names, types, result
@@ -325,7 +330,7 @@ def collect(*, records=None, rustv_functions=None):
             selected = {"glob": "paths", "csv": "row", "time": "now_rfc3339"}[group]
             add_rustv(group, (entry for entry in rustv_exports(ROOT / "core" / f"{group}.rv") if entry[0] == selected))
         for path in sources.get(group, ()):
-            add_rustv(group, rustv_exports(path))
+            add_rustv(group, rustv_exports(path, group, records))
         if group == "url":
             # Ip is a read-only result of parsing. Retain field information
             # without advertising an unchecked positional constructor.

@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compile with core/ids.rv to test clock and carry boundaries directly.
+fn main() -> result<unit> {
+    let almost = ulid_from_parts(73, hex"0012fffffffffffffffe")?;
+    let last = _advance(almost, 73)?;
+    let carry = _advance(last, 1)?;
+    if ulid_bytes(last) != hex"0000000000490012ffffffffffffffff" ||
+        ulid_bytes(carry) != hex"00000000004900130000000000000000" {
+        return err("counter carry or backwards clock");
+    }
+    let full = ulid_from_parts(73, hex"ffffffffffffffffffff")?;
+    if ulid_ms(_advance(full, 74)?) != 74 { return err("new millisecond"); }
+    if let err(message) = _advance(full, 73) {
+        if message == "Ulid random bits would overflow" { return ok(()); }
+    }
+    err("counter overflow")
+}

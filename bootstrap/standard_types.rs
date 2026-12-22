@@ -109,6 +109,9 @@ pub(crate) fn editor_types() -> impl Iterator<Item = (String, String)> {
 
 pub(super) fn fields(name: &str) -> Option<&'static [(&'static str, Shape)]> {
     let record = record(name)?;
+    // A known record with no public fields must reject any projection.
+    // Returning None would leave field resolution to the backend.
+    if record.fields.is_empty() { return Some(&[]); }
     Some(record.parsed.get_or_init(|| {
         let mut variables = vec![];
         collect_parameters(record.fields, &mut variables);

@@ -1,6 +1,117 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std random;
 use std text as utf8;
+use std bytes as buf;
+use std task;
+use std time;
+
+// Store sortable 128-bit identifiers in network order. Keeping the
+// constructor private prevents callers from overflowing the timestamp.
+copy ord struct Ulid(private int high, private int low);
+struct Sequence(private task.Slot<Ulid> values);
+
+fn _read_word(bytes data, int start) -> int {
+    let mut word = 0;
+    for i in 0..8 { word = (word << 8) | byte_at(data, start + i); }
+    word
+}
+
+fn ulid_from_parts(int unix_ms, bytes entropy) -> result<Ulid> {
+    if unix_ms >= 1 << 48 || buf.len(entropy) != 10 {
+        return err("ULID requires a 48-bit timestamp and ten bytes of entropy");
+    }
+    let high = (unix_ms << 16) | (byte_at(entropy, 0) << 8) | byte_at(entropy, 1);
+    ok(Ulid(high, _read_word(entropy, 2)))
+}
+
+fn ulid_ms(Ulid value) -> int { value.high >> 16 }
+
+fn ulid_from_bytes(bytes bytes) -> result<Ulid> {
+    if buf.len(bytes) != 16 { return err("expected a 16-byte ULID"); }
+    ok(Ulid(_read_word(bytes, 0), _read_word(bytes, 8)))
+}
+
+fn ulid_bytes(Ulid value) -> bytes {
+    let mut octets = list<int>();
+    for word in [value.high, value.low] {
+        for i in 0..8 { push(octets, (word >> (56 - 8 * i)) & 255); }
+    }
+    option_unwrap_or(buf.from_octets(octets), b"")
+}
+
+fn ulid_text(Ulid value) -> text {
+    let alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut out = "";
+    for i in 0..26 {
+        let shift = 125 - 5 * i;
+        let bits = if shift >= 64 { value.high >> (shift - 64) }
+            else if shift == 60 { ((value.high & 1) << 4) | (value.low >> 60) }
+            else { value.low >> shift };
+        text_push_codepoint(out, text_byte_at(alphabet, bits & 31));
+    }
+    out
+}
+
+fn _ulid_digit(int code) -> result<int> {
+    if code >= 48 && code <= 57 { return ok(code - 48); }
+    let c = if code >= 97 && code <= 122 { code - 32 } else { code };
+    // The alphabet omits I, L, O and U, including their lowercase forms.
+    if c >= 65 && c <= 72 { return ok(c - 55); }
+    if c >= 74 && c <= 75 { return ok(c - 56); }
+    if c >= 77 && c <= 78 { return ok(c - 57); }
+    if c >= 80 && c <= 84 { return ok(c - 58); }
+    if c >= 86 && c <= 90 { return ok(c - 59); }
+    err("invalid character")
+}
+
+fn parse_ulid(text text) -> result<Ulid> {
+    // The first symbol contains three bits. Check it before the length
+    // to preserve the public error for an empty or overflowing value.
+    let first = text_byte_at(text, 0);
+    if first < 48 || first > 55 { return err("ULID must start with a digit from 0 to 7"); }
+    if utf8.byte_len(text) != 26 { return err("invalid length"); }
+    let mut high = 0;
+    let mut low = 0;
+    for i in 0..26 {
+        let digit = _ulid_digit(text_byte_at(text, i))?;
+        high = (high << 5) | (low >> 59);
+        low = (low << 5) | digit;
+    }
+    ok(Ulid(high, low))
+}
+
+fn _clock_ms() -> int {
+    if let ok(now) = time.unix_ms() { return now; }
+    0
+}
+
+fn _fresh(int now) -> Ulid {
+    Ulid((now << 16) | (random.int() & 65535), random.int())
+}
+
+fn ulid() -> Ulid { _fresh(_clock_ms()) }
+
+fn sequence() -> Sequence {
+    let values: task.Slot<Ulid> = task.slot();
+    Sequence(values)
+}
+
+fn _advance(Ulid previous, int now) -> result<Ulid> {
+    if now > ulid_ms(previous) { return ok(_fresh(now)); }
+    // Equal and backwards clocks both advance the 80-bit entropy field.
+    if previous.low != ~0 { return ok(Ulid(previous.high, previous.low + 1)); }
+    if (previous.high & 65535) == 65535 { return err("Ulid random bits would overflow"); }
+    ok(Ulid(previous.high + 1, 0))
+}
+
+fn next(Sequence source) -> result<Ulid> {
+    loop {
+        let prior = task.slot_read(source.values);
+        let previous = option_unwrap_or(prior.value, Ulid(0, 0));
+        let value = _advance(previous, _clock_ms())?;
+        if task.slot_publish(source.values, prior.revision, value) { return ok(value); }
+    }
+}
 
 fn nanoid(int length) -> result<text> {
     nanoid_with(length, "_-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")

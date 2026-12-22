@@ -10,7 +10,8 @@ import stdlib_progress
 
 def main():
     functions = stdlib_progress.functions()
-    catalog = {item["name"] for item in docs_api.collect()
+    api = docs_api.collect()
+    catalog = {item["name"] for item in api
                if item["platform"] == "standard" and item["name"].split(".")[-1][0].islower()}
     found = []
     for module, kinds in functions.items():
@@ -25,7 +26,9 @@ def main():
     assert {"encoding.base64", "encoding.hex"} <= set(functions["encoding"]["rustv"])
     assert "csv.row" in functions["csv"]["rustv"]
     assert "csv.open" in functions["csv"]["other"]
-    assert {"ids.nanoid", "ids.nanoid_with"} <= set(functions["ids"]["rustv"])
+    assert {"ids.nanoid", "ids.nanoid_with", "ids.next", "ids.parse_ulid", "ids.ulid"} <= set(functions["ids"]["rustv"])
+    for record in ("ids.Ulid", "ids.Sequence"):
+        assert not any(item["name"] == record for item in api)
     assert "stats.describe" in functions["stats"]["rustv"]
     assert "task.cpu_count" in functions["task"]["rustv"]
     assert not functions["binary"]["other"]

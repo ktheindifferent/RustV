@@ -71,7 +71,7 @@ Create a monotonic ULID generator. Copies share the same generation state. Separ
 
 ### `ids.next`
 
-Advance a shared sequence and return the next increasing ULID. An unavailable generator or exhausted monotonic range returns an error.
+Advance a shared sequence and return the next increasing ULID. When the clock stays at or moves behind the previous timestamp, the sequence increments the 80-bit suffix. Exhausting this range returns an error. Concurrent calls share the sequence, though the tasks can finish in a different order.
 
 ## Exchange a BSON ObjectId
 
