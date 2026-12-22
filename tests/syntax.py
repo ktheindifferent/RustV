@@ -45,7 +45,9 @@ fn consume() {
         let c = set<int>();
     }
     let b = b"hello";
-    let c = hex"526f";
+    let c = hex"526fAafF00";
+    let empty = hex"";
+    let word = b"héllo";
     let d = -9223372036854775808i64;
     let value = ~0;
     let yes = !(1 > 2);
@@ -90,6 +92,8 @@ errors = [
     ("fn main() { let missing = none(^1); }", "expected ), got 1"),
     ("fn main() { let wrong = some(^); }", "expected an expression before )"),
     ("fn main() { let wrong = (^,); }", "expected an expression before ,"),
+    ("fn main() { let wrong = hex^\"G0\"; }", "hex byte literal requires pairs"),
+    ("fn main() { let wrong = hex^\"é\"; }", "hex byte literal requires pairs"),
     ("fn main() { let wrong = hex^\"abc\"; }", "hex byte literal requires pairs"),
     ("fn main() { let wrong = -^9223372036854775809i64; }", "i64 exceeds native range"),
     ("fn main() { return (true^; }", "expected ), got ;"),

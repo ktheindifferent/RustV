@@ -166,6 +166,33 @@ fn literal_code(list<text> tokens, int pos, text word, text after, bool external
     return "String::from(" + word + ")";
 }
 
+// Preserve the spelling of UTF-8 escapes. Hex literals must contain one
+// pair of ASCII digits per byte. Native modules borrow the static data.
+fn byte_expression(text literal, bool hex, bool native) -> option<text> {
+    let mut code = if native { "rustv_modules::native::literal(" } else { "std::sync::Arc::<[u8]>::from(" };
+    if hex {
+        if !native { text_append(code, "&"); }
+        text_append(code, "b\"");
+        let mut i = 1;
+        loop {
+            let c = text_byte_at(literal, i);
+            if c == 34 { break; }
+            if !digit(c) && !(c >= 65 && c <= 70) && !(c >= 97 && c <= 102) { return none(); }
+            if i % 2 == 1 { text_append(code, "\\x"); }
+            text_push_codepoint(code, c);
+            i += 1;
+        }
+        if i % 2 == 0 || text_byte_at(literal, i + 1) != 256 { return none(); }
+        text_append(code, "\"");
+        if !native { text_append(code, "[..]"); }
+    } else {
+        text_append(code, literal);
+        text_append(code, ".as_bytes()");
+    }
+    text_append(code, ")");
+    some(code)
+}
+
 fn wrap_primary(text left, text right, bool prefix, int next) -> ParsedPrimary {
     return ParsedPrimary(Primary::Wrap::{left, right, prefix}, next);
 }

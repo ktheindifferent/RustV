@@ -274,6 +274,8 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+- `compiler/syntax.rv` validates and emits hex and UTF-8 byte literals for later stages. `bootstrap/syntax_seed.rs` keeps an independent implementation. Native modules need static views, standard ones use shared bytes. Compare `python3 tests/syntax.py`, `python3 tests/literals.py` and `python3 tests/native_library.py`.
+
 - `compiler/records.rv` generates typed CSV adapters for later stages and browser builds. The parser supplies resolved field types, default helpers, alias literals and distinct types in order. Keep the Rust seed in `bootstrap/parser.rs` independent. `python3 tests/syntax.py` compares generated code across stages.
 
 - `compiler/lengths.rv` indexes declarations and generic arguments using the spans in `compiler/parameter_spans.rv`. Keep the token vector shared during the walk through `scanner::with_words`. The host evaluates scalar lengths and supplies the slot lookup across files. See [the compiler notes](architecture.md#compiler) for the independent seed and tests.

@@ -284,6 +284,30 @@ fn collection(words: &[String], bound: bool) -> bool {
     false
 }
 
+pub(super) fn rv_byte_expression(literal: String, hex: bool, native: bool) -> Option<String> {
+    let input = if hex {
+        let digits = &literal[1..literal.len() - 1];
+        if digits.len() % 2 != 0 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        let mut escaped = String::with_capacity(digits.len() * 2);
+        for i in (0..digits.len()).step_by(2) {
+            escaped.push_str("\\x");
+            escaped.push_str(&digits[i..i + 2]);
+        }
+        format!("b\"{escaped}\"")
+    } else {
+        format!("{literal}.as_bytes()")
+    };
+    Some(if native {
+        format!("rustv_modules::native::literal({input})")
+    } else if hex {
+        format!("std::sync::Arc::<[u8]>::from(&{input}[..])")
+    } else {
+        format!("std::sync::Arc::<[u8]>::from({input})")
+    })
+}
+
 pub(super) fn primary(
     words: Arc<Vec<String>>,
     pos: usize,

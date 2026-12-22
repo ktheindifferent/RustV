@@ -2537,31 +2537,13 @@ impl Parser {
                 value
             }
             v_Bytes { p_value: literal, p_hex: hex } => {
-                let input = if hex {
-                    let digits = &literal[1..literal.len() - 1];
-                    if digits.len() % 2 != 0 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                        return Err("hex byte literal requires pairs of hexadecimal digits".into());
-                    }
-                    let mut escaped = String::with_capacity(digits.len() * 2);
-                    for i in (0..digits.len()).step_by(2) {
-                        escaped.push_str("\\x");
-                        escaped.push_str(&digits[i..i + 2]);
-                    }
-                    format!("b\"{escaped}\"")
-                } else {
-                    format!("{literal}.as_bytes()")
-                };
                 let native = self.standard.contains("native");
+                let value = syntax::rv_byte_expression(literal, hex, native)
+                    .ok_or("hex byte literal requires pairs of hexadecimal digits")?;
                 let graph = &mut self.declarations.typing.graph;
                 let ty = graph.atom(if native { "native.View" } else { "bytes" });
                 graph.remember(first, self.words.pos, ty);
-                if native {
-                    format!("rustv_modules::native::literal({input})")
-                } else if hex {
-                    format!("std::sync::Arc::<[u8]>::from(&{input}[..])")
-                } else {
-                    format!("std::sync::Arc::<[u8]>::from({input})")
-                }
+                value
             }
             v_Collection(token) => self.collection(scope, &token, first, site)?,
             v_List => self.list_literal(scope)?,
