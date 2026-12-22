@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std algorithms as a;
+use std iter;
+use std test;
+
+fn test_algorithm_sort_and_search() -> result<unit> {
+    trials(|n| {
+        let size = n % 57;
+        let items = [for i in 0..size { if i % 3 == 0 { n } else { draw(n, i) } }];
+        let mut sorted = items;
+        list_sort(sorted);
+        test.equal(a.radix_sort(items), sorted);
+        let order = sorted_by([for i in 0..size { i }], |i| (items[i], i));
+        test.equal(a.radix_order(items), order);
+        test.equal(a.radix_sort_by(items, |x| x % 5), sorted_by(items, |x| x % 5));
+        let key = if n % 2 == 0 { n } else { draw(n, size + 1) };
+        let low = list_len([for x in items if x < key { x }]);
+        let high = list_len([for x in items if x <= key { x }]);
+        test.equal(a.equal_range_by(sorted, key, |x| x), (low, high));
+        test.equal(a.binary_search_by(sorted, key, |x| x), bool_then_some(low != high, low));
+        let rank = draw(n, 0) % (size + 1);
+        test.equal(a.select_nth(items, rank), list_get(sorted, rank));
+        test.equal(a.select_nth(items, MAX_INT), none());
+        ok(())
+    })
+}
+
+fn test_algorithm_pattern() -> result<unit> {
+    test.equal(iter.collect(a.occurrences([1,1,1,1], [1,1])), [0,1,2]);
+    trials(|n| {
+        let size = n % 27;
+        let width = draw(n, 0) % 9;
+        let input = [for i in 0..size { draw(n, i) % 3 }];
+        let needle = [for i in 0..width { draw(n, i + 2) % 3 }];
+        let found = [for i in 0..=size if width <= size - i && input[i..i + width] == needle { i }];
+        test.equal(iter.collect(a.occurrences(input, needle)), found);
+        test.equal(a.find_slice(input, needle), list_first(found));
+        let table = a.prefix_table(needle);
+        test.equal(list_len(table), width);
+        for i in 0..width {
+            let mut length = 0;
+            for j in 1..=i {
+                if needle[..j] == needle[i + 1 - j..i + 1] { length = j; }
+            }
+            test.equal(table[i], length);
+        }
+        ok(())
+    })
+}
+
+fn test_algorithm_combinatorics() -> result<unit> {
+    test.equal(a.factorial(20), some(2432902008176640000));
+    test.equal(a.factorial(21), none());
+    test.equal(a.choose(MAX_INT, 1), some(MAX_INT));
+    test.equal(a.choose(MAX_INT, 2), none());
+    test.equal(a.arrangements(MAX_INT, 2), none());
+    test.equal(iter.count(a.permutations([1], MAX_INT)), 0);
+    test.equal(iter.count(a.combinations([1], MAX_INT)), 0);
+    test.equal(iter.collect(a.unique_permutations([1,0,1])), [[0,1,1], [1,0,1], [1,1,0]]);
+    test.equal(a.next_permutation([1,1,0]), none());
+    test.equal(a.next_permutation([0,1,1]), some([1,0,1]));
+    trials(|n| {
+        let size = n % 6;
+        let k = draw(n, 2) % 7;
+        let input = [for i in 0..size { i }];
+        let all = iter.collect(a.powerset(input));
+        test.equal(list_len(all), 1 << size);
+        let choices = iter.collect(a.combinations(input, k));
+        test.equal(a.choose(size, k), some(list_len(choices)));
+        test.equal(list_len(choices), list_len([for xs in all if list_len(xs) == k { xs }]));
+        for row in choices {
+            test.equal(list_len(row), k);
+            for i, x in row { test.expect(x < size && (i == 0 || row[i - 1] < x), "combination order"); }
+        }
+        let permutations = iter.collect(a.permutations(input, k));
+        test.equal(a.arrangements(size, k), some(list_len(permutations)));
+        for row in permutations {
+            test.equal(list_len(row), k);
+            for i, x in row { test.expect(x < size && !list_contains(row[..i], x), "repeated index"); }
+        }
+        let pairs = iter.collect(a.product([input, input]));
+        test.equal(list_len(pairs), size * size);
+        for i, pair in pairs { test.equal(pair, [i / size, i % size]); }
+        ok(())
+    })
+}

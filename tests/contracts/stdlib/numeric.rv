@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std numeric as num;
+use std math;
+use std test;
+
+fn complex_near(num.Complex actual, num.Complex expected) {
+    test.close64(actual.real, expected.real, 1e-9f64);
+    test.close64(actual.imag, expected.imag, 1e-9f64);
+}
+
+fn test_numeric_complex() -> result<unit> {
+    let i = num.Complex(0f64, 1f64);
+    let zero = num.Complex(0f64, 0f64);
+    test.expect(is_none(num.complex_div(i, zero)), "zero divisor");
+    test.expect(is_none(num.complex_div(i, num.Complex(math.from_bits64(0x7ff0000000000000), 1f64))), "infinite divisor");
+    complex_near(num.complex_pow(i, MAX_INT), num.Complex(0f64, -1f64));
+    complex_near(num.complex_exp(zero), num.Complex(1f64, 0f64));
+    trials(|n| {
+        let a = math.real(n % 41) - 20f64;
+        let b = math.real(draw(n, 0) % 41) - 20f64;
+        let z = num.Complex(a, b);
+        let w = num.Complex(b, 1f64);
+        complex_near(num.complex_add(z,w), num.Complex(a+b, b+1f64));
+        complex_near(num.complex_sub(z,w), num.Complex(a-b, b-1f64));
+        let product = num.complex_mul(z,w);
+        complex_near(product, num.Complex(a*b-b, a+b*b));
+        complex_near(option_ok_or(num.complex_div(product,w), "division")?, z);
+        complex_near(num.complex_mul(z, num.conjugate(z)), num.Complex(a*a+b*b, 0f64));
+        let root = num.complex_sqrt(z);
+        complex_near(num.complex_mul(root,root), z);
+        let length = num.magnitude(z);
+        test.close64(length, math.sqrt64(a*a+b*b), 1e-10f64);
+        complex_near(num.polar(length, num.phase(z)), z);
+        complex_near(num.complex_exp(num.Complex(0f64,b)), num.polar(1f64,b));
+        ok(())
+    })
+}
+
+fn test_numeric_polynomials() -> result<unit> {
+    let zero = num.polynomial([0f64, 0f64]);
+    test.equal(num.degree(zero), none());
+    test.expect(is_none(num.poly_divide(zero, zero)), "division by zero polynomial");
+    test.expect(is_none(num.quadratic(0f64, 1f64, 1f64)), "linear input");
+    let some((a,b)) = num.quadratic(1f64, 0f64, 1f64) else { return err("imaginary roots"); };
+    complex_near(num.complex_pow(a,2), num.Complex(-1f64,0f64));
+    complex_near(b, num.conjugate(a));
+    trials(|n| {
+        let x = math.real(n % 23) - 11f64;
+        let y = math.real(draw(n, 1) % 23) - 11f64;
+        let p = num.polynomial([-x, 1f64]);
+        let q = num.polynomial([-y, 1f64]);
+        let product = num.poly_mul(p,q);
+        test.equal(product, num.polynomial([x*y, -(x+y), 1f64, 0f64]));
+        test.equal(num.degree(product), some(2));
+        test.equal(num.evaluate(product,x), 0f64);
+        test.equal(num.poly_divide(product, p), some((q, zero)));
+        test.equal(num.poly_add(p, q), num.derivative(product));
+        test.equal(num.poly_sub(num.poly_add(p,q), q), p);
+        test.equal(num.derivative(num.antiderivative(product, y)), product);
+        let some((left,right)) = num.quadratic(1f64, -(x+y), x*y) else { return err("missing roots"); };
+        for r in [left, right] {
+            complex_near(num.evaluate_complex(product,r), num.Complex(0f64,0f64));
+        }
+        test.close64(left.real + right.real, x+y, 1e-10f64);
+        test.close64(left.real * right.real, x*y, 1e-10f64);
+        ok(())
+    })
+}
+
+fn test_numeric_integrals() -> result<unit> {
+    let invalid = |x: f64| { test.expect(false, "evaluated invalid integral"); x };
+    test.expect(is_err(num.trapezoid(invalid, 0f64, 1f64, 0)), "zero panels");
+    test.expect(is_err(num.simpson(invalid, 0f64, 1f64, MAX_INT)), "odd panels");
+    test.expect(is_err(num.adaptive(invalid, 0f64, 1f64, 1e-5f64, 4)), "evaluation budget");
+    test.expect(is_err(num.simpson(|x| math.from_bits64(0x7ff8000000000000), 0f64, 1f64, 2)), "invalid sample");
+    trials(|n| {
+        let end = math.real(n % 21) - 10f64;
+        let count = draw(n, 1) % 12 + 1;
+        let exact = end*end*end / 3f64;
+        test.close64(num.trapezoid(|x| x, 0f64, end, count)?, end*end/2f64, 1e-9f64);
+        test.close64(num.simpson(|x| x*x, 0f64, end, count * 2)?, exact, 1e-9f64);
+        test.close64(num.area(num.polynomial([0f64,0f64,1f64]), 0f64, end), exact, 1e-9f64);
+        let adaptive = num.adaptive(|x| x*x, 0f64, end, 1e-9f64, 5)?;
+        test.close64(adaptive.value, exact, 1e-9f64);
+        test.expect(adaptive.evaluations <= 5 && adaptive.error <= 1e-9f64, "budget exceeded");
+        ok(())
+    })
+}

@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std editing as ed;
+use std test;
+use std text;
+
+fn test_editing_unicode() -> result<unit> {
+    let wide = ed.Line("雪\0あ", MAX_INT, 1);
+    test.equal(ed.selected(wide), "\0あ");
+    test.equal(ed.insert(wide, "\r\n\u{85}a\u{2028}b\u{2029}", 3).value, "雪ab");
+    test.equal(ed.word_boundary("a.b  x", 0, false), 5);
+    test.equal(ed.word_boundary("a.b  x", 5, true), 0);
+    trials(|n| {
+        let value = sample_text(n);
+        let size = text.char_count(value);
+        let a = if n == MAX_INT { n } else { draw(n, 4) % (size + 3) };
+        let b = draw(n, 5) % (size + 3);
+        let line = ed.select(value, a, b);
+        test.equal(line.anchor, if a > size { size } else { a });
+        test.equal(line.caret, if b > size { size } else { b });
+        let ordered = ed.ordered(line);
+        let lo = ordered.anchor;
+        let hi = ordered.caret;
+        test.expect(lo <= hi && hi <= size, "selection bounds");
+        let prefix = option_ok_or(text.slice_chars(value, 0, lo), "prefix")?;
+        let suffix = option_ok_or(text.slice_chars(value, hi, size), "suffix")?;
+        test.equal(prefix + ed.selected(line) + suffix, value);
+        for motion in [ed.Motion::Start, ed.Motion::End, ed.Motion::Left, ed.Motion::Right,
+                       ed.Motion::WordLeft, ed.Motion::WordRight] {
+            let moved = ed.navigate(line, motion, true);
+            test.expect(moved.anchor == line.anchor && moved.caret <= size, "extension bounds");
+            let next = ed.navigate(line, motion, false);
+            test.expect(next.anchor == next.caret && next.caret <= size, "caret bounds");
+        }
+        let erased = ed.erase(line, n % 2 == 0, n % 3 == 0);
+        if hi > lo { test.equal(erased.value, prefix + suffix); }
+        test.expect(erased.caret <= text.char_count(erased.value) && erased.caret == erased.anchor, "erased position");
+        let kept = size - (hi - lo);
+        test.equal(ed.insert(line, "X", kept).value, value);
+        let changed = ed.insert(line, "\0🌱\r\nx", kept + 1);
+        test.equal(changed.value, prefix + "🌱" + suffix);
+        test.equal((changed.anchor, changed.caret), (lo + 1, lo + 1));
+        ok(())
+    })
+}

@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std random as rng;
+use std bytes;
+use std test;
+
+fn test_random_reproducible() -> result<unit> {
+    test.equal(rng.int_at(42,0), 0xbdd732262feb6e95);
+    test.equal(rng.int_at(MAX_INT,MAX_INT), 0xb4d055fcf2cbbd7b);
+    test.expect(is_err(rng.weighted_index([MAX_INT,1], 1, 1)), "overflowing weights");
+    test.expect(is_err(rng.weighted_index([0,0], 0, 0)), "zero total");
+    trials(|n| {
+        let u = rng.unit_at(n, MAX_INT);
+        test.expect(u >= 0.0 && u < 1.0, "unit interval");
+        let size = n % 32;
+        let pool = [for i in 0..size { i }];
+        let index = rng.below_at(n, 1, size);
+        test.equal(rng.pick(pool,n,1), index);
+        test.equal(is_none(index), size == 0);
+        if let some(i) = index { test.expect(i < size, "index outside pool"); }
+        test.equal(rng.weighted_index([0,MAX_INT,0], n, n)?, 1);
+        let count = if n == MAX_INT { n } else { draw(n,0) % 40 };
+        let sample = rng.sample(pool, count, n);
+        let mut shuffled = rng.shuffled(pool, n);
+        test.equal(sample, shuffled[..if count < size { count } else { size }]);
+        list_sort(shuffled);
+        test.equal(shuffled, pool);
+        let noise = rng.noise(n, 0.25, -0.5);
+        test.expect(noise >= 0.0 && noise <= 1.0, "noise bounds");
+        test.equal(rng.fractal_noise(n, 0.25, -0.5, 1)?, noise);
+        test.equal(rng.tile_noise(n, 0.25, -0.5, 5, 4)?, rng.tile_noise(n, 5.25, 3.5, 5, 4)?);
+        test.expect(is_err(rng.tile_noise(n, 1.0, 1.0, 0, 4)), "zero period");
+        test.expect(is_err(rng.fractal_noise(n, 0.0, 0.0, 13)), "layer limit");
+        ok(())
+    })
+}
+
+fn test_random_sampler_limits() -> result<unit> {
+    test.expect(is_err(rng.bytes(16777217)) && is_err(rng.bytes(MAX_INT)), "entropy cap");
+    test.equal(rng.bytes(0)?, b"");
+    test.equal(bytes.len(rng.bytes(37)?), 37);
+    test.equal(rng.int_between(MAX_INT-1, MAX_INT)?, MAX_INT-1);
+    let word = rng.int();
+    test.expect(is_err(rng.int_between(word,word)), "empty interval");
+    test.expect(is_err(rng.int_between(MAX_INT, 0)), "reversed interval");
+    let a = rng.hc128(some(42))?;
+    let b = rng.hc128(some(42))?;
+    test.expect(is_err(rng.below(a, 0)), "empty generator range");
+    for bound in [1,2,3,0xffffffff,1 << 63,MAX_INT] {
+        let draw = rng.below(a,bound)?;
+        test.equal(draw, rng.below(b,bound)?);
+        test.expect(draw < bound, "generator limit");
+    }
+    ok(())
+}

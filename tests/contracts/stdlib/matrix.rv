@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std matrix as m;
+use std math;
+use std test;
+
+fn matrix_near(list<f64> actual, list<f64> expected) {
+    test.equal(list_len(actual), list_len(expected));
+    for i, value in actual { test.close64(value, expected[i], 1e-9f64); }
+}
+
+fn test_matrix_dimensions() -> result<unit> {
+    let nan = math.from_bits64(0x7ff8000000000000);
+    test.expect(is_err(m.from_rows([[nan]])) && is_err(m.from_rows([[1f64], []])), "bad rows");
+    test.expect(is_err(m.identity(MAX_INT)) && is_err(m.zeros(0, 3)), "invalid allocation");
+    let bad = m.Matrix(MAX_INT, MAX_INT, [0f64]);
+    test.expect(!m.valid(bad) && is_none(m.get(bad, 0, 0)), "invalid storage");
+    test.expect(is_err(m.dot([1f64], [])) && is_err(m.dot([1e300f64], [1e300f64])), "invalid product");
+    test.expect(is_err(m.normalize([0f64])) && is_err(m.norm([nan])), "undefined norm");
+    test.equal(m.dot([1e16f64, 1f64, -1e16f64], [1f64, 1f64, 1f64])?, 1f64);
+    trials(|n| {
+        let rows = n % 4 + 1;
+        let cols = draw(n, 1) % 5 + 1;
+        let a = [for i in 0..rows { math.real(draw(n, i) % 17) - 8f64 }];
+        let b = [for i in 0..cols { math.real(draw(n, i+4) % 17) + 1f64 }];
+        let product = m.outer(a, b)?;
+        let values = [for x in a { [for y in b { x*y }] }];
+        test.equal(m.rows(product)?, values);
+        test.equal(m.from_rows(values)?, product);
+        test.equal(m.row(product, 0), some(values[0]));
+        test.equal(m.column(product, 0), some([for x in a { x*b[0] }]));
+        test.equal(m.get(product, rows-1, cols-1), some(a[rows-1]*b[cols-1]));
+        test.equal(m.get(product, MAX_INT, 0), none());
+        test.equal(m.row(product, rows), none());
+        test.equal(m.column(product, cols), none());
+        test.equal(m.transpose(product)?, m.outer(b,a)?);
+        test.equal(m.add(product, product)?, m.scale(product, 2f64)?);
+        test.equal(m.subtract(product, product)?, m.zeros(rows,cols)?);
+        test.equal(m.multiply(product, m.identity(cols)?)?, product);
+        test.expect(is_err(m.multiply(product, m.identity(cols+1)?)), "nonconformable product");
+        test.equal(m.transform(m.diagonal(b)?, b)?, [for x in b { x*x }]);
+        test.close64(m.norm(m.normalize(b)?)?, 1f64, 1e-12f64);
+        ok(())
+    })
+}
+
+fn test_matrix_solver() -> result<unit> {
+    let singular = m.from_rows([[1f64, 2f64], [2f64, 4f64]])?;
+    test.expect(is_none(m.lu(singular)?) && is_err(m.inverse(singular)), "singular matrix");
+    test.expect(is_err(m.solve(singular, [1f64, 1f64])), "singular solve");
+    test.expect(is_err(m.least_squares(singular, [0f64])), "wrong target length");
+    let id = m.identity(2)?;
+    test.equal(m.power(id, MAX_INT)?, id);
+    for order in [[0,0], [1,MAX_INT], [1]] {
+        test.expect(is_err(m.solve_lu(m.LU(id, order, false), [1f64, 2f64])), "invalid permutation");
+    }
+    trials(|n| {
+        let p = math.real(n % 17) + 2f64;
+        let q = math.real(draw(n, 1) % 17) + 2f64;
+        let a = m.from_rows([[1f64, p], [q, 1f64]])?;
+        let x = math.real(draw(n, 2) % 101) - 50f64;
+        let y = math.real(draw(n, 3) % 101) - 50f64;
+        let target = [x + p*y, q*x + y];
+        test.close64(m.determinant(a)?, 1f64 - p*q, 1e-10f64);
+        let factors = option_ok_or(m.lu(a)?, "unexpected singularity")?;
+        matrix_near(m.solve_lu(factors, target)?, [x,y]);
+        matrix_near(m.solve(a, target)?, [x,y]);
+        matrix_near(m.multiply(a, m.inverse(a)?)?.data, id.data);
+        let over = m.from_rows([[1f64, p], [q, 1f64], [1f64, 1f64]])?;
+        matrix_near(m.least_squares(over, [target[0], target[1], x+y])?, [x,y]);
+        ok(())
+    })
+}

@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std unicode as u;
+use std test;
+use std text;
+
+fn test_unicode_units() -> result<unit> {
+    test.equal(u.utf16("🌱"), [0xd83cu16,0xdf31u16]);
+    test.equal(u.utf16_offset("🌱",1), none());
+    test.equal(u.utf16_index("🌱",2), none());
+    for invalid in [[0xd800u16], [0xdfffu16], [0xdbffu16,0u16], [0xd800u16,0xd800u16]] {
+        test.expect(is_err(u.from_utf16(invalid)), "unpaired surrogate");
+    }
+    test.equal(u.normalize("e\u{301}", "NFC")?, "é");
+    test.equal(u.normalize("ﬁ", "NFKD")?, "fi");
+    test.expect(is_err(u.normalize("", "UTF-8")), "unknown normalization");
+    trials(|n| {
+        let value = sample_text(n);
+        let words = u.utf16(value);
+        test.equal(u.from_utf16(words)?, value);
+        test.equal(u.utf16_len(value), list_len(words));
+        test.expect(list_len(words) <= text.byte_len(value), "UTF-16 expansion");
+        let mut offset = 0;
+        let mut index = 0;
+        for point in text.codepoints(value) {
+            test.equal(u.utf16_offset(value,index), some(offset));
+            test.equal(u.utf16_index(value,offset), some(index));
+            if point > 0xffff {
+                test.equal(u.utf16_offset(value,index+1), none());
+                index += 1;
+            }
+            index += 1;
+            offset += if point <= 127 { 1 } else if point <= 2047 { 2 } else if point <= 65535 { 3 } else { 4 };
+        }
+        test.equal(u.utf16_offset(value,index), some(offset));
+        test.equal(u.utf16_index(value,offset), some(index));
+        test.equal(u.utf16_offset(value,MAX_INT), none());
+        test.equal(u.utf16_index(value,MAX_INT), none());
+        for form in ["NFC","NFD","NFKC","NFKD"] {
+            let normalized = u.normalize(value,form)?;
+            test.expect(u.is_normalized(normalized,form)?, "not normalized");
+            test.equal(u.normalize(normalized,form)?, normalized);
+            if form == "NFD" || form == "NFC" {
+                test.expect(u.equivalent(value,normalized), "canonical equivalence");
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_unicode_graphemes() -> result<unit> {
+    test.equal(u.graphemes("e\u{301}👩‍💻🇨🇦\r\n"), ["e\u{301}","👩‍💻","🇨🇦","\r\n"]);
+    test.equal(u.sentences("One. Two!  Three?"), ["One.","Two!","Three?"]);
+    trials(|n| {
+        let s = sample_text(n);
+        let parts = u.graphemes(s);
+        let count = list_len(parts);
+        test.equal(u.count(s), count);
+        test.equal(text_join(parts,""), s);
+        test.equal([for piece in u.iter_graphemes(s) { piece }], parts);
+        let view = text.view(s);
+        test.equal(text.view_join(u.grapheme_views(view),"|")?, text_join(parts,"|"));
+        let mut off = 0;
+        for i, part in parts {
+            test.equal(u.at(s,i), some(part));
+            test.equal(u.offset(s,i), some(off));
+            test.equal(u.index(s,off), some(i));
+            let end = off + text.byte_len(part);
+            test.expect(end > off && end <= text.byte_len(s), "grapheme bounds");
+            for j in off+1..end { test.equal(u.index(s,j), none()); }
+            off = end;
+        }
+        test.equal(u.index(s,off), some(count));
+        test.equal(u.at(s,count), none());
+        test.equal(u.offset(s,MAX_INT), none());
+        test.equal(u.slice(s,0,MAX_INT), none());
+        test.equal(u.replace(s,MAX_INT,0,""), none());
+        let k = draw(n,1) % (count + 1);
+        let prefix = text_join(parts[..k],"");
+        test.equal(u.slice(s,0,k), some(prefix));
+        test.equal(u.grapheme_view(view,0,k), some(text.view(prefix)));
+        test.equal(u.replace(s,k,count,"x"), some(prefix+"x"));
+        let mut reverse = parts;
+        list_reverse(reverse);
+        test.equal(u.reverse(s), text_join(reverse,""));
+        let words = u.words(s);
+        test.equal(text.view_join(u.word_views(view),"/")?, text_join(words,"/"));
+        let spans = u.word_spans(s);
+        test.equal(list_len(spans), list_len(words));
+        let mut last = 0;
+        for i, (a,b) in spans {
+            test.expect(a >= last && a < b && b <= off, "word bounds");
+            test.equal(text.get_range(s,a,some(b),false), some(words[i]));
+            last = b;
+        }
+        ok(())
+    })
+}
+
+fn test_unicode_columns() -> result<unit> {
+    test.expect(is_err(u.pad("",MAX_INT,"left")) && is_err(u.pad("x",2,"bad")), "padding");
+    test.expect(is_err(u.wrap("a",0)), "zero width");
+    test.equal(u.width("e\u{301}雪"), 3);
+    test.equal(u.width_cjk("·"), 2);
+    test.equal(u.pad("雪",4,"center")?, " 雪 ");
+    trials(|n| {
+        let s = sample_text(n);
+        let columns = n % 15;
+        let prefix = u.truncate(s,columns);
+        test.expect(text.starts_with(s,prefix) && u.width(prefix) <= columns, "truncation bounds");
+        let (a,b) = u.split_columns(text.view(s), columns);
+        test.equal(a, text.view(prefix));
+        test.equal(text.view_join([a,b], "")?, s);
+        let summary = u.ellipsize(s,columns,"...");
+        test.expect(u.width(summary) <= columns, "ellipsis overflow");
+        if u.width(s) <= columns { test.equal(summary,s); }
+        let chunks = u.wrap("abcdefghij",columns+1)?;
+        test.equal(text_join(chunks,""), "abcdefghij");
+        for line in chunks { test.expect(u.width(line) <= columns+1, "wrapping bounds"); }
+        ok(())
+    })
+}

@@ -8,7 +8,7 @@
 
 ### Added
 
-- The [RustV contract suite](docs/contract-tests.md) exercises compiler, language and standard library behavior with boundary inputs and repeatable generated trials. The offline manual includes instructions for inspecting missing calls, reviewing compiler line and branch coverage and replaying a single failing input.
+- The [RustV contract suite](docs/contract-tests.md) exercises the core language and calls every tracked public RustV standard library function and RustV compiler function. Boundary cases and repeatable generated trials cover invalid input, output limits and behavior against reference models. The offline manual explains how to check for missing calls, review compiler line and branch coverage and replay a failing input.
 
 - [URL path segments](docs/api/url.md#work-with-one-path-segment) can be encoded and decoded in embedded modules, compiled WebAssembly and the playground. All targets share the RustV implementation. The native SDK also checks continuation paths and credentials in RustV after resolving the target.
 
@@ -152,6 +152,8 @@
 - The editor and `watch check --fast` reuse unrelated functions across record, trait and method edits. The editor waits 2 ms for an isolated change and still groups bursts of typing. The [benchmark tools](docs/toolchain.md#replay-editor-changes) report maximum edit latency and compare 100-file native builds.
 
 ### Fixed
+
+- An active [CLI argument](docs/api/cli.md#clirequires) now requires its dependency even when another switch conflicts with or overrides the dependency. Remove the requiring argument or supply its dependency without the conflicting switch.
 
 - The playground checks its 128 KiB output limit before copying each part of a regex replacement, including the unchanged suffix.
 

@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std grid as g;
+use std test;
+
+fn test_grid_bounds() -> result<unit> {
+    test.expect(is_err(g.from_rows([[1,2],[3]])), "ragged input");
+    test.expect(is_err(g.from_cells(0, [1])) && is_err(g.filled(1, 0, 0)), "empty dimensions");
+    test.expect(is_err(g.generate(MAX_INT, 2, |x,y| { test.expect(false, "called on overflow"); 0 })), "overflow");
+    let bad = g.Grid(MAX_INT, MAX_INT, [1]);
+    test.expect(!g.valid(bad) && is_none(g.index(bad, 1, 1)), "malformed shape");
+    test.expect(is_err(g.rows(bad)) && is_err(g.rotated(bad, 0)), "invalid snapshot");
+    trials(|n| {
+        let w = 1 + n % 7;
+        let h = 1 + draw(n, 0) % 6;
+        let board = g.generate(w, h, |x,y| y * w + x)?;
+        let rows = [for y in 0..h { [for x in 0..w { y * w + x }] }];
+        test.equal(g.from_rows(rows)?, board);
+        test.equal(g.rows(board)?, rows);
+        test.equal(g.from_cells(w, [for i in 0..w * h { i }])?, board);
+        test.equal(g.columns(board)?, g.rows(g.transpose(board)?)?);
+        let k = draw(n, 1) % (w * h);
+        let x = k % w;
+        let y = k / w;
+        let cell = g.Cell(x,y);
+        test.equal(g.cell(board, k), some(cell));
+        test.equal(g.index(board, x,y), some(k));
+        test.equal(g.get(board, x,y), some(k));
+        test.equal(g.row(board, y), some(rows[y]));
+        test.equal(g.column(board, x), some([for row in rows { row[x] }]));
+        test.equal(g.get(board, w,y), none());
+        test.equal(g.cell(board, w*h), none());
+        test.equal(g.row(board, MAX_INT), none());
+        test.equal(g.column(board, w), none());
+        test.equal(g.with_cell(board, x, h, 5), none());
+        test.equal(g.with_cells(board, [cell, g.Cell(MAX_INT, 0)], 5), none());
+        let changed = option_ok_or(g.with_cell(board, x,y, MAX_INT), "update")?;
+        test.equal(g.find(changed, |v| v == MAX_INT), some(cell));
+        test.equal(g.positions(changed, |v| v == MAX_INT), [cell]);
+        test.equal(g.with_cells(board, [cell, cell], MAX_INT), some(changed));
+        test.equal(g.get(board, x,y), some(k));
+        test.equal(g.trim(changed, |v| v == MAX_INT), some(g.Grid(1,1,[MAX_INT])));
+        test.equal(g.trim(board, |v| v == MAX_INT), none());
+        ok(())
+    })
+}
+
+fn test_grid_transforms() -> result<unit> {
+    trials(|n| {
+        let w = n % 8 + 1;
+        let h = draw(n, 1) % 8 + 1;
+        let board = g.generate(w, h, |x,y| y * w + x)?;
+        let x = draw(n, 0) % w;
+        let y = draw(n, 2) % h;
+        let patch = option_ok_or(g.crop(board, x, y, w - x, h - y), "crop")?;
+        test.equal(g.paste(board, x, y, patch), some(board));
+        test.equal(g.paste(board, MAX_INT, 0, patch), none());
+        test.equal(g.crop(board, 0, y, 1, MAX_INT), none());
+        test.equal(g.crop(board, x, y, 0, 1), none());
+        test.equal(g.overlay(board, -9223372036854775808i64, 0i64, patch, |v| true)?, board);
+        let overlay = g.overlay(board, -1i64, 0i64, board, |v| v % 2 == 0)?;
+        test.equal(g.get(overlay, x, y), if x + 1 < w && (y*w+x+1) % 2 == 0 {
+            some(y*w+x+1)
+        } else { some(y*w+x) });
+        let doubled = g.map_indexed(board, |i,j,v| v + j*w + i)?;
+        test.equal(g.zip_with(board, board, |a,b| a + b)?, doubled);
+        test.expect(is_err(g.zip_with(board, g.filled(w+1, h, 0)?, |a,b| a+b)), "shape mismatch");
+        test.equal(g.rotated(board, 2)?, g.flipped(board, true, true)?);
+        test.equal(g.rotated(board, 1)?, g.flipped(g.transpose(board)?, true, false)?);
+        test.equal(g.rotated(g.rotated(board, n)?, 4 - n%4)?, board);
+        ok(())
+    })
+}
+
+fn test_grid_routes_and_regions() -> result<unit> {
+    trials(|n| {
+        let w = 1 + n % 7;
+        let h = 1 + draw(n, 1) % 7;
+        let board = g.filled(w, h, false)?;
+        let start = g.Cell(0, 0);
+        let goal = g.Cell(w - 1, h - 1);
+        let routes = option_ok_or(g.routes_to(board, goal), "routes")?;
+        test.equal(g.routes_for(board, goal, |value| value), some(routes));
+        test.equal(g.distance(routes, start), some(w+h-2));
+        test.equal(g.distance(routes, g.Cell(w, h)), none());
+        let path = option_ok_or(g.path(routes, start), "path")?;
+        test.equal(list_len(path), w+h-1);
+        test.equal(list_last(path), some(goal));
+        for i, p in path {
+            test.equal(p.x + p.y, i);
+            if p == goal { test.equal(g.next_step(routes, p), some(goal)); }
+            else {
+                test.equal(g.next_step(routes, p), some(path[i+1]));
+                test.expect(list_contains(g.neighbors4(board, p.x,p.y), path[i+1]), "route jump");
+            }
+        }
+        let line = g.line(board, start, goal);
+        let mut reverse = g.line(board, goal, start);
+        list_reverse(reverse);
+        test.equal(line, reverse);
+        test.equal(list_len(line), if w > h { w } else { h });
+        test.equal(g.line(board, start, g.Cell(w,0)), list<g.Cell>());
+        let marked = option_ok_or(g.with_cells(board, line, true), "mark line")?;
+        test.expect(is_none(g.routes_to(marked, goal)), "blocked goal");
+        let counts = g.neighbor_counts(marked, true)?;
+        let mut cells = list<g.Cell>();
+        for region in g.regions(marked) {
+            let p = region[0];
+            test.equal(g.region(marked, p.x, p.y), region);
+            list_extend(cells, region);
+        }
+        list_sort(cells);
+        test.equal(cells, [for i in 0..w*h { g.Cell(i / h, i % h) }]);
+        for cell in cells {
+            let adjacent = g.neighbors8(board, cell.x, cell.y);
+            let count = list_len([for p in line if list_contains(adjacent, p) { p }]);
+            test.equal(g.get(counts, cell.x, cell.y), some(count));
+        }
+        test.equal(g.flood_fill(board, 0, 0, true), some(g.filled(w,h,true)?));
+        test.equal(g.flood_fill(board, w, h, true), none());
+        ok(())
+    })
+}

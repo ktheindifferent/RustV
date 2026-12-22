@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std tween as tw;
+use std math;
+use std test;
+
+fn test_tween_limits() -> result<unit> {
+    test.equal(tw.progress(1.0,1.0,1.0), 1.0);
+    test.equal(tw.progress(1.0,1.0,0.0), 0.0);
+    test.equal(tw.angle(0.0,-math.pi(),1.0), math.pi());
+    test.equal(tw.follow(1.0,3.0,0.0,1.0), 3.0);
+    test.equal(tw.follow(1.0,3.0,1.0,0.0), 1.0);
+    test.equal(tw.keyframes([],1.0), none());
+    test.equal(tw.keyframes([1.0],math.from_bits(0x7fc00000)), none());
+    let big = math.from_bits(0x7f7fffff);
+    test.equal(tw.lerp(-big,big,0.5), 0.0);
+    trials(|n| {
+        let phase = math.narrow(math.real(n % 385) / 64f64 - 3f64);
+        let t = clamp(phase,0.0,1.0);
+        test.equal(tw.progress(0.0,1.0,phase), t);
+        test.equal(tw.remap(phase,0.0,1.0,1.0,3.0), 1.0 + 2.0*t);
+        test.equal(tw.lerp(1.0,3.0,phase), 1.0 + 2.0*phase);
+        test.close(tw.cubic(0.0,1.0,2.0,3.0,phase), 3.0*t, 0.00001);
+        test.equal(tw.keyframes([0.0,1.0,2.0],phase), some(2.0*t));
+        let frac = tw.repeat(phase);
+        test.expect(frac >= 0.0 && frac < 1.0, "fraction bounds");
+        test.equal(frac, tw.repeat(phase + 1.0));
+        test.equal(tw.ping_pong(phase), tw.ping_pong(phase + 2.0));
+        test.equal(tw.approach(0.0,1.0,phase), t);
+        test.equal(tw.follow(phase,phase+1.0,2.0,2.0), phase+0.5);
+        test.close(tw.ease_in(t), 1.0 - tw.ease_out(1.0-t), 0.00001);
+        for v in [tw.smooth(phase), tw.smoother(phase), tw.ease_in(phase), tw.ease_out(phase),
+                  tw.bounce_out(phase), tw.ping_pong(phase)] {
+            test.expect(v >= 0.0 && v <= 1.0, "bounded curve");
+        }
+        let back = tw.back_out(phase);
+        test.expect(back >= 0.0 && back <= 1.1, "overshoot");
+        if phase <= 0.0 || phase >= 1.0 { test.equal(back, t); test.equal(tw.bounce_out(phase), t); }
+        ok(())
+    })
+}

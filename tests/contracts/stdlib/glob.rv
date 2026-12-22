@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std glob;
+use std fs;
+use std text;
+use std test;
+
+fn test_glob_matching() -> result<unit> {
+    let temp = fs.temporary()?;
+    let root = path_text(temp.path)?;
+    let file = fs.join(temp.path,"a.rv");
+    fs.create_text(file,"sample")?;
+    fs.create_text(fs.join(temp.path,"x.txt"),"other")?;
+    test.equal(glob.paths(root + "/*.rv")?, [file]);
+    test.equal(glob.paths(root + "/*.none")?, list<path>());
+    test.expect(is_err(glob.paths(root + "/[")), "invalid class");
+    test.expect(glob.matches_segments("???","雪") && !glob.matches_segments("?","雪"), "byte wildcard");
+    trials(|n| {
+        let count = n%17;
+        let path = "root/" + text.repeat("dir/",count) + "main.rv";
+        test.expect(glob.matches_segments("root/**/main.?v",path), "recursive wildcard");
+        test.equal(glob.matches_segments("root/*/main.rv",path),count == 1);
+        test.equal(glob.matches_segments("dir",path),count > 0);
+        test.expect(!glob.matches_segments("root/**/main.rv/extra",path), "trailing segment");
+        test.expect(!glob.matches_segments("root/*",path + "/end"), "crossed separator");
+        let suffix = int_text(n);
+        test.expect(glob.matches_segments("prefix*"+suffix, "prefix雪"+suffix), "literal suffix");
+        test.expect(!glob.matches_segments("prefix*"+suffix, "prefix雪"+suffix+"x"), "suffix overrun");
+        ok(())
+    })
+}

@@ -7,7 +7,7 @@ beside the selected compiler. Rebuild after changing a standard library body.
 ```sh
 make compiler build/rustv2
 python3 tools/contracts.py --list
-python3 tools/contracts.py
+python3 tools/contracts.py --strict
 python3 tools/contracts.py compiler language --stage 2
 python3 tools/contracts.py stdlib.bytes stdlib.encoding --seed 781273 --cases 1024
 ```
@@ -18,6 +18,15 @@ test runner starts every `test_` function in a fresh process. The suite
 runs in a temporary directory under `build/contracts`. A compile error,
 failed assertion, panic, timeout or missing case fails the command.
 Use `--timeout 300` for a five-minute budget per compile-and-test batch.
+
+Each standard library module has its own suite. For example, the
+[graph tests](../tests/contracts/stdlib/graph.rv) compare paths against
+distances computed independently on five nodes. The
+[stream tests](../tests/contracts/stdlib/streams.rv) supply readers that
+return one byte at a time or exceed the requested size. File tests use
+temporary directories. Generated inputs are reproducible. OS-provided
+values and worker completion order can vary, so the corresponding tests
+check the allowed range of results.
 
 ## Repeat a failure
 

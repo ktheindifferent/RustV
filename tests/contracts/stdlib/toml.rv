@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std toml;
+use std text;
+use std test;
+
+fn test_toml_paths() -> result<unit> {
+    let doc = toml.document("[meta]\n'items.list' = ['A','B','C']\n")?;
+    let query = toml.key(toml.query("meta")?, "items.list")?;
+    let full = toml.query("a" + text.repeat(".b",127))?;
+    test.expect(is_err(toml.key(full,"x")) && is_err(toml.index(full,0)), "query depth");
+    for bad in ["a[]","a..b","a[-1]","a[18446744073709551616]","'broken","a.\"\\uD800\""] {
+        test.expect(is_err(toml.query(bad)), "malformed query");
+    }
+    trials(|n| {
+        let i = if n % 2 == 0 { n%4 } else { n };
+        let builtin = toml.index(query,i)?;
+        let parsed = toml.query("meta.'items.list'[" + int_text(i) + "]")?;
+        let expected = list_get(["A","B","C"],i);
+        test.equal(toml.get_text(doc,builtin),expected);
+        test.equal(toml.get_text(doc,parsed),expected);
+        test.equal(toml.get_text(doc,query),none());
+        ok(())
+    })
+}

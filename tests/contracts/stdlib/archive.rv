@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std archive as a;
+use std fs;
+use std io;
+use std bytes;
+use std text;
+use std test;
+
+fn test_archive_publication() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path, "bundle.tar.zst");
+    fs.create_text(file,"old")?;
+    test.expect(is_err(a.create_with_mode(file,0o1000)), "invalid permissions");
+    for bad in ["",".","..","/root","a/../b","a\0b"] {
+        let writer = a.create(file)?;
+        a.file(writer,"valid",b"data",0o600)?;
+        test.expect(is_err(a.file(writer,bad,b"bad",0o600)), "invalid member name");
+        test.expect(is_err(a.finish(writer)), "published partial archive");
+        test.equal(fs.read_text_bounded(file,3)?, "old");
+    }
+    let broken = a.create(file)?;
+    test.expect(is_err(a.link(broken,"name","x\0y")), "invalid target");
+    test.expect(is_err(a.finish(broken)), "invalidated handle");
+    test.equal(fs.read_text_bounded(file,3)?, "old");
+    let good = a.create_with_mode(file,0o600)?;
+    a.file(good,"data/hello",b"stable",0o644)?;
+    a.link(good,"latest","data/hello")?;
+    test.equal(fs.read_text_bounded(file,3)?, "old");
+    a.finish(good)?;
+    test.expect(is_err(a.finish(good)) && is_err(a.file(good,"extra",b"",0o600)), "closed writer");
+    let data = io.read_all(io.open(file)?,8192)?;
+    test.equal(data[..4],hex"28b52ffd");
+    trials(|n| {
+        let length = n%129;
+        let name = "data/" + text.repeat("a",length) + "雪";
+        let payload = sample_bytes(n,n%519);
+        let mut previous = b"";
+        for pass in 0..2 {
+            let writer = a.create(file)?;
+            a.file(writer,name,payload,n & 0o777)?;
+            a.link(writer,"current",name)?;
+            a.finish(writer)?;
+            let wire = io.read_all(io.open(file)?,8192)?;
+            test.expect(bytes.len(wire) > 4 && wire[..4] == hex"28b52ffd", "Zstandard frame");
+            if pass == 1 { test.equal(wire,previous); }
+            previous = wire;
+        }
+        ok(())
+    })
+}

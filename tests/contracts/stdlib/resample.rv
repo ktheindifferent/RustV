@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std resample as r;
+use std math;
+use std test;
+
+fn test_resample_borders() -> result<unit> {
+    let linear = r.Filter::Linear;
+    test.equal(r.kernel(linear, 0.25f64), 0.75f64);
+    test.equal(r.kernel(r.Filter::Nearest, 0.5f64), 0f64);
+    test.equal(r.kernel(r.Filter::Nearest, -0.5f64), 1f64);
+    test.equal(r.kernel(r.Filter::Lanczos3, 3f64), 0f64);
+    test.expect(is_none(r.window(MAX_INT,1,0,linear)) && is_none(r.window(1,0,0,linear)), "dimensions");
+    test.expect(is_none(r.sample([],1,0,linear)), "empty source");
+    trials(|n| {
+        let size = n % 24 + 1;
+        let out = draw(n,0) % 29 + 1;
+        let i = draw(n,1) % out;
+        let data = [for j in 0..size { 5f64 }];
+        for filter in [r.Filter::Nearest, linear, r.Filter::Cubic, r.Filter::Lanczos3] {
+            let span = option_ok_or(r.window(size,out,i,filter), "window")?;
+            test.equal(span.extent, size);
+            test.expect(span.count > 0 && span.count <= 6 * size + 2, "tap count");
+            test.expect(is_none(r.tap(span, span.count)) && is_none(r.tap(span, MAX_INT)), "tap outside window");
+            test.expect(is_none(r.sample(data,out,out,filter)), "index outside output");
+            for j in 0..span.count {
+                let tap = option_ok_or(r.tap(span,j), "tap")?;
+                test.expect(tap.index < size && math.finite64(tap.weight), "invalid contribution");
+            }
+            let sampled = option_ok_or(r.sample(data,out,i,filter), "sample")?;
+            test.close64(sampled,5f64,1e-10f64);
+        }
+        ok(())
+    })
+}

@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std collections as c;
+use std test;
+
+fn test_deque_model() -> result<unit> {
+    trials(|n| {
+        let mut items = c.deque(list<int>());
+        let mut expected = list<int>();
+        for i in 0..48 {
+            let value = draw(n, i);
+            let size = list_len(expected);
+            match value % 6 {
+                0 { items = c.push_front(items, value); list_insert(expected, 0, value); }
+                1 { items = c.push_back(items, value); push(expected, value); }
+                2 {
+                    let entry = c.pop_front(items);
+                    test.equal(is_some(entry), size != 0);
+                    if let some(p) = entry { test.equal(p.value, list_remove(expected, 0)); items = p.rest; }
+                }
+                3 {
+                    let entry = c.pop_back(items);
+                    test.equal(is_some(entry), size != 0);
+                    if let some(p) = entry { test.equal(some(p.value), list_pop(expected)); items = p.rest; }
+                }
+                4 {
+                    items = c.rotate(items, value);
+                    if size > 0 {
+                        for _ in 0..value % size { let first = list_remove(expected, 0); push(expected, first); }
+                    }
+                }
+                _ {
+                    let limit = (value >> 8) % 9;
+                    items = c.remember(items, value, limit);
+                    push(expected, value);
+                    while list_len(expected) > limit { list_remove(expected, 0); }
+                }
+            }
+            test.equal(c.size(items), list_len(expected));
+            test.equal(c.front(items), list_first(expected));
+            test.equal(c.back(items), list_last(expected));
+            test.equal(c.values(items), expected);
+        }
+        ok(())
+    })
+}
+
+fn test_priority_and_stack() -> result<unit> {
+    trials(|n| {
+        let size = n % 29;
+        let mut jobs = c.priority_queue::<int>();
+        let mut weights = list<int>();
+        for i in 0..size {
+            let priority = if i == 0 { n } else { draw(n, i) % 4 };
+            jobs = c.enqueue(jobs, priority, i);
+            push(weights, priority);
+        }
+        let order = sorted_by([for i in 0..size { i }], |i| (MAX_INT - weights[i], i));
+        for at, i in order {
+            test.equal(c.queued(jobs), size - at);
+            test.equal(c.highest(jobs), some(weights[i]));
+            test.equal(c.peek(jobs), some(i));
+            let some(job) = c.dequeue(jobs) else { return err("lost job"); };
+            test.equal((job.priority, job.value), (weights[i], i));
+            jobs = job.rest;
+        }
+        test.expect(is_none(c.dequeue(jobs)) && is_none(c.peek(jobs)), "empty queue");
+        let stack = c.stack_extend(c.Stack(list<int>()), weights);
+        test.equal(c.stack_peek(stack), list_last(weights));
+        test.equal(c.stack_size(stack), size);
+        test.expect(is_none(c.stack_pop_many(stack, MAX_INT)), "pop beyond stack");
+        let some((top, rest)) = c.stack_pop(c.stack_push(stack, n)) else { return err("lost top"); };
+        test.equal(top, n);
+        test.equal(rest.items, weights);
+        let count = draw(n, 4) % (size + 1);
+        let some((taken, tail)) = c.stack_pop_many(stack, count) else { return err("pop many"); };
+        test.equal(taken, [for i in 0..count { weights[size - i - 1] }]);
+        test.equal(tail.items, weights[..size - count]);
+        let replaced = c.stack_replace(stack, 42);
+        test.equal(is_some(replaced), size != 0);
+        if let some((old, new)) = replaced {
+            test.equal(old, weights[size - 1]);
+            test.equal(c.stack_peek(new), some(42));
+        }
+        let swapped = c.stack_swap(stack);
+        test.equal(is_some(swapped), size >= 2);
+        if let some(new) = swapped {
+            test.equal(new.items[size - 1], weights[size - 2]);
+            test.equal(new.items[size - 2], weights[size - 1]);
+        }
+        ok(())
+    })
+}
+
+fn test_ring_eviction() -> result<unit> {
+    trials(|n| {
+        let cap = if n == MAX_INT { n } else { n % 9 };
+        let mut ring = c.ring::<int>(cap);
+        let mut expected = list<int>();
+        for i in 0..28 {
+            let v = draw(n, i);
+            if v % 4 == 0 {
+                let item = c.ring_pop(ring);
+                test.equal(is_some(item), list_len(expected) > 0);
+                if let some((x, rest)) = item {
+                    test.equal(x, list_remove(expected, 0));
+                    ring = rest;
+                }
+            } else {
+                let (removed, rest) = c.ring_push(ring, v);
+                push(expected, v);
+                if list_len(expected) > cap { test.equal(removed, some(list_remove(expected, 0))); }
+                else { test.equal(removed, none()); }
+                ring = rest;
+            }
+            test.equal(c.ring_values(ring), expected);
+            test.equal(c.ring_get(ring, 0), list_first(expected));
+            test.equal(c.ring_get(ring, ring.count), none());
+            test.equal(c.ring_get(ring, MAX_INT), none());
+            test.expect(ring.count <= cap && list_len(ring.slots) <= cap, "ring capacity");
+        }
+        let xs = [for i in 0..15 { i }];
+        let more = c.ring_extend(ring, xs);
+        list_extend(expected, xs);
+        if list_len(expected) > cap { expected = expected[list_len(expected) - cap..]; }
+        test.equal(c.ring_values(more), expected);
+        let small = draw(n, 1) % 8;
+        if list_len(expected) > small { expected = expected[list_len(expected) - small..]; }
+        test.equal(c.ring_values(c.ring_resize(more, small)), expected);
+        ok(())
+    })
+}
+
+fn test_ordered_map_and_multimap() -> result<unit> {
+    trials(|n| {
+        let pairs = [for i in 0..n % 33 { (draw(n, i) % 8, i) }];
+        let mut model = map<int, int>();
+        for (k, v) in pairs { put(model, k, v); }
+        let rows = c.entries(model);
+        test.equal(rows, [for k, v in model { (k, v) }]);
+        test.equal(c.from_entries(pairs), model);
+        test.equal(c.try_from_entries(rows)?, model);
+        test.equal(is_ok(c.try_from_entries(pairs)), list_len(pairs) == map_len(model));
+        let key = n % 10;
+        let new = c.update(model, key, |v| some(1 + option_unwrap_or(v, 0)));
+        let old = map_get(model, key);
+        let value = 1 + option_unwrap_or(old, 0);
+        test.equal(map_get(new, key), some(value));
+        test.equal(c.changes(model, new), [(key, old, some(value))]);
+        test.equal(c.update(new, key, |v| old), model);
+        test.equal(c.map_values(model, |k,v| k + v), map[for k,v in model { (k, k + v) }]);
+        test.equal(c.filter_map_values(model, |k,v| bool_then_some(k == key, v)),
+                   map[for k,v in model if k == key { (k, v) }]);
+        let mapped = c.try_map_values(model, |k,v| if k == key { err::<int>("stop") } else { ok(v) });
+        test.equal(is_err(mapped), is_some(old));
+        if is_none(old) { test.equal(mapped?, model); }
+        let extra = c.from_entries([(key, 5)]);
+        let sum = c.merge_with(model, extra, |k,a,b| a + b);
+        test.equal(map_get(sum, key), some(value + 4));
+        let merged = c.try_merge_with(model, extra, |k,a,b| err::<int>("conflict"));
+        test.equal(is_err(merged), is_some(old));
+        if is_none(old) { test.equal(merged?, sum); }
+        let index = c.multimap(pairs);
+        let keys = c.multi_keys(index);
+        test.equal(keys, map_keys(model));
+        test.equal(c.multi_count(index), list_len(pairs));
+        let expected = [for (k,v) in pairs if k == key { v }];
+        test.equal(c.multi_get(index, key), expected);
+        test.equal(c.multi_contains(index, key, n), list_contains(expected, n));
+        let (group, rest) = c.multi_take(index, key);
+        test.equal(group, expected);
+        test.equal(c.multi_get(rest, key), list<int>());
+        test.equal(c.multi_entries(c.multi_extend(rest, key, group)), sorted_by(pairs, |p| p.0));
+        let added = c.multi_add(index, key, MAX_INT);
+        test.equal(c.multi_remove(added, key, MAX_INT).groups, index.groups);
+        test.equal(c.multi_merge(index, c.multimap([(key, MAX_INT)])).groups, added.groups);
+        let inverted = c.multi_invert(index);
+        for (k,v) in pairs { test.equal(c.multi_get(inverted, v), [k]); }
+        test.equal(c.keys_by_value(model), c.multi_invert(c.multimap(rows)).groups);
+        ok(())
+    })
+}
+
+fn test_hash_collections() -> result<unit> {
+    trials(|n| {
+        let mut table = c.hash_map::<int, int>();
+        let mut model = map<int, int>();
+        let mut order = list<int>();
+        for i in 0..48 {
+            let value = draw(n, i);
+            let key = if i == 0 { n } else { value % 19 };
+            let previous = map_get(model, key);
+            test.equal(c.hash_get(table, key), previous);
+            test.equal(c.hash_contains(table, key), is_some(previous));
+            if (value >> 8) % 3 == 0 {
+                let (taken, rest) = c.hash_take(table, key);
+                test.equal(taken, map_take(model, key));
+                test.equal(c.hash_entries(rest), c.hash_entries(c.hash_remove(table, key)));
+                order = [for x in order if x != key { x }];
+                table = rest;
+            } else {
+                table = c.hash_put(table, key, value);
+                if is_none(previous) { push(order, key); }
+                put(model, key, value);
+            }
+            test.equal(table.count, map_len(model));
+            test.equal(c.hash_keys(table), order);
+        }
+        let entries = c.hash_entries(table);
+        test.equal(c.try_from_entries(entries)?, model);
+        test.equal(c.hash_values(table), [for pair in entries { pair.1 }]);
+        test.equal(c.hash_entries(c.hash_compact(table)), entries);
+        test.equal(c.hash_entries(c.hash_from(entries)), entries);
+        let left = c.hash_set(order);
+        let right = c.hash_set([1, 3, 3, 5, 7]);
+        let inserted = c.hash_set_insert(left, n);
+        test.expect(c.hash_set_contains(inserted, n), "set insertion");
+        test.expect(!c.hash_set_contains(c.hash_set_remove(inserted, n), n), "set deletion");
+        test.equal(c.hash_set_len(left), list_len(order));
+        test.equal(c.hash_set_values(right), [1, 3, 5, 7]);
+        let both = c.hash_intersection(left, right);
+        let either = c.hash_union(left, right);
+        let difference = c.hash_difference(left, right);
+        for key in 0..20 {
+            let a = map_contains(model, key);
+            let b = list_contains([1, 3, 5, 7], key);
+            test.equal(c.hash_set_contains(both, key), a && b);
+            test.equal(c.hash_set_contains(either, key), a || b);
+            test.equal(c.hash_set_contains(difference, key), a && !b);
+        }
+        ok(())
+    })
+}
+
+fn test_bitsets() -> result<unit> {
+    trials(|n| {
+        let size = n % 131;
+        let indices = [for i in 0..size if draw(n, i) % 2 == 1 { i }];
+        let some(left) = c.bitset_from(size, indices) else { return err("bitset construction"); };
+        test.equal(c.bit_count(left), list_len(indices));
+        test.equal(c.bit_indices(left), indices);
+        test.equal(c.bit_count(c.bit_complement(left)), size - list_len(indices));
+        test.equal(c.bit_complement(c.bit_complement(left)), left);
+        test.expect(is_none(c.bitset_from(size, [size])), "index at end");
+        test.expect(is_none(c.bit_toggle(left, size)) && is_none(c.bit_set(left, MAX_INT, true)), "outside bitset");
+        test.expect(!c.bit_has(left, MAX_INT), "invalid bit lookup");
+        test.expect(is_none(c.bit_union(left, c.bitset(size + 1))), "mismatched sizes");
+        let mut right = c.bitset(size);
+        for i in 0..size {
+            if i % 3 != 0 { continue; }
+            right = option_ok_or(c.bit_toggle(right, i), "toggle")?;
+            test.equal(c.bit_set(right, i, true), some(right));
+        }
+        let either = option_ok_or(c.bit_union(left, right), "union")?;
+        let both = option_ok_or(c.bit_intersection(left, right), "intersection")?;
+        let diff = option_ok_or(c.bit_difference(left, right), "difference")?;
+        let xor = option_ok_or(c.bit_xor(left, right), "xor")?;
+        for i in 0..size {
+            let a = list_contains(indices, i);
+            let b = i % 3 == 0;
+            test.equal(c.bit_has(either, i), a || b);
+            test.equal(c.bit_has(both, i), a && b);
+            test.equal(c.bit_has(diff, i), a && !b);
+            test.equal(c.bit_has(xor, i), a != b);
+        }
+        ok(())
+    })
+}

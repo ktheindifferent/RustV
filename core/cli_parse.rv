@@ -169,15 +169,18 @@ fn _clashes(Argument left, Argument right) -> bool {
 }
 
 fn _required(Argument arg, _State state) -> bool {
-    if _supplied(state, arg.name) || set_contains(state.removed, arg.name) { return false; }
+    if _supplied(state, arg.name) { return false; }
+    // A live switch still needs its dependency, even when another switch
+    // would waive the dependency's own required flag or has removed it.
+    for other in state.order {
+        if _supplied(state, other.name) && list_contains(other.requires, arg.name) { return true; }
+    }
+    if set_contains(state.removed, arg.name) { return false; }
     let mut needed = arg.required || list_len(arg.unless) > 0;
     for other in state.order {
         if !_supplied(state, other.name) { continue; }
         if _clashes(arg, other) { return false; }
         if list_contains(arg.unless, other.name) { needed = false; }
-    }
-    for other in state.order {
-        if _supplied(state, other.name) && list_contains(other.requires, arg.name) { return true; }
     }
     needed
 }

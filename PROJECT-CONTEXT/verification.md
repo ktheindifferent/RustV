@@ -219,6 +219,15 @@ pass all frontend files to `rustv test --lcov`. Only lines inside
 `compiler/` count toward the reported execution totals. Test the driver
 separately with the randomized frontend checks above.
 
+Run `python3 tools/contracts.py --strict --stage 2` after each port. The
+standard library suites now cover the migration inventory. A new public
+RustV name appears as a gap until its own module suite calls it. Prefer
+small independent reference models (see `stdlib/graph.rv` for all-pairs
+distances and `stdlib/ranges.rv` for scheduling). In `stdlib/parallel.rv`
+check the first failing batch, since workers can finish in any order.
+Use private temporary files for I/O. The playback contract stops at a
+zero-frame WAV before opening any audio device.
+
 For callback input projections the final type slot holds the output.
 Check the arity before subtracting one. Incrementing an unchecked index
 overflowed on the largest integer, unlike the seed's checked slice access.

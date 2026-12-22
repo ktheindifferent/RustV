@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std parallel as par;
+use std task;
+use std iter;
+use std test;
+
+fn test_parallel_order() -> result<unit> {
+    let pool = task.pool(3)?;
+    let marks = task.signals();
+    let input = iter.inspect(iter.range(0,20), |x| { task.mark(marks,int_text(x)); });
+    let first = par.map(pool,input, |x| x);
+    test.expect(!task.marked(marks,"0"), "eager work");
+    test.equal(iter.try_collect(iter.take(first,1))?, [0]);
+    test.expect(!task.marked(marks,"3"), "read beyond worker window");
+    trials(|n| {
+        let size = n % 15;
+        let source = iter.range(0,size);
+        let cut = draw(n,1) % (size+1);
+        let mapped = par.map(pool,source, |x| x*x);
+        test.equal(iter.try_collect(mapped)?, [for i in 0..size { i*i }]);
+        test.equal(iter.try_collect(par.filter(pool,source, |x| x < cut))?, [for i in 0..cut { i }]);
+        let chosen = par.filter_map(pool,source, |x| bool_then_some(x >= cut,x+1));
+        test.equal(iter.try_collect(chosen)?, [for i in cut..size { i+1 }]);
+        let total = par.reduce(pool,source, |a,b| a+b)?;
+        test.equal(total, if size == 0 { none() } else { some(size*(size-1)/2) });
+        let checks = par.try_map(pool,source, |x| if x == cut { err::<int>(int_text(x)) } else { ok(x) });
+        let stop = (cut / 3 + 1) * 3;
+        let seen = task.signals();
+        let visits = par.try_for_each(pool,source, |x| {
+            if x >= stop { task.mark(seen,"too far"); }
+            if x >= cut { err::<unit>(int_text(x)) } else { ok(()) }
+        });
+        test.expect(!task.marked(seen,"too far"), "work after a failed batch");
+        if cut == size {
+            test.equal(iter.try_collect(checks)?, [for i in 0..size { i }]);
+            visits?;
+        } else {
+            test.equal(iter.try_collect(checks), err(int_text(cut)));
+            // Jobs can finish in any order. task.scope reports the first
+            // observed error, always from the first batch containing one.
+            let err(message) = visits else { return err("missing failure"); };
+            let index = parse_int(message)?;
+            test.expect(index >= cut && index < size && index < stop, "wrong failed batch");
+        }
+        ok(())
+    })?;
+    task.close_pool(pool)
+}

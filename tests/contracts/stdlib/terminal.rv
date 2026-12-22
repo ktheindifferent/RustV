@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std terminal as t;
+use std test;
+
+fn test_terminal_sequences() -> result<unit> {
+    if let some(size) = t.size() { test.expect(size.columns > 0 && size.rows > 0, "terminal dimensions"); }
+    for colors in [t.stdout_colors(),t.stderr_colors()] {
+        test.expect(!colors.truecolor || colors.palette, "24-bit support");
+        test.expect(!colors.palette || colors.basic, "indexed support");
+    }
+    test.equal(t.reset_foreground(), "\u{1b}[39m");
+    test.equal(t.foreground("#ff0080"), some("\x1b[38;2;255;0;128m"));
+    test.equal(t.foreground("unknown"), none());
+    trials(|n| {
+        let r = n & 255;
+        let g = (n >> 8) & 255;
+        let b = (n >> 16) & 255;
+        test.equal(t.rgb(r,g,b)?, "\u{1b}[38;2;" + f"{r:03};{g:03};{b:03}m");
+        test.equal(is_ok(t.rgb(r,n,b)), n <= 255);
+        test.expect(is_err(t.rgb(256,g,b)) && is_err(t.rgb(r,g,MAX_INT)), "color overflow");
+        test.equal(t.foreground("#" + int_text(n) + "!"), none());
+        ok(())
+    })
+}

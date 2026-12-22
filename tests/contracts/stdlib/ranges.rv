@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std ranges as r;
+use std test;
+
+fn test_range_endpoints() -> result<unit> {
+    let wide = r.Span(0, MAX_INT);
+    test.equal(r.shift(wide, 1i64), none());
+    test.equal(r.shift(wide, -9223372036854775808i64), none());
+    test.equal(r.shift(r.Span(5, 8), -5i64), some(r.Span(0, 3)));
+    test.equal(r.coalesce([r.Span(0, 1), r.Span(MAX_INT - 1, MAX_INT)], MAX_INT), [wide]);
+    test.equal(r.total([wide, wide]), MAX_INT);
+    test.equal(r.first_fit([], wide, MAX_INT), some(wide));
+    test.equal(r.select(r.Index([], [0]), 0), none());
+    test.equal(r.rank(r.Index([wide], []), 1), none());
+    test.expect(is_err(r.gather([0], [wide])), "oversize selection");
+    trials(|n| {
+        let size = draw(n, 1) % 16;
+        let made = r.from_length(n, size);
+        test.equal(is_some(made), size <= MAX_INT - n);
+        if let some(span) = made {
+            test.equal(r.length(span), size);
+            test.equal(r.contains(span, n), size != 0);
+            test.expect(!r.contains(span, span.end), "exclusive end");
+            let mid = n + size / 2;
+            let left = r.Span(n, mid);
+            let right = r.Span(mid, span.end);
+            test.equal(r.split(span, mid), some((left, right)));
+            test.equal(r.touches(left, right), size >= 2);
+            test.expect(r.encloses(span, right) && !r.overlaps(left, right), "partition");
+            test.equal(r.overlap(span, left), bool_then_some(size >= 2, left));
+        }
+        ok(())
+    })
+}
+
+fn range_counts(list<r.Span> spans) -> list<int> {
+    let mut counts = [for i in 0..24 { 0 }];
+    for s in spans {
+        for i in 0..24 {
+            if i >= s.start && i < s.end { counts[i] += 1; }
+        }
+    }
+    counts
+}
+
+fn test_range_set_operations() -> result<unit> {
+    trials(|n| {
+        let items = [for i in 0..24 { i }];
+        let spans = [for i in 0..n % 16 { r.Span(draw(n, 2 * i) % 25, draw(n, 2 * i + 1) % 25) }];
+        let counts = range_counts(spans);
+        let active = [for i in items if counts[i] > 0 { i }];
+        let free = [for i in items if counts[i] == 0 { i }];
+        let normal = r.normalize(spans);
+        test.equal(r.runs(counts, |v| v > 0), normal);
+        test.equal(r.gather(items, spans)?, active);
+        test.equal(r.remove(items, spans), free);
+        let bound = r.Span(0, 24);
+        test.equal(r.gather(items, r.gaps(spans, bound))?, free);
+        test.equal(r.total(spans), list_len(active));
+        if list_len(active) == 0 { test.equal(r.bounds(spans), none()); }
+        else { test.equal(r.bounds(spans), some(r.Span(active[0], active[list_len(active) - 1] + 1))); }
+        let split = list_len(spans) / 2;
+        let a = spans[..split];
+        let b = spans[split..];
+        let ca = range_counts(a);
+        let cb = range_counts(b);
+        test.equal(r.union(a, b), normal);
+        test.equal(r.gather(items, r.intersection(a, b))?, [for i in active if ca[i] > 0 && cb[i] > 0 { i }]);
+        test.equal(r.gather(items, r.subtract(a, b))?, [for i in active if cb[i] == 0 { i }]);
+        test.equal(r.gather(items, r.symmetric_difference(a, b))?, [for i in active if cb[i] == 0 || ca[i] == 0 { i }]);
+        let required = n % 8;
+        let mut fit = none::<r.Span>();
+        let mut length = 0;
+        for i in items {
+            if counts[i] == 0 { length += 1; } else { length = 0; }
+            if required != 0 && length == required { fit = some(r.Span(i + 1 - length, i + 1)); break; }
+        }
+        test.equal(r.first_fit(spans, bound, required), fit);
+        ok(())
+    })
+}
+
+fn test_range_index_and_schedule() -> result<unit> {
+    trials(|n| {
+        let spans = [for i in 0..n % 17 { r.Span(draw(n, i) % 25, draw(n, i + 20) % 25) }];
+        let counts = range_counts(spans);
+        let index = r.index(spans);
+        let mut hist = map<int, int>();
+        let mut peak = 0;
+        let mut offset = 0;
+        let mut rebuilt = [for i in 0..24 { 0 }];
+        for band in r.coverage(spans) {
+            test.expect(band.start < band.end && band.end <= 24 && band.count > 0, "coverage bounds");
+            for i in band.start..band.end { test.equal(rebuilt[i], 0); rebuilt[i] = band.count; }
+        }
+        test.equal(rebuilt, counts);
+        for i, count in counts {
+            test.equal(is_some(r.locate(index, i)), count > 0);
+            test.equal(r.rank(index, i), bool_then_some(count > 0, offset));
+            if count > 0 {
+                put(hist, count, 1 + option_unwrap_or(map_get(hist, count), 0));
+                if count > peak { peak = count; }
+                test.equal(r.select(index, offset), some(i));
+                offset += 1;
+            }
+        }
+        test.equal(r.select(index, offset), none());
+        test.equal(r.select(index, MAX_INT), none());
+        test.equal(r.peak(spans), peak);
+        test.equal(r.histogram(spans), hist);
+        test.equal(r.at_least(spans, 2), r.runs(counts, |v| v >= 2));
+        // Compute optimal cardinality by dynamic programming on all end points.
+        let mut best = [0];
+        for end in 1..25 {
+            let mut size = best[end - 1];
+            for s in spans {
+                if s.end == end && s.start < end && best[s.start] + 1 > size { size = best[s.start] + 1; }
+            }
+            push(best, size);
+        }
+        let accepted = r.schedule(spans);
+        test.equal(list_len(accepted), best[24]);
+        let mut end = 0;
+        for s in accepted {
+            test.expect(list_contains(spans, s) && s.start >= end && s.end > s.start, "invalid schedule");
+            end = s.end;
+        }
+        ok(())
+    })
+}

@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std color as c;
+use std text;
+use std test;
+
+fn test_color_representation() -> result<unit> {
+    let red = c.rgb(MAX_INT,0,0);
+    let black = c.gray(0f64);
+    let white = c.gray(1f64);
+    test.equal(c.hex(red), "#ff0000");
+    test.equal(c.packed(c.complement(red)), 0x00ffff);
+    test.equal(c.packed(c.text_color(white)), 0);
+    test.equal(c.contrast(white,black), 21f64);
+    test.equal(c.packed(c.composite(white,c.from_rgba(0xff000080))), 0xff7f7f);
+    test.equal(c.packed(c.mix(red,c.from_rgb(0xff),0.5f64,"rgb")?), 0x800080);
+    test.expect(is_err(c.make("unknown",0f64,0f64,0f64,0f64)), "unknown space");
+    test.expect(is_err(c.parse("#zzzzzz")) && is_err(c.format(red,"bad",true)), "invalid format");
+    trials(|n| {
+        let rgba = n & 0xffffffff;
+        let value = c.from_rgba(rgba);
+        test.equal(c.packed_rgba(value), rgba);
+        test.equal(c.packed(value), rgba >> 8);
+        test.equal(c.packed_rgba(c.parse(c.hex(value))?), rgba);
+        test.equal(c.format(value, "hex", false)?, c.hex(value));
+        let hsl = c.components(value,"hsl")?;
+        let made = c.make("hsl",hsl.first,hsl.second,hsl.third,hsl.alpha)?;
+        test.equal(c.packed_rgba(made), rgba);
+        test.equal(c.packed_rgba(c.rotate(value,360f64)), rgba);
+        test.equal(c.packed(c.lighten(value,2f64)), 0xffffff);
+        test.equal(c.packed(c.darken(value,2f64)), 0);
+        test.equal(c.packed(c.desaturate(value,2f64)), c.packed(c.desaturate(c.saturate(value,1f64),1f64)));
+        let gray = c.packed(c.grayscale(value));
+        test.equal(gray, (gray & 255) * 0x010101);
+        for y in [c.brightness(value), c.luminance(value)] {
+            test.expect(y >= 0f64 && y <= 1f64, "normalized channel");
+        }
+        let contrast = c.contrast(value, white);
+        test.expect(contrast >= 1f64 && contrast <= 21f64, "contrast range");
+        test.expect(c.ansi_index(value) <= 255, "palette index");
+        let ramp = c.gradient([red,value,white],"rgb")?;
+        test.equal(c.sample(ramp,-1f64)?, red);
+        test.equal(c.sample(ramp,0.5f64)?, value);
+        test.equal(c.sample(ramp,2f64)?, white);
+        ok(())
+    })
+}
+
+fn test_color_palette_and_rendering() -> result<unit> {
+    let red = c.from_rgb(0xff0000);
+    let blue = c.from_rgb(0xff);
+    let names = c.named();
+    for item in names { test.equal(c.parse(item.name)?, item.value); }
+    let nearest = c.nearest(red, MAX_INT);
+    // The table includes aliases, while nearest can coalesce identical swatches.
+    test.expect(list_len(nearest) <= list_len(names), "extra swatches");
+    test.equal(set[for row in nearest { c.packed(row.value) }], set[for row in names { c.packed(row.value) }]);
+    test.equal([for row in c.nearest(red, 3) { row.name }], [for row in nearest[..3] { row.name }]);
+    test.equal(list_len(c.nearest(red, 0)), 0);
+    test.equal(c.nearest(red, 1)[0].value, red);
+    test.expect(is_err(c.distinct(257, "cie76", [], false)), "palette cap");
+    let palette = c.distinct(2, "cie76", [red,blue], true)?;
+    test.equal(palette.colors, [red,blue]);
+    test.equal(palette.minimum, c.distance(red,blue,"cie76")?);
+    test.equal(c.distance(red,red,"ciede2000")?, 0f64);
+    test.expect(is_err(c.gradient([],"rgb")), "empty gradient");
+    test.equal(c.simulate(blue,"deuter")?, c.simulate(blue,"deuteranopia")?);
+    test.expect(is_err(c.simulate(red,"unknown")), "unknown simulation");
+    test.expect(is_err(c.random("unknown")), "unknown generator");
+    let generated = c.random("rgb")?;
+    test.equal(c.parse(c.hex(generated))?, generated);
+    test.expect(text.starts_with(c.ansi(red,true), "\u{1b}["), "terminal prefix");
+    test.equal(c.paint("hello",some(red),some(blue),"off",true,true,true)?, "hello");
+    test.expect(is_err(c.paint("text",none(),none(),"invalid",false,false,false)), "invalid mode");
+    ok(())
+}

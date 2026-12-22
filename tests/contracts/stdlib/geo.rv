@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std geo;
+use std math;
+use std test;
+
+fn test_geo_coordinates() -> result<unit> {
+    let origin = geo.Point(0f64,0f64);
+    let view = geo.View(origin,80f64);
+    let nan = math.from_bits64(0x7ff8000000000000);
+    test.expect(is_none(geo.great_circle(origin,origin,nan)), "invalid radius");
+    test.expect(is_none(geo.great_circle(origin,geo.Point(91f64,0f64),1f64)), "invalid latitude");
+    test.expect(is_none(geo.tile(origin,32)) && is_none(geo.tile(geo.Point(nan,1f64),3)), "invalid tile");
+    test.expect(is_none(geo.tile_bounds(geo.Tile(1,0,0))), "tile outside zoom");
+    test.equal(geo.bounds(view,0,1).west, origin.lon);
+    test.equal(geo.unproject(view,geo.Pixel(9f64,1f64),1,0).lat, origin.lat);
+    let opposite = option_ok_or(geo.great_circle(origin,geo.Point(0f64,180f64),1f64), "antipodes")?;
+    test.close64(opposite,math.pi64(),1e-12f64);
+    trials(|n| {
+        let lat = math.real(n % 16001)/100f64 - 80f64;
+        let lon = math.real(draw(n,0) % 35999)/100f64 - 179.99f64;
+        let point = geo.Point(lat,lon);
+        let zoom = draw(n,1) % 32;
+        let tile = option_ok_or(geo.tile(point,zoom), "tile")?;
+        test.expect(tile.x < (1 << zoom) && tile.y < (1 << zoom), "tile coordinates");
+        let bounds = option_ok_or(geo.tile_bounds(tile), "bounds")?;
+        test.expect(lat <= bounds.north+1e-9f64 && lat >= bounds.south-1e-9f64, "latitude outside tile");
+        test.expect(lon <= bounds.east+1e-9f64 && lon >= bounds.west-1e-9f64, "longitude outside tile");
+        let anchor = geo.project(view,point,800,400);
+        let back = geo.unproject(view,anchor,800,400);
+        test.close64(back.lat,lat,1e-10f64);
+        test.close64(back.lon,lon,1e-10f64);
+        let next = geo.zoom_at(view,anchor,0.5f64,800,400);
+        let after = geo.project(next,point,800,400);
+        test.close64(after.x,anchor.x,1e-8f64);
+        test.close64(after.y,anchor.y,1e-8f64);
+        let moved = geo.pan(view,geo.Pixel(5f64,10f64),800,400);
+        test.close64(moved.center.lat,2f64,1e-10f64);
+        test.close64(moved.center.lon,-1f64,1e-10f64);
+        let arc = option_ok_or(geo.great_circle(origin,point,1f64), "distance")?;
+        test.expect(arc >= 0f64 && arc <= math.pi64(), "distance range");
+        test.close64(arc,option_ok_or(geo.great_circle(point,origin,1f64),"reverse")?,1e-10f64);
+        ok(())
+    })
+}

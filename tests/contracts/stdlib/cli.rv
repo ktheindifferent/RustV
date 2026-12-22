@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std cli;
+use std text;
+use std test;
+
+fn cli_matches(cli.Command command, list<path> words) -> result<cli.Matches> {
+    match cli.parse(command, words) {
+        ok(m) { ok(m) }
+        err(d) { err(d.message) }
+    }
+}
+
+fn cli_reject(cli.Command command, list<path> words) -> result<unit> {
+    let err(d) = cli.parse(command, words) else { return err("accepted invalid arguments " + text_join([for word in words { path_text(word)? }], " ")); };
+    test.expect(d.stderr && d.status == 2 && text.byte_len(d.message) > 0, "invalid diagnostic");
+    ok(())
+}
+
+fn test_cli_argument_bounds() -> result<unit> {
+    let jobs = cli.repeat(cli.nonzero(cli.range(cli.number("jobs","j","N","Worker count"), 0, 8)));
+    let mode = cli.choices(cli.value("mode","m","MODE","Output"), ["plain","pretty"]);
+    let choices = cli.describe_choices(mode, ["Compact","Indented"]);
+    let style = cli.ignore_case(cli.choice_alias(choices,"pretty","nice"));
+    let caption = cli.allow_hyphen(cli.value("label","l","NAME","Label"));
+    let words = cli.repeat(cli.positional("words","WORD","Names"));
+    let spec = cli.command("demo", "1", "Check", [
+        jobs, cli.count("verbose","v","Details"), cli.default_value(style,"plain"), caption, words
+    ]);
+    let defaults = cli_matches(spec, [])?;
+    test.equal(cli.get(defaults,"mode"), some("plain"));
+    test.equal(cli.get_int(defaults,"jobs"), none());
+    test.equal(cli.occurrences(defaults,"missing"), 0);
+    cli_reject(spec, [path("--jobs")])?;
+    cli_reject(spec, [path("--mode=surprise")])?;
+    cli_reject(spec, [path("--jobs=18446744073709551616")])?;
+    let many = cli_matches(spec, [path("-" + text.repeat("v", 300))])?;
+    test.equal(cli.occurrences(many,"verbose"), 255);
+    trials(|n| {
+        let number = if n % 2 == 0 { n % 11 } else { n };
+        let input = [path("--jobs=" + int_text(number))];
+        if number == 0 || number > 8 { cli_reject(spec, input)?; }
+        else {
+            let found = cli_matches(spec, input)?;
+            test.equal(cli.numbers(found,"jobs"), [number]);
+        }
+        let label = "-" + int_text(n);
+        let m = cli_matches(spec, [path("-vvj2"), path("-j8"), path("--mode=NiCe"),
+                                  path("-l"), path(label), path("--"), path("-v"), path("🪴")])?;
+        test.equal(cli.occurrences(m,"verbose"), 2);
+        test.equal(cli.get_int(m,"jobs"), some(2));
+        test.equal(cli.numbers(m,"jobs"), [2,8]);
+        test.equal(cli.get(m,"mode"), some("pretty"));
+        test.equal(cli.get(m,"label"), some(label));
+        test.equal(cli.values(m,"words"), ["-v","🪴"]);
+        ok(())
+    })
+}
+
+fn test_cli_paths_and_commands() -> result<unit> {
+    let file = cli.required_unless(cli.file("file","f","PATH","Read"), ["stdin"]);
+    let stdin = cli.conflicts(cli.flag("stdin","s","Stream"), ["file"]);
+    let extra = cli.requires(cli.flag("check","c","Verify"), "file");
+    let out = cli.required(cli.path_hint(cli.operand("out","OUT","Target")));
+    let leaf = cli.command_alias(cli.command("copy", "1", "Copy", [file,stdin,extra,out]), "cp");
+    let root = cli.command("rv","1","Root",[]);
+    let spec = cli.require_command(cli.subcommand(root,leaf));
+    cli_reject(spec, [])?;
+    cli_reject(spec, [path("cp"),path("-sfA"),path("B")])?;
+    cli_reject(spec, [path("cp"),path("-sc"),path("B")])?;
+    cli_reject(spec, [path("cp"),path("B")])?;
+    cli_reject(spec, [path("cp"),path("-s")])?;
+    let matched = cli_matches(spec, [path("cp"),path("-cf"),path("a b"),path("雪")])?;
+    test.equal(cli.selected(matched), some("copy"));
+    test.expect(is_none(cli.child(matched,"missing")), "unknown child");
+    let child = option_ok_or(cli.child(matched,"copy"), "missing child")?;
+    test.equal(cli.get_path(child,"file"), some(path("a b")));
+    test.equal(cli.paths(child,"out"), [path("雪")]);
+    let a = cli.flag("alpha","a","First");
+    let b = cli.overrides(cli.flag("beta","b","Second"), "alpha");
+    let flags = cli.command("flags","","",[a,b]);
+    let both = cli_matches(flags, [path("-ab")])?;
+    test.expect(cli.has(both,"beta") && !cli.has(both,"alpha"), "override");
+    let actual = cli.parse_args(root);
+    test.equal(is_ok(actual), list_len(args()) == 0);
+    let err(d) = cli.parse(root, [path("-V")]) else { return err("expected version"); };
+    test.equal(cli.report(d), 0);
+    ok(())
+}
+
+fn test_cli_output() -> result<unit> {
+    let display = cli.visible_alias(cli.alias(cli.flag("show","s","Visible"),"view",""),"expose","e");
+    let choice = cli.choices(cli.value("style","","STYLE","Layout"), ["internal","secret"]);
+    let style = cli.hide_choices(cli.hide_default(cli.default_value(choice,"internal")));
+    let hidden = cli.hidden(cli.flag("private","p","Hidden"));
+    let brief = cli.summary(cli.short_only(cli.count("level","l","Details")),"Detail");
+    let root = cli.command("report","1.0","Preview",[display,style,hidden,brief]);
+    let child = cli.hidden_command(cli.command("unused","","Hidden command",[]));
+    let named = cli.display_name(cli.subcommand(root, child),"Reports");
+    let spec = cli.author(cli.long_about(cli.after_help(named,"Footer"),"Long description"),"Team");
+    let layout = cli.fixed_width(cli.alphabetical(cli.help_width(spec, 100)), 72);
+    let err(help) = cli.parse(layout, [path("--help")]) else { return err("missing help"); };
+    test.expect(help.status == 0 && !help.stderr, "help status");
+    for word in ["Long description","Footer","--show","expose"] {
+        test.expect(is_some(text.find(help.message, word)), "help missing " + word);
+    }
+    for word in ["private","--level","internal","secret","unused"] {
+        test.expect(is_none(text.find(help.message, word)), "hidden help field " + word);
+    }
+    let custom = cli.help_template(layout,"Values\n{usage}\n{all-args}");
+    let err(short) = cli.parse(custom, [path("-h")]) else { return err("missing short help"); };
+    test.expect(text.starts_with(short.message, "Values\n"), "help template");
+    test.expect(is_some(text.find(short.message, "Detail")), "short summary");
+    let page = cli.manpage(layout)?;
+    test.expect(is_some(text.find(page, "Team")) && is_none(text.find(page, "Hidden command")), "manual");
+    for alias in ["--view","--show","--expose","-e"] {
+        test.expect(cli.has(cli_matches(layout, [path(alias)])?, "show"), "alias resolution");
+    }
+    for shell in ["bash","elvish","fish","powershell","zsh"] {
+        let script = cli.completion(layout, shell)?;
+        test.expect(is_some(text.find(script, "--expose")), "missing alias");
+        test.expect(is_none(text.find(script, "--private")), "completion exposes private option");
+    }
+    test.expect(is_err(cli.completion(layout, "unknown")), "unknown shell");
+    cli_reject(cli.fixed_width(root, 4097), [])?;
+    cli_reject(cli.help_width(root, MAX_INT), [])?;
+    ok(())
+}

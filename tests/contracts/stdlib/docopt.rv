@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std docopt as d;
+use std test;
+
+fn test_docopt_parser() -> result<unit> {
+    let usage = "Usage: view [-v...] [--lines=N] [FILE...]\n\nOptions:\n  -v           Verbose.\n  --lines=N    Lines. [default: 5]\n";
+    let ok(empty) = d.parse(usage, [], false, none()) else { return err("defaults"); };
+    test.equal(d.number(empty,"--lines")?, some(5));
+    test.equal(d.number(empty,"absent")?, none());
+    test.expect(!d.flag(empty,"-v"), "absent flag");
+    let ok(bad) = d.parse(usage, ["--lines=18446744073709551616"], false, none())
+        else { return err("expected a text argument"); };
+    test.expect(is_err(d.number(bad,"--lines")), "integer overflow");
+    test.expect(is_err(d.parse(usage, ["--unknown"], false, none())), "unknown flag");
+    test.expect(is_err(d.parse("no spec", [], false, none())), "invalid usage");
+    trials(|n| {
+        let word = "file-" + int_text(n);
+        let words = ["-vv", "--lines=" + int_text(n), word, "雪"];
+        let ok(parsed) = d.parse(usage, words, false, none()) else { return err("valid input"); };
+        test.expect(d.flag(parsed,"-v"), "present flag");
+        test.equal(d.count(parsed,"-v"), 2);
+        test.equal(d.value(parsed,"--lines"), some(int_text(n)));
+        test.equal(d.number(parsed,"--lines")?, some(n));
+        test.equal(d.values(parsed,"FILE"), [word,"雪"]);
+        let ok(after) = d.parse(usage, [word, "-v"], true, none()) else { return err("options first"); };
+        test.equal(d.values(after,"FILE"), [word,"-v"]);
+        test.equal(d.count(after,"-v"), 0);
+        ok(())
+    })
+}

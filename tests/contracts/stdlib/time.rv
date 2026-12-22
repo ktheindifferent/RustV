@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std time;
+use std text;
+use std test;
+
+fn test_time_calendar() -> result<unit> {
+    test.equal(time.format_rfc3339(0)?, "1970-01-01T00:00:00.000Z");
+    test.equal(time.parse_rfc3339("1970-01-01T01:00:00+01:00")?,0);
+    test.equal(time.format_rfc3339(253402300799999)?, "9999-12-31T23:59:59.999Z");
+    test.expect(is_err(time.format_rfc3339(253402300800000)) && is_err(time.format_rfc3339(MAX_INT)), "year overflow");
+    test.expect(is_err(time.format_utc(0,1000000000)) && is_err(time.format_utc(MAX_INT,0)), "invalid UTC");
+    for invalid in ["", "2023-02-29T12:00:00Z", "2000-01-01T00:00:00+24:00", "1970-01-01T00:00:00Z\0"] {
+        test.expect(is_err(time.parse_rfc3339(invalid)), "invalid date");
+    }
+    let now = time.now_rfc3339()?;
+    test.equal(time.format_rfc3339(time.parse_rfc3339(now)?)?,now);
+    trials(|n| {
+        let ms = n % 253402300800000;
+        let stamp = time.format_rfc3339(ms)?;
+        test.equal(text.byte_len(stamp),24);
+        test.equal(time.parse_rfc3339(stamp)?, ms);
+        let nano = (ms%1000)*1000000 + draw(n,0)%1000000;
+        test.equal(time.parse_rfc3339(time.format_utc(ms/1000,nano)?)?, ms);
+        test.expect(is_err(time.parse_rfc3339(stamp + " ")), "trailing data");
+        test.equal(is_ok(time.format_rfc3339(n)), n <= 253402300799999);
+        ok(())
+    })
+}

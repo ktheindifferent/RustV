@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std streams as s;
+use std test;
+use std bytes;
+
+struct OversizeReader();
+impl s.Reader for OversizeReader {
+    fn read(self, int size) -> result<(bytes, Self)> { ok((b"ab",self)) }
+}
+
+struct SingleByteReader(s.Memory inner);
+impl s.Reader for SingleByteReader {
+    fn read(self, int size) -> result<(bytes, Self)> {
+        let (part,next) = self.inner.read(1)?;
+        ok((part,SingleByteReader(next)))
+    }
+}
+
+fn test_stream_transfer() -> result<unit> {
+    test.expect(is_err(s.read_chunk(OversizeReader(),1)), "oversized chunk");
+    test.expect(is_err(s.read_exact(OversizeReader(),1)), "oversized exact read");
+    test.expect(is_err(s.pump(OversizeReader(),s.sink(),1)), "oversized transfer");
+    let input = s.from_bytes(b"abc");
+    for bad in [0,16777217,MAX_INT] {
+        test.expect(is_err(s.buffer_reader(input,bad)) && is_err(s.buffer_writer(s.sink(),bad)), "invalid capacity");
+        test.expect(is_err(s.read_chunk(input,bad)), "invalid chunk size");
+    }
+    test.expect(is_err(s.read_exact(input,MAX_INT)), "oversize request");
+    trials(|n| {
+        let size = n % 79;
+        let data = sample_bytes(n,size);
+        let capacity = 1 + draw(n,1) % 13;
+        let split = draw(n,2) % (size + 1);
+        let source = s.from_bytes(data);
+        let (part,rest) = s.read_exact(SingleByteReader(source), split)?;
+        test.equal(part,data[..split]);
+        test.equal(s.read_exact(rest,size-split)?.0,data[split..]);
+        test.expect(is_err(s.read_exact(source,size+1)), "short input");
+        let buffered = s.buffer_reader(source,capacity)?;
+        let output = s.buffer_writer(s.sink(),capacity+1)?;
+        let first = s.pump(buffered,output,split)?;
+        test.equal(first.count,split);
+        test.expect(first.output.count <= capacity + 1, "write buffer overflow");
+        let last = s.transfer(first.source,first.output)?;
+        test.equal(last.count,size-split);
+        test.equal(last.output.count,0);
+        test.equal(s.contents(last.output.output),data);
+        test.equal(s.read_chunk(source,capacity)?.0,data[..if size < capacity { size } else { capacity }]);
+        ok(())
+    })
+}

@@ -57,6 +57,19 @@ fn main() -> result<unit> {
     problem(spec, [path("--one=oops")], "unexpected value 'oops'")?;
     problem(spec, [path("-aa")], "cannot be used multiple times")?;
 
+    let file = cli.required_unless(cli.file("file", "f", "PATH", ""), ["stdin"]);
+    let stream = cli.conflicts(cli.flag("stdin", "s", ""), ["file"]);
+    let check = cli.requires(cli.flag("check", "c", ""), "file");
+    let uncheck = cli.overrides(cli.flag("skip", "k", ""), "check");
+    let read = cli.command("read", "", "", [file, stream, check, uncheck]);
+    problem(read, [path("-sc")], "--file <PATH>")?;
+    problem(read, [path("-cs")], "--file <PATH>")?;
+    let ok(allowed) = cli.parse(read, [path("-csk")]) else { return err("removed requirement"); };
+    if cli.has(allowed, "check") || !cli.has(allowed, "stdin") { return err("override dependency"); }
+    let alternate = cli.overrides(cli.flag("pipe", "p", ""), "file");
+    let replaced = cli.command("input", "", "", [file, stream, check, alternate]);
+    problem(replaced, [path("-cf"), path("x"), path("-p")], "--file <PATH>")?;
+
     let root = cli.command("tasks", "", "Manage", [cli.required(cli.positional("group", "GROUP", ""))]);
     let app = cli.subcommand(root, cli.command_alias(spec, "exec"));
     let err(help) = cli.parse(app, [path("exec"), path("--help")]) else { return err("child help"); };

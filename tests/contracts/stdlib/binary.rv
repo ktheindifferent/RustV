@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std binary as bin;
+use std bytes;
+use std math;
+
+fn read_binary<T>(result<T, bin.Error> value) -> result<T> {
+    match value {
+        ok(item) { ok(item) }
+        err(e) { err(f"binary {e.code} at {e.offset}") }
+    }
+}
+
+fn binary_error<T>(result<T, bin.Error> value, int at, text why) -> bool {
+    let err(e) = value else { return false; };
+    e == bin.Error(at, why)
+}
+
+fn test_binary_cursor() -> result<unit> {
+    for bad in [bin.Reader(b"", 0, MAX_INT), bin.Reader(b"abc", MAX_INT, 1)] {
+        test.equal(bin.remaining(bad), 0);
+        test.expect(binary_error(bin.skip(bad, 0), bad.offset, "bounds"), "invalid reader");
+        test.expect(binary_error(bin.byte(bad), bad.offset, "bounds"), "unchecked read");
+    }
+    test.expect(binary_error(bin.expect(bin.reader(b"R!"), b"RV"), 1, "mismatch"), "prefix offset");
+    trials(|n| {
+        let size = n % 46;
+        let raw = sample_bytes(n, size);
+        let cursor = bin.reader(raw);
+        let split = draw(n, 1) % (size + 1);
+        let part = read_binary(bin.section(cursor, split))?;
+        test.equal(bin.remaining(part.value), split);
+        test.equal(part.rest.offset, split);
+        test.equal(read_binary(bin.expect(cursor, raw[..split]))?.offset, split);
+        test.equal(read_binary(bin.take(part.value, split))?.value, raw[..split]);
+        test.equal(is_ok(bin.finish(part.rest)), split == size);
+        test.expect(binary_error(bin.take(part.value, split + 1), split, "short"), "section leak");
+        test.equal(is_ok(bin.skip(part.rest, n)), n <= size - split);
+        if split < size {
+            test.equal(read_binary(bin.byte(part.rest))?.value, byte_at(raw, split));
+        }
+        ok(())
+    })
+}
+
+fn test_binary_integers() -> result<unit> {
+    for width in [0, 9, MAX_INT] {
+        test.expect(binary_error(bin.uint(bin.reader(b""), width, false), 0, "width"), "width");
+        test.expect(is_err(bin.pack_twos(0i64, width, true)), "invalid signed width");
+    }
+    test.expect(binary_error(bin.varint(bin.reader(hex"8000")), 1, "overlong"), "noncanonical");
+    test.expect(binary_error(bin.varint(bin.reader(hex"ffffffffffffffffff02")), 9, "overflow"), "bit 64");
+    test.equal(bin.pack_varint(624485), hex"e58e26");
+    test.equal(bin.pack_signed(-2i64), hex"03");
+    trials(|n| {
+        let raw = bin.pack_varint(n);
+        let size = bytes.len(raw);
+        let value = read_binary(bin.varint(bin.reader(raw)))?;
+        test.equal(value.value, n);
+        test.expect(size > 0 && size <= 10 && is_ok(bin.finish(value.rest)), "varint length");
+        test.expect(binary_error(bin.varint(bin.reader(raw[..size - 1])), size - 1, "short"), "cut varint");
+        let signed = math.i64_from_bits(n);
+        test.equal(read_binary(bin.signed(bin.reader(bin.pack_signed(signed))))?.value, signed);
+        let width = 1 + draw(n, 0) % 8;
+        let little = n & 1 == 0;
+        let limit = MAX_INT >> (64 - width * 8);
+        test.equal(is_ok(bin.pack_uint(n, width, little)), n <= limit);
+        let encoded = read_binary(bin.pack_uint(n & limit, width, little))?;
+        test.equal(bytes.len(encoded), width);
+        let mut model = 0;
+        for i in 0..width {
+            let at = if little { width - 1 - i } else { i };
+            model = model * 256 + byte_at(encoded, at);
+        }
+        test.equal(model, n & limit);
+        test.equal(read_binary(bin.uint(bin.reader(encoded), width, little))?.value, model);
+        let field = read_binary(bin.twos(bin.reader(encoded), width, little))?.value;
+        let negative = model > (limit >> 1);
+        test.equal(math.i64_bits(field), if negative { (MAX_INT - limit) + model } else { model });
+        test.equal(is_ok(bin.pack_twos(signed, width, little)), signed == field);
+        test.equal(read_binary(bin.pack_twos(field, width, little))?, encoded);
+        ok(())
+    })
+}
+
+fn check_binary_layout<T: send>(bin.Layout<T> layout, bytes data) -> result<unit> {
+    let raw = data[..layout.width];
+    let item = read_binary(bin.read_layout(bin.reader(data), layout))?;
+    test.equal(item.rest.offset, layout.width);
+    test.equal(read_binary(bin.write_layout(layout, item.value))?, raw);
+    test.expect(is_err(bin.read_layout(bin.reader(raw[..layout.width - 1]), layout)), "short field");
+    ok(())
+}
+
+fn test_binary_layouts() -> result<unit> {
+    let big = bin.bytes_layout(MAX_INT);
+    test.expect(is_err(bin.pair_layout(big, bin.u8_layout())), "pair overflow");
+    test.expect(is_err(bin.list_layout(big, 2)), "list overflow");
+    test.expect(is_err(bin.decoder(bin.bytes_layout(0))), "empty record");
+    test.expect(is_err(bin.write_layout(bin.bytes_layout(1), b"xx")), "incorrect width");
+    let pair = read_binary(bin.pair_layout(bin.u8_layout(), bin.i8_layout()))?;
+    let swap = bin.Mapping(|p: (u8, i8)| (p.1, p.0), |p: (i8, u8)| (p.1, p.0));
+    let mapped = bin.map_layout(pair, swap);
+    let batch = read_binary(bin.list_layout(mapped, 2))?;
+    let data = hex"ff80007f";
+    let values = [(-128i8, 255u8), (127i8, 0u8)];
+    test.equal(read_binary(bin.read_layout(bin.reader(data), batch))?.value, values);
+    test.equal(read_binary(bin.write_layout(batch, values))?, data);
+    test.expect(is_err(bin.write_layout(batch, values[..1])), "incorrect count");
+    trials(|n| {
+        let raw = sample_bytes(n, 9);
+        let little = n & 1 == 1;
+        check_binary_layout(bin.i8_layout(), raw)?;
+        check_binary_layout(bin.u8_layout(), raw)?;
+        check_binary_layout(bin.i16_layout(little), raw)?;
+        check_binary_layout(bin.u16_layout(little), raw)?;
+        check_binary_layout(bin.i32_layout(little), raw)?;
+        check_binary_layout(bin.u32_layout(little), raw)?;
+        check_binary_layout(bin.i64_layout(little), raw)?;
+        check_binary_layout(bin.int_layout(little), raw)?;
+        check_binary_layout(bin.f32_layout(little), raw)?;
+        check_binary_layout(bin.f64_layout(little), raw)?;
+        let stream = bin.feed(read_binary(bin.decoder(mapped))?, data);
+        test.equal(stream.items, values);
+        test.expect(is_ok(bin.finish_stream(stream)), "fixed width stream");
+        ok(())
+    })
+}
+
+fn test_binary_frames() -> result<unit> {
+    test.equal(read_binary(bin.string(bin.reader(hex"02c3a9"), 2))?.value, "é");
+    test.expect(binary_error(bin.string(bin.reader(hex"01ff"), 1), 1, "utf8"), "invalid text");
+    trials(|n| {
+        let size = n % 160;
+        let raw = sample_bytes(n, size);
+        let wire = bin.pack_frame(raw);
+        let length = bytes.len(wire);
+        let cap = draw(n, 2) % 161;
+        let read = bin.frame(bin.reader(wire), cap);
+        test.equal(is_ok(read), size <= cap);
+        test.equal(is_ok(bin.string(bin.reader(wire), cap)), size <= cap && bytes.valid_utf8(raw));
+        let split = draw(n, 1) % length;
+        let first = bin.feed(bin.frame_decoder(cap), wire[..split]);
+        test.equal(first.items, list<bytes>());
+        if split > 0 { test.expect(is_err(bin.finish_stream(first)), "partial frame"); }
+        let last = bin.feed(first, wire[split..]);
+        if size <= cap {
+            test.equal(last.items, [raw]);
+            test.expect(is_ok(bin.finish_stream(last)), "whole frame");
+        } else {
+            test.expect(binary_error(bin.finish_stream(last), 0, "limit"), "decoder cap");
+            let failed = bin.feed(last, hex"00");
+            test.equal(failed.items, list<bytes>());
+            test.expect(is_err(bin.finish_stream(failed)), "error must persist");
+        }
+        ok(())
+    })
+}

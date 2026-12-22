@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std uuid as u;
+use std bytes;
+use std text;
+use std test;
+
+fn test_uuid_interoperability() -> result<unit> {
+    let space = u.namespace("DNS")?;
+    let md5 = u.v3(space, b"example.com");
+    let sha = u.v5(space, b"example.com");
+    test.equal(u.hyphenated(md5), "9073926b-929f-31c2-abc9-fad77ae3e8eb");
+    test.equal(u.hyphenated(sha), "cfbff0d1-9375-5685-968c-48ce8b15ae17");
+    test.equal(u.version_name(md5), some("Md5"));
+    test.equal(u.variant(sha), "RFC4122");
+    test.equal(u.simple(u.nil()), "00000000000000000000000000000000");
+    test.equal(u.simple(u.max()), "ffffffffffffffffffffffffffffffff");
+    test.expect(is_err(u.namespace("bad!")), "unknown namespace");
+    test.equal(u.unix_ms(u.parse("13814000-1dd2-11b2-8000-010203040506")?), some(0));
+    test.equal(u.unix_ms(u.parse("00000000-0000-1000-8000-000000000000")?), none());
+    trials(|n| {
+        let raw = sample_bytes(n, 16);
+        let value = u.from_bytes(raw)?;
+        test.equal(u.bytes(value), raw);
+        test.equal(u.version(value), byte_at(raw,6) >> 4);
+        for s in [u.braced(value), u.urn(value), u.hyphenated(value), text.upper(u.simple(value))] {
+            test.equal(u.parse(s)?, value);
+            test.expect(is_err(u.parse(s + "\0")), "trailing data");
+        }
+        test.equal(is_ok(u.from_bytes(sample_bytes(n,n % 34))), n % 34 == 16);
+        ok(())
+    })
+}
+
+fn test_uuid_generators() -> result<unit> {
+    let node = u.random_node();
+    test.equal(bytes.len(node), 6);
+    test.expect(is_err(u.v1_with_node(node[..5])) && is_err(u.v6_with_node(b"1234567")), "node width");
+    test.equal(u.node(u.v1_with_node(node)?), some(node));
+    test.equal(u.node(u.v6_with_node(node)?), some(node));
+    for (value, version) in [(u.v1(),1), (u.v4(),4), (u.v6(),6), (u.v7(),7)] {
+        test.equal(u.version(value), version);
+        test.equal(u.variant(value), "RFC4122");
+        test.equal(is_some(u.node(value)), version == 1 || version == 6);
+        let t = u.timestamp(value);
+        test.equal(is_some(t), version != 4);
+        if let some(stamp) = t {
+            test.expect(stamp.nanos < 1000000000, "subsecond bounds");
+            test.equal(u.unix_ms(value), some(stamp.seconds*1000 + stamp.nanos/1000000));
+        }
+    }
+    ok(())
+}

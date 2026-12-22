@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std xml;
+use std fs;
+use std test;
+use std text;
+
+fn test_xml_fragments() -> result<unit> {
+    test.equal(xml.elements("<a><!--<x/>--><b/><![CDATA[<c/>]]></a>")?, ["a","b"]);
+    for bad in ["<a></b>", "</r>", "<!--", "<![CDATA[", "<a x='>", "a&b"] {
+        test.expect(is_err(xml.elements(bad)), "invalid XML fragment");
+    }
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"example.xml");
+    test.expect(is_err(xml.open(file)), "missing XML");
+    fs.create_text(file,"<r>雪&amp;<b/></r>")?;
+    let input = xml.open(file)?;
+    for (kind,value) in [("start","r"),("text","雪"),("reference","amp"),("empty","b"),("end","r")] {
+        let some(event) = xml.next(input)? else { return err("early EOF"); };
+        test.equal((event.kind,event.value),(kind,value));
+    }
+    test.expect(is_none(xml.next(input)?) && is_none(xml.next(input)?), "EOF");
+    trials(|n| {
+        let depth = n%50;
+        let begin = text.repeat("<a>",depth);
+        let finish = text.repeat("</a>",depth);
+        let elements = xml.elements(begin + "<leaf/>" + finish)?;
+        test.equal(list_len(elements),depth+1);
+        test.equal(elements[depth],"leaf");
+        test.expect(is_err(xml.elements(begin + "</wrong>" + finish)), "mismatched closing tag");
+        let data = sample_text(n);
+        if let ok(names) = xml.elements(data) { test.expect(list_len(names) <= text.byte_len(data), "expansion"); }
+        ok(())
+    })
+}

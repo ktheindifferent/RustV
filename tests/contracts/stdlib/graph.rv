@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std graph as g;
+use std test;
+
+fn test_graph_edges() -> result<unit> {
+    let empty = g.directed(list<(int, int)>());
+    test.expect(!g.reachable(empty, 0, 0) && is_none(g.shortest_path(empty, 0, 0)), "missing node");
+    test.equal(g.longest_path(empty)?, list<int>());
+    trials(|n| {
+        let keys = [0, 1, 2, 3, MAX_INT];
+        let mut graph = g.directed(list<(int, int)>());
+        for k in keys { graph = g.add_node(graph, k); }
+        let mut edges = list<(int, int)>();
+        for i, x in keys {
+            for j, y in keys {
+                if n & (1 << (i * 5 + j)) != 0 {
+                    push(edges, (x,y));
+                    graph = g.connect(g.connect(graph, x, y), x, y);
+                }
+            }
+        }
+        test.equal(g.nodes(graph), keys);
+        test.equal(g.edges(graph), edges);
+        test.equal(g.node_count(graph), list_len(keys));
+        test.equal(g.edge_count(graph), list_len(edges));
+        let transpose = g.transpose(graph);
+        let undirected = g.undirected(edges);
+        let incoming = g.in_degrees(graph);
+        let outgoing = g.out_degrees(graph);
+        let mut sources = list<int>();
+        let mut sinks = list<int>();
+        let mut isolated = list<int>();
+        for k in keys {
+            let before = [for (a,b) in edges if b == k { a }];
+            let after = [for (a,b) in edges if a == k { b }];
+            test.equal(g.neighbors(graph, k), after);
+            test.equal(g.predecessors(graph, k), before);
+            test.equal(g.neighbors(transpose, k), before);
+            test.equal(map_get(incoming, k), some(list_len(before)));
+            test.equal(map_get(outgoing, k), some(list_len(after)));
+            if list_len(before) == 0 { push(sources, k); }
+            if list_len(after) == 0 { push(sinks, k); }
+            if list_len(before) + list_len(after) == 0 { push(isolated, k); }
+            for x in keys {
+                test.equal(g.has_edge(undirected, k, x), list_contains(before, x) || list_contains(after, x));
+            }
+        }
+        test.equal(g.sources(graph), sources);
+        test.equal(g.sinks(graph), sinks);
+        test.equal(g.isolated(graph), isolated);
+        let subset = g.induced(graph, keys[..4]);
+        let removed = g.remove_node(graph, MAX_INT);
+        test.expect(!g.has_node(removed, MAX_INT), "removed node");
+        test.equal(g.edges(removed), [for (a,b) in edges if a != MAX_INT && b != MAX_INT { (a,b) }]);
+        test.equal(g.edges(subset), g.edges(removed));
+        test.equal(g.edges(g.union(graph, subset)), edges);
+        test.equal(g.edges(g.intersection(graph, subset)), g.edges(subset));
+        test.equal(g.edges(g.disconnect(graph, 0, 1)), [for pair in edges if pair != (0,1) { pair }]);
+        ok(())
+    })
+}
+
+// Positive-length distances from a dense all-pairs reference on five nodes.
+// 99 exceeds every possible shortest path, including a return to the start.
+fn test_graph_distance_model() -> result<unit> {
+    trials(|n| {
+        let mut distance = [for i in 0..25 { if n & (1 << i) != 0 { 1 } else { 99 } }];
+        let edges = [for i in 0..25 if distance[i] == 1 { (i / 5, i % 5) }];
+        let mut graph = g.directed(edges);
+        for i in 0..5 { graph = g.add_node(graph, i); }
+        for k in 0..5 {
+            for a in 0..5 {
+                for b in 0..5 {
+                    let via = distance[5 * a + k] + distance[5 * k + b];
+                    if via < distance[5 * a + b] { distance[5 * a + b] = via; }
+                }
+            }
+        }
+        let search = g.routes(graph, 0);
+        let closure = g.closure(graph);
+        let mut dfs = g.depth_first(graph, 0);
+        list_sort(dfs);
+        let expected = [for i in 0..5 if i == 0 || distance[i] != 99 { i }];
+        test.equal(dfs, expected);
+        test.equal(g.within(search, MAX_INT), search.order);
+        test.equal(g.within(search, 0), [0]);
+        test.equal(g.distances_from(graph, [0, 0, MAX_INT]), search.distances);
+        let mut flat = list<int>();
+        for level, layer in g.layers(search) {
+            for node in layer { test.equal(g.distance(search, node), some(level)); push(flat, node); }
+        }
+        test.equal(flat, search.order);
+        let mut cyclic = false;
+        for i in 0..5 {
+            if distance[i * 5 + i] != 99 { cyclic = true; }
+            for j in 0..5 {
+                test.equal(g.has_edge(closure, i, j), distance[i * 5 + j] != 99);
+            }
+            let d = if i == 0 { 0 } else { distance[i] };
+            test.equal(g.distance(search, i), bool_then_some(d != 99, d));
+            test.equal(g.reachable(graph, 0, i), d != 99);
+            let path = g.path(search, i);
+            test.equal(path, g.shortest_path(graph, 0, i));
+            test.equal(is_some(path), d != 99);
+            if let some(route) = path {
+                test.equal(list_len(route), d + 1);
+                test.equal((route[0], route[d]), (0, i));
+                for t in 0..d { test.expect(list_contains(edges, (route[t], route[t + 1])), "missing edge"); }
+            }
+        }
+        let cycle = g.cycle(graph);
+        test.equal(is_some(cycle), cyclic);
+        if let some(loop_nodes) = cycle {
+            test.equal(list_first(loop_nodes), list_last(loop_nodes));
+            test.expect(list_len(loop_nodes) >= 2 && list_len(loop_nodes) <= 6, "cycle length");
+            for t in 1..list_len(loop_nodes) {
+                test.expect(list_contains(edges, (loop_nodes[t - 1], loop_nodes[t])), "invalid cycle");
+            }
+        }
+        test.equal(g.is_acyclic(graph), !cyclic);
+        test.equal(is_err(g.topological(graph)), cyclic);
+        test.equal(is_err(g.longest_path(graph)), cyclic);
+        test.equal(is_err(g.topological_layers(graph)), cyclic);
+        test.equal(is_err(g.reduction(graph)), cyclic);
+        let mut seen = list<int>();
+        for part in g.strong_components(graph) {
+            list_extend(seen, part);
+            for i in part {
+                test.equal(part, [for j in 0..5 if i == j || (distance[5*i+j] < 99 && distance[5*j+i] < 99) { j }]);
+            }
+        }
+        list_sort(seen);
+        test.equal(seen, [0,1,2,3,4]);
+        test.expect(g.is_acyclic(g.condensation(graph)), "condensation cycle");
+        ok(())
+    })
+}
+
+fn test_graph_layers() -> result<unit> {
+    let triangle = g.directed([(0,1), (1,2), (0,2)]);
+    test.expect(is_none(g.bipartition(triangle)), "odd cycle");
+    trials(|n| {
+        let size = 2 + n % 10;
+        let keys = [for i in 0..size { i }];
+        let chain = [for i in 1..size { (i - 1, i) }];
+        let graph = g.directed(chain);
+        let some((a,b)) = g.bipartition(graph) else { return err("chain coloring"); };
+        test.equal(list_len(a) + list_len(b), size);
+        for i in keys { test.equal(list_contains(a, i), !list_contains(b, i)); }
+        for (i,j) in chain { test.equal(list_contains(a, i), list_contains(b, j)); }
+        test.equal(g.components(g.add_node(graph, MAX_INT)), [keys, [MAX_INT]]);
+        let dense = g.closure(graph);
+        test.equal(g.topological(dense)?, keys);
+        test.equal(g.topological_layers(dense)?, [for k in keys { [k] }]);
+        test.equal(g.longest_path(dense)?, keys);
+        test.equal(g.edges(g.reduction(dense)?), chain);
+        ok(())
+    })
+}

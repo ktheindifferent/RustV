@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std history as h;
+use std test;
+
+fn test_history_timeline() -> result<unit> {
+    trials(|n| {
+        let limit = if n == MAX_INT { n } else { n % 9 };
+        let mut line = h.start(0, limit);
+        test.expect(!h.can_undo(line) && !h.can_redo(line), "initial state");
+        for i in 1..17 {
+            line = h.record(line, i);
+            test.equal(line.current, i);
+            test.equal(list_len(line.past), if i > limit { limit } else { i });
+            test.expect(!h.can_redo(line), "record left redo entries");
+            test.equal(h.record_if_changed(line, i), line);
+        }
+        let snapshot = line;
+        let mut steps = 0;
+        while h.can_undo(line) {
+            line = h.undo(line);
+            steps += 1;
+            test.expect(steps <= limit && steps <= 16, "undo exceeded history");
+            test.equal(line.current, 16 - steps);
+            test.equal(h.record_if_changed(line, line.current), line);
+            test.expect(!h.can_redo(h.edit(line, |x| x + 100)), "edit branches history");
+        }
+        test.equal(h.undo(line), line);
+        while h.can_redo(line) {
+            line = h.redo(line);
+            steps -= 1;
+            test.equal(line.current, 16 - steps);
+        }
+        test.equal(line, snapshot);
+        test.equal(h.redo(line), snapshot);
+        test.equal(h.try_edit(line, |x| ok(x + 1))?, h.record(line, 17));
+        test.expect(is_err(h.try_edit(line, |x| err::<int>("denied"))), "edit error");
+        test.equal(h.clear(line), h.start(16, limit));
+        ok(())
+    })
+}

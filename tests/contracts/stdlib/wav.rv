@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std wav;
+use std fs;
+use std io;
+use std bytes;
+use std test;
+
+fn wav_fixture(path file, bytes content) -> result<unit> {
+    let writer = io.stage(file)?;
+    io.write(writer, content)?;
+    io.commit(writer)
+}
+
+fn test_wav_files() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"test.wav");
+    test.expect(is_err(wav.encode_pcm16(0,1,[])) && is_err(wav.encode_pcm16(1,0,[])), "zero dimensions");
+    test.expect(is_err(wav.encode_pcm16(MAX_INT,1,[])) && is_err(wav.encode_pcm16(1,MAX_INT,[])), "dimensions");
+    test.expect(is_err(wav.encode_pcm16(0xffffffff,2,[])), "byte rate overflow");
+    test.expect(is_err(wav.encode_pcm16(8000,2,[0.0])), "partial frame");
+    let clipped = wav.encode_pcm16(8000,1,[-2.0,0.0,2.0])?;
+    test.equal(clipped[44..], hex"00800000ff7f");
+    wav_fixture(file,clipped[..49])?;
+    test.expect(is_err(wav.read_pcm16(file)), "truncated data");
+    trials(|n| {
+        let channels = n % 4 + 1;
+        let frames = draw(n,1) % 13;
+        let levels = [-1.0,-0.5,0.0,0.25,0.5,0.75];
+        let samples = [for i in 0..frames*channels { levels[draw(n,i)%6] }];
+        let rate = 8000 + n % 40001;
+        let wire = wav.encode_pcm16(rate,channels,samples)?;
+        let header = if channels > 2 { 68 } else { 44 };
+        test.equal(bytes.len(wire), header + 2*list_len(samples));
+        test.equal(wire[..4], b"RIFF");
+        test.equal(wire[8..12], b"WAVE");
+        wav_fixture(file,wire)?;
+        let metadata = wav.info(file)?;
+        test.equal((metadata.rate,metadata.channels), (rate,channels));
+        test.equal((metadata.frames,metadata.bits), (frames,16));
+        test.equal(wav.read_pcm16(file)?, samples);
+        wav_fixture(file,wire[..n%header])?;
+        test.expect(is_err(wav.info(file)) && is_err(wav.read_pcm16(file)), "partial WAV header");
+        ok(())
+    })
+}

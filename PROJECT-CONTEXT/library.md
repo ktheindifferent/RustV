@@ -30,6 +30,12 @@ render the same diagnostics in the SDK and playground. Keep the CLI
 sources in the stage comparison and run `tests/cli_parser.rv` on both
 targets after changing value handling or formatting.
 
+Check a live switch's explicit `requires` before suppressing an absent
+argument's own implicit requirement for a conflict or override. Otherwise
+`--stdin --check` can pass with no `--file` even when `--check` needs it.
+Check only switches still present after overrides. Reproduce both argument
+orders and a removed requirement with `build/rustv1 run tests/cli_parser.rv`.
+
 `stdlib/modules/cli.rs` adapts process arguments, output, non-Unicode
 paths and terminal dimensions. For attached file options, strip the
 recognized prefix from the original native argument so a lossy display

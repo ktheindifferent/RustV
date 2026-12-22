@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std ids;
+use std text;
+use std test;
+
+fn test_identifier_codecs() -> result<unit> {
+    test.expect(is_err(ids.parse_ulid("80000000000000000000000000")), "ULID high bits");
+    test.expect(is_err(ids.ulid_from_parts(1 << 48, b"1234567890")), "timestamp overflow");
+    test.expect(is_err(ids.ulid_from_parts(0, b"123456789")), "entropy length");
+    trials(|n| {
+        let epoch = n & 0xffffffffffff;
+        let entropy = sample_bytes(n,10);
+        let ulid = ids.ulid_from_parts(epoch, entropy)?;
+        let spelling = ids.ulid_text(ulid);
+        test.equal(text.byte_len(spelling), 26);
+        test.equal(ids.ulid_ms(ulid), epoch);
+        test.equal(ids.parse_ulid(text.lower(spelling))?, ulid);
+        let data = ids.ulid_bytes(ulid);
+        test.equal(data[6..], entropy);
+        test.equal(ids.ulid_from_bytes(data)?, ulid);
+        test.expect(is_err(ids.parse_ulid("!" + spelling)), "invalid length");
+        let input = sample_bytes(n, n % 32);
+        test.equal(is_ok(ids.ulid_from_bytes(input)), n % 32 == 16);
+        test.equal(is_ok(ids.object_from_bytes(input)), n % 32 == 12);
+        let raw = sample_bytes(n, 12);
+        let object = ids.object_from_bytes(raw)?;
+        test.equal(ids.object_bytes(object), raw);
+        let name = ids.object_text(object);
+        test.equal(text.byte_len(name), 24);
+        test.equal(ids.parse_object(text.upper(name))?, object);
+        test.expect(is_err(ids.parse_object(name + "0")), "object length");
+        let mut seconds = 0;
+        for i in 0..4 { seconds = seconds * 256 + byte_at(raw,i); }
+        test.equal(ids.object_ms(object), seconds * 1000);
+        ok(())
+    })
+}
+
+fn test_identifier_generation() -> result<unit> {
+    let object = ids.object_id();
+    test.equal(ids.parse_object(ids.object_text(object))?, object);
+    let ulid = ids.ulid();
+    test.equal(ids.parse_ulid(ids.ulid_text(ulid))?, ulid);
+    let stream = ids.sequence();
+    let mut last = ids.next(stream)?;
+    for i in 0..32 {
+        let value = ids.next(stream)?;
+        test.expect(value > last, "sequence order");
+        last = value;
+    }
+    for length in [0, 65537, MAX_INT] { test.expect(is_err(ids.nanoid(length)), "NanoID length"); }
+    for alphabet in ["","x","xyx","a雪"] { test.expect(is_err(ids.nanoid_with(1,alphabet)), "alphabet"); }
+    test.equal(text.byte_len(ids.nanoid(23)?), 23);
+    let custom = ids.nanoid_with(127, "abc")?;
+    test.equal(text.byte_len(custom), 127);
+    for code in text.codepoints(custom) { test.expect(code >= 97 && code <= 99, "outside alphabet"); }
+    test.expect(ids.is_cuid1(ids.cuid1()?) && ids.is_cuid2(ids.cuid2()), "CUID round trip");
+    test.expect(!ids.is_cuid1("") && !ids.is_cuid2("!"), "invalid CUID");
+    ok(())
+}

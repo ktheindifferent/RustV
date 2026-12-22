@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std iter as it;
+use std test;
+
+fn test_iter_sources() -> result<unit> {
+    let forbidden = it.inspect(it.once(0), |x| test.expect(false, "pulled past bound"));
+    test.expect(is_none(it.next(it.take(forbidden, 0))), "take zero");
+    test.equal(it.first(it.chain(it.once(42), forbidden)), some(42));
+    test.equal(it.count(it.cycle(it.empty::<int>())), 0);
+    test.equal(it.collect(it.range(MAX_INT - 1, MAX_INT)), [MAX_INT - 1]);
+    test.equal(it.first(it.range(MAX_INT, 0)), none());
+    trials(|n| {
+        let size = n % 24;
+        let items = [for i in 0..size { i }];
+        let source = it.range(0, size);
+        let split = draw(n, 1) % (size + 1);
+        test.equal(it.collect(source), items);
+        test.equal(it.collect(it.from_index(items, MAX_INT)), list<int>());
+        test.equal(it.collect(it.from_index(items, split)), items[split..]);
+        let (prefix, tail) = it.split_at(it.from_list(items), split);
+        test.equal(prefix, items[..split]);
+        test.equal(it.collect(tail), items[split..]);
+        test.equal(it.collect(it.skip(source, MAX_INT)), list<int>());
+        test.equal(it.nth(source, n), list_get(items, n));
+        test.equal(it.collect(it.take(it.repeat(n), size)), [for i in items { n }]);
+        test.equal(it.count(it.repeat_n(n, size)), size);
+        test.equal(it.collect(it.take(it.iterate(0, |i| i + 1), size)), items);
+        let steps = it.successors(0, |x| bool_then_some(x < size, x + 1));
+        test.equal(it.collect(steps), [for i in 0..=size { i }]);
+        let unfolded = it.unfold(0, |x| bool_then_some(x < size, (x, x + 1)));
+        test.equal(it.collect(unfolded), items);
+        let cyclic = it.take(it.cycle(source), 2 * size);
+        test.equal(it.collect(cyclic), it.collect(it.chain(source, source)));
+        test.equal(it.first(source), list_first(items));
+        test.equal(it.last(source), list_last(items));
+        test.equal(it.count(source), size);
+        ok(())
+    })
+}
+
+fn test_iter_transforms() -> result<unit> {
+    trials(|n| {
+        let size = n % 23;
+        let items = [for i in 0..size { i }];
+        let source = it.range(0, size);
+        let split = draw(n, 2) % (size + 1);
+        let width = if n == MAX_INT { n } else { draw(n, 1) % 8 };
+        let left = items[..split];
+        let right = items[split..];
+        let short = it.from_list(left);
+        let doubles = [for i in left { i * 2 }];
+        test.equal(it.collect(it.map(short, |x| x * 2)), doubles);
+        test.equal(it.collect(it.filter(source, |x| x < split)), left);
+        test.equal(it.collect(it.filter_map(source, |x| bool_then_some(x < split, x * 2))), doubles);
+        test.equal(it.collect(it.take_while(source, |x| x < split)), left);
+        test.equal(it.collect(it.skip_while(source, |x| x < split)), right);
+        let stop = if split == size { size } else { split + 1 };
+        test.equal(it.collect(it.take_until(source, |x| x == split)), items[..stop]);
+        test.equal(it.collect(it.map_while(source, |x| bool_then_some(x < split, x))), left);
+        let pairs = [for i in left { (i,i) }];
+        test.equal(it.collect(it.zip(source, short)), pairs);
+        test.equal(it.collect(it.enumerate(short)), pairs);
+        test.equal(it.unzip(it.from_list(pairs)), (left, left));
+        test.equal(it.collect(it.zip_with(source, short, |(x,y)| x + y)), doubles);
+        test.equal(it.collect(it.zip_longest(source, short)), [for i in items { (some(i), list_get(left, i)) }]);
+        test.equal(it.collect(it.pairwise(source)), [for i in 1..size { (i - 1, i) }]);
+        let copies = it.flat_map(source, |x| [x, x]);
+        test.equal(it.collect(it.interleave(source, source)), it.collect(copies));
+        test.equal(it.collect(it.dedup(copies)), items);
+        test.equal(it.collect(it.dedup_by(source, |x| x / 2)), [for i in items if i % 2 == 0 { i }]);
+        test.equal(it.unique_by(it.chain(source, source), |x| x), items);
+        let joined = it.collect(it.intersperse(source, MAX_INT));
+        test.equal(list_len(joined), if size == 0 { 0 } else { 2 * size - 1 });
+        for i, v in joined { test.equal(v, if i % 2 == 0 { i / 2 } else { MAX_INT }); }
+        let chunks = it.chunks(source, width);
+        let windows = it.collect(it.windows(source, width));
+        let stepped = it.collect(it.step_by(source, width));
+        if width == 0 {
+            test.equal(it.count(chunks) + list_len(windows) + list_len(stepped), 0);
+        } else {
+            test.equal(it.collect(it.flatten(chunks)), items);
+            for chunk in it.collect(chunks) { test.expect(list_len(chunk) <= width, "chunk overflow"); }
+            test.equal(stepped, [for i in items if i % width == 0 { i }]);
+            test.equal(list_len(windows), if width > size { 0 } else { size + 1 - width });
+            for i, xs in windows { test.equal(xs, items[i..i + width]); }
+        }
+        ok(())
+    })
+}
+
+fn test_iter_consumers() -> result<unit> {
+    trials(|n| {
+        let size = n % 31;
+        let source = it.range(0, size);
+        let key = draw(n, 0) % (size + 2);
+        let expected = bool_then_some(key < size, key);
+        let items = [for i in 0..size { i }];
+        let even = [for i in items if i % 2 == 0 { i }];
+        let odd = [for i in items if i % 2 == 1 { i }];
+        test.equal(it.partition(source, |x| x % 2 == 0), (even, odd));
+        test.equal(it.count_if(source, |x| x % 2 == 0), list_len(even));
+        test.equal(it.contains(source, key), key < size);
+        test.equal(it.position(source, |x| x == key), expected);
+        test.equal(it.find(source, |x| x == key), expected);
+        test.equal(it.find_map(source, |x| bool_then_some(x == key, x)), expected);
+        test.equal(it.any(source, |x| x == key), key < size);
+        test.equal(it.all(source, |x| x < key), key >= size);
+        let limits = if size == 0 { none() } else { some((0, size - 1)) };
+        test.equal(it.minmax_by(source, |x| x), limits);
+        let mut sums = list<int>();
+        let mut sum = 0;
+        for i in items { sum += i; push(sums, sum); }
+        test.equal(it.collect(it.scan(source, 0, |a,b| a + b)), sums);
+        test.equal(it.fold(source, 0, |a,b| a + b), sum);
+        test.equal(it.reduce(source, |a,b| a + b), list_last(sums));
+        test.equal(it.try_reduce(source, |a,b| ok::<int>(a + b))?, list_last(sums));
+        it.for_each(source, |x| test.expect(x < size, "past range"));
+        ok(())
+    })
+}
+
+fn test_iter_failure_boundaries() -> result<unit> {
+    trials(|n| {
+        let stop = n % 17;
+        let source = it.inspect(it.range(0, stop + 3), |x| test.expect(x <= stop, "read past error"));
+        let check = |x: int| if x == stop { err::<int>("stop") } else { ok(x) };
+        let mapped = it.try_map(source, check);
+        test.equal(it.try_collect(mapped), err("stop"));
+        let emitted = it.collect(mapped);
+        test.equal(list_len(emitted), stop + 1);
+        test.equal(emitted[stop], err("stop"));
+        for i in 0..stop { test.equal(emitted[i], ok(i)); }
+        let kept = it.try_filter(source, |x| ok::<bool>(check(x)? % 2 == 0));
+        let chosen = it.try_filter_map(source, |x| ok::<option<int>>(bool_then_some(check(x)? % 2 == 0, x)));
+        test.equal(it.collect(kept), it.collect(chosen));
+        test.equal(it.try_collect(kept), err("stop"));
+        test.equal(it.try_fold(source, 0, |a,x| ok::<int>(a + check(x)?)), err("stop"));
+        test.equal(it.try_for_each(source, |x| { check(x)?; ok::<unit>(()) }), err("stop"));
+        ok(())
+    })
+}

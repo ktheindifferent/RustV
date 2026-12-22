@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std io;
+use std test;
+use std fs;
+use std bytes;
+use std text;
+
+fn test_io_bounded_copy() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"input");
+    let dest = fs.join(temp.path,"output");
+    trials(|n| {
+        let size = n % 57;
+        let data = sample_bytes(n,size);
+        io.with_writer(file, |out| io.write(out,data))?;
+        let limit = if n == MAX_INT { n } else { draw(n,3) % (size+3) };
+        let k = if size < limit { size } else { limit };
+        let reader = io.open(file)?;
+        let count = io.with_writer(dest, |out| io.copy_up_to(reader,out,limit))?;
+        test.equal(count,k);
+        test.equal(io.read_all(io.open(dest)?,size)?,data[..k]);
+        test.equal(io.read_all(reader,size)?,data[k..]);
+        let copy = io.with_writer(dest, |out| io.copy_bounded(io.open(file)?,out,limit));
+        test.equal(is_ok(copy), size <= limit);
+        // A rejected staged write must preserve the previous file.
+        test.equal(io.read_all(io.open(dest)?,size)?,data[..k]);
+        let width = draw(n,2) % 8 + 1;
+        let collected = io.fold_chunks(io.open(file)?,width,b"", |chunk,offset,part| {
+            test.equal(offset,bytes.len(chunk));
+            test.expect(bytes.len(part) > 0 && bytes.len(part) <= width, "chunk bounds");
+            ok(bytes.concat(chunk,part))
+        })?;
+        test.equal(collected,data);
+        io.for_each_chunk(io.open(file)?,width, |offset,part| {
+            test.equal(data[offset..offset+bytes.len(part)],part);
+            ok(())
+        })?;
+        ok(())
+    })
+}
+
+fn test_io_lines() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"lines");
+    let out = io.stage(file)?;
+    io.write_text_to(out,"a")?;
+    io.write_line_to(out,"b")?;
+    io.write_lines(out,["雪","end"])?;
+    io.commit(out)?;
+    test.expect(is_err(io.write_line_to(out,"extra")), "closed writer");
+    test.equal(fs.read_text_bounded(file,32)?, "ab\n雪\nend\n");
+    let lines = ["ab","雪","end"];
+    let folded = io.fold_lines(io.open(file)?,8,"", |total,i,line| {
+        test.equal(line,lines[i-1]);
+        ok(total+line)
+    })?;
+    test.equal(folded,"ab雪end");
+    let reader = io.open(file)?;
+    let stop = io.for_each_line(reader,8, |i,line| if i == 2 { err::<unit>("stop") } else { ok(()) });
+    test.equal(stop,err("line 2: stop"));
+    test.equal(io.next_line_bounded(reader,8)?, some("end"));
+    test.expect(is_err(io.for_each_line(io.open(file)?,1, |i,line| ok(()))), "line length");
+    test.expect(is_err(io.fold_chunks(io.open(file)?,0,0, |s,i,data| ok(s))), "zero-size chunk");
+    test.expect(is_err(io.next_json_line::<int>(io.open(file)?,32)), "malformed JSON");
+    trials(|n| {
+        let value = sample_text(n);
+        let limit = 2048;
+        let staged = io.stage(file)?;
+        io.write_json_line(staged,value)?;
+        io.write_json_line(staged,"last")?;
+        io.commit(staged)?;
+        let input = io.open(file)?;
+        test.equal(io.next_json_line::<text>(input,limit)?,some(value));
+        test.equal(io.next_json_line::<text>(input,limit)?,some("last"));
+        test.equal(io.next_json_line::<text>(input,limit)?,none());
+        let size = io.fold_json_lines::<text,int>(io.open(file)?,limit,0, |a,i,s| ok(a+text.byte_len(s)))?;
+        test.equal(size,text.byte_len(value)+4);
+        io.for_each_json_line::<text>(io.open(file)?,limit, |i,s| {
+            test.equal(s,if i == 1 { value } else { "last" });
+            ok(())
+        })?;
+        ok(())
+    })
+}

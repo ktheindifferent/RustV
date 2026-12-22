@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std music as m;
+use std test;
+use std text;
+
+fn test_music_notes() -> result<unit> {
+    test.equal(m.key("A4"), some(69));
+    test.equal(m.frequency(69), some(440.0));
+    test.equal(m.chord("C4+E4+G4")?, [60,64,67]);
+    test.equal(m.transpose("C4 ~ | .", 12i64)?, "C5 ~ | .");
+    test.expect(is_err(m.transpose("A4",-9223372036854775808i64)), "transpose underflow");
+    test.expect(is_err(m.transpose("B#8",1i64)), "transpose overflow");
+    test.expect(is_err(m.chord("C0+C1+C2+C3+C4+C5+C6")), "chord cap");
+    test.expect(is_err(m.parse("~ C4")) && is_err(m.parse(text.repeat(" ",8193))), "malformed score");
+    let long = m.parse("C4 .")?;
+    let mut too_long = long;
+    too_long[0].beats = MAX_INT;
+    test.equal(m.beats(too_long), none());
+    test.expect(is_err(m.format(too_long)), "oversize score");
+    trials(|n| {
+        let k = if n == MAX_INT { n } else { n % 140 };
+        test.equal(is_some(m.frequency(k)), k <= 127);
+        let name = m.name(k);
+        test.equal(is_some(name), k >= 11 && k <= 120);
+        if let some(pitch) = name { test.equal(m.key(pitch), some(k)); }
+        let note = option_ok_or(m.name(n % 110 + 11), "valid note")?;
+        let length = draw(n,0) % 8;
+        let steps = m.parse(note + text.repeat(" ~",length) + " .")?;
+        test.equal(m.beats(steps), some(length + 2));
+        test.equal(m.keys_at(steps,length), some([n % 110 + 11]));
+        test.equal(m.keys_at(steps,length+1), some(list<int>()));
+        test.equal(m.keys_at(steps,length+2), none());
+        test.equal(m.keys_at(steps,MAX_INT), none());
+        test.equal(m.parse(m.format(steps)?)?, steps);
+        if let ok(s) = m.parse(sample_text(n)) { test.equal(m.parse(m.format(s)?)?, s); }
+        ok(())
+    })
+}

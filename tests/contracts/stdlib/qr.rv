@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std qr;
+use std text;
+use std test;
+
+fn test_qr_symbols() -> result<unit> {
+    let code = qr.encode(b"RV", "M")?;
+    test.equal(qr.level(code),"medium");
+    test.equal(qr.version(code),1);
+    test.equal(qr.read(qr.image(code,4,3,false)?)?, ["RV"]);
+    test.expect(is_err(qr.encode(b"RV","invalid")), "unknown correction level");
+    test.expect(is_err(qr.encode(sample_bytes(0,3000),"L")), "payload size limit");
+    test.expect(is_err(qr.image(code,0,0,false)) && is_err(qr.image(code,MAX_INT,2,false)), "raster bounds");
+    test.expect(is_err(qr.svg(code,MAX_INT,false)) && is_err(qr.unicode(code,MAX_INT,false)), "margin overflow");
+    let svg = qr.svg(code,4,false)?;
+    test.expect(is_some(text.find(svg,"<svg")) && is_some(text.find(svg,"</svg>")), "SVG root");
+    let art = qr.unicode(code,4,false)?;
+    test.expect(text.byte_len(art) > 0 && text.byte_len(art) < 4096, "terminal extent");
+    trials(|n| {
+        let data = sample_bytes(n,1+n%23);
+        let symbol = qr.encode(data,["L","M","Q","H"][n%4])?;
+        let size = qr.size(symbol);
+        let version = qr.version(symbol);
+        test.expect(version >= 1 && version <= 40, "QR version");
+        test.equal(size,17+4*version);
+        test.equal(qr.dark(symbol,0,0), some(true));
+        test.equal(qr.dark(symbol,1,1), some(false));
+        test.equal(qr.dark(symbol,size,0), none());
+        test.equal(qr.dark(symbol,0,MAX_INT), none());
+        let scale = 2 + n%3;
+        let picture = qr.image(symbol,4,scale,false)?;
+        test.equal(image_width(picture),(size+8)*scale);
+        test.equal(image_height(picture),image_width(picture));
+        test.equal(qr.read_bytes(picture)?,[data]);
+        ok(())
+    })
+}

@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std csv;
+use std fs;
+use std io;
+use std bytes;
+use std test;
+
+fn test_csv_codec() -> result<unit> {
+    test.equal(csv.row([""]), "\"\"");
+    test.equal(csv.row(["a,b","c\"d"]), "\"a,b\",\"c\"\"d\"");
+    test.equal(csv.parse("\"a\r\nb\",\"雪\"\r\n")?, [["a\r\nb","雪"]]);
+    test.equal(csv.align_tabs(b"a\tx\nlong\ty\n",2,1)?,b"a    x\nlong y\n");
+    test.expect(is_err(csv.align_tabs(b"a\tb\n",MAX_INT,1)), "column overflow");
+    test.expect(is_err(csv.align_tabs(b"a\tb\n",1,MAX_INT)), "padding overflow");
+    let mut format = csv.dialect();
+    format.headers = false;
+    test.expect(is_err(csv.encode_rows([[b"a"],[b"b",b"c"]],format)), "ragged output");
+    test.expect(is_err(csv.decode_rows(b"a\nb,c\n",format)), "ragged input");
+    trials(|n| {
+        let cell = sample_text(n);
+        let row = ["row",cell,"\"a,b\"\n",""];
+        test.equal(csv.parse(csv.row(row))?,[row]);
+        let data = sample_bytes(n,n%60);
+        let rows = [[b"a",b"b",b"c"], [b"",data,hex"00220d0a2cff"]];
+        let wire = csv.encode_rows(rows,format)?;
+        test.expect(bytes.len(wire) <= 2*bytes.len(data)+48, "quoted byte expansion");
+        test.equal(csv.decode_rows(wire,format)?,rows);
+        test.equal(csv.decode_rows(wire,csv.dialect())?,rows[1..]);
+        ok(())
+    })
+}
+
+fn test_csv_file_reader() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"cells.csv");
+    fs.create_text(file,"name,n\n\"a\nb\",1\nextra\n")?;
+    let strict = csv.open(file)?;
+    test.equal(csv.next(strict)?, some(["name","n"]));
+    test.equal(csv.next(strict)?, some(["a\nb","1"]));
+    test.expect(is_err(csv.next(strict)), "ragged row");
+    let flexible = csv.open_flexible(file)?;
+    for row in [["name","n"],["a\nb","1"],["extra"]] { test.equal(csv.next(flexible)?, some(row)); }
+    test.equal(csv.next(flexible)?, none());
+    test.equal(csv.next(flexible)?, none());
+    let bad = fs.join(temp.path,"bad.csv");
+    io.with_writer(bad, |out| io.write(out,hex"ff2c610a"))?;
+    test.expect(is_err(csv.next(csv.open(bad)?)), "invalid UTF-8");
+    ok(())
+}

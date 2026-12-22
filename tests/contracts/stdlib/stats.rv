@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std stats as s;
+use std math;
+use std test;
+
+fn test_stats_finite_data() -> result<unit> {
+    let big = 1e308f64;
+    test.expect(is_err(s.sum([big,big])), "sum overflow");
+    test.equal(s.mean([big,big])?, big);
+    test.equal(s.sum([big,1f64,-big])?, 1f64);
+    test.equal(s.quantile([-big,big], 0.5f64)?, 0f64);
+    test.equal(s.ranks([3f64,1f64,1f64])?, [3f64,1.5f64,1.5f64]);
+    test.expect(is_err(s.mean([])) && is_err(s.sample_variance([0f64])), "too few observations");
+    test.expect(is_err(s.weighted_mean([1f64], [0f64])), "zero weight");
+    test.expect(is_err(s.histogram([], [2f64, 2f64])), "duplicate cut");
+    test.expect(is_err(s.trimmed_mean([1f64], 0.5f64)), "invalid trim");
+    test.expect(is_err(s.standardize([1f64,1f64])), "constant sample");
+    for bad in [math.from_bits64(0x7ff8000000000000), math.from_bits64(0x7ff0000000000000)] {
+        test.expect(is_err(s.ranks([bad])) && is_err(s.quantile([0f64], bad)), "non-finite quantile or rank");
+        test.expect(is_err(s.mean([bad])) && is_err(s.smooth([bad], 1f64)), "non-finite observation");
+        test.expect(is_err(s.moving_mean([bad], MAX_INT)), "short window must validate");
+    }
+    trials(|n| {
+        let x = math.real(n % 4096) - 2048f64;
+        let d = math.real(draw(n, 0) % 100 + 1);
+        let sample = [x+d, x-2f64*d, x, x+2f64*d, x-d];
+        let qs = [0f64, 0.25f64, 0.5f64, 0.75f64, 1f64];
+        test.equal(s.quantiles(sample, qs)?, [x-2f64*d, x-d, x, x+d, x+2f64*d]);
+        test.equal(s.iqr(sample)?, 2f64*d);
+        test.equal(s.mad(sample)?, d);
+        test.equal(s.histogram(sample, [x-d,x+d])?, [1,2,2]);
+        test.equal(s.trimmed_mean(sample, 0.2f64)?, x);
+        test.close64(s.weighted_mean(sample, [1f64,2f64,0f64,2f64,1f64])?, x, 1e-10f64);
+        test.equal(s.smooth(sample, 1f64)?, sample);
+        test.equal(s.smooth(sample, 0f64)?, [for v in sample { sample[0] }]);
+        let (center, scale) = s.centered(sample)?;
+        for i, v in sample { test.close64(center[i]*scale, v-x, 1e-10f64); }
+        let variance = 2.5f64*d*d;
+        test.close64(s.sample_variance(sample)?, variance, 1e-9f64);
+        test.close64(s.sample_stddev(sample)?, math.sqrt64(variance), 1e-9f64);
+        test.close64(s.sample_variance(s.standardize(sample)?)?, 1f64, 1e-10f64);
+        let target = [for v in sample { 4f64-3f64*v }];
+        test.close64(s.covariance(sample,target)?, -3f64*variance, 1e-9f64);
+        test.close64(s.correlation(sample,target)?, -1f64, 1e-10f64);
+        test.close64(s.spearman(sample,target)?, -1f64, 1e-10f64);
+        let line = s.linear_fit(sample,target)?;
+        test.close64(line.slope, -3f64, 1e-10f64);
+        test.close64(line.intercept, 4f64, 1e-9f64);
+        test.close64(s.predict(line,x)?, 4f64-3f64*x, 1e-9f64);
+        test.close64(s.rmse(sample, [for v in sample { v+d }])?, d, 1e-10f64);
+        ok(())
+    })
+}
+
+fn test_stats_windows() -> result<unit> {
+    test.expect(is_err(s.moving_summary([], 0)) && is_err(s.moving_median([], 0)), "zero width");
+    trials(|n| {
+        let size = n % 25;
+        let values = [for i in 0..size { math.real(draw(n,i) % 31) - 15f64 }];
+        let width = if n == MAX_INT { n } else { 1 + draw(n,2) % (size+1) };
+        let count = if width > size { 0 } else { size - width + 1 };
+        let rows = s.moving_summary(values, width)?;
+        let means = s.moving_mean(values, width)?;
+        let bounds = s.moving_bounds(values, width)?;
+        let vars = s.moving_variance(values, width)?;
+        let stds = s.moving_stddev(values, width)?;
+        let qs = s.moving_quantiles(values, width, [0f64,0.5f64,1f64])?;
+        let medians = s.moving_median(values, width)?;
+        let spread = s.moving_iqr(values, width)?;
+        test.equal(s.moving_quantile(values, width, 0.5f64)?, medians);
+        test.equal(s.moving_min(values, width)?, [for pair in bounds { pair.0 }]);
+        test.equal(s.moving_max(values, width)?, [for pair in bounds { pair.1 }]);
+        for length in [list_len(rows), list_len(means), list_len(bounds), list_len(vars), list_len(stds),
+                       list_len(qs), list_len(medians), list_len(spread)] { test.equal(length, count); }
+        for i, row in rows {
+            let window = values[i..i+width];
+            let sorted = sorted_with(window, |a,b| a < b);
+            let middle = (sorted[width/2] + sorted[(width-1)/2]) / 2f64;
+            let mean = s.sum(window)? / math.real(width);
+            let variance = s.sum([for x in window { (x-mean)*(x-mean) }])? / math.real(width);
+            test.equal(row.count, width);
+            test.equal(bounds[i], (sorted[0], sorted[width-1]));
+            test.equal(medians[i], middle);
+            test.equal(qs[i], [sorted[0],middle,sorted[width-1]]);
+            test.close64(spread[i], s.iqr(window)?, 1e-10f64);
+            test.close64(means[i], mean, 1e-10f64);
+            test.close64(row.mean, mean, 1e-10f64);
+            test.close64(vars[i], variance, 1e-9f64);
+            test.close64(stds[i], math.sqrt64(variance), 1e-9f64);
+        }
+        ok(())
+    })
+}
+
+fn test_stats_column_order() -> result<unit> {
+    let table = s.table([1,0], false, true, true)?;
+    s.accumulate(table, [for i in 0..1024 { if i % 2 == 0 { [b"5",b"a"] } else { [b"9",b"b"] } }])?;
+    test.expect(is_err(s.accumulate(table, [[b"short"]])), "short row");
+    for jobs in [0,1,2,MAX_INT] {
+        let data = s.describe(table, jobs)?;
+        test.equal(list_len(data), 2);
+        test.equal(data[0].distinct, some(2));
+        test.equal(data[1].count, 1024);
+        test.equal(data[1].mean, some(7f64));
+        test.equal(data[1].median, some(7f64));
+    }
+    ok(())
+}
