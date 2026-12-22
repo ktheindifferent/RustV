@@ -92,9 +92,7 @@ def main():
     generated["RUSTV_SDL_SLICES_RS"] = str(BUILD / "sdl_slices.rs")
     generated["RUSTV_CORE_DIR"] = str(BUILD)
     target = BUILD / "cargo-wasm"
-    # Only deterministic color functions run in the playground. Keep the
-    # library's optional RNG paths independent of the host, without JS imports.
-    flags = ["--sysroot=" + str(root), "--cfg", 'getrandom_backend="unsupported"',
+    flags = ["--sysroot=" + str(root),
              "-C", "link-arg=--max-memory=67108864",
              "-C", "link-arg=-zstack-size=2097152", "--remap-path-prefix", f"{ROOT}=rustv"]
     env = {**os.environ, **generated, "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags)}

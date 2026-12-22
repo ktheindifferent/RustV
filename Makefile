@@ -34,7 +34,7 @@ COMPILER_SOURCES += core/history.rv stdlib/modules/history_types.rs
 COMPILER_SOURCES += core/music.rv core/notes.rv stdlib/modules/music_types.rs
 COMPILER_SOURCES += core/geo.rv core/pcm.rv stdlib/modules/geo_types.rs stdlib/modules/pcm_types.rs
 COMPILER_SOURCES += core/resample.rv stdlib/modules/resample_types.rs
-COMPILER_SOURCES += stdlib/modules/seeded.rs
+COMPILER_SOURCES += core/random.rv core/random_draw.rv core/seeded.rv
 COMPILER_SOURCES += core/url.rv
 COMPILER_SOURCES += core/bytes.rv stdlib/modules/bytes.rs stdlib/modules/byte_runs.rs stdlib/modules/byte_segments.rs
 COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs bootstrap/lengths.rs bootstrap/record_rules.rs
@@ -64,7 +64,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary collections csv cuid editing encoding geo glob graph grid history ids io iter matrix music numeric object_id option parallel pcm ranges resample result stats stats_table streams task terminal test time toml tween unicode url uuid uuid_native))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary collections csv cuid editing encoding geo glob graph grid history ids io iter matrix music numeric object_id option parallel pcm random ranges resample result stats stats_table streams task terminal test time toml tween unicode url uuid uuid_native))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -166,6 +166,12 @@ $(CORE_MODULES): build/%.rs: core/%.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^))
 
 build/music.rs: core/notes.rv
+build/random.rs: core/random_host.rv
+
+SEEDED_SOURCES := core/random_draw.rv core/seeded.rv
+build/seeded.rs: $(SEEDED_SOURCES) build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync $(SEEDED_SOURCES))
+
 UTC_SOURCES := core/calendar.rv core/utc.rv
 build/time.rs: $(UTC_SOURCES)
 build/file_time.rs: $(UTC_SOURCES) build/rustv0 Makefile
@@ -223,7 +229,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-$(SDK_ARTIFACTS) &: $(SDK_INPUTS) build/color.rs build/audio.rs build/file_time.rs build/http_retry.rs build/sdl_slices.rs build/bytes.rs build/checksum.rs build/digests.rs build/table_summary.rs $(NATIVE_CORE) $(CORE_MODULES) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+$(SDK_ARTIFACTS) &: $(SDK_INPUTS) build/seeded.rs build/color.rs build/audio.rs build/file_time.rs build/http_retry.rs build/sdl_slices.rs build/bytes.rs build/checksum.rs build/digests.rs build/table_summary.rs $(NATIVE_CORE) $(CORE_MODULES) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
 	trap 'rm -f "$$started"' EXIT; \
 	python3 tools/build_std.py; \
@@ -278,6 +284,7 @@ docs-toolchain:
 WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,cli.rs color.rs csv_format.rs decimal.rs docopt.rs hash.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_draw.rs sdl_index.rs sdl_pixels.rs sdl_stamp.rs stats.rs stats_series.rs storage.rs toml.rs toml_document.rs uuid.rs) bootstrap/texture.rs
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs byte_runs.rs byte_segments.rs ip.rs) build/grid.rs
 WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/csv.rs build/toml.rs build/color.rs
+WEB_SDK_SOURCES += stdlib/modules/seeded.rs build/random.rs build/seeded.rs
 build/light_pass.rs: core/light_pass.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
 
@@ -437,6 +444,10 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/terminal.rs build/terminal-stage2.rs
 	build/rustv2 emit-module core/toml.rv -o build/toml-stage2.rs
 	cmp build/toml.rs build/toml-stage2.rs
+	build/rustv2 emit-sync $(SEEDED_SOURCES) -o build/seeded-stage2.rs
+	cmp build/seeded.rs build/seeded-stage2.rs
+	build/rustv2 emit-module core/random.rv core/random_host.rv -o build/random-stage2.rs
+	cmp build/random.rs build/random-stage2.rs
 	build/rustv2 emit-module core/test.rv -o build/test-stage2.rs
 	cmp build/test.rs build/test-stage2.rs
 	build/rustv2 emit-module core/grid.rv -o build/grid-stage2.rs
@@ -664,6 +675,7 @@ check-examples: compiler
 
 .PHONY: check-standard check-interop
 check-standard: compiler build/rustv0 build/rustv2
+	python3 tests/seeded.py
 	@set -eu; for stage in 0 1; do \
 		build/rustv$$stage build tests/report_values.rv -o build/test-report-values; \
 		build/test-report-values; \
@@ -675,9 +687,6 @@ check-standard: compiler build/rustv0 build/rustv2
 		build/test-pcm; \
 		build/rustv$$stage build tests/resample.rv -o build/test-resample; \
 		build/test-resample; \
-		build/rustv$$stage build tests/seeded.rv -o build/test-seeded; \
-		build/test-seeded > build/seeded.actual; \
-		printf 'seeded\n' | cmp - build/seeded.actual; \
 		build/rustv$$stage build tests/outcomes.rv -o build/test-outcomes; \
 		build/test-outcomes > build/outcomes.actual; \
 		printf 'fallback\noutcomes\n' | cmp - build/outcomes.actual; \

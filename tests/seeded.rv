@@ -14,6 +14,13 @@ fn main() -> result<unit> {
        rng.below_at(~0, ~0, 1) != some(0) || rng.below_at(42, 0, ~0) != some(0xbdd732262feb6e94) {
         return err("range");
     }
+    // The first product at these indices lands in the incomplete range.
+    let large = 0x8000000000000001;
+    if rng.below_at(8, 1, large) != some(0x21c86e1ab65615b2) ||
+       rng.below_at(8, 2, large) != some(0x1656ddd6419241fb) ||
+       rng.below_at(8, 7, large) != some(0x005e95b5c9ecc15d) {
+        return err("retried draws");
+    }
     for index in 0..64 {
         let x = rng.unit_at(8, index);
         let limit = 0x8000000000000001;
@@ -29,6 +36,10 @@ fn main() -> result<unit> {
     if rng.shuffled(colors, 42) != ["teal", "blue", "pink", "red", "gold"] ||
        rng.sample(colors, 2, 42) != ["teal", "blue"] || rng.pick(colors, 42, 0) != some("teal") ||
        colors[0] != "red" { return err("permutation"); }
+    let numbers = seq.generate(128, |i| i)?;
+    if rng.sample(numbers, 16, 42) != [94, 21, 37, 46, 8, 111, 32, 103, 48, 82, 34, 68, 71, 72, 89, 2] {
+        return err("sparse shuffle");
+    }
     let cards = seq.generate(64, |i| Card(f"Card {i}", i))?;
     for seed in 0..6 {
         let deck = rng.shuffled(cards, seed);
@@ -61,6 +72,14 @@ fn main() -> result<unit> {
     if let ok(_) = rng.tile_noise(0, 0.0, 0.0, 1, 4294967297) { return err("large period"); }
     if let ok(_) = rng.fractal_noise(0, 1.0, 0.0, 13) { return err("too many layers"); }
     if let ok(_) = rng.fractal_noise(0, 1.0, 0.0, 0) { return err("missing layers"); }
+    let large_x = math.from_bits(0x7f7fffff);
+    if math.bits(rng.fractal_noise(~0, large_x, -large_x, 12)?) != 0x3f4b2dcb ||
+       math.bits(rng.tile_noise(~0, -0.75, 0.25, 4294967296, 3)?) != 0x3f4f2cfe {
+        return err("wide lattice");
+    }
+    let inf = math.from_bits(0x7f800000);
+    if let ok(_) = rng.fractal_noise(0, inf, 0.0, 1) { return err("infinite coordinate"); }
+    if let ok(_) = rng.tile_noise(0, 0.0, inf - inf, 1, 1) { return err("NaN coordinate"); }
     print("seeded");
     return ok(());
 }

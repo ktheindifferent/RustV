@@ -144,7 +144,7 @@ fn synchronous_values(source: &str) -> String {
 macro_rules! embedded_modules {
     ($($name:literal => $types:expr),* $(,)?) => {
         pub(super) fn supports(name: &str) -> bool {
-            matches!(name, "error" | "math" | "random" | "seq" | "text" $(| $name)*)
+            matches!(name, "error" | "math" | "seq" | "text" $(| $name)*)
         }
 
         const EMBEDDED: &[(&str, &str, &str)] = &[
@@ -169,6 +169,7 @@ embedded_modules! {
     "numeric" => include_str!("../stdlib/modules/numeric_types.rs"),
     "option" => include_str!("../stdlib/modules/option_values.rs"),
     "pcm" => include_str!("../stdlib/modules/pcm_types.rs"),
+    "random" => "",
     "ranges" => include_str!("../stdlib/modules/ranges_types.rs"),
     "resample" => include_str!("../stdlib/modules/resample_types.rs"),
     "result" => include_str!("../stdlib/modules/result_values.rs"),
@@ -196,6 +197,10 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 ..Default::default()
             };
             let mut inputs = vec![(Path::new(&filename), source)];
+            if name == "random" {
+                inputs.push((Path::new("core/random_draw.rv"), include_str!("../core/random_draw.rv")));
+                inputs.push((Path::new("core/seeded.rv"), include_str!("../core/seeded.rv")));
+            }
             if name == "music" {
                 inputs.push((Path::new("core/notes.rv"), include_str!("../core/notes.rv")));
             }
@@ -293,7 +298,6 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
     let mut embedded = compile_imports(&mut imports)?;
     for (name, source) in [
         ("error", include_str!("../stdlib/modules/error.rs")),
-        ("random", include_str!("../stdlib/modules/seeded.rs")),
         ("seq", include_str!("../stdlib/modules/seq.rs")),
     ] {
         if !imports.contains(name) { continue; }

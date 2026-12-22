@@ -86,7 +86,8 @@ def generate(api, worker):
 
     # These modules expose a strict subset of their native exports.
     client = exports("stdlib/modules/http.rs") | exports("stdlib/modules/http_client.rs")
-    seeded = exports("stdlib/modules/seeded.rs")
+    seeded = {name for source in ("random", "seeded")
+              for name, *_ in rustv_exports(ROOT / f"core/{source}.rv")}
     csv = exports("stdlib/modules/csv_format.rs") | exports("stdlib/modules/csv_typed.rs")
     csv.update(name for name, *_ in rustv_exports(ROOT / "core/csv.rv"))
     console = {"read_line", "write_text", "write_line", "stdin_terminal", "stdout_terminal", "stderr_terminal"}

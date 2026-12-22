@@ -117,7 +117,7 @@ def module_sources(source, directory):
         yield with_includes(path.read_text(), directory), selected
 
 
-RUSTV_MODULES = ("algorithms", "audio", "binary", "bytes", "collections", "color", "csv", "editing", "encoding", "geo", "glob", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "option", "parallel", "pcm", "ranges", "resample", "result", "stats", "streams", "task", "terminal", "test", "time", "toml", "tween", "unicode", "url", "uuid", "wav")
+RUSTV_MODULES = ("algorithms", "audio", "binary", "bytes", "collections", "color", "csv", "editing", "encoding", "geo", "glob", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "option", "parallel", "pcm", "random", "ranges", "resample", "result", "stats", "streams", "task", "terminal", "test", "time", "toml", "tween", "unicode", "url", "uuid", "wav")
 
 
 # These RustV records replace read-only host results. Keep their fields
@@ -138,6 +138,7 @@ def rustv_sources():
     yield "color", ROOT / "core/color_parse.rv"
     yield "color", ROOT / "core/color_format.rv"
     yield "color", ROOT / "core/color_palette.rv"
+    yield "random", ROOT / "core/seeded.rv"
     yield "uuid", ROOT / "core/uuid_native.rv"
     yield "encoding", ROOT / "core/sha1_api.rv"
     yield "encoding", ROOT / "core/sha256_api.rv"

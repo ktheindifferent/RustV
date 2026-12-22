@@ -75,7 +75,7 @@ def compile_target(destination, target_root, *, drivers=BUILD, generated=BUILD, 
     module = BUILD / "web_lantern.rs"
     subprocess.run([drivers / ("rustv0" + suffix), "emit-module", *sources, "-o", module], check=True)
     flags = ["--sysroot=" + str(target_root), "--remap-path-prefix=" + str(ROOT) + "=rustv",
-             "-Cmetadata=rustv-lantern-web", '--cfg=getrandom_backend="unsupported"']
+             "-Cmetadata=rustv-lantern-web"]
     env = {**os.environ, "RUSTV_CORE_DIR": str(generated),
            "RUSTV_WEB_CORE": str(module), "RUSTV_SDL_SLICES_RS": str(generated / "sdl_slices.rs"),
            "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags)}

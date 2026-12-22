@@ -657,22 +657,22 @@ pub extern "C" fn grid_regions(width: u32, seed: i32) -> i32 {
 // i64 boundary carries all seed and index bits without conversion to Number.
 #[no_mangle]
 pub extern "C" fn random_bits(seed: u64, index: u64) -> u64 {
-    seeded::bits(seed, index)
+    seeded::draws::rv_int_at(seed, index)
 }
 
 #[no_mangle]
 pub extern "C" fn random_unit(seed: u64, index: u64) -> f32 {
-    seeded::unit(seeded::bits(seed, index))
+    seeded::draws::rv_unit_at(seed, index)
 }
 
 #[no_mangle]
 pub extern "C" fn random_below(seed: u64, index: u64, limit: u64) -> u64 {
-    seeded::below(seed, index, limit).unwrap_or(0)
+    seeded::draws::rv_below_at(seed, index, limit).unwrap_or(0)
 }
 
 #[no_mangle]
 pub extern "C" fn random_noise(seed: u64, x: f32, y: f32) -> f32 {
-    seeded::noise(seed, x, y)
+    seeded::draws::rv_noise(seed, x, y)
 }
 
 async fn dispatch(op: &str, v: &Value) -> Reply {
@@ -711,7 +711,7 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
             if size > 16384 {
                 return Err("the playground supports up to 16384 items".into());
             }
-            Ok(json!(seeded::order(size as usize, number(b)?, number(c)?)))
+            Ok(json!(seeded::draws::rv__order(size, number(b)?, number(c)?).into_vec()))
         }
         "random.weighted_index" => Ok(json!(
             seeded::rv_weighted_index(integers(a)?, number(b)?, number(c)?).await?

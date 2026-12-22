@@ -56,7 +56,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("scanner", sorted((ROOT / "compiler").glob("*.rv")), "emit-sync", "--inline")
     calendar = [ROOT / "core/calendar.rv", ROOT / "core/utc.rv"]
     translate("file_time", calendar, "emit-sync")
-    for name in ("algorithms", "binary", "collections", "csv", "cuid", "editing", "encoding", "geo", "glob", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "object_id", "option", "parallel", "pcm", "ranges",
+    for name in ("algorithms", "binary", "collections", "csv", "cuid", "editing", "encoding", "geo", "glob", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "object_id", "option", "parallel", "pcm", "random", "ranges",
                  "resample", "result", "stats", "stats_table", "streams", "task", "terminal", "test", "time", "toml", "tween", "unicode", "url", "uuid", "uuid_native"):
         sources = [ROOT / "core" / (name + ".rv")]
         if name == "cuid":
@@ -65,6 +65,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.extend([ROOT / "core/uuid.rv", ROOT / "core/uuid_clock.rv"])
         if name == "time":
             sources.extend(calendar)
+        if name == "random":
+            sources.append(ROOT / "core/random_host.rv")
         if name == "music":
             sources.append(ROOT / "core/notes.rv")
         translate(name, sources, "emit-module")
@@ -73,6 +75,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("http_retry", [ROOT / "core/calendar.rv", ROOT / "core/http_retry.rv"], "emit-sync")
     colors = ("color", "color_spaces", "color_gradient", "color_distance", "color_names", "color_terminal", "color_parse", "color_format", "random_draw", "color_palette")
     translate("color", [ROOT / "core" / (name + ".rv") for name in colors], "emit-sync")
+    translate("seeded", [ROOT / "core/random_draw.rv", ROOT / "core/seeded.rv"], "emit-sync")
     translate("bytes", [ROOT / "core/bytes.rv"], "emit-sync")
     translate("checksum", [ROOT / "core/checksum.rv"], "emit-sync", "--slices")
     translate("table_summary", [ROOT / "core/table_summary.rv"], "emit-sync", "--export-runtime")

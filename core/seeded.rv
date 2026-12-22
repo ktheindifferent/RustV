@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Stateless sampling and noise for native, compiled web and playground use.
+use std math;
+
+fn int_at(int seed, int index) -> int { _draw(seed, index) }
+
+fn unit_at(int seed, int index) -> f32 {
+    // Exactly 24 bits so rounding never produces 1.0.
+    math.from_int(_draw(seed, index) >> 40) / 16777216.0
+}
+
+fn below_at(int seed, int index, int limit) -> option<int> {
+    if limit == 0 { return none(); }
+    some(_below(seed, index, limit))
+}
+
+// Partial Fisher-Yates. Small draws need only the positions moved by
+// previous swaps. Both paths return the same prefix of a full shuffle.
+fn _order(int size, int count, int seed) -> list<int> {
+    let n = if count > size { size } else { count };
+    let mut result = list<int>();
+    if n > size / 8 {
+        for i in 0..size { push(result, i); }
+        for i in 0..n {
+            let j = i + _below(seed, i, size - i);
+            list_swap(result, i, j);
+        }
+        list_truncate(result, n);
+    } else {
+        let mut moved = map<int, int>();
+        for i in 0..n {
+            let j = i + _below(seed, i, size - i);
+            let here = option_unwrap_or(map_take(moved, i), i);
+            if i == j {
+                push(result, here);
+            } else {
+                push(result, option_unwrap_or(map_take(moved, j), j));
+                put(moved, j, here);
+            }
+        }
+    }
+    result
+}
+
+// Periodic lattice with a 32-bit coordinate per axis. Work in f64 to
+// allow doubling even the largest finite f32 for subsequent octaves.
+copy struct _Axis(int low, int high, f64 blend);
+
+fn _axis(f64 point, int period) -> _Axis {
+    let cell = math.floor64(point);
+    let first = math.saturating_int64(math.rem_euclid64(cell, math.real(period)));
+    let f = point - cell;
+    _Axis(first, (first + 1) % period, f * f * (3f64 - 2f64 * f))
+}
+
+fn _row(int seed, _Axis x, int y) -> f64 {
+    let a = math.widen(unit_at(seed, (y << 32) | x.low));
+    let b = math.widen(unit_at(seed, (y << 32) | x.high));
+    a * (1f64 - x.blend) + b * x.blend
+}
+
+fn _field(int seed, f64 x, f64 y, int width, int height) -> f64 {
+    let column = _axis(x, width);
+    let row = _axis(y, height);
+    _row(seed, column, row.low) * (1f64 - row.blend) + _row(seed, column, row.high) * row.blend
+}
+
+fn noise(int seed, f32 x, f32 y) -> f32 {
+    math.narrow(_field(seed, math.widen(x), math.widen(y), 4294967296, 4294967296))
+}
+
+fn tile_noise(int seed, f32 x, f32 y, int columns, int rows) -> result<f32> {
+    if columns == 0 || columns > 4294967296 || rows == 0 || rows > 4294967296 {
+        return err("random.tile_noise periods must be between 1 and 4294967296");
+    }
+    if !math.finite(x) || !math.finite(y) {
+        return err("random.tile_noise needs finite coordinates");
+    }
+    ok(math.narrow(_field(seed, math.widen(x), math.widen(y), columns, rows)))
+}
+
+fn fractal_noise(int seed, f32 x, f32 y, int layers) -> result<f32> {
+    if layers == 0 || layers > 12 { return err("random.fractal_noise needs 1 to 12 layers"); }
+    if !math.finite(x) || !math.finite(y) {
+        return err("random.fractal_noise needs finite coordinates");
+    }
+    let mut total = 0f64;
+    let mut weight = 0f64;
+    for i in 0..layers {
+        let scale = math.real(1 << i);
+        total += _field(math.wrapping_add(seed, i), math.widen(x) * scale,
+                        math.widen(y) * scale, 4294967296, 4294967296) / scale;
+        weight += 1f64 / scale;
+    }
+    ok(math.narrow(total / weight))
+}

@@ -45,7 +45,8 @@ scene for a horizontal coordinate.
 
 Return a uniformly bounded draw in `some` or `none()` for a zero limit.
 The upper bound is exclusive. The implementation rejects the incomplete
-range to avoid the bias of a simple remainder.
+range to avoid the bias of a simple remainder. Retries stay within this
+draw. They leave the value at the following index unchanged.
 
 ## Deal cards without replacement
 
@@ -80,6 +81,8 @@ Set the weights to `[0, 0, 0, 0, 1]`. The last line is now `gold` for any seed. 
 
 Choose one value by seed and index. Return `none()` for an empty list.
 Each draw uses the full list, so two draws can return the same item.
+Specify the item type when there is no first element to infer it from,
+as in `random.pick::<text>([], 42, 0)`.
 
 ### `random.shuffled`
 
