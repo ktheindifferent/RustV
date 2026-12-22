@@ -108,6 +108,8 @@
 
 ### Fixed
 
+- The bootstrap accepts typed empty arrays such as `array<result<int, text>>[]` as default arguments. The compiler and editor now use RustV to find parameter names, skip defaults and identify generic length arguments.
+
 - Generated Rust libraries restrict private fields and the corresponding record constructors to their own crate. Rust callers in a different crate must use a public factory. Public records without private fields retain their existing constructors.
 
 - The offline SDK tests verify the native refusal code on loopback and independently confirm timeouts on hosts that drop connection attempts.

@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// End is exclusive. Keep the label separate from a trailing default.
+// A caller with only a slice of the source can supply one punctuation
+// byte at a time and skip defaults without copying the whole token list.
+fn parameter_spans(int open, int close, fn(int) -> int punctuation,
+                   fn(int) -> int after_default) -> list<(int, int, int)> {
+    let mut spans = list<(int, int, int)>();
+    let mut first = open + 1;
+    let mut parens = 0;
+    let mut angles = 0;
+    let mut pos = first;
+    while pos <= close {
+        let c = if pos == close { 0 } else { punctuation(pos) };
+        // Top-level comma or equals sign. Keep the final incomplete
+        // parameter available for editor navigation.
+        if pos == close || (parens == 0 && angles == 0 && (c == 44 || c == 61)) {
+            let end = if c == 61 { after_default(pos + 1) } else { pos };
+            if pos > first { push(spans, (first, pos - 1, end)); }
+            first = end + 1;
+            pos = first;
+            continue;
+        }
+        if c == 40 { parens += 1; }
+        if c == 41 && parens > 0 { parens -= 1; }
+        if parens == 0 {
+            // Skip comparisons inside default(...) and the > in ->.
+            if c == 60 { angles += 1; }
+            if c == 62 && angles > 0 && punctuation(pos - 1) != 45 { angles -= 1; }
+        }
+        pos += 1;
+    }
+    spans
+}

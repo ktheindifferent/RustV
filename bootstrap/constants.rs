@@ -512,7 +512,7 @@ pub(super) fn fold_arrays(sources: &mut [Source]) -> Checked<Values> {
     for (file, source) in sources.iter_mut().enumerate() {
         let ranges = array_lengths(&mut source.words);
         let mut lengths = BTreeMap::new();
-        params.arguments(file, &source.words, &values, &mut lengths)?;
+        params.arguments(file, &mut source.words, &values, &mut lengths)?;
         if ranges.is_empty() && lengths.is_empty() { continue; }
         let mut last = 0;
         for (start, end) in ranges {

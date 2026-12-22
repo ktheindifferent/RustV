@@ -79,7 +79,8 @@ pub(super) fn signature(words: &std::sync::Arc<Vec<String>>, header: std::ops::R
 }
 
 // Default expressions can contain argument lists, branches and generics.
-// The seed and editor use this walk. RustV implements it in compiler/types.rv.
+// Keep the seed in sync with scan_default in compiler/types.rv.
+#[cfg(not(rv_scanner))]
 fn default_end(words: &[String], start: usize) -> usize {
     let mut depth = 0usize;
     let mut types = 0usize;
@@ -92,7 +93,7 @@ fn default_end(words: &[String], start: usize) -> usize {
             ")" | "]" | "}" if depth == 0 => return pos,
             ")" | "]" | "}" => depth -= 1,
             _ if depth != 0 => (),
-            "<" if pos > start && (types > 0 || matches!(words[pos - 1].as_str(), ":" | "list" | "map" | "set")) => types += 1,
+            "<" if pos > start && (types > 0 || matches!(words[pos - 1].as_str(), ":" | "array" | "list" | "map" | "set")) => types += 1,
             ">" => types = types.saturating_sub(1),
             "," if types == 0 => return pos,
             _ => (),
@@ -109,6 +110,24 @@ pub(super) struct Parameter {
 
 // Keep source ranges for navigation, including on incomplete input. A label
 // refers to the parameter name, never to the final token of a default.
+#[cfg(rv_scanner)]
+pub(super) fn parameters(words: &[String], open: usize, close: usize) -> Vec<Parameter> {
+    use super::scanner::{rv_parameter_spans, rv_scan_default};
+    let end = close as u64;
+    let spans = rv_parameter_spans(open as u64, end, |index| {
+        match words[index as usize].as_bytes() {
+            [c] => u64::from(*c),
+            _ => 0,
+        }
+    }, |pos| rv_scan_default(pos, end, |index| words[index as usize].clone()));
+    spans.into_vec().into_iter().map(|(start, name, end)| Parameter {
+        start: start as usize,
+        name: name as usize,
+        end: end as usize,
+    }).collect()
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn parameters(words: &[String], open: usize, close: usize) -> Vec<Parameter> {
     let mut ranges = Vec::new();
     let mut first = open + 1;

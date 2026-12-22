@@ -1925,11 +1925,18 @@ mod scanner {
     // one synchronous RustV module in the scope containing these adapters.
     include!(env!("RUSTV_SCANNER_RS"));
 
+    // The source has one owner between scans. Share its original vector
+    // with RustV during the walk and restore it before reading any result.
+    pub(super) fn with_words<T>(words: &mut Vec<String>, read: impl FnOnce(RvList<String>) -> T) -> T {
+        let source = RvList::new(std::mem::take(words));
+        let answer = read(source.clone());
+        *words = source.into_vec();
+        answer
+    }
+
     pub(super) fn where_clauses(words: &mut Vec<String>) -> super::clauses::Plan {
         use super::clauses::{Bound, Clause};
-        let source = RvList::new(std::mem::take(words));
-        let clauses = rv_where_clauses(source.clone());
-        *words = Arc::unwrap_or_clone(source.0);
+        let clauses = with_words(words, rv_where_clauses);
         clauses.into_vec().into_iter().map(|clause| {
             let end = clause.p_end as usize;
             if !clause.p_error.is_empty() { return Err((end, clause.p_error)); }
@@ -1960,9 +1967,7 @@ mod scanner {
     }
 
     pub(super) fn array_lengths(words: &mut Vec<String>) -> Vec<(usize, usize)> {
-        let source = RvList::new(std::mem::take(words));
-        let lengths = rv_array_lengths(source.clone());
-        *words = Arc::unwrap_or_clone(source.0);
+        let lengths = with_words(words, rv_array_lengths);
         lengths.0.iter().map(|&(start, end)| (start as usize, end as usize)).collect()
     }
 
@@ -2176,17 +2181,13 @@ mod scanner {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn recovery_plan(words: &mut Vec<String>, open: usize, close: usize, at: usize, missing: bool) -> rv_Recovery {
-        let source = RvList::new(std::mem::take(words));
-        let action = rv_recovery_plan(source.clone(), open as u64, close as u64, at as u64, missing);
-        *words = Arc::unwrap_or_clone(source.0);
-        action
+        with_words(words, |source| rv_recovery_plan(source, open as u64, close as u64, at as u64, missing))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn function_bodies(words: &mut Vec<String>, openings: Vec<usize>) -> Vec<super::frontend::Body> {
-        let source = RvList::new(std::mem::take(words));
-        let bodies = rv_function_bodies(source.clone(), RvList::new(openings.into_iter().map(|i| i as u64).collect()));
-        *words = Arc::unwrap_or_clone(source.0);
+        let positions = RvList::new(openings.into_iter().map(|i| i as u64).collect());
+        let bodies = with_words(words, |source| rv_function_bodies(source, positions));
         bodies.0.iter().map(|body| super::frontend::Body {
             open: body.p_opening as usize,
             close: body.p_closing as usize,
@@ -2195,11 +2196,7 @@ mod scanner {
     }
 
     pub(super) fn source_symbols(words: &mut Vec<String>) -> Vec<super::symbols::Symbol> {
-        // Move the source into a shared RustV list for the scan without
-        // allocating a second copy of every token.
-        let source = RvList::new(std::mem::take(words));
-        let symbols = rv_source_symbols(source.clone());
-        *words = Arc::unwrap_or_clone(source.0);
+        let symbols = with_words(words, rv_source_symbols);
         symbols.0.iter().map(|s| super::symbols::Symbol {
             first: s.p_first as usize,
             owner: s.p_owner as usize,

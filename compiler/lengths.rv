@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Index length parameters in the original token stream. A nonzero owner
+// points to a record or type alias that accepts a length at this position.
+struct LengthParameter(int start, int stop, int name, int owner, int slot);
+
+fn type_spans(list<text> words, int open, int close) -> list<(int, int, int)> {
+    parameter_spans(open, close, |i| {
+        if text_byte_at(words[i], 1) != 256 { return 0; }
+        text_byte_at(words[i], 0)
+    }, |i| default_end(words, i, close))
+}
+
+fn length_scope(list<text> words, mut int stop) -> int {
+    if stop >= list_len(words) || words[stop] != "{" { return stop; }
+    let mut depth = 1;
+    stop += 1;
+    while stop < list_len(words) {
+        if words[stop] == "{" { depth += 1; }
+        if words[stop] == "}" {
+            depth -= 1;
+            if depth == 0 { break; }
+        }
+        stop += 1;
+    }
+    stop
+}
+
+fn length_parameters(list<text> words) -> result<list<LengthParameter>, (int, text)> {
+    let mut params = list<LengthParameter>();
+    for item in source_symbols(words) {
+        let kind = words[item.first];
+        let open = item.first + if kind == "impl" { 1 } else { 2 };
+        let end = after_arguments(words, open, list_len(words));
+        if end <= open + 1 { continue; }
+        let mut seen = false;
+        for slot, arg in type_spans(words, open, end - 1) {
+            let (first, _, last) = arg;
+            if words[first] != "const" { continue; }
+            if seen { return err((first, "only one const length parameter per declaration is supported")); }
+            if last != first + 2 { return err((first, "expected const N for an array length parameter")); }
+            let owner = match kind {
+                "struct" | "type" { item.first + 1 }
+                "fn" | "impl" { 0 }
+                _ { return err((first, "const lengths require a function, record, alias or implementation")); }
+            };
+            let stop = length_scope(words, item.end);
+            push(params, LengthParameter(end, stop, first + 1, owner, slot));
+            seen = true;
+        }
+    }
+    ok(params)
+}
+
+// A numeric argument only belongs in a previously declared length slot.
+// Leave the inference placeholder untouched. Skip the declarations themselves.
+fn length_uses(list<text> words, fn(text) -> option<int> lookup) -> list<(int, int)> {
+    let mut uses = list<(int, int)>();
+    let size = list_len(words);
+    for open in 1..size {
+        if words[open] != "<" { continue; }
+        if open >= 2 {
+            let prev = words[open - 2];
+            if prev == "struct" || prev == "type" || prev == "fn" { continue; }
+        }
+        let some(slot) = lookup(words[open - 1]) else { continue; };
+        let end = after_arguments(words, open, size);
+        if words[end - 1] != ">" { continue; }
+        let some(arg) = list_get(type_spans(words, open, end - 1), slot) else { continue; };
+        let (start, _, stop) = arg;
+        if stop != start + 1 || words[start] != "_" { push(uses, (start, stop)); }
+    }
+    uses
+}
