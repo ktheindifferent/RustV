@@ -345,6 +345,7 @@ function sdkBindings(vm, def) {
     bind("json.int", "json.Value", optional(BigInt));
     fallible("json.with_field", "json.Value text json.Value", json);
     fallible("json.array", "json.Value", items => items.map(json));
+    bind("csv.row", "list");
     fallible("csv.parse", "text");
     const controls = ["delimiter", "quote"];
     const optionalControls = ["escape", "record_end"];

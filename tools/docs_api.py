@@ -117,7 +117,7 @@ def module_sources(source, directory):
         yield with_includes(path.read_text(), directory), selected
 
 
-RUSTV_MODULES = ("algorithms", "binary", "bytes", "collections", "editing", "encoding", "geo", "glob", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "option", "parallel", "pcm", "ranges", "resample", "result", "stats", "streams", "task", "terminal", "test", "time", "toml", "tween", "unicode", "url", "uuid")
+RUSTV_MODULES = ("algorithms", "binary", "bytes", "collections", "csv", "editing", "encoding", "geo", "glob", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "option", "parallel", "pcm", "ranges", "resample", "result", "stats", "streams", "task", "terminal", "test", "time", "toml", "tween", "unicode", "url", "uuid")
 
 
 # These RustV records replace read-only host results. Keep their fields
@@ -338,8 +338,6 @@ def collect(*, records=None, rustv_functions=None):
         else:
             source = (STDLIB / f"{group}.rs").read_text()
         add_rust(group, source, "standard", directory)
-        if group == "csv":
-            add_rustv(group, (entry for entry in rustv_exports(ROOT / "core/csv.rv") if entry[0] == "row"))
         for path in sources.get(group, ()):
             add_rustv(group, rustv_exports(path, group, records))
         for record in READ_ONLY.get(group, ()):

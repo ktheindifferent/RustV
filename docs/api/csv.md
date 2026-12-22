@@ -183,7 +183,9 @@ Frank 2
 
 ### `csv.align_tabs`
 
-Expand tab-separated columns using minimum `width` and intercolumn `padding`. Each setting is limited to 65,536 and expanded output to 64 MiB. The result is a byte buffer for display.
+Expand tabs into spaces for display. Adjacent rows share a column width until a row omits that tab. Each column uses the larger of `width` and its widest cell, followed by `padding` spaces. Widths count Unicode characters by display width, or bytes for cells containing invalid UTF-8. A final tab at the end of the input has no following cell and adds no padding.
+
+The SDK limits each setting to 65,536 and the output to 64 MiB. The playground allows settings up to 1,024, up to 16,384 tabs and 128 KiB of output.
 
 ## Iterate over a text file
 

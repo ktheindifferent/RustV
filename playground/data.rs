@@ -64,6 +64,7 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
             .unwrap_or(Value::Null)),
         "stats.summarize" => Ok(summary(stats::rv_summarize(reals(a)?).await?)),
         "stats.median" => Ok(json!(stats::rv_median(reals(a)?).await?.to_string())),
+        "csv.row" => Ok(json!(csv::rv_row(RvList::new(strings(a)?)).await)),
         "csv.dialect" => Ok(json!(csv::rv_dialect().await)),
         "csv.decode_rows" => {
             let rows = csv::rv_decode_rows(bytes(a)?, dialect(b)?).await?;
@@ -109,10 +110,14 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
             {
                 return Err("table exceeds the playground limit".into());
             }
-            let output = csv::rv_align_tabs(input, width, padding).await?;
-            if output.len() > MAX_TEXT {
-                return Err("table exceeds the playground limit".into());
-            }
+            let output = csv::writer::rv__align_tabs(
+                input,
+                width,
+                padding,
+                MAX_TEXT as u64,
+                "table exceeds the playground limit".into(),
+            )
+            .await?;
             Ok(json!(wire_hex(output)))
         }
         "regex.compile_bytes" => save(Object::BytePattern(

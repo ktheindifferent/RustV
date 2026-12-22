@@ -79,6 +79,7 @@ mod encoding {
 }
 #[path = "../stdlib/modules/color.rs"]
 mod color;
+#[allow(unused_imports)]
 #[path = "../stdlib/modules/csv_format.rs"]
 mod csv_format;
 #[path = "../stdlib/modules/docopt.rs"]

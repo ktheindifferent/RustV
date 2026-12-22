@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std csv;
+
+fn main() -> result<unit> {
+    if csv.row([""]) != "\"\"" || csv.row(["x,y", "a\"b", "c"]) != "\"x,y\",\"a\"\"b\",c" {
+        return err("record quoting");
+    }
+    // A short row breaks the second column without breaking the first.
+    let rows = b"A\t1\ta\nBb\t222\tb\nX\tv\nlong\ty\tz\n";
+    if csv.align_tabs(rows, 0, 1)? != b"A    1   a\nBb   222 b\nX    v\nlong y z\n" {
+        return err("adjacent columns");
+    }
+    if csv.align_tabs(b"\t\nwide\tz\n\na\tb", 0, 0)? != b"    \nwidez\n\nab" {
+        return err("blank lines");
+    }
+    if csv.align_tabs(b"a\t\nb\t", 2, 1)? != b"a  \nb" ||
+        csv.align_tabs(b"\t\t", 1, 0)? != b" " || csv.align_tabs(b"\t", 2, 3)? != b"" {
+        return err("trailing tab");
+    }
+    // One wide character, a combining mark and a non-UTF-8 cell.
+    let words = hex"e99baa09780a65cc8109790aff61097a";
+    if csv.align_tabs(words, 0, 1)? != hex"e99baa20780a65cc812020790aff61207a" {
+        return err("column widths");
+    }
+    if csv.align_tabs(b"x\ty\r\nz\tw", 2, 2)? != b"x   y\r\nz   w" { return err("CRLF"); }
+    ok(())
+}

@@ -896,8 +896,6 @@ function standard(vm) {
             return some(value);
         });
     }
-    def("csv.row", "list", (cells, at) => cells.length === 1 && cells[0] === "" ?
-        '""' : ops.get("csv_row")([cells], at));
     sequenceBindings(vm, def);
     lanternBindings(vm, def);
     gameBindings(vm, def);

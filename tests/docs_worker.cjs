@@ -44,6 +44,20 @@ const run = (source, args = [], stdin = "") => execute({binary, source, args, st
     assert.equal(checked.status, 0, checked.error || checked.stderr);
 }
 {
+    const checked = run(fs.readFileSync(path.join(__dirname, "csv_tabs.rv"), "utf8"));
+    assert.equal(checked.status, 0, checked.error || checked.stderr);
+    const wide = run(`use std csv;
+        use std text;
+        use std encoding;
+        fn main() -> result<unit> {
+            let input = text.repeat("a", 60000) + "\\t1\\n" + text.repeat("\\t2\\n", 1000);
+            let err(message) = csv.align_tabs(encoding.bytes(input), 0, 1) else { return err("limit"); };
+            print(message);
+            ok(())
+        }`);
+    assert.equal(wide.stdout, "table exceeds the playground limit\n", wide.error || wide.stderr);
+}
+{
     const checked = run(fs.readFileSync(path.join(__dirname, "toml_queries.rv"), "utf8"));
     assert.equal(checked.status, 0, checked.error || checked.stderr);
     const limits = run(`use std toml;

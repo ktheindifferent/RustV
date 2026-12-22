@@ -61,7 +61,6 @@ command = [
 env = {
     **os.environ,
     "RUSTV_CORE_DIR": str(build),
-    "RUSTV_CSV_RS": str(build / "csv.rs"),
     "RUSTV_SDL_SLICES_RS": str(build / "sdl_slices.rs"),
     "RUSTV_GLOB_RS": str(build / "glob.rs"),
     "RUSTV_TIME_RS": str(build / "time.rs"),

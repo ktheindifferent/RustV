@@ -48,12 +48,6 @@ mod csv_typed;
 pub mod csv {
     pub use super::csv_format::*;
     pub use super::csv_typed::*;
-    #[allow(unused)]
-    mod writer {
-        use rustv_std::prelude::*;
-        include!(concat!(env!("RUSTV_CORE_DIR"), "/csv.rs"));
-    }
-    pub use writer::rv_row;
 }
 #[path = "../stdlib/modules/encoding.rs"]
 pub mod encoding;

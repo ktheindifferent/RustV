@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+
 // RFC 4180 quoting for one record. Newline policy belongs to the writer.
 fn row(list<text> cells) -> text {
     if list_len(cells) == 1 && cells[0] == "" { return "\"\""; }
@@ -11,4 +14,90 @@ fn row(list<text> cells) -> text {
         }
     }
     return text_join(encoded, ",");
+}
+// Scalar display width uses the same Unicode tables as the text library.
+// Allocate the final buffer once and leave spaces between copied cells.
+host fn cell_width(bytes data, int start, int end) -> int;
+host fn spaces(int count) -> bytes;
+
+copy struct _Column(int width, int rows);
+
+fn align_tabs(bytes data, int width, int padding) -> result<bytes> {
+    _align_tabs(data, width, padding, 64 * 1024 * 1024, "aligned output exceeds 64 MiB")
+}
+
+fn _align_tabs(bytes data, int width, int padding, int limit, text overflow) -> result<bytes> {
+    if width > 65536 || padding > 65536 { return err("column width or padding exceeds 65536"); }
+    let size = buf.len(data);
+    // A final tab terminates the last field. It has no following cell
+    // unless there is another byte, even a newline, after it.
+    let end = if size > 0 && byte_at(data, size - 1) == 9 { size - 1 } else { size };
+
+    // Adjacent rows share a tab stop until one row omits that column.
+    // A wider cell also increases the padding for all previous rows in
+    // that run. Check the expanded size before allocating the output.
+    let mut columns = list<_Column>();
+    let mut active = list<int>();
+    let mut column = 0;
+    let mut start = 0;
+    let mut total = 0;
+    for i in 0..end {
+        let c = byte_at(data, i);
+        if c == 9 {
+            if column == list_len(active) {
+                push(active, list_len(columns));
+                push(columns, _Column(width, 0));
+            }
+            let id = active[column];
+            let prev = columns[id];
+            let used = cell_width(data, start, i);
+            let next = if used > prev.width { used } else { prev.width };
+            total += next - used + padding + (next - prev.width) * prev.rows;
+            columns[id] = _Column(next, prev.rows + 1);
+            column += 1;
+            start = i + 1;
+        } else {
+            total += 1;
+            if c == 10 {
+                list_truncate(active, column);
+                start = i + 1;
+                column = 0;
+            }
+        }
+        if total > limit { return err(overflow); }
+    }
+    if list_len(columns) == 0 {
+        if end == size { return ok(data); }
+        return ok(data[0..end]);
+    }
+
+    // Replay the same runs in creation order. Keep one index per active
+    // column so tall tables do not need a list of every individual cell.
+    let mut out = spaces(total);
+    let mut next = 0;
+    let mut pos = 0;
+    list_truncate(active, 0);
+    start = 0;
+    column = 0;
+    for i in 0..end {
+        let c = byte_at(data, i);
+        if c == 9 {
+            if column == list_len(active) {
+                push(active, next);
+                next += 1;
+            }
+            pos += columns[active[column]].width - cell_width(data, start, i) + padding;
+            column += 1;
+            start = i + 1;
+        } else {
+            out[pos] = c;
+            pos += 1;
+            if c == 10 {
+                list_truncate(active, column);
+                start = i + 1;
+                column = 0;
+            }
+        }
+    }
+    ok(out)
 }

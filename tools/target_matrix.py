@@ -6,7 +6,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from docs_api import ROOT, collect, modules
+from docs_api import ROOT, collect, modules, rustv_exports
 
 FILE = ROOT / "bootstrap/capabilities.api"
 TARGETS = ("full", "portable", "sync", "web", "playground")
@@ -87,7 +87,8 @@ def generate(api, worker):
     # These modules expose a strict subset of their native exports.
     client = exports("stdlib/modules/http.rs") | exports("stdlib/modules/http_client.rs")
     seeded = exports("stdlib/modules/seeded.rs")
-    csv = exports("stdlib/modules/csv_format.rs") | exports("stdlib/modules/csv_typed.rs") | {"row"}
+    csv = exports("stdlib/modules/csv_format.rs") | exports("stdlib/modules/csv_typed.rs")
+    csv.update(name for name, *_ in rustv_exports(ROOT / "core/csv.rv"))
     console = {"read_line", "write_text", "write_line", "stdin_terminal", "stdout_terminal", "stderr_terminal"}
     table = {"table", "accumulate", "merge", "describe", "histograms", "ranked"}
     snapshots = {"json.read_zstd", "json.store_zstd"}

@@ -217,12 +217,6 @@ pub mod csv {
         })
     }
     use super::*;
-    #[allow(unused)]
-    mod writer {
-        use rustv_std::*;
-        include!(env!("RUSTV_CSV_RS"));
-    }
-    pub use writer::rv_row;
 }
 pub mod xml {
     use super::RvList;

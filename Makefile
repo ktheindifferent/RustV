@@ -269,7 +269,7 @@ docs-toolchain:
 
 WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,cli.rs color.rs csv_format.rs decimal.rs docopt.rs hash.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_draw.rs sdl_index.rs sdl_pixels.rs sdl_stamp.rs stats.rs stats_series.rs storage.rs toml.rs toml_document.rs uuid.rs) bootstrap/texture.rs
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs byte_runs.rs byte_segments.rs ip.rs) build/grid.rs
-WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/toml.rs
+WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/csv.rs build/toml.rs
 build/light_pass.rs: core/light_pass.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
 
@@ -796,6 +796,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/digests.py
 	python3 tests/data.py
 	python3 tests/csv_index.py
+	python3 tests/csv_tabs.py
 	python3 tests/terminal.py
 	python3 tests/terminal_colors.py
 	python3 tests/terminal_detection.py

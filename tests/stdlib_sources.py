@@ -29,7 +29,7 @@ def main():
     assert {"bytes.find", "bytes.rfind", "bytes.find_byte", "bytes.histogram",
             "bytes.split_once", "bytes.rsplit_once", "bytes.contains_window"} <= set(functions["bytes"]["rustv"])
     assert "bytes.SplitPair" not in {item["name"] for item in api}
-    assert "csv.row" in functions["csv"]["rustv"]
+    assert {"csv.row", "csv.align_tabs"} <= set(functions["csv"]["rustv"])
     assert "csv.open" in functions["csv"]["other"]
     assert functions["glob"]["rustv"] == ["glob.matches_segments", "glob.paths"]
     assert len(functions["ids"]["rustv"]) == 21 and not functions["ids"]["other"]

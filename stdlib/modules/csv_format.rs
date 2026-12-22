@@ -3,7 +3,6 @@
 //! arbitrary bytes. Decoding a field as text is an explicit client decision.
 use ::csv::{ByteRecord, QuoteStyle, ReaderBuilder, Terminator, WriterBuilder};
 use rustv_std::RvList;
-use std::io::{self, Write};
 use std::sync::Arc;
 
 pub(crate) type Row = RvList<Arc<[u8]>>;
@@ -120,29 +119,30 @@ pub async fn rv_encode_rows(rows: Rows, dialect: Dialect) -> Result<Arc<[u8]>, S
     Ok(writer.into_inner().map_err(|e| e.to_string())?.into())
 }
 
-// Turn elastic tab stops into a byte string while limiting expansion.
-// A single wide column must not be able to allocate gigabytes of padding.
-struct Limited(Vec<u8>);
-impl Write for Limited {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > 64 * 1024 * 1024 - self.0.len() {
-            return Err(io::Error::other("aligned output exceeds 64 MiB"));
-        }
-        self.0.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
+#[allow(unused, nonstandard_style)]
+pub(crate) mod writer {
+    use crate as rustv_modules;
+    #[cfg(target_family = "wasm")]
+    use crate::*;
+    #[cfg(not(target_family = "wasm"))]
+    use rustv_std::prelude::*;
 
-pub async fn rv_align_tabs(data: Arc<[u8]>, width: u64, padding: u64) -> Result<Arc<[u8]>, String> {
-    if width > 65536 || padding > 65536 {
-        return Err("column width or padding exceeds 65536".into());
+    mod host {
+        use std::sync::Arc;
+        use unicode_width::UnicodeWidthChar;
+
+        pub(super) async fn rv_cell_width(data: Arc<[u8]>, start: u64, end: u64) -> u64 {
+            let cell = &data[start as usize..end as usize];
+            match std::str::from_utf8(cell) {
+                Ok(text) => text.chars().map(|c| c.width().unwrap_or(0) as u64).sum(),
+                Err(_) => cell.len() as u64,
+            }
+        }
+
+        pub(super) async fn rv_spaces(count: u64) -> Arc<[u8]> {
+            vec![b' '; count as usize].into()
+        }
     }
-    let mut writer = tabwriter::TabWriter::new(Limited(Vec::new()))
-        .minwidth(width as usize)
-        .padding(padding as usize);
-    writer.write_all(&data).map_err(|e| e.to_string())?;
-    Ok(writer.into_inner().map_err(|e| e.to_string())?.0.into())
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/csv.rs"));
 }
+pub use writer::{rv_align_tabs, rv_row};
