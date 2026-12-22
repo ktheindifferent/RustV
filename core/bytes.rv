@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The host owns the buffer. Byte access and slicing are language operations.
+use std math;
+
+host fn length(bytes data) -> int;
+
+// One high bit per matching byte, with no borrow between adjacent lanes.
+// Mask before adding so that no lane can carry into its neighbor.
+fn _lanes(int word, int repeated) -> int {
+    let low = 0x7f7f7f7f7f7f7f7f;
+    let different = word ^ repeated;
+    ~(((different & low) + low) | different | low)
+}
+
+fn _word(int at, fn(int) -> int read) -> int {
+    read(at) | (read(at+1) << 8) | (read(at+2) << 16) | (read(at+3) << 24) |
+        (read(at+4) << 32) | (read(at+5) << 40) | (read(at+6) << 48) | (read(at+7) << 56)
+}
+
+// Skip complete groups with no possible hit. The caller checks the short tail.
+fn _skip(int start, int end, int repeated, fn(int) -> int word) -> int {
+    let mut i = start;
+    while end - i >= 32 {
+        let a = _lanes(word(i), repeated);
+        let b = _lanes(word(i+8), repeated);
+        let c = _lanes(word(i+16), repeated);
+        let d = _lanes(word(i+24), repeated);
+        if (a | b | c | d) != 0 {
+            if a != 0 { return i + math.trailing_zeros(a) / 8; }
+            if b != 0 { return i + 8 + math.trailing_zeros(b) / 8; }
+            if c != 0 { return i + 16 + math.trailing_zeros(c) / 8; }
+            return i + 24 + math.trailing_zeros(d) / 8;
+        }
+        i += 32;
+    }
+    while end - i >= 8 {
+        let lanes = _lanes(word(i), repeated);
+        if lanes != 0 { return i + math.trailing_zeros(lanes) / 8; }
+        i += 8;
+    }
+    i
+}
+
+fn _locate(bytes data, int start, int byte, bool equal) -> option<int> {
+    let size = length(data);
+    if byte > 255 || start >= size { return none(); }
+    let repeated = byte * 0x0101010101010101;
+    let mut offset = start;
+    if equal {
+        offset = _skip(start, size, repeated, |i| _word(i, |j| byte_at(data, j)));
+    } else {
+        while size - offset >= 8 {
+            let word = _word(offset, |i| byte_at(data, i));
+            if word != repeated { return some(offset + math.trailing_zeros(word ^ repeated) / 8); }
+            offset += 8;
+        }
+    }
+    for i in offset..size {
+        if (byte_at(data, i) == byte) == equal { return some(i); }
+    }
+    none()
+}
+
+fn find_byte(bytes data, int start, int byte) -> option<int> {
+    _locate(data, start, byte, true)
+}
+
+fn find_not(bytes data, int start, int byte) -> option<int> {
+    _locate(data, start, byte, false)
+}
+
+fn contains(bytes value, int byte) -> bool {
+    is_some(find_byte(value, 0, byte))
+}
+
+// Two-way substring search. Compute the maximal suffix in both alphabet
+// orders. The later cut separates the two halves for the matching pass.
+// Indices point at the first byte of a suffix, avoiding a -1 sentinel.
+fn _suffix(int width, fn(int) -> int letter, bool ascending) -> (int, int) {
+    let mut cut = 0;
+    let mut candidate = 1;
+    let mut offset = 0;
+    let mut period = 1;
+    while candidate + offset < width {
+        let a = letter(cut + offset);
+        let b = letter(candidate + offset);
+        if a == b {
+            offset += 1;
+            if offset == period {
+                offset = 0;
+                candidate += period;
+            }
+        } else if (b < a) == ascending {
+            candidate += offset + 1;
+            offset = 0;
+            period = candidate - cut;
+        } else {
+            cut = candidate;
+            candidate += 1;
+            offset = 0;
+            period = 1;
+        }
+    }
+    (cut, period)
+}
+
+struct _Pattern(int width, int cut, int shift, int overlap, int mask);
+
+fn _prepare(int width, fn(int) -> int letter) -> _Pattern {
+    if width < 2 { return _Pattern(width, 0, 1, 0, 0); }
+    let a = _suffix(width, letter, true);
+    let b = _suffix(width, letter, false);
+    let pair = if a.0 > b.0 { a } else { b };
+    let cut = pair.0;
+    let period = pair.1;
+    let mut mask = 0;
+    for i in 0..width {
+        mask |= 1 << (letter(i) & 63);
+    }
+    // Only a period shared by both halves permits retaining matched bytes.
+    let mut i = 0;
+    while i < cut && period + i < width && letter(i) == letter(period + i) {
+        i += 1;
+    }
+    if i == cut { return _Pattern(width, cut, period, width - period, mask); }
+    let shift = if cut > width - cut { cut } else { width - cut + 1 };
+    _Pattern(width, cut, shift, 0, mask)
+}
+
+// The same plan is reusable across borrowed file blocks. Reversing the
+// data and pattern readers finds the last match without copying buffers.
+fn _scan(_Pattern plan, int size, fn(int) -> int read, fn(int) -> int word,
+         fn(int) -> int letter) -> option<int> {
+    let width = plan.width;
+    if width == 0 { return some(0); }
+    if width > size { return none(); }
+    let key = letter(width - 1);
+    let repeated = key * 0x0101010101010101;
+    if width == 1 {
+        let at = _skip(0, size, repeated, word);
+        for i in at..size {
+            if read(i) == key { return some(i); }
+        }
+        return none();
+    }
+    let mut start = 0;
+    let mut known = 0;
+    let mut filter = true;
+    while start <= size - width {
+        if filter && known == 0 {
+            let last = _skip(start + width - 1, size, repeated, word);
+            let next = last - (width - 1);
+            // Give the linear matcher full control on frequent final bytes.
+            if next - start < 8 { filter = false; }
+            start = next;
+            if start > size - width { break; }
+        }
+        // A missing low-six-bit value rules out every window containing it.
+        let last = read(start + width - 1);
+        if (plan.mask & (1 << (last & 63))) == 0 {
+            start += width;
+            known = 0;
+            continue;
+        }
+        let mut right = if known > plan.cut { known } else { plan.cut };
+        while right < width && letter(right) == read(start + right) { right += 1; }
+        if right < width {
+            start += right - plan.cut + 1;
+            known = 0;
+            continue;
+        }
+        let mut left = plan.cut;
+        while left > known && letter(left - 1) == read(start + left - 1) { left -= 1; }
+        if left <= known { return some(start); }
+        start += plan.shift;
+        known = plan.overlap;
+    }
+    none()
+}
+
+fn find(bytes value, bytes needle) -> option<int> {
+    let size = length(value);
+    let width = length(needle);
+    if width > size { return none(); }
+    let plan = _prepare(width, |i| byte_at(needle, i));
+    _scan(plan, size, |i| byte_at(value, i),
+          |i| _word(i, |j| byte_at(value, j)), |i| byte_at(needle, i))
+}
+
+fn rfind(bytes value, bytes needle) -> option<int> {
+    let size = length(value);
+    let width = length(needle);
+    if width > size { return none(); }
+    let plan = _prepare(width, |i| { let at = width - 1 - i; byte_at(needle, at) });
+    let at = _scan(plan, size, |i| { let at = size - 1 - i; byte_at(value, at) },
+                  |i| _word(i, |j| { let at = size - 1 - j; byte_at(value, at) }),
+                  |i| { let at = width - 1 - i; byte_at(needle, at) })?;
+    some(size - width - at)
+}
+
+eq struct SplitPair(bytes first, bytes second);
+
+fn split_once(bytes value, bytes separator) -> option<SplitPair> {
+    let at = find(value, separator)?;
+    some(SplitPair(value[0..at], value[at + length(separator)..]))
+}
+
+fn rsplit_once(bytes value, bytes separator) -> option<SplitPair> {
+    let at = rfind(value, separator)?;
+    some(SplitPair(value[0..at], value[at + length(separator)..]))
+}
+
+fn _matches(bytes value, int start, bytes part) -> bool {
+    for i in 0..length(part) {
+        let at = start + i;
+        if byte_at(value, at) != byte_at(part, i) { return false; }
+    }
+    true
+}
+
+fn starts_with(bytes value, bytes prefix) -> bool {
+    length(prefix) <= length(value) && _matches(value, 0, prefix)
+}
+
+fn ends_with(bytes value, bytes suffix) -> bool {
+    let n = length(value);
+    let m = length(suffix);
+    m <= n && _matches(value, n - m, suffix)
+}
+
+fn strip_prefix(bytes value, bytes prefix) -> option<bytes> {
+    if length(prefix) == 0 { return some(value); }
+    if !starts_with(value, prefix) { return none(); }
+    some(value[length(prefix)..])
+}
+
+fn strip_suffix(bytes value, bytes suffix) -> option<bytes> {
+    if length(suffix) == 0 { return some(value); }
+    if !ends_with(value, suffix) { return none(); }
+    some(value[0..length(value) - length(suffix)])
+}
+
+host fn check_width(int width) -> unit;
+
+fn contains_window(bytes value, int width, bytes needle) -> bool {
+    check_width(width);
+    width == length(needle) && is_some(find(value, needle))
+}
+
+fn _in_set(bytes value, bytes set, bool all) -> bool {
+    let mut member = array[false; 256];
+    for i in 0..length(set) { member[byte_at(set, i)] = true; }
+    for i in 0..length(value) {
+        if member[byte_at(value, i)] != all { return !all; }
+    }
+    all
+}
+
+fn contains_any(bytes value, bytes set) -> bool { _in_set(value, set, false) }
+fn all_in_set(bytes value, bytes set) -> bool { _in_set(value, set, true) }
+
+fn option_in_set(option<int> value, bytes set) -> bool {
+    let some(byte) = value else { return false; };
+    contains(set, byte)
+}
+
+fn histogram(bytes value) -> list<int> {
+    let mut counts = array[0; 256];
+    for i in 0..length(value) { counts[byte_at(value, i)] += 1; }
+    [for count in counts { count }]
+}

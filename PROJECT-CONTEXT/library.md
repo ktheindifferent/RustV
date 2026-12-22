@@ -165,13 +165,18 @@ Keep the call arities and callback slots in `bootstrap/operations.rs` aligned wi
 
 ## Embedded byte buffers
 
-[The synchronous backend](../bootstrap/synchronous.rs) includes
-`stdlib/modules/bytes.rs`, its iterator and run modules only on a bytes
-import. Embedded hosts need no Cargo dependencies. The compiler uses
-[standalone search](../bootstrap/byte_search.rs) for the operations that
-call memchr in runtime builds. Preserve empty-needle offsets, overlapping
-matches and linear work for long delimiters. Keep compiler inputs in
-`Makefile` current when editing the inlined sources.
+[The synchronous backend](../bootstrap/synchronous.rs) compiles
+[`core/bytes.rv`](../core/bytes.rv) when a program or library imports
+`bytes`. It supplies the storage and iterator operations from
+`stdlib/modules/bytes.rs`, `byte_runs.rs` and `byte_segments.rs`.
+Keep those files in `COMPILER_SOURCES`. The inline module supplies
+`SplitPair` as an alias of the generated record. It has value equality
+and remains a read-only result.
+
+[Native and browser adapters](../stdlib/modules/byte_search.rs) include
+the same RustV operations from `build/bytes.rs`. Keep empty-needle
+offsets, overlapping matches and linear work for long delimiters.
+See [the migration notes](migration.md#byte-search) for file reads.
 
 Run `make build/rustv2 && python3 tests/synchronous.py` for Rust 2018,
 2021 and 2024 callbacks and `python3 tests/portable_host.py SDK` for a

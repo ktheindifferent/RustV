@@ -36,7 +36,7 @@ COMPILER_SOURCES += core/geo.rv core/pcm.rv stdlib/modules/geo_types.rs stdlib/m
 COMPILER_SOURCES += core/resample.rv stdlib/modules/resample_types.rs
 COMPILER_SOURCES += stdlib/modules/seeded.rs
 COMPILER_SOURCES += core/url.rv
-COMPILER_SOURCES += bootstrap/byte_search.rs stdlib/modules/bytes.rs stdlib/modules/byte_runs.rs stdlib/modules/byte_segments.rs
+COMPILER_SOURCES += core/bytes.rv stdlib/modules/bytes.rs stdlib/modules/byte_runs.rs stdlib/modules/byte_segments.rs
 COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs bootstrap/lengths.rs bootstrap/record_rules.rs
 COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/error.rs stdlib/modules/option_values.rs stdlib/modules/result_values.rs core/option.rv core/result.rv
 COMPILER_SOURCES += bootstrap/starters.rs bootstrap/exercises.rs $(wildcard examples/lantern/*.rv examples/lantern/*.json)
@@ -173,6 +173,9 @@ DIGEST_SOURCES := core/digest_blocks.rv core/sha1.rv core/sha1_api.rv core/uuid_
 build/digests.rs: $(DIGEST_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(DIGEST_SOURCES))
 
+build/bytes.rs: core/bytes.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync $<)
+
 build/checksum.rs: core/checksum.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
 
@@ -204,7 +207,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-$(SDK_ARTIFACTS) &: $(SDK_INPUTS) build/sdl_slices.rs build/checksum.rs build/digests.rs build/table_summary.rs $(NATIVE_CORE) $(CORE_MODULES) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+$(SDK_ARTIFACTS) &: $(SDK_INPUTS) build/sdl_slices.rs build/bytes.rs build/checksum.rs build/digests.rs build/table_summary.rs $(NATIVE_CORE) $(CORE_MODULES) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
 	trap 'rm -f "$$started"' EXIT; \
 	python3 tools/build_std.py; \
@@ -287,7 +290,7 @@ build/librustv_visual_check.rmeta build/librustv_visual_check.rlib &: tools/lant
 build/lantern_art.rs: core/lantern_art.rv core/lantern_math.rv core/lantern_burst.rv core/lantern_sparks.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^))
 
-build/rustv-frontend.wasm: $(COMPILER_SOURCES) $(STAGE1) $(WEB_SDK_SOURCES) build/lantern_art.rs build/sdl_slices.rs build/checksum.rs build/digests.rs build/vendor.toml tools/build_web_frontend.py
+build/rustv-frontend.wasm: $(COMPILER_SOURCES) $(STAGE1) $(WEB_SDK_SOURCES) build/lantern_art.rs build/sdl_slices.rs build/bytes.rs build/checksum.rs build/digests.rs build/vendor.toml tools/build_web_frontend.py
 	python3 tools/build_web_frontend.py
 
 docs: build/rustv-frontend.wasm build/rustv0
@@ -534,6 +537,10 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/light_pass.rs build/light_pass-stage2.rs
 	rustc --edition=2021 --test tests/light_pass.rs -o build/test-light-pass
 	build/test-light-pass
+	build/rustv2 emit-sync core/bytes.rv -o build/bytes-stage2.rs
+	cmp build/bytes.rs build/bytes-stage2.rs
+	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 -O --test tests/byte_search.rs -o build/test-byte-search
+	build/test-byte-search
 	build/rustv2 emit-sync --slices core/checksum.rv -o build/checksum-stage2.rs
 	cmp build/checksum.rs build/checksum-stage2.rs
 	build/rustv2 emit-sync $(DIGEST_SOURCES) -o build/digests-stage2.rs

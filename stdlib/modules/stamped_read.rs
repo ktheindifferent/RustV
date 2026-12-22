@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Snapshot-checked operations on regular files, each on one blocking worker.
 use super::{
+    bytes::finder,
     encoding::Sha256,
     file_stamp::{metadata_stamp, FileStamp},
     fs::{read_limited, regular_reader},
 };
-use memchr::memmem::Finder;
 use rustv_std::{prelude::TaskFuture, worker};
 use std::{
     fs::{self, File},
@@ -116,15 +116,15 @@ fn find(file: &mut File, size: u64, needle: &[u8]) -> io::Result<Option<u64>> {
         .try_reserve_exact(capacity)
         .map_err(io::Error::other)?;
     buffer.resize(capacity, 0);
-    let finder = Finder::new(needle);
+    let search = finder(needle);
     let mut offset = 0;
     let mut carry = 0;
     while offset < size {
         let next = (size - offset).min(block as u64) as usize;
         let end = carry + next;
         file.read_exact(&mut buffer[carry..end])?;
-        if let Some(index) = finder.find(&buffer[..end]) {
-            return Ok(Some(offset - carry as u64 + index as u64));
+        if let Some(index) = search(&buffer[..end]) {
+            return Ok(Some(offset - carry as u64 + index));
         }
         offset += next as u64;
         if offset < size {

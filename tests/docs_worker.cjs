@@ -40,6 +40,10 @@ const run = (source, args = [], stdin = "") => execute({binary, source, args, st
     assert.equal(checked.stdout, "ab00ff\nAB00FF\nffffffffffffffff\nqwD/\nab00ff\n", checked.error || checked.stderr);
 }
 {
+    const checked = run(fs.readFileSync(path.join(__dirname, "byte_search.rv"), "utf8"));
+    assert.equal(checked.status, 0, checked.error || checked.stderr);
+}
+{
     const checked = run(fs.readFileSync(path.join(__dirname, "interpolation.rv"), "utf8"));
     assert.equal(checked.stdout, "mark 2\nmark 3\n{雪} 8/9 4 6\n", checked.error || checked.stderr);
 }

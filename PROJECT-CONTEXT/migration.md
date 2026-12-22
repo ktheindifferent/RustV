@@ -36,6 +36,25 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 - `core/uuid.rv` implements UUID text, bytes, namespaces and timestamps. Compile it with `core/uuid_native.rv` and `core/uuid_clock.rv` for the process-local clock and random generators. Only a shared slot and the call to the synchronous RustV name digest cross the host adapter. The [RFC 9562 layouts](https://www.rfc-editor.org/rfc/rfc9562.html#section-5) use the existing SHA-1 implementation and a private [RFC 1321](https://www.rfc-editor.org/rfc/rfc1321.html#section-3) digest for UUIDv3 in `core/uuid_digest.rv`. Keep the last-group error length including wrappers for compatibility. Check `python3 tests/uuid_values.py` against current stages or pass the 0.0.9 compiler path. Build `core/uuid_clock.rv tests/uuid_clock.rv` together for rollback and rollover. `tests/identifiers.rv` exercises shared generation across eight workers.
 - For generated standard modules keep non-API helpers prefixed with `_` and re-export the public functions explicitly from the enclosing Rust module. The API extractor in `tools/docs_api.py` skips these helpers. Verify the complete signature tables with `python3 tools/standard_signatures.py`. Update the generation lists in both `Makefile` and `tools/build_portable_sdk.py`.
 
+### Byte search
+
+`core/bytes.rv` uses two-way substring search with constant extra space.
+It checks eight possible end bytes per word and falls back to the linear
+matcher for frequent candidates. Keep the high-bit tests independent
+across lanes and never load an incomplete word. `stdlib/modules/stamped_read.rs`
+prepares a pattern once per file and carries enough bytes across reads.
+The reversed readers handle the last match without reversing either buffer.
+Transitive dependencies still use the mirrored `memchr` package.
+
+`make check-bootstrap` checks the generated module with
+`tests/byte_search.rs`, including the read bound for repetitive data.
+`python3 tests/standard.py` covers native programs and stamped searches.
+Compare warm files with
+`python3 tools/bench_byte_search.py /path/to/0.0.9/rustv build/rustv1 --rounds 7`.
+On Linux x86-64 the median times for 32 MiB were 11, 10, 10 and 12 ms
+for one byte, two bytes, a split text delimiter and a miss. The matching
+0.0.9 measurements were 4, 5, 6 and 5 ms. The probe checks each offset.
+
 ### File digests
 
 `core/sha1.rv` and `core/sha256.rv` share the block and length code in

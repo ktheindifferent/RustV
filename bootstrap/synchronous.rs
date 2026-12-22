@@ -113,7 +113,10 @@ fn bytes_module() -> String {
     let mut module = include_str!("../stdlib/modules/bytes.rs")
         .replace("\r\n", "\n")
         .replace("rustv_std::", "super::super::")
-        .replace("memchr::memmem::", "search::");
+        .replace(
+            "#[path = \"byte_search.rs\"]\nmod search;\npub use search::*;",
+            "pub type SplitPair = rv_SplitPair;",
+        );
     for (name, source) in [
         ("runs", include_str!("../stdlib/modules/byte_runs.rs")),
         ("segments", include_str!("../stdlib/modules/byte_segments.rs")),
@@ -124,8 +127,7 @@ fn bytes_module() -> String {
             &format!("mod {name} {{\n{nested}\nuse std::convert::TryFrom as _;\n}}"),
         );
     }
-    let search = include_str!("byte_search.rs");
-    format!("mod search {{\n{search}\n}}\nuse std::convert::TryFrom as _;\n{module}")
+    format!("use std::convert::TryFrom as _;\n{module}")
         .replace("pub async fn ", "pub fn ")
         .replace(".await", "")
 }
@@ -142,7 +144,7 @@ fn synchronous_values(source: &str) -> String {
 macro_rules! embedded_modules {
     ($($name:literal => $types:expr),* $(,)?) => {
         pub(super) fn supports(name: &str) -> bool {
-            matches!(name, "bytes" | "error" | "math" | "random" | "seq" | "text" $(| $name)*)
+            matches!(name, "error" | "math" | "random" | "seq" | "text" $(| $name)*)
         }
 
         const EMBEDDED: &[(&str, &str, &str)] = &[
@@ -157,6 +159,7 @@ embedded_modules! {
     "geo" => include_str!("../stdlib/modules/geo_types.rs"),
     "graph" => include_str!("../stdlib/modules/graph_types.rs"),
     "grid" => include_str!("../stdlib/modules/grid_types.rs"),
+    "bytes" => "",
     "binary" => include_str!("../stdlib/modules/binary_types.rs"),
     "collections" => include_str!("../stdlib/modules/collections_types.rs"),
     "history" => include_str!("../stdlib/modules/history_types.rs"),
@@ -307,11 +310,6 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
     if text || bytes {
         code.push_str("use super::RvList;\n");
     }
-    if bytes {
-        code.push_str("pub mod bytes {\n");
-        code.push_str(&bytes_module());
-        code.push_str("\n}\n");
-    }
     if text {
         code.push_str("pub mod text {\n");
         code.push_str(&text_module());
@@ -331,6 +329,8 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
             if name == "stats" {
                 code.push_str("pub type Line = rv_Line;\n");
             }
+        } else if name == "bytes" {
+            code.push_str(&bytes_module());
         } else if name == "iter" {
             code.push_str(&synchronous_values(types));
         } else {
