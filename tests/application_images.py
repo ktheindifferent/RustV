@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Check all native image readers on every build host without loading foreign code."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 from module_examples import ROOT, STAGES, SUFFIX
 
@@ -101,7 +103,8 @@ def check(driver, work):
 
     tool = work / ("dependencies" + SUFFIX)
     subprocess.run([driver, "build", ROOT / "tools/application_image.rv",
-                    ROOT / "tools/application_dependencies.rv", "-o", tool], check=True, timeout=180)
+                    ROOT / "tools/application_dependencies.rv", ROOT / "core/zip_layout.rv",
+                    ROOT / "tools/application_archive.rv", "-o", tool], check=True, timeout=180)
     manifest = work / "plan.json"
     inputs = dict(entry="station.exe", program=str(work / "pe"), platform="windows",
                   architecture="x86_64", runtime=False, extra=[], packages=["station"],
@@ -136,9 +139,40 @@ def check(driver, work):
     (work / "elf").write_bytes(bad)
     plan("unsupported ELF runtime search path")
 
+    root = work / "contents"
+    root.mkdir(exist_ok=True)
+    (root / "data").mkdir(exist_ok=True)
+    payload = {"data/雪.txt": b"\0\xff\n", "empty": b"", "station": b"application"}
+    for name, data in payload.items():
+        (root / name).write_bytes(data)
+    files = dict(files=list(payload), executable=["station"])
+    manifest.write_text(json.dumps(files), encoding="utf-8")
+    sums = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n"
+                   for name, data in payload.items()).encode()
+    payload["SHA256SUMS"] = sums
+    subprocess.run([tool, manifest, root], check=True, timeout=30)
+    assert (root / "SHA256SUMS").read_bytes() == sums
+    archives = [work / "a.zip", work / "b.zip"]
+    for output in archives:
+        subprocess.run([tool, manifest, root, output], check=True, timeout=30)
+    assert archives[0].read_bytes() == archives[1].read_bytes()
+    with zipfile.ZipFile(archives[0]) as archive:
+        assert archive.namelist() == list(payload)
+        for member in archive.infolist():
+            assert archive.read(member) == payload[member.filename]
+            assert member.date_time == (1980, 1, 1, 0, 0, 0)
+            assert member.external_attr >> 16 == (0o100755 if member.filename == "station" else 0o100644)
+    for name in ("../main.rv", "Station", "SHA256SUMS"):
+        invalid = dict(files=[*files["files"], name], executable=[])
+        manifest.write_text(json.dumps(invalid), encoding="utf-8")
+        result = subprocess.run([tool, manifest, root, work / "bad.zip"],
+                                text=True, capture_output=True, timeout=30)
+        assert result.returncode and "invalid or duplicate" in result.stderr
+        assert not (work / "bad.zip").exists()
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="RustV image ") as tmp:
         for driver in STAGES:
             check(driver, Path(tmp))
-    print("Read native, ELF, Mach-O and PE imports, loader paths and delayed loads")
+    print("Native import readers, dependency reports, deterministic ZIPs and file modes passed")

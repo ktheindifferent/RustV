@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// ZIP32 records with UTF-8 names, deterministic timestamps and Unix
+// permissions. Reject truncation instead of writing an invalid offset.
+use std binary;
+use std bytes as buf;
+
+struct ZipEntry(bytes name, int method, int check, int stored, int size, int offset, bool executable);
+
+fn zip_field(int value, int width) -> result<bytes> {
+    let ok(data) = binary.pack_uint(value, width, true) else { return err("ZIP field overflow"); };
+    ok(data)
+}
+
+fn zip_header(ZipEntry entry, bool directory) -> result<bytes> {
+    let local = if directory { hex"504b01021403" } else { hex"504b0304" };
+    let mut pieces = [local, hex"14000008", zip_field(entry.method, 2)?, hex"00002100",
+        zip_field(entry.check, 4)?, zip_field(entry.stored, 4)?, zip_field(entry.size, 4)?,
+        zip_field(buf.len(entry.name), 2)?, hex"0000"];
+    if directory {
+        push(pieces, hex"000000000000");
+        let mode = if entry.executable { 0x81ed } else { 0x81a4 };
+        push(pieces, zip_field(mode << 16, 4)?);
+        push(pieces, zip_field(entry.offset, 4)?);
+    }
+    push(pieces, entry.name);
+    ok(buf.join(pieces, b""))
+}
+
+fn zip_end(int count, int length, int offset) -> result<bytes> {
+    let files = zip_field(count, 2)?;
+    ok(buf.join([hex"504b050600000000", files, files, zip_field(length, 4)?,
+                 zip_field(offset, 4)?, hex"0000"], b""))
+}

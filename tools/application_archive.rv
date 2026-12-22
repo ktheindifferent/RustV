@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Write members in path order, holding only one payload and the central
+// directory in memory. A directory build gets exactly the same checksums.
+use std bytes as buf;
+use std encoding;
+use std fs;
+use std hash;
+use std io;
+use std json;
+use std text as strings;
+
+json struct Contents(list<text> files, list<text> executable);
+
+fn write_member(io.Writer out, text name, bytes data, int offset, bool executable) -> result<(bytes, int)> {
+    let n = buf.len(data);
+    let info = ZipEntry(encoding.bytes(name), 0, hash.crc32(data), n, n, offset, executable);
+    let header = zip_header(info, false)?;
+    io.write(out, header)?;
+    io.write(out, data)?;
+    ok((zip_header(info, true)?, offset + buf.len(header) + n))
+}
+
+fn portable_member(text name) -> bool {
+    if strings.contains_any(name, [0, 10, 13, 58, 92]) { return false; }
+    for part in text_split(name, "/") {
+        if part == "" || part == "." || part == ".." { return false; }
+    }
+    true
+}
+
+fn package_files(Contents contents, path root, option<io.Writer> archive) -> result<unit> {
+    if list_len(contents.files) >= 4096 { return err("application exceeds 4096 files"); }
+    let mut seen = set_from(["sha256sums"]);
+    let mut sums = "";
+    let mut directory = list<bytes>();
+    let mut offset = 0;
+    let mut available = 2147483648;
+    for name in contents.files {
+        if !portable_member(name) || !set_insert(seen, strings.lower(name)) {
+            return err("invalid or duplicate application file " + name);
+        }
+        let limit = if available < 536870912 { available } else { 536870912 };
+        let data = fs.read_bounded(fs.join(root, name), limit)?;
+        available -= buf.len(data);
+        text_append(sums, encoding.sha256(data) + "  " + name + "\n");
+        if let some(out) = archive {
+            let (record, next) = write_member(out, name, data, offset, list_contains(contents.executable, name))?;
+            push(directory, record);
+            offset = next;
+        }
+    }
+    let checks = encoding.bytes(sums);
+    if let some(out) = archive {
+        let (record, end) = write_member(out, "SHA256SUMS", checks, offset, false)?;
+        push(directory, record);
+        let listing = buf.join(directory, b"");
+        io.write(out, listing)?;
+        io.write(out, zip_end(list_len(directory), buf.len(listing), end)?)?;
+        return io.commit(out);
+    }
+    let target = io.stage(fs.join(root, "SHA256SUMS"))?;
+    io.write(target, checks)?;
+    io.commit(target)
+}
+
+fn main() -> result<unit> {
+    let inputs = args();
+    let count = list_len(inputs);
+    if count == 1 { return inspect_application(inputs[0]); }
+    if count < 2 || count > 3 { return err("expected application files, directory and optional ZIP"); }
+    let contents = json.decode::<Contents>(fs.read_text_bounded(inputs[0], 8388608)?)?;
+    let out = if count == 3 { some(io.stage(inputs[2])?) } else { none() };
+    package_files(contents, inputs[1], out)
+}
