@@ -43,6 +43,26 @@ with tempfile.TemporaryDirectory() as tmp:
         assert module.count("let suffix = String::as_str(RvList::element_ref(&p_labels,") == 2
     program(work, source, "11\n")
 
+    # Keep large literals on the heap. Square brackets inside a piece
+    # belong to the index expression and must not end the outer list.
+    joins = work / "joins.rv"
+    pieces = ", ".join(["words[0]"] * 64)
+    joins.write_text(f"""
+fn main() -> result<unit> {{
+    let words = ["x"];
+    let small = text_join([{pieces},], "",);
+    let big = text_join([{pieces}, words[0]], "");
+    if small + "x" != big {{ return err("join"); }}
+    ok(())
+}}
+""", encoding="utf-8")
+    for stage in STAGES:
+        subprocess.run([stage, "emit-module", joins, "-o", generated], check=True)
+        module = generated.read_text(encoding="utf-8")
+        assert module.count("String::as_str(RvList::element_ref(&p_words,") == 64
+        assert module.count("rv_text_join(") == 1
+    program(work, joins, "")
+
     text_bytes = ROOT / "tests/text_bytes.rv"
     for stage in STAGES:
         subprocess.run([stage, "emit-module", text_bytes, "-o", generated], check=True)

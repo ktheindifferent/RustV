@@ -40,6 +40,8 @@
 
 ### Changed
 
+- The compiler now decides in RustV when to borrow values for comparisons, indexing, text loops, joins, buffer and JSON reads. The independent Rust bootstrap retains the same rules.
+
 - Repeated [native project builds](docs/native-projects.md) check both the editable source and the generated Rust against the current importer before reusing a translation. `project import SOURCE -o PORT --keep-lowered` optionally saves the checked output for build tools.
 
 - All targets parse and format `url.ip` literals in RustV, including IPv4-mapped IPv6 addresses, canonical zero-run compression and network-order octets.

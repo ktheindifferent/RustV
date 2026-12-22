@@ -10,6 +10,7 @@ pub(super) struct Reads<'a> {
     pub graph: &'a Graph,
 }
 
+#[cfg(not(rv_scanner))]
 impl Reads<'_> {
     // Only a complete loop over immutable text can keep a borrow alive
     // across the body. A mutable source needs its original snapshot even
@@ -269,5 +270,58 @@ impl Reads<'_> {
             self.reference(key)?
         };
         Some(format!("RvRead::{target}({first},{second})"))
+    }
+}
+
+// Keep the Rust implementation available only in the independent seed.
+// Later stages supply resolved local bindings, types and literal spellings
+// to the same RustV code in the driver and browser frontend.
+#[cfg(rv_scanner)]
+use super::super::scanner::{self, rv_ReadOp as Op, rv_ReadToken as Token, RvList};
+
+#[cfg(rv_scanner)]
+pub(super) fn tokens(scope: &Scope, graph: Option<&Graph>, words: &[String]) -> RvList<Token> {
+    RvList::new(words.iter().enumerate().map(|(i, word)| {
+        let binding = scope.bindings.get(word);
+        let part = |offset: usize| words.get(i + offset).map(String::as_str);
+        let indexed = binding.is_some() && part(1) == Some("[") && graph.is_some_and(|graph| {
+            scope.bindings.ty(word).and_then(|id| graph.parts(*id)).is_some_and(|(name, _)| name == "list")
+        });
+        let number = i > 0 && words[i - 1] == "[" && part(1) == Some("]")
+            && word.as_bytes().first().is_some_and(u8::is_ascii_digit);
+        Token {
+            p_word: word.clone(),
+            p_place: if binding.is_some() { scope.place(word) } else { String::new() },
+            p_immutable: matches!(binding, Some(super::Binding::Immutable)),
+            p_indexed: indexed,
+            p_local: matches!(binding, Some(super::Binding::LocalList { .. })),
+            p_integer: if number { integer_literal(word, false).unwrap_or_default() } else { String::new() },
+        }
+    }).collect())
+}
+
+#[cfg(rv_scanner)]
+impl Reads<'_> {
+    fn source(&self, words: &[String]) -> RvList<Token> {
+        tokens(self.scope, Some(self.graph), words)
+    }
+
+    pub(super) fn text_loop(&self, target: &str, words: &[String]) -> Option<String> {
+        scanner::rv_read_text_loop(target.to_owned(), self.source(words))
+    }
+
+    pub(super) fn json_read(&self, op: &str, words: &[String], count: usize) -> Option<String> {
+        scanner::rv_read_json(op.to_owned(), self.source(words), count as u64)
+    }
+
+    pub(super) fn text_piece(&self, words: &[String]) -> Option<String> {
+        scanner::rv_read_text(self.source(words), 0, words.len() as u64)
+    }
+
+    pub(super) fn value_read(&self, target: &str, words: &[String], args: &[String]) -> Option<String> {
+        let op = scanner::rv_read_operation(target.to_owned(), args.len() as u64);
+        if matches!(op, Op::v_Pass) { return None; }
+        let argument = args.last().cloned().unwrap_or_default();
+        scanner::rv_read_value(op, target.to_owned(), self.source(words), argument)
     }
 }
