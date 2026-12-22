@@ -45,6 +45,16 @@ with tempfile.TemporaryDirectory() as directory:
     (work / "events.csv").write_bytes(data)
     (work / "empty.csv").write_bytes(b"")
     (work / "bad.csv").write_bytes(b"id,note\n1,ok\n2\n")
+    # Split a doubled quote and a backslash escape at 32 KiB boundaries.
+    boundary = b'id,note\r\n1,"' + b"x" * 32755 + b'""quoted\nend"\r\n'
+    second = len(boundary) - 1
+    boundary += b'2,"' + b"y" * 65518 + b'\\"tail"\r\n'
+    third = len(boundary) - 1
+    (work / "boundary.csv").write_bytes(boundary + b"3,last")
+    positions = packed(0, 8, second, third, 4)
+    (work / "boundary.idx").write_bytes(positions)
+    (work / "text.csv").write_bytes(b'one,two\n"hello\nworld",bye\r\nthree,foo\xff\nvalid,yes\nshort\n')
+    (work / "broken.csv").write_bytes(b"id,note\n1,ok\n2\n3,after\n")
     expected = packed(*offsets, len(offsets))
     (work / "previous.idx").write_bytes(expected)
     (work / "truncated.idx").write_bytes(b"abc")
@@ -59,5 +69,6 @@ with tempfile.TemporaryDirectory() as directory:
         assert (work / "current.idx").read_bytes() == expected
         assert (work / "raw.idx").read_bytes() == expected
         assert (work / "empty.idx").read_bytes() == packed(0)
+        assert (work / "generated.idx").read_bytes() == positions
         check_age(app, work)
 print("CSV offsets, header modes, timestamps, binary and multiline rows, invalid indexes and failed writes passed")

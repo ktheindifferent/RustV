@@ -132,6 +132,7 @@ def rustv_sources():
     """A target-specific part can add declarations to a public module."""
     for module in RUSTV_MODULES:
         yield module, ROOT / "core" / f"{module}.rv"
+    yield "csv", ROOT / "core/csv_file.rv"
     yield "color", ROOT / "core/color_spaces.rv"
     yield "color", ROOT / "core/color_gradient.rv"
     yield "color", ROOT / "core/color_distance.rv"

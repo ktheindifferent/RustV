@@ -184,39 +184,6 @@ pub mod csv {
     pub use super::csv_typed::*;
     pub use super::csv_format::*;
     pub use super::csv_stream::*;
-    pub type Reader = Arc<std::sync::Mutex<::csv::Reader<std::fs::File>>>;
-    pub fn rv_open(path: PathBuf) -> TaskFuture<Result<Reader, String>> {
-        Box::pin(async move { open_reader(path, false).await })
-    }
-    pub fn rv_open_flexible(path: PathBuf) -> TaskFuture<Result<Reader, String>> {
-        Box::pin(async move { open_reader(path, true).await })
-    }
-    async fn open_reader(path: PathBuf, flexible: bool) -> Result<Reader, String> {
-        worker(move || {
-            ::csv::ReaderBuilder::new()
-                .has_headers(false)
-                .flexible(flexible)
-                .from_path(path)
-                .map(|r| Arc::new(std::sync::Mutex::new(r)))
-                .map_err(|e| e.to_string())
-        })
-        .await
-    }
-    pub fn rv_next(reader: Reader) -> TaskFuture<Result<Option<RvList<String>>, String>> {
-        Box::pin(async move {
-            worker(move || {
-                let mut row = ::csv::StringRecord::new();
-                let found = reader
-                    .lock()
-                    .map_err(|_| "CSV reader unavailable")?
-                    .read_record(&mut row)
-                    .map_err(|e| e.to_string())?;
-                Ok(found.then(|| RvList::new(row.iter().map(str::to_owned).collect())))
-            })
-            .await
-        })
-    }
-    use super::*;
 }
 pub mod xml {
     use super::RvList;

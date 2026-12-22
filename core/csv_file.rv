@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The text readers expose the first physical row, including any header.
+use std csv;
+use std encoding;
+
+struct Reader(private csv.Input input);
+
+host fn open_text(path file, csv.Dialect dialect) -> result<csv.Input>;
+host fn next_fields(csv.Input input) -> result<option<(int, int, int, list<bytes>)>>;
+host fn valid_prefix(bytes field) -> int;
+
+fn _open(path file, bool flexible) -> result<Reader> {
+    let mut format = csv.dialect();
+    format.headers = false;
+    format.flexible = flexible;
+    ok(Reader(open_text(file, format)?))
+}
+
+fn open(path path) -> result<Reader> { _open(path, false) }
+
+fn open_flexible(path path) -> result<Reader> { _open(path, true) }
+
+fn next(Reader reader) -> result<option<list<text>>> {
+    let some((record, line, offset, fields)) = next_fields(reader.input)? else { return ok(none()); };
+    let mut cells = list<text>();
+    for raw in fields {
+        let ok(cell) = encoding.text(raw) else {
+            let field = list_len(cells);
+            let at = valid_prefix(raw);
+            return err(f"CSV parse error: record {record} (line {line}, field: {field}, byte: {offset}): " +
+                f"invalid utf-8: invalid UTF-8 in field {field} near byte index {at}");
+        };
+        push(cells, cell);
+    }
+    ok(some(cells))
+}

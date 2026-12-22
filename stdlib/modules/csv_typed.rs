@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Fixed-column records for native streams and in-memory WebAssembly programs.
-use crate::csv_format::{rv_dialect, Dialect};
-use ::csv::{
-    ByteRecord, DeserializeErrorKind, ErrorKind, QuoteStyle, ReaderBuilder, Terminator,
-    WriterBuilder,
-};
+use crate::csv_format::{codec, rv_dialect, Dialect};
+use ::csv::{ByteRecord, DeserializeErrorKind, ErrorKind, QuoteStyle, Terminator, WriterBuilder};
 use rustv_std::RvList;
 use serde::{de::DeserializeOwned, Serialize};
 use std::collections::HashSet;
@@ -17,22 +14,6 @@ fn byte(value: u64) -> Result<u8, String> {
 }
 
 impl Dialect {
-    pub(crate) fn reader(&self) -> Result<ReaderBuilder, String> {
-        let mut builder = ReaderBuilder::new();
-        builder
-            .has_headers(self.p_headers)
-            .flexible(self.p_flexible)
-            .delimiter(byte(self.p_delimiter)?)
-            .quote(byte(self.p_quote)?)
-            .quoting(self.p_quoting)
-            .double_quote(self.p_double_quote)
-            .escape(self.p_escape.map(byte).transpose()?);
-        if let Some(end) = self.p_record_end {
-            builder.terminator(Terminator::Any(byte(end)?));
-        }
-        Ok(builder)
-    }
-
     pub(crate) fn writer(&self) -> Result<WriterBuilder, String> {
         let style = match self.p_quote_style.as_str() {
             "necessary" => QuoteStyle::Necessary,
@@ -171,25 +152,33 @@ pub(crate) fn decode_record<T: Record + DeserializeOwned>(
 }
 
 fn decode<T: Record + DeserializeOwned + Clone>(
-    bytes: &[u8],
-    dialect: Dialect,
+    bytes: Arc<[u8]>,
+    mut dialect: Dialect,
 ) -> Result<RvList<T>, String> {
     // Check width after reading so diagnostics are consistent across
     // delimiters, including a flexible reader used with a fixed record.
-    let mut reader = dialect.reader()?.flexible(true).from_reader(bytes);
-    let header = if dialect.p_headers {
-        let labels = reader.byte_headers().map_err(|e| e.to_string())?;
-        check_header::<T>(labels)?;
-        Some(labels.clone())
+    dialect.p_flexible = true;
+    let headers = dialect.p_headers;
+    let format = codec::rv__input(dialect)?;
+    let mut reader = codec::rv__supply(codec::rv__decoder(format), bytes, true);
+    let header = if headers {
+        reader = codec::rv__scan(reader);
+        let labels = ByteRecord::from_iter(reader.p_fields.as_slice());
+        check_header::<T>(&labels)?;
+        Some(labels)
     } else {
         None
     };
-    let mut row = ByteRecord::new();
     let mut rows = Vec::new();
-    while reader
-        .read_byte_record(&mut row)
-        .map_err(|e| e.to_string())?
-    {
+    loop {
+        reader = codec::rv__scan(reader);
+        if !reader.p_ready {
+            break;
+        }
+        let mut row = ByteRecord::from_iter(reader.p_fields.as_slice());
+        let mut position = ::csv::Position::new();
+        position.set_record(reader.p_start.p_record);
+        row.set_position(Some(position));
         rows.push(decode_record(&row, header.as_ref())?);
     }
     Ok(RvList::new(rows))
@@ -198,14 +187,14 @@ fn decode<T: Record + DeserializeOwned + Clone>(
 pub async fn rv_decode<T: Record + DeserializeOwned + Clone>(
     text: String,
 ) -> Result<RvList<T>, String> {
-    decode(text.as_bytes(), rv_dialect().await)
+    decode(text.into_bytes().into(), rv_dialect().await)
 }
 
 pub async fn rv_decode_with<T: Record + DeserializeOwned + Clone>(
     data: Arc<[u8]>,
     dialect: Dialect,
 ) -> Result<RvList<T>, String> {
-    decode(&data, dialect)
+    decode(data, dialect)
 }
 
 pub(crate) fn write_header<T: Record, W: std::io::Write>(

@@ -58,7 +58,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("file_time", calendar, "emit-sync")
     for name in ("file_identity", "tree_walk"):
         translate(name, [ROOT / "core" / (name + ".rv")], "emit-sync")
-    for name in ("algorithms", "binary", "cli", "collections", "cuid", "docopt", "editing", "encoding", "geo", "glob", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "object_id", "option", "parallel", "pcm", "random", "random_native", "ranges",
+    for name in ("algorithms", "binary", "cli", "collections", "csv_file", "cuid", "docopt", "editing", "encoding", "geo", "glob", "graph", "grid", "history", "ids", "io", "iter", "matrix", "music", "numeric", "object_id", "option", "parallel", "pcm", "random", "random_native", "ranges",
                  "resample", "result", "seq", "stats", "stats_table", "streams", "task", "terminal", "test", "time", "toml", "tween", "unicode", "url", "uuid", "uuid_native"):
         sources = [ROOT / "core" / (name + ".rv")]
         if name == "cli":
@@ -74,7 +74,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         if name == "music":
             sources.append(ROOT / "core/notes.rv")
         translate(name, sources, "emit-module")
-    csv_sources = ("csv", "csv_input", "csv_output")
+    csv_sources = ("csv", "csv_cursor", "csv_input", "csv_output")
     translate("csv", [ROOT / f"core/{name}.rv" for name in csv_sources], "emit-sync", "--inline")
     digests = ("digest_blocks", "sha1", "sha1_api", "uuid_digest", "sha256", "sha256_api")
     translate("digests", [ROOT / "core" / (name + ".rv") for name in digests], "emit-sync")

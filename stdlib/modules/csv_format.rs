@@ -13,7 +13,7 @@ pub async fn rv_dialect() -> Dialect {
     codec::rv_dialect()
 }
 
-fn from_rows<T: Clone>(rows: codec::RvList<codec::RvList<T>>) -> RvList<RvList<T>> {
+pub(crate) fn from_rows<T: Clone>(rows: codec::RvList<codec::RvList<T>>) -> RvList<RvList<T>> {
     RvList::new(
         rows.into_vec()
             .into_iter()

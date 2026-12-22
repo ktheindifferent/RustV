@@ -1,5 +1,55 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std csv;
+use std encoding;
+use std text;
+
+fn blocks() -> result<unit> {
+    let mut spec = csv.dialect();
+    spec.escape = some(92);
+    let file = path("boundary.csv");
+    let index = path("generated.idx");
+    csv.create_index(file, index, spec)?;
+    let first = [b"1", encoding.bytes(text.repeat("x", 32755) + "\"quoted\nend")];
+    let second = [b"2", encoding.bytes(text.repeat("y", 65518) + "\"tail")];
+    let last = [b"3", b"last"];
+    for input in [csv.indexed(file, path("boundary.idx"), spec)?,
+                  csv.indexed(file, index, spec)?, csv.index_memory(file, spec)?] {
+        if csv.lookup(input, [1, 2, 0])? != [second, last, first] { return err("split fields"); }
+        if csv.read_many(input, 3)? != [second, last] { return err("resume after lookup"); }
+        if csv.skip(input, ~0)? != 0 { return err("skip at EOF"); }
+        csv.seek(input, 0)?;
+        if csv.read(input)? != some(first) { return err("seek after EOF"); }
+    }
+    spec.headers = false;
+    let raw = csv.reader(some(file), spec)?;
+    let header = [b"id", b"note"];
+    if csv.headers(raw)? != header || csv.headers(raw)? != header ||
+        csv.read(raw)? != some(header) || csv.read(raw)? != some(first) { return err("header replay"); }
+    let broken = csv.reader(some(path("broken.csv")), csv.dialect())?;
+    if csv.read_many(broken, 10)? != [[b"1", b"ok"]] { return err("batch prefix"); }
+    if is_ok(csv.read(broken)) || csv.read(broken)? != some([b"3", b"after"]) {
+        return err("batch error recovery");
+    }
+    ok(())
+}
+
+fn text_reader() -> result<unit> {
+    let input = csv.open(path: path("text.csv"))?;
+    if csv.next(input)? != some(["one", "two"]) || csv.next(input)? != some(["hello\nworld", "bye"]) {
+        return err("text header or quoted newline");
+    }
+    let err(message) = csv.next(input) else { return err("non-UTF-8 accepted"); };
+    if message != "CSV parse error: record 2 (line 3, field: 1, byte: 26): invalid utf-8: invalid UTF-8 in field 1 near byte index 3" {
+        return err(message);
+    }
+    if csv.next(input)? != some(["valid", "yes"]) || is_ok(csv.next(input)) || csv.next(input)? != none() {
+        return err("text recovery and width");
+    }
+    let other = csv.open_flexible(path: path("text.csv"))?;
+    for i in 0..4 { csv.next(other); }
+    if csv.next(other)? != some(["short"]) { return err("flexible input"); }
+    ok(())
+}
 
 fn main() -> result<unit> {
     let format = csv.dialect();
@@ -13,6 +63,8 @@ fn main() -> result<unit> {
         } else if csv.index_count(opened?)? != some(1) { return err("fresh index count"); }
         return ok(());
     }
+    blocks()?;
+    text_reader()?;
     let data = path("events.csv");
     let original = path("previous.idx");
     let updated = path("current.idx");
