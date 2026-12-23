@@ -227,6 +227,14 @@ the shape test distinguish the 16,777,216-element limit from one row
 over it without materializing either shape. The attention test places
 a nonfinite product above the diagonal to check masking before evaluation.
 
+Run `python3 tools/contracts.py stdlib.transformer --stage 2 --cases 1024 --seed 908485 --measure-stdlib`.
+Sum the matrices from `transformer.shapes` to test the exact parameter cap
+without allocating a maximum model. Exchanging a vocabulary item for two
+context positions keeps that sum constant. With dropout disabled, compare
+training loss against the log probability computed from the selected row.
+Check the full byte count in each floating-point format and repeat the
+encoding after restoring the weights.
+
 Run `python3 tools/contracts.py stdlib.tokenizer stdlib.tensor stdlib.autodiff --seed 578733 --cases 1024`
 for learned byte pairs, embedding rows, class probabilities and gradients.
 The vocabulary check fills 16 MiB of pieces and changes one by one byte.

@@ -238,6 +238,13 @@ This lets the test calculate the expected result without using softmax.
 The [SafeTensors checks](../tests/contracts/stdlib/safetensors.rv) verify
 UTF-8 byte limits, tensor sizes, slice boundaries and rounding on either
 side of a tie in both 16-bit floating-point formats.
+Run `python3 tools/contracts.py stdlib.transformer --stage 2 --cases 1024 --seed 908485`
+for the [decoder properties](../tests/contracts/stdlib/transformer.rv).
+They check generation length, stop tokens, per-class loss and optimizer
+state. The archive checks compare every matrix shape and byte range
+before loading the weights again. The size tests count parameters at
+the exact limit and check that one more context position is rejected.
+
 Run `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors --cases 1024`.
 
 The [physics checks](../tests/contracts/stdlib/physics.rv) compare elapsed

@@ -4,6 +4,8 @@ use std tensor as t;
 use std autodiff as ad;
 use std safetensors as st;
 use std math;
+use std bytes as buf;
+use std encoding;
 
 fn tf_scores(tf.Cache c) -> result<t.Tensor> {
     option_ok_or(tf.logits(c),"expected scores")
@@ -192,10 +194,135 @@ fn test_transformer_seeds() -> result<unit> {
         let split = draw(n,2)%(draws+1);
         let k = 1 + draw(n,3)%9;
         let (last,ids) = tf.generate(start,draws,k,0.82f64,0.97f64,n,none())?;
+        if list_len(ids) != draws || tf.length(last) != draws+1 { return err("generation length"); }
+        for id in ids { if id >= c.vocabulary { return err("token range"); } }
+        let (stop,one) = tf.generate(start,draws,k,0.82f64,0.97f64,n,some(ids[0]))?;
+        if one != [ids[0]] || stop != tf.push_token(start,ids[0])? ||
+            is_ok(tf.generate(start,MAX_INT,k,1f64,1f64,n,none())) ||
+            is_ok(tf.generate(start,1,k,1f64,1f64,n,some(c.vocabulary))) ||
+            is_ok(tf.push_token(start,c.vocabulary)) { return err("stop or vocabulary limit"); }
         let (part,a) = tf.generate(start,split,k,0.82f64,0.97f64,n,none())?;
         let (whole,b) = tf.generate(part,draws-split,k,0.82f64,0.97f64,n,none())?;
         if whole != last || a != ids[..split] || b != ids[split..] || tf.length(start) != 1 {
             return err("replay after continuation");
+        }
+        ok(())
+    })
+}
+
+fn test_transformer_parameter_budget() -> result<unit> {
+    trials(|n| {
+        // Trade two positions for one vocabulary item. Both embedding
+        // and projection use that item. Sum the actual shape directory
+        // at the cap without allocating a full set of weights.
+        let shift = n % 1024;
+        let vocab = 64000 - shift;
+        let positions = 2048 + 2 * shift;
+        let heads = 1 << (n % 8);
+        let c = tf.Config(vocab,positions,128,heads,1,256,0f64);
+        let dims = tf.shapes(c)?;
+        let mut count = 0;
+        for _, shape in dims {
+            if list_len(shape) != 2 { return err("matrix rank"); }
+            count += shape[0] * shape[1];
+        }
+        if count != 16777216 || map_len(dims) != 9 ||
+            map_get(dims,"position") != some([positions,128]) ||
+            map_get(dims,"projection") != some([128,vocab]) {
+            return err("decoder parameter budget");
+        }
+        let bigger = tf.Config(vocab,positions+1,128,heads,1,256,0f64);
+        if tf.shapes(bigger) != err("decoder exceeds 16777216 parameters") ||
+            is_ok(tf.plan(bigger,1,[0])) { return err("one extra position"); }
+        for bad in [tf.Config(65537,1,2,1,1,1,0f64),tf.Config(2,4097,2,1,1,1,0f64),
+                    tf.Config(2,1,4097,1,1,1,0f64),tf.Config(2,1,2,1,65,1,0f64),
+                    tf.Config(2,1,2,1,1,16385,0f64),tf.Config(2,1,2,MAX_INT,1,1,0f64)] {
+            if tf.shapes(bad) != err("invalid decoder dimensions") { return err("dimension limit"); }
+        }
+        ok(())
+    })
+}
+
+fn test_transformer_archive_extents() -> result<unit> {
+    trials(|n| {
+        let vocab = 2 + n % 11;
+        let hidden = 1 + draw(n,1) % 8;
+        let layers = 1 + draw(n,2) % 2;
+        let c = tf.Config(vocab,5,4,2,layers,hidden,0.125f64);
+        let model = tf.create(c,n)?;
+        let weights = tf.weights(model);
+        if tf.config(model) != c || tf.from_weights(c,weights)? != model {
+            return err("parameter round trip");
+        }
+        let formats = ["F64","F32","F16","BF16"];
+        let fmt = formats[n%4];
+        let size = if fmt == "F64" { 8 } else if fmt == "F32" { 4 } else { 2 };
+        let raw = tf.encode(model,fmt)?;
+        let archive = st.parse(raw)?;
+        let restored = tf.decode(raw)?;
+        if tf.inspect(archive)? != c || tf.config(restored) != c || tf.encode(restored,fmt)? != raw ||
+            (fmt == "F64" && restored != model) { return err("weight precision or metadata"); }
+        let entries = st.entries(archive);
+        if list_len(entries) != 3+6*layers { return err("weight count"); }
+        let mut offset = 0;
+        for entry in entries {
+            let weight = option_ok_or(map_get(weights,entry.name),"missing weight")?;
+            if entry.offset != offset || entry.dtype != fmt || entry.shape != t.shape(weight) ||
+                entry.count != list_len(t.data(weight)) || entry.size != size*entry.count {
+                return err("weight byte range");
+            }
+            offset += entry.size;
+        }
+        let total = buf.len(raw);
+        if total < offset+8 || raw[..8] != encoding.u64_le(total-offset-8) {
+            return err("header and payload size");
+        }
+        if is_ok(tf.decode(raw[..total-1])) || is_ok(tf.decode(raw[..draw(n,3)%total])) ||
+            is_ok(tf.decode(buf.concat(raw,hex"00"))) { return err("incorrect archive extent"); }
+        let mut meta = st.metadata(archive);
+        let fields = ["format","heads","hidden","layers","context","vocabulary","dropout_bits","width"];
+        let _ = map_take(meta,fields[n%8]);
+        let bad = st.encode(weights,fmt,meta)?;
+        if is_ok(tf.inspect(st.parse(bad)?)) || is_ok(tf.decode(bad)) { return err("missing model field"); }
+        ok(())
+    })
+}
+
+fn test_transformer_loss_and_updates() -> result<unit> {
+    trials(|n| {
+        let vocab = 2 + n%6;
+        let c = tf.Config(vocab,3,4,2,1,5,0f64);
+        let m = tf.create(c,n)?;
+        let p = tf.plan(c,3,[2])?;
+        let ids = t.indices([1,3],[n%vocab,draw(n,1)%vocab,draw(n,2)%vocab])?;
+        let target = draw(n,3)%vocab;
+        let labels = t.indices([1,1],[target])?;
+        let prediction = tf.predict(p,m,ids)?;
+        if t.shape(prediction) != [1,1,vocab] { return err("logit shape"); }
+        // With no dropout the objective must match the log probability
+        // of the selected class computed directly from these small logits.
+        let scores = t.data(prediction);
+        let chosen = t.slice(prediction,2,target,target+1)?;
+        if t.shape(chosen) != [1,1,1] || t.data(chosen) != [scores[target]] ||
+            is_ok(t.slice(prediction,2,target,vocab+1)) || is_ok(t.slice(prediction,2,0,MAX_INT)) {
+            return err("selected class extent");
+        }
+        let mut total = 0f64;
+        for x in scores { total += math.exp64(x); }
+        let expected = math.ln64(total) - scores[target];
+        let trace = tf.objective(p,m,ids,labels,none())?;
+        let first = ad.adam(tf.weights(m))?;
+        let (next,loss) = tf.train(p,first,ids,labels,n,0.002f64,0.5f64)?;
+        if !math.finite64(loss) || loss < 0f64 || math.abs64(expected-loss) > 1e-12f64 ||
+            t.data(ad.output(trace)) != [loss] { return err("class loss"); }
+        if ad.updates(first) != 0 || ad.updates(next) != 1 || ad.parameters(first) != tf.weights(m) ||
+            next != ad.step(first,ad.gradients(trace)?,0.002f64,0.5f64)? {
+            return err("optimizer state");
+        }
+        let wrong = t.indices([1,1],[vocab])?;
+        if is_ok(tf.objective(p,m,ids,wrong,none())) || is_ok(tf.train(p,first,ids,labels,n,0f64,1f64)) ||
+            is_ok(tf.train(p,first,ids,labels,n,1f64,-1f64)) || ad.parameters(first) != tf.weights(m) {
+            return err("invalid training inputs");
         }
         ok(())
     })
