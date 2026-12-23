@@ -43,12 +43,12 @@ def definitions(path):
             owner = trait or impl
 
 
-def inputs():
+def inputs(root=ROOT):
     # Expand the actual build rules, including multi-file modules. The empty
     # goal prints Make's database without running a build or changing the SDK.
     database = subprocess.check_output(
         ["make", "--no-print-directory", "-pRrn", "-f", "Makefile", "-f", "-", "contract-sources"],
-        cwd=ROOT, input="contract-sources: ; @:\n", text=True)
+        cwd=root, input="contract-sources: ; @:\n", text=True)
     targets = {name for row in re.findall(r"^(?:CORE_MODULES|SDK_SUPPORT) := (.+)", database, re.M)
                for name in row.split()}
     rules = dict(re.findall(r"^(build/\w+\.rs): (.*)$", database, re.M))
@@ -60,7 +60,18 @@ def inputs():
         # The pinned SDL kernels have their own test build.
         if target == "build/sdl_slices.rs":
             sources = []
-        yield ROOT / target, sources
+        yield root / target, sources
+
+
+def emit_modules(root, targets):
+    """Generate SDK code from the frozen inputs, even after a body-only edit."""
+    # A fresh directory prevents reuse of either the normal SDK files or
+    # their Make timestamp sidecars. The snapshot has no bootstrap sources.
+    build = root / "build"
+    build.mkdir()
+    shutil.copy2(BUILD / "rustv0", build / "rustv0")
+    subprocess.run(["make", "--no-print-directory", "-o", "build/rustv0",
+                    *(target.relative_to(root) for target in targets)], cwd=root, check=True)
 
 
 def instrument(generated, names):
@@ -161,7 +172,10 @@ class Measurement:
                     entries.add(key)
             return names
 
-        for output, sources in inputs():
+        modules = list(inputs(self.root))
+        lantern = self.root / "build/lantern.rs"
+        emit_modules(self.root, [output for output, sources in modules if sources] + [lantern])
+        for output, sources in modules:
             names = symbols(sources)
             dest = self.sdk / output.name
             if names:
@@ -181,11 +195,13 @@ class Measurement:
                     code = code[:start] + instrument(code[start:end], embedded) + code[end:]
                 dest.write_text(code, encoding="utf-8")
             else:
-                shutil.copyfile(output, dest)
+                # Optional ports and the pinned SDL adapter have no SDK
+                # probes. The kernel suites compile their own slice sources.
+                shutil.copyfile(output if sources else BUILD / output.name, dest)
         if missing := self.public - entries:
             raise ValueError("No native probe for " + ", ".join(sorted(missing)))
         self.helpers = entries - self.public
-        code = (BUILD / "lantern.rs").read_text(encoding="utf-8")
+        code = lantern.read_text(encoding="utf-8")
         (self.sdk / "lantern.rs").write_text(instrument(code, self.lantern), encoding="utf-8")
 
     def lantern_report(self):
@@ -272,7 +288,7 @@ def compile_sdk(sdk, stage):
 
 
 @contextmanager
-def measure(stage, root=ROOT):
+def measure(stage, root):
     CACHE.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=CACHE) as directory:
         result = Measurement(Path(directory), root)

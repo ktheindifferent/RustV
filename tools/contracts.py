@@ -85,6 +85,7 @@ def source_files(root):
 
 def snapshot_files(root):
     yield from source_files(root)
+    yield from (root / "core").glob("unicode_*.bin")
     yield from (root / "tests/contracts").rglob("*.rv")
     yield root / "tests/contracts/kernel_host.rs"
 
@@ -105,6 +106,8 @@ def snapshot(destination, source=ROOT):
         copy = destination / path.relative_to(source)
         copy.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, copy)
+    # The measured SDK reuses the production recipes inside this copy.
+    shutil.copyfile(source / "Makefile", destination / "Makefile")
 
 
 def companion(name, work, root=ROOT):
@@ -575,6 +578,14 @@ def coverage_gaps(report):
     return gaps
 
 
+def replay_command(suite, args, trial, measured):
+    # A focused replay can use the same SDK without requiring coverage
+    # from suites that aren't being run.
+    mode = " --measure-stdlib" if measured else ""
+    return (f"python3 tools/contracts.py {suite} --stage {args.stage} --seed {args.seed} "
+            f"--timeout {args.timeout}{mode} --replay {trial}")
+
+
 def execute(report, args, measurement, root=ROOT):
     success = True
     suites = report["suites"]
@@ -616,8 +627,7 @@ def execute(report, args, measurement, root=ROOT):
                     if not result["passed"]:
                         print(result["detail"])
                         if result["trial"] is not None:
-                            print(f'Replay: python3 tools/contracts.py {s["name"]} --stage {args.stage} '
-                                  f'--replay {result["trial"]}')
+                            print("Replay:", replay_command(s["name"], args, result["trial"], measurement is not None))
     report["timeout"] = args.timeout
     report["seconds"] = round(time.monotonic() - start, 3)
     passed = sum(r["passed"] for s in suites for r in s["results"].values())

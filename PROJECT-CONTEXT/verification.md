@@ -213,7 +213,7 @@ Run `make bench-native` for the [native kernels](../docs/toolchain.md#native-exe
 ## Native coverage
 
 The [contract runner](../tools/contracts.py) maps direct calls in
-`tests/contracts/stdlib/MODULE.rv` to `stdlib_progress.functions()`.
+`tests/contracts/stdlib/MODULE.rv` to `contract_coverage.standard_functions()`.
 Add assertions for successful results, rejection or safe boundary behavior
 and output extents. Use `trials` in `tests/contracts/support.rv` for bounded
 generated inputs. Include the support file when running the application
@@ -259,10 +259,18 @@ The runner snapshots the RustV tests and all RustV files under `core`,
 instrumented SDK is compiling. `standard_functions` in `tools/contract_coverage.py`
 reads the registered module paths from the copy so public names, probes
 and direct calls agree. `source_id` in `tools/contracts.py` identifies the
-snapshot by sorted relative paths and file contents, including the kernel
-test adapter. `python3 tests/contract_runner.py` checks edits and renames
+snapshot by sorted relative paths and file contents, including the Unicode
+tables and kernel test adapter. `python3 tests/contract_runner.py` checks edits and renames
 and compares the export set with `tools/stdlib_progress.py`. The ID excludes
 compiled outputs. Rebuild the SDK before running against a new library revision.
+
+For measured runs, `emit_modules` invokes the copied Makefile with a
+private `build/rustv0`. An old generated file can have exactly the right
+probe names even after a body changes. Generate the measured modules and
+Lantern from the snapshot before inserting probes. Only uninstrumented
+ports and the SDL adapter reuse normal build outputs. The kernel tests
+compile their slice sources separately.
+
 When changing the files embedded by `bootstrap/synchronous.rs`, update
 the shared input list in `tools/contract_coverage.py` for the text module
 inside `build/unicode_text.rs`. The SDK calls those definitions directly.
@@ -348,6 +356,12 @@ cleanup observable across `defer`, `?`, loop exits and default arguments.
 `language/generics.rv` checks associated types, empty arrays, callback
 captures and early termination. Run `python3 tools/contracts.py language`
 on each stage when changing evaluation order.
+
+`language.updates` compares nested list, tuple, record and byte edits
+with a flat buffer and checks that propagation skips the write.
+`language.widths` uses i64 as a reference for signed operations through
+32 bits, including every signed byte pair. Run
+`python3 tools/contracts.py language.updates language.widths --stage 2 --cases 4096`.
 
 `language.patterns` checks guard retries, signed domains and snapshots
 of nested rest captures. `language.diagnostics` and `language.programs`

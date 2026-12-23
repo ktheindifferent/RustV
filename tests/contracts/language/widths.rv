@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+use std test;
+
+// All operations on two signed values of at most 32 bits fit i64 here.
+// Derive each overflow policy from the mathematical answer, independently
+// of the narrow operator or the low bits reported by the compiler.
+fn check_narrow_result<T: integer>(i64 exact, i64 half, option<T> checked, T saturated,
+                                   T wrapped, (T, bool) flagged) {
+    let low = -half;
+    let high = half - 1i64;
+    let outside = exact < low || exact > high;
+    let clamped = if exact < low { low } else if exact > high { high } else { exact };
+    let span = 2i64 * half;
+    let residue = exact % span;
+    let limited = if residue < low { residue + span }
+        else if residue > high { residue - span } else { residue };
+    test.equal(is_none(checked),outside);
+    if let some(value) = checked { test.equal(to_i64(value),some(exact)); }
+    test.equal(to_i64(saturated),some(clamped));
+    test.equal(to_i64(wrapped),some(limited));
+    test.equal(to_i64(flagged.0),some(limited));
+    test.equal(flagged.1,outside);
+}
+
+fn check_signed_pair<T: integer>(T a, T b, i64 x, i64 y, i64 half) -> result<unit> {
+    test.equal(to_i64(a),some(x));
+    test.equal(to_i64(b),some(y));
+    check_narrow_result(x+y,half,math.checked_add(a,b),math.saturating_add(a,b),
+        math.wrapping_add(a,b),math.overflowing_add(a,b));
+    check_narrow_result(x-y,half,math.checked_sub(a,b),math.saturating_sub(a,b),
+        math.wrapping_sub(a,b),math.overflowing_sub(a,b));
+    check_narrow_result(x*y,half,math.checked_mul(a,b),math.saturating_mul(a,b),
+        math.wrapping_mul(a,b),math.overflowing_mul(a,b));
+
+    let q = math.checked_div(a,b);
+    let r = math.checked_rem(a,b);
+    let eq = math.checked_div_euclid(a,b);
+    let er = math.checked_rem_euclid(a,b);
+    if y == 0i64 || (x == -half && y == -1i64) {
+        test.expect(is_none(q) && is_none(r) && is_none(eq) && is_none(er),"undefined division");
+        return ok(());
+    }
+    test.equal(to_i64(option_ok_or(q,"quotient")?),some(x/y));
+    test.equal(to_i64(option_ok_or(r,"remainder")?),some(x%y));
+    let quotient = option_ok_or(to_i64(option_ok_or(eq,"Euclidean quotient")?),"widen quotient")?;
+    let remainder = option_ok_or(to_i64(option_ok_or(er,"Euclidean remainder")?),"widen remainder")?;
+    let size = if y < 0i64 { -y } else { y };
+    test.expect(0i64 <= remainder && remainder < size,"remainder outside [0, |divisor|)");
+    test.equal(quotient*y + remainder,x);
+    ok(())
+}
+
+fn test_language_signed_byte_pairs() -> result<unit> {
+    for i in 0..256 {
+        let x = option_ok_or(to_i64(i),"left")? - 128i64;
+        let a = option_ok_or(to_i8(x),"signed left")?;
+        for j in 0..256 {
+            let y = option_ok_or(to_i64(j),"right")? - 128i64;
+            let b = option_ok_or(to_i8(y),"signed right")?;
+            check_signed_pair(a,b,x,y,128i64)?;
+        }
+    }
+    ok(())
+}
+
+fn test_language_signed_widths() -> result<unit> {
+    trials(|n| {
+        for half in [128i64,32768i64,2147483648i64] {
+            let span = option_ok_or(to_int(2i64 * half),"width")?;
+            let x = option_ok_or(to_i64(n % span),"first")? - half;
+            let second = option_ok_or(to_i64(draw(n,0) % span),"second")? - half;
+            for y in [second,x,-half,-1i64,0i64,1i64,half-1i64] {
+                if half == 128i64 {
+                    check_signed_pair(option_ok_or(to_i8(x),"x8")?,option_ok_or(to_i8(y),"y8")?,x,y,half)?;
+                } else if half == 32768i64 {
+                    check_signed_pair(option_ok_or(to_i16(x),"x16")?,option_ok_or(to_i16(y),"y16")?,x,y,half)?;
+                } else {
+                    check_signed_pair(option_ok_or(to_i32(x),"x32")?,option_ok_or(to_i32(y),"y32")?,x,y,half)?;
+                }
+            }
+        }
+        ok(())
+    })
+}

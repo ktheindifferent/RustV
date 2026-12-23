@@ -100,7 +100,7 @@ For kernels the deadline applies separately to emission, compilation and
 each case.
 
 The source identifier covers the relative paths and contents of those
-RustV files, the RustV tests and `tests/contracts/kernel_host.rs`. It
+RustV files, the Unicode tables, the RustV tests and `tests/contracts/kernel_host.rs`. It
 includes uncommitted edits. It does not identify the compiler binary,
 generated SDK, Rust host code outside the test adapter or build flags.
 
@@ -142,6 +142,16 @@ parsing a generated finite number. They vary the sign and the digits
 after an exact midpoint between adjacent floats. Integer powers of ten
 exercise the exact decimal conversion even with `--cases 1`. Run both with
 `python3 tools/contracts.py stdlib.math stdlib.text --seed 738126 --cases 2048`.
+
+The [signed width tests](../tests/contracts/language/widths.rv) check every
+pair of signed bytes. They derive checked, saturating, wrapping and
+overflow results with wider arithmetic. They also check the division
+identity and the bounds of Euclidean remainders on generated 8-, 16-
+and 32-bit values. The [nested write tests](../tests/contracts/language/updates.rv)
+compare each edit with a flat reference buffer and check the order of
+index and value expressions. Invalid replacements and a failed `?`
+must leave the destination intact. Run both with
+`python3 tools/contracts.py language.widths language.updates --cases 4096`.
 
 The [disk](../tests/contracts/stdlib/disk.rv) and
 [FAT](../tests/contracts/stdlib/fat.rv) properties build small images in
@@ -245,8 +255,10 @@ python3 tools/contracts.py stdlib.bytes --stage 2 --measure-stdlib
 The first command checks the entire inventory and updates the offline
 report. The second measures just the selected suite. Both use a native
 source build with the locked dependencies from the SDK build. The runner
-inserts entry counters in copies of the generated modules under
-`build/contracts/probe`. The normal SDK stays unchanged. The first run
+uses the stage 0 compiler and the build recipes to generate the measured
+modules from the run’s source copy. This includes edits that leave the
+function signatures unchanged. It adds entry counters to these modules
+under `build/contracts/probe`. The normal SDK stays unchanged. The first run
 can use several gigabytes of disk space. Later runs reuse the Cargo cache.
 Each run copies its compiled dependencies before testing, so a second
 build can replace its own artifacts while the first run finishes.
@@ -329,8 +341,10 @@ values, boundary inputs and the input that failed. A single replay
 contributes one attempt per property. If a later assertion fails after the
 property finishes, the report leaves the replay input empty.
 
-Copy the replay command printed on failure. For example, this exercises
-the largest callback input index in the compiler's type checker.
+Copy the replay command printed on failure. It preserves the compiler
+stage, seed, timeout and SDK measurement setting. A replay from a full
+check measures only the selected suite. For example, this exercises the
+largest callback input index in the compiler's type checker.
 
 ```sh
 python3 tools/contracts.py compiler.inference --replay 18446744073709551615
@@ -403,7 +417,7 @@ the reported source comment with `--cases 1`.
 
 ## Read the evidence
 
-- `--list --json` reports cases, source files, explicit function calls and missing names. The standard library denominator comes from the [migration inventory](../tools/stdlib_progress.py). It counts public `std` functions with RustV bodies, including those using host operations. Constructors, prelude built-ins, private helpers, engine bindings and SDK packages are outside that count.
+- `--list --json` reports cases, source files, explicit function calls and missing names. Discovery uses the same module registry and export rules as the [migration inventory](../tools/stdlib_progress.py). It counts public `std` functions with RustV bodies, including those using host operations. Constructors, prelude built-ins, private helpers, engine bindings and SDK packages are outside that count.
 - Compiler suites link the current `compiler/*.rv` sources into the test program. The runner reads native LCOV data and reports executed compiler lines, branch outcomes and functions with no line hit. A direct call in a test file is a source reference. It does not measure the paths inside an installed library.
 - `--strict` checks the full inventory and fails on missing direct calls, compiler functions with no line hit or kernel exports with no entry hit. Adding `--measure-stdlib` also requires an execution hit on each tracked public RustV standard library and core Lantern function. Use `--list --strict` for a source-only check. With `--json`, seeds and replay inputs are decimal strings to preserve all 64 bits.
 - `make check-contracts CONTRACT_FLAGS=--require-all` enables both checks and requires at least one input trial to reach every RustV body in the source inventory. It also requires trial evidence for every named entry in a suite that references it, plus each measured helper, compiler line and reported branch outcome. A hit alone does not establish correctness or safety on other inputs.

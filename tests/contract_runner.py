@@ -274,6 +274,11 @@ fn test_third() -> bool { true }
 ''', encoding="utf-8")
     suite = dict(name="language.probe", source=source, cases=["test_first", "test_second", "test_third"])
     options = Namespace(stage=1, seed=0, cases=1, replay=None, timeout=90)
+    prefix = "python3 tools/contracts.py language.probe --stage 1 --seed 0 --timeout 90"
+    for measured_run in (True, False):
+        command = contracts.replay_command("language.probe", options, contracts.MAX_INT, measured_run)
+        mode = " --measure-stdlib" if measured_run else ""
+        assert command == f"{prefix}{mode} --replay 18446744073709551615"
     for replay in [None, contracts.MAX_INT, 7]:
         options.replay = replay
         contracts.run_batch([suite], options)
@@ -317,7 +322,7 @@ fn test_third() -> bool { true }
     (first / "build.log").write_text("outside the source set", encoding="utf-8")
     assert contracts.source_id(first) == identity
     # Check content, including a body-only edit and the kernel adapter.
-    for relative in ("core/bytes.rv", "tests/contracts/kernel_host.rs", suite["source"]):
+    for relative in ("core/bytes.rv", "core/unicode_forms.bin", "tests/contracts/kernel_host.rs", suite["source"]):
         file = first / relative
         original = file.read_bytes()
         file.write_bytes(original + b"\n")
@@ -336,6 +341,16 @@ fn test_third() -> bool { true }
     assert "bytes.new_export" in contract_coverage.Measurement(None, first).public
     assert "bytes.new_export" not in contract_coverage.Measurement(None, frozen).public
     assert contracts.catalog(frozen) == baseline and changed["source_id"] != identity
+    # A body-only edit has unchanged probe names. The SDK under test
+    # must come from this copy even if the normal build is older.
+    path = first / "core/bytes.rv"
+    code = path.read_text(encoding="utf-8")
+    path.write_text(code.replace("    length(value)\n}", "    424242\n}", 1), encoding="utf-8")
+    output = first / "build/bytes.rs"
+    contract_coverage.emit_modules(first, [output])
+    body = output.read_text(encoding="utf-8").split("pub fn rv_len(", 1)[1].split("\n}", 1)[0]
+    assert "424242" in body
+    assert "424242" not in (frozen / "core/bytes.rv").read_text(encoding="utf-8")
     for entry in ("tests/contracts/kernel_host.rs", "core/native_fields.rv", "core/random_draw.rv",
                   "tests/contracts/kernel/boot.rv", "core/light_pass.rv", "core/lantern_grid.rv",
                   "core/texture_pixel.rv", "tests/contracts/lantern/routes.rv"):

@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std task;
+use std test;
+
+eq struct UpdateRow(list<(bytes, int)> cells);
+
+// Compare the full state after each edit with a flat model. Every row
+// starts as a copy of the same value, including the inner byte buffer.
+fn edit_grid(mut list<UpdateRow> rows, int n, bytes start) -> result<unit> {
+    let snapshot = rows;
+    let mut expected = [for i in 0..24 { start[i % 4] }];
+    let mut counts = [0; 6];
+    for step in 0..8 {
+        let word = draw(n,step);
+        let row = word % 3;
+        let col = (word >> 8) % 2;
+        let at = (word >> 16) % 4;
+        let cell = row * 2 + col;
+        let slot = cell * 4 + at;
+        let value = (word >> 24) & 255;
+        let before = rows;
+        let old = expected[slot];
+        match step % 4 {
+            0 {
+                rows[row].cells[col].0[at] = value;
+                expected[slot] = value;
+            }
+            1 {
+                let delta = value % (256 - old);
+                rows[row].cells[col].0[at] += delta;
+                expected[slot] = old + delta;
+            }
+            2 {
+                test.equal(byte_replace(rows[row].cells[col].0,at,value),some(old));
+                expected[slot] = value;
+            }
+            _ {
+                // A write that reads from the same destination, including
+                // self-copies and copies between initially identical rows.
+                let other = (word >> 32) % 6;
+                let index = value % 4;
+                rows[row].cells[col].0[at] = rows[other / 2].cells[other % 2].0[index];
+                expected[slot] = expected[4 * other + index];
+            }
+        }
+        rows[row].cells[col].1 += 1;
+        counts[cell] += 1;
+        test.equal(before[row].cells[col].0[at],old);
+        test.equal(before[row].cells[col].1 + 1,counts[cell]);
+        for i, line in rows {
+            test.equal(list_len(line.cells),2);
+            for j, (data, edits) in line.cells {
+                let pos = 2*i+j;
+                test.equal(edits,counts[pos]);
+                test.equal(bytes.len(data),4);
+                for p in 0..4 { test.equal(data[p],expected[4*pos+p]); }
+                test.equal(snapshot[i].cells[j],(start,0));
+            }
+        }
+        // Neither an out-of-range index nor an invalid octet may change
+        // any surrounding fields, even when the destination is nested.
+        let saved = rows;
+        test.equal(list_replace(rows[row].cells,2,(start,0)),none());
+        for invalid in [4,MAX_INT,4 + (n % 4096)] {
+            test.equal(byte_replace(rows[row].cells[col].0,invalid,value),none());
+            test.equal(list_replace(rows[row].cells,invalid,(start,0)),none());
+        }
+        for bad in [256,MAX_INT,256 + (word % 4096)] {
+            test.equal(byte_replace(rows[row].cells[col].0,at,bad),none());
+        }
+        test.equal(rows,saved);
+    }
+    ok(())
+}
+
+fn test_language_nested_write_bounds() -> result<unit> {
+    trials(|n| {
+        let data = sample_bytes(n,4);
+        let rows = [UpdateRow([(data,0); 2]); 3];
+        edit_grid(rows,n,data)?;
+        for line in rows { test.equal(line.cells,[(data,0),(data,0)]); }
+        ok(())
+    })
+}
+
+fn observe_write(task.Slot<list<int>> trace, int id, int n) -> int {
+    let before = task.slot_read(trace);
+    let mut events = option_unwrap_or(before.value,list<int>());
+    push(events,id);
+    test.expect(task.slot_publish(trace,before.revision,events),"unexpected second writer");
+    n
+}
+
+fn test_language_write_order() -> result<unit> {
+    trials(|n| {
+        let events: task.Slot<list<int>> = task.slot();
+        let blank = [observe_write(events,0,n); 0];
+        test.equal(list_len(blank),0);
+        let mut rows = [UpdateRow([(b"abc",observe_write(events,1,n)); 2]); 3];
+        let original = rows;
+        let a = n % 3;
+        let b = draw(n,1) % 2;
+        let c = draw(n,2) % 3;
+        let value = draw(n,3) % 256;
+        rows[observe_write(events,2,a)].cells[observe_write(events,3,b)].0[observe_write(events,4,c)] =
+            observe_write(events,5,value);
+        test.equal(task.slot_read(events).value,some([0,1,2,3,4,5]));
+        test.equal(rows[a].cells[b].0[c],value);
+        test.equal(original[a].cells[b],(b"abc",n));
+        let other = (c+1)%3;
+        let source = rows[a].cells[b].0[other];
+        rows[a].cells[b].0[c] = if let some(old) = byte_replace(rows[a].cells[b].0,other,value) {
+            old
+        } else { return err("valid byte replacement"); };
+        test.equal(rows[a].cells[b].0[c],source);
+        test.equal(rows[a].cells[b].0[other],value);
+        test.equal(original[a].cells[b],(b"abc",n));
+        // A propagated failure in the right operand must leave the previous
+        // byte intact and skip the rest of the block.
+        let saved = rows;
+        let next = source ^ 255;
+        let answer: option<int> = try option {
+            rows[a].cells[b].0[observe_write(events,6,c)] =
+                list_get([next],observe_write(events,7,n))?;
+            observe_write(events,8,rows[a].cells[b].0[c])
+        };
+        if n == 0 {
+            test.equal(answer,some(next));
+            test.equal(task.slot_read(events).value,some([0,1,2,3,4,5,6,7,8]));
+        } else {
+            test.equal(answer,none());
+            test.equal(rows,saved);
+            test.equal(task.slot_read(events).value,some([0,1,2,3,4,5,6,7]));
+        }
+        ok(())
+    })
+}
