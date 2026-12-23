@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std raster;
+use std test;
+
+fn test_icons() -> result<unit> {
+    let directory = hex"00000100010002010000010018003400000016000000";
+    let info = hex"28000000020000000200000001001800000000000800000000000000000000000000000000000000";
+    let body = hex"0000ff00ff00000040000000";
+    let dib = bytes.join([directory,info,body],b"");
+    test.equal(image_bytes(raster.decode(dib)?),hex"ff0000ff00ff0000");
+    test.expect(is_err(raster.decode(dib[0..73])),"short icon");
+    let reference = raster.encode(image_from_pixels(1,1,[0x123456ff])?,"ico")?;
+    let size = bytes.len(reference);
+    test.equal(reference[22..30],hex"89504e470d0a1a0a");
+    let wrong = bytes.join([reference[0..6],hex"02",reference[7..size]],b"");
+    test.expect(is_err(raster.decode(wrong)),"icon metadata mismatch");
+    test.expect(is_err(raster.encode(image_from_pixels(257,1,[0;257])?,"ico")),"oversized icon");
+    trials(|n| {
+        let width = 1 + draw(n,0) % 256;
+        let source = image_from_pixels(width,1,[draw(n,1) & 0xffffffff;width])?;
+        let encoded = raster.encode(source,"ICO")?;
+        test.equal(image_bytes(raster.decode_as(encoded,"ico")?),image_bytes(source));
+        ok(())
+    })
+}

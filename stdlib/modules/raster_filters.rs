@@ -68,8 +68,18 @@ mod host {
     ) -> Result<Arc<[u8]>, String> {
         rv_shape(source.clone())?;
         let (_, _, data) = source.rgba_pixels();
-        let mut bytes = vec![0; capacity as usize];
-        let len = write(View::Read(&data), Buffer::new(&mut bytes))?;
+        rv_encoded(capacity, |out| write(View::Read(&data), out))
+    }
+
+    pub(super) fn rv_encoded(
+        capacity: u64,
+        write: impl Fn(Buffer) -> Result<u64, String>,
+    ) -> Result<Arc<[u8]>, String> {
+        let size = usize::try_from(capacity).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(size).map_err(|e| e.to_string())?;
+        bytes.resize(size, 0);
+        let len = write(Buffer::new(&mut bytes))?;
         if len > capacity {
             return Err("image encoder exceeded the output buffer".into());
         }

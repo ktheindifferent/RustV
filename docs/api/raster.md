@@ -42,6 +42,7 @@ The following formats also work on native, web and playground targets.
 | `pbm`, `pgm`, `ppm`, `pam`, `pnm` | Read P1 through P7. PBM writes one-bit pixels at a luminance threshold of 128, PGM writes grayscale and PPM writes RGB. Choose PAM or PNM for RGBA. |
 | `dds` | Read the first surface of DXT1, DXT3, DXT5 and equivalent DX10 textures, including one-bit transparency in BC1. The writer stores uncompressed RGBA. |
 | `hdr` | Read linear RGBE, including old repeats and component runs. Highlights above one clip to white per channel. Writing drops alpha and a shared exponent can change a channel by one. |
+| `ico` | Read the highest color depth, then the largest area. Write one PNG-backed icon at up to 256 pixels per side. |
 
 ### `raster.decode`
 

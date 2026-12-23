@@ -65,14 +65,17 @@ fn _chunk_end(native.Buffer out, int start, int length) -> int {
     start + 12 + length
 }
 
-fn _write_png(image source) -> result<bytes> {
+fn _write_png(image source, bool icon) -> result<bytes> {
     let (width, height) = shape(source)?;
+    if icon && (width > 256 || height > 256) { return err("icon exceeds 256 pixels per side"); }
+    let prefix = if icon { 22 } else { 0 };
     let length = (width * 4 + 1) * height;
     let level = 3;
     let bound = deflate_bound(length);
     let workspace = deflate_workspace(length, level);
     // Signature, header, a single zlib stream inside IDAT and IEND.
-    encode_pixels(source, bound + 63, |data, out| {
+    encode_pixels(source, prefix + bound + 63, |data, file| {
+        let out = native.region(file, prefix, bound + 63);
         native.copy(out, 0, hex"89504e470d0a1a0a", 0, 8);
         native.copy(out, 12, b"IHDR", 0, 4);
         _put32(out, 16, width);
@@ -92,6 +95,8 @@ fn _write_png(image source) -> result<bytes> {
         })?;
         let end = _chunk_end(out, idat, compressed + 6);
         native.copy(out, end + 4, b"IEND", 0, 4);
-        ok(_chunk_end(out, end, 0))
+        let size = _chunk_end(out, end, 0);
+        if icon { _icon_header(file, width, height, size); }
+        ok(prefix + size)
     })
 }
