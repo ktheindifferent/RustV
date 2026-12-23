@@ -392,6 +392,16 @@ check the first failing batch, since workers can finish in any order.
 Use private temporary files for I/O. The playback contract stops at a
 zero-frame WAV before opening any audio device.
 
+When adding a property, vary inputs to the function under test, including
+cases that already call it during setup. `stdlib.math` determines signed
+overflow from operand signs, magnitudes and available range before
+executing the operation. `stdlib.text` checks exact field widths and a
+round trip through scientific notation. Lantern reuses generated pixels
+across two PPM encodings. Check these with
+`python3 tools/contracts.py stdlib.math stdlib.text lantern --stage 2 --cases 256`.
+The HTTP server routes in `tests/contracts/stdlib/http.rv` run in the
+listener task while `test_http_generated_boundaries` varies client requests.
+
 For callback input projections the final type slot holds the output.
 Check the arity before subtracting one. Incrementing an unchecked index
 overflowed on the largest integer, unlike the seed's checked slice access.

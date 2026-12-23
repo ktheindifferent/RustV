@@ -91,6 +91,59 @@ fn test_math_integer_bounds() -> result<unit> {
     })
 }
 
+fn test_math_signed_limits() -> result<unit> {
+    let low = -9223372036854775808i64;
+    let high = 9223372036854775807i64;
+    trials(|n| {
+        let a = m.i64_from_bits(n);
+        let x = if a < 0i64 { (~n) + 1 } else { n };
+        for word in [draw(n, 0), 0, MAX_INT, n ^ (1 << 63)] {
+            let b = m.i64_from_bits(word);
+            let y = if b < 0i64 { (~word) + 1 } else { word };
+            // Test the representability conditions before doing arithmetic.
+            let add = if b > 0i64 { a <= high - b } else { a >= low - b };
+            let sub = if b > 0i64 { a >= low + b } else { a <= high + b };
+            let negative = (a < 0i64) != (b < 0i64);
+            let limit = if negative { 1 << 63 } else { MAX_INT >> 1 };
+            let mul = y == 0 || x <= limit / y;
+            let sum = if add { some(a + b) } else { none() };
+            let difference = if sub { some(a - b) } else { none() };
+            let product = if mul { some(a * b) } else { none() };
+            test.equal(m.add_i64(a, b), sum);
+            test.equal(m.sub_i64(a, b), difference);
+            test.equal(m.mul_i64(a, b), product);
+            test.equal(m.checked_add(a, b), sum);
+            test.equal(m.checked_sub(a, b), difference);
+            test.equal(m.checked_mul(a, b), product);
+            test.equal(m.saturating_add(a, b), option_unwrap_or(sum, if b < 0i64 { low } else { high }));
+            test.equal(m.saturating_sub(a, b), option_unwrap_or(difference, if b > 0i64 { low } else { high }));
+            test.equal(m.saturating_mul(a, b), option_unwrap_or(product, if negative { low } else { high }));
+            let valid = b != 0i64 && !(a == low && b == -1i64);
+            let q = if valid { some(a / b) } else { none() };
+            let r = if valid { some(a % b) } else { none() };
+            test.equal(m.div_i64(a, b), q);
+            test.equal(m.rem_i64(a, b), r);
+            test.equal(m.checked_div(a, b), q);
+            test.equal(m.checked_rem(a, b), r);
+            if valid && a % b < 0i64 {
+                let adjust = if b > 0i64 { 1i64 } else { -1i64 };
+                test.equal(m.div_euclid_i64(a, b), some(a / b - adjust));
+                test.equal(m.rem_euclid_i64(a, b), some(if b > 0i64 { a % b + b } else { a % b - b }));
+            } else {
+                test.equal(m.div_euclid_i64(a, b), q);
+                test.equal(m.rem_euclid_i64(a, b), r);
+            }
+        }
+        let shift = draw(n, 1) % 66;
+        test.equal(m.checked_shl(a, shift), if shift < 64 { some(a << shift) } else { none() });
+        test.equal(m.checked_shr(a, shift), if shift < 64 { some(a >> shift) } else { none() });
+        let mut zeros = 0;
+        for i in 0..64 { if n & (1 << i) == 0 { zeros += 1; } }
+        test.equal(m.count_zeros(a), zeros);
+        ok(())
+    })
+}
+
 fn test_math_fixed_precision() -> result<unit> {
     test.equal(m.fixed64(1.25f64, 1), some("1.2"));
     test.equal(m.fixed64(-3.5f64, 0), some("-4"));
@@ -219,6 +272,8 @@ fn test_math_rounding() -> result<unit> {
         if m.finite(x) {
             let down = m.floor(x);
             let up = m.ceil(x);
+            test.equal(m.min(x, -x), -m.abs(x));
+            test.equal(m.max(x, -x), m.abs(x));
             test.expect(down <= x && up >= x && up - down <= 1.0, "single bounds");
             test.equal(m.round(x), if x - down < up - x { down }
                 else if x - down > up - x { up }

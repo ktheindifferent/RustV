@@ -29,6 +29,15 @@ fn test_lantern_terrain() -> result<unit> {
         // Two planes meet along x + z = 8. Test points beyond both edges too.
         let ox = math.from_int(n % 13) - 2.0;
         let oz = math.from_int(draw(n, 0) % 13) - 2.0;
+        let value = math.from_bits(n & 0xffffffff);
+        let region = art.TerrainCell(zero, art.Vec2(ox, oz), value, 0.0, 0.0, 0.0);
+        let tilt = art.slope_normal(math.widen(ox), math.widen(oz));
+        let scale = sqrt(1.0 + ox*ox + oz*oz);
+        if art.terrain_valid(region) != (math.finite(value) && ox > 0.0 && oz > 0.0) ||
+            !(math.abs(tilt.x + ox/scale) < 0.000001 && math.abs(tilt.y - 1.0/scale) < 0.000001 &&
+              math.abs(tilt.z + oz/scale) < 0.000001) {
+            return err("surface domain, sample height or slope normal");
+        }
         let x = math.max(0.0, math.min(8.0, ox));
         let z = math.max(0.0, math.min(8.0, oz));
         let y = x + 2.0 * z + math.max(0.0, x + z - 8.0);
@@ -78,6 +87,13 @@ fn test_lantern_ridge() -> result<unit> {
         let origin = art.Vec3(0.0, height, 0.0);
         let near = height * 0.5;
         let far = 8.0 - near;
+        let clipped = some(art.RayInterval(math.widen(near), math.widen(far)));
+        if art.clip_ray_axis(span, near, far, 0.0, 1.0) != clipped ||
+            art.clip_ray_axis(span, near, far, 8.0, -1.0) != clipped ||
+            art.clip_ray_axis(span, near, far, near, 0.0) != some(span) ||
+            is_some(art.clip_ray_axis(span, near, far, near - 0.25, 0.0)) {
+            return err("opposite, grazing or parallel ray against the slab");
+        }
         let some(first) = art.ray_terrain(ridge, origin, direction, span) else { return err("missing rising face"); };
         let some(other) = art.ray_terrain(ridge, origin, direction, last) else { return err("missing falling face"); };
         if first.distance != near || other.distance != far ||

@@ -85,6 +85,15 @@ inputs are reproducible. OS-provided values and worker completion
 order can vary, so the corresponding tests
 check the allowed range of results.
 
+The [integer checks](../tests/contracts/stdlib/math.rv) determine which
+signed operations fit before comparing the ordinary, checked and
+saturating results. They include division by zero, the smallest signed
+integer divided by −1 and shifts either side of the word width. The
+[decimal checks](../tests/contracts/stdlib/text.rv) compare the full
+formatted string for known inputs and check the bit pattern after
+parsing a generated finite number. Run both with
+`python3 tools/contracts.py stdlib.math stdlib.text --seed 738126 --cases 2048`.
+
 The [disk](../tests/contracts/stdlib/disk.rv) and
 [FAT](../tests/contracts/stdlib/fat.rv) properties build small images in
 memory. They compare padded sectors and file ranges with the input bytes.
@@ -152,8 +161,10 @@ python3 tools/contracts.py lantern --stage 2 --measure-stdlib
 
 The [model](../tests/contracts/lantern/models.rv) and
 [texture](../tests/contracts/lantern/textures.rv) suites build their
-own triangle, palettes, PNG and PPM files in temporary storage. Invalid
-pixel and vertex access must stop a child process with the expected
+own triangle, palettes, PNG and PPM files in temporary storage. The PPM
+test writes the same generated image in plain and binary formats and
+compares dimensions, channel order and opaque alpha at every pixel.
+Invalid pixel and vertex access must stop a child process with the expected
 diagnostic. The JSON `lantern_exports` count comes from the core module.
 With measurement enabled, `lantern` reports its executed functions and
 missing names. These tests require no window or downloaded assets.

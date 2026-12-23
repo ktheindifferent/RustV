@@ -304,7 +304,19 @@ fn test_text_decimal_output() -> result<unit> {
         if math.finite64(value) {
             let copy = option_ok_or(t.parse_f64(t.decimal(value)), "missing round trip")?;
             test.equal(math.bits64(copy), bits);
+            let full = t.scientific(value, 17)?;
+            test.expect(t.byte_len(full) <= 25, "scientific field width");
+            test.equal(math.bits64(option_ok_or(t.parse_f64(full), "scientific notation")?), bits);
         }
+        let integer = 1000 + bits % 9000;
+        let digits = int_text(integer);
+        let precision = 3 + draw(bits, 1) % 18;
+        let fixed = digits + "." + t.repeat("0", precision);
+        let scientific = digits[..1] + "." + digits[1..] + t.repeat("0", precision - 3) + "e3";
+        test.equal(t.fixed(math.real(integer), precision)?, fixed);
+        test.equal(t.scientific(math.real(integer), precision)?, scientific);
+        let excess = 21 + draw(bits, 2) % 256;
+        test.expect(is_err(t.fixed(value, excess)) && is_err(t.scientific(value, excess)), "precision > 20");
         ok(())
     })
 }

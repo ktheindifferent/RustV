@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lantern as art;
 use std bytes;
+use std encoding;
 use std fs;
 use std text;
 
@@ -101,6 +102,23 @@ fn test_lantern_files() -> result<unit> {
         let loaded = art.texture_load_png(png);
         if image_width(loaded) != w || image_height(loaded) != h || image_bytes(loaded) != rgba {
             return err("saved PNG size, channels or stale file bytes");
+        }
+        // Vary the PPM raster, including bytes that would be significant
+        // whitespace or comments if read as part of the header.
+        let rgb = [for i in 0..3*w*h { rgba[4*(i/3) + i%3] }];
+        let opaque = [for i in 0..4*w*h { if i%4 == 3 { 255 } else { rgba[i] } }];
+        let pixels = option_ok_or(bytes.from_octets(opaque), "opaque pixels")?;
+        let header = f"\n# sample {n}\n{w} {h}\n255\r\n";
+        let raster = option_ok_or(bytes.from_octets(rgb), "PPM raster")?;
+        let words = text_join([for channel in rgb { int_text(channel) }], " ");
+        let p3 = encoding.bytes("P3" + header + words);
+        let p6 = bytes.concat(encoding.bytes("P6" + header), raster);
+        for data in [p3, p6] {
+            write_bytes(ppm, data);
+            let picture = art.texture_load_ppm(ppm);
+            if image_width(picture) != w || image_height(picture) != h || image_bytes(picture) != pixels {
+                return err("PPM dimensions, channel order or implicit alpha");
+            }
         }
         ok(())
     })
