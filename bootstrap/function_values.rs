@@ -23,6 +23,7 @@ fn reference_arguments(
     let mut inputs = vec![String::from("_"); count];
     for slot in slots {
         let index = slot.position;
+        if index >= count { continue; }
         let names = (0..slot.arity).map(|j| format!("item{j}")).collect::<Vec<_>>();
         let items = names.join(",");
         let types = vec![String::from("_"); slot.arity];

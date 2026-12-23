@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_slot_plans() -> result<unit> {
+    trials(|n| {
+        let count = 2+n%14;
+        let offset = draw(n,0)%count;
+        let inline = draw(n,1)%count;
+        let order = [for i in 0..count { (offset+i)%count }];
+        for length in [0,count-1,count] {
+            let supplied = order[..length];
+            // One explicit optional argument plus all omitted slots.
+            let defaults = if length == 0 { order } else { [order[0],..order[length..]] };
+            let ok(plan) = argument_steps(count,supplied,defaults,[inline]) else {
+                return err("complete call rejected");
+            };
+            let direct = length == count && offset == 0;
+            test.equal(list_len(plan),if direct { 0 } else { length });
+            for i,step in plan {
+                test.equal((step.slot,step.temporary,step.optional),
+                           (order[i],order[i] != inline,length != count && i == 0));
+            }
+        }
+        let err(absent) = argument_steps(count,order[1..],[],[]) else {
+            return err("missing required slot");
+        };
+        test.equal(absent,offset);
+        let ok(empty) = argument_steps(0,[],[],[]) else { return err("empty call"); };
+        test.equal(list_len(empty),0);
+        ok(())
+    })
+}
+
+fn test_compiler_stale_slots() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%13;
+        let valid = draw(n,0)%count;
+        let slots = [for i in 0..count { i }];
+        for bad in [count,count+1,MAX_INT] {
+            let mut invalid = slots;
+            invalid[valid] = bad;
+            for check in [argument_steps(count,invalid,[],[]),
+                          argument_steps(count,slots,[bad],[]),
+                          argument_steps(count,slots,[],[bad]),
+                          argument_steps(count,[..slots,valid],[],[])] {
+                let err(slot) = check else { return err("accepted invalid parameter table"); };
+                test.equal(slot,count);
+            }
+        }
+        let err(missing) = argument_steps(MAX_INT,[0,2],[1,MAX_INT-1],[]) else {
+            return err("stale arity");
+        };
+        test.equal(missing,3);
+        let err(first) = argument_steps(0,[0],[],[]) else { return err("no such slot"); };
+        test.equal(first,0);
+        ok(())
+    })
+}
+
+fn test_compiler_closure_hints() -> result<unit> {
+    trials(|n| {
+        let count = 2+n%9;
+        let typed = draw(n,0)%count;
+        let ty = "Item"+int_text(n);
+        let names = [for i in 0..count { "v"+int_text(i) }];
+        let mut inputs = ["_";count];
+        inputs[typed] = ty;
+        let mut annotated = names;
+        annotated[typed] += ": "+ty;
+        let plain = text_join(names,",");
+        let tuple = "("+plain+",)";
+        let labels = "("+text_join(inputs,",")+",)";
+        test.equal(closure_signature(names,inputs,false),text_join(annotated,","));
+        test.equal(closure_signature(names,inputs,true),tuple+": "+labels);
+        for stale in [inputs[..count-1],[..inputs,ty],list<text>()] {
+            test.equal(closure_signature(names,stale,false),plain);
+            test.equal(closure_signature(names,stale,true),tuple);
+        }
+        test.equal(closure_signature(["item"],[],false),"item");
+        test.equal(closure_signature(["item"],[ty],false),"item: "+ty);
+        test.equal(closure_signature(["item"],["_"],false),"item");
+        test.equal(closure_input("tuple","",inputs,false),labels);
+        test.equal(closure_input("list","",[ty],true),"RvList<"+ty+">");
+        test.equal(closure_input("unresolved"+int_text(n),"",[],false),"_");
+        test.equal(closure_input("bool","",[],false),"bool");
+        test.equal(closure_input("fn","",[..inputs,ty],false),"RvFunction<"+labels+","+ty+">");
+        test.equal(closure_input("fn","",[..inputs,ty],true),
+                   "std::sync::Arc<dyn Fn("+text_join(inputs,",")+") -> "+ty+" + Send + Sync>");
+        ok(())
+    })
+}
+
+fn test_compiler_callback_slots() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%9;
+        let at = draw(n,0)%count;
+        let arity = draw(n,1)%6;
+        let items = [for i in 0..arity { "item"+int_text(i) }];
+        let joined = text_join(items,",");
+        let hints = text_join(["_";arity],",");
+        let tuple = if arity == 0 { "()" } else { "("+joined+",)" };
+        let types = if arity == 0 { "()" } else { "("+hints+",)" };
+        let owner = "arg"+int_text(at);
+        for sync in [true,false] {
+            for stored in [true,false] {
+                for writable in [true,false] {
+                    // Check the stale positions before building their argument lists.
+                    let slots = [(count,MAX_INT,false),(at,arity,writable),(MAX_INT,n,true)];
+                    let (params,args,inputs) = reference_arguments(count,slots,sync,stored);
+                    test.equal((list_len(params),list_len(args),list_len(inputs)),(count,count,count));
+                    let ty = if sync { "std::sync::Arc<dyn Fn("+hints+") -> _ + Send + Sync>" }
+                             else { "RvFunction<"+types+",_>" };
+                    let arg = if sync { "move |"+joined+"| "+owner+"("+joined+")" }
+                              else if writable { owner }
+                              else { "move |"+joined+"| "+owner+".rv_call("+tuple+")" };
+                    test.equal(args[at],arg);
+                    test.equal(inputs[at],if sync { "_" } else { ty });
+                    test.equal(params[at],if sync || !stored { owner+": "+ty } else { owner });
+                    for i in 0..count {
+                        if i != at {
+                            let name = "arg"+int_text(i);
+                            test.equal((params[i],args[i],inputs[i]),(name,name,"_"));
+                        }
+                    }
+                }
+            }
+        }
+        ok(())
+    })
+}

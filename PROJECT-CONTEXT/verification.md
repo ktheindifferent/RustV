@@ -425,6 +425,13 @@ token positions across shifted prefixes and truncated lists. In
 the 32-bit limit in `decimal_length`. A shift in parentheses inside the
 dimension must not close the array type.
 
+Run `python3 tools/contracts.py compiler.parameters compiler.callbacks compiler.calls --seed 6136177 --cases 1024`
+and the `named_arguments`, `default_arguments`, `closure_types` and
+`function_values` scripts under `tests/`. A missing slot is below the
+parameter count. `argument_steps` reports the count itself for a stale or
+duplicate position. `bootstrap/named_arguments.rs` checks this before
+looking up a parameter name. Keep the seed and RustV renderers aligned.
+
 Run `python3 tools/contracts.py compiler.callbacks compiler.calls compiler.control compiler.graphs --seed 4887125 --cases 1024`
 for callback classification, single-use forwarding and direct calls. The
 scan in `compiler/calls.rv` includes both braces in its 128 tokens. Keep

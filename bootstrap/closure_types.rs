@@ -154,6 +154,9 @@ use super::super::scanner::{closure_input as input, closure_signature as signatu
 
 #[cfg(not(rv_scanner))]
 fn signature(patterns: Vec<String>, inputs: Vec<String>, tupled: bool) -> String {
+    if patterns.len() != inputs.len() {
+        return if tupled { tuple_code(patterns) } else { patterns.join(",") };
+    }
     if tupled {
         let mut args = tuple_code(patterns);
         if inputs.iter().any(|ty| ty != "_") {

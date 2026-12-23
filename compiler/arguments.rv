@@ -6,24 +6,32 @@ struct ArgumentStep(int slot, bool temporary, bool optional);
 fn argument_steps(int count, list<int> order, list<int> defaults, list<int> inline_slots) -> result<list<ArgumentStep>, int> {
     let omitted = list_len(order) < count;
     let mut reorder = omitted;
-    let mut filled = [for i in 0..count { false }];
-    let mut optional = filled;
-    let mut deferred = filled;
-    for slot in defaults { optional[slot] = true; }
-    for slot in inline_slots { deferred[slot] = true; }
+    // Allocate only for slots we have, even with a stale parameter
+    // count. An error index equal to count signals an invalid table.
+    let mut filled = set<int>();
+    let mut optional = set<int>();
+    let mut deferred = set<int>();
+    for slot in defaults {
+        if slot >= count { return err(count); }
+        set_insert(optional, slot);
+    }
+    for slot in inline_slots {
+        if slot >= count { return err(count); }
+        set_insert(deferred, slot);
+    }
     for i, slot in order {
+        if slot >= count || !set_insert(filled, slot) { return err(count); }
         if i != slot { reorder = true; }
-        filled[slot] = true;
     }
     if omitted {
         for slot in 0..count {
-            if !filled[slot] && !optional[slot] { return err(slot); }
+            if !set_contains(filled, slot) && !set_contains(optional, slot) { return err(slot); }
         }
     }
     let mut steps = list<ArgumentStep>();
     if reorder {
         for slot in order {
-            push(steps, ArgumentStep(slot, !deferred[slot], omitted && optional[slot]));
+            push(steps, ArgumentStep(slot, !set_contains(deferred, slot), omitted && set_contains(optional, slot)));
         }
     }
     ok(steps)

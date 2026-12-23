@@ -36,19 +36,25 @@ fn argument_steps(
     count: usize, order: &[usize], defaults: &[usize], inline_slots: &[usize],
 ) -> std::result::Result<Vec<(usize, bool, bool)>, usize> {
     let omitted = order.len() < count;
+    if defaults.iter().chain(inline_slots).any(|&i| i >= count) {
+        return Err(count);
+    }
     if !omitted && order.iter().copied().eq(0..count) {
         return Ok(Vec::new());
     }
-    let mut filled = vec![false; count];
-    let mut optional = vec![false; count];
-    let mut deferred = vec![false; count];
-    for &slot in order { filled[slot] = true; }
-    for &slot in defaults { optional[slot] = true; }
-    for &slot in inline_slots { deferred[slot] = true; }
-    if let Some(missing) = (0..count).find(|&i| !filled[i] && !optional[i]) {
-        return Err(missing);
+    use std::collections::HashSet;
+    let filled: HashSet<_> = order.iter().copied().collect();
+    if filled.len() != order.len() || order.iter().any(|&i| i >= count) {
+        return Err(count);
     }
-    Ok(order.iter().map(|&slot| (slot, !deferred[slot], omitted && optional[slot])).collect())
+    let optional: HashSet<_> = defaults.iter().copied().collect();
+    let deferred: HashSet<_> = inline_slots.iter().copied().collect();
+    if omitted {
+        if let Some(missing) = (0..count).find(|i| !filled.contains(i) && !optional.contains(i)) {
+            return Err(missing);
+        }
+    }
+    Ok(order.iter().map(|&slot| (slot, !deferred.contains(&slot), omitted && optional.contains(&slot))).collect())
 }
 
 // Ordinary positional calls do not allocate an order table.
@@ -130,7 +136,10 @@ impl Order {
         let omitted = values.len() < names.len();
         let order = self.0.unwrap_or_else(|| (0..values.len()).collect());
         let steps = argument_steps(names.len(), &order, defaults, &self.1)
-            .map_err(|index| format!("missing argument {}", names[index]))?;
+            .map_err(|index| match names.get(index) {
+                Some(name) => format!("missing argument {name}"),
+                None => String::from("invalid argument position"),
+            })?;
         if !omitted && steps.is_empty() {
             return Ok(Arguments { call, setup, values, omitted });
         }
