@@ -117,7 +117,97 @@ document.addEventListener('DOMContentLoaded', () => {
             shown.find(r => r.state === 'passed') || shown[0]);
     selection();
   }
+  // Read only exact, case-sensitive names. Paths can describe private
+  // helpers, and a short name can be a prefix of many other operations.
+  const lookup = $('#function-tests');
+  function describeFunction(name) {
+    const suites = $('#function-suites');
+    suites.replaceChildren();
+    const related = [];
+    const term = name.toLowerCase();
+    let total = 0, trials = 0, unknown = 0;
+    for (const row of rows) {
+      if (!row.search.includes(term)) continue;
+      const cases = new Map();
+      let direct = false;
+      for (const button of row.panel.querySelectorAll('.lookup')) {
+        if (button.textContent !== name) continue;
+        const phase = button.closest('.chips').dataset.phase;
+        if (phase === 'direct') direct = true;
+        else cases.set(button.closest('.entries'), phase);
+      }
+      if (!direct && !cases.size) continue;
+      if (row.box) related.push(row.name);
+      const block = document.createElement('section');
+      const title = document.createElement('button');
+      title.className = 'visit';
+      title.textContent = row.name;
+      title.onclick = () => {
+        lookup.close();
+        $('#search-box').value = name;
+        $('#status').value = 'all';
+        filter('all');
+        inspect(row, true);
+        const heading = row.panel.querySelector('h2');
+        heading.tabIndex = -1;
+        heading.focus();
+      };
+      const label = document.createElement('span');
+      label.textContent = (direct ? 'Direct call' : 'Measured hit') + (row.box ? '' : ' · Archived');
+      block.append(title, label);
+      if (!cases.size) {
+        const note = document.createElement('p');
+        note.textContent = 'No test hit recorded in this report.';
+        block.append(note);
+      } else {
+        const list = document.createElement('ul');
+        for (const [entry, phase] of cases) {
+          const line = document.createElement('li');
+          const failed = entry.closest('li').classList.contains('failed');
+          if (failed) line.className = 'failed';
+          const test = document.createElement('code');
+          test.textContent = entry.querySelector('summary code').textContent;
+          const tag = document.createElement('span');
+          tag.className = phase;
+          tag.textContent = (failed ? 'Failed · ' : '') +
+            (phase === 'trial' ? 'Input trials' : phase === 'outside' ? 'Outside trials' : 'Phase unknown');
+          line.append(test, tag);
+          list.append(line);
+          total++;
+          if (phase === 'trial') trials++;
+          if (phase === 'recorded') unknown++;
+        }
+        block.append(list);
+      }
+      suites.append(block);
+    }
+    $('#function-name').textContent = name;
+    const count = suites.childElementCount;
+    $('#function-summary').textContent = count + (count === 1 ? ' suite' : ' suites') + ' · ' +
+      (total ? total + (total === 1 ? ' test reached it' : ' tests reached it') : 'No recorded test hits') +
+      (total > unknown ? ' · ' + trials + ' during input trials' : '');
+    $('#function-count').textContent = related.length + (related.length === 1 ? ' runnable suite' : ' runnable suites');
+    $('#copy-related').disabled = $('#select-related').disabled = !related.length;
+    $('#select-related').onclick = () => {
+      for (const suite of related) selected.add(suite);
+      selection();
+      lookup.close();
+      toast('Selection updated');
+    };
+    $('#copy-related').onclick = () => {
+      if (!related.length) return;
+      lookup.close();
+      try { reproduce(check({...recorded(), suites: related})); }
+      catch (error) { warn(error.message); }
+    };
+    lookup.showModal();
+    suites.scrollTop = 0;
+  }
   function mount(fresh) {
+    // A completed job or a history change replaces the report nodes.
+    lookup.close();
+    $('#function-suites').replaceChildren();
+    $('#select-related').onclick = $('#copy-related').onclick = null;
     if (fresh) active = undefined;
     $('#version').textContent = $('#snapshot').dataset.version;
     const stamp = $('time');
@@ -283,6 +373,8 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   $('#report').addEventListener('click', event => {
     const target = event.target;
+    const chip = target.closest('.lookup');
+    if (chip) return describeFunction(chip.textContent);
     const row = target.closest('tbody tr');
     if (row && !target.closest('input')) inspect(rows[Number(row.dataset.i)], true);
     if (target.closest('#clear')) {

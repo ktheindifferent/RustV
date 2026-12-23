@@ -433,6 +433,14 @@ after building `build/contracts/test-lab` to check private session access,
 concurrent submissions, export escaping, history and replay. The check
 uses a temporary workspace to preserve the developer's last report.
 
+The function view indexes the RustV-rendered names in `tools/test_lab/view.rv`
+by exact spelling. Search stays case-insensitive. Keep trial hits separate
+from other hits and from unmeasured source references. After changing the
+inspector, run `python3 tests/test_lab.py --browser` with Playwright and
+Chromium. Set `CHROMIUM_EXECUTABLE_PATH` to use a system browser. The
+fixtures exercise both offline exports and a live catalog with a removed
+suite. A selection with no runnable matches must never start a full run.
+
 Test Lab sends `require_all` with an empty suite list for the full check.
 A coverage gap can cause exit 1 with all cases passing. Preserve that
 report and its `full_check.gaps` for history and export. Check the

@@ -63,6 +63,19 @@ tried. With measurement enabled, the expanded case groups functions under
 both during setup and inside the property appears in the first group.
 For a failed property, use **Replay** to repeat the failing input.
 
+Choose a function under **Direct calls** or in an expanded test to see
+its exact name across all suites in the report. For example,
+`safetensors.read` and `safetensors.read_slice` have separate lists.
+**Input trials** means the test reached the function inside a property.
+**Outside trials** covers setup, final checks and fixed examples.
+**Phase unknown** marks hits from reports that omit this detail.
+A direct call alone does not establish that a test ran the function.
+
+Select a suite name to inspect it. **Add to selection** keeps any suites
+you already checked. **Copy command** uses the recorded settings and
+includes every related suite still in the current catalog. Both actions
+exclude archived suites. A run executes every case in the chosen suites.
+
 In a measured report, **Direct calls** shows how many named functions
 ran during that suite’s input trials. A dashed outline marks a function
 without a trial hit in this suite. Look in the expanded source summary

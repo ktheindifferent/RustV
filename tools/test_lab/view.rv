@@ -115,16 +115,29 @@ fn suite_row(Suite suite, int i, bool archived) -> text {
         f"<td class='nums ref'>{calls}</td><td>{badge(state)}</td><td>{icon("right")}</td></tr>"
 }
 
+fn function_chip(text name, bool missing) -> text {
+    let mark = if missing { " class='call-gap' title='No trial hit in this suite'" } else { "" };
+    f"<code{mark}><button class='lookup' aria-haspopup='dialog'>{escape(name)}</button></code>"
+}
+
+fn hit_group(text label, text phase, list<text> names) -> text {
+    if list_len(names) == 0 { return ""; }
+    let entries = [for name in names { function_chip(name,false) }];
+    let title = if label == "" { "" } else { f"<h3>{label} <span>{list_len(names)}</span></h3>" };
+    title + f"<div class='chips' data-phase='{phase}'>" + text_join(entries,"") + "</div>"
+}
+
 fn case_entries(Check check, list<text> entries) -> text {
     if let some(sampled) = check.trial_hits {
         if option_unwrap_or(check.inputs,0) > 0 {
             let names = set_from(sampled);
             let other = [for entry in entries if !set_contains(names,entry) { entry }];
-            return source_group("During input trials",sampled) + source_group("Outside trials only",other);
+            return hit_group("During input trials","trial",sampled) + hit_group("Outside trials only","outside",other);
         }
     }
-    let chips = [for entry in entries { "<code>" + escape(entry) + "</code>" }];
-    "<div class='chips'>" + text_join(chips,"") + "</div>"
+    // Older reports identify the test but may omit the phase.
+    let phase = if check.inputs == some(0) { "outside" } else { "recorded" };
+    hit_group("",phase,entries)
 }
 
 fn case_row(text name, option<Check> item, bool archived, option<bool> property) -> text {
@@ -196,10 +209,9 @@ fn inspector(Suite suite, int i, bool measured, bool archived) -> text {
             let reached = total - set_len(missing);
             push(details,f"<p class='call-count'>{reached} of {total} reached during this suite’s input trials</p>");
         }
-        push(details,"<div class='chips'>");
+        push(details,"<div class='chips' data-phase='direct'>");
         for name in suite.calls {
-            let mark = if set_contains(missing,name) { " class='call-gap' title='No trial hit in this suite'" } else { "" };
-            push(details,f"<code{mark}>{escape(name)}</code>");
+            push(details,function_chip(name,set_contains(missing,name)));
         }
         push(details,"</div>");
     }

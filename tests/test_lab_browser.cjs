@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Optional Playwright checks using the private fixtures in test_lab.py.
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const {pathToFileURL} = require("node:url");
+const {chromium} = require("playwright");
+
+async function inspect(page, name) {
+    await page.fill("#search-box", name);
+    const item = page.locator(".inspector:visible .lookup:visible").filter({hasText: name}).first();
+    assert.equal(await item.textContent(), name);
+    await item.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#function-tests[open]");
+    assert.equal(await page.textContent("#function-name"), name);
+}
+
+async function test(browser) {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(pathToFileURL("legacy.html").href);
+    await inspect(page, "bytes.len");
+    assert.equal(await page.textContent("#function-suites .recorded"), "Failed · Phase unknown");
+    assert.equal(await page.isVisible("#select-related"), false);
+    await page.keyboard.press("Escape");
+
+    await page.goto(pathToFileURL("sampled.html").href);
+    await inspect(page, "bytes.len");
+    assert.equal(await page.locator("#function-suites li").count(), 1);
+    assert.equal(await page.textContent("#function-suites .trial"), "Failed · Input trials");
+    await page.click("#function-tests form button");
+    const helper = "core/example.rv/<tag>";
+    await inspect(page, helper);
+    assert.equal(await page.textContent("#function-suites .outside"), "Failed · Outside trials");
+    assert.equal(await page.locator("tag").count(), 0);
+    for (const width of [1440, 840, 390, 320]) {
+        await page.setViewportSize({width, height: 640});
+        assert.ok(await page.evaluate(() => Array.from(document.querySelectorAll(
+            "#function-tests, #function-suites, #function-suites li, #function-tests footer"
+        )).every(node => node.scrollWidth <= node.clientWidth + 1)), width);
+    }
+    await page.click("#function-suites .visit");
+    assert.equal(await page.getAttribute("tr.current", "data-name"), "stdlib.bytes");
+    await page.setViewportSize({width: 1280, height: 800});
+
+    // The live runner has since renamed the suite. An old report may
+    // still show its hits, but cannot select it or launch an empty plan.
+    await page.goto(fs.readFileSync(0, "utf8"));
+    await page.waitForSelector("#history");
+    await page.selectOption("#history", "2");
+    await page.waitForSelector("#snapshot[data-version='old-version']", {state: "attached"});
+    await inspect(page, helper);
+    assert.ok(await page.isDisabled("#select-related"));
+    assert.ok(await page.isDisabled("#copy-related"));
+    assert.match(await page.textContent("#function-suites"), /Archived/);
+    await page.keyboard.press("Escape");
+    await inspect(page, "bytes.len");
+    assert.equal(await page.textContent("#function-count"), "1 runnable suite");
+    await page.click("#select-related");
+    assert.equal(await page.textContent("#start span"), "Run selected (1)");
+    assert.ok(await page.isChecked('tr[data-name="stdlib.replacement"] input'));
+    assert.deepEqual(errors, []);
+}
+
+(async () => {
+    const browser = await chromium.launch({executablePath: process.env.CHROMIUM_EXECUTABLE_PATH});
+    try {
+        await test(browser);
+        console.log("Live, archived and offline function coverage passed");
+    } finally {
+        await browser.close();
+    }
+})().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+});

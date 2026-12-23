@@ -71,6 +71,10 @@ def export(work):
     assert "core/example.rv/&lt;b&gt;hidden&lt;/b&gt;" in html
     assert "core/example.rv/source_only" in html
     assert "2 reached" in html and "core/example.rv/&lt;tag&gt;" in html
+    assert "data-phase='recorded'" in html and "data-phase='direct'" in html
+    assert "class='lookup' aria-haspopup='dialog'>core/example.rv/&lt;tag&gt;</button>" in html
+    if "--browser" in sys.argv:
+        (work / "legacy.html").write_text(html, encoding="utf-8")
     assert "18 of 20 RustV functions reached" in html and "1 without a probe" in html
     assert "core/&lt;new&gt;.rv/probe" in html and "core/notes.rv/note_number" in html
     assert "core/streams.rv/Output.write" in html and "Shared across targets" in html
@@ -153,6 +157,9 @@ def export(work):
     inside, outside = section.split("Outside trials only", 1)
     assert "bytes.len" in inside and "example.rv" not in inside
     assert "bytes.len" not in outside and "core/example.rv/&lt;tag&gt;" in outside
+    assert "data-phase='trial'" in inside and "data-phase='outside'" in outside
+    if "--browser" in sys.argv:
+        (work / "sampled.html").write_text(html, encoding="utf-8")
     for count, inputs, names, error in [
         (17, (1 << 64) - 1, ["bytes.len"], b"Invalid trial hits"),
         (16, 86, ["bytes.len"], b"Invalid RustV trial coverage"),
@@ -307,6 +314,9 @@ def exercise(work, server):
     archived = request("GET", "/view?2", 200)
     assert f"<code>Input {LIMIT}</code>" in archived and "data-trial=" not in archived
     request("POST", "/run", 400, plan)
+    if "--browser" in sys.argv:
+        subprocess.run(["node", ROOT / "tests/test_lab_browser.cjs"], cwd=work,
+                       input=origin + "/#" + key, text=True, check=True, timeout=180)
 
 
 with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
