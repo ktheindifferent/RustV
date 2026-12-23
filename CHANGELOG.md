@@ -298,7 +298,7 @@
 
 - An incomplete array type with an interpolated length now reports the invalid length at the same token in every compiler stage.
 
-- A filesystem glob with an internal root prefix longer than the pattern now produces an empty result. This prevents a stale starting position from returning the root as a match.
+- [Filesystem globs and argument expansion](docs/contract-tests.md#check-glob-prefixes) return no matches for a stale root prefix past the end of the pattern or inside a UTF-8 character. These offsets previously could return the root or stop at a failed slice.
 
 - [`http.link`](docs/api/http.md#httplink) ignores relation names inside quoted titles, so a semicolon in a title can no longer misdirect pagination.
 

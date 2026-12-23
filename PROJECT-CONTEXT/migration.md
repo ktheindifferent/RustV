@@ -252,10 +252,12 @@ prefix and moves the walk under the cursor lock, avoiding copies of pending
 paths. All four public operations use RustV. `clang-sys` still needs the
 `glob` archive. Generated tests alternate reads across aliases and compare
 with `glob.paths`. Run `python3 tools/contracts.py stdlib.glob stdlib.platform`.
-The root length is a Unicode scalar count. If it exceeds the pattern
-length, leave the stack empty. An invalid starting position previously
-queued the root as a match with no components. Check the internal boundary
-with `python3 tools/contracts.py stdlib.platform --replay 18446744073709551615`.
+The host passes a byte count. In `_root`, use `text.get_range` before
+counting scalars. A stale offset past the end or inside a character used
+to panic in the direct slice. Return a skip of `~0` so `prepare` leaves the
+stack empty, as for any scalar position greater than the pattern length.
+Run `python3 tools/contracts.py stdlib.platform --replay 0` to check the
+cursor and command-line matcher against an invalid byte boundary.
 The installer runs the same fixtures, including an absolute path and
 concurrent reads. On Linux include a directory with a non-UTF-8 name.
 

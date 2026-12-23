@@ -492,6 +492,20 @@ The separate `stdlib.fs` tests use real file watches. On Linux, a full
 inotify watch quota can cause a watch to fail with a space error even
 when the test directory has free disk space.
 
+## Check glob prefixes
+
+```sh
+python3 tools/contracts.py stdlib.glob stdlib.platform --stage 2 --seed 715227 --cases 1024 --sdk-coverage
+python3 tools/contracts.py stdlib.platform --replay 0
+```
+
+The [platform tests](../tests/contracts/stdlib/platform.rv) use a directory
+in memory to check Windows drive names, Unicode network shares, slash
+styles and inaccessible subdirectories on any host. A prefix from the
+host counts bytes. The glob walker counts Unicode scalars. Replay `0`
+supplies a byte position inside a character to both the cursor and the
+command-line matcher. Neither may produce a match.
+
 ## Check stream and filter bounds
 
 ```sh

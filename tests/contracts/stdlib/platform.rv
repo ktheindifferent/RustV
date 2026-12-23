@@ -11,12 +11,16 @@ fn joined(path folder, text leaf, bool keep_dot) -> path {
     if !keep_dot && leaf == "." { return folder; }
     fs.join(folder,leaf)
 }
+fn platform_root(path name) -> bool {
+    name == path("root") || name == path("R:") || name == path("R:\\") || name == path("R:/") ||
+        name == path("\\\\机器\\资料\\") || name == path("\\\\机器\\资料/")
+}
 fn status(path name) -> (bool,bool) {
-    if name == path("root") || name == path("blocked") { return (true,true); }
+    if platform_root(name) || name == path("blocked") { return (true,true); }
     (list_contains([path("Apple.TXT"),path("pear.txt"),path("é.txt")], name),false)
 }
 fn children(path folder) -> result<list<Entry>> {
-    if folder != path("root") { return err("unreadable"); }
+    if !platform_root(folder) { return err("unreadable"); }
     ok([Entry(path("pear.txt"),false), Entry(path("blocked"),true),
         Entry(path("é.txt"),false), Entry(path("Apple.TXT"),false)])
 }
@@ -98,4 +102,53 @@ fn test_glob_prefix_positions() -> result<unit> {
     test.equal(again?,none());
     test.equal(_arguments("root*.txt",4,false,true),[path("Apple.TXT"),path("pear.txt"),path("é.txt")]);
     ok(())
+}
+
+// The platform passes the prefix in bytes. The matcher must skip
+// exactly the prefix in scalar values, including a non-ASCII share.
+fn test_platform_argument_roots() -> result<unit> {
+    let share = "\\\\机器\\资料";
+    let drive = "R:";
+    let expected = [path("Apple.TXT"),path("pear.txt"),path("é.txt")];
+    trials(|n| {
+        let prefix = if (n&1) == 0 { share } else { drive };
+        let size = text.byte_len(prefix);
+        let slash = if (n&2) == 0 { "\\" } else { "/" };
+        let pat = prefix + slash;
+        let suffix = ["*.txt","?.TXT","[ap]*.tx?","[","**\\*.txt","missing-*"][draw(n,0)%6];
+        let (base,skip) = _root(pat+suffix,true,size,true);
+        test.equal(base,path(pat));
+        test.equal(skip,text.char_count(prefix)+1);
+        let paths = _arguments(pat+suffix,size,true,true);
+        let wanted = match suffix {
+            "*.txt" | "**\\*.txt" { expected }
+            "?.TXT" { [path("é.txt")] }
+            "[ap]*.tx?" { expected[..2] }
+            _ { list<path>() }
+        };
+        test.equal(paths,wanted);
+        test.equal(_arguments(pat+suffix,size,true,false),list<path>());
+        // Without a separator the drive is part of the first component.
+        // A recursive wildcard must occupy a complete component.
+        let relative = if suffix == "**\\*.txt" { list<path>() } else { wanted };
+        test.equal(_arguments(drive+suffix,2,false,true),relative);
+        ok(())
+    })
+}
+
+// Simulate a mistaken prefix from a host, including an offset in
+// the middle of the first UTF-8 scalar and an oversized byte count.
+fn test_platform_bad_prefix() -> result<unit> {
+    let pattern = "\\\\机器\\资料\\*.txt";
+    trials(|n| {
+        let end = text.byte_len(pattern);
+        let size = [3,4,6,7,end+1,MAX_INT,n|0x8000000000000000][n%7];
+        let (_,skip) = _root(pattern,true,size,true);
+        test.expect(skip > text.char_count(pattern), "invalid prefix must suppress traversal");
+        test.equal(_arguments(pattern,size,true,true),list<path>());
+        let cursor = open(pattern,true,size,false,true)?;
+        let (_,outcome) = next(some(cursor));
+        test.equal(outcome?,none());
+        ok(())
+    })
 }
