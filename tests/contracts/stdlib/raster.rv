@@ -52,3 +52,29 @@ fn test_raster_averages() -> result<unit> {
         ok(())
     })
 }
+
+fn test_raster_coordinates() -> result<unit> {
+    let pair = image_from_pixels(2,1,[0xff000000,0x0000ffff])?;
+    test.expect(is_err(raster.crop(pair,MAX_INT,0,1,1)), "crop offset overflow");
+    test.expect(is_err(raster.crop(pair,0,0,1,0)), "zero crop height");
+    test.expect(is_err(raster.rotate(pair,45)), "non-right angle");
+    trials(|n| {
+        let w = 1 + n % 11;
+        let h = 1 + draw(n,2) % 9;
+        let original = image_rgba(w,h,sample_bytes(n,4*w*h))?;
+        let x = draw(n,0) % w;
+        let y = draw(n,1) % h;
+        let corner = raster.crop(original,x,y,w-x,h-y)?;
+        test.equal((image_width(corner),image_height(corner)),(w-x,h-y));
+        let pixel = image_pixel(original,x,y);
+        test.equal(image_pixel(corner,0,0),pixel);
+        let rotated = raster.rotate(original,450)?;
+        test.equal((image_width(rotated),image_height(rotated)),(h,w));
+        test.equal(image_pixel(rotated,h-1-y,x),pixel);
+        test.equal(image_bytes(raster.rotate(rotated,270)?),image_bytes(original));
+        let mirrored = raster.flip(original,true)?;
+        test.equal(image_pixel(mirrored,w-1-x,y),pixel);
+        test.equal(image_bytes(raster.flip(mirrored,false)?),image_bytes(raster.rotate(original,180)?));
+        ok(())
+    })
+}

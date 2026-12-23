@@ -149,25 +149,6 @@ pub fn rv_encode(source: Image, format: String) -> TaskFuture<Result<Arc<[u8]>, 
     }))
 }
 
-pub fn rv_crop(
-    source: Image,
-    x: u64,
-    y: u64,
-    width: u64,
-    height: u64,
-) -> TaskFuture<Result<Image, String>> {
-    Box::pin(worker(move || {
-        let (w, h) = size(width, height)?;
-        let input = pixels(source)?;
-        if x.saturating_add(width) > input.width() as u64
-            || y.saturating_add(height) > input.height() as u64
-        {
-            return Err("crop outside image".into());
-        }
-        texture(imageops::crop_imm(&input, x as u32, y as u32, w, h).to_image())
-    }))
-}
-
 pub fn rv_resize(
     source: Image,
     width: u64,
@@ -200,28 +181,6 @@ pub fn rv_thumbnail(source: Image, width: u64, height: u64) -> TaskFuture<Result
                 .thumbnail(w.min(image.width()), h.min(image.height()))
                 .into_rgba8(),
         )
-    }))
-}
-
-pub fn rv_rotate(source: Image, degrees: u64) -> TaskFuture<Result<Image, String>> {
-    Box::pin(worker(move || match degrees % 360 {
-        0 => Ok(source),
-        90 => texture(imageops::rotate90(&pixels(source)?)),
-        180 => texture(imageops::rotate180(&pixels(source)?)),
-        270 => texture(imageops::rotate270(&pixels(source)?)),
-        _ => Err("rotation must be a multiple of 90 degrees".into()),
-    }))
-}
-
-pub fn rv_flip(source: Image, horizontal: bool) -> TaskFuture<Result<Image, String>> {
-    Box::pin(worker(move || {
-        let mut input = pixels(source)?;
-        if horizontal {
-            imageops::flip_horizontal_in_place(&mut input);
-        } else {
-            imageops::flip_vertical_in_place(&mut input);
-        }
-        texture(input)
     }))
 }
 

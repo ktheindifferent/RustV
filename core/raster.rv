@@ -218,3 +218,76 @@ fn blur(image source, int radius) -> result<image> {
         }
     })
 }
+
+fn crop(image source, int x, int y, int width, int height) -> result<image> {
+    dimensions(width, height)?;
+    let (w, h) = shape(source)?;
+    if x > w || y > h || width > w - x || height > h - y {
+        return err("crop outside image");
+    }
+    if width == w && height == h { return ok(source); }
+    rebuild(source, width, height, |data, out, pitch, rows| {
+        let stride = width * 4;
+        for row in 0..height {
+            native.copy(out, row * stride, data, ((y + row) * pitch + x) * 4, stride);
+        }
+    })
+}
+
+// Reordering whole words is independent of the machine byte order.
+fn _swap(native.Buffer data, int a, int b) {
+    let view = native.view(data);
+    let first = native.u32(view, a * 4);
+    let second = native.u32(view, b * 4);
+    native.put_u32(data, a * 4, second);
+    native.put_u32(data, b * 4, first);
+}
+
+fn flip(image source, bool horizontal) -> result<image> {
+    edit(source, |data, w, h| {
+        if horizontal {
+            for y in 0..h {
+                let left = y * w;
+                let right = left + w - 1;
+                for x in 0..(w / 2) { _swap(data, left + x, right - x); }
+            }
+        } else {
+            for y in 0..(h / 2) {
+                let top = y * w;
+                let bottom = (h - 1 - y) * w;
+                for x in 0..w { _swap(data, top + x, bottom + x); }
+            }
+        }
+        ok(())
+    })
+}
+
+fn rotate(image source, int degrees) -> result<image> {
+    let turn = degrees % 360;
+    if turn == 0 { return ok(source); }
+    if turn == 180 {
+        return edit(source, |data, w, h| {
+            let count = w * h;
+            for i in 0..(count / 2) { _swap(data, i, count - 1 - i); }
+            ok(())
+        });
+    }
+    if turn != 90 && turn != 270 { return err("rotation must be a multiple of 90 degrees"); }
+    let (width, height) = shape(source)?;
+    // Transpose in small rectangles to keep source and destination rows
+    // nearby in memory even when the image is wider than the cache.
+    rebuild(source, height, width, |data, out, w, h| {
+        for ty in 0..((h + 31) / 32) {
+            for tx in 0..((w + 31) / 32) {
+                let top = ty * 32;
+                let left = tx * 32;
+                for y in top.._min(top + 32, h) {
+                    for x in left.._min(left + 32, w) {
+                        let target = if turn == 90 { x * h + h - 1 - y } else { (w - 1 - x) * h + y };
+                        native.put_u32(out, target * 4, native.u32(data, (y * w + x) * 4));
+                    }
+                }
+            }
+        }
+    })
+}

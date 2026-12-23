@@ -84,3 +84,21 @@ pub fn rv_pixelate(source: Image, block: u64) -> TaskFuture<Result<Image, String
 pub fn rv_blur(source: Image, radius: u64) -> TaskFuture<Result<Image, String>> {
     Box::pin(worker(move || transforms::rv_blur(source, radius)))
 }
+
+pub fn rv_crop(
+    source: Image,
+    x: u64,
+    y: u64,
+    width: u64,
+    height: u64,
+) -> TaskFuture<Result<Image, String>> {
+    Box::pin(worker(move || transforms::rv_crop(source, x, y, width, height)))
+}
+
+pub fn rv_rotate(source: Image, degrees: u64) -> TaskFuture<Result<Image, String>> {
+    Box::pin(worker(move || transforms::rv_rotate(source, degrees)))
+}
+
+pub fn rv_flip(source: Image, horizontal: bool) -> TaskFuture<Result<Image, String>> {
+    Box::pin(worker(move || transforms::rv_flip(source, horizontal)))
+}
