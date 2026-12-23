@@ -7,7 +7,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from catalog_types import PARAMETER, specialize
+from catalog_types import CSV_ROW, PARAMETER, specialize
 from module_examples import ROOT, STAGES, program, run
 
 sys.path.insert(0, str(ROOT / "tools"))
@@ -63,6 +63,8 @@ def check_modules(driver, work, modules):
         body = [*imports, "fn sample<T>() -> T { loop {} }", "fn probe() {", *calls, "}"]
         path = work / f"{module}.rv"
         command = [driver, "check", "--fast", "--lib", path]
+        if module == "csv":
+            body.append(CSV_ROW)
         if module == "http":
             body.append("fn reply(http.Request request) -> result<http.Reply> { loop {} }")
         if module == "engine":

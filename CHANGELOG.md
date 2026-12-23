@@ -238,6 +238,7 @@
 
 ### Fixed
 
+- The [named-argument checks](tests/standard_labels.py) use a CSV record for typed reads and writes. This restores the compiler test that reverses the argument order of each standard call.
 - The [stream reader](docs/api/io.md) checks record limits before adding space for line endings. It rejects oversized replies, short exact reads and skips beyond the requested distance.
 - [JSON numbers](docs/api/json.md#jsondecode) round to the requested precision. A large ID stored as a real number keeps its value on a second read. Reading an overflowing `f32` now returns an error. The playground checks the original spelling of numeric and Boolean object keys. [Generated tests](docs/contract-tests.md#check-json-numbers-and-record-boundaries) cover rounding, edited JSON and CSV records, and compressed snapshots.
 - [Stamped reads](docs/api/fs.md#fsread_stamped) validate the returned byte counts. File searches reject a window size that would overflow and a match outside the bytes read. New [file tests](docs/contract-tests.md#check-file-limits-and-replacement) check those limits, directory display budgets and the order of writes and error handling.

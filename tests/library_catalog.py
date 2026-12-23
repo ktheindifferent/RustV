@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from catalog_types import specialize
+from catalog_types import CSV_ROW, specialize
 
 ROOT = Path(__file__).resolve().parents[1]
 # Special forms, constructors and in-place operations require call syntax.
@@ -31,9 +31,8 @@ def catalog():
             continue
         if fields[0].startswith("<"):
             fields.pop(0)
-        # Typed CSV needs a record. Stored callbacks use the owned fn type.
-        default = "SampleRow" if module == "csv" else "int"
-        output, *args = [specialize(module, t.replace("mut fn", "fn"), default=default) for t in fields]
+        # Stored callbacks use the owned fn type.
+        output, *args = [specialize(module, t.replace("mut fn", "fn")) for t in fields]
         target = name if module == "core" else f"{module}.{name}"
         if target == "csv.columns":
             target += "::<SampleRow>"
@@ -43,7 +42,7 @@ def catalog():
 
 def source(modules):
     heads = [f"use std {module};" for module in modules if module not in {"core", "lantern"}]
-    heads.extend(["use lantern;", "csv struct SampleRow(int count);"])
+    heads.extend(["use lantern;", CSV_ROW])
     bodies = [f"fn check_{module}() {{\n" + "\n".join(lines) + "\n}" for module, lines in modules.items()]
     return "\n".join([*heads, *bodies, "fn main() {}", ""])
 
