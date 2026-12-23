@@ -347,6 +347,9 @@ document.addEventListener('DOMContentLoaded', () => {
         plan.suites.some(name => !/^(stdlib|compiler|language|kernel|lantern)\.[a-z][a-z0-9_]*$/.test(name))) {
       throw new Error('Invalid settings for the selected suites.');
     }
+    if (!Number.isInteger(plan.timeout) || plan.timeout < 1 || plan.timeout > 3600) {
+      throw new Error('Choose 1 to 3,600 seconds per batch.');
+    }
     if (plan.from_draw != null) {
       if (plan.replay !== null) throw new Error('Clear either First draw or Replay input.');
       if (!unsigned(plan.from_draw) || BigInt(plan.from_draw) + BigInt(plan.trials - 1) > 18446744073709551615n) {
@@ -357,7 +360,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function configuration(suites) {
     const plan = {suites, seed: $('#seed').value, stage: Number($('#stage').value),
-      trials: Number($('#trials').value), replay: $('#input').value || null, measure: $('#measure').checked};
+      timeout: Number($('#timeout').value), trials: Number($('#trials').value), replay: $('#input').value || null, measure: $('#measure').checked};
     if ($('#sdk-coverage').checked) plan.sdk_coverage = plan.measure = true;
     if ($('#from-draw').value) plan.from_draw = $('#from-draw').value;
     if (plan.trials > 10000 || plan.trials < 1 || !Number.isInteger(plan.trials)) {
@@ -370,13 +373,11 @@ document.addEventListener('DOMContentLoaded', () => {
     return check({suites: full ? [] : [active], require_all: full, seed: data.seed, stage: Number(data.stage),
       ...(data.sdkCoverage === 'true' ? {sdk_coverage: true} : {}),
       ...(trial === undefined && data.fromDraw ? {from_draw: data.fromDraw} : {}),
-      trials: Number(data.trials), replay: trial ?? (data.replay || null), measure: data.measure === 'true'});
+      timeout: Number(data.timeout), trials: Number(data.trials), replay: trial ?? (data.replay || null), measure: data.measure === 'true'});
   }
   function reproduce(plan) {
-    const timeout = Number($('#snapshot').dataset.timeout);
-    if (!Number.isInteger(timeout) || timeout < 1 || timeout > 3600) throw new Error('Invalid run timeout.');
     return copy(['python3 tools/contracts.py', ...plan.suites, '--stage', plan.stage, '--seed', plan.seed,
-      '--timeout', timeout,
+      '--timeout', plan.timeout,
       ...(plan.require_all ? ['--require-all'] : []),
       ...(plan.sdk_coverage ? ['--sdk-coverage'] : plan.measure && !plan.require_all ? ['--measure-stdlib'] : []),
       ...(plan.from_draw == null ? [] : ['--from-draw', plan.from_draw]),
@@ -402,17 +403,54 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#report').innerHTML = html;
     mount(fresh);
   }
+  function duration(seconds) {
+    return Math.floor(seconds / 60) + 'm ' + String(seconds % 60).padStart(2, '0') + 's';
+  }
+  const batchToggle = $('#batch-toggle'), batchList = $('#batch-list');
+  batchToggle.addEventListener('click', () => {
+    batchList.hidden = !batchList.hidden;
+    batchToggle.setAttribute('aria-expanded', String(!batchList.hidden));
+  });
+  function progress(pulse) {
+    $('#progress').hidden = !pulse.running;
+    if (!pulse.running) {
+      batchToggle.setAttribute('aria-expanded', 'false');
+      batchList.hidden = true;
+      return;
+    }
+    $('#completion').max = pulse.total;
+    $('#completion').value = pulse.completed;
+    const heading = pulse.completed + ' of ' + pulse.total +
+      (pulse.total === 1 ? ' suite complete' : ' suites complete');
+    if ($('#running').textContent !== heading) $('#running').textContent = heading;
+    $('#run-failed').hidden = !pulse.failed;
+    $('#run-failed').textContent = pulse.failed + ' failed';
+    $('#elapsed').textContent = duration(pulse.elapsed) + ' elapsed';
+    const names = pulse.batch;
+    const key = names.join(' ');
+    if (batchList.dataset.names !== key) {
+      batchList.dataset.names = key;
+      batchList.replaceChildren(...names.map(name => {
+        const item = document.createElement('li');
+        item.textContent = name;
+        return item;
+      }));
+    }
+    batchToggle.hidden = names.length < 2;
+    batchList.hidden = batchToggle.hidden || batchToggle.getAttribute('aria-expanded') !== 'true';
+    batchToggle.textContent = 'Current batch · ' + names.length + ' suites';
+    $('#batch-time').textContent = names.length
+      ? (names.length === 1 ? names[0] + ' · ' : '') + duration(pulse.batch_seconds) +
+        ' in batch · ' + pulse.timeout + 's limit'
+      : pulse.completed ? 'Reviewing results' : 'Preparing tests and SDK';
+  }
   async function poll() {
     clearTimeout(timer);
     try {
       const pulse = await (await request('/state')).json();
       busy = pulse.running;
       mode('Local runner');
-      $('#progress').hidden = !busy;
-      $('#completion').max = pulse.total;
-      $('#completion').value = pulse.completed;
-      $('#running').textContent = 'Running · ' + pulse.completed + ' of ' + pulse.total +
-        ' suites complete' + (pulse.last ? ' · ' + pulse.last : '');
+      progress(pulse);
       if (generation !== pulse.generation) {
         await view(0, true);
         generation = pulse.generation;
@@ -527,6 +565,7 @@ document.addEventListener('DOMContentLoaded', () => {
       $('#seed').value = data.seed;
       $('#stage').value = data.stage;
       $('#trials').value = next.dataset.count;
+      $('#timeout').value = data.timeout;
       $('#from-draw').value = next.dataset.first;
       $('#input').value = '';
       $('#measure').checked = data.measure === 'true';

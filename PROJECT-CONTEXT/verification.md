@@ -900,6 +900,17 @@ after building `build/contracts/test-lab` to check private session access,
 concurrent submissions, export escaping, history and replay. The check
 uses a temporary workspace to preserve the developer's last report.
 
+Test Lab runs `tools/contracts.py --progress-json --report FILE`. It
+receives one JSON line before each batch, then an empty batch with
+the final counts. `completed` and `failed` count prior suites. Keep
+diagnostics out of these totals. The RustV process API merges stdout
+and stderr, so ignore build messages and verify each transition and
+the final suite names, result counts and timeout against the saved
+report. The per-batch limit defaults to 420 seconds for live runs.
+Preserve it when replaying a case or loading the next input range.
+Use `python3 tests/contract_runner.py` and
+`python3 tests/test_lab.py --browser` for both ends of the stream.
+
 [compare.rv](../tools/test_lab/compare.rv) pairs only recorded results
 by suite and case name. Keep omitted outcomes distinct from passes.
 Live reports compare with the next older entry. Use

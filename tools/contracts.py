@@ -925,6 +925,17 @@ def execute(report, args, measurement, root=ROOT):
     success = True
     suites = report["suites"]
     start = time.monotonic()
+    progress = getattr(args, "progress_json", False)
+    verbose = not args.json and not progress
+    completed = failed = 0
+
+    def announce(batch):
+        # Emit only suite names and counts on this channel. An assertion
+        # message which looks like a status line cannot advance Test Lab.
+        if progress:
+            print(json.dumps(dict(suites=[s["name"] for s in batch], completed=completed,
+                                  failed=failed, total=len(suites))), flush=True)
+
     if measurement is not None:
         for sources in TARGET_SOURCES.values():
             functions = function_spans(root / "core" / f"{name}.rv" for name in sources)
@@ -932,18 +943,19 @@ def execute(report, args, measurement, root=ROOT):
     for area in ("compiler", "language", "kernel", "lantern", "stdlib"):
         group = [s for s in suites if s["name"].startswith(area + ".")]
         for batch in batches(group, area):
+            announce(batch)
             if area == "kernel":
                 sdk = measurement.sdk if measurement is not None else ROOT / "build"
                 kernel = report["kernel"] = contract_kernels.run(batch, args, invoke, root, sdk)
                 if "coverage" in kernel:
                     paths = report["kernel_coverage"] = kernel.pop("coverage")
-                    if not args.json:
+                    if verbose:
                         print("Kernel lines {hit}/{lines}, branches {taken}/{branches}".format(**paths))
                         print("During kernel input trials {trial_lines}/{lines} lines, "
                               "{trial_taken}/{branches} outcomes".format(**paths))
                 if args.strict and kernel["missing"]:
                     success = False
-                if not args.json:
+                if verbose:
                     print("Kernel entries {executed}/{public}, additional bodies {observed}/{helpers}".format(**kernel))
                     if args.strict and kernel["missing"]:
                         print("No kernel hit:", ", ".join(kernel["missing"]))
@@ -954,7 +966,7 @@ def execute(report, args, measurement, root=ROOT):
                 report["coverage"] = coverage
                 if args.strict and coverage["missed"]:
                     success = False
-                if not args.json:
+                if verbose:
                     print("Compiler lines {hit}/{lines}, branches {taken}/{branches}".format(**coverage))
                     if "trial_taken" in coverage:
                         print("During input trials {trial_lines}/{lines} lines, "
@@ -968,7 +980,9 @@ def execute(report, args, measurement, root=ROOT):
                         row.update(passed=False, trial=None, detail=f"No input trials for {case}")
                         s["passed"] = False
                 success &= s["passed"]
-                if args.json:
+                completed += 1
+                failed += not s["passed"]
+                if not verbose:
                     continue
                 print("ok    " if s["passed"] else "FAILED", s["name"], flush=True)
                 if s["error"]:
@@ -978,12 +992,12 @@ def execute(report, args, measurement, root=ROOT):
                         print(result["detail"])
                         if result["trial"] is not None:
                             print("Replay:", replay_command(s["name"], args, result["trial"], measurement is not None))
+    announce([])
     report["timeout"] = args.timeout
     report["seconds"] = round(time.monotonic() - start, 3)
     passed = sum(r["passed"] for s in suites for r in s["results"].values())
     total = sum(len(s["cases"]) for s in suites)
-    if not args.json:
-        failed = sum(not s["passed"] for s in suites)
+    if verbose:
         print(f'{passed}/{total} tests passed in {report["seconds"]}s, {failed} failed suites')
         inputs = [row["inputs"] for s in suites for row in s["results"].values() if row.get("inputs")]
         total = sum(inputs)
@@ -999,7 +1013,7 @@ def execute(report, args, measurement, root=ROOT):
             direct = measurement.direct_report()
             if direct:
                 report["direct_coverage"] = direct
-            if not args.json:
+            if verbose:
                 print("SDK lines {hit}/{lines}, branches {taken}/{branches}".format(**paths))
                 print("During SDK input trials {trial_lines}/{lines} lines, "
                       "{trial_taken}/{branches} outcomes".format(**paths))
@@ -1010,7 +1024,7 @@ def execute(report, args, measurement, root=ROOT):
                               "{trial_taken}/{branches} outcomes".format(**direct))
         if args.strict and (library["missing"] or lantern["missing"]):
             success = False
-        if not args.json:
+        if verbose:
             print("Listed functions reached during trials by a test referencing them {executed}/{total}".format(**calls))
             print("Lantern entries {executed}/{public}".format(**lantern))
             if lantern["missing"] and args.strict:
@@ -1027,7 +1041,7 @@ def execute(report, args, measurement, root=ROOT):
         gaps = coverage_gaps(report)
         if gaps:
             success = False
-            if not args.json:
+            if verbose:
                 print("\n".join(gaps))
         report["full_check"] = dict(passed=success, gaps=gaps, require_compiler_trials=True,
                                     require_case_references=True)
@@ -1050,6 +1064,8 @@ def main():
                              "by function in the private SDK, Lantern, direct source tests and slice kernels")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--report", type=Path, help="write a new JSON file and keep console progress")
+    parser.add_argument("--progress-json", action="store_true",
+                        help="with --report, print a JSON line per batch and final suite counts")
     parser.add_argument("--stage", choices=(0, 1, 2), type=int, default=1)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--cases", type=int, default=64, help="generated trials per property")
@@ -1073,6 +1089,8 @@ def main():
         parser.error("--strict requires the full inventory")
     if args.measure_stdlib and args.list:
         parser.error("--measure-stdlib requires execution")
+    if args.progress_json and (not args.report or args.list or args.json):
+        parser.error("--progress-json requires --report without --list or --json")
     if args.report and (os.path.lexists(args.report) or not args.report.parent.is_dir()):
         parser.error("--report needs a new file in an existing directory")
     if not args.list and not (ROOT / "build" / f"rustv{args.stage}").is_file():
@@ -1101,7 +1119,7 @@ def run(args, parser, root):
     if args.from_draw is not None:
         report["from_draw"] = str(args.from_draw)
     success = bool(suites) and not (args.strict and report["missing"])
-    if not args.json:
+    if not args.json and not args.progress_json:
         print(f'{report["stdlib"]} std, {report["kernels"]} kernel, {report["lantern_exports"]} Lantern '
               f'and {report["compiler"]} compiler functions, '
               f'{len(report["missing"])} without direct calls in the full inventory', flush=True)

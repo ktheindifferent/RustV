@@ -6,11 +6,28 @@ use std fs;
 use std encoding;
 use std json;
 use std text;
+use std time;
 
+json strict struct Batch(list<text> suites, int completed, int failed, int total);
 struct Session(Report catalog, list<Report> history, int generation, option<Plan> active,
-               int completed, text last, text error);
+               option<Batch> current, int started, int since, text last, text error);
 struct Site(text address, text key, task.Slot<Session> session, Assets assets);
-json struct Pulse(int generation, bool running, int completed, int total, text last, text error);
+json struct Pulse(int generation, bool running, int completed, int total, text last, text error,
+                  list<text> batch, int failed, int elapsed, int batch_seconds, int timeout);
+
+// Counts refer to suites in earlier batches. The final event has no
+// active suites. Validate before subtracting or publishing a new count.
+fn follows(Batch update, option<Batch> previous) -> bool {
+    let size = list_len(update.suites);
+    if update.total == 0 || update.completed > update.total || update.failed > update.completed ||
+        size > update.total - update.completed || (size == 0) != (update.completed == update.total) {
+        return false;
+    }
+    let some(prior) = previous else { return update.completed == 0; };
+    let finished = list_len(prior.suites);
+    finished > 0 && prior.total == update.total && update.completed == prior.completed + finished &&
+        update.failed >= prior.failed && update.failed - prior.failed <= finished
+}
 
 fn publish(task.Slot<Session> slot, Session state) {
     let current = task.slot_read(slot);
@@ -31,25 +48,43 @@ fn execute(task.Slot<Session> slot, mut Session state, Plan plan) -> result<Repo
     let file = fs.join(temp.path,"run.json");
     let child = process.start_program(path("python3"),command(plan,file))?;
     let mut last = "";
-    let mut finished = set<text>();
+    let selection = set_from(plan.suites);
+    let mut seen = set<text>();
+    let mut valid = true;
     while let some(line) = process.next_line(child)? {
-        if text.byte_len(line) < 512 { last = line; }
-        let parts = text_words(line);
-        if list_len(parts) == 2 && (parts[0] == "ok" || parts[0] == "FAILED") {
-            if set_insert(finished,parts[1]) {
-                state.completed = set_len(finished);
-                state.last = parts[1];
-                publish(slot,state);
-            }
+        // Drain the pipe even if the runner sends an invalid event.
+        if !valid { continue; }
+        // start_program merges stdout and stderr. Cargo and make
+        // diagnostics can appear between the runner's JSON lines.
+        let ok(update) = json.decode::<Batch>(line) else {
+            if text.byte_len(line) < 512 { last = line; }
+            continue;
+        };
+        valid = follows(update,state.current);
+        for name in update.suites {
+            if !set_insert(seen,name) || (set_len(selection) > 0 && !set_contains(selection,name)) { valid = false; }
+        }
+        if valid {
+            if let some(prior) = state.current { state.last = prior.suites[list_len(prior.suites)-1]; }
+            state.current = some(update);
+            state.since = time.monotonic_ms();
+            publish(slot,state);
         }
     }
     let status = process.finish(child)?;
     if status > 1 { return err("Runner stopped. " + last); }
+    let some(summary) = state.current else { return err("Missing batch progress."); };
     let report = read_report(file)?;
+    if !valid || summary.completed != summary.total || summary.total != list_len(report.suites) ||
+       (set_len(selection) > 0 && selection != seen) || seen != set[for s in report.suites { s.name }] ||
+       summary.failed != list_len([for s in report.suites if s.passed == some(false) { s.name }]) {
+        return err("Batch progress disagrees with the test report.");
+    }
     if report.stage != plan.stage || report.trials != plan.trials || parse_int(report.seed) != parse_int(plan.seed) ||
         !same_index(plan.replay,report.replay) || !same_index(plan.from_draw,report.from_draw) {
         return err("The runner returned results for different inputs.");
     }
+    if report.timeout != some(batch_limit(plan)) { return err("Unexpected batch timeout."); }
     if is_some(report.sdk_coverage) != (plan.sdk_coverage == some(true)) {
         return err("Unexpected SDK coverage result.");
     }
@@ -96,7 +131,7 @@ fn worker(task.Slot<Session> slot, Assets assets) {
             err(problem) { state.error += problem; }
         }
         state.active = none();
-        state.completed = 0;
+        state.current = none();
         state.last = "";
         state.generation += 1;
         publish(slot,state);
@@ -137,7 +172,7 @@ fn route(http.Request request, Site site) -> result<http.Reply> {
         if is_some(state.active) { return message(409,"A test run is already active."); }
         let ok(plan) = json.decode_bytes::<Plan>(request.body) else { return message(400,"Invalid test plan."); };
         if let err(problem) = validate(plan,state.catalog) { return message(400,problem); }
-        let reserved = Session::{active: some(plan), error: "", ..state};
+        let reserved = Session::{active: some(plan), started: time.monotonic_ms(), error: "", ..state};
         if !task.slot_publish(site.session,snapshot.revision,reserved) {
             return message(409,"The run changed. Refresh and retry.");
         }
@@ -146,8 +181,19 @@ fn route(http.Request request, Site site) -> result<http.Reply> {
     if request.method != "GET" { return message(405,"GET required."); }
     if request.path == "/state" {
         let mut total = list_len(state.catalog.suites);
-        if let some(plan) = state.active { if list_len(plan.suites) > 0 { total = list_len(plan.suites); } }
-        let pulse = Pulse(state.generation,is_some(state.active),state.completed,total,state.last,state.error);
+        let now = time.monotonic_ms();
+        let mut limit = 0;
+        let mut elapsed = 0;
+        let mut seconds = 0;
+        if let some(plan) = state.active {
+            if list_len(plan.suites) > 0 { total = list_len(plan.suites); }
+            elapsed = (now-state.started)/1000;
+            limit = batch_limit(plan);
+        }
+        let current = option_unwrap_or(state.current,Batch([],0,0,total));
+        if list_len(current.suites) > 0 { seconds = (now-state.since)/1000; }
+        let pulse = Pulse(state.generation,is_some(state.active),current.completed,current.total,state.last,state.error,
+                          current.suites,current.failed,elapsed,seconds,limit);
         return reply(200,"application/json",json.encode_record(pulse)?);
     }
     if request.path == "/view" {

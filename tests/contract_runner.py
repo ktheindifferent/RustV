@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Exercise contract discovery, failed runs and single-input replay."""
 from argparse import Namespace
-from io import BytesIO
+from contextlib import redirect_stdout
+from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
@@ -100,13 +101,36 @@ assert targets == ["mod.fetch", "mod.own", "mod.skip"]
 assert sites == {"test_one": [dict(name="mod.fetch", line=2, helper="route"), dict(name="mod.own", line=3)],
                  "test_two": [dict(name="mod.skip", line=4)]}
 for bad in [["--cases", "0"], ["--cases", "100001"], ["--replay", "-1"], ["--measure-stdlib"], ["--require-all"],
-            ["--from-draw", "-1"], ["--from-draw", "0", "--replay", "0"],
+            ["--progress-json"], ["--from-draw", "-1"], ["--from-draw", "0", "--replay", "0"],
             ["--from-draw", str(contracts.MAX_INT), "--cases", "2"],
             ["--from-draw", str(1 << 64), "--cases", "1"],
             ["--seed", str(1 << 64)], ["--timeout", "0"], ["../stdlib"], ["--strict", "compiler"]]:
     proc = subprocess.run([sys.executable, contracts.__file__, "--list", *bad],
                           capture_output=True, timeout=30)
     assert proc.returncode == 2 and b"error:" in proc.stderr, proc
+
+# One language program and two standard library batches. A diagnostic
+# can look exactly like progress and must stay in the report.
+def fake_batch(batch, args, measurement, root):
+    for suite in batch:
+        passed = suite["name"] != "stdlib.mock_1"
+        suite.update(passed=passed, results={"test_fake": dict(passed=passed, trial=None,
+                     detail='FAILED stdlib.mock_4\\n{"completed":14}')}, error="")
+
+
+mock_suites = [dict(name=name, cases=["test_fake"])
+               for name in ["language.sample", *(f"stdlib.mock_{i}" for i in range(9))]]
+progress = StringIO()
+plan = Namespace(json=False, progress_json=True, require_all=False, timeout=12)
+with patch.object(contracts, "run_batch", fake_batch), redirect_stdout(progress):
+    assert not contracts.execute(dict(suites=mock_suites), plan, None)
+names = [s["name"] for s in mock_suites]
+assert [json.loads(line) for line in progress.getvalue().splitlines()] == [
+    dict(suites=names[:1], completed=0, failed=0, total=10),
+    dict(suites=names[1:9], completed=1, failed=0, total=10),
+    dict(suites=names[9:], completed=9, failed=1, total=10),
+    dict(suites=[], completed=10, failed=1, total=10)]
+assert "FAILED stdlib.mock_4" in mock_suites[2]["results"]["test_fake"]["detail"]
 
 results, detail = contracts.read_results(BytesIO(b"RustV trial 1\nok  test_a\nRustV trial 2\ninterrupted\n"))
 assert results["test_a"]["passed"] and "Last input 2" in detail and "interrupted" in detail

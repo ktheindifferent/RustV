@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 import cargo_build
@@ -117,8 +118,10 @@ def emit_modules(root, targets, sites=None):
 
     def emit(outputs):
         if outputs:
+            # Keep build diagnostics out of --json and --progress-json.
             subprocess.run(["make", "--no-print-directory", "-o", "build/rustv0",
-                            *(target.relative_to(root) for target in outputs)], cwd=root, env=env, check=True)
+                            *(target.relative_to(root) for target in outputs)], cwd=root, env=env,
+                           stdout=sys.stderr, check=True)
 
     if sites is not None:
         # Even a codec with no requested sites embeds native helpers

@@ -573,6 +573,7 @@ def exercise(work, server):
                     dict(from_draw="0"), dict(replay=None, from_draw=LIMIT, trials=2),
                     dict(replay=None, from_draw=str(1 << 64)), dict(replay=None, from_draw="-1"),
                     dict(replay=""), dict(seed=42), dict(measure="yes"), dict(sdk_coverage=1),
+                    dict(timeout=0), dict(timeout=3601), dict(timeout="420"), dict(timeout=1.5),
                     dict(suites=["../bytes"]),
                     dict(suites=["--help"]), dict(suites=["stdlib.bytes"] * 2), dict(extra=True),
                     dict(require_all=True), dict(require_all="true", suites=[])):
@@ -582,13 +583,20 @@ def exercise(work, server):
         starts = list(pool.map(lambda _: request("POST", "/run", None, plan), range(2)))
     assert sorted(starts) == [202, 409], starts
     deadline = time.monotonic() + 150
+    active = False
     while True:
         state = json.loads(request("GET", "/state", 200))
         if not state["running"]:
             break
         assert state["total"] == 1 and state["completed"] <= 1
+        assert state["elapsed"] >= state["batch_seconds"] and state["timeout"] == 420
+        assert not state["failed"]
+        if state["batch"]:
+            active = True
+            assert state["batch"] == ["stdlib.bytes"] and not state["completed"]
         assert time.monotonic() < deadline, state
         time.sleep(0.2)
+    assert active and not state["batch"] and not state["completed"] and not state["timeout"]
     assert state["generation"] == 1 and not state["error"], state
     html = request("GET", "/view?0", 200)
     assert "data-seed='" + LIMIT + "'" in html and "data-replay='" + LIMIT + "'" in html
@@ -607,7 +615,8 @@ def exercise(work, server):
     assert key not in offline and "data-state='passed'" in offline and "id='history'" not in offline
 
     # An otherwise passing run can still fail the full coverage check.
-    window = {**plan, "suites": [], "measure": True, "require_all": True, "replay": None, "from_draw": LIMIT}
+    window = {**plan, "suites": [], "measure": True, "require_all": True, "replay": None,
+              "from_draw": LIMIT, "timeout": 3600}
     request("POST", "/run", 202, window)
     deadline = time.monotonic() + 30
     while True:
@@ -619,6 +628,7 @@ def exercise(work, server):
     assert state["generation"] == 2 and not state["error"], state
     offline = (work / "build/contracts/index.html").read_text(encoding="utf-8")
     for view in (request("GET", "/view?0", 200), offline):
+        assert "data-timeout='3600'" in view
         assert "Sources differ." in view and "0123456789ab</code>" in view
         assert f"data-from-draw='{LIMIT}'" in view and f"1 generated trial from draw {LIMIT}" in view
         assert "Archived suite · Unavailable" in view and "data-name='stdlib.replacement'" in view
@@ -657,6 +667,30 @@ def exercise(work, server):
         time.sleep(0.1)
     assert "--sdk-coverage" in json.loads((work / "arguments.json").read_text(encoding="utf-8"))
     assert state["generation"] == 4 and "Unexpected SDK coverage" in state["error"], state
+    # The stub echoes the previous limit. Even the shortest valid
+    # limit is accepted by the server, but the report must match it.
+    request("POST", "/run", 202, {**window, "timeout": 1})
+    deadline = time.monotonic() + 30
+    while True:
+        state = json.loads(request("GET", "/state", 200))
+        if not state["running"]:
+            break
+        assert time.monotonic() < deadline
+        time.sleep(0.1)
+    assert state["generation"] == 5 and "Unexpected batch timeout" in state["error"], state
+
+    # Active suite counts and the final report must describe one run.
+    # None of these invalid event streams may displace a valid export.
+    for generation, limit in enumerate([2, 3, 4, 5, 6, 7, 8], start=6):
+        request("POST", "/run", 202, {**window, "timeout": limit})
+        deadline = time.monotonic() + 30
+        while True:
+            state = json.loads(request("GET", "/state", 200))
+            if not state["running"]:
+                break
+            assert time.monotonic() < deadline
+            time.sleep(0.1)
+        assert state["generation"] == generation and "progress" in state["error"], state
     assert (work / "build/contracts/last.json").read_bytes() == saved_window
     assert (work / "build/contracts/index.html").read_text(encoding="utf-8") == offline
     request("GET", "/view?3", 404)
@@ -684,7 +718,39 @@ Path("arguments.json").write_text(json.dumps(sys.argv[1:]), encoding="utf-8")
 report = json.loads(Path("build/contracts/last.json").read_text(encoding="utf-8"))
 assert all(s["passed"] for s in report["suites"])
 assert "--replay" not in sys.argv and sys.argv[sys.argv.index("--from-draw") + 1] in ("{LIMIT}", "000")
-report.update(from_draw="{LIMIT}", replay=None)
+assert "--progress-json" in sys.argv
+print("   Compiling SDK", file=sys.stderr, flush=True)
+print(json.dumps(dict(reason="build-finished", success=True)), file=sys.stderr, flush=True)
+limit = int(sys.argv[sys.argv.index("--timeout") + 1])
+assert limit in (*range(1, 9), 3600)
+report.update(from_draw="{LIMIT}", replay=None, timeout=3600 if limit == 1 else limit)
+def event(suites, completed, failed=0, total=1):
+    print(json.dumps(dict(suites=suites, completed=completed, failed=failed, total=total)), flush=True)
+if limit == 2:
+    print("FAILED stdlib.bytes")
+elif limit == 3:
+    event(["stdlib.bytes"], 0)
+elif limit == 4:
+    event(["stdlib.bytes"], 0)
+    event([], 1, 1)
+elif limit == 5:
+    event(["stdlib.bytes"], 0, total=2)
+    event(["stdlib.bytes"], 1, total=2)
+    event([], 2, total=2)
+elif limit == 6:
+    event(["stdlib.replacement"], 0)
+    event([], 1)
+elif limit == 7:
+    event(["stdlib.bytes"], 0)
+    event([], 1)
+    event([], 1)
+elif limit == 8:
+    event(["stdlib.bytes"], {LIMIT}, total={LIMIT})
+else:
+    event(["stdlib.bytes"], 0)
+    print("ok     stdlib.bytes", file=sys.stderr, flush=True)
+    print("FAILED stdlib.replacement", file=sys.stderr, flush=True)
+    event([], 1)
 catalog = json.loads(Path("catalog.json").read_text(encoding="utf-8"))
 catalog["source_id"] = "0123456789abcdef" * 4
 for suite in catalog["suites"]:

@@ -39,7 +39,7 @@ json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<tex
                           option<text> source_id, option<text> from_draw, option<Coverage> sdk_coverage,
                           option<Coverage> direct_coverage, option<Coverage> kernel_coverage);
 json strict struct Plan(list<text> suites, int stage, text seed, int trials, option<text> replay, bool measure,
-                        option<bool> require_all, option<text> from_draw, option<bool> sdk_coverage);
+                        option<bool> require_all, option<text> from_draw, option<bool> sdk_coverage, option<int> timeout);
 
 fn valid_entries(Library lib, int count) -> bool {
     lib.public == count && lib.public <= 1000000000 && lib.executed <= lib.public &&
@@ -409,7 +409,14 @@ fn valid_draws(option<text> start, int trials, option<text> replay) -> bool {
     trials - 1 <= 18446744073709551615 - first
 }
 
+fn batch_limit(Plan plan) -> int {
+    option_unwrap_or(plan.timeout,420)
+}
+
 fn validate(Plan plan, Report catalog) -> result<unit> {
+    if batch_limit(plan) < 1 || batch_limit(plan) > 3600 {
+        return err("Choose 1 to 3,600 seconds per batch.");
+    }
     if plan.stage > 2 || plan.trials == 0 || plan.trials > 10000 {
         return err("Choose stage 0, 1 or 2 and 1 to 10,000 generated inputs.");
     }
@@ -435,9 +442,9 @@ fn validate(Plan plan, Report catalog) -> result<unit> {
 }
 
 fn command(Plan plan, path file) -> list<path> {
-    let mut argv = [path("tools/contracts.py"), path("--report"), file, path("--stage"), path(int_text(plan.stage)),
+    let mut argv = [path("tools/contracts.py"), path("--report"), file, path("--progress-json"), path("--stage"), path(int_text(plan.stage)),
                     path("--seed"), path(plan.seed), path("--cases"), path(int_text(plan.trials)),
-                    path("--timeout"), path("420")];
+                    path("--timeout"), path(int_text(batch_limit(plan)))];
     if let some(input) = plan.replay { push(argv,path("--replay")); push(argv,path(input)); }
     if let some(start) = plan.from_draw { push(argv,path("--from-draw")); push(argv,path(start)); }
     if plan.require_all == some(true) { push(argv,path("--require-all")); }

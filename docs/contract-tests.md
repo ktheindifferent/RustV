@@ -36,14 +36,26 @@ Search for a module, function or test name. Select a row to inspect its
 test cases and direct calls. Check the boxes for the suites to run.
 Selections survive filtering. **Run all** runs the entire catalog when
 there is no selection. **Run failed** uses the report you are viewing.
-Use **Configure** to choose a stage, seed and trial count. Leave **First draw**
+Use **Configure** to choose a stage, seed, trial count and **Batch limit (s)**.
+The limit covers compilation and execution of one group of suites. It
+defaults to 420 seconds in Test Lab. Choose 1 to 3,600 seconds. For a
+large measured run try 1,200 seconds. Preparing the separate SDK can
+take additional time.
+
+Leave **First draw**
 and **Replay input** empty to include the 22 fixed boundary inputs. Enter
 a **First draw** to try only generated inputs from that zero-based index.
 Use **Replay input** by itself to repeat one input value. The dashboard
 accepts up to 10,000 generated trials per property.
 
+During a run, follow the number of finished and failed suites, total
+elapsed time and time in the current batch. Select **Current batch** to
+see the suite names when several run together. A batch counts toward
+completion once its results are available. **Reviewing results** includes
+checking coverage and saving the report.
+
 After a run, **Load next range** fills in the following draws under the
-same seed, stage and measurement setting. It keeps your current suite
+same seed, stage, time limit and measurement setting. It keeps your current suite
 selection. Review those settings before you run again. This control
 shortens the last range at the maximum index and disappears after that
 draw, on replays and on reports with more than 10,000 trials.

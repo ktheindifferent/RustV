@@ -244,7 +244,15 @@ async function test(browser) {
     const command = await page.evaluate(() => window.copied);
     assert.ok(command.includes("--from-draw " + last + " --cases 1"), command);
     assert.ok(!command.includes("--replay"), command);
+    assert.ok(command.includes("--timeout 3600"), command);
     await page.click("#configure");
+    assert.equal(await page.inputValue("#timeout"), "420");
+    for (const value of ["0", "3601", "1.25", ""]) {
+        await page.fill("#timeout", value);
+        await page.click("#verify");
+        assert.match(await page.textContent("#alert"), /seconds per batch/);
+    }
+    await page.fill("#timeout", "1200");
     await page.fill("#from-draw", last);
     await page.fill("#trials", "2");
     await page.click("#verify");
@@ -265,6 +273,7 @@ async function test(browser) {
     await page.click("#next-draws");
     assert.equal(await page.inputValue("#from-draw"), "64");
     assert.equal(await page.inputValue("#trials"), "64");
+    assert.equal(await page.inputValue("#timeout"), "180");
     assert.equal(await page.inputValue("#seed"), "42");
     assert.equal(await page.inputValue("#input"), "");
     // The archived fixture predates library measurement.
@@ -280,6 +289,36 @@ async function test(browser) {
     await page.click("#select-related");
     assert.equal(await page.textContent("#start span"), "Run selected (1)");
     assert.ok(await page.isChecked('tr[data-name="stdlib.replacement"] input'));
+
+    // Real single-suite progress is checked by test_lab.py. Exercise
+    // the longer batch states without starting the entire catalog.
+    const batch = ["stdlib.bytes", "stdlib.raster_tiff", "stdlib.very_long_name_for_a_mobile_view"];
+    let progress = {running: true, batch, total: 10, completed: 6, failed: 1,
+        elapsed: 1887, batch_seconds: 366, timeout: 1200};
+    await page.route("**/state", async route => {
+        const response = await route.fetch();
+        await route.fulfill({response, json: {...await response.json(), ...progress}});
+    });
+    await page.waitForSelector("#batch-toggle");
+    assert.equal(await page.textContent("#running"), "6 of 10 suites complete");
+    assert.equal(await page.textContent("#elapsed"), "31m 27s elapsed");
+    assert.equal(await page.textContent("#run-failed"), "1 failed");
+    assert.equal(await page.textContent("#batch-time"), "6m 06s in batch · 1200s limit");
+    assert.equal(await page.getAttribute("#completion", "value"), "6");
+    await page.click("#batch-toggle");
+    assert.deepEqual(await page.locator("#batch-list li").allTextContents(), batch);
+    assert.equal(await page.getAttribute("#batch-toggle", "aria-expanded"), "true");
+    for (const width of [320, 760, 1440]) {
+        await page.setViewportSize({width, height: 850});
+        assert.ok(await page.locator("#progress").evaluate(el => el.scrollWidth <= el.clientWidth));
+    }
+    progress = {...progress, completed: 9, batch: ["stdlib.plot"]};
+    await page.waitForSelector("#batch-toggle", {state: "hidden"});
+    assert.ok(await page.isHidden("#batch-list"));
+    assert.match(await page.textContent("#batch-time"), /stdlib\.plot/);
+    progress = {...progress, completed: 10, batch: []};
+    await page.waitForFunction(() => document.querySelector("#batch-time").textContent === "Reviewing results");
+    await page.unrouteAll({behavior: "wait"});
     assert.deepEqual(errors, []);
 }
 
