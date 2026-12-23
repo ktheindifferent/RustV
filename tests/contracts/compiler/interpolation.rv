@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std encoding;
+use std test;
+use std text;
+
+fn test_compiler_nested_quotes() -> result<unit> {
+    trials(|n| {
+        let depth = 1+n%9;
+        let id = int_text(n);
+        let comment = "// f\"{ \"unused"+id+"\" }\"\n";
+        let outer = comment+"\"ordinary\\\"text\" f\"{{ ignored }} \\u{7b} { { read(";
+        let leaf = "\"雪"+id+"\\\":{}🌱\"";
+        let mut quoted = leaf;
+        for i in 1..depth {
+            let marker = if i == 1 { "" } else { "f" };
+            quoted = "\"layer"+int_text(i)+" { "+marker+quoted+" }\"";
+        }
+        let prefix = if depth > 1 { outer+"f" } else { outer };
+        let start = text.byte_len(prefix);
+        let end = start+text.byte_len(quoted);
+        let second = "\"last"+int_text(draw(n,0))+"\"";
+        let tail = "), "+second+" } }\"";
+        let source = encoding.bytes(prefix+quoted+tail);
+        let later = end+3;
+        for limit in [depth,depth+1,MAX_INT] {
+            let spans = nested_strings(source,limit);
+            test.equal(list_len(spans),2);
+            test.equal((spans[0].start,spans[0].end),(start,end));
+            test.equal((spans[1].start,spans[1].end),(later,later+text.byte_len(second)));
+            test.equal(source[start..end],encoding.bytes(quoted));
+        }
+        test.equal(list_len(nested_strings(source,depth-1)),0);
+        let cut = start+draw(n,1)%(end-start);
+        test.equal(list_len(nested_strings(source[..cut],depth)),0);
+        let prefix_only = nested_strings(source[..end],depth);
+        test.equal(list_len(prefix_only),1);
+        test.equal((prefix_only[0].start,prefix_only[0].end),(start,end));
+        let interrupted = encoding.bytes(prefix+"\n"+quoted+tail);
+        test.equal(list_len(nested_strings(interrupted,MAX_INT)),0);
+        ok(())
+    })
+}
+
+fn test_compiler_escaped_quotes() -> result<unit> {
+    trials(|n| {
+        // The older two-layer spelling has no raw inner quote to mask.
+        // A decoded backslash protects the next decoded quote.
+        let outer = "f\"{ \\\"prefix"+int_text(n)+"\\\\\\\" } { : suffix\\\" } { ";
+        let inner = "\"next"+int_text(draw(n,1))+"\"";
+        let source = encoding.bytes(outer+inner+" }\"");
+        let spans = nested_strings(source,1);
+        test.equal(list_len(spans),1);
+        test.equal((spans[0].start,spans[0].end),
+                   (text.byte_len(outer),text.byte_len(outer)+text.byte_len(inner)));
+        let normal = "af\"{ "+inner+" }\"";
+        test.equal(list_len(nested_strings(encoding.bytes(normal),MAX_INT)),0);
+        ok(())
+    })
+}
+
+fn test_compiler_field_boundaries() -> result<unit> {
+    trials(|n| {
+        let prefix = "編"+int_text(n)+"{";
+        let start = text.byte_len(prefix);
+        let depth = 1+n%13;
+        let opens = text.repeat("{ ",depth);
+        let closes = text.repeat(" }",depth);
+        let name = "field"+int_text(draw(n,0));
+        let quoted = "\"\\\\\\\":}雪{\"";
+        let block = opens+name+": "+quoted+closes;
+        let call = "M::read("+name+": "+block+", items[1:2])";
+        let comment = "// } : \" "+int_text(n)+"\n";
+        let body = prefix+call+" "+comment;
+        let tail = ":+"+int_text(1+n%1024);
+        let colon = text.byte_len(body);
+        let end = colon+text.byte_len(tail);
+        let data = encoding.bytes(body+tail+"}more}");
+        test.equal(interpolation_end(data,start),some((end,some(colon))));
+        test.equal(interpolation_end(encoding.bytes(body+"}"),start),some((colon,none())));
+        test.equal(interpolation_end(data,MAX_INT),none());
+        for stop in [start,colon-1,colon,end,start+draw(n,1)%(end-start)] {
+            test.equal(interpolation_end(data[..stop],start),none());
+        }
+        // A closing bracket without a matching opener must not underflow
+        // the nesting counter and hide a later top-level format marker.
+        for bad in [")","]"] {
+            let input = encoding.bytes(prefix+bad+tail+"}");
+            test.equal(interpolation_end(input,start),some((bytes.len(input)-1,some(start+1))));
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_escape_decoding() -> result<unit> {
+    trials(|n| {
+        let prefix = text.repeat("雪",n%8);
+        let offset = text.byte_len(prefix);
+        for (code,expected) in [("t",9),("n",10),("r",13),("0",0),("\\",92),("\"",34),("'",39)] {
+            let stream = encoding.bytes(prefix+code+"}");
+            test.equal(field_escape(stream,offset),(offset+1,expected));
+        }
+        let byte = n%256;
+        let hex = "x"+f"{byte:02X}";
+        let valid = if byte < 128 { byte } else { 0 };
+        test.equal(field_escape(encoding.bytes(prefix+hex+"!"),offset),(offset+3,valid));
+        let scalar = n%0x110000;
+        let high = scalar/16;
+        let last = scalar%16;
+        let digits = f"{high:X}_{last:x}";
+        let escaped = "u{"+digits+"}";
+        let bytes_used = text.byte_len(escaped);
+        let value = if scalar >= 0xd800 && scalar <= 0xdfff { 0 } else { scalar };
+        let stream = encoding.bytes(prefix+escaped+"!");
+        test.equal(field_escape(stream,offset),(offset+bytes_used,value));
+        for cut in 0..bytes_used {
+            test.equal(field_escape(stream[..offset+cut],offset),(offset+cut,0));
+        }
+        for broken in ["xG","x0Z","u[","u{}","u{_","u{1__","u{1_}","u{0000001","u{D800}",
+                       "u{DFFF}","u{110000}","u{FFFFFF}","?","x雪","u{🌱"] {
+            let raw = encoding.bytes(prefix+broken+"!");
+            test.equal(field_escape(raw,offset),(bytes.len(raw)-1,0));
+        }
+        let state = Escape::Unicode(scalar,6,false);
+        test.expect(is_err(escape_step(state,0x110000)),"unfinished escape");
+        test.expect(is_err(escape_step(Escape::Low(8+byte),48)),"non-ASCII hex value");
+        test.expect(is_err(escape_step(Escape::Brace,MAX_INT)),"missing opening brace");
+        ok(())
+    })
+}
+
+fn test_compiler_scan_unicode_offsets() -> result<unit> {
+    trials(|n| {
+        let name = "tuple"+int_text(n);
+        let spacing = ["\u{a0}","\u{2003}","\u{2028}","\u{3000}"][n%4];
+        let first = name+spacing+".0.1";
+        let digits = int_text(draw(n,1));
+        let pos = text.byte_len(first+spacing);
+        let source = encoding.bytes(first+spacing+digits+"f31");
+        let tokens = scan_tokens(source);
+        test.equal(list_len(tokens),7);
+        test.equal((tokens[0].start,tokens[0].end),(0,text.byte_len(name)));
+        let dot = text.byte_len(name+spacing);
+        for index in 1..=4 {
+            test.equal((tokens[index].start,tokens[index].end),(dot+index-1,dot+index));
+        }
+        test.equal((tokens[5].start,tokens[5].end),(pos,pos+text.byte_len(digits)));
+        test.equal((tokens[6].start,tokens[6].end),(pos+text.byte_len(digits),bytes.len(source)));
+        for suffix in ["f32","f64"] {
+            let typed = encoding.bytes(first+spacing+digits+suffix);
+            let scanned = scan_tokens(typed);
+            test.equal(list_len(scanned),6);
+            test.equal((scanned[5].start,scanned[5].end),(pos,bytes.len(typed)));
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_format_suffixes() -> result<unit> {
+    trials(|n| {
+        let width = int_text(1+n%1024);
+        let precision = int_text(draw(n,0)%21);
+        let base = ["X","b","x","o"][n%4];
+        let sign = if n%2 == 0 { "+" } else { "" };
+        let long = text.repeat("9",5+n%96);
+        let digits = encoding.bytes("@"+long+"!");
+        test.equal(format_digits(digits,1,1024),(text.byte_len(long)+1,9999));
+        // A canonical width has at most one leading padding flag.
+        for padding in ["","0","0000"] {
+            let canonical = if padding == "" { width } else { "0"+width };
+            let src = padding+width;
+            let numeric = "#"+src+base;
+            test.equal(format_tail(encoding.bytes(numeric),false)?,"#"+canonical+base);
+            test.equal(is_ok(format_tail(encoding.bytes(numeric),true)),padding == "");
+            for style in ["","f","e","E","%"] {
+                let spelling = sign+src+".00"+precision+style;
+                let marker = if style == "f" { "" } else { style };
+                let expected = sign+canonical+"."+precision+marker;
+                test.equal(format_tail(encoding.bytes(spelling),false)?,expected);
+            }
+        }
+        test.equal(format_tail(encoding.bytes("#"+base),false)?,"#"+base);
+        test.equal(format_tail(encoding.bytes("."+precision+"f"),false)?,"."+precision);
+        test.equal(format_tail(b"+",false)?,"+");
+        for invalid in ["","#","#"+width,"#"+width+"%","+"+width+base,width+base+"X",width+"z",
+                        width+".",width+".f",width+".21e",width+"."+long,width+".0X",width+".0e%",
+                        width+".0☃","1025",long+"b","0","000"] {
+            test.expect(is_err(format_tail(encoding.bytes(invalid),false)),"invalid field "+invalid);
+        }
+        for invalid in [".0f","+","0"+width,"#"+base] {
+            test.expect(is_err(format_tail(encoding.bytes(invalid),true)),"aligned field "+invalid);
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_rendered_fields() -> result<unit> {
+    trials(|n| {
+        let width = int_text(1+n%1024);
+        let prog = "step"+int_text(n)+" ";
+        let operand = "value"+int_text(draw(n,0))+"()";
+        let places = "."+int_text(draw(n,1)%21);
+        let prefix = prog+"{ use ::std::fmt::Write as _; ";
+        let show = "let part = RvTextPart::display(";
+        let signed = "fn signed<T: RvNumber>(value: T) -> T { value } ";
+        let align = [">","🌱<","·^"][n%3];
+        for (tail,kind,before,after) in [
+            (width,FieldStyle::Display,show,")"),
+            ("+"+width,FieldStyle::Signed,signed+show+"signed(","))"),
+            ("#"+width+"x",FieldStyle::Integer,"let part = RvIntegerPart::integer(",")"),
+            ("+"+width+places+"E",FieldStyle::Float,"let part = RvFloatPart::decimal(",")")] {
+            let checked = format_tail(encoding.bytes(tail),true)?;
+            let (actual,body,format) = interpolation_field(prog,operand,align,checked);
+            test.equal(actual,kind);
+            test.equal(body,prefix+before+operand+after);
+            test.equal(format,"{:"+align+tail+"}");
+        }
+        let raw = "(RvFloatPart::decimal("+operand+") * 100.0f64)";
+        for sign in ["","+"] {
+            let short = "{:"+sign+places+"}%";
+            let bare = sign+places+"%";
+            let no_width = interpolation_field(prog,operand,"",bare);
+            test.equal(no_width,(FieldStyle::Float,prefix+"let part = "+raw,short));
+            let usual = interpolation_field(prog,operand,"",sign+width+places+"%");
+            let wrapped = prefix+"let part = format!(\""+short+"\", "+raw+")";
+            test.equal(usual,(FieldStyle::Float,wrapped,"{:>"+width+"}"));
+            let zero = interpolation_field(prog,operand,"",sign+"0"+width+places+"%");
+            let literal = "{:"+sign+"0"+int_text(n%1024)+places+"}%";
+            test.equal(zero,(FieldStyle::Float,prefix+"let part = "+raw,literal));
+        }
+        ok(())
+    })
+}

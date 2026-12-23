@@ -415,6 +415,13 @@ token positions across shifted prefixes and truncated lists. In
 the 32-bit limit in `decimal_length`. A shift in parentheses inside the
 dimension must not close the array type.
 
+Run `python3 tools/contracts.py compiler.interpolation compiler.literals compiler.scanner --seed 531343 --cases 1024`,
+`python3 tests/interpolation.py` and `python3 tests/format_fields.py`.
+Only the outermost nested quotes need masking in
+`compiler/nested_strings.rv`. Check byte offsets after non-ASCII
+prefixes, especially when the last field is incomplete. The percent sign
+consumes one column inside a zero-padded field.
+
 Run `python3 tools/contracts.py compiler.primaries compiler.statements compiler.syntax --seed 112030 --cases 512`
 for the statement and primary tags, diagnostics and absolute cursors
 returned by `compiler/syntax.rv`. A visible collection binding requires
