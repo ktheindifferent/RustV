@@ -279,7 +279,7 @@ Read one `json.Value` and return it with the next cursor. The result is `ok(none
 
 ### `json.next_record`
 
-Read one typed record using the same cursor rules. For example, `json.next_record::<Reading>(cursor)` returns a result containing an optional pair of a `Reading` and the next `json.Stream`.
+Read one typed record using the same cursor rules. If the type does not match, retry the same cursor with a different record type or with `json.next`. For example, `json.next_record::<Reading>(cursor)` returns a result containing an optional pair of a `Reading` and the next `json.Stream`.
 
 ### `json.offset`
 
@@ -350,7 +350,7 @@ Write each list item as compact JSON followed by a newline. An empty list produc
 
 ### `json.decode_lines`
 
-Read a typed list from newline-separated JSON. Blank lines are skipped. An error includes the physical line number and the field path within that line.
+Read a typed list from newline-separated JSON. Use LF or CRLF to separate records. Lines with only spaces, tabs or carriage returns are skipped and still count toward the line number. An error includes the physical line number and the field path within that line.
 
 ## Check a measurement
 

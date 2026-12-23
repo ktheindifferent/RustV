@@ -43,28 +43,36 @@ pub async fn rv_next(stream: Stream) -> Result<Option<(Value, Stream)>, String> 
     syntax::rv_next(stream)
 }
 
-pub async fn rv_next_record<T: serde::de::DeserializeOwned>(
-    stream: Stream,
-) -> Result<Option<(T, Stream)>, String> {
-    let Some((start, end, rest)) = syntax::rv__read_span(stream.clone())? else {
-        return Ok(None);
-    };
-    let record = &stream.p_data[start as usize..end as usize];
-    let item = decode_json(record, "$").map_err(|e| syntax::rv__record_error(stream, start, e))?;
-    Ok(Some((item, rest)))
+#[allow(unused, nonstandard_style)]
+mod records {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+
+    mod host {
+        use super::super::{decode_json, syntax, Stream};
+        use std::sync::Arc;
+
+        pub(super) async fn rv_ready_record(
+            stream: Stream,
+        ) -> Result<Option<(Arc<[u8]>, u64, u64, Stream)>, String> {
+            Ok(syntax::rv__read_span(stream)?
+                .map(|(start, end, rest)| (rest.p_data.clone(), start, end, rest)))
+        }
+
+        pub(super) async fn rv_record_issue(stream: Stream, start: u64, issue: String) -> String {
+            syntax::rv__record_error(stream, start, issue)
+        }
+
+        pub(super) async fn rv_decode_range<T: serde::de::DeserializeOwned>(
+            data: Arc<[u8]>,
+            start: u64,
+            end: u64,
+        ) -> Result<T, String> {
+            decode_json(&data[start as usize..end as usize], "$")
+        }
+    }
+
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/json_records.rs"));
 }
 
-pub async fn rv_decode_lines<T: serde::de::DeserializeOwned>(
-    text: String,
-) -> Result<super::RvList<T>, String> {
-    let mut result = Vec::new();
-    for (row, line) in text.lines().enumerate() {
-        if line.bytes().all(|b| matches!(b, b' ' | b'\r' | b'\t')) {
-            continue;
-        }
-        let value =
-            decode_json(line.as_bytes(), "$").map_err(|e| format!("JSON line {}: {e}", row + 1))?;
-        result.push(value);
-    }
-    Ok(super::RvList::from_vec(result))
-}
+pub use records::{rv_decode_lines, rv_next_record};

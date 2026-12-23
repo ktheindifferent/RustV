@@ -502,8 +502,11 @@ keeps source spelling and checks the full container even after a hit.
 record's UTF-8 before returning its byte range. Empty scanner errors mean
 more data is needed and never reach a user. Cursors share an immutable
 byte snapshot. `json.next` passes this span to `core/json_parse.rv`.
-`stdlib/modules/json_stream.rs` uses Serde for `json.next_record`. `tests/contracts/stdlib/json.rv` checks byte offsets,
-record boundaries and raw fragments. `tests/docs_worker.cjs` checks
+`core/json_records.rv` uses the same span for `json.next_record`
+and splits JSON Lines at LF or CRLF. Decode the original byte slice in
+`stdlib/modules/json_stream.rs` so duplicate fields and column positions
+survive the handoff to Serde. `tests/contracts/stdlib/json.rv` checks byte
+offsets, retries, physical line numbers and raw fragments. `tests/docs_worker.cjs` checks
 playground limits.
 
 `core/json_value.rv` distinguishes nonnegative integers, negative

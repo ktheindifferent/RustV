@@ -99,7 +99,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt editing elf encoding fat firmware forms fs geo glob graph grid history html http ids initrd io iter json layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel pcm pe physics random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams task tensor terminal test time tokenizer toml transformer tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt editing elf encoding fat firmware forms fs geo glob graph grid history html http ids initrd io iter json json_records layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel pcm pe physics random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams task tensor terminal test time tokenizer toml transformer tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -544,6 +544,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/iter.rs build/iter-stage2.rs
 	build/rustv2 emit-module core/json.rv core/record_values.rv core/json_encode.rv -o build/json-stage2.rs
 	cmp build/json.rs build/json-stage2.rs
+	build/rustv2 emit-module core/json_records.rv -o build/json_records-stage2.rs
+	cmp build/json_records.rs build/json_records-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::unicode::shared::rustv $(JSON_SCAN_SOURCES) -o build/json_scan-stage2.rs
 	cmp build/json_scan.rs build/json_scan-stage2.rs
 	build/rustv2 emit-module core/matrix.rv -o build/matrix-stage2.rs

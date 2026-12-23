@@ -140,6 +140,7 @@ def rustv_sources():
     yield "json", ROOT / "core/json_path.rv"
     yield "json", ROOT / "core/json_raw.rv"
     yield "json", ROOT / "core/json_stream.rv"
+    yield "json", ROOT / "core/json_records.rv"
     yield "json", ROOT / "core/json_encode.rv"
     yield "json", ROOT / "core/json_value.rv"
     yield "json", ROOT / "core/json_parse.rv"

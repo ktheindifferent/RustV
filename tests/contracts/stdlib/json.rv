@@ -379,3 +379,41 @@ fn test_record_value() -> result<unit> {
         ok(())
     })
 }
+
+fn test_typed_json_rows() -> result<unit> {
+    test.equal(json.decode_lines::<int>("")?, list<int>());
+    test.equal(json.decode_lines::<int>("\r\n \t\r\n\r \t")?, list<int>());
+    test.equal(json.decode_lines::<int>("1\r\n2\n3\r")?, [1, 2, 3]);
+    test.expect(is_err(json.decode_lines::<int>("1\r2")), "bare CR is not a new line");
+    test.expect(is_err(json.decode_lines::<int>("1\n\u{a0}\n2")), "non-breaking space");
+    test.expect(is_none(json.next_record::<int>(json.buffer())?), "empty stream");
+    trials(|n| {
+        let digits = int_text(n);
+        let one = "{\"code\":" + digits + ",\"valid\":true}";
+        let next = "{\"code\":" + digits + ",\"valid\":false}";
+        let eol = if n % 2 == 0 { "\r\n" } else { "\n" };
+        let prefix = " \t" + eol + one + eol + "\r\t" + eol;
+        let rows = json.decode_lines::<DiagnosticRow>(prefix + next)?;
+        test.equal(list_len(rows), 2);
+        test.expect(rows[0].valid && !rows[1].valid, "record flags");
+        test.equal(rows[1].code, n);
+        let bad = "{\"code\":0}";
+        let message = json_row_error(bad)?;
+        let err(issue) = json.decode_lines::<DiagnosticRow>(prefix + bad + eol)
+            else { return err("accepted missing field"); };
+        test.equal(issue, "JSON line 4: " + message);
+        let source = json.stream(prefix + bad);
+        let some((first, more)) = json.next_record::<DiagnosticRow>(source)?
+            else { return err("missing head"); };
+        test.equal(first.code, n);
+        let err(wrong) = json.next_record::<DiagnosticRow>(more)
+            else { return err("ignored missing field"); };
+        test.equal(wrong, "record 2 at byte " + int_text(text.byte_len(prefix)) + ": " + message);
+        let some((item, done)) = json.next_record::<json.Value>(more)?
+            else { return err("cannot retry with a different type"); };
+        test.equal(json.encode(item), bad);
+        test.equal(json.buffered(done), 0);
+        test.expect(is_none(json.next_record::<bool>(done)?), "extra typed row");
+        ok(())
+    })
+}
