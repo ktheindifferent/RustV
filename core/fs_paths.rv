@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A path keeps its native spelling. Convert just the names needed by
+// the UTF-8 directory view. Checks on a relative path inspect each
+// component in order, including the final one.
+
+use std text as utf8;
+
+struct _Status(bool link, bool directory, bool file, int mode);
+
+host fn inspect(path name) -> result<option<_Status>>;
+host fn unix_modes() -> bool;
+host fn executable() -> result<path>;
+host fn parent(path name) -> option<path>;
+host fn leaf(path name) -> option<path>;
+host fn affix(path original, text prefix, path name, text suffix) -> path;
+host fn normal(text name) -> bool;
+host fn joined(path base, path child) -> path;
+host fn shown(path name) -> text;
+host fn canonical(path name) -> result<path>;
+host fn subdirs(path folder, bool full, mut fn(path) -> result<unit> visit) -> result<unit>;
+
+fn application_dir() -> result<path> {
+    let some(dir) = parent(executable()?) else { return err("application has no parent directory"); };
+    ok(dir)
+}
+
+fn _affix(text value) -> bool {
+    let mut i = 0;
+    loop {
+        let ch = text_byte_at(value,i);
+        if ch == 256 { return true; }
+        if ch == 47 || ch == 92 { return false; }
+        i += 1;
+    }
+}
+
+fn sibling(path original, text prefix, text suffix) -> result<path> {
+    if !_affix(prefix) || !_affix(suffix) { return err("invalid filename affix"); }
+    let some(name) = leaf(original) else { return err("expected a filename"); };
+    ok(affix(original,prefix,name,suffix))
+}
+
+fn link_kind(path name) -> result<text> {
+    let some(status) = inspect(name)? else { return ok("missing"); };
+    if status.link { return ok("link"); }
+    if status.directory { return ok("directory"); }
+    if status.file { return ok("file"); }
+    ok("other")
+}
+
+fn permissions(path name) -> result<option<int>> {
+    if !unix_modes() { return ok(none()); }
+    let some(status) = inspect(name)? else { return ok(none()); };
+    ok(some(status.mode & 511))
+}
+
+fn checked_join(path base, text relative) -> result<path> {
+    let mut target = base;
+    let mut start = 0;
+    let mut i = 0;
+    loop {
+        let ch = text_byte_at(relative,i);
+        if ch == 0 || ch == 92 { return err("expected relative path components"); }
+        if ch == 47 || ch == 256 {
+            let name = relative[start..i];
+            if name == "" || name == "." || name == ".." || !normal(name) {
+                return err("expected relative path components");
+            }
+            target = joined(target,path(name));
+            if let some(status) = inspect(target)? {
+                if status.link { return err("path traverses a symbolic link: " + shown(target)); }
+            }
+            if ch == 256 { return ok(target); }
+            start = i + 1;
+        }
+        i += 1;
+    }
+}
+
+fn child_directories(path name) -> result<list<path>> {
+    let mut names = list<path>();
+    subdirs(name,true,|child| {
+        push(names,child);
+        ok(())
+    })?;
+    list_sort_unstable(names);
+    ok(names)
+}
+
+// Charge visible names before retaining them. Do not enumerate a whole
+// tree or build an unbounded list when rendering a directory chooser.
+fn directory(path name) -> result<(text,text,list<text>)> {
+    let folder = canonical(name)?;
+    let mut children = list<text>();
+    let mut remaining = 131072;
+    subdirs(folder,false,|child| {
+        if let ok(label) = path_text(child) {
+            let width = utf8.byte_len(label);
+            if list_len(children) >= 8192 || width > remaining {
+                return err("directory listing exceeds the display limit; enter a subdirectory path");
+            }
+            remaining -= width;
+            push(children,label);
+        }
+        ok(())
+    })?;
+    let ok(location) = path_text(folder) else { return err("directory path requires UTF-8"); };
+    let mut up = "";
+    if let some(p) = parent(folder) {
+        if let ok(value) = path_text(p) { up = value; }
+    }
+    list_sort_unstable(children);
+    ok((location,up,children))
+}

@@ -223,6 +223,8 @@ Return sorted native paths to immediate subdirectories. Links to directories are
 
 Return the canonical UTF-8 `location`, `parent` text and sorted UTF-8 child directory names in `children`. At a root the parent is empty. The listing skips non-Unicode names and fails beyond 8,192 names or 128 KiB of names.
 
+Use `fs.child_directories` when an operation must include every child directory, even if a name cannot be represented as UTF-8. Use `fs.directory` for a bounded text view.
+
 ## Walk a project tree
 
 Run from the repository root. The walk lists regular files down through two levels of subdirectories, omitting selected directory names. The example reads the first file that fits its 64 KiB budget.

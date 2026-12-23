@@ -56,3 +56,49 @@ fn test_watch_root_combinations() -> result<unit> {
         ok(())
     })
 }
+
+fn test_fs_native_names_and_directories() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let base = tmp.path;
+    let dir = fs.application_dir()?;
+    test.expect(fs.is_directory(dir)?, "executable directory");
+    let mut paths = list<path>();
+    for label in ["雪","alpha","ñandú","a"] {
+        let item = fs.checked_join(base,label)?;
+        test.equal(fs.link_kind(item)?,"missing");
+        fs.create_dirs(item)?;
+        test.equal(fs.link_kind(item)?,"directory");
+        push(paths,item);
+    }
+    list_sort(paths);
+    let note = fs.checked_join(base,"note.txt")?;
+    test.expect(fs.create_text(note,"sample")?, "create");
+    test.equal(fs.link_kind(note)?,"file");
+    if let some(bits) = fs.permissions(note)? { test.expect(bits <= 511, "permission bits"); }
+    test.expect(is_none(fs.permissions(fs.join(base,"absent"))?), "absent permissions");
+    test.equal(fs.child_directories(base)?,paths);
+    let view = fs.directory(base)?;
+    test.equal(view.location,path_text(fs.canonical(base)?)?);
+    test.equal(view.children,["a","alpha","ñandú","雪"]);
+    test.equal(fs.sibling(note,".备份-",".old")?,fs.join(base,".备份-note.txt.old"));
+    test.expect(is_err(fs.sibling(path(".."),"","")), "missing filename");
+    test.expect(is_err(fs.child_directories(note)), "regular file");
+    test.expect(is_err(fs.directory(note)), "regular file");
+    test.equal(fs.checked_join(base,"雪/集/π")?,fs.join(fs.join(fs.join(base,"雪"),"集"),"π"));
+    for relative in ["",".","..","a/.","a/..","/leaf","a/","a//b","a\\b","a/\u{0}b"] {
+        test.expect(is_err(fs.checked_join(base,relative)), "invalid relative name");
+    }
+    for token in ["/","\\","雪/","\\x"] {
+        test.expect(is_err(fs.sibling(note,token,"")), "directory in prefix");
+        test.expect(is_err(fs.sibling(note,"",token)), "directory in suffix");
+    }
+    trials(|n| {
+        let prefix = int_text(draw(n,0));
+        let suffix = int_text(draw(n,1));
+        let file = fs.checked_join(base,"a/" + suffix)?;
+        test.equal(file,fs.join(fs.join(base,"a"),suffix));
+        test.equal(fs.sibling(file,prefix,".rv")?,fs.join(fs.join(base,"a"),prefix + suffix + ".rv"));
+        test.expect(is_err(fs.checked_join(base,prefix + "/../" + suffix)), "embedded parent");
+        ok(())
+    })
+}

@@ -207,6 +207,7 @@ pub mod bytes;
 mod tree_walk;
 mod fs_copy;
 mod fs_directory;
+mod fs_paths;
 mod scoped_fs;
 mod file_stream;
 mod watch;
@@ -217,6 +218,10 @@ pub mod fs {
     use super::error::Error;
     pub use super::fs_copy::*;
     pub use super::fs_directory::*;
+    pub use super::fs_paths::{
+        rv_application_dir, rv_checked_join, rv_child_directories, rv_directory, rv_link_kind,
+        rv_permissions, rv_sibling,
+    };
     pub use super::file_stream::*;
     pub use super::stamped_read::{rv_find_stamped, rv_read_range_stamped, rv_read_stamped, rv_sha256_stamped};
     pub use super::staged_text::{StagedText, rv_stage_text, rv_publish_staged, rv_update_text};
@@ -224,19 +229,6 @@ pub mod fs {
     pub use super::watch::*;
     pub use super::scoped_fs::*;
     use super::*;
-    pub fn rv_permissions(path: PathBuf) -> TaskFuture<Result<Option<u64>,String>> {
-        Box::pin(worker(move || {
-            #[cfg(unix)] {
-                use std::os::unix::fs::PermissionsExt;
-                return match std::fs::symlink_metadata(path) {
-                    Ok(m) => Ok(Some(u64::from(m.permissions().mode() & 0o777))),
-                    Err(e) if e.kind()==std::io::ErrorKind::NotFound => Ok(None),
-                    Err(e) => Err(e.to_string()),
-                };
-            }
-            #[cfg(not(unix))] {let _=path; Ok(None)}
-        }))
-    }
     pub fn rv_remove_file(path: PathBuf) -> TaskFuture<Result<(), String>> {
         Box::pin(worker(move || std::fs::remove_file(path).map_err(|e|e.to_string())))
     }
@@ -313,39 +305,11 @@ pub mod fs {
     pub async fn rv_relative_to(path: PathBuf, base: PathBuf) -> Option<PathBuf> {
         path.strip_prefix(base).ok().map(std::path::Path::to_owned)
     }
-    pub fn rv_link_kind(path: PathBuf) -> TaskFuture<Result<String, String>> {
-        Box::pin(worker(move || match std::fs::symlink_metadata(path) {
-            Ok(meta) if meta.is_symlink() => Ok("link".into()),
-            Ok(meta) if meta.is_dir() => Ok("directory".into()),
-            Ok(meta) if meta.is_file() => Ok("file".into()),
-            Ok(_) => Ok("other".into()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("missing".into()),
-            Err(e) => Err(e.to_string()),
-        }))
-    }
-    pub fn rv_child_directories(path: PathBuf) -> TaskFuture<Result<RvList<PathBuf>, String>> {
-        Box::pin(worker(move || {
-            let mut children = Vec::new();
-            for entry in std::fs::read_dir(path).map_err(|e| e.to_string())? {
-                let entry = entry.map_err(|e| e.to_string())?;
-                if entry.file_type().map_err(|e| e.to_string())?.is_dir() { children.push(entry.path()); }
-            }
-            children.sort_unstable();
-            Ok(RvList::new(children))
-        }))
-    }
     pub async fn rv_join(base: PathBuf, child: String) -> PathBuf {
         base.join(child)
     }
     pub async fn rv_display(path: PathBuf) -> String {
         path.display().to_string()
-    }
-    pub async fn rv_application_dir() -> Result<PathBuf, String> {
-        std::env::current_exe()
-            .map_err(|error| error.to_string())?
-            .parent()
-            .map(|parent| parent.to_owned())
-            .ok_or_else(|| "application has no parent directory".to_owned())
     }
     pub async fn rv_parent(path: PathBuf) -> Option<PathBuf> {
         path.parent().map(|p| p.to_path_buf())
@@ -378,19 +342,6 @@ pub mod fs {
     }
     pub async fn rv_os_equal(left: PathBuf, right: PathBuf) -> bool {
         left.as_os_str() == right.as_os_str()
-    }
-    pub async fn rv_sibling(
-        path: PathBuf,
-        prefix: String,
-        suffix: String,
-    ) -> Result<PathBuf, String> {
-        if prefix.contains(['/', '\\']) || suffix.contains(['/', '\\']) {
-            return Err("invalid filename affix".into());
-        }
-        let mut name = std::ffi::OsString::from(prefix);
-        name.push(path.file_name().ok_or("expected a filename")?);
-        name.push(suffix);
-        Ok(path.with_file_name(name))
     }
     pub type Lock = std::sync::Arc<std::fs::File>;
     /// Serialize writers on a stable directory inode without creating sidecars.
@@ -510,35 +461,6 @@ pub mod fs {
             Ok(())
         }))
     }
-    pub fn rv_checked_join(base: PathBuf, relative: String) -> TaskFuture<Result<PathBuf, String>> {
-        Box::pin(worker(move || {
-            let mut path = base;
-            for name in relative.split('/') {
-                if name.is_empty()
-                    || matches!(name, "." | "..")
-                    || name.contains(['\\', '\0'])
-                    || std::path::Path::new(name)
-                        .components()
-                        .any(|c| !matches!(c, std::path::Component::Normal(_)))
-                {
-                    return Err("expected relative path components".into());
-                }
-                path.push(name);
-                match std::fs::symlink_metadata(&path) {
-                    Ok(meta) if meta.file_type().is_symlink() => {
-                        return Err(format!(
-                            "path traverses a symbolic link: {}",
-                            path.display()
-                        ))
-                    }
-                    Ok(_) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(e.to_string()),
-                }
-            }
-            Ok(path)
-        }))
-    }
     pub fn rv_exists(path: PathBuf) -> TaskFuture<Result<bool, String>> {
         Box::pin(worker(move || path.try_exists().map_err(|e| e.to_string())))
     }
@@ -547,34 +469,6 @@ pub mod fs {
         pub p_location: String,
         pub p_parent: String,
         pub p_children: RvList<String>,
-    }
-    pub fn rv_directory(path: PathBuf) -> TaskFuture<Result<Directory, String>> {
-        Box::pin(worker(move || {
-            let path = path.canonicalize().map_err(|e| e.to_string())?;
-            let mut children = Vec::new();
-            let mut bytes = 0;
-            for entry in std::fs::read_dir(&path).map_err(|e| e.to_string())? {
-                let entry = entry.map_err(|e| e.to_string())?;
-                if entry.file_type().map_err(|e| e.to_string())?.is_dir() {
-                    if let Ok(name) = entry.file_name().into_string() {
-                        bytes += name.len();
-                        if children.len() >= 8192 || bytes > 131072 {
-                            return Err("directory listing exceeds the display limit; enter a subdirectory path".into());
-                        }
-                        children.push(name);
-                    }
-                }
-            }
-            children.sort();
-            Ok(Directory {
-                p_location: path
-                    .to_str()
-                    .ok_or("directory path requires UTF-8")?
-                    .to_owned(),
-                p_parent: path.parent().and_then(|p| p.to_str()).unwrap_or("").into(),
-                p_children: RvList::new(children),
-            })
-        }))
     }
     pub fn rv_create_dirs(path: PathBuf) -> TaskFuture<Result<(), String>> {
         Box::pin(worker(move || {

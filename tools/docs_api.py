@@ -124,6 +124,8 @@ RUSTV_MODULES = ("algorithms", "archive", "arduino", "audio", "autodiff", "binar
 # Take the user-facing parameter names and types from the SDK adapter
 # while retaining the RustV implementation for source links and tests.
 ADAPTER_SIGNATURES = {
+    "fs.application_dir", "fs.checked_join", "fs.child_directories", "fs.directory", "fs.link_kind",
+    "fs.permissions", "fs.sibling",
     "json.decode", "json.decode_bytes", "json.from_value", "json.decode_at",
     "json.read_zstd", "json.store_zstd",
     "regex.replace_records",
@@ -148,6 +150,7 @@ def rustv_sources():
     """A target-specific part can add declarations to a public module."""
     for module in RUSTV_MODULES:
         yield module, ROOT / "core" / f"{module}.rv"
+    yield "fs", ROOT / "core/fs_paths.rv"
     yield "raster", ROOT / "core/raster_resize.rv"
     yield "raster", ROOT / "core/raster_format.rv"
     yield "error", ROOT / "core/error.rv"

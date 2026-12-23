@@ -1079,6 +1079,12 @@ The TCP read half owns a queue of incomplete bytes. Drain only when an exact rea
 
 ## Files
 
+`core/fs_paths.rv` checks path components and affixes, interprets metadata and
+bounds the directory display as each entry arrives. `stdlib/modules/fs_paths.rs`
+keeps the native names and open directory iterator on one worker. Leave full
+paths intact for `child_directories` and only convert leaf names for `directory`.
+Use `python3 tools/contracts.py stdlib.fs` to exercise both views.
+
 [`core/streams.rv`](../core/streams.rv) defines native `Reader` and `Writer` traits and the file, memory and buffered implementations. Readers return the next state with each chunk. A short read leaves the pipeline open. An empty chunk ends it. `pump` preserves prefetched bytes and queued writes across limits. `transfer` flushes to the underlying writer. The caller retains responsibility for `io.commit` or `io.discard`. File handles share state even in a memory snapshot. Run `python3 tests/stream_traits.py` for custom implementations, copies, error paths and the [reference](../docs/api/streams.md).
 
 `stdlib/temporary/named.rs` supplies file handles and the no-overwrite
