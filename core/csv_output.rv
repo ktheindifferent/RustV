@@ -122,10 +122,10 @@ fn _integer(int bits, bool signed) -> text {
     int_text(bits)
 }
 
-copy struct _Encoder(_Output format, bool flexible, option<int> width);
+copy struct _Encoder(_Output format, bool flexible, bool headers, option<int> width);
 
 fn _encoder(Dialect spec) -> result<_Encoder> {
-    ok(_Encoder(_output(spec)?, spec.flexible, none()))
+    ok(_Encoder(_output(spec)?, spec.flexible, spec.headers, none()))
 }
 
 fn _append(mut _Encoder writer, list<bytes> row) -> result<(_Encoder, bytes)> {
@@ -137,6 +137,42 @@ fn _labels(list<text> names) -> list<bytes> {
     let mut fields = list<bytes>();
     for name in names { push(fields, text_data(name)); }
     fields
+}
+
+// The worker holds the writer lock and compares the record type with
+// the last call. Even an empty raw batch selects the raw schema.
+fn _check_layout(option<bool> same) -> result<unit> {
+    if same == some(false) { return err("cannot change the CSV output schema"); }
+    ok(())
+}
+
+fn _send(_Encoder writer, list<bytes> row,
+         mut fn(bytes) -> result<unit> send) -> result<_Encoder> {
+    let (next, line) = _append(writer, row)?;
+    send(line)?;
+    ok(next)
+}
+
+fn write(_Encoder writer, option<bool> same, list<bytes> row,
+         mut fn(bytes) -> result<unit> send) -> result<_Encoder> {
+    _check_layout(same)?;
+    _send(writer, row, send)
+}
+
+fn write_many(mut _Encoder writer, option<bool> same, int count,
+              fn(int) -> list<bytes> row, mut fn(bytes) -> result<unit> send) -> result<_Encoder> {
+    _check_layout(same)?;
+    for i in 0..count { writer = _send(writer, row(i), send)?; }
+    ok(writer)
+}
+
+fn write_record(mut _Encoder writer, option<bool> same, fn() -> list<text> names,
+                fn() -> list<bytes> fields, mut fn(bytes) -> result<unit> send) -> result<_Encoder> {
+    _check_layout(same)?;
+    if is_none(same) && writer.headers {
+        writer = _send(writer, _labels(names()), send)?;
+    }
+    _send(writer, fields(), send)
 }
 
 // Group short lines before the final copy. Keep at most 512 individual

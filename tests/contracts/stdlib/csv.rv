@@ -116,6 +116,65 @@ fn test_csv_typed_blocks() -> result<unit> {
     })
 }
 
+fn test_csv_writer_aliases() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"staged.csv");
+    let spec = csv.dialect();
+    let item = CsvBlock("a,b", true);
+    let mut invalid = spec;
+    invalid.quote_style = "missing";
+    let absent = fs.join(fs.join(temp.path,"absent"),"file");
+    let err(problem) = csv.writer(some(absent), invalid) else { return err("bad format"); };
+    test.equal(problem,"unknown CSV quote style");
+    io.with_writer(file, |out| io.write(out, b"old"))?;
+    for i in 0..4 {
+        let out = csv.writer(some(file),spec)?;
+        let alias = out;
+        if i == 0 {
+            csv.write_many(out, [])?;
+            test.equal(csv.write_record(alias,item),err("cannot change the CSV output schema"));
+        } else if i == 1 {
+            csv.write_record(out,item)?;
+            test.equal(csv.write_many(alias,[]),err("cannot change the CSV output schema"));
+        } else if i == 2 {
+            csv.write(out,[b"one",b"two"])?;
+            test.expect(is_err(csv.write_many(alias, [[b"three",b"four"],[b"short"]])), "width");
+        } else {
+            csv.write_record(out,item)?;
+            test.equal(csv.write(alias,[b"a",b"b"]),err("cannot change the CSV output schema"));
+        }
+        test.equal(csv.write(out, []),err("CSV output is closed"));
+        test.equal(csv.finish(alias),err("CSV output is closed"));
+        test.equal(io.read_all(io.open(file)?,16)?,b"old");
+    }
+    trials(|n| {
+        let mut dialect = csv.dialect();
+        dialect.headers = n & 1 != 0;
+        dialect.crlf = n & 2 != 0;
+        dialect.delimiter = [44,59,9,124][draw(n,1)%4];
+        let output = csv.writer(some(file),dialect)?;
+        let other = output;
+        let data = sample_bytes(n,n%40);
+        let expected = if n & 4 == 0 {
+            let a = [data, b"line\nend"];
+            let batch = [[b"one", b""], [b"two", data]];
+            csv.write_many(output, [])?;
+            csv.write(other, a)?;
+            csv.write_many(output, batch)?;
+            csv.encode_rows([a, ..batch], dialect)?
+        } else {
+            let second = CsvBlock(sample_text(n),false);
+            csv.write_record(output, item)?;
+            csv.write_record(other, second)?;
+            csv.encode_with([item,second],dialect)?
+        };
+        csv.finish(other)?;
+        test.equal(csv.finish(output),err("CSV output is closed"));
+        test.equal(io.read_all(io.open(file)?,1048576)?,expected);
+        ok(())
+    })
+}
+
 fn test_csv_indexed_limits() -> result<unit> {
     let temp = fs.temporary()?;
     let file = fs.join(temp.path,"data.csv");

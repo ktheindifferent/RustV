@@ -3,7 +3,7 @@
 //! handles serialize operations, and all device access runs off the executor.
 use crate::csv_format::{codec, from_rows, Dialect, Row, Rows};
 use crate::csv_typed::{column_names, decode_record, schema, Record};
-use crate::io::{rv_commit, rv_stage, rv_stdout, Writer};
+use crate::io::Writer;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::any::TypeId;
 use std::cell::RefCell;
@@ -379,26 +379,7 @@ pub fn rv_create_index(
     index: PathBuf,
     dialect: Dialect,
 ) -> TaskFuture<Result<(), String>> {
-    Box::pin(async move {
-        let output = rv_stage(index.clone()).await?;
-        let sink = output.clone();
-        worker(move || {
-            let source = File::open(&file).map_err(|e| e.to_string())?;
-            if let Ok(target) = index.canonicalize() {
-                if file.canonicalize().map_err(|e| e.to_string())? == target {
-                    return Err("CSV data and index must be different files".into());
-                }
-            }
-            let mut reader = Records::new(source, dialect)?;
-            sink.with_writer(|out| {
-                let mut buf = BufWriter::new(out);
-                create_index(&mut reader, &mut buf)?;
-                buf.flush().map_err(|e| e.to_string())
-            })
-        })
-        .await?;
-        rv_commit(output).await
-    })
+    Box::pin(files::rv_create_index(file, index, dialect))
 }
 
 struct Sink(Writer);
@@ -425,107 +406,95 @@ enum Layout {
 struct Encoder {
     writer: BufWriter<Sink>,
     format: codec::rv__Encoder,
-    headers: bool,
     layout: Option<Layout>,
 }
 
-impl Encoder {
-    fn row(&mut self, fields: Fields) -> Result<(), String> {
-        let (format, line) = codec::rv__append(self.format, fields)?;
-        self.format = format;
-        self.writer.write_all(&line).map_err(|e| e.to_string())
-    }
+fn send(writer: &mut BufWriter<Sink>) -> impl FnMut(Arc<[u8]>) -> Result<(), String> + '_ {
+    |line| writer.write_all(&line).map_err(|e| e.to_string())
 }
 
 #[derive(Clone)]
 pub struct Output(Arc<Mutex<Option<Encoder>>>);
 
 pub fn rv_writer(file: Option<PathBuf>, dialect: Dialect) -> TaskFuture<Result<Output, String>> {
-    Box::pin(async move {
-        let headers = dialect.p_headers;
-        let format = codec::rv__encoder(dialect)?;
-        let writer = match file {
-            Some(p) => rv_stage(p).await?,
-            None => rv_stdout().await,
-        };
-        Ok(Output(Arc::new(Mutex::new(Some(Encoder {
-            writer: BufWriter::with_capacity(32768, Sink(writer)),
-            format,
-            headers,
-            layout: None,
-        })))))
-    })
+    Box::pin(files::rv_writer(file, dialect))
 }
 
 impl Output {
     fn with(
         self,
         layout: Layout,
-        write: impl FnOnce(&mut Encoder, bool) -> Result<(), String> + Send + 'static,
+        write: impl FnOnce(
+                codec::rv__Encoder,
+                Option<bool>,
+                &mut BufWriter<Sink>,
+            ) -> Result<codec::rv__Encoder, String>
+            + Send
+            + 'static,
     ) -> TaskFuture<Result<(), String>> {
         Box::pin(worker(move || {
             let mut state = self.0.lock().map_err(|e| e.to_string())?;
             let encoder = state.as_mut().ok_or("CSV output is closed")?;
-            let result = match encoder.layout.replace(layout) {
-                Some(existing) if existing != layout => {
-                    Err("cannot change the CSV output schema".into())
+            let same = encoder.layout.replace(layout).map(|old| old == layout);
+            match write(encoder.format, same, &mut encoder.writer) {
+                Ok(next) => {
+                    encoder.format = next;
+                    Ok(())
                 }
-                previous => write(encoder, previous.is_none() && encoder.headers),
-            };
-            if result.is_err() {
-                // Retire every alias after a failed write. No partial staged
-                // file can be published by a subsequent finish().
-                state.take();
+                Err(error) => {
+                    // Every alias must see a closed writer after a failed batch.
+                    state.take();
+                    Err(error)
+                }
             }
-            result
         }))
     }
-}
-
-fn write_rows(output: Output, rows: Rows) -> TaskFuture<Result<(), String>> {
-    output.with(Layout::Raw, move |writer, _| {
-        for row in rows.into_vec() {
-            writer.row(Fields::new(row.into_vec()))?;
-        }
-        Ok(())
-    })
 }
 
 pub fn rv_write_record<T: Record + Send + 'static>(
     output: Output,
     record: T,
 ) -> TaskFuture<Result<(), String>> {
-    output.with(Layout::Typed(TypeId::of::<T>()), move |writer, header| {
-        if header {
-            let names = column_names::<T>();
-            writer.row(codec::rv__labels(names))?;
-        }
-        writer.row(Fields::new(record.csv_fields()))
-    })
+    output.with(
+        Layout::Typed(TypeId::of::<T>()),
+        move |format, same, out| {
+            codec::rv_write_record(
+                format,
+                same,
+                column_names::<T>,
+                || Fields::new(record.csv_fields()),
+                send(out),
+            )
+        },
+    )
 }
 
 pub fn rv_write(output: Output, row: Row) -> TaskFuture<Result<(), String>> {
-    write_rows(output, RvList::new(vec![row]))
+    output.with(Layout::Raw, move |format, same, out| {
+        codec::rv_write(
+            format,
+            same,
+            Fields::from_shared(row.into_shared()),
+            send(out),
+        )
+    })
 }
 
 pub fn rv_write_many(output: Output, rows: Rows) -> TaskFuture<Result<(), String>> {
-    write_rows(output, rows)
+    output.with(Layout::Raw, move |format, same, out| {
+        let rows = rows.as_slice();
+        codec::rv_write_many(
+            format,
+            same,
+            rows.len() as u64,
+            |i| Fields::from_shared(rows[i as usize].clone().into_shared()),
+            send(out),
+        )
+    })
 }
 
 pub fn rv_finish(output: Output) -> TaskFuture<Result<(), String>> {
-    Box::pin(async move {
-        let sink = worker(move || {
-            let writer = output
-                .0
-                .lock()
-                .map_err(|e| e.to_string())?
-                .take()
-                .ok_or("CSV output is closed")?;
-            writer.writer.into_inner().map_err(|e| e.to_string())
-        })
-        .await?;
-        rv_commit(sink.0).await
-    })
+    Box::pin(files::rv_finish(output))
 }
 
 #[allow(unused, nonstandard_style)]
@@ -541,6 +510,59 @@ pub type Reader = files::rv_Reader;
 
 mod host {
     use super::*;
+
+    pub(super) async fn rv_start_output(
+        dialect: Dialect,
+        acquire: impl AsyncFnOnce() -> Result<Writer, String>,
+    ) -> Result<Output, String> {
+        let format = codec::rv__encoder(dialect)?;
+        let writer = acquire().await?;
+        Ok(Output(Arc::new(Mutex::new(Some(Encoder {
+            writer: BufWriter::with_capacity(32768, Sink(writer)),
+            format,
+            layout: None,
+        })))))
+    }
+
+    pub(super) async fn rv_drain_output(output: Output) -> Result<Writer, String> {
+        worker(move || {
+            let encoder = output
+                .0
+                .lock()
+                .map_err(|e| e.to_string())?
+                .take()
+                .ok_or("CSV output is closed")?;
+            encoder
+                .writer
+                .into_inner()
+                .map(|sink| sink.0)
+                .map_err(|e| e.to_string())
+        })
+        .await
+    }
+
+    pub(super) async fn rv_fill_index(
+        file: PathBuf,
+        index: PathBuf,
+        dialect: Dialect,
+        output: Writer,
+    ) -> Result<(), String> {
+        worker(move || {
+            let source = File::open(&file).map_err(|e| e.to_string())?;
+            if let Ok(target) = index.canonicalize() {
+                if file.canonicalize().map_err(|e| e.to_string())? == target {
+                    return Err("CSV data and index must be different files".into());
+                }
+            }
+            let mut reader = Records::new(source, dialect)?;
+            output.with_writer(|out| {
+                let mut buf = BufWriter::new(out);
+                create_index(&mut reader, &mut buf)?;
+                buf.flush().map_err(|e| e.to_string())
+            })
+        })
+        .await
+    }
 
     pub(super) async fn rv_open_text(file: PathBuf, dialect: Dialect) -> Result<Input, String> {
         worker(move || open(Some(file), dialect, None, false)).await

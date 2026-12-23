@@ -428,8 +428,14 @@ equally close, `core/csv_float.rv` prefers the even digit. The plain
 read back to the same value. Promoting a single to a double first
 would change its spelling. `tests/csv_typed.rv` checks signed zero,
 subnormals, exponents and non-finite values on native and compiled web
-targets. `_append` checks the first record width across write batches.
-Only a successful finish may publish a staged file.
+targets. `core/csv_file.rv` validates before opening a staged writer
+and commits after a successful flush. It also stages index creation
+through `io.with_writer`. The host keeps the output locked and reports
+whether the previous schema matches. `core/csv_output.rv` chooses the
+header and checks widths across batches. Even an empty raw batch
+selects the raw schema. On any failure the worker retires every alias.
+Run `python3 tools/contracts.py stdlib.csv --stage 2` to check these
+transitions against the in-memory codec.
 
 `compiler/records.rv` and the seed in `bootstrap/parser.rs` generate
 `Record::COLUMNS` and `Record::csv_record` alongside the JSON derives.

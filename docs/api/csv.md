@@ -245,7 +245,7 @@ fn main() -> result<unit> {
 
 ### `csv.writer`
 
-Start a dialect-aware byte writer for a staged file, or pass `none()` for standard output. The destination’s parent directory must exist. Write the header explicitly if desired.
+Start a dialect-aware byte writer for a staged file, or pass `none()` for standard output. The destination’s parent directory must exist. For byte rows, write any header explicitly. For typed records, the first write uses the dialect’s header setting.
 
 ### `csv.write`
 
@@ -253,7 +253,7 @@ Encode a single list of byte fields. A write failure closes all copies of the ou
 
 ### `csv.write_many`
 
-Write a batch of byte records in order. With fixed widths each row must match the existing field count. Failures invalidate the writer.
+Write a batch of byte records in order. With fixed widths each row must match the existing field count. Even an empty batch selects byte rows for this output. A later `write_record` call fails. A failed write closes every copy of the writer and leaves the destination unchanged.
 
 ### `csv.finish`
 

@@ -126,6 +126,7 @@ RUSTV_MODULES = ("algorithms", "archive", "arduino", "audio", "autodiff", "binar
 ADAPTER_SIGNATURES = {
     "regex.replace_records",
     "csv.columns", "csv.decode", "csv.decode_with", "csv.encode", "csv.encode_with",
+    "csv.write", "csv.write_many", "csv.write_record",
 }
 
 # These RustV records replace read-only host results. Keep their fields

@@ -2,6 +2,7 @@
 // The text readers expose the first physical row, including any header.
 use std csv;
 use std encoding;
+use std io;
 
 struct Reader(private csv.Input input);
 
@@ -33,4 +34,26 @@ fn next(Reader reader) -> result<option<list<text>>> {
         push(cells, cell);
     }
     ok(some(cells))
+}
+
+// Validate the dialect before opening a staged file. Finish takes the
+// writer from all aliases and publishes only after a successful flush.
+host fn start_output(csv.Dialect dialect, fn() -> result<io.Writer> acquire) -> result<csv.Output>;
+host fn drain_output(csv.Output output) -> result<io.Writer>;
+host fn fill_index(path file, path index, csv.Dialect dialect, io.Writer output) -> result<unit>;
+
+fn writer(option<path> file, csv.Dialect dialect) -> result<csv.Output> {
+    start_output(dialect, || {
+        if let some(path) = file { return io.stage(path); }
+        ok(io.stdout())
+    })
+}
+
+fn finish(csv.Output output) -> result<unit> {
+    let sink = drain_output(output)?;
+    io.commit(sink)
+}
+
+fn create_index(path file, path index, csv.Dialect dialect) -> result<unit> {
+    io.with_writer(index, |out| fill_index(file, index, dialect, out))
 }

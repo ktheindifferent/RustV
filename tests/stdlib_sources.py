@@ -88,6 +88,12 @@ def main():
     assert typed["csv.decode_with"]["types"] == ["bytes", "csv.Dialect"]
     assert typed["csv.encode_with"]["types"] == ["list<T>", "csv.Dialect"]
     assert typed["csv.encode"]["returns"] == "result<text>"
+    assert {"csv.writer", "csv.write", "csv.write_many", "csv.write_record", "csv.finish",
+            "csv.create_index"} <= set(functions["csv"]["rustv"])
+    assert typed["csv.write"]["types"] == ["csv.Output", "list<bytes>"]
+    assert typed["csv.write_many"]["types"] == ["csv.Output", "list<list<bytes>>"]
+    assert typed["csv.write_record"]["types"] == ["csv.Output", "T"]
+    assert typed["csv.write_record"]["returns"] == "result<unit>"
     assert functions["xml"]["rustv"] == ["xml.elements", "xml.next", "xml.open"]
     assert not {"xml.Item", "xml.Stream"} & {item["name"] for item in api}
     assert not functions["unicode"]["other"]
