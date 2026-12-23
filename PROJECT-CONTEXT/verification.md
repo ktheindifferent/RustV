@@ -337,7 +337,10 @@ The [image trials](../docs/contract-tests.md#check-image-formats) use
 known selectors for DDS, exact bin averages for GIF palette reduction
 and separate color and mask strides for ICO. Mutate only the entropy
 data in the JPEG restart fixture. Keep the dimensions fixed and check
-all accepted edits for the expected grayscale layout. The BigTIFF
+all accepted edits for the expected grayscale layout. For subsampled
+JPEG use the direct RGB fixture in `test_jpeg_sampling_grid`. Constant
+DC coefficients give known values across a block edge. Vary the final
+row and column without adding a coded unit. The BigTIFF
 fixture uses two tiles per plane and a table of 64-bit offsets. A
 nonzero high word must never alias an in-range low word.
 

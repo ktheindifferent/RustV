@@ -204,3 +204,45 @@ fn test_jpeg_ramps() -> result<unit> {
         ok(())
     })
 }
+
+// A direct RGB JPEG with four minimum coded units. Red is 128.
+// Green steps from 128 to 192 across the block boundary and blue
+// does the same vertically. A half-rate component has two intermediate
+// pixels, a quarter and three quarters of the way across the step.
+fn jpeg_step(int i, int factor) -> int {
+    if factor == 1 { return if i < 8 { 128 } else { 192 }; }
+    if i < 15 { return 128; }
+    if i == 15 { return 144; }
+    if i == 16 { return 176; }
+    192
+}
+
+fn test_jpeg_sampling_grid() -> result<unit> {
+    trials(|n| {
+        let h = 1+(n&1);
+        let v = 1+((n>>1)&1);
+        let width = h*8+1+draw(n,0)%(h*8);
+        let height = v*8+1+draw(n,1)%(v*8);
+        let frame = option_ok_or(bytes.from_octets([0,height,0,width,3,82,16*h+v,0,71,17,0,66,17,0]),"frame")?;
+        // Quantizer 8 maps DC directly to the change from neutral.
+        // Each block ends with a zero bit. DC code 0 means unchanged,
+        // 10 means seven bits holding either +64 or -64. The four
+        // (green,blue) differences are (0,0),(64,0),(-64,64),(64,0).
+        let codes = hex"00010100000000000000000000000000000007100100000000000000000000000000000000";
+        let scan = if h*v == 1 { hex"00a0027ea00a00" }
+            else if h*v == 2 { hex"000a0009fa800a00" } else { hex"00000a00009fa8000a00" };
+        let stream = bytes.join([hex"ffd8ffdb004300",option_ok_or(bytes.from_octets([8;64]),"quantizer")?,
+            hex"ffc0001108",frame,hex"ffc40027",codes,
+            hex"ffda000c03520047004200003f00",scan,hex"ffd9"],b"");
+        let image = raster.decode(stream)?;
+        test.equal((image_width(image),image_height(image)),(width,height));
+        let mut expected = list<int>();
+        for y in 0..height {
+            for x in 0..width {
+                push(expected,0x800000ff|(jpeg_step(x,h)<<16)|(jpeg_step(y,v)<<8));
+            }
+        }
+        test.equal(image_bytes(image),image_bytes(image_from_pixels(width,height,expected)?));
+        ok(())
+    })
+}

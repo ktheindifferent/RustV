@@ -595,7 +595,12 @@ boundaries, including a width of 256 encoded as zero.
 
 The [JPEG tests](../tests/contracts/stdlib/raster_jpeg.rv) insert comments
 in progressive and sequential files, check grayscale ramps and mutate
-scan data between a fixed header and the end marker. The [TIFF tests](../tests/contracts/stdlib/raster_tiff.rv)
+scan data between a fixed header and the end marker. A second fixture
+checks full and half resolution in each direction. The expected green
+and blue samples at a block edge are 128, 144, 176 and 192 when the
+channel is subsampled.
+
+The [TIFF tests](../tests/contracts/stdlib/raster_tiff.rv)
 check all eight orientations, compressed strips, shared JPEG tables and
 BigTIFF tiles. They edit the upper half of 64-bit fields while preserving
 the lower half, so accepting a truncated offset fails the test.
