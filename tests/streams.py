@@ -18,6 +18,11 @@ with tempfile.TemporaryDirectory() as tmp:
         path.chmod(0o751)
         subprocess.run([ROOT / "build" / stage, "build", ROOT / "tests/streams.rv",
                         "-o", app], check=True)
+        data = ("雪\r\r\nprivate\r\nend\r\r\n\n".encode() + b"a" * 65535 + b"\n"
+                + (b"X" * 65536 + b"\n") * 2 + b"\xff\nxyz")
+        redirected = subprocess.run([app], input=data, capture_output=True, check=True, timeout=15)
+        assert redirected.stdout == b"name? secret\nemptyexactlargelimit\ninvalideofclosed\ndone\n", redirected
+        assert not redirected.stderr, redirected
         subprocess.run([app, path, link, other, expanded], check=True, timeout=15)
         assert path.read_bytes() == b"#a.\0\0\xff#\0!"
         assert stat.S_IMODE(path.stat().st_mode) == 0o751

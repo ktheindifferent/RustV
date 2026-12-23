@@ -180,7 +180,10 @@ in `stdlib/modules/io_stream.rs` holds the cursor lock across retries and
 seek fallback and keeps native errors intact. RustV uses the last two
 bytes to remove LF or CRLF without a second allocation. Passing `none()`
 to the record callback discards through the next delimiter. A background
-`fs.lines` producer stops immediately on overflow instead. Run
+`fs.lines` producer stops immediately on overflow instead. Prompts include
+line endings in their 64 KiB budget and trim all trailing CR and LF. The
+native adapter retains terminal echo guards across the prompt and read.
+`tail_lines` rotates a growing circular list with `list_swap`. Run
 `python3 tools/contracts.py stdlib.io` and `python3 tests/streams.py`.
 
 ### Terminal

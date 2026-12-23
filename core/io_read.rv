@@ -121,3 +121,60 @@ fn read_until(int delimiter, int maximum, mut fn(u8,int) -> result<option<bytes>
     if !_positive(maximum) { return err("record limit must be between 1 byte and 16 MiB"); }
     read(byte,maximum)
 }
+
+// A prompt counts the line ending against its budget. Unlike a stream
+// record, it strips every trailing CR and LF, including a final bare CR.
+fn _prompt(bool secret, mut fn(bool,int) -> result<int> ask) -> result<bool> {
+    let count = ask(secret,65537)?;
+    if count > 65536 {
+        if secret { return err("secret exceeds 64 KiB"); }
+        return err("terminal input exceeds 64 KiB");
+    }
+    ok(count != 0)
+}
+
+fn prompt_line(mut fn(bool,int) -> result<int> ask) -> result<bool> {
+    _prompt(false,ask)
+}
+
+fn secret_line(mut fn(bool,int) -> result<int> ask) -> result<bool> {
+    _prompt(true,ask)
+}
+
+fn _ending(mut int count, mut fn(int) -> int at) -> int {
+    while count != 0 {
+        let last = at(count - 1);
+        if last != 13 && last != 10 { break; }
+        count -= 1;
+    }
+    count
+}
+
+// Read through EOF even when count is zero. Grow only as lines arrive.
+// Rotate the circular buffer with swaps so long strings stay in place.
+fn tail_lines(int count, mut fn() -> result<option<text>> read) -> result<list<text>> {
+    let mut lines = list<text>();
+    let mut oldest = 0;
+    while let some(line) = read()? {
+        if count == 0 { continue; }
+        if list_len(lines) < count {
+            push(lines,line);
+        } else {
+            lines[oldest] = line;
+            oldest += 1;
+            if oldest == count { oldest = 0; }
+        }
+    }
+    if oldest != 0 {
+        for pass in 0..3 {
+            let mut first = if pass == 1 { oldest } else { 0 };
+            let mut last = if pass == 0 { oldest } else { count };
+            while last - first > 1 {
+                last -= 1;
+                list_swap(lines,first,last);
+                first += 1;
+            }
+        }
+    }
+    ok(lines)
+}

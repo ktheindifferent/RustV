@@ -90,7 +90,7 @@ Flush a prompt without a newline, then read one UTF-8 line. The 64 KiB limit inc
 
 ### `io.secret_line`
 
-Read a line with echo temporarily disabled on a Linux terminal. The prompt ends with a newline. The same 64 KiB input limit applies to redirected streams. EOF gives `none()` and other operating systems return an error.
+Read a line with echo temporarily disabled on a Unix or Windows terminal. The prompt ends with a newline. The same 64 KiB input limit applies to redirected streams. EOF gives `none()`. Targets without terminal control return an error.
 
 ## Separate a header from a byte stream
 
@@ -231,7 +231,7 @@ Open a buffered file as a shared `io.TextReader`. Decoding takes place when a te
 
 ### `io.tail_lines`
 
-Consume the remaining text and return at most the last `count` lines in order without their line endings. A count of zero still reads to EOF.
+Consume the remaining text and return at most the last `count` lines in order without their line endings. A count of zero still reads to EOF and reports invalid UTF-8. The buffer grows only as lines arrive, up to `count` lines.
 
 ### `io.read_remaining`
 

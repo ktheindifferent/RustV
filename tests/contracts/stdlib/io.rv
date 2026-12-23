@@ -200,3 +200,36 @@ fn test_io_record_ends() -> result<unit> {
         ok(())
     })
 }
+
+fn test_io_circular_tail() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"tail");
+    let all = ["", "雪", "water", "", "four", "five", "last\r"];
+    fs.replace_text(file,"\n雪\r\nwater\n\nfour\r\nfive\nlast\r")?;
+    trials(|n| {
+        let count = if n == MAX_INT { n } else { n % 10 };
+        let first = if count >= list_len(all) { 0 } else { list_len(all) - count };
+        let reader = io.open_text_file(file)?;
+        test.equal(io.tail_lines(reader,count)?,all[first..]);
+        test.equal(io.read_remaining(reader)?,"");
+        test.equal(io.tail_lines(reader,count)?,list<text>());
+        ok(())
+    })?;
+    let broken = fs.join(temp.path,"broken");
+    io.with_writer(broken, |out| io.write(out,hex"6f6e650aff0a6c617374"))?;
+    test.expect(is_err(io.tail_lines(io.open_text_file(broken)?,0)),"empty tails still decode input");
+    ok(())
+}
+
+// The contract runner connects stdin to the null device. Direct invocations
+// from an interactive terminal must never wait for someone to type a line.
+fn test_io_prompt_eof() -> result<unit> {
+    if io.stdin_terminal() { return ok(()); }
+    trials(|n| {
+        let prompt = if n % 2 == 0 { "" } else { "雪" };
+        test.equal(io.prompt_line(prompt)?,none());
+        test.equal(io.secret_line(prompt)?,none());
+        test.equal(io.read_line()?,none());
+        io.write_line(int_text(n))
+    })
+}

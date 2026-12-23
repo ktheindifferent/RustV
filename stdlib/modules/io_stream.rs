@@ -174,17 +174,17 @@ fn suffix(data: &[u8]) -> rustv::rv__Suffix {
     }
 }
 
-pub fn rv_next_line(reader: Reader) -> TaskFuture<Result<Option<String>, String>> {
-    Box::pin(worker(move || {
-        reader.with_reader(|input| {
-            let mut line = String::new();
-            input.read_line(&mut line)?;
-            Ok(rustv::rv_next_line(suffix(line.as_bytes())).map(|count| {
-                line.truncate(count as usize);
-                line
-            }))
-        })
+pub(super) fn read_line(input: &mut dyn BufRead) -> io::Result<Option<String>> {
+    let mut line = String::new();
+    input.read_line(&mut line)?;
+    Ok(rustv::rv_next_line(suffix(line.as_bytes())).map(|count| {
+        line.truncate(count as usize);
+        line
     }))
+}
+
+pub fn rv_next_line(reader: Reader) -> TaskFuture<Result<Option<String>, String>> {
+    Box::pin(worker(move || reader.with_reader(read_line)))
 }
 
 pub fn rv_write_bytes(value: Arc<[u8]>) -> TaskFuture<Result<(), String>> {

@@ -3,8 +3,26 @@ use std encoding;
 use std io;
 use std regex;
 use std text;
+use std test;
+
+fn redirected() -> result<unit> {
+    test.equal(io.prompt_line("name? ")?,some("雪"));
+    test.equal(io.secret_line("secret")?,some("private"));
+    test.equal(io.read_line()?,some("end\r"));
+    test.equal(io.prompt_line("empty")?,some(""));
+    let some(full) = io.prompt_line("exact")? else { return err("missing full line"); };
+    test.equal(text.byte_len(full),65535);
+    test.equal(io.prompt_line("large"),err("terminal input exceeds 64 KiB"));
+    test.equal(io.secret_line("limit"),err("secret exceeds 64 KiB"));
+    test.expect(is_err(io.prompt_line("invalid")),"invalid UTF-8");
+    test.equal(io.skip(io.stdin(),18446744073709551615)?,3);
+    test.equal(io.prompt_line("eof")?,none());
+    test.equal(io.secret_line("closed")?,none());
+    io.write_line("done")
+}
 
 fn main() -> result<unit> {
+    if list_len(args()) == 0 { return redirected(); }
     let opt = cli.summary(cli.alias(cli.flag("fixed", "F", "longer"), "literal", "s"), "shorter");
     let spec = cli.help_template(cli.command("swap", "", "", [opt]), "{name}\n{all-args}");
     for option in ["--literal", "-s", "-F", "--fixed"] {

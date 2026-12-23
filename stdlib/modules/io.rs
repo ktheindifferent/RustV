@@ -13,32 +13,39 @@ pub use stream::*;
 mod writer;
 pub use writer::*;
 
-pub fn rv_write_line(line: String) -> TaskFuture<Result<(), String>> {
-    Box::pin(worker(move || {
-        let mut out = io::stdout().lock();
-        writeln!(out, "{line}").and_then(|_| out.flush()).map_err(|e| e.to_string())
+fn prompted(prompt: String, secret: bool) -> Result<Option<String>, String> {
+    let mut line = String::new();
+    let ask = |newline, budget| {
+        {
+            let mut out = io::stdout().lock();
+            let write = if newline {
+                writeln!(out, "{prompt}")
+            } else {
+                out.write_all(prompt.as_bytes())
+            };
+            write.and_then(|_| out.flush()).map_err(|e| e.to_string())?;
+        }
+        io::stdin()
+            .lock()
+            .take(budget)
+            .read_line(&mut line)
+            .map(|n| n as u64)
+            .map_err(|e| e.to_string())
+    };
+    let present = if secret {
+        read::rustv::rv_secret_line(ask)?
+    } else {
+        read::rustv::rv_prompt_line(ask)?
+    };
+    Ok(present.then(|| {
+        let end = read::rustv::rv__ending(line.len() as u64, |i| line.as_bytes()[i as usize].into());
+        line.truncate(end as usize);
+        line
     }))
 }
 
 pub fn rv_prompt_line(prompt: String) -> TaskFuture<Result<Option<String>, String>> {
-    Box::pin(worker(move || {
-        {
-            let mut out = io::stdout().lock();
-            out.write_all(prompt.as_bytes())
-                .and_then(|_| out.flush())
-                .map_err(|e| e.to_string())?;
-        }
-        let mut line = String::new();
-        let count = io::stdin()
-            .lock()
-            .take(65537)
-            .read_line(&mut line)
-            .map_err(|e| e.to_string())?;
-        if count > 65536 {
-            return Err("terminal input exceeds 64 KiB".into());
-        }
-        Ok((count != 0).then(|| line.trim_end_matches(['\r', '\n']).to_owned()))
-    }))
+    Box::pin(worker(move || prompted(prompt, false)))
 }
 
 #[cfg(unix)]
@@ -56,27 +63,16 @@ pub fn rv_secret_line(prompt: String) -> TaskFuture<Result<Option<String>, Strin
         } else {
             None
         };
-        let result = (|| -> io::Result<Option<String>> {
-            let mut out = io::stdout().lock();
-            writeln!(out, "{prompt}")?;
-            out.flush()?;
-            drop(out);
-            let mut value = String::new();
-            let count = stdin.lock().take(65537).read_line(&mut value)?;
-            if count > 65536 {
-                return Err(io::Error::other("secret exceeds 64 KiB"));
-            }
-            Ok((count != 0).then(|| value.trim_end_matches(['\r', '\n']).to_owned()))
-        })();
+        let result = prompted(prompt, true);
         if let Some(settings) = original {
             termios::tcsetattr(&stdin, OptionalActions::Now, &settings)
                 .map_err(|e| e.to_string())?;
         }
-        result.map_err(|e| e.to_string())
+        result
     }))
 }
 
-#[cfg(not(any(unix,windows)))]
+#[cfg(not(any(unix, windows)))]
 pub fn rv_secret_line(_: String) -> TaskFuture<Result<Option<String>, String>> {
     Box::pin(async { Err("private terminal input currently requires Linux".into()) })
 }
@@ -84,28 +80,36 @@ pub fn rv_secret_line(_: String) -> TaskFuture<Result<Option<String>, String>> {
 include!("io_local.rs");
 
 #[cfg(windows)]
-pub fn rv_secret_line(prompt:String)->TaskFuture<Result<Option<String>,String>> {
-    use std::io::{IsTerminal, Read};
-    use windows_sys::Win32::{Foundation::HANDLE,System::Console::{GetStdHandle,GetConsoleMode,SetConsoleMode,STD_INPUT_HANDLE,ENABLE_ECHO_INPUT}};
+pub fn rv_secret_line(prompt: String) -> TaskFuture<Result<Option<String>, String>> {
+    use std::io::IsTerminal;
+    use windows_sys::Win32::{
+        Foundation::HANDLE,
+        System::Console::{
+            GetConsoleMode, GetStdHandle, SetConsoleMode, ENABLE_ECHO_INPUT, STD_INPUT_HANDLE,
+        },
+    };
     Box::pin(worker(move || {
-        struct Restore(HANDLE,u32);
-        impl Drop for Restore {fn drop(&mut self){unsafe {SetConsoleMode(self.0,self.1);}}}
-        let input=io::stdin();
-        let _restore=if input.is_terminal() {
-            unsafe {
-                let h=GetStdHandle(STD_INPUT_HANDLE);
-                let mut mode=0;
-                if GetConsoleMode(h,&mut mode)==0 || SetConsoleMode(h,mode & !ENABLE_ECHO_INPUT)==0 {return Err(io::Error::last_os_error().to_string());}
-                Some(Restore(h,mode))
+        struct Restore(HANDLE, u32);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                unsafe { SetConsoleMode(self.0, self.1); }
             }
-        }else{None};
-        let mut out=io::stdout().lock();
-        writeln!(out,"{prompt}").and_then(|_|out.flush()).map_err(|e|e.to_string())?;
-        drop(out);
-        let mut line=String::new();
-        let count=input.lock().take(65537).read_line(&mut line).map_err(|e|e.to_string())?;
-        if count>65536 {return Err("secret exceeds 64 KiB".into());}
-        Ok((count!=0).then(||line.trim_end_matches(['\r','\n']).to_owned()))
+        }
+        let _restore = if io::stdin().is_terminal() {
+            unsafe {
+                let h = GetStdHandle(STD_INPUT_HANDLE);
+                let mut mode = 0;
+                if GetConsoleMode(h, &mut mode) == 0
+                    || SetConsoleMode(h, mode & !ENABLE_ECHO_INPUT) == 0
+                {
+                    return Err(io::Error::last_os_error().to_string());
+                }
+                Some(Restore(h, mode))
+            }
+        } else {
+            None
+        };
+        prompted(prompt, true)
     }))
 }
 

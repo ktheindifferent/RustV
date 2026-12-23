@@ -16,20 +16,11 @@ pub fn rv_tail_lines(
     count: u64,
 ) -> TaskFuture<Result<rustv_std::RvList<String>, String>> {
     Box::pin(worker(move || {
-        let count = usize::try_from(count).map_err(|e| e.to_string())?;
-        let mut retained = std::collections::VecDeque::new();
-        let mut reader = reader.lock().map_err(|e| e.to_string())?;
-        for line in reader.by_ref().lines() {
-            let line = line.map_err(|e| e.to_string())?;
-            if count == 0 {
-                continue;
-            }
-            if retained.len() == count {
-                retained.pop_front();
-            }
-            retained.push_back(line);
-        }
-        Ok(rustv_std::RvList::new(retained.into()))
+        let mut input = reader.lock().map_err(|e| e.to_string())?;
+        read::rustv::rv_tail_lines(count, || {
+            stream::read_line(&mut *input).map_err(|e| e.to_string())
+        })
+        .map(|lines| rustv_std::RvList::new(lines.into_vec()))
     }))
 }
 
