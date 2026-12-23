@@ -29,29 +29,42 @@ fn type_root(list<int> links, int id) -> int {
     0
 }
 
+// A partial type table may end inside an argument list. Subtract only
+// after checking the start so even stale full-width offsets are safe.
+fn type_parts_fit(TypeTerm term, int size) -> bool {
+    term.start <= size && term.arity <= size - term.start
+}
+
 // A type argument can occur repeatedly inside an alias. Visit the
 // underlying type graph, without expanding every path through it.
 copy enum BindingCheck { Valid, Opaque, Recursive }
 
 fn can_bind_type(list<TypeTerm> terms, list<int> parts, list<int> links, int variable, int term) -> BindingCheck {
+    let size = list_len(parts);
+    if variable == 0 || variable >= list_len(terms) || list_len(terms) != list_len(links) {
+        return BindingCheck::Opaque;
+    }
+    let root = type_root(links, term);
+    if root == 0 || !type_parts_fit(terms[root], size) { return BindingCheck::Opaque; }
+    if root == variable { return BindingCheck::Recursive; }
     // A tuple or container of leaves cannot contain a hidden cycle.
     // Check the same right-to-left order as the work stack below.
-    let fields = terms[term];
+    let fields = terms[root];
     let mut index = fields.arity;
     while index > 0 {
         index -= 1;
         let child = type_root(links, parts[fields.start + index]);
         if child == variable { return BindingCheck::Recursive; }
-        if child == 0 { return BindingCheck::Opaque; }
+        if child == 0 || !type_parts_fit(terms[child], size) { return BindingCheck::Opaque; }
         if terms[child].arity != 0 { break; }
         if index == 0 { return BindingCheck::Valid; }
     }
-    let mut pending = [term];
+    let mut pending = [root];
     let mut seen = set<int>();
     while let some(next) = list_pop(pending) {
         let id = type_root(links, next);
         if id == variable { return BindingCheck::Recursive; }
-        if id == 0 { return BindingCheck::Opaque; }
+        if id == 0 || !type_parts_fit(terms[id], size) { return BindingCheck::Opaque; }
         let node = terms[id];
         if node.arity == 0 || !set_insert(seen, id) { continue; }
         for i in 0..node.arity { push(pending, parts[node.start + i]); }
@@ -62,10 +75,7 @@ fn can_bind_type(list<TypeTerm> terms, list<int> parts, list<int> links, int var
 // A generic call or a list element can be a receiver. Resolve its type
 // using earlier constraints before selecting the next part of the value.
 fn projected_type(TypeTerm source, list<int> parts, Projection access) -> int {
-    // Terms from an incomplete table must stay opaque. Check the
-    // remaining length without adding two untrusted offsets.
-    let size = list_len(parts);
-    if source.start > size || source.arity > size - source.start { return 0; }
+    if !type_parts_fit(source, list_len(parts)) { return 0; }
     match access {
         Projection::Item(byte_type) {
             if source.kind == TypeKind::Bytes { return byte_type; }
@@ -123,6 +133,7 @@ fn projected_type(TypeTerm source, list<int> parts, Projection access) -> int {
 }
 
 fn infer_types(list<TypeTerm> terms, list<int> parts, list<TypeEdge> edges) -> InferredTypes {
+    let size = list_len(parts);
     let mut links = [for id in 0..list_len(terms) { id }];
     let mut ranks = [for id in 0..list_len(terms) { 0 }];
     let mut conflicts = list<TypeConflict>();
@@ -133,7 +144,9 @@ fn infer_types(list<TypeTerm> terms, list<int> parts, list<TypeEdge> edges) -> I
         let input = match check.access {
             Projection::Direct { check.actual }
             _ {
-                let source = terms[type_root(links, check.actual)];
+                let root = type_root(links, check.actual);
+                if root == 0 { continue; }
+                let source = terms[root];
                 // The call that supplies a callback's input type can follow
                 // the callback. Retry only reads whose input was unresolved.
                 if source.kind == TypeKind::Variable { push(waiting, edge); }
@@ -148,6 +161,7 @@ fn infer_types(list<TypeTerm> terms, list<int> parts, list<TypeEdge> edges) -> I
             if a == b || a == 0 || b == 0 { continue; }
             let expected = terms[a];
             let actual = terms[b];
+            if !type_parts_fit(expected, size) || !type_parts_fit(actual, size) { continue; }
             if expected.kind == TypeKind::Variable && actual.kind == TypeKind::Variable {
                 // Link the shorter variable tree under the taller one.
                 // A later concrete constraint still wins at the root.

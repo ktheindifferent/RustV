@@ -417,6 +417,12 @@ token positions across shifted prefixes and truncated lists. In
 the 32-bit limit in `decimal_length`. A shift in parentheses inside the
 dimension must not close the array type.
 
+Run `python3 tools/contracts.py compiler.solver compiler.inference compiler.bounds --seed 27824 --cases 1024`
+and `python3 tests/inference_graphs.py`. Check `type_parts_fit` before
+indexing a term or expanding its descendants in `compiler/inference.rv`.
+Test a missing root, a short child table and a valid last argument. The
+solver must skip incomplete constraints and preserve independent links.
+
 Run `python3 tools/contracts.py compiler.patterns compiler.control compiler.syntax --seed 4828125 --cases 1024`
 and `python3 tests/pattern_coverage.py`. The pattern parser leaves a
 single colon for a type annotation. A second colon introduces named

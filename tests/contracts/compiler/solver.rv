@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_solver_offsets() -> result<unit> {
+    trials(|n| {
+        let variable = TypeTerm(TypeKind::Variable,0,0);
+        let scalar = TypeTerm(TypeKind::Named(n),0,0);
+        let parts = [2,2,2,2];
+        for (start,length,fits) in [(n,1,n < 4),(1,n,n <= 3),(4,0,true),
+                                    (MAX_INT,0,false),(2,MAX_INT,false),(3,2,false)] {
+            let candidate = TypeTerm(TypeKind::Tuple,start,length);
+            test.equal(type_parts_fit(candidate,list_len(parts)),fits);
+            let terms = [variable,variable,scalar,candidate];
+            let links = [0,1,2,3];
+            let expected = if fits { BindingCheck::Valid } else { BindingCheck::Opaque };
+            test.equal(can_bind_type(terms,parts,links,1,3),expected);
+            let edge = if n%2 == 0 { TypeEdge(1,3,Projection::Direct) }
+                       else { TypeEdge(3,1,Projection::Direct) };
+            let solution = infer_types(terms,parts,[edge]);
+            test.equal(solution.links,if fits { [0,3,2,3] } else { links });
+            test.equal(list_len(solution.conflicts),0);
+        }
+        test.expect(type_parts_fit(TypeTerm(TypeKind::List,MAX_INT-n,n),MAX_INT),"full range");
+        if n > 0 {
+            test.expect(!type_parts_fit(TypeTerm(TypeKind::List,MAX_INT-n+1,n),MAX_INT),
+                        "end beyond largest offset");
+        }
+        let edges = [TypeEdge(1,n,Projection::Item(1)),TypeEdge(0,n,Projection::Direct)];
+        let empty = infer_types([],[],edges);
+        test.equal((empty.links,empty.waiting,list_len(empty.conflicts)),([],[],0));
+        ok(())
+    })
+}
+
+fn test_compiler_projection_kinds() -> result<unit> {
+    trials(|n| {
+        let pad = [9;n%6];
+        let start = list_len(pad);
+        let key = 10+draw(n,1)%100;
+        let value = 110+draw(n,2)%100;
+        let parts = [..pad,key,value,999];
+        for (kind,count,position,item,indexed) in [
+            (TypeKind::Array,2,1,key,key), (TypeKind::List,1,1,key,key),
+            (TypeKind::Map,2,key,value,0), (TypeKind::Keys,2,1,key,0),
+            (TypeKind::Values,2,1,value,0), (TypeKind::Set,1,1,key,0),
+            (TypeKind::Iterator(n),1,1,key,0), (TypeKind::Bytes,0,1,2,2),
+            (TypeKind::Text,0,1,3,0), (TypeKind::Named(n),2,0,0,0)] {
+            let source = TypeTerm(kind,start,count);
+            test.equal(projected_type(source,parts,Projection::IterIndex(1)),position);
+            test.equal(projected_type(source,parts,Projection::IterValue(2,3)),item);
+            test.equal(projected_type(source,parts,Projection::Item(2)),indexed);
+            if count > 0 {
+                let short = TypeTerm(kind,start,count-1);
+                test.equal(projected_type(short,parts,Projection::IterValue(2,3)),0);
+                test.equal(projected_type(short,parts,Projection::Item(2)),0);
+            }
+        }
+        for kind in [TypeKind::Option,TypeKind::Result] {
+            let result = kind == TypeKind::Result;
+            let source = TypeTerm(kind,start,if result { 2 } else { 1 });
+            test.equal(projected_type(source,parts,Projection::Payload),key);
+            test.equal(projected_type(source,parts,Projection::Error),if result { value } else { 0 });
+        }
+        let callable = TypeTerm(TypeKind::Function,start,2);
+        test.equal(projected_type(callable,parts,Projection::Input(0)),key);
+        test.equal(projected_type(callable,parts,Projection::Output),value);
+        for slot in [1,2,MAX_INT] {
+            test.equal(projected_type(callable,parts,Projection::Input(slot)),0);
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_binding_graphs() -> result<unit> {
+    trials(|n| {
+        let variable = TypeTerm(TypeKind::Variable,0,0);
+        let item = TypeTerm(TypeKind::Named(n),0,0);
+        let tuple = TypeTerm(TypeKind::Tuple,0,2);
+        let list = TypeTerm(TypeKind::List,2,1);
+        let maybe = TypeTerm(TypeKind::Option,3,1);
+        let terms = [variable,variable,item,tuple,list,maybe,variable];
+        let ids = [0,1,2,3,4,5,6];
+        let alias = [0,1,2,3,4,5,1];
+        let opaque = BindingCheck::Opaque;
+        test.equal(can_bind_type(terms,[1,2,3,4],ids,1,3),BindingCheck::Recursive);
+        test.equal(can_bind_type(terms,[2,6,3,4],alias,1,6),BindingCheck::Recursive);
+        test.equal(can_bind_type(terms,[2,2,3,4],ids,0,2),opaque);
+        test.equal(can_bind_type(terms,[2,2,3,4],ids,1,MAX_INT),opaque);
+        test.equal(can_bind_type(terms,[2,2,3,4],ids,MAX_INT,2),opaque);
+        test.equal(can_bind_type(terms,[2,2,3,4],ids[..6],1,2),opaque);
+        test.equal(can_bind_type(terms,[2,2,3,4],[..ids,7],1,2),opaque);
+        let cyclic = [0,1,2,3,4,6,5];
+        test.equal(type_root(cyclic,5),0);
+        test.equal(can_bind_type(terms,[2,2,3,4],cyclic,1,6),opaque);
+
+        for (member,decision) in [(2,BindingCheck::Valid),(6,BindingCheck::Recursive),
+                                  (0,opaque),(MAX_INT,opaque)] {
+            let parts = if n%2 == 0 { [member,2,3,4] } else { [2,member,3,4] };
+            for id in [3,4,5] { test.equal(can_bind_type(terms,parts,alias,1,id),decision); }
+            let result = infer_types(terms,parts,[TypeEdge(1,6,Projection::Direct),
+                                                 TypeEdge(1,5,Projection::Direct)]);
+            let bound = if decision == BindingCheck::Valid { 5 } else { 1 };
+            test.equal(type_root(result.links,6),bound);
+            if decision == BindingCheck::Recursive {
+                test.equal(list_len(result.conflicts),1);
+                let issue = result.conflicts[0];
+                test.equal((issue.edge,issue.expected,issue.actual),(1,1,5));
+            } else {
+                test.equal(list_len(result.conflicts),0);
+            }
+        }
+        // An incomplete child can be behind several well-formed terms.
+        let mut broken = terms;
+        broken[3] = TypeTerm(TypeKind::Tuple,3,2);
+        test.equal(can_bind_type(broken,[2,2,3,4],ids,1,4),opaque);
+        test.equal(can_bind_type(broken,[2,2,3,4],ids,1,5),opaque);
+        ok(())
+    })
+}
+
+fn test_compiler_deferred_inference() -> result<unit> {
+    trials(|n| {
+        let variable = TypeTerm(TypeKind::Variable,0,0);
+        let scalar = TypeTerm(TypeKind::Named(n),0,0);
+        let label = TypeTerm(TypeKind::Text,0,0);
+        let callable = TypeTerm(TypeKind::Function,0,2);
+        let terms = [variable,variable,variable,variable,variable,scalar,label,callable,variable];
+        let arg = if n%2 == 0 { 5 } else { 6 };
+        let result = if arg == 5 { 6 } else { 5 };
+        let parts = [arg,result];
+        let inputs = [TypeEdge(1,8,Projection::Input(0)),TypeEdge(4,8,Projection::Output)];
+        let prefix = [TypeEdge(1,2,Projection::Direct),TypeEdge(3,1,Projection::Direct),
+                      TypeEdge(8,7,Projection::Direct)];
+        let unknown = TypeEdge(1,MAX_INT,Projection::Output);
+        let later = infer_types(terms,parts,[unknown,..inputs,..prefix]);
+        test.equal(later.waiting,[1,2]);
+        test.equal(type_root(later.links,8),7);
+        test.equal(type_root(later.links,3),1);
+        test.equal(type_root(later.links,4),4);
+        let resolved = infer_types(terms,parts,[..prefix,..inputs]);
+        test.equal(resolved.waiting,[]);
+        for id in [1,2,3] { test.equal(type_root(resolved.links,id),arg); }
+        test.equal(type_root(resolved.links,4),result);
+        test.equal(list_len(resolved.conflicts),0);
+        let combined = infer_types(terms,parts,[..prefix,TypeEdge(3,4,Projection::Direct),
+                                               TypeEdge(arg,4,Projection::Direct)]);
+        for id in [1,2,3,4] { test.equal(type_root(combined.links,id),arg); }
+        test.equal(list_len(combined.conflicts),0);
+        ok(())
+    })
+}
+
+fn test_compiler_conflict_boundaries() -> result<unit> {
+    trials(|n| {
+        let v = TypeTerm(TypeKind::Variable,0,0);
+        let left = TypeTerm(TypeKind::Named(n),0,0);
+        let right = TypeTerm(TypeKind::Named(~n),0,0);
+        let terms = [v,v,v,left,right,TypeTerm(TypeKind::Tuple,0,2),TypeTerm(TypeKind::Tuple,2,2)];
+        let bad = TypeEdge(5,6,Projection::Direct);
+        let bind = TypeEdge(3,1,Projection::Direct);
+        let count = if n == MAX_INT { 65 } else { n%70 };
+        let result = infer_types(terms,[3,1,4,2],[..[bad;count],bind]);
+        let limit = if count >= 64 { 64 } else { count };
+        test.equal(list_len(result.conflicts),limit);
+        for i, conflict in result.conflicts {
+            test.equal((conflict.edge,conflict.expected,conflict.actual),(i,3,4));
+        }
+        // The first incompatible element discards pending work for the
+        // rest of that tuple. The following edge must start a fresh check.
+        test.equal(type_root(result.links,2),2);
+        test.equal(type_root(result.links,1),if count < 64 { 3 } else { 1 });
+        let short = infer_types(terms,[3,1,4],[bad,bind]);
+        test.equal(list_len(short.conflicts),0);
+        test.equal((short.links[1],short.links[2]),(3,2));
+        ok(())
+    })
+}

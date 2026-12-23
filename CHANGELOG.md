@@ -241,7 +241,7 @@
 
 - The playground checks its 128 KiB output limit before copying each part of a regex replacement, including the unchanged suffix.
 
-- The type checker treats out-of-range callback inputs, incomplete type argument tables and invalid type links as unknown. Looking up the largest integer index no longer overflows.
+- The type checker treats out-of-range callback inputs, incomplete type argument tables and invalid type links as unknown. Looking up the largest integer index no longer overflows. [Solver tests](tests/contracts/compiler/solver.rv) check truncated nested arguments, deferred callback types and the 64-conflict limit.
 
 - The compilers reject stale pattern positions and skip list and value transfer optimizations on incomplete input. Assignment lookahead checks its starting position. [Transfer tests](tests/contracts/compiler/transfers.rv) check nested returns, captures and writes through indexed places at the 64-token and 384-token scan limits. Constant folding skips invalid integer widths and values outside their declared range, including zero-width shifts.
 
