@@ -294,7 +294,7 @@ build/unicode_text.rs: $(UNICODE_SOURCES) $(UNICODE_TABLES) build/rustv0 Makefil
 	$(call emit_source,build/rustv0 emit-sync --export-runtime $(UNICODE_SOURCES))
 
 JSON_SCAN_SOURCES := core/utf8_decode.rv core/json_path.rv core/json_scan.rv core/json_raw.rv core/json_stream.rv core/storage.rv \
-	core/json_value.rv core/json_numbers.rv core/json_parse.rv core/json_access.rv
+	core/json_value.rv core/json_numbers.rv core/json_parse.rv core/json_access.rv core/json_compact.rv
 build/json_scan.rs: $(JSON_SCAN_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(JSON_SCAN_SOURCES))
 

@@ -87,7 +87,9 @@ impl Default for Value {
 
 impl std::fmt::Display for Value {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(&serde_json::Value::from(self.clone()), out)
+        let (text, _) = model::rv__json_text(self.clone(), u64::MAX, true, out.alternate())
+            .ok_or(std::fmt::Error)?;
+        out.write_str(&text)
     }
 }
 
@@ -252,4 +254,39 @@ impl Value {
             _ => None,
         }
     }
+}
+
+impl From<String> for Value {
+    fn from(text: String) -> Self {
+        model::rv_Value(Node::v_String(text))
+    }
+}
+
+impl From<std::collections::BTreeMap<String, Value>> for Value {
+    fn from(fields: std::collections::BTreeMap<String, Value>) -> Self {
+        model::rv_Value(Node::v_Object(model::RvMap::from(fields)))
+    }
+}
+
+impl TryFrom<f64> for Value {
+    type Error = &'static str;
+
+    fn try_from(n: f64) -> Result<Self, Self::Error> {
+        if n.is_finite() {
+            Ok(model::rv_Value(Node::v_Real(n)))
+        } else {
+            Err("expected a finite JSON number")
+        }
+    }
+}
+
+impl Value {
+    /// Return the compact UTF-8 length, or None as soon as a token exceeds the budget.
+    pub fn compact_len(&self, limit: u64) -> Option<u64> {
+        model::rv__json_text(self.clone(), limit, false, false).map(|(_, size)| size)
+    }
+}
+
+pub async fn rv_encode(value: Value) -> String {
+    model::rv_encode(value)
 }

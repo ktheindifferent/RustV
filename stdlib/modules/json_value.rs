@@ -10,18 +10,12 @@ mod values {
     mod host {
         include!("record_values.rs");
 
-        pub(super) async fn rv_dynamic_record(value: crate::json::Value) -> super::rv__Record {
-            rv_serialized(value)
-                .await
-                .expect("a JSON value is a serializable record")
-        }
-
         pub(super) async fn rv_quoted_json(value: String) -> String {
             crate::json_scan::rustv::rv__json_string(value)
         }
 
-        pub(super) async fn rv_float_digits(bits: u64, single: bool) -> String {
-            crate::csv_format::codec::rv__float(bits, single)
+        pub(super) async fn rv_number_text(bits: u64, single: bool) -> String {
+            crate::json_scan::rustv::rv__number(bits, single)
         }
     }
 
@@ -29,8 +23,8 @@ mod values {
 }
 
 pub use values::{
-    rv_encode, rv_encode_lines, rv_encode_pretty, rv_encode_record, rv_encode_record_pretty,
-    rv_fixed, rv_number_between,
+    rv_encode_lines, rv_encode_pretty, rv_encode_record, rv_encode_record_pretty, rv_fixed,
+    rv_number_between,
 };
 
 include!("json_model.rs");

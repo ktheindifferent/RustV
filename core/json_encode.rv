@@ -5,21 +5,8 @@ use std json;
 use std math;
 use std text as utf8;
 
-host fn dynamic_record(json.Value value) -> _Record;
 host fn quoted_json(text value) -> text;
-host fn float_digits(int bits, bool single) -> text;
-
-fn _number(int bits, bool single) -> text {
-    let mask = if single { 0x7f800000 } else { 0x7ff0000000000000 };
-    if (bits & mask) == mask { return "null"; }
-    let digits = float_digits(bits, single);
-    if let some(at) = utf8.find(digits, "e") {
-        if text_byte_at(digits, at + 1) != 45 {
-            return utf8.take_chars(digits, at + 1) + "+" + utf8.drop_chars(digits, at + 1);
-        }
-    }
-    digits
-}
+host fn number_text(int bits, bool single) -> text;
 
 fn _ordered(list<(text, _Record)> fields) -> list<(text, _Record)> {
     let mut ordered = map<text, _Record>();
@@ -92,10 +79,10 @@ fn _json_output(_Record value, bool pretty, bool sorted) -> text {
             _Record::Unsigned(n) { text_append(out, int_text(n)); }
             _Record::Signed(n) { text_append(out, f"{n}"); }
             _Record::String(s) { text_append(out, quoted_json(s)); }
-            _Record::Real(v) { text_append(out, _number(math.bits64(v), false)); }
+            _Record::Real(v) { text_append(out, number_text(math.bits64(v), false)); }
             _Record::Single(v) {
                 let bits = if sorted { math.bits64(math.widen(v)) } else { math.bits(v) };
-                text_append(out, _number(bits, !sorted));
+                text_append(out, number_text(bits, !sorted));
             }
             _Record::Array(items) {
                 text_append(out, "[");
@@ -109,10 +96,6 @@ fn _json_output(_Record value, bool pretty, bool sorted) -> text {
         }
     }
     out
-}
-
-fn encode(json.Value value) -> text {
-    _json_output(dynamic_record(value), false, false)
 }
 
 fn encode_record<T: json>(T value) -> result<text> {

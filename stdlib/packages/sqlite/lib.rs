@@ -12,7 +12,7 @@ use rusqlite::{
 };
 use rustv_modules::json::Value;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
-use serde_json::{Map, Number, Value as Json};
+use std::collections::BTreeMap;
 use std::{error::Error, fs, path::PathBuf, time::Duration};
 
 type ReadResult<T> = Result<T, Box<dyn Error>>;
@@ -48,14 +48,12 @@ fn parameter(value: Value) -> ReadResult<SqlValue> {
     Err("expected a scalar SQL parameter".into())
 }
 
-fn cell(value: ValueRef<'_>) -> ReadResult<Json> {
+fn cell(value: ValueRef<'_>) -> ReadResult<Value> {
     Ok(match value {
-        ValueRef::Null => Json::Null,
-        ValueRef::Integer(number) => Json::from(number),
-        ValueRef::Real(number) => {
-            Json::Number(Number::from_f64(number).ok_or("non-finite SQLite real")?)
-        }
-        ValueRef::Text(bytes) => Json::String(std::str::from_utf8(bytes)?.to_owned()),
+        ValueRef::Null => Value::default(),
+        ValueRef::Integer(number) => Value::from(number),
+        ValueRef::Real(number) => Value::try_from(number).map_err(|_| "non-finite SQLite real")?,
+        ValueRef::Text(bytes) => Value::from(std::str::from_utf8(bytes)?.to_owned()),
         ValueRef::Blob(_) => return Err("use hex() to select a binary column as text".into()),
     })
 }
@@ -133,7 +131,7 @@ fn read(
         if rows.len() as u64 >= max_rows {
             return Err("SQLite result exceeds row limit".into());
         }
-        let mut object = Map::new();
+        let mut object = BTreeMap::new();
         for (index, key) in names.iter().enumerate() {
             let raw = row.get_ref(index)?;
             if let ValueRef::Text(bytes) = raw {
@@ -143,12 +141,15 @@ fn read(
             }
             object.insert(key.clone(), cell(raw)?);
         }
-        let value = Json::Object(object);
-        let size = serde_json::to_vec(&value)?.len() as u64 + u64::from(!rows.is_empty());
-        remaining = remaining
-            .checked_sub(size)
+        let value = Value::from(object);
+        let budget = remaining
+            .checked_sub(u64::from(!rows.is_empty()))
             .ok_or("SQLite result exceeds byte limit")?;
-        rows.push(value.into());
+        let size = value
+            .compact_len(budget)
+            .ok_or("SQLite result exceeds byte limit")?;
+        remaining = budget - size;
+        rows.push(value);
     }
     drop(cursor);
     drop(statement);

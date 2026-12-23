@@ -563,11 +563,13 @@ the writer lock and returns a receipt only after commit. The application
 supplies trusted SQL and a private directory. Keep untrusted input in
 parameters. See the [guide](../docs/api/sqlite_store.md) for the limits.
 
-Both packages use `rustv_modules::json::Value`. Use its scalar accessors
-and `From` conversions so these packages also build against older SDKs
-that exposed the Serde type. The snapshot adapter measures compact row
-bytes before converting to an SDK value. Store receipts use integer
-conversion directly.
+Both packages use `rustv_modules::json::Value`. Keep `sqlite_store`
+on the scalar accessors and integer conversion available in 0.0.2 so
+package-only upgrades still work. `sqlite` uses `Value::compact_len`
+to count encoded row bytes with the same RustV code as `json.encode`.
+Charge both array brackets up front and a comma before each later row.
+Test the exact cutoff with escaped strings and multibyte column names
+in `tests/sqlite_snapshot.py`.
 
 Build a portable kit with `--package sqlite --package sqlite_store`.
 Run `python3 tests/sqlite_store.py build/rustv0 build/rustv1` and

@@ -524,7 +524,12 @@ in `playground/bridge.rs` before allowing a handle to expand into text.
 typed records carrying dynamic fields and errors in individual records.
 `tests/docs_worker.cjs` covers the playground limits.
 
-The writer in `core/json_encode.rv` consumes the same ordered
+`core/json_compact.rv` walks dynamic values directly. Both `json.encode`
+and `Value::compact_len` visit the same tokens and stop at the first
+token beyond the supplied budget. Only the writer retains the output.
+Keep key order and UTF-8 byte counts consistent with SQLite snapshots.
+
+The record writer in `core/json_encode.rv` consumes the same ordered
 `core/record_values.rv` tree as TOML. Its explicit stack holds one
 cursor per open container. Direct encoding preserves numeric width and
 field order. Sorted pretty printing widens singles and collapses repeated

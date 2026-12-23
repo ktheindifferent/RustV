@@ -50,6 +50,17 @@ def exercise(driver, directory):
     assert query(numbers, rows=2, size=count) == expected
     query(numbers, rows=1, reject=True)
     query(numbers, size=count - 1, reject=True)
+    # Count UTF-8 bytes, object punctuation, escapes and the separator
+    # between rows exactly as they appear in the compact JSON result.
+    key = 'q"雪'
+    text = '"\\\n\r\t\0🍵\x1f'
+    query_rows = 'SELECT ?1 AS "q""雪",?2 AS n,?3 AS real UNION ALL SELECT NULL,0,-0.5'
+    params = [text, -(2**63), 1e20]
+    escaped_rows = [{key: text, "n": params[1], "real": params[2]}, {key: None, "n": 0, "real": -0.5}]
+    total = len(json.dumps(escaped_rows, ensure_ascii=False, separators=(",", ":")).encode())
+    assert query(query_rows, params, size=total) == escaped_rows
+    query(query_rows, params, size=total - 1, reject=True)
+    query("SELECT 1e999 AS x", reject=True)
     query("SELECT 1 WHERE 0", size=1, reject=True)
     for invalid in ([], [{}], [[0]], [2**63]):
         query(sql, invalid, reject=True)

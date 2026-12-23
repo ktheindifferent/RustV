@@ -4,6 +4,10 @@ mod host {
     pub(super) use crate::storage::{rv_assigned, rv_disk_host, rv_locked, rv_session_backed};
     use std::sync::Arc;
 
+    pub(super) fn rv_float_digits(bits: u64, single: bool) -> String {
+        crate::csv_format::codec::rv__float(bits, single)
+    }
+
     pub(super) fn rv_text_data(input: String) -> Arc<[u8]> {
         input.into_bytes().into()
     }

@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compact writes and byte limits consume exactly the same tokens. A
+// length check can stop on the first excess token without keeping output.
+use std text as utf8;
+use std math;
+
+host fn float_digits(int bits, bool single) -> text;
+
+fn _number(int bits, bool single) -> text {
+    let mask = if single { 0x7f800000 } else { 0x7ff0000000000000 };
+    if (bits & mask) == mask { return "null"; }
+    let digits = float_digits(bits, single);
+    if let some(at) = utf8.find(digits, "e") {
+        if text_byte_at(digits, at + 1) != 45 {
+            return utf8.take_chars(digits, at + 1) + "+" + utf8.drop_chars(digits, at + 1);
+        }
+    }
+    digits
+}
+
+enum _Compact {
+    Item(Value), Array(list<Value>, int), Object(map<text, Value>, list<text>, int)
+}
+
+// Alternate formatting in a Rust host indents every nonempty container.
+fn _indent_before(int index, int depth, bool closing, bool pretty) -> text {
+    let comma = if !closing && index != 0 { "," } else { "" };
+    if !pretty || (closing && index == 0) { return comma; }
+    let indent = if closing { depth } else { depth + 1 };
+    comma + "\n" + utf8.repeat("  ", indent)
+}
+
+fn _json_text(Value value, int limit, bool write, bool pretty) -> option<(text, int)> {
+    let mut work = [_Compact::Item(value)];
+    let mut out = "";
+    let mut size = 0;
+    while let some(frame) = list_pop(work) {
+        let depth = list_len(work);
+        let fragment = match frame {
+            _Compact::Object(fields, keys, i) {
+                if i == list_len(keys) { _indent_before(i, depth, true, pretty) + "}" }
+                else {
+                    let key = keys[i];
+                    let some(item) = map_get(fields, key) else { return none(); };
+                    push(work, _Compact::Object(fields, keys, i + 1));
+                    push(work, _Compact::Item(item));
+                    let colon = if pretty { ": " } else { ":" };
+                    _indent_before(i, depth, false, pretty) + _json_string(key) + colon
+                }
+            }
+            _Compact::Array(items, i) {
+                if i == list_len(items) { _indent_before(i, depth, true, pretty) + "]" }
+                else {
+                    push(work, _Compact::Array(items, i + 1));
+                    push(work, _Compact::Item(items[i]));
+                    _indent_before(i, depth, false, pretty)
+                }
+            }
+            _Compact::Item(item) {
+                match item.node {
+                    _Node::Null { "null" }
+                    _Node::Flag(bit) { if bit { "true" } else { "false" } }
+                    _Node::Unsigned(n) { int_text(n) }
+                    _Node::Negative(n) { f"{n}" }
+                    _Node::Real(n) { _number(math.bits64(n), false) }
+                    _Node::String(s) { _json_string(s) }
+                    _Node::Object(fields) {
+                        push(work, _Compact::Object(fields, map_keys(fields), 0));
+                        "{"
+                    }
+                    _Node::Array(items) {
+                        push(work, _Compact::Array(items, 0));
+                        "["
+                    }
+                }
+            }
+        };
+        let count = utf8.byte_len(fragment);
+        if count > limit - size { return none(); }
+        size += count;
+        if write { text_append(out, fragment); }
+    }
+    some((out, size))
+}
+
+fn encode(Value value) -> text {
+    let some((output, _)) = _json_text(value, ~0, true, false) else { return ""; };
+    output
+}
