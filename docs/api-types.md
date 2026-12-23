@@ -542,6 +542,14 @@ An in-memory MQTT 3.1.1 session. Keep its snapshots private because they can hol
 
 Use `mqtt.Client client` for the next operation. Send `list<bytes> writes` in order. Consume `list<mqtt.Message> deliveries`, `int issued` for a new outgoing request and `int completed` for a completed request. Zero means no identifier.
 
+### `packed.Layout`
+
+An opaque validated record description. Use `packed.name`, `packed.size` and `packed.fields` to inspect it.
+
+### `packed.Field`
+
+Read `text name`, `int offset` in bytes, `int first` within the first byte, `int width` in bits per element, `bool little` for low-bit-first order, `bool signed` for two's complement, `int count` and `bool repeated` for a declared array. A one-element array keeps `repeated` true.
+
 ### `source.Kind`
 
 `Name`, `Integer`, `Real`, `Quoted` or `Symbol`. The numeric variants describe a candidate spelling before range checking.

@@ -536,7 +536,7 @@ def write_reading_view(site, manual, chapters, renderer):
             label = (f'<a href="{prefix}{guide}.html#{section["anchor"]}">'
                      f'← {escape(manual["pages"][guide]["label"])}</a>')
         controls = actions(lessons[key], downloads, True, prefix) if key in lessons else ""
-        language = {".rv": "rustv", ".rs": "rust"}.get(Path(key).suffix, "")
+        language = {".rv": "rustv", ".rvp": "rustv", ".rs": "rust"}.get(Path(key).suffix, "")
         page(root, "sources/" + key + ".html", key,
              f'<div class="eyebrow">{label}</div><h1 class="read-file">{escape(key)}</h1>'
              + controls + code(source, language),

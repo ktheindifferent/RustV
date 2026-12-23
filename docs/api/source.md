@@ -14,7 +14,7 @@ fn main() -> result<unit> {
     let tokens = s.tokenize(code)?;
     let pairs = s.matching(tokens)?;
     let first = tokens[0];
-    if first.kind == s.Kind::Name {
+    if first.kind == s.Kind::Name && s.identifier(first.word) {
         print(f"{first.word} at {first.line}:{first.column}");
     }
     let close = tokens[pairs[1]];
@@ -33,6 +33,10 @@ draw at 2:3
 point
 "x,y"
 ```
+
+### `source.identifier`
+
+Check the spelling of one name and reject the compiler's reserved names such as `let`, `if` and a lone `_`. This uses the same rules as the compiler's name parser. A particular position can have additional restrictions such as a builtin type name or an existing binding.
 
 ### `source.tokenize`
 

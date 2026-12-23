@@ -49,6 +49,12 @@ Run `python3 tools/contracts.py kernel.acpi stdlib.uefi --stage 2 --cases 256`. 
 
 Run `python3 tools/contracts.py kernel.pci stdlib.uefi --stage 2 --cases 256` and `make check-os`. The boot checks in `tests/native_pci.rv` and `tests/uefi_qemu.rv` cover q35 without display, with VGA and with a PCIe root port, xHCI and a downstream virtio function. The [kernel guide](../docs/kernels.md#collect-pci-devices) reproduces the expanded configuration.
 
+## Packed record generation
+
+`core/packed.rv` parses one `.rvp` with `std source`. It checks overlap by physical bit position because adjacent low-first and high-first fields can share a byte. The private `packed.Layout` is the boundary between source text and the emitter. Only validated names and normalized numbers enter generated RustV. Preserve the signed-width and full-record preflight before any native store. Both writers leave padding intact.
+
+The [shared record example](../docs/kernels.md#share-a-binary-record) uses `examples/os/samples.rvp` with `scope_data.rv` on the host and `scope.rv` in a freestanding kernel. Keep `.rvp` examples in `SDK_GUIDES`, `tools/package_backend.py` and `tools/build_portable_sdk.py`. Run `python3 tools/contracts.py stdlib.source stdlib.packed --stage 2 --cases 256` for parser and byte checks. `make check-os` exercises generation through `examples/os/compile.rv` and boots the graph and a malformed final frame in `tests/uefi_qemu.rv`.
+
 ## Early text output
 
 `core/native_console.rv` stores cursor and UTF-8 state in a copy record.

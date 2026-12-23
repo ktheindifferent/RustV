@@ -22,6 +22,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`initrd`](api/initrd.md) | Pack named boot files, inspect cpio entries and read individual byte ranges. |
 | [`elf`](api/elf.md) | Inspect objects and archives, produce ELF64 and check static load plans. |
 | [`pe`](api/pe.md) | Map PE addresses and build relocatable x64 EFI applications. |
+| [`packed`](api/packed.md) | Define packed integers, bit fields and arrays once and generate hosted and heap-free RustV readers and writers. |
 | [`uefi`](api/uefi.md) | Link x86-64 objects and prepare a framebuffer, memory map and workspace for a RustV kernel. |
 | [`devices`](api/devices.md) | Debounce switches, decode quadrature, keep timers in phase and turn raw readings into calibrated values. |
 | [`sensors`](api/sensors.md) | Check sensor frames, decode calibration registers and convert SHT3x, SHT4x, DS18B20, BMP280 and BME280 readings. |

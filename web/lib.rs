@@ -72,6 +72,8 @@ pub mod math;
 pub mod matrix;
 #[path = "../stdlib/modules/fat.rs"]
 pub mod fat;
+#[path = "../stdlib/modules/packed.rs"]
+pub mod packed;
 #[path = "../stdlib/modules/sensors.rs"]
 pub mod sensors;
 #[path = "../stdlib/modules/sse.rs"]

@@ -51,6 +51,8 @@ for folder in (root / "docs/tutorials", root / "examples", root / "examples/ardu
                root / "examples/iot", root / "examples/os", root / "examples/web"):
     for example in folder.glob("*.rv"):
         files[str(example.relative_to(root))] = example
+for schema in (root / "examples/os").glob("*.rvp"):
+    files[str(schema.relative_to(root))] = schema
 for example in (root / "examples/embedded").glob("*"):
     if example.suffix in (".rs", ".rv", ".c"):
         files[str(example.relative_to(root))] = example

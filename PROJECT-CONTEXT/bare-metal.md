@@ -1,6 +1,6 @@
 # Board development
 
-`core/source.rv` is a public wrapper around `compiler/scanner.rv`, `compiler/integers.rv` and `compiler/escapes.rv`. Keep those three inputs in the Makefile, portable builder, synchronous registry and playground. `core/source_playground.rv` maps the compiler's indexed text reads to the interpreter's byte primitive. Token ranges use UTF-8 byte offsets and display columns count scalars. A numeric token is still a candidate spelling, even for an unfinished exponent.
+`core/source.rv` is a public wrapper around `compiler/scanner.rv`, `compiler/integers.rv`, `compiler/escapes.rv` and `compiler/names.rv`. `source.identifier` uses the same reserved words as the compiler. Keep those four inputs in the Makefile, portable builder, synchronous registry and playground. `core/source_playground.rv` maps the compiler's indexed text reads to the interpreter's byte primitive. Token ranges use UTF-8 byte offsets and display columns count scalars. A numeric token is still a candidate spelling, even for an unfinished exponent.
 
 `core/firmware.rv` normalizes disjoint 32-bit byte regions and handles Intel HEX and main-flash UF2 blocks. The opaque type is `firmware.Memory`. The catalog maps an unqualified `Image` to the built-in graphics type. Keep the page budget checks before padding because widely spaced writes can expand a small input.
 

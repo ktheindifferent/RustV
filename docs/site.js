@@ -233,7 +233,7 @@ function source(key) {
         '<h1>' + html(key) + '</h1>' +
         (lesson ? '<a href="#play/' + lesson.id + '" class="button primary">' + icon("play") + 'Run</a>' : "") +
         '<button class="button outline" id="save-source">' + icon("download") + 'Download</button></div>' +
-        '<article><pre><code class="language-' + (key.endsWith(".rv") ? "rustv" : html(key.split(".").pop())) + '">' +
+        '<article><pre><code class="language-' + (key.endsWith(".rv") || key.endsWith(".rvp") ? "rustv" : html(key.split(".").pop())) + '">' +
         html(body) + '</code></pre></article></div>';
     decorateCode();
     $("#save-source").onclick = () => download(key.split("/").pop(), body);

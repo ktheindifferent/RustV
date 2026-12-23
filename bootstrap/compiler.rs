@@ -162,6 +162,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("neural", StandardLibrary::Modules),
     ("numeric", StandardLibrary::Modules),
     ("option", StandardLibrary::Modules),
+    ("packed", StandardLibrary::Modules),
     ("parallel", StandardLibrary::Modules),
     ("parquet", StandardLibrary::Parquet),
     ("pcm", StandardLibrary::Modules),

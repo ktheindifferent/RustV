@@ -239,6 +239,7 @@ embedded_modules! {
     "safetensors" => include_str!("../stdlib/modules/safetensors_types.rs"),
     "multipart" => include_str!("../stdlib/modules/multipart_types.rs"),
     "sse" => include_str!("../stdlib/modules/sse_types.rs"),
+    "packed" => include_str!("../stdlib/modules/packed_types.rs"),
     "sensors" => include_str!("../stdlib/modules/sensors_types.rs"),
     "fat" => include_str!("../stdlib/modules/fat_types.rs"),
     "disk" => include_str!("../stdlib/modules/disk_types.rs"),
@@ -340,6 +341,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 inputs.push((Path::new("compiler/scanner.rv"), include_str!("../compiler/scanner.rv")));
                 inputs.push((Path::new("compiler/integers.rv"), include_str!("../compiler/integers.rv")));
                 inputs.push((Path::new("compiler/escapes.rv"), include_str!("../compiler/escapes.rv")));
+                inputs.push((Path::new("compiler/names.rv"), include_str!("../compiler/names.rv")));
             }
             if name == "music" {
                 inputs.push((Path::new("core/notes.rv"), include_str!("../core/notes.rv")));

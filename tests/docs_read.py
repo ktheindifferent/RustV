@@ -131,7 +131,7 @@ with zipfile.ZipFile(build / "rustv-docs.zip") as archive:
               if "with_price(" in text]
     assert [lang for lang, _ in prices] == ["RustV", "Rust"], prices
     for key in manual["sources"]:
-        expected = {".rv": "RustV", ".rs": "Rust"}.get(Path(key).suffix)
+        expected = {".rv": "RustV", ".rvp": "RustV", ".rs": "Rust"}.get(Path(key).suffix)
         if expected:
             assert docs["read/sources/" + key + ".html"].languages == [expected], key
     # The greeting uses +. The follow-up in the prose links to text_join.

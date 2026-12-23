@@ -4,6 +4,7 @@
 use std process;
 use std fs;
 use std env;
+use std packed;
 use std pe;
 use std disk;
 use std fat;
@@ -135,6 +136,44 @@ fn named_files(path sdk, path volume, path target, path log, path message) -> re
     ok(())
 }
 
+fn packed_files(path sdk, path root, path volume, path target, path log) -> result<unit> {
+    let layout = path("examples/os/samples.rvp");
+    let schema = packed.parse(fs.read_text_bounded(layout, 65536)?)?;
+    let app = fs.join(root, "generated host.rv");
+    let bare = fs.join(root, "generated kernel.rv");
+    let payload = fs.join(root, "measurements");
+    let out = path("-o");
+    let emit = path("--emit-layout");
+    if command(sdk, [emit, path("hosted"), layout, out, app])? != 0 ||
+        command(sdk, [emit, path("native"), layout, out, bare])? != 0 ||
+        fs.read_text_bounded(app, 65536)? != packed.emit(schema, false) ||
+        fs.read_text_bounded(bare, 65536)? != packed.emit(schema, true) {
+        return err("packed record emission");
+    }
+    if command(path("build/rustv1"), [path("run"), app, path("examples/os/scope_data.rv"),
+        path("--"), payload])? != 0 { return err("hosted sample writer"); }
+    let mut data = fs.read_regular_bounded(payload, 576)?;
+    if packed.read(schema, data, 17 * 32, "sequence", 0)? != 17 ||
+        packed.read_signed(schema, data, 0, "readings", 0)? != 549i64 {
+        return err("unexpected measurement data");
+    }
+    let kernel = path("examples/os/scope.rv");
+    let mut options = [layout, kernel, path("--emulator"), path("--paging"), path("--stack"),
+        path("65536"), path("--resource"), payload, out, target];
+    if command(sdk, options)? != 0 { return err("packed sample compilation"); }
+    boot(volume, log, true, 34, "EPK")?;
+    boot(volume, log, false, 35, "EPK")?;
+    // A set reserved bit in the last frame must invalidate the complete plot.
+    data[17 * 32 + 4] |= 16;
+    let writer = io.stage(payload)?;
+    io.write(writer, data)?;
+    io.commit(writer)?;
+    options[0] = bare;
+    if command(sdk, options)? != 0 { return err("external helper compilation"); }
+    boot(volume, log, true, 36, "EPK")?;
+    ok(())
+}
+
 fn main() -> result<unit> {
     let root = fs.temporary_in(path("build"))?;
     let esp = fs.join(root.path, "volume");
@@ -210,6 +249,7 @@ fn main() -> result<unit> {
     }
     boot(esp, log, true, 23, "EPK")?;
     named_files(sdk, esp, target, log, resource)?;
+    packed_files(sdk, root.path, esp, target, log)?;
     // Split an arrow across the first two chunks and fill the three-slot mailbox.
     fs.replace_text(resource, "0123456789ABCDEF→ received\n" +
         "Reader pauses until the display releases the messages.\nEnd\n")?;

@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A record's byte order and bit numbering belong to the schema, never
+// to the machine that builds the driver. Offsets are measured in bytes.
+use std source as src;
+use std bytes as buf;
+use std text;
+use std encoding;
+use std math;
+
+eq struct Field(text name, int offset, int first, int width, bool little,
+    bool signed, int count, bool repeated);
+eq struct Layout(private text name, private int size, private list<Field> members);
+struct _Shape(int first, int width, bool little, bool signed, int next);
+
+fn _word(list<src.Token> words, int i) -> text {
+    if i >= list_len(words) { return ""; }
+    words[i].word
+}
+
+fn _at(list<src.Token> words, int i) -> text {
+    if i >= list_len(words) { return "end of layout"; }
+    let t = words[i];
+    f"{t.line}:{t.column}"
+}
+
+fn _expect(list<src.Token> words, int i, text value) -> result<unit> {
+    if _word(words, i) != value { return err(f"{_at(words, i)}: expected {value}"); }
+    ok(())
+}
+
+fn _number(list<src.Token> words, int i, int limit) -> result<int> {
+    let ok(n) = src.integer(_word(words, i), limit) else {
+        return err(f"{_at(words, i)}: expected an integer from 0 to {limit}");
+    };
+    ok(n)
+}
+
+fn _shape(list<src.Token> words, int at) -> result<_Shape> {
+    let spec = _word(words, at);
+    if spec == "lsb" || spec == "msb" || spec == "lsb_signed" || spec == "msb_signed" {
+        _expect(words, at + 1, "(")?;
+        let first = _number(words, at + 2, 7)?;
+        _expect(words, at + 3, ",")?;
+        let width = _number(words, at + 4, 64)?;
+        if width == 0 { return err(f"{_at(words, at + 4)}: a field needs at least one bit"); }
+        _expect(words, at + 5, ")")?;
+        return ok(_Shape(first, width, text.starts_with(spec, "lsb"),
+            text.ends_with(spec, "_signed"), at + 6));
+    }
+    if spec == "u8" || spec == "i8" { return ok(_Shape(0, 8, true, spec == "i8", at + 1)); }
+    if text.byte_len(spec) == 5 {
+        let prefix = text.take_chars(spec, 1);
+        let size = text.take_chars(text.drop_chars(spec, 1), 2);
+        let order = text.drop_chars(spec, 3);
+        if (prefix == "u" || prefix == "i") && (order == "le" || order == "be") {
+            if let ok(width) = src.integer(size, 64) {
+                if width >= 16 && width % 8 == 0 {
+                    return ok(_Shape(0, width, order == "le", prefix == "i", at + 1));
+                }
+            }
+        }
+    }
+    err(f"{_at(words, at)}: expected a packed field type such as u8, i24be or lsb(1, 3)")
+}
+
+fn _field(list<src.Token> words, int at, int size) -> result<(Field, int)> {
+    let kind = _shape(words, at)?;
+    let name = _word(words, kind.next);
+    if !src.identifier(name) || text.byte_len(name) > 64 || name == "private" {
+        return err(f"{_at(words, kind.next)}: expected a field name of up to 64 bytes");
+    }
+    let mut i = kind.next + 1;
+    let repeated = _word(words, i) == "[";
+    let mut count = 1;
+    if repeated {
+        count = _number(words, i + 1, 128)?;
+        if count == 0 { return err(f"{_at(words, i + 1)}: empty field array"); }
+        _expect(words, i + 2, "]")?;
+        i += 3;
+    }
+    _expect(words, i, "at")?;
+    let offset = _number(words, i + 1, size)?;
+    _expect(words, i + 2, ";")?;
+    if kind.first + count * kind.width > (size - offset) * 8 {
+        return err(f"{_at(words, i + 1)}: field {name} extends past byte {size}");
+    }
+    ok((Field(name, offset, kind.first, kind.width, kind.little, kind.signed, count, repeated), i + 3))
+}
+
+fn parse(text code) -> result<Layout> {
+    if text.byte_len(code) > 65536 { return err("layout exceeds 65536 source bytes"); }
+    let words = src.tokenize(code)?;
+    _expect(words, 0, "packed")?;
+    _expect(words, 1, "struct")?;
+    let record = _word(words, 2);
+    if !src.identifier(record) || text.byte_len(record) > 64 ||
+        encoding.bytes(record)[0] < 65 || encoding.bytes(record)[0] > 90 {
+        return err(f"{_at(words, 2)}: expected a capitalized record name of up to 64 bytes");
+    }
+    _expect(words, 3, "(")?;
+    let size = _number(words, 4, 65536)?;
+    if size == 0 { return err(f"{_at(words, 4)}: a record needs at least one byte"); }
+    _expect(words, 5, ")")?;
+    _expect(words, 6, "{")?;
+    let mut i = 7;
+    let mut members = list<Field>();
+    let mut owner = map<int, int>();
+    let mut total = 0;
+    while _word(words, i) != "}" {
+        if list_len(members) >= 48 { return err(f"{_at(words, i)}: more than 48 fields"); }
+        let (field, next) = _field(words, i, size)?;
+        for previous in members {
+            if field.name == previous.name { return err(f"{_at(words, i)}: duplicate field {field.name}"); }
+        }
+        total += field.count;
+        if total > 128 { return err(f"{_at(words, i)}: more than 128 scalar elements"); }
+        // Compare physical bit numbers. The same byte may legitimately
+        // hold two disjoint fields with opposite numbering directions.
+        for bit in field.first..field.first + field.width * field.count {
+            let b = if field.little { bit % 8 } else { 7 - bit % 8 };
+            let key = (field.offset + bit / 8) * 8 + b;
+            if let some(old) = map_get(owner, key) {
+                let other = members[old].name;
+                return err(f"{_at(words, i)}: {field.name} overlaps {other} at byte {key / 8} bit {b}");
+            }
+            put(owner, key, list_len(members));
+        }
+        push(members, field);
+        i = next;
+    }
+    if list_len(members) == 0 { return err(f"{_at(words, i)}: empty packed record"); }
+    if i + 1 != list_len(words) { return err(f"{_at(words, i + 1)}: trailing input after packed record"); }
+    ok(Layout(record, size, members))
+}
+
+fn name(Layout schema) -> text { schema.name }
+fn size(Layout schema) -> int { schema.size }
+fn fields(Layout schema) -> list<Field> { schema.members }
+
+fn find(Layout schema, text name) -> option<Field> {
+    for member in schema.members {
+        if member.name == name { return some(member); }
+    }
+    none()
+}
+
+// Operate a byte at a time. A 64-bit field starting at bit 7 occupies
+// nine bytes. No intermediate needs to hold more than 64 payload bits.
+fn _range(bytes data, int offset, int first, int width) -> bool {
+    offset <= buf.len(data) && first < 8 && width > 0 && width <= 64 &&
+        (first + width + 7) / 8 <= buf.len(data) - offset
+}
+
+fn read_bits(bytes data, int offset, int first, int width, bool little) -> option<int> {
+    if !_range(data, offset, first, width) { return none(); }
+    let mut used = 0;
+    let mut value = 0;
+    while used < width {
+        let bit = first + used;
+        let left = 8 - bit % 8;
+        let take = if left < width - used { left } else { width - used };
+        let shift = if little { bit % 8 } else { left - take };
+        let output = if little { used } else { width - used - take };
+        let piece = (data[offset + bit / 8] >> shift) & ((1 << take) - 1);
+        value |= piece << output;
+        used += take;
+    }
+    some(value)
+}
+
+fn put_bits(mut bytes data, int offset, int first, int value, int width, bool little) -> option<bytes> {
+    if !_range(data, offset, first, width) || width < 64 && value >> width != 0 { return none(); }
+    let mut used = 0;
+    while used < width {
+        let bit = first + used;
+        let left = 8 - bit % 8;
+        let take = if left < width - used { left } else { width - used };
+        let shift = if little { bit % 8 } else { left - take };
+        let input = if little { used } else { width - used - take };
+        let mask = (1 << take) - 1;
+        let at = offset + bit / 8;
+        data[at] = (data[at] & ~(mask << shift)) | (((value >> input) & mask) << shift);
+        used += take;
+    }
+    some(data)
+}
+
+fn _locate(Layout schema, bytes data, int offset, text name, int index, bool signed) -> result<Field> {
+    if offset > buf.len(data) || schema.size > buf.len(data) - offset {
+        return err(f"truncated {schema.name} at byte {offset}");
+    }
+    let some(field) = find(schema, name) else { return err(f"unknown field {name}"); };
+    if field.signed != signed { return err(f"wrong signedness for {name}"); }
+    if index >= field.count { return err(f"index {index} outside {name}"); }
+    let bit = field.first + index * field.width;
+    ok(Field(name, offset + field.offset + bit / 8, bit % 8, field.width, field.little, signed, 1, false))
+}
+
+fn _read(bytes data, Field f) -> result<int> {
+    option_ok_or(read_bits(data, f.offset, f.first, f.width, f.little), "truncated field")
+}
+
+fn read(Layout schema, bytes data, int offset, text name, int index) -> result<int> {
+    _read(data, _locate(schema, data, offset, name, index, false)?)
+}
+
+fn _sign(int bits, int width) -> i64 {
+    let sign = 1 << (width - 1);
+    if bits & sign == 0 { return math.i64_from_bits(bits); }
+    math.i64_from_bits(bits | ~(sign - 1))
+}
+
+fn read_signed(Layout schema, bytes data, int offset, text name, int index) -> result<i64> {
+    let f = _locate(schema, data, offset, name, index, true)?;
+    ok(_sign(_read(data, f)?, f.width))
+}
+
+fn _write(bytes data, Field f, int value) -> result<bytes> {
+    option_ok_or(put_bits(data, f.offset, f.first, value, f.width, f.little),
+        f"value outside {f.width}-bit field {f.name}")
+}
+
+fn write(Layout schema, bytes data, int offset, text name, int index, int value) -> result<bytes> {
+    _write(data, _locate(schema, data, offset, name, index, false)?, value)
+}
+
+fn write_signed(Layout schema, bytes data, int offset, text name, int index, i64 value) -> result<bytes> {
+    let f = _locate(schema, data, offset, name, index, true)?;
+    let mut bits = math.i64_bits(value);
+    if f.width < 64 { bits &= (1 << f.width) - 1; }
+    if _sign(bits, f.width) != value { return err(f"value outside {f.width}-bit signed field {f.name}"); }
+    _write(data, f, bits)
+}
+
+// Emit only checked RustV operations. All interpolated names have passed
+// the compiler's identifier rules. All constants are normalized integers.
+fn _type(Field field) -> text {
+    let scalar = if field.signed { "i64" } else { "int" };
+    if field.repeated { return f"array<{scalar}, {field.count}>"; }
+    scalar
+}
+
+fn _address(Field field, bool aligned) -> text {
+    let start = f"offset + {field.offset}";
+    if aligned {
+        if field.repeated { return start + f" + i * {field.width / 8}"; }
+        return start;
+    }
+    if field.repeated { return start + " + bit / 8, bit % 8"; }
+    start + f", {field.first}"
+}
+
+fn _unpack(Field field, text raw) -> text {
+    if !field.signed { return raw; }
+    if field.width == 64 { return f"math.i64_from_bits({raw})"; }
+    let sign = 1 << (field.width - 1);
+    let high = ~(sign - 1);
+    f"math.i64_from_bits(if {raw} & {sign} == 0" + " { " + raw + " } else { " + raw + f" | {high}" + " })"
+}
+
+fn _pack(Field field, text value) -> text {
+    if !field.signed { return value; }
+    let bits = f"math.i64_bits({value})";
+    if field.width == 64 { return bits; }
+    bits + f" & {(1 << field.width) - 1}"
+}
+
+fn _bounds(Field field, text value, text fail) -> text {
+    if field.width == 64 { return ""; }
+    let mut expr = f"{value} > {(1 << field.width) - 1}";
+    if field.signed {
+        let sign = 1 << (field.width - 1);
+        expr = f"{value} < -{sign}i64 || {value} > {sign - 1}i64";
+    }
+    let check = "if " + expr + " { return " + fail + "; }\n";
+    if !field.repeated { return "    " + check; }
+    "    for i in 0.." + f"{field.count}" + " {\n        " + check + "    }\n"
+}
+
+fn _access(Field field, int n, bool kernel, bool writing) -> text {
+    let aligned = kernel && field.first == 0 && field.width % 8 == 0;
+    let order = if field.little { "true" } else { "false" };
+    let width = if aligned { field.width / 8 } else { field.width };
+    let address = _address(field, aligned);
+    let prefix = if kernel { "native." } else { "packed." };
+    let op = if writing { "put_" } else { "read_" };
+    let unit_name = if aligned { "uint" } else { "bits" };
+    let indent = if field.repeated { "        " } else { "    " };
+    let mut code = "";
+    let mut target = f"let v{n}";
+    let mut source = f"value.{field.name}";
+    if field.repeated {
+        if !writing {
+            let zero = if field.signed { "0i64" } else { "0" };
+            text_append(code, f"    let mut v{n} = array[{zero}; {field.count}];\n");
+        }
+        target = f"v{n}[i]";
+        source = source + "[i]";
+        text_append(code, f"    for i in 0..{field.count}" + " {\n");
+        if !aligned { text_append(code, f"        let bit = {field.first} + i * {field.width};\n"); }
+    }
+    let open = prefix + op + unit_name + "(data, " + address + ", ";
+    let close = f"{width}, {order})";
+    if writing {
+        let call = open + _pack(field, source) + ", " + close;
+        if kernel {
+            text_append(code, indent + "if !" + call + " { return false; }\n");
+        } else {
+            text_append(code, indent + f"let some(updated{n}) = " + call + " else { return none(); };\n");
+            text_append(code, indent + f"data = updated{n};\n");
+        }
+    } else {
+        let raw = f"raw{n}";
+        text_append(code, indent + f"let some({raw}) = " + open + close + " else { return none(); };\n");
+        text_append(code, indent + target + " = " + _unpack(field, raw) + ";\n");
+    }
+    if field.repeated { text_append(code, "    }\n"); }
+    code
+}
+
+fn emit(Layout schema, bool freestanding) -> text {
+    let record = schema.name;
+    let width = schema.size;
+    let input = if freestanding { "native.View" } else { "bytes" };
+    let output = if freestanding { "native.Buffer" } else { "mut bytes" };
+    let written = if freestanding { "bool" } else { "option<bytes>" };
+    let length = if freestanding { "native.length" } else { "buf.len" };
+    let capacity = if freestanding { "native.capacity" } else { "buf.len" };
+    let fail = if freestanding { "false" } else { "none()" };
+    let success = if freestanding { "true" } else { "some(data)" };
+    let mut signed = false;
+    let mut params = list<text>();
+    let mut values = list<text>();
+    let mut read = "";
+    let mut bounds = "";
+    let mut write = "";
+    for i, field in schema.members {
+        if field.signed { signed = true; }
+        push(params, _type(field) + " " + field.name);
+        push(values, f"v{i}");
+        let suffix = if field.repeated { "[i]" } else { "" };
+        text_append(read, _access(field, i, freestanding, false));
+        text_append(bounds, _bounds(field, "value." + field.name + suffix, fail));
+        text_append(write, _access(field, i, freestanding, true));
+    }
+    let imports = if freestanding { "use native;\n" } else { "use std bytes as buf;\nuse std packed;\n" };
+    let numbers = if signed { "use std math;\n" } else { "" };
+    "// Generated by std packed. Edit the packed struct declaration.\n" +
+        imports + numbers + "\ncopy struct " + record + "(" + text_join(params, ", ") + ");\n\n" +
+        f"fn size_{record}() -> int" + " { " + f"{width}" + " }\n\n" +
+        f"fn read_{record}({input} data, int offset) -> option<{record}>" + " {\n" +
+        f"    if offset > {length}(data) || {width} > {length}(data) - offset" +
+        " { return none(); }\n" + read +
+        "    some(" + record + "(" + text_join(values, ", ") + "))\n}\n\n" +
+        f"fn write_{record}({output} data, int offset, {record} value) -> {written}" + " {\n" +
+        f"    if offset > {capacity}(data) || {width} > {capacity}(data) - offset" +
+        " { return " + fail + "; }\n" + bounds + write + "    " + success + "\n}\n"
+}

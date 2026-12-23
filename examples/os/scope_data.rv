@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Pair with the hosted helpers emitted from samples.rvp. The optional
+// CSV input uses the same label,value header as the climate logger.
+use std buffer;
+use std bytes as buf;
+use std csv;
+use std fs;
+use std io;
+use std math;
+
+csv struct Observation(text label, f64 value);
+
+fn demo() -> list<Observation> {
+    let mut rows = list<Observation>();
+    for i in 0..144 {
+        let time = math.real(i);
+        let phase = time * math.pi64() / 72.0f64;
+        let temperature = 11.0f64 - 15.0f64 * math.cos64(phase - 0.8f64) +
+            2.3f64 * math.sin64(phase * 4.0f64) + 0.85f64 * math.sin64(time * 0.7f64);
+        push(rows, Observation(f"Reading {i + 1}", temperature));
+    }
+    rows
+}
+
+fn capture(list<Observation> series) -> result<bytes> {
+    let count = list_len(series);
+    if count < 2 || count > 256 { return err("expected 2 to 256 temperature readings"); }
+    let empty = buffer.fill(size_Samples(), 0)?;
+    let mut frames = list<bytes>();
+    for sequence in 0..(count + 7) / 8 {
+        let mut group = Samples(0x5256, sequence, 1, 0, 0x89e0bb, array[0i64; 8]);
+        for i in 0..8 {
+            let index = sequence * 8 + i;
+            if index == count { break; }
+            let degrees = series[index].value;
+            if !math.finite64(degrees) || degrees < -100.0f64 || degrees > 150.0f64 {
+                return err(f"reading {index + 1} outside -100 to 150 degrees Celsius");
+            }
+            group.readings[i] = math.trunc_i64(math.round64(degrees * 1000.0f64));
+            group.count += 1;
+        }
+        let some(frame) = write_Samples(empty, 0, group) else { return err("could not encode frame"); };
+        if read_Samples(frame, 0) != some(group) { return err("frame did not round trip"); }
+        push(frames, frame);
+    }
+    ok(buf.join(frames, b""))
+}
+
+fn main() -> result<unit> {
+    let options = args();
+    if list_len(options) != 1 && list_len(options) != 2 {
+        return err("scope_data OUTPUT [TEMPERATURE.csv]");
+    }
+    let series = if list_len(options) == 1 { demo() } else {
+        if fs.exists(options[0])? && fs.os_equal(fs.canonical(options[0])?, fs.canonical(options[1])?) {
+            return err("choose an output separate from the CSV");
+        }
+        csv.decode::<Observation>(fs.read_text_bounded(options[1], 65536)?)?
+    };
+    let data = capture(series)?;
+    let output = io.stage(options[0])?;
+    io.write(output, data)?;
+    io.commit(output)?;
+    print(f"{list_len(series)} readings in {buf.len(data)} bytes");
+    ok(())
+}

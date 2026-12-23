@@ -193,7 +193,7 @@ class Manual:
             return path.relative_to(DOCS).as_posix()
         if path.is_dir():
             path = self.local(path / ("README.md" if (path / "README.md").exists() else "Cargo.toml"))
-        if path.suffix not in {".md", ".toml", ".rs", ".rv", ".py", ".patch", ".sh", ".js", ".json", ".c", ".cmake"}:
+        if path.suffix not in {".md", ".toml", ".rs", ".rv", ".rvp", ".py", ".patch", ".sh", ".js", ".json", ".c", ".cmake"}:
             raise ValueError(f"unexpected source file {path}")
         key = path.relative_to(ROOT).as_posix()
         self.sources[key] = path.read_text()
@@ -440,6 +440,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "disk": [disk, (ROOT / "core/disk_playground.rv").read_text()],
                  "unicode": [(ROOT / "core/unicode.rv").read_text()],
                  "buffer": [(ROOT / "core/buffer.rv").read_text()],
+                 "packed": [(ROOT / "core/packed.rv").read_text()],
                  "elf": [(ROOT / "core/elf.rv").read_text()],
                  "pe": [(ROOT / "core/pe.rv").read_text()],
                  "uefi": [(ROOT / "core/uefi.rv").read_text()],
@@ -448,7 +449,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "firmware": [(ROOT / "core/firmware.rv").read_text()],
                  "source": [(ROOT / path).read_text() for path in (
                      "core/source.rv", "compiler/scanner.rv", "compiler/integers.rv",
-                     "compiler/escapes.rv", "core/source_playground.rv")],
+                     "compiler/escapes.rv", "compiler/names.rv", "core/source_playground.rv")],
                  "mqtt": [(ROOT / "core/mqtt.rv").read_text()],
                  "wire": [(ROOT / "core/wire.rv").read_text()],
                  "devices": [(ROOT / "core/devices.rv").read_text()],

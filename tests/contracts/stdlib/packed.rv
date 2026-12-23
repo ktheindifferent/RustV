@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std packed as p;
+use std buffer;
+use std bytes as buf;
+use std math;
+use std text;
+
+fn test_packed_schema() -> result<unit> {
+    let schema = p.parse("// tiny interval\npacked struct Window(0x0e) {\n" +
+        "    u16be device at 0; msb(0,3) kind at 2; lsb(0,5) code at 2;\n" +
+        "    i24le values[3] at 3; u8 flags[1] at 13; }")?;
+    let members = p.fields(schema);
+    let f = members[3];
+    if p.size(schema) != 14 || p.name(schema) != "Window" || list_len(members) != 5 ||
+        p.find(schema, "values") != some(f) || p.find(schema, "missing") != none() ||
+        f.name != "values" || f.offset != 3 || f.first != 0 || f.width != 24 ||
+        !f.little || !f.signed || f.count != 3 || !f.repeated ||
+        members[0].repeated || !members[4].repeated || members[4].count != 1 {
+        return err("layout metadata");
+    }
+    let source = p.emit(schema, true);
+    let app = p.emit(schema, false);
+    if !text_contains(source, "array<i64, 3> values") || !text_contains(source, "array<int, 1> flags") ||
+        !text_contains(source, "native.put_bits(") || !text_contains(source, "native.read_uint(") ||
+        !text_contains(source, "fn write_Window(native.Buffer") || text_contains(source, "use std packed;") ||
+        !text_contains(app, "fn read_Window(bytes") || text_contains(app, "native.") ||
+        app != p.emit(schema, false) { return err("emitter interface"); }
+    let input = buffer.fill(16, 0xa5)?;
+    let mut out = p.write(schema, input, 1, "kind", 0, 6)?;
+    out = p.write(schema, out, 1, "code", 0, 14)?;
+    out = p.write(schema, out, 1, "device", 0, 0x1234)?;
+    out = p.write_signed(schema, out, 1, "values", 1, -2356i64)?;
+    if out != hex"a51234cea5a5a5ccf6ffa5a5a5a5a5a5" || input != buffer.fill(16, 0xa5)? ||
+        p.read(schema, out, 1, "device", 0)? != 0x1234 || p.read(schema, out, 1, "kind", 0)? != 6 ||
+        p.read(schema, out, 1, "code", 0)? != 14 || p.read_signed(schema, out, 1, "values", 1)? != -2356i64 {
+        return err("mixed signed, unsigned, order and array index");
+    }
+    if is_ok(p.read(schema, input, 3, "device", 0)) || is_ok(p.read(schema, input, ~0, "device", 0)) ||
+        is_ok(p.write(schema, input, 3, "device", 0, 0)) || is_ok(p.write(schema, input, 0, "device", 0, 65536)) ||
+        is_ok(p.read(schema, input, 0, "values", 0)) || is_ok(p.read_signed(schema, input, 0, "code", 0)) ||
+        is_ok(p.read_signed(schema, input, 0, "values", 3)) || is_ok(p.write_signed(schema, input, 0, "values", ~0, 0i64)) ||
+        is_ok(p.write_signed(schema, input, 0, "values", 1, -8388609i64)) ||
+        is_ok(p.write(schema, input, 0, "missing", 0, 0)) || is_ok(p.read(schema, input, 0, "flags", 1)) {
+        return err("dynamic access admitted a bad field, index, sign or offset");
+    }
+    ok(())
+}
+
+fn test_packed_reject_declarations() -> result<unit> {
+    for item in ["", "u8 a at 0", "u8 b at 0; u8 b at 1;", "u8 if at 0;", "u8 _ at 0;", "u8 x at -1;",
+        "u8 x at 8;", "i32le x at 5;", "u16 x at 2;", "u7le x at 0;", "u24 x at 0;", "u8le x at 0;",
+        "u8 x[0] at 0;", "u8 x[129] at 0;", "u16le x[5] at 0;", "u8 x[] at 0;", "u8 x at 1u8;",
+        "msb(0,0) x at 0;", "lsb(8,1) x at 0;", "msb(0,65) x at 0;", "lsb(1,64) x at 0;",
+        "msb(0,3) b at 0; lsb(0,6) a at 0;", "lsb(1,4) x[3] at 0; msb(3,2) y at 1;",
+        "u64be a at 0; i8 b at 7;", "lsb(0,1) a at 0; lsb(0,1) b at 0;",
+        "u8 a at 0; } fn main() {", "u8 at 0;", "i8 a at 0; //"] {
+        if is_ok(p.parse("packed struct Bad(8) { " + item + " }")) { return err("accepted " + item); }
+    }
+    let valid = "packed struct Good(1) { u8 x at 0; }";
+    for i in 0..text.char_count(valid) {
+        if is_ok(p.parse(text.take_chars(valid, i))) { return err(f"accepted prefix {i}"); }
+    }
+    for code in [valid + ";", valid + valid, "packed struct bad(1){ u8 x at 0; }",
+        "packed struct Big(65537){ u8 x at 0; }", "packed struct Empty(0){ u8 x at 0; }",
+        "packed struct Many(160){ u8 a[128] at 0; u8 b at 128; }"] {
+        if is_ok(p.parse(code)) { return err("invalid declaration"); }
+    }
+    let mut many = "packed struct Many(50) {";
+    for i in 0..48 { text_append(many, f" u8 b{i} at {i};"); }
+    if is_err(p.parse(many + "}")) || is_ok(p.parse(many + " u8 another at 48; }")) {
+        return err("field count bound");
+    }
+    let spaces = text_join([for _ in 0..4096 { "                " }], "");
+    if is_ok(p.parse(valid + spaces)) { return err("source size bound"); }
+    if let err(why) = p.parse("packed struct One(3) {\n u8 x at 0;\n u8 y at 0; }") {
+        if text.starts_with(why, "3:2:") && text_contains(why, "overlap") { return ok(()); }
+    }
+    err("no overlap location")
+}
+
+fn test_packed_all_bit_spans() -> result<unit> {
+    let seed = hex"e72eb2c9a3ec1908bc20d3";
+    for little in [false, true] {
+        for first in 0..8 {
+            for width in 1..65 {
+                let mask = if width == 64 { ~0 } else { (1 << width) - 1 };
+                let value = 0x9b31d705a468fe2d & mask;
+                let some(actual) = p.put_bits(seed, 1, first, value, width, little) else { return err("store"); };
+                let mut expected = seed;
+                for i in 0..width {
+                    let bit = first + i;
+                    let at = 1 + bit / 8;
+                    let index = if little { bit % 8 } else { 7 - bit % 8 };
+                    let selected = if little { i } else { width - i - 1 };
+                    expected[at] = (expected[at] & ~(1 << index)) | (((value >> selected) & 1) << index);
+                }
+                if actual != expected || p.read_bits(actual, 1, first, width, little) != some(value) {
+                    return err(f"wrong bits {little} {first} {width}");
+                }
+                let short = seed[..(first + width + 7) / 8];
+                if p.read_bits(short, 1, first, width, little) != none() ||
+                    p.put_bits(short, 1, first, value, width, little) != none() ||
+                    width < 64 && p.put_bits(seed, 1, first, mask + 1, width, little) != none() {
+                    return err("truncated field or excess value");
+                }
+            }
+        }
+    }
+    for (pos, first, width) in [(~0, 0, 1), (0, ~0, 1), (0, 0, ~0), (0, 0, 0), (0, 0, 65), (0, 8, 1)] {
+        if p.read_bits(seed, pos, first, width, true) != none() ||
+            p.put_bits(seed, pos, first, 0, width, false) != none() { return err("invalid bit span"); }
+    }
+    ok(())
+}
+
+fn test_packed_signed_extremes() -> result<unit> {
+    let seed = buffer.fill(18, 0x5a)?;
+    for mode in ["lsb_signed", "msb_signed"] {
+        for width in 1..65 {
+            let field = f"{mode}(7,{width}) span[2] at 1;";
+            let schema = p.parse("packed struct Edge(18) { " + field + " }")?;
+            let sign = 1 << (width - 1);
+            let minimum = math.i64_from_bits(~(sign - 1));
+            let maximum = math.i64_from_bits(sign - 1);
+            let low = p.write_signed(schema, seed, 0, "span", 0, minimum)?;
+            let pair = p.write_signed(schema, low, 0, "span", 1, maximum)?;
+            if p.read_signed(schema, pair, 0, "span", 0)? != minimum ||
+                p.read_signed(schema, pair, 0, "span", 1)? != maximum ||
+                (width < 64 && (is_ok(p.write_signed(schema, seed, 0, "span", 0, minimum - 1i64)) ||
+                    is_ok(p.write_signed(schema, seed, 0, "span", 1, maximum + 1i64)))) {
+                return err(f"signed bounds for {field}");
+            }
+        }
+    }
+    ok(())
+}
+
+fn test_packed_byte_widths() -> result<unit> {
+    for bytes_per in 1..9 {
+        let width = bytes_per * 8;
+        for little in [false, true] {
+            let order = if bytes_per == 1 { "" } else if little { "le" } else { "be" };
+            let header = f"u{width}{order} high at 0; i{width}{order} low at {bytes_per};";
+            let schema = p.parse("packed struct Pair(16) { " + header + " }")?;
+            let mask = if width == 64 { ~0 } else { (1 << width) - 1 };
+            let high = 0xedcb4321ffeeddcc & mask;
+            let low = -123i64;
+            let seed = buffer.fill(16, 0)?;
+            let first = p.write(schema, seed, 0, "high", 0, high)?;
+            let both = p.write_signed(schema, first, 0, "low", 0, low)?;
+            let reference = buffer.patch(seed, [buffer.uint(0, high, bytes_per, little)?,
+                buffer.signed(bytes_per, low, bytes_per, little)?])?;
+            if reference != both || p.read(schema, both, 0, "high", 0)? != high ||
+                p.read_signed(schema, both, 0, "low", 0)? != low { return err(header); }
+        }
+    }
+    ok(())
+}
+
+fn test_packed_generated_arrays() -> result<unit> {
+    trials(|n| {
+        let count = 1 + draw(n, 0) % 9;
+        let first = draw(n, 1) % 8;
+        let width = 1 + draw(n, 2) % 64;
+        let little = draw(n, 3) % 2 == 1;
+        let kind = if little { "lsb" } else { "msb" };
+        let offset = draw(n, 4) % 7;
+        let mask = if width == 64 { ~0 } else { (1 << width) - 1 };
+        let size = 2 + (first + count * width + 7) / 8;
+        let expr = f"{kind}({first},{width}) part[{count}] at 1;";
+        let schema = p.parse(f"packed struct Batch({size}) " + "{ " + expr + " }")?;
+        let seed = sample_bytes(n, offset + size + 2);
+        let mut actual = seed;
+        for i in 0..count {
+            actual = p.write(schema, actual, offset, "part", i, draw(n, i + 5) & mask)?;
+        }
+        for i in 0..count {
+            test.equal(p.read(schema, actual, offset, "part", i)?, draw(n, i + 5) & mask);
+        }
+        test.equal(actual[..offset + 1], seed[..offset + 1]);
+        test.equal(actual[offset + size - 1..], seed[offset + size - 1..]);
+        test.equal(buf.len(actual), buf.len(seed));
+        test.expect(is_err(p.write(schema, actual, offset, "part", count, n)), "array bound");
+        test.expect(is_err(p.read(schema, actual, offset + 3, "part", 0)), "record bound");
+        ok(())
+    })
+}

@@ -23,6 +23,37 @@ printf 'HELLO FROM THE RESOURCE FILE' > build/message.txt
 build/rustv-os -r build/message.txt examples/os/boot_card.rv -o build/esp/EFI/BOOT/BOOTX64.EFI
 ```
 
+## Share a binary record
+
+The [temperature display](../examples/os/scope.rv) plots a file of readings after boot. A [desktop program](../examples/os/scope_data.rv) makes the file. Both use one [packed declaration](../examples/os/samples.rvp), with explicit byte order, two bit fields in the same byte and an array of signed 24-bit millidegree values.
+
+```text
+packed struct Samples(32) {
+    u16be marker at 0;
+    u16le sequence at 2;
+    msb(0, 3) version at 4;
+    lsb(0, 4) count at 4;
+    u24be color at 5;
+    i24le readings[8] at 8;
+}
+```
+
+Generate the desktop helpers, make the sample file and build a boot disk. The commands below use a checkout. In an extracted Linux SDK, run `mkdir -p build` in place of `make compiler-os` and invoke `./rustv-os` and `./rustv1` from the kit root. Keep the generated files under `build/`.
+
+```sh
+make compiler-os
+build/rustv-os --emit-layout hosted examples/os/samples.rvp -o build/host_samples.rv
+build/rustv1 run build/host_samples.rv examples/os/scope_data.rv -- build/samples.bin
+build/rustv-os examples/os/scope.rv examples/os/samples.rvp --paging --stack 65536 \
+    --resource build/samples.bin -o build/scope.img
+```
+
+[Run the disk in QEMU](#run-in-qemu) using `build/scope.img`. The demo produces 144 readings in 576 bytes. To use a recorded series, pass the path to a UTF-8 CSV file after `build/samples.bin` on the `build/rustv1 run` line. Use headers `label,value` and 2 to 256 data rows. Each value is a temperature between −100 and 150 °C. The display validates every frame, including the reserved bit and unused array elements, before drawing. The plot fits the range of this capture.
+
+The host gets a `Samples` record, `size_Samples()`, `read_Samples` and `write_Samples`. In the kernel, the reader takes a `native.View` and the writer takes a `native.Buffer`. The writer checks all values before changing any byte. It preserves gaps, so start with cleared storage to keep reserved bits zero. See [`std packed`](api/packed.md) for the complete grammar, dynamic access and signed-width limits.
+
+Pass up to 32 `.rvp` files alongside the `.rv` sources. Each file declares one record. `rustv-os` generates the freestanding helpers in its temporary build directory. For a standalone archive or to inspect the generated code, use `build/rustv-os --emit-layout native examples/os/samples.rvp -o build/kernel_samples.rv` and compile that file alongside the kernel instead. Give each record a distinct name. Use one generated variant per program.
+
 ## Pack named boot files
 
 Repeat `--file NAME=PATH` to package several files. The name to the left of the first equals sign is the relative path inside the kernel's archive. The right side names a regular file on the build host. Quote the whole argument if it contains spaces. The example kernel displays the contents of `boot/message.txt` on the status line.

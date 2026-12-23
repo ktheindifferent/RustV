@@ -4,14 +4,24 @@
 use std bytes as buf;
 use std cli;
 use std disk;
+use std encoding;
 use std fat;
 use std fs;
 use std initrd;
 use std io;
+use std packed;
 use std process;
 use std text;
 use std uefi;
 use std uuid;
+
+fn declaration(path file) -> result<packed.Layout> {
+    let code = fs.read_text_bounded(file, 65536)?;
+    match packed.parse(code) {
+        ok(schema) { ok(schema) }
+        err(message) { err(path_text(file)? + ": " + message) }
+    }
+}
 
 fn compile(path compiler, list<path> sources, bool paging, bool acpi) -> result<uefi.Kernel> {
     // A RustV adapter makes the compiler type-check the entry contract.
@@ -39,12 +49,21 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi) -> result<
     }
     fs.replace_text(adapter, adapter_text)?;
     let mut arguments = [path("build-lib"), adapter];
+    let mut layouts = 0;
     for source in sources {
-        if fs.extension(source) != some(path("rv")) {
-            return err("pass RustV sources or a single .a or .o file");
-        }
-        push(arguments, fs.canonical(source)?);
+        let ext = fs.extension(source);
+        if ext == some(path("rvp")) {
+            if layouts >= 32 { return err("at most 32 packed record declarations per kernel"); }
+            let schema = declaration(source)?;
+            let helpers = fs.join(dir.path, f"packed_{layouts}.rv");
+            fs.replace_text(helpers, packed.emit(schema, true))?;
+            push(arguments, helpers);
+            layouts += 1;
+        } else if ext == some(path("rv")) {
+            push(arguments, fs.canonical(source)?);
+        } else { return err("pass .rv sources with optional .rvp declarations or a single .a or .o file"); }
     }
+    if layouts == list_len(sources) { return err("a .rvp declaration needs a .rv kernel source"); }
     push(arguments, path("-o"));
     push(arguments, archive);
     let build = process.start_program(compiler, arguments)?;
@@ -149,6 +168,20 @@ fn run(cli.Matches flags) -> result<unit> {
     let output = option_ok_or(cli.get_path(flags, "output"), "missing output")?;
     let ext = option_ok_or(fs.extension(output), "use .efi, .img or .cpio output")?;
     let kind = text.lower(path_text(ext)?);
+    if let some(target) = cli.get(flags, "emit-layout") {
+        if target != "native" && target != "hosted" { return err("use --emit-layout native or hosted"); }
+        if kind != "rv" || list_len(files) != 1 || fs.extension(files[0]) != some(path("rvp")) {
+            return err("--emit-layout requires one .rvp declaration and a .rv destination");
+        }
+        for key in ["volume-mib", "disk-id", "partition-id", "compiler", "resource", "file", "checksum",
+            "entry", "workspace", "stack", "map", "acpi", "pci", "paging", "emulator"] {
+            if cli.has(flags, key) { return err("kernel options cannot be combined with --emit-layout"); }
+        }
+        distinct(files[0], output)?;
+        let schema = declaration(files[0])?;
+        let generated = packed.emit(schema, target == "native");
+        return save(output, encoding.bytes(generated));
+    }
     if kind != "efi" && kind != "img" && kind != "cpio" { return err("use .efi, .img or .cpio output"); }
     if kind != "img" && (cli.has(flags, "volume-mib") || cli.has(flags, "disk-id") ||
         cli.has(flags, "partition-id")) { return err("disk options require .img output"); }
@@ -187,7 +220,8 @@ fn run(cli.Matches flags) -> result<unit> {
 
 fn main() -> result<int> {
     let spec = cli.command("rustv-os", "", "Build an x86-64 UEFI application, boot disk or boot archive", [
-        cli.required(cli.file("output", "o", "FILE", "Destination .efi application, .img disk or .cpio archive")),
+        cli.required(cli.file("output", "o", "FILE", "Destination .efi, .img, .cpio or generated .rv file")),
+        cli.value("emit-layout", "", "TARGET", "Generate native or hosted RustV helpers from a .rvp declaration"),
         cli.range(cli.number("volume-mib", "", "MIB", "FAT32 partition size in MiB, default 64"), 33, 126),
         cli.value("disk-id", "", "GUID", "GPT disk identifier, default random"),
         cli.value("partition-id", "", "GUID", "EFI partition identifier, default random"),
@@ -203,7 +237,7 @@ fn main() -> result<int> {
         cli.flag("pci", "", "Read PCI functions from UEFI before leaving boot services"),
         cli.flag("paging", "", "Experimental four-level page tables for source kernels on QEMU"),
         cli.flag("emulator", "", "QEMU only. Enable debug console and exit ports"),
-        cli.repeat(cli.operand("input", "INPUT", "One or more .rv files, or one .a or .o for a kernel"))
+        cli.repeat(cli.operand("input", "INPUT", "Kernel .rv files with optional .rvp declarations, or one .a or .o"))
     ]);
     match cli.parse_args(spec) {
         err(issue) { return ok(cli.report(issue)); }

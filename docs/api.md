@@ -139,6 +139,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`html` · Compose HTML pages and forms](api/html.md)
 - [`ids` · Work with sortable and short identifiers](api/ids.md)
 - [`json` · Parse, query and serialize JSON](api/json.md)
+- [`packed` · Share packed records with a kernel](api/packed.md)
 - [`parquet` · Export typed Parquet files](api/parquet.md)
 - [`regex` · Find and replace patterns](api/regex.md)
 - [`source` · Inspect and edit RustV source](api/source.md)

@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build with samples.rvp and embed the file written by scope_data.rv.
+// This display reads an immutable boot resource. No live sensor is required.
+use native;
+use std math;
+
+const BACK = 0x0c1c23;
+const AXIS = 0x294552;
+const SHADE = 0x143742;
+const PANEL = 0x162b35;
+const LIGHT = 0xecf6f6;
+const MUTED = 0x9fbcc4;
+const GOLD = 0xffc983;
+
+copy struct Stats(int count, int low, int high, int mean, int color);
+copy struct Plot(native.Surface screen, int x, int y, int scale);
+
+// Normalize millidegrees by adding 100 degrees. The range is 0..250000.
+// Re-encoding each group into cleared scratch space checks reserved bits.
+fn load(native.View data, native.Buffer work) -> option<Stats> {
+    let size = size_Samples();
+    let frames = native.length(data) / size;
+    if frames == 0 || frames > 32 || frames * size != native.length(data) ||
+        native.capacity(work) < size + frames * 32 { return none(); }
+    let scratch = native.region(work, 0, size);
+    let mut count = 0;
+    let mut low = 250000;
+    let mut high = 0;
+    let mut total = 0;
+    let mut color = 0;
+    for n in 0..frames {
+        let some(sample) = read_Samples(data, n * size) else { return none(); };
+        if sample.marker != 0x5256 || sample.sequence != n || sample.version != 1 ||
+            sample.count == 0 || sample.count > 8 || (n + 1 < frames && sample.count != 8) {
+            return none();
+        }
+        if n == 0 { color = sample.color; }
+        if sample.color != color || !native.fill_u8(scratch, 0, size, 0) ||
+            !write_Samples(scratch, 0, sample) ||
+            !native.equal(native.view(scratch), native.slice(data, n * size, size)) { return none(); }
+        for i, raw in sample.readings {
+            if i >= sample.count {
+                if raw != 0i64 { return none(); }
+                continue;
+            }
+            if raw < -100000i64 || raw > 150000i64 { return none(); }
+            let t = math.i64_bits(raw + 100000i64);
+            if !native.put_u32(work, size + count * 4, t) { return none(); }
+            if t < low { low = t; }
+            if t > high { high = t; }
+            total += t;
+            count += 1;
+        }
+    }
+    if count < 2 { return none(); }
+    some(Stats(count, low, high, (total + count / 2) / count, color))
+}
+
+fn block(native.Buffer video, Plot p, int x, int y, int w, int h, int rgb) {
+    native.surface_fill(video, p.screen, p.x + x * p.scale, p.y + y * p.scale,
+        w * p.scale, h * p.scale, rgb);
+}
+
+fn line(native.Buffer video, Plot p, int x, int y, int scale,
+    int color, int bg, native.View label) -> bool {
+    let u = p.scale * scale;
+    let some(row) = native.console(p.screen, p.x + x * p.scale, p.y + y * p.scale,
+        native.length(label) * 6 * u, 9 * u, u) else { return false; };
+    let c = native.console_write(video, native.console_colors(row, color, bg), label);
+    !c.failed
+}
+
+fn metric(native.Buffer video, Plot p, int x, native.View title, int normalized) -> bool {
+    block(video, p, x, 146, 92, 42, PANEL);
+    if !line(video, p, x + 9, 152, 1, MUTED, PANEL, title) { return false; }
+    let u = 2 * p.scale;
+    let some(row) = native.console(p.screen, p.x + (x + 9) * p.scale, p.y + 164 * p.scale,
+        36 * u, 9 * u, u) else { return false; };
+    let mut c = native.console_colors(row, LIGHT, PANEL);
+    let delta = if normalized < 100000 { 100000 - normalized } else { normalized - 100000 };
+    let tenths = (delta + 50) / 100;
+    if normalized < 100000 && tenths != 0 { c = native.console_write(video, c, b"-"); }
+    c = native.console_number(video, c, tenths / 10, 10, 1);
+    c = native.console_write(video, c, b".");
+    c = native.console_number(video, c, tenths % 10, 10, 1);
+    !c.failed
+}
+
+fn chart(native.Buffer video, Plot p, native.View degrees, Stats s) {
+    let u = p.scale;
+    let last = 286 * u - 1;
+    let height = 70 * u;
+    let top = p.y + 56 * u;
+    let left = p.x + 17 * u;
+    let mut previous = 0;
+    for x in 0..=last {
+        let pos = x * (s.count - 1);
+        let index = pos / last;
+        let a = native.u32(degrees, index * 4);
+        let b = if index + 1 == s.count { a } else { native.u32(degrees, (index + 1) * 4) };
+        let mix = pos % last;
+        let value = (a * (last - mix) + b * mix + last / 2) / last;
+        let y = if s.low == s.high { height / 2 } else { (s.high - value) * height / (s.high - s.low) };
+        if x == 0 { previous = y; }
+        let start = if y < previous { y } else { previous };
+        let end = if y > previous { y } else { previous };
+        let fill = if x % (26 * u) == 0 { AXIS } else { SHADE };
+        native.surface_fill(video, p.screen, left + x, top + y, 1, height + 8 * u - y, fill);
+        native.surface_fill(video, p.screen, left + x, top + start, 1, end - start + u + 1, s.color);
+        previous = y;
+    }
+    native.surface_fill(video, p.screen, left + last - u, top + previous - u, 3 * u, 3 * u, GOLD);
+}
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    let some(s) = load(native.boot_resource(boot), work) else { return 36; };
+    let some(screen) = native.boot_surface(boot) else { return 35; };
+    let mut u = screen.width / 320;
+    if screen.height / 200 < u { u = screen.height / 200; }
+    if u == 0 { return 1; }
+    let p = Plot(screen, (screen.width - 320 * u) / 2, (screen.height - 200 * u) / 2, u);
+    if !native.surface_fill(video, screen, 0, 0, screen.width, screen.height, BACK) { return 2; }
+    block(video, p, 16, 12, 4, 9, s.color);
+    if !line(video, p, 25, 12, 1, s.color, BACK, b"RUSTV  /  SENSOR LOG") ||
+        !line(video, p, 16, 25, 2, LIGHT, BACK, b"TEMPERATURE") ||
+        !line(video, p, 264, 12, 1, MUTED, BACK, b"CELSIUS") { return 3; }
+    let some(row) = native.console(screen, p.x + 232 * u, p.y + 32 * u, 72 * u, 9 * u, u) else { return 4; };
+    let c = native.console_number(video, native.console_colors(row, LIGHT, BACK), s.count, 10, 3);
+    if native.console_write(video, c, b" READINGS").failed { return 5; }
+    for i in 0..5 { block(video, p, 16, 50 + 21 * i, 288, 1, AXIS); }
+    chart(video, p, native.slice(native.view(work), size_Samples(), s.count * 4), s);
+    if !metric(video, p, 16, b"MINIMUM", s.low) ||
+        !metric(video, p, 114, b"MEAN", s.mean) ||
+        !metric(video, p, 212, b"MAXIMUM", s.high) { return 6; }
+    34
+}
