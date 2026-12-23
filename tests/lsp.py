@@ -371,7 +371,7 @@ fn main() { let ch: task.Channel = loop {}; }
         edit(10, sample)
         choices = ask("textDocument/completion", dict(textDocument=doc, position=dict(line=0, character=len(sample))))
         names = {c["label"] for c in choices}
-        assert names == {"number", "integer", "float", "signed", "show", "send", "eq", "ord", "hash", "json"}, names
+        assert names == {"number", "integer", "float", "signed", "show", "send", "eq", "ord", "hash", "csv", "json"}, names
         sample = """fn main() {
     let ((word, count), enabled) = (("ok", 2), true);
     if let (some(extra), true) = (some(3), enabled) { print(int_text(extra)); }
@@ -1047,14 +1047,15 @@ fn main() -> result<unit> {
         issues = diagnostics(41)
         assert len(issues) == 1 and "expected `int`, found `bool`" in issues[0]["message"], issues
 
-        sample = """struct Bits<T: integer>(T value);
+        sample = """use std csv as rows;
+struct Bits<T: integer>(T value);
 impl<T: integer + show> Bits<T> { fn label(self) -> text { f"{self.value}" } }
 fn scale<U: float + show>(U value) -> U { -value }
 fn main() {}"""
         edit(42, sample)
         assert diagnostics(42) == []
-        for prefix, expected in (("integer + ", {"signed", "show", "send", "json"}),
-                                 ("float + ", {"show", "send", "json"})):
+        for prefix, expected in (("integer + ", {"signed", "show", "send", "csv", "json"}),
+                                 ("float + ", {"show", "send", "csv", "json"})):
             choices = ask("textDocument/completion", dict(
                 textDocument=doc, position=position(sample, prefix, len(prefix))))
             names = {c["label"] for c in choices if c["kind"] == 14}
@@ -1079,7 +1080,9 @@ fn main() {}"""
         edit(44, "fn mask<T:  float>(T x) -> T { x & x } fn main() {}")
         assert actions(issues) == []
         assert len(diagnostics(44)) == 1
-        sample = """trait Named { fn label(self) -> text; }
+        sample = """use std csv as rows;
+fn save<R>(list<R> data) -> result<text> { rows.encode(data) }
+trait Named { fn label(self) -> text; }
 fn helper<T: Named>(T x) {}
 fn mask<A, B: show + number>(A y, B x) -> B { x & x }
 fn compare<U: eq + show>(U x, U y) -> bool { x < y }
@@ -1094,7 +1097,7 @@ fn main() {}"""
         edit(45, sample)
         errors = diagnostics(45)
         fixes = actions(errors)
-        assert len(errors) == len(fixes) == 6, (errors, fixes)
+        assert len(errors) == len(fixes) == 7, (errors, fixes)
         changes = [edit_of(action) for action in fixes]
         lines = sample.splitlines()
         for change in changes:
@@ -1104,6 +1107,7 @@ fn main() {}"""
             lines[i] = lines[i][:start["character"]] + change["newText"] + lines[i][end["character"]:]
         fixed = "\n".join(lines)
         assert "B: show + integer" in fixed and "U: ord + show" in fixed, fixed
+        assert "save<R: csv>" in fixed, fixed
         assert "need<T: Named>" in fixed and "sign<T: send + signed>" in fixed, fixed
         assert "impl<T: integer>" in fixed and "shift<U: show + integer>" in fixed, fixed
         edit(46, fixed)
