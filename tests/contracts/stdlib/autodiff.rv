@@ -493,3 +493,58 @@ fn test_autodiff_index_objective() -> result<unit> {
         ok(())
     })
 }
+
+fn test_autodiff_class_gradients() -> result<unit> {
+    trials(|n| {
+        let rows = 2+n%7;
+        let classes = 2+draw(n,0)%7;
+        let count = 2+draw(n,1)%9;
+        let dims = if n%2 == 0 { [count] } else { [1,count] };
+        // Repeat a row and leave the final row unused. Equal logits
+        // give every class probability 1/classes at every position.
+        let first = draw(n,2)%(rows-1);
+        let mut ids = [first,first];
+        for i in 2..count { push(ids,draw(n,3+i)%(rows-1)); }
+        let labels = [for i in 0..count { draw(n,16+i)%classes }];
+        let weights = t.create([rows,classes],[for i in 0..rows*classes { math.real(i/classes) }])?;
+        let mut values = map["weights" => weights, "ids" => t.indices(dims,ids)?,
+                             "targets" => t.indices(dims,labels)?];
+        let graph = ad.graph(["weights","ids","targets"])?;
+        let embed = ad.embedding(graph,"scores","weights","ids")?;
+        let train = ad.sparse_cross_entropy(embed,"mean","scores","targets")?;
+        let pass = ad.run(train,values,"mean")?;
+        let grad = ad.gradients(pass)?;
+        let zero = t.filled(dims,0f64)?;
+        let output = ad.output(pass);
+        let actual = ad.gradient(grad,"weights")?;
+        if t.shape(output) != [] || math.abs64(t.data(output)[0]-math.ln64(math.real(classes))) > 1e-12f64 ||
+            t.shape(actual) != [rows,classes] || ad.gradient(grad,"ids")? != zero ||
+            ad.gradient(grad,"targets")? != zero {
+            return err("mean loss or discrete gradient");
+        }
+        let mut expected = [0f64;rows*classes];
+        for i,id in ids {
+            for col in 0..classes { expected[id*classes+col] += 1f64/math.real(classes); }
+            expected[id*classes+labels[i]] -= 1f64;
+        }
+        for i,x in t.data(actual) {
+            if !math.finite64(x) || math.abs64(x-expected[i]/math.real(count)) > 1e-12f64 {
+                return err("repeated or unused embedding row derivative");
+            }
+        }
+        if is_ok(ad.embedding(embed,"scores","weights","ids")) ||
+            is_ok(ad.sparse_cross_entropy(embed,"mean","scores","absent")) ||
+            is_ok(ad.run(embed,values,"mean")) {
+            return err("duplicate node, missing input or changed earlier graph");
+        }
+        put(values,"targets",t.filled(dims,math.real(classes))?);
+        if is_ok(ad.run(train,values,"mean")) || is_err(ad.run(train,values,"scores")) {
+            return err("label checked outside its objective");
+        }
+        put(values,"ids",t.filled(dims,math.real(rows))?);
+        if is_ok(ad.run(train,values,"scores")) || ad.gradient(ad.gradients(pass)?,"weights")? != actual {
+            return err("invalid ID or saved pass changed");
+        }
+        ok(())
+    })
+}

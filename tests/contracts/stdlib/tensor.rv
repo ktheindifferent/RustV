@@ -613,3 +613,80 @@ fn test_tensor_ranked_distributions() -> result<unit> {
         ok(())
     })
 }
+
+// Removing powers of two leaves the bits that must fit in a binary64
+// significand. No conversion through the tensor or math API is needed.
+fn tensor_exact_id(int id) -> bool {
+    let mut bits = id;
+    while bits > 0 && bits%2 == 0 { bits /= 2; }
+    bits < (1 << 53)
+}
+
+fn test_tensor_identifier_precision() -> result<unit> {
+    trials(|n| {
+        let shift = 53+n%11;
+        let center = 1 << shift;
+        let step = 1 << (shift-52);
+        for id in [n,center-1,center,center+1,center+step-1,center+step,MAX_INT] {
+            let actual = t.indices([1,2],[id,0]);
+            test.equal(is_ok(actual),tensor_exact_id(id));
+            if let ok(index) = actual {
+                test.equal(t.shape(index),[1,2]);
+                test.equal(t.data(index),[math.real(id),0f64]);
+            }
+        }
+        test.expect(is_err(t.indices([MAX_INT,2],[n,0])) && is_err(t.indices([1],[0,n])),
+                    "overflow or excess ID");
+        ok(())
+    })
+}
+
+fn test_tensor_embedding_batches() -> result<unit> {
+    trials(|n| {
+        let rows = 1+draw(n,0)%8;
+        let classes = 2+draw(n,1)%9;
+        let count = 1+n%7;
+        let dims = if count == 1 { list<int>() }
+                   else if n%2 == 0 { [1,count,1] } else { [count] };
+        let ids = [for i in 0..count { draw(n,2+i)%rows }];
+        let labels = [for i in 0..count { draw(n,10+i)%classes }];
+        let table = [for i in 0..rows*classes { math.real(draw(n,20+i)%33)/4f64-4f64 }];
+        let offset = if n%2 == 0 { -100000f64 } else { 100000f64 };
+        let shifted = t.create([rows,classes],[for score in table { offset+score }])?;
+        let input = t.indices(dims,ids)?;
+        let targets = t.indices(dims,labels)?;
+        let logits = t.embedding(shifted,input)?;
+        test.equal(t.shape(logits),[..dims,classes]);
+        // Compute ordinary probabilities with small, unshifted scores.
+        // Adding a common offset cannot change the selected probability.
+        let mut expected = list<f64>();
+        let mut loss = 0f64;
+        for i,id in ids {
+            let mut total = 0f64;
+            for col in 0..classes {
+                let score = table[id*classes+col];
+                push(expected,score+offset);
+                total += math.exp64(score);
+            }
+            loss -= math.ln64(math.exp64(table[id*classes+labels[i]])/total);
+        }
+        test.equal(t.data(logits),expected);
+        let error = t.sparse_cross_entropy(logits,targets)?;
+        test.equal(t.shape(error),[]);
+        test.expect(tensor_near(error,[loss/math.real(count)]),"selected class loss");
+        let at = draw(n,19)%count;
+        let mut invalid = t.data(input);
+        invalid[at] = math.real(rows);
+        test.expect(is_err(t.embedding(shifted,t.create(dims,invalid)?)),"past final row");
+        let mut bad = t.data(targets);
+        for value in [-1f64,math.real(labels[at])+0.25f64,math.real(classes)] {
+            bad[at] = value;
+            test.expect(is_err(t.sparse_cross_entropy(logits,t.create(dims,bad)?)),
+                        "invalid label in batch");
+        }
+        test.expect(is_err(t.sparse_cross_entropy(logits,t.indices([1,..dims],labels)?)),
+                    "wrong label rank");
+        test.equal(t.data(input),[for id in ids { math.real(id) }]);
+        ok(())
+    })
+}

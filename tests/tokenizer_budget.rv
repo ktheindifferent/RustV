@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Full-size training check. Run separately from the short contract suite.
+use std tokenizer as tok;
+use std bytes as buf;
+use std test;
+
+fn test_tokenizer_training_work_budget() -> result<unit> {
+    // Every byte in a row is distinct. A pair common to every prefix
+    // occurs exactly once per row. Each merge saves exactly 4096 visits
+    // on the next pass and cannot consume the optional last byte.
+    let long = option_ok_or(buf.from_octets([for i in 0..192 { i }]),"training row")?;
+    let short = long[..191];
+    let mut rows = [..[short;2048],..[long;2048]];
+    // 128*784384 - 4096*(127*128/2) = 67,108,864 visits.
+    let model = tok.train(rows,384,4096)?;
+    test.equal(tok.size(model),384);
+    test.equal(list_len(tok.encode(model,short)?),63);
+    test.equal(list_len(tok.encode(model,long)?),64);
+    test.equal(tok.decode(model,tok.encode(model,long)?)?,long);
+
+    // One extra byte still fits in the input. The same 128 passes
+    // would require 128 more visits than the training budget permits.
+    rows[0] = long;
+    match tok.train(rows,384,4096) {
+        ok(_) { err("accepted training above the work limit") }
+        err(reason) { test.equal(reason,"training work limit exceeded"); ok(()) }
+    }
+}

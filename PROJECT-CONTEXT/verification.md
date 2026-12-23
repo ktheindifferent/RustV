@@ -227,6 +227,14 @@ the shape test distinguish the 16,777,216-element limit from one row
 over it without materializing either shape. The attention test places
 a nonfinite product above the diagonal to check masking before evaluation.
 
+Run `python3 tools/contracts.py stdlib.tokenizer stdlib.tensor stdlib.autodiff --seed 578733 --cases 1024`
+for learned byte pairs, embedding rows, class probabilities and gradients.
+The vocabulary check fills 16 MiB of pieces and changes one by one byte.
+Run `build/rustv1 test tests/tokenizer_budget.rv` separately. It takes
+several minutes to check 67,108,864 token visits and one extra input
+byte. Distinct bytes within each sample keep the reduction per pass
+predictable without reproducing the trainer.
+
 Run `python3 tools/contracts.py stdlib.regex --stage 1 --cases 1024 --seed 678124 --measure-stdlib`
 to compare anchored expressions with reachable prefix lengths in a small
 alphabet. Keep its class tables independent of the engine. The offset

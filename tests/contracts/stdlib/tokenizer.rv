@@ -2,6 +2,8 @@
 use std tokenizer as tok;
 use std encoding;
 use std bytes as buf;
+use std test;
+use std text;
 
 fn test_tokenizer_training() -> result<unit> {
     // The overlapping aa pair counts four times, then consumes two pairs.
@@ -156,4 +158,209 @@ fn test_tokenizer_utf8_splits() -> result<unit> {
         if combined != s { return err("UTF-8 split"); }
         ok(())
     })
+}
+
+// Work on a small corpus and count each candidate by scanning an
+// explicit list of adjacent pairs. Never combine two samples. Resolve
+// ties on the two IDs before assigning the next learned identifier.
+fn tok_learn_reference(list<bytes> samples, int steps, int minimum) -> list<(int,int)> {
+    let mut rows = list<list<int>>();
+    for sample in samples { push(rows,[for i in 0..buf.len(sample) { sample[i] }]); }
+    let mut learned = list<(int,int)>();
+    for rank in 0..steps {
+        let mut pairs = list<(int,int)>();
+        for row in rows {
+            for i in 1..list_len(row) { push(pairs,(row[i-1],row[i])); }
+        }
+        let mut left = MAX_INT;
+        let mut right = MAX_INT;
+        let mut best = minimum;
+        for (a,b) in pairs {
+            let mut frequency = 0;
+            for candidate in pairs { if candidate == (a,b) { frequency += 1; } }
+            if frequency > best || (frequency == best && (a < left || (a == left && b < right))) {
+                best = frequency;
+                left = a;
+                right = b;
+            }
+        }
+        if left == MAX_INT { break; }
+        push(learned,(left,right));
+        for index in 0..list_len(rows) {
+            let input = rows[index];
+            let mut reduced = list<int>();
+            let mut skip = false;
+            for i, id in input {
+                if skip { skip = false; continue; }
+                skip = id == left && list_get(input,i+1) == some(right);
+                push(reduced,if skip { 256+rank } else { id });
+            }
+            rows[index] = reduced;
+        }
+    }
+    learned
+}
+
+fn test_tokenizer_learned_pairs() -> result<unit> {
+    trials(|n| {
+        let width = 1+n%6;
+        let start = if n%2 == 0 { 0 } else { 256-width };
+        let mut rows = list<bytes>();
+        for index in 0..3 {
+            let count = draw(n,index)%15;
+            let symbols = [for i in 0..count { start + draw(n,3+index*16+i)%width }];
+            push(rows,option_ok_or(buf.from_octets(symbols),"training octet")?);
+        }
+        let minimum = 1+draw(n,52)%4;
+        let steps = n%9;
+        let expected = tok_learn_reference(rows,steps,minimum);
+        let model = tok.train(rows,256+steps,minimum)?;
+        test.equal(tok.merges(model),expected);
+        test.equal(tok.size(model),256+list_len(expected));
+        test.equal(tok.vocabulary(expected)?,model);
+        test.equal(tok.train([rows[2],b"",rows[0],rows[1]],256+steps,minimum)?,model);
+        for i,pair in expected {
+            let left = option_ok_or(tok.piece(model,pair.0),"left token")?;
+            let right = option_ok_or(tok.piece(model,pair.1),"right token")?;
+            test.expect(pair.0 < 256+i && pair.1 < 256+i,"forward reference");
+            test.equal(tok.piece(model,256+i),some(buf.concat(left,right)));
+        }
+        for invalid in [tok.size(model),65536,MAX_INT] {
+            test.equal(tok.piece(model,invalid),none());
+            test.expect(is_err(tok.decode(model,[0,invalid,1])),"unknown piece accepted");
+        }
+        ok(())
+    })
+}
+
+fn test_tokenizer_rule_files() -> result<unit> {
+    trials(|n| {
+        let a = n%256;
+        let b = draw(n,0)%256;
+        let c = draw(n,1)%256;
+        let d = draw(n,2)%256;
+        let rules = [(a,b),(256,c),(d,257)];
+        let model = tok.vocabulary(rules)?;
+        // Each rule is two little-endian 16-bit IDs, right then left.
+        let words = option_ok_or(buf.from_octets([b,0,a,0,c,0,0,1,1,1,d,0]),"pair bytes")?;
+        let file = buf.join([b"RVBPE1\r\n",hex"0300000000000000",words],b"");
+        test.equal(tok.write(model),file);
+        let loaded = tok.read(file)?;
+        test.equal(tok.merges(loaded),rules);
+        test.equal(tok.size(loaded),259);
+        test.equal(tok.piece(loaded,258),buf.from_octets([d,a,b,c]));
+        let mut corrupt = file;
+        let at = n%16;
+        corrupt[at] = corrupt[at]^1;
+        let mut forward = file;
+        forward[17] = 1;
+        for bad in [corrupt,forward,file[..draw(n,3)%28],buf.concat(file,b"\0"),
+                    buf.concat(file[..24],file[16..20])] {
+            test.expect(is_err(tok.read(bad)),"invalid dictionary accepted");
+        }
+        test.expect(is_err(tok.vocabulary([(a,b),(256,c),(258,d)])) &&
+                    is_err(tok.vocabulary([(a,b),(256,c),(a,b)])),"invalid rule order");
+        test.equal(tok.write(model),file);
+        ok(())
+    })
+}
+
+fn test_tokenizer_split_recovery() -> result<unit> {
+    trials(|n| {
+        let plain = tok.vocabulary([])?;
+        let value = "é雪🌱\u{10ffff}"+sample_text(n);
+        let raw = encoding.bytes(value);
+        let ids = [for i in 0..buf.len(raw) { raw[i] }];
+        let cut = n%(list_len(ids)+1);
+        let (state,head) = tok.feed(plain,tok.decoder(),ids[..cut])?;
+        let (same,unchanged) = tok.feed(plain,state,[])?;
+        test.equal(unchanged,"");
+        test.equal(state,same);
+        let complete = is_ok(encoding.text(raw[..cut]));
+        test.equal(is_ok(tok.finish(state)),complete);
+        if !complete {
+            test.expect(is_err(tok.feed(plain,state,[65])),"new scalar inside a split character");
+        }
+        test.expect(is_err(tok.feed(plain,state,[MAX_INT])),"unknown ID");
+        let (next,rest) = tok.feed(plain,state,ids[cut..])?;
+        tok.finish(next)?;
+        test.equal(head+rest,value);
+        test.equal(is_ok(tok.finish(state)),complete);
+        let random = sample_bytes(n,n%48);
+        let bytes_as_ids = [for i in 0..buf.len(random) { random[i] }];
+        match encoding.text(random) {
+            ok(valid) { test.equal(tok.decode_text(plain,bytes_as_ids)?,valid); }
+            err(_) { test.expect(is_err(tok.decode_text(plain,bytes_as_ids)),"invalid UTF-8"); }
+        }
+        ok(())
+    })
+}
+
+fn test_tokenizer_input_capacity() -> result<unit> {
+    // Check large buffers once. A two-byte character at the end of the
+    // input distinguishes the byte budget from a count of characters.
+    let base = tok.vocabulary([])?;
+    let s = text.repeat("é",524288);
+    let data = encoding.bytes(s);
+    let ids = tok.encode_text(base,s)?;
+    test.equal(list_len(ids),1048576);
+    test.equal((ids[0],ids[1048575]),(195,169));
+    test.expect(tok.decode(base,ids)? == data,"maximum ID count");
+    let too_long = buf.concat(data,b"x");
+    test.expect(is_err(tok.encode(base,too_long)) && is_err(tok.spans(base,too_long)) &&
+                is_err(tok.encode_text(base,s+"x")) && is_err(tok.decode(base,[..ids,0])),
+                "one extra byte or ID");
+    test.equal(tok.train([data],256,1)?,base);
+    test.expect(is_err(tok.train([data,b"x"],256,1)),"combined training byte limit");
+    test.equal(tok.train([b"";65536],65536,1)?,base);
+    test.expect(is_err(tok.train([b"";65537],256,1)),"one extra sample");
+    ok(())
+}
+
+fn test_tokenizer_output_capacity() -> result<unit> {
+    let mut rules = [(0,0)];
+    for i in 0..11 { push(rules,(256+i,256+i)); }
+    let model = tok.vocabulary(rules)?;
+    let ids = [267;4096];
+    let data = tok.decode(model,ids)?;
+    test.equal(buf.len(data),16777216);
+    test.equal((data[0],data[16777215]),(0,0));
+    test.expect(is_err(tok.decode(model,[..ids,0])) && is_err(tok.decode_text(model,[0,..ids])),
+                "one byte beyond the decoded output limit");
+    // Two-byte pieces suffice to fill every available identifier.
+    let pairs = [for i in 0..65280 { (i/256,i%256) }];
+    let full = tok.vocabulary(pairs)?;
+    test.equal(tok.size(full),65536);
+    test.equal(tok.piece(full,65535),some(hex"feff"));
+    test.equal(tok.piece(full,65536),none());
+    test.equal(tok.encode(full,hex"feff")?,[65535]);
+    test.expect(is_err(tok.vocabulary([..pairs,(255,0)])),"identifier beyond 16 bits");
+    ok(())
+}
+
+fn test_tokenizer_vocabulary_capacity() -> result<unit> {
+    // Include the base alphabet and 128 runs of lengths 2,4,...,2048.
+    // Together these occupy 256 + 128*4094 = 524288 bytes.
+    let mut rules = list<(int,int)>();
+    for byte in 0..128 {
+        let mut id = byte;
+        for _ in 0..11 {
+            push(rules,(id,id));
+            id = 255+list_len(rules);
+        }
+    }
+    // 3968 distinct 4096-byte pieces fill the remaining space exactly.
+    // Only the first 64 runs participate in these pairs.
+    for i in 0..3968 { push(rules,(266+11*(i/64),266+11*(i%64))); }
+    let model = tok.vocabulary(rules)?;
+    test.equal(tok.size(model),5632);
+    let last = option_ok_or(tok.piece(model,5631),"last piece")?;
+    test.equal(buf.len(last),4096);
+    test.equal((last[0],last[2047],last[2048],last[4095]),(61,61,63,63));
+    // Increase one unused 2048-byte run by one byte. The individual
+    // length and ID limits still hold, only the combined size changes.
+    rules[128*11-1] = (266,127);
+    test.expect(is_err(tok.vocabulary(rules)),"vocabulary larger than 16 MiB");
+    test.equal(tok.merges(model)[128*11-1],(1662,1662));
+    ok(())
 }
