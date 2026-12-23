@@ -358,6 +358,8 @@ RASTER_SOURCES := core/raster.rv core/raster_resize.rv core/raster_format.rv cor
 	core/raster_jpeg_pixels.rv core/raster_jpeg_write.rv core/raster_tiff.rv core/raster_tiff_layout.rv \
 	core/raster_lzw.rv core/raster_tiff_write.rv core/raster_webp.rv core/raster_webp_prefix.rv \
 	core/raster_webp_lossless.rv core/raster_webp_transform.rv core/raster_webp_codes.rv core/raster_webp_write.rv \
+	core/raster_vp8.rv core/raster_vp8_modes.rv core/raster_vp8_tables.rv core/raster_vp8_frame.rv \
+	core/raster_vp8_predict.rv core/raster_vp8_transform.rv core/raster_vp8_filter.rv core/raster_vp8_pixels.rv \
 	core/inflate.rv core/deflate.rv
 build/raster.rs: $(RASTER_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(RASTER_SOURCES))

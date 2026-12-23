@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// VP8 deblocking (RFC 6386 section 15). Process vertical edges first
+// within each macroblock. Adjacent edges may use the modified samples.
+use native;
+use std math;
+
+fn _vp_dist(i64 a, i64 b) -> int {
+    math.i64_bits(if a >= b { a - b } else { b - a })
+}
+
+fn _vp_signed(i64 a) -> i64 {
+    if a > 127i64 { return 127i64; }
+    if a < -128i64 { return -128i64; }
+    a
+}
+
+fn _vp_sample(native.View data, int at) -> i64 { math.i64_from_bits(native.u8(data, at)) }
+
+fn _vp_edge(native.Buffer plane, int at, int step, int limit, int interior, int hev,
+            bool simple, bool outer) {
+    let data = native.view(plane);
+    let p = _vp_sample(data, at - step);
+    let q = _vp_sample(data, at);
+    let pp = _vp_sample(data, at - 2 * step);
+    let qq = _vp_sample(data, at + step);
+    if 2 * _vp_dist(p, q) + _vp_dist(pp, qq) / 2 > limit { return; }
+    if !simple {
+        let p2 = _vp_sample(data, at - 3 * step);
+        let q2 = _vp_sample(data, at + 2 * step);
+        if _vp_dist(p, pp) > interior || _vp_dist(q, qq) > interior ||
+           _vp_dist(pp, p2) > interior || _vp_dist(qq, q2) > interior ||
+           _vp_dist(p2, _vp_sample(data, at - 4 * step)) > interior ||
+           _vp_dist(q2, _vp_sample(data, at + 3 * step)) > interior { return; }
+    }
+    let narrow = simple || _vp_dist(p, pp) > hev || _vp_dist(q, qq) > hev;
+    let correction = if narrow || outer { _vp_signed(pp - qq) } else { 0i64 };
+    let delta = _vp_signed(correction + 3i64 * (q - p));
+    if outer && !narrow {
+        for i in 0..3 {
+            let weight = math.i64_from_bits(27 - 9 * i);
+            let change = (weight * delta + 63i64) >> 7;
+            let left = at - step * (i + 1);
+            let right = at + step * i;
+            native.put_u8(plane, left, _vp_clip(_vp_sample(data, left) + change, 255));
+            native.put_u8(plane, right, _vp_clip(_vp_sample(data, right) - change, 255));
+        }
+    } else {
+        let dec = _vp_signed(delta + 4i64) >> 3;
+        let inc = _vp_signed(delta + 3i64) >> 3;
+        native.put_u8(plane, at - step, _vp_clip(p + inc, 255));
+        native.put_u8(plane, at, _vp_clip(q - dec, 255));
+        if !narrow {
+            let half = (dec + 1i64) >> 1;
+            native.put_u8(plane, at - 2 * step, _vp_clip(pp + half, 255));
+            native.put_u8(plane, at + step, _vp_clip(qq - half, 255));
+        }
+    }
+}
+
+fn _vp_interior(int level, int sharpness) -> int {
+    if sharpness == 0 { return level; }
+    let shifted = level >> (if sharpness > 4 { 2 } else { 1 });
+    if shifted == 0 { return 1; }
+    if shifted > 9 - sharpness { 9 - sharpness } else { shifted }
+}
+
+fn _vp_filter(native.Buffer plane, int side, int cols, int rows, _VpHeader header, native.View flags) {
+    let stride = cols * side;
+    for row in 0..rows {
+        for col in 0..cols {
+            let index = 2 * (row * cols + col);
+            let level = native.u8(flags, index);
+            if level == 0 { continue; }
+            let edges = if native.u8(flags, index + 1) != 0 { side / 4 } else { 1 };
+            let interior = _vp_interior(level, header.sharpness);
+            let hev = if level >= 40 { 2 } else if level >= 15 { 1 } else { 0 };
+            let start = (row * stride + col) * side;
+            for direction in 0..2 {
+                let step = if direction == 0 { 1 } else { stride };
+                let along = if direction == 0 { stride } else { 1 };
+                let first = if direction == 0 { col == 0 } else { row == 0 };
+                for edge in 0..edges {
+                    if first && edge == 0 { continue; }
+                    let limit = 2 * level + interior + (if edge == 0 { 4 } else { 0 });
+                    for i in 0..side {
+                        let pos = start + edge * 4 * step + i * along;
+                        _vp_edge(plane, pos, step, limit, interior, hev, header.simple, edge == 0);
+                    }
+                }
+            }
+        }
+    }
+}

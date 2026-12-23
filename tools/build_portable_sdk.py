@@ -175,6 +175,8 @@ def generate_graphics(generated, translate):
               "raster_jpeg_pixels", "raster_jpeg_write", "raster_tiff", "raster_tiff_layout",
               "raster_lzw", "raster_tiff_write", "raster_webp", "raster_webp_prefix",
               "raster_webp_lossless", "raster_webp_transform", "raster_webp_codes", "raster_webp_write",
+              "raster_vp8", "raster_vp8_modes", "raster_vp8_tables", "raster_vp8_frame",
+              "raster_vp8_predict", "raster_vp8_transform", "raster_vp8_filter", "raster_vp8_pixels",
               "inflate", "deflate")
     translate("raster", [ROOT / "core" / (name + ".rv") for name in raster], "emit-sync", "--inline")
     qr = ("qr", "qr_data", "qr_ecc", "qr_grid", "qr_repair", "qr_decode",

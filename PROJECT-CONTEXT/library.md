@@ -1010,6 +1010,8 @@ The native, compiled web and playground paths share `core/raster.rv`. Borrow RGB
 
 `core/raster_webp.rv` handles lossless WebP. Lossless WebP shares canonical prefix tables with DEFLATE. The [bitstream specification](https://www.rfc-editor.org/rfc/rfc9649.html#section-3) uses zero bits for single-symbol trees. The writer subtracts green before left prediction and measures pixel runs twice to bound memory. Run `python3 tools/contracts.py stdlib.raster_webp`.
 
+`core/raster_vp8.rv` handles lossy WebP. The VP8 reader follows [RFC 6386](https://www.rfc-editor.org/rfc/rfc6386.html). Filter reconstructed planes before centered chroma interpolation. Decode the optional ALPH chunk before color, using the RGBA buffer for VP8L scratch. The separate graphics lock still needs `image-webp` 0.2.4. Run `python3 tools/contracts.py stdlib.raster_vp8`.
+
 ## Cryptography
 
 `stdlib/modules/crypto.rs` calls the AWS-LC provider already used by native TLS. `crypto.seal` asks the provider to generate the nonce. The ciphertext with its appended tag works with `crypto.open` and the existing `encoding.open_aes256_gcm` spelling. `python3 tests/crypto.py` runs fixed independent test inputs on each compiler stage and optionally checks fresh output with the Python `cryptography` package. Keep secrets out of examples, logs and fixtures.

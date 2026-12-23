@@ -46,7 +46,7 @@ The following formats also work on native, web and playground targets.
 | `gif` | Decode the first frame on the logical canvas. Write one frame. Fully transparent pixels share one palette entry and all other pixels are opaque. More than 256 colors require palette reduction. |
 | `jpg`, `jpeg` | Read eight-bit Huffman-coded sequential and progressive frames. Write a baseline JPEG at quality 75 with full color sampling. JPEG discards alpha. |
 | `tif`, `tiff` | Read the first page with orientation. Classic TIFF and BigTIFF support unsigned samples, tiled and planar data, PackBits, LZW and Deflate. JPEG strips and tiles use the same RustV decoder as standalone files. Write one uncompressed RGBA strip with straight alpha. |
-| `webp` | Read and write lossless WebP (VP8L) including the RGB underneath transparent pixels. Lossy VP8 input still requires the native SDK. |
+| `webp` | Read VP8 and VP8L, including the first frame of animations on a transparent canvas. Write lossless WebP (VP8L) preserving the RGB underneath transparent pixels. |
 
 ### `raster.decode`
 

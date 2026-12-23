@@ -52,6 +52,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.raster_jpeg": ("raster",),
     "stdlib.raster_tiff": ("raster",),
     "stdlib.raster_webp": ("raster",),
+    "stdlib.raster_vp8": ("raster",),
     "stdlib.raster_png": ("raster",),
     "stdlib.raster_qoi": ("raster",),
     "stdlib.recurrent": ("autodiff",),

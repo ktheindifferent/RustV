@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// VP8 inverse transforms (RFC 6386 section 14). Each pass writes its
+// four outputs in place. The luma DC transform has a different rounding
+// constant from the transform used to add the per-pixel residuals.
+use native;
+use std math;
+
+fn _vp_walsh(native.Buffer block) {
+    let data = native.view(block);
+    for pass in 0..2 {
+        let step = if pass == 0 { 16 } else { 4 };
+        for k in 0..4 {
+            let base = if pass == 0 { 4 * k } else { 16 * k };
+            let a = native.i32(data, base);
+            let b = native.i32(data, base + step);
+            let c = native.i32(data, base + step * 2);
+            let d = native.i32(data, base + step * 3);
+            let values = array[a + b + c + d, a + b - c - d, a - b - c + d, a - b + c - d];
+            for j in 0..4 {
+                let val = values[j];
+                native.put_i32(block, base + j * step, if pass == 0 { val } else { (val + 3i64) >> 3 });
+            }
+        }
+    }
+}
+
+fn _vp_add(native.Buffer plane, int at, int stride, native.Buffer block) {
+    let data = native.view(block);
+    let predictions = native.view(plane);
+    for pass in 0..2 {
+        let step = if pass == 0 { 16 } else { 4 };
+        for k in 0..4 {
+            let base = if pass == 0 { 4 * k } else { 16 * k };
+            let a = native.i32(data, base);
+            let b = native.i32(data, base + step);
+            let c = native.i32(data, base + step * 2);
+            let d = native.i32(data, base + step * 3);
+            let odd = ((b * 35468i64) >> 16) - d - ((d * 20091i64) >> 16);
+            let even = b + ((b * 20091i64) >> 16) + ((d * 35468i64) >> 16);
+            let values = array[a + c + even, a - c + odd, a - c - odd, a + c - even];
+            for j in 0..4 {
+                if pass == 0 {
+                    native.put_i32(block, base + j * step, values[j]);
+                } else {
+                    let pos = at + k * stride + j;
+                    let residual = (values[j] + 4i64) >> 3;
+                    let prediction = math.i64_from_bits(native.u8(predictions, pos));
+                    native.put_u8(plane, pos, _vp_clip(prediction + residual, 255));
+                }
+            }
+        }
+    }
+}

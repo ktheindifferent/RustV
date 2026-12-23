@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Reconstruct each macroblock in Y, U, V order. Keep the unfiltered
+// planes for prediction until the last macroblock has been decoded.
+use native;
+use std math;
+
+fn _vp_channel(native.View data, native.Buffer cursor, native.Buffer work, native.Buffer plane,
+               _VpModes modes, int channel, int cols, int bx, int by) -> bool {
+    let luma = channel == 0;
+    let side = if luma { 16 } else { 8 };
+    let stride = cols * side;
+    let top = 4096 + 16 * bx;
+    let refs = if luma { 4 } else { 6 + 2 * channel };
+    let mode = if luma { modes.y } else { modes.uv };
+    let segment = 3640 + modes.segment * 16;
+    let q = if luma { segment } else { segment + 8 };
+    let kind = if !luma { 2 } else if mode == 4 { 3 } else { 0 };
+    let dc = native.region(work, 3800, 64);
+    let block = native.region(work, 3904, 64);
+    let mut used = false;
+    if kind == 0 {
+        // Only macroblocks carrying a Y2 block advance its context.
+        used = _vp_coefficients(data, cursor, work, dc, 1, q + 4, modes.skip, top + 12, 3732);
+        if used { _vp_walsh(dc); }
+    }
+    if mode != 4 { _vp_block(plane, stride, bx * side, by * side, side, mode); }
+    for row in 0..(side / 4) {
+        for col in 0..(side / 4) {
+            let index = row * 4 + col;
+            let x = bx * side + col * 4;
+            let y = by * side + row * 4;
+            if mode == 4 {
+                _vp_predict(plane, stride, x, y, native.u8(native.view(work), 3704 + index));
+            }
+            let residual = _vp_coefficients(data, cursor, work, block, kind, q, modes.skip,
+                                      top + refs + col, 3720 + refs + row);
+            if residual { used = true; }
+            if kind == 0 { native.put_i32(block, 0, native.i32(native.view(dc), 4 * index)); }
+            if residual || native.i32(native.view(block), 0) != 0i64 {
+                _vp_add(plane, y * stride + x, stride, block);
+            }
+        }
+    }
+    used
+}
+
+fn _vp_level(native.View p, _VpHeader header, _VpModes modes) -> int {
+    let level = native.u16(p, 3640 + modes.segment * 16 + 12);
+    let delta = if modes.y == 4 { header.reference + header.intra } else { header.reference };
+    _vp_clip(math.i64_from_bits(level) + delta, 63)
+}
+
+fn _vp_frame(native.View data, int width, int height, native.Buffer out) -> result<int> {
+    let cols = (width + 15) / 16;
+    let rows = (height + 15) / 16;
+    let count = cols * rows;
+    let workspace = 4096 + 16 * cols;
+    storage(workspace + count * 386, |mem| {
+        let work = native.region(mem, 0, workspace);
+        let header = _vp_header(data, work)?;
+        let flags = native.region(mem, workspace, count * 2);
+        let base = workspace + count * 2;
+        let y = native.region(mem, base, count * 256);
+        let u = native.region(mem, base + count * 256, count * 64);
+        let v = native.region(mem, base + count * 320, count * 64);
+        for by in 0..rows {
+            native.fill_u8(work, 3720, 16, 0);
+            let cursor = _vp_cursor(work, 1 + by % header.parts);
+            for bx in 0..cols {
+                let modes = _vp_modes(data, work, header, 4096 + 16 * bx);
+                if !_vp_valid(_vp_cursor(work, 0)) { return err("short VP8 mode partition"); }
+                let y_used = _vp_channel(data, cursor, work, y, modes, 0, cols, bx, by);
+                let u_used = _vp_channel(data, cursor, work, u, modes, 1, cols, bx, by);
+                let v_used = _vp_channel(data, cursor, work, v, modes, 2, cols, bx, by);
+                if !_vp_valid(cursor) { return err("short VP8 residual partition"); }
+                let index = 2 * (by * cols + bx);
+                let inner = modes.y == 4 || y_used || u_used || v_used;
+                native.put_u8(flags, index, _vp_level(native.view(work), header, modes));
+                native.put_u8(flags, index + 1, if inner { 1 } else { 0 });
+            }
+        }
+        if header.level != 0 {
+            _vp_filter(y, 16, cols, rows, header, native.view(flags));
+            if !header.simple {
+                _vp_filter(u, 8, cols, rows, header, native.view(flags));
+                _vp_filter(v, 8, cols, rows, header, native.view(flags));
+            }
+        }
+        _vp_paint(width, height, cols * 16, native.view(y), native.view(u), native.view(v), out);
+        ok(0)
+    })
+}

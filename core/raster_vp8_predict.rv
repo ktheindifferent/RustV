@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Spatial predictors for VP8 key frames (RFC 6386 section 12).
+use native;
+
+fn _vp_motion(int left, int up, int corner) -> int {
+    let sum = left + up;
+    if sum < corner { return 0; }
+    if sum > corner + 255 { return 255; }
+    sum - corner
+}
+
+fn _vp_block(native.Buffer plane, int stride, int x, int y, int size, int mode) {
+    let samples = native.view(plane);
+    let at = y * stride + x;
+    let mut average = 128;
+    if mode == 0 {
+        let mut sum = 0;
+        let mut count = 0;
+        if y > 0 {
+            for i in 0..size { sum += native.u8(samples, at - stride + i); }
+            count += size;
+        }
+        if x > 0 {
+            for i in 0..size { sum += native.u8(samples, at - 1 + i * stride); }
+            count += size;
+        }
+        if count != 0 { average = (sum + count / 2) / count; }
+    }
+    let corner = if y == 0 { 127 } else if x == 0 { 129 } else { native.u8(samples, at - stride - 1) };
+    for row in 0..size {
+        let dest = at + row * stride;
+        let left = if x == 0 { 129 } else { native.u8(samples, dest - 1) };
+        if mode == 0 || mode == 2 {
+            native.fill_u8(plane, dest, size, if mode == 0 { average } else { left });
+        } else if mode == 1 {
+            if y == 0 { native.fill_u8(plane, dest, size, 127); }
+            else { native.copy(plane, dest, samples, at - stride, size); }
+        } else {
+            for col in 0..size {
+                let up = if y == 0 { 127 } else { native.u8(samples, at - stride + col) };
+                native.put_u8(plane, dest + col, _vp_motion(left, up, corner));
+            }
+        }
+    }
+}
+
+// Lay out the reference samples around the corner at index 8.
+// Decreasing indices walk down the left edge. Increasing indices walk
+// right across the top edge and extend into the next block.
+fn _vp_predict(native.Buffer plane, int stride, int x, int y, int mode) {
+    let samples = native.view(plane);
+    let at = y * stride + x;
+    let mut edge = array[127; 18];
+    let mut sum = 4;
+    if y > 0 { edge[8] = if x == 0 { 129 } else { native.u8(samples, at - stride - 1) }; }
+    for i in 0..4 {
+        edge[7 - i] = if x == 0 { 129 } else { native.u8(samples, at + i * stride - 1) };
+        if y > 0 { edge[9 + i] = native.u8(samples, at - stride + i); }
+        sum += edge[7 - i] + edge[9 + i];
+    }
+    // At the right edge of the macroblock, the next macroblock has
+    // not been decoded yet. Reuse the four samples just above it.
+    let upper = if x % 16 == 12 { y - y % 16 } else { y };
+    if upper > 0 {
+        for i in 0..4 {
+            let col = if x + 4 == stride { stride - 1 } else { x + 4 + i };
+            edge[13 + i] = native.u8(samples, (upper - 1) * stride + col);
+        }
+    }
+    edge[3] = edge[4];
+    edge[17] = edge[16];
+    let mut smooth = array[0; 18];
+    let mut half = array[0; 18];
+    for i in 4..17 {
+        smooth[i] = (edge[i - 1] + 2 * edge[i] + edge[i + 1] + 2) >> 2;
+        half[i] = (edge[i] + edge[i + 1] + 1) >> 1;
+    }
+    for row in 0..4 {
+        for col in 0..4 {
+            let mut pixel = sum >> 3;
+            if mode == 1 { pixel = _vp_motion(edge[7 - row], edge[9 + col], edge[8]); }
+            else if mode == 2 { pixel = smooth[9 + col]; }
+            else if mode == 3 { pixel = smooth[7 - row]; }
+            else if mode == 4 { pixel = smooth[10 + row + col]; }
+            else if mode == 5 { pixel = smooth[8 + col - row]; }
+            else if mode == 6 || mode == 8 {
+                // Vertical-right and horizontal-down are transposes.
+                let step = if mode == 6 { 3 + 2 * col - row } else { 3 + 2 * row - col };
+                if step >= 3 && step % 2 == 1 {
+                    let n = (step - 3) / 2;
+                    pixel = if mode == 6 { half[8 + n] } else { half[7 - n] };
+                } else {
+                    let n = if step < 3 { 6 + step } else { 7 + step / 2 };
+                    pixel = if mode == 6 { smooth[n] } else { smooth[16 - n] };
+                }
+            } else if mode == 7 {
+                let n = col + row / 2;
+                if n == 4 { pixel = smooth[12 + row]; }
+                else if row % 2 == 0 { pixel = half[9 + n]; }
+                else { pixel = smooth[10 + n]; }
+            } else if mode == 9 {
+                let n = row + col / 2;
+                if n >= 3 { pixel = edge[4]; }
+                else if col % 2 == 0 { pixel = half[6 - n]; }
+                else { pixel = smooth[6 - n]; }
+            }
+            native.put_u8(plane, at + row * stride + col, pixel);
+        }
+    }
+}

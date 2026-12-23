@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// WebP lossy images carry transparency separately. Decode ALPH first
+// so the lossless reader can borrow the entire destination as scratch.
+use native;
+use std math;
+
+fn _vp_alpha(native.View data, _Webp frame, native.Buffer out) -> result<unit> {
+    let w = frame.width;
+    let h = frame.height;
+    if frame.alphas == 0 {
+        native.fill_u8(out, 0, 4 * w * h, 255);
+        return ok(());
+    }
+    let part = native.slice(data, frame.alpha, frame.alphas);
+    let flags = native.u8(part, 0);
+    let method = flags & 3;
+    let filter = (flags >> 2) & 3;
+    if method > 1 || flags >= 32 { return err("invalid WebP alpha header"); }
+    if method == 0 {
+        if native.length(part) != 1 + w * h { return err("wrong WebP alpha size"); }
+    } else {
+        _wl_unpack(part, 8, w, h, out)?;
+    }
+    let samples = native.view(out);
+    for row in 0..h {
+        for col in 0..w {
+            let i = row * w + col;
+            let at = 4 * i + 3;
+            let sample = if method == 0 { native.u8(part, i + 1) } else { (native.u32(samples, i * 4) >> 8) & 255 };
+            let mut predictor = 0;
+            if filter != 0 && i > 0 {
+                if row == 0 || (col > 0 && filter == 1) {
+                    predictor = native.u8(samples, at - 4);
+                } else if col == 0 || filter == 2 {
+                    predictor = native.u8(samples, at - 4 * w);
+                } else {
+                    predictor = _vp_motion(native.u8(samples, at - 4), native.u8(samples, at - 4 * w),
+                                           native.u8(samples, at - 4 * w - 4));
+                }
+            }
+            native.put_u8(out, at, (sample + predictor) & 255);
+        }
+    }
+    ok(())
+}
+
+// Center the chroma samples between the luma samples on both axes.
+// Clamp the interpolation to the visible frame, excluding block padding.
+fn _vp_neighbor(int pixel, int size) -> int {
+    if pixel == 0 || (pixel + 1 == size && pixel % 2 == 1) { return pixel / 2; }
+    if pixel % 2 == 0 { pixel / 2 - 1 } else { pixel / 2 + 1 }
+}
+
+fn _vp_chroma(native.View data, int a, int b, int x, int z) -> int {
+    let first = native.u8(data, a + x) * 3 + native.u8(data, a + z);
+    let second = native.u8(data, b + x) * 3 + native.u8(data, b + z);
+    (3 * first + second + 8) >> 4
+}
+
+fn _vp_color(int value, int factor) -> i64 { math.i64_from_bits((value * factor) >> 8) }
+
+fn _vp_paint(int w, int h, int stride, native.View y, native.View u, native.View v, native.Buffer out) {
+    for row in 0..h {
+        let a = (row / 2) * (stride / 2);
+        let b = _vp_neighbor(row, h) * (stride / 2);
+        for col in 0..w {
+            let x = col / 2;
+            let z = _vp_neighbor(col, w);
+            let luma = _vp_color(native.u8(y, row * stride + col), 19077);
+            let blue = _vp_chroma(u, a, b, x, z);
+            let red = _vp_chroma(v, a, b, x, z);
+            let r = luma + _vp_color(red, 26149) - 14234i64;
+            let g = luma - _vp_color(blue, 6419) - _vp_color(red, 13320) + 8708i64;
+            let color = luma + _vp_color(blue, 33050) - 17685i64;
+            let index = 4 * (row * w + col);
+            native.put_u8(out, index, _vp_clip(r >> 6, 255));
+            native.put_u8(out, index + 1, _vp_clip(g >> 6, 255));
+            native.put_u8(out, index + 2, _vp_clip(color >> 6, 255));
+        }
+    }
+}

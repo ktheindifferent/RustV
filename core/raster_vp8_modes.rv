@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Key-frame prediction modes and residual tokens (RFC 6386 sections 11
+// and 13). Above and left context slots hold four prediction modes,
+// then four Y, two U, two V and one Y2 nonzero flag.
+use native;
+use std math;
+
+copy struct _VpModes(int segment, bool skip, int y, int uv);
+
+fn _vp_submode(native.View data, native.Buffer cursor, native.View p, int base) -> int {
+    if _vp_bit(data, cursor, native.u8(p, base)) == 0 { return 0; }
+    if _vp_bit(data, cursor, native.u8(p, base + 1)) == 0 { return 1; }
+    if _vp_bit(data, cursor, native.u8(p, base + 2)) == 0 { return 2; }
+    if _vp_bit(data, cursor, native.u8(p, base + 3)) == 0 {
+        if _vp_bit(data, cursor, native.u8(p, base + 4)) == 0 { return 3; }
+        return 5 + _vp_bit(data, cursor, native.u8(p, base + 5));
+    }
+    if _vp_bit(data, cursor, native.u8(p, base + 6)) == 0 { return 4; }
+    if _vp_bit(data, cursor, native.u8(p, base + 7)) == 0 { return 7; }
+    8 + _vp_bit(data, cursor, native.u8(p, base + 8))
+}
+
+fn _vp_modes(native.View data, native.Buffer work, _VpHeader header, int top) -> _VpModes {
+    let c = _vp_cursor(work, 0);
+    let p = native.view(work);
+    let mut segment = 0;
+    if header.segments {
+        let side = _vp_bit(data, c, native.u8(p, 3620));
+        segment = 2 * side + _vp_bit(data, c, native.u8(p, 3621 + side));
+    }
+    let skip = header.skip != 256 && _vp_bit(data, c, header.skip) == 1;
+    let mut mode = 4;
+    if _vp_bit(data, c, 145) != 0 {
+        let pair = _vp_bit(data, c, 156);
+        mode = 2 * pair + _vp_bit(data, c, if pair == 0 { 163 } else { 128 });
+        let contexts = array[0, 2, 3, 1];
+        native.fill_u8(work, top, 4, contexts[mode]);
+        native.fill_u8(work, 3720, 4, contexts[mode]);
+    } else {
+        for y in 0..4 {
+            for x in 0..4 {
+                let a = native.u8(p, top + x);
+                let b = native.u8(p, 3720 + y);
+                let prediction = _vp_submode(data, c, p, 9 * (10 * a + b));
+                native.put_u8(work, 3704 + 4 * y + x, prediction);
+                native.put_u8(work, top + x, prediction);
+                native.put_u8(work, 3720 + y, prediction);
+            }
+        }
+    }
+    let mut uv = 0;
+    if _vp_bit(data, c, 142) != 0 {
+        uv = 1;
+        if _vp_bit(data, c, 114) != 0 { uv = 2 + _vp_bit(data, c, 183); }
+    }
+    _VpModes(segment, skip, mode, uv)
+}
+
+fn _vp_magnitude(native.View data, native.Buffer cursor, native.View p, int at) -> int {
+    if _vp_bit(data, cursor, native.u8(p, at + 2)) == 0 { return 1; }
+    if _vp_bit(data, cursor, native.u8(p, at + 3)) == 0 {
+        if _vp_bit(data, cursor, native.u8(p, at + 4)) == 0 { return 2; }
+        return 3 + _vp_bit(data, cursor, native.u8(p, at + 5));
+    }
+    let mut category = 0;
+    if _vp_bit(data, cursor, native.u8(p, at + 6)) == 0 {
+        category = _vp_bit(data, cursor, native.u8(p, at + 7));
+    } else {
+        let side = _vp_bit(data, cursor, native.u8(p, at + 8));
+        category = 2 + 2 * side + _vp_bit(data, cursor, native.u8(p, at + 9 + side));
+    }
+    let extra = array[159, 165,145, 173,148,140, 176,155,140,135, 180,157,141,134,130,
+                      254,254,243,230,196,177,153,140,133,130,129];
+    let starts = array[0,1,3,6,10,15,26];
+    let bases = array[5,7,11,19,35,67];
+    let mut value = 0;
+    for i in starts[category]..starts[category + 1] {
+        value = value * 2 + _vp_bit(data, cursor, extra[i]);
+    }
+    bases[category] + value
+}
+
+fn _vp_coefficients(native.View data, native.Buffer cursor, native.Buffer work,
+                    native.Buffer block, int kind, int q, bool skip, int above, int left) -> bool {
+    native.fill_u8(block, 0, 64, 0);
+    let p = native.view(work);
+    let mut context = native.u8(p, above) + native.u8(p, left);
+    let mut used = 0;
+    if !skip {
+        let order = array[0,1,4,8,5,2,3,6,9,12,13,10,7,11,14,15];
+        let bands = array[0,1,2,3,6,4,5,6,6,6,6,6,6,6,6,7];
+        let first = if kind == 0 { 1 } else { 0 };
+        let mut zero = false;
+        for i in first..16 {
+            let at = 1956 + ((kind * 8 + bands[i]) * 3 + context) * 11;
+            if !zero && _vp_bit(data, cursor, native.u8(p, at)) == 0 { break; }
+            zero = _vp_bit(data, cursor, native.u8(p, at + 1)) == 0;
+            if zero {
+                context = 0;
+            } else {
+                let value = _vp_magnitude(data, cursor, p, at);
+                let factor = native.u16(p, if i == 0 { q } else { q + 2 });
+                let sample = math.i64_from_bits(value * factor);
+                let negative = _vp_bit(data, cursor, 128) != 0;
+                native.put_i32(block, 4 * order[i], if negative { 0i64 - sample } else { sample });
+                context = if value == 1 { 1 } else { 2 };
+                used = 1;
+            }
+        }
+    }
+    native.put_u8(work, above, used);
+    native.put_u8(work, left, used);
+    used != 0
+}
