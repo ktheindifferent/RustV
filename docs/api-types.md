@@ -470,6 +470,30 @@ A bounded rolling sample window with a running sum.
 
 Window statistics with `int count`, `int minimum`, `int maximum`, `int mean` and `int median`. The mean and median round to the nearest integer, with ties rounded up.
 
+### `sensors.Precision`
+
+Choose `Low`, `Medium` or `High` when planning a single SHT3x or SHT4x reading.
+
+### `sensors.Plan`
+
+Send the commands in `list<bytes> writes` in order. Wait `int wait_us` microseconds. If the `bytes select` register pointer is present, send it before the burst read of `int size` bytes.
+
+### `sensors.Climate`
+
+A checked reading with `f64 celsius` and relative humidity in percent as `f64 humidity`.
+
+### `sensors.Probe`
+
+A 1-Wire thermometer returns `f64 celsius`, the resolution in `int bits` and signed alarm thresholds `f64 low` and `f64 high` in degrees Celsius.
+
+### `sensors.Calibration`
+
+Opaque factory coefficients from a particular BMP280 or BME280. Keep these with the device that supplied them.
+
+### `sensors.Environment`
+
+A compensated temperature `f64 celsius` with `option<f64> pascals` for pressure and `option<f64> humidity` in percent. Skipped channels have no value.
+
 ### `wire.Format`
 
 Use `wire.Format::Cobs` for zero-delimited packets or `wire.Format::Slip` for SLIP with an END marker.

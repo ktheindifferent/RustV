@@ -57,7 +57,16 @@ from the client session so both run on all targets. MQTT protocol errors
 invalidate the stream. Keep outgoing identifiers until the final receipt.
 Incoming QoS 2 publications wait for PUBREL to prevent duplicate delivery.
 
-Run `build/rustv1 test tests/contracts/stdlib/{devices,wire,mqtt}.rv`.
+`core/sensors.rv` separates I²C command plans from checked reply decoding.
+SHT3x and SHT4x share framing but use different humidity scaling. The
+1-Wire CRC processes the low bit first. The 280-series compensation curves
+share the signed, truncated fine temperature. Keep the register order
+and packed signed humidity fields covered by the reference and generated
+tests. `examples/iot/climate_log.rv` validates an entire capture before
+opening its CSV destination, so a damaged reading cannot replace a report.
+The example uses SLIP with no added packet CRC because each word has its own.
+
+Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/{devices,sensors,wire,mqtt}.rv`.
 Coverage includes repeated wraps, serial split points, damaged frame
 recovery, packet lengths and both directions of a persistent QoS 2 session.
 For interoperability, run a loopback Mosquitto broker on a spare port and

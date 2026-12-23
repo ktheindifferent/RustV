@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Byte-oriented sensor protocols. The caller owns the bus, timeout and
+// capture. No decoder reads past a transaction or accepts a partial frame.
+use std bytes as buf;
+use std math;
+
+copy enum Precision { Low, Medium, High }
+
+// Each write is a separate I2C transaction. After waiting, select the
+// first data register if needed, then read size bytes in one transfer.
+eq struct Plan(list<bytes> writes, int wait_us, bytes select, int size);
+copy struct Climate(f64 celsius, f64 humidity);
+copy struct Probe(f64 celsius, int bits, f64 low, f64 high);
+
+fn sensirion_crc(bytes data) -> int {
+    let mut state = 255;
+    for i in 0..buf.len(data) {
+        state = state ^ byte_at(data, i);
+        for _ in 0..8 {
+            let feedback = if state & 128 != 0 { 0x31 } else { 0 };
+            state = ((state << 1) & 255) ^ feedback;
+        }
+    }
+    state
+}
+
+fn _word(bytes data, int offset) -> int {
+    byte_at(data, offset) * 256 + byte_at(data, offset + 1)
+}
+
+fn _fields(bytes response) -> result<(int, int)> {
+    if buf.len(response) != 6 { return err("expected two sensor words with CRC bytes"); }
+    if sensirion_crc(response[0..2]) != byte_at(response, 2) { return err("first word CRC mismatch"); }
+    if sensirion_crc(response[3..5]) != byte_at(response, 5) { return err("second word CRC mismatch"); }
+    ok((_word(response, 0), _word(response, 3)))
+}
+
+fn _percent(f64 raw) -> f64 {
+    if raw < 0f64 { 0f64 } else if raw > 100f64 { 100f64 } else { raw }
+}
+
+fn sht3x_request(Precision quality) -> Plan {
+    // Single shot, no clock stretching. Round the maximum wait upward.
+    match quality {
+        Precision::Low { Plan([hex"2416"], 5000, b"", 6) }
+        Precision::Medium { Plan([hex"240b"], 7000, b"", 6) }
+        Precision::High { Plan([hex"2400"], 16000, b"", 6) }
+    }
+}
+
+fn sht4x_request(Precision quality) -> Plan {
+    match quality {
+        Precision::Low { Plan([hex"e0"], 2000, b"", 6) }
+        Precision::Medium { Plan([hex"f6"], 5000, b"", 6) }
+        Precision::High { Plan([hex"fd"], 9000, b"", 6) }
+    }
+}
+
+fn sht3x(bytes response) -> result<Climate> {
+    let (t, h) = _fields(response)?;
+    ok(Climate(175f64 * math.real(t) / 65535f64 - 45f64, 100f64 * math.real(h) / 65535f64))
+}
+
+fn sht4x(bytes response) -> result<Climate> {
+    let (t, h) = _fields(response)?;
+    let percent = _percent(125f64 * math.real(h) / 65535f64 - 6f64);
+    ok(Climate(175f64 * math.real(t) / 65535f64 - 45f64, percent))
+}
+
+fn sht4x_serial(bytes response) -> result<int> {
+    let (high, low) = _fields(response)?;
+    ok(high * 65536 + low)
+}
+
+// The Dallas polynomial is reflected. Its initial state and transmission
+// order differ from the Sensirion checksum despite the same base polynomial.
+fn one_wire_crc(bytes data) -> int {
+    let mut state = 0;
+    for i in 0..buf.len(data) {
+        state = state ^ byte_at(data, i);
+        for _ in 0..8 {
+            let feedback = if state & 1 != 0 { 0x8c } else { 0 };
+            state = (state >> 1) ^ feedback;
+        }
+    }
+    state
+}
+
+fn ds18b20_serial(bytes rom) -> result<int> {
+    if buf.len(rom) != 8 || byte_at(rom, 0) != 0x28 { return err("expected an eight-byte DS18B20 ROM"); }
+    if one_wire_crc(rom) != 0 { return err("ROM CRC mismatch"); }
+    let mut serial = 0;
+    for i in 0..6 { serial = serial * 256 + byte_at(rom, 6 - i); }
+    ok(serial)
+}
+
+fn ds18b20_wait(int bits) -> result<int> {
+    if bits < 9 || bits > 12 { return err("expected 9 through 12 temperature bits"); }
+    ok(93750 << (bits - 9))
+}
+
+fn _signed(int raw, int span) -> f64 {
+    if raw >= span / 2 { -math.real(span - raw) } else { math.real(raw) }
+}
+
+fn ds18b20(bytes scratch) -> result<Probe> {
+    if buf.len(scratch) != 9 { return err("expected nine scratchpad bytes"); }
+    if one_wire_crc(scratch) != 0 { return err("scratchpad CRC mismatch"); }
+    let config = byte_at(scratch, 4);
+    if config & 0x9f != 0x1f { return err("invalid DS18B20 configuration"); }
+    let bits = 9 + ((config >> 5) & 3);
+    let raw = byte_at(scratch, 0) + 256 * byte_at(scratch, 1);
+    // The lowest zero to three bits are undefined at reduced resolution.
+    let width = 12 - bits;
+    let celsius = _signed((raw >> width) << width, 65536) / 16f64;
+    if celsius < -55f64 || celsius > 125f64 { return err("temperature outside DS18B20 range"); }
+    ok(Probe(celsius, bits, _signed(byte_at(scratch, 3), 256), _signed(byte_at(scratch, 2), 256)))
+}
+
+// Bosch 280 series. A calibration belongs to one physical sensor. Use a
+// single burst starting at 0xf7 so every channel sees the same temperature.
+eq struct Calibration(private list<f64> temp, private list<f64> pressure, private list<f64> humidity);
+eq struct Environment(f64 celsius, option<f64> pascals, option<f64> humidity);
+
+fn _factor(int count) -> result<int> {
+    match count {
+        0 { ok(0) }
+        1 { ok(1) }
+        2 { ok(2) }
+        4 { ok(3) }
+        8 { ok(4) }
+        16 { ok(5) }
+        _ { err("expected an oversampling factor of 0, 1, 2, 4, 8 or 16") }
+    }
+}
+
+fn _conversion(int temperature, int pressure, int humidity, bool bme) -> result<Plan> {
+    if temperature == 0 { return err("temperature is required for compensation"); }
+    let t = _factor(temperature)?;
+    let p = _factor(pressure)?;
+    let h = _factor(humidity)?;
+    let mut commands = list<bytes>();
+    // The humidity control only takes effect on the next ctrl_meas write.
+    if bme {
+        push(commands, option_ok_or(buf.from_octets([0xf2, h]), "invalid humidity setting")?);
+    }
+    let trigger = 32 * t + 4 * p + 1;
+    push(commands, option_ok_or(buf.from_octets([0xf4, trigger]), "invalid conversion setting")?);
+    let mut delay = 1250 + 2300 * (temperature + pressure + humidity);
+    if pressure != 0 { delay += 575; }
+    if humidity != 0 { delay += 575; }
+    ok(Plan(commands, delay, hex"f7", if bme { 8 } else { 6 }))
+}
+
+fn bmp280_request(int temperature, int pressure) -> result<Plan> {
+    _conversion(temperature, pressure, 0, false)
+}
+
+fn bme280_request(int temperature, int pressure, int humidity) -> result<Plan> {
+    _conversion(temperature, pressure, humidity, true)
+}
+
+fn _little(bytes bank, int i) -> int {
+    byte_at(bank, i) + 256 * byte_at(bank, i + 1)
+}
+
+fn _coefficients(bytes bank, int start, int count) -> list<f64> {
+    let mut values = [math.real(_little(bank, start))];
+    for i in 1..count {
+        push(values, _signed(_little(bank, start + 2 * i), 65536));
+    }
+    values
+}
+
+fn _erased(bytes data) -> bool {
+    let mut zero = true;
+    let mut ones = true;
+    for i in 0..buf.len(data) {
+        let value = byte_at(data, i);
+        zero = zero && value == 0;
+        ones = ones && value == 255;
+    }
+    zero || ones
+}
+
+fn bmp280_calibration(bytes bank) -> result<Calibration> {
+    if buf.len(bank) != 24 { return err("expected 24 calibration bytes starting at 0x88"); }
+    if _erased(bank) || _little(bank, 6) == 0 { return err("missing pressure calibration"); }
+    ok(Calibration(_coefficients(bank, 0, 3), _coefficients(bank, 6, 9), list<f64>()))
+}
+
+fn bme280_calibration(bytes bank, bytes humidity) -> result<Calibration> {
+    if buf.len(bank) != 26 || buf.len(humidity) != 7 {
+        return err("expected 26 bytes from 0x88 and seven bytes from 0xe1");
+    }
+    let mut trim = bmp280_calibration(bank[0..24])?;
+    if _erased(humidity) { return err("missing humidity calibration"); }
+    // Register e5 shares the low nibbles of two signed 12-bit values.
+    let shared = byte_at(humidity, 4);
+    let h4 = byte_at(humidity, 3) * 16 + (shared & 15);
+    let h5 = byte_at(humidity, 5) * 16 + (shared >> 4);
+    trim.humidity = [math.real(byte_at(bank, 25)), _signed(_little(humidity, 0), 65536),
+        math.real(byte_at(humidity, 2)), _signed(h4, 4096), _signed(h5, 4096),
+        _signed(byte_at(humidity, 6), 256)];
+    ok(trim)
+}
+
+fn _adc(bytes data, int at) -> int {
+    _word(data, at) * 16 + (byte_at(data, at + 2) >> 4)
+}
+
+fn _temperature(list<f64> c, f64 reading) -> f64 {
+    let distance = reading / 16384f64 - c[0] / 1024f64;
+    let curve = distance / 8f64;
+    distance * c[1] + curve * curve * c[2]
+}
+
+fn _pressure(list<f64> c, f64 fine, int raw) -> result<option<f64>> {
+    if raw == 0x80000 { return ok(none()); }
+    let offset = fine / 2f64 - 64000f64;
+    let square = offset * offset;
+    let zero = c[3] * 65536f64 + c[4] * offset / 2f64 + c[5] * square / 131072f64;
+    let slope = (c[1] * offset + c[2] * square / 524288f64) / 17179869184f64;
+    let scale = (1f64 + slope) * c[0];
+    if scale <= 0f64 { return err("invalid pressure scale"); }
+    let p = (1048576f64 - math.real(raw) - zero / 4096f64) * 6250f64 / scale;
+    let linear = c[7] * p / 32768f64;
+    let curve = c[8] * p * p / 2147483648f64;
+    let value = p + (c[6] + linear + curve) / 16f64;
+    if value <= 0f64 || !math.finite64(value) { return err("invalid compensated pressure"); }
+    ok(some(value))
+}
+
+fn _humidity(list<f64> c, f64 fine, int raw) -> option<f64> {
+    if raw == 0x8000 { return none(); }
+    let delta = fine - 76800f64;
+    let base = math.real(raw) - (64f64 * c[3] + c[4] * delta / 16384f64);
+    let ratio = delta / 67108864f64;
+    let gain = 1f64 + c[5] * ratio * (1f64 + c[2] * ratio);
+    let h = base * (c[1] / 65536f64) * gain;
+    some(_percent(h * (1f64 - c[0] * h / 524288f64)))
+}
+
+fn compensate(Calibration trim, bytes burst) -> result<Environment> {
+    let bme = list_len(trim.humidity) != 0;
+    let expected = if bme { 8 } else { 6 };
+    if buf.len(burst) != expected { return err(f"expected {expected} bytes starting at 0xf7"); }
+    if _erased(burst) { return err("empty measurement registers"); }
+    let t = _adc(burst, 3);
+    if t == 0x80000 { return err("missing temperature for compensation"); }
+    let scaled = _temperature(trim.temp, math.real(t));
+    // Both correction curves use the signed, truncated fine temperature.
+    let fine = if scaled < 0f64 { math.ceil64(scaled) } else { math.floor64(scaled) };
+    let p = _pressure(trim.pressure, fine, _adc(burst, 0))?;
+    let h = if bme { _humidity(trim.humidity, fine, _word(burst, 6)) } else { none() };
+    ok(Environment(scaled / 5120f64, p, h))
+}

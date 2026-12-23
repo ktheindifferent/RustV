@@ -239,6 +239,7 @@ embedded_modules! {
     "safetensors" => include_str!("../stdlib/modules/safetensors_types.rs"),
     "multipart" => include_str!("../stdlib/modules/multipart_types.rs"),
     "sse" => include_str!("../stdlib/modules/sse_types.rs"),
+    "sensors" => include_str!("../stdlib/modules/sensors_types.rs"),
     "fat" => include_str!("../stdlib/modules/fat_types.rs"),
     "disk" => include_str!("../stdlib/modules/disk_types.rs"),
     "buffer" => include_str!("../stdlib/modules/buffer_types.rs"),

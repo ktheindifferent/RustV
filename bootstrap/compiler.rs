@@ -177,6 +177,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("result", StandardLibrary::Modules),
     ("safetensors", StandardLibrary::Modules),
     ("sdl", StandardLibrary::Modules),
+    ("sensors", StandardLibrary::Modules),
     ("seq", StandardLibrary::Modules),
     ("service", StandardLibrary::Modules),
     ("source", StandardLibrary::Modules),

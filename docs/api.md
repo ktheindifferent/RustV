@@ -218,6 +218,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`native` · Borrow byte buffers from a host](api/native.md)
 - [`pe` · Inspect PE files and build EFI applications](api/pe.md)
 - [`pressure_metrics` · Read Linux pressure and group limits](api/pressure_metrics.md)
+- [`sensors` · Read temperature, humidity and pressure sensors](api/sensors.md)
 - [`service` · Manage a Linux user timer](api/service.md)
 - [`system` · Use the clipboard and notifications](api/system.md)
 - [`uefi` · Link a RustV kernel for UEFI](api/uefi.md)

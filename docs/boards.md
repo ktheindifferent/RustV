@@ -107,3 +107,15 @@ build/rustv1 run examples/iot/sensor_node.rv -- 1883 build/probe.slip
 ```
 
 The firmware continues to run after sending the trace. The timeout stops the emulator and normally returns 124. The node recovers complete, valid frames from the capture, computes medians of 113, 510 and 913 and checks broker delivery at QoS 0, 1 and 2. Use `-` as the second argument for a binary stream on standard input.
+
+## Graph a climate capture
+
+Run `make check-arduino` on Linux with `qemu-system-avr` and GNU timeout to create `build/avr-climate.out`. To use a real board, capture the [climate example](../examples/arduino/climate.rv) as binary serial data at 115200 baud. Stop at a SLIP frame boundary. The [logger](../examples/iot/climate_log.rv) reads up to 65,536 bytes, checks each packet with [`std sensors`](api/sensors.md) and writes a CSV series for one channel. A bad measurement leaves any previous CSV intact.
+
+```sh
+build/rustv1 run examples/iot/climate_log.rv -- sht3x temperature build/avr-climate.out build/temperature.csv
+build/rustv1 run examples/iot/climate_log.rv -- sht3x humidity build/avr-climate.out build/humidity.csv
+build/rustv1 run examples/web/fieldbook.rv
+```
+
+Open the printed loopback URL and upload each CSV to [Fieldbook](../examples/web/fieldbook.rv). The first replayed sample is 25 °C and about 50% relative humidity. For a pipe, use `-` in place of either path. Set the family to `sht4x` only for captures from that family. The two payload formats look alike and their humidity conversions differ.

@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Convert a complete SLIP capture to one series for examples/web/fieldbook.rv.
+// Every frame must have both valid CRCs before any CSV is written.
+use std csv;
+use std encoding;
+use std io;
+use std sensors;
+use std wire;
+
+csv struct Observation(text label, f64 value);
+
+fn decode(bytes data, bool fourth, bool temperature) -> result<text> {
+    let packets = wire.feed(wire.decoder(wire.Format::Slip, 6, false)?, data)?;
+    wire.finish(packets.next)?;
+    if packets.invalid + packets.oversized != 0 { return err("invalid SLIP frame"); }
+    if list_len(packets.frames) == 0 { return err("capture contains no readings"); }
+    let mut series = list<Observation>();
+    for i, frame in packets.frames {
+        let reading = if fourth { sensors.sht4x(frame) } else { sensors.sht3x(frame) };
+        let sample = match reading {
+            ok(value) { value }
+            err(why) { return err(f"reading {i + 1} failed: {why}"); }
+        };
+        let value = if temperature { sample.celsius } else { sample.humidity };
+        push(series, Observation(f"Sample {i + 1}", value));
+    }
+    csv.encode(series)
+}
+
+fn main() -> result<unit> {
+    let options = args();
+    let usage = "climate_log sht3x|sht4x temperature|humidity CAPTURE|- OUTPUT|-";
+    if list_len(options) != 4 { return err(usage); }
+    let family = path_text(options[0])?;
+    let channel = path_text(options[1])?;
+    if (family != "sht3x" && family != "sht4x") || (channel != "temperature" && channel != "humidity") {
+        return err(usage);
+    }
+    let streamed = options[2] == path("-");
+    let input = if streamed { io.stdin() } else { io.open(options[2])? };
+    let data = io.read_all(input, 65536);
+    if !streamed { io.close(input)?; }
+    let rows = decode(data?, family == "sht4x", channel == "temperature")?;
+    let output = if options[3] == path("-") { io.stdout() } else { io.stage(options[3])? };
+    io.write(output, encoding.bytes(rows))?;
+    io.commit(output)
+}

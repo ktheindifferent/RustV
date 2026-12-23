@@ -24,6 +24,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`pe`](api/pe.md) | Map PE addresses and build relocatable x64 EFI applications. |
 | [`uefi`](api/uefi.md) | Link x86-64 objects and prepare a framebuffer, memory map and workspace for a RustV kernel. |
 | [`devices`](api/devices.md) | Debounce switches, decode quadrature, keep timers in phase and turn raw readings into calibrated values. |
+| [`sensors`](api/sensors.md) | Check sensor frames, decode calibration registers and convert SHT3x, SHT4x, DS18B20, BMP280 and BME280 readings. |
 | [`wire`](api/wire.md) | Encode COBS and SLIP frames, check CRC-16 and recover after damaged packets. |
 | [`mqtt`](api/mqtt.md) | Encode MQTT 3.1.1 packets and drive a transport-independent client with QoS 0, 1 and 2. |
 | [`source`](api/source.md) | Token positions, balanced delimiters, literal conversion and ordered edits. |

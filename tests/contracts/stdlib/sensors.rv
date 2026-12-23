@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std sensors as s;
+use std bytes as buf;
+use std encoding;
+use std math;
+use std test;
+
+// Long division of a 24-bit polynomial, independent of the byte accumulator.
+fn sensor_word(int word) -> result<bytes> {
+    let mut rem = (word << 8) ^ 0xff0000;
+    for i in 0..16 {
+        if rem & (0x800000 >> i) != 0 { rem = rem ^ (0x988000 >> i); }
+    }
+    encoding.uint_be((word << 8) | rem, 3)
+}
+
+fn sensor_flip(bytes packet, int bit) -> result<bytes> {
+    let i = bit / 8;
+    let changed = encoding.uint_be(byte_at(packet, i) ^ (1 << (bit % 8)), 1)?;
+    ok(buf.join([packet[0..i], changed, packet[(i + 1)..buf.len(packet)]], b""))
+}
+
+fn test_sensors_sensirion() -> result<unit> {
+    test.equal(s.sensirion_crc(hex"beef"), 0x92);
+    test.equal(s.sensirion_crc(b""), 255);
+    test.equal(s.sht4x_serial(hex"beef92000081")?, 0xbeef0000);
+    // Capture from examples/arduino/climate.rv, including its SLIP escape case.
+    let room = s.sht3x(hex"6666938000a2")?;
+    test.equal(room.celsius, 25f64);
+    test.expect(math.abs64(room.humidity - 50.0007629511f64) < 1e-9f64, "relative humidity");
+    test.equal(s.sht4x_serial(hex"c0dbc5dbc018")?, 0xc0dbdbc0);
+    trials(|n| {
+        let raw = n & 65535;
+        let humidity = draw(n, 1) & 65535;
+        let packet = buf.concat(sensor_word(raw)?, sensor_word(humidity)?);
+        test.equal(s.sensirion_crc(packet[0..2]), byte_at(packet, 2));
+        let a = s.sht3x(packet)?;
+        let b = s.sht4x(packet)?;
+        let t = math.real(raw) / 65535f64;
+        let h = math.real(humidity) / 65535f64;
+        let clipped = math.max64(0f64, math.min64(100f64, h * 125f64 - 6f64));
+        test.expect(math.abs64(a.celsius - (175f64 * t - 45f64)) < 1e-10f64, "temperature");
+        test.equal(b.celsius, a.celsius);
+        test.expect(math.abs64(a.humidity - 100f64 * h) < 1e-10f64, "SHT3x humidity");
+        test.expect(math.abs64(b.humidity - clipped) < 1e-10f64, "SHT4x humidity");
+        test.equal(s.sht4x_serial(packet)?, raw * 65536 + humidity);
+        let bad = sensor_flip(packet, n % 48)?;
+        test.expect(is_err(s.sht3x(bad)) && is_err(s.sht4x(bad)) &&
+            is_err(s.sht4x_serial(bad)), "corrupt response");
+        test.expect(is_err(s.sht3x(packet[0..(n % 6)])) &&
+            is_err(s.sht4x(buf.concat(packet, b"x"))), "partial or overlong reply");
+        let i = n % 3;
+        let quality = [s.Precision::Low, s.Precision::Medium, s.Precision::High][i];
+        let a3 = s.sht3x_request(quality);
+        let a4 = s.sht4x_request(quality);
+        test.equal(a3.writes, [[hex"2416"], [hex"240b"], [hex"2400"]][i]);
+        test.equal(a4.writes, [[hex"e0"], [hex"f6"], [hex"fd"]][i]);
+        test.equal(a3.wait_us, [5000, 7000, 16000][i]);
+        test.equal(a4.wait_us, [2000, 5000, 9000][i]);
+        test.expect(a3.size == 6 && a4.size == 6 && a3.select == b"" && a4.select == b"", "direct reads");
+        ok(())
+    })
+}
+
+fn sensor_reverse(int value) -> int {
+    let mut out = 0;
+    for i in 0..8 { out = 2 * out + ((value >> i) & 1); }
+    out
+}
+
+fn sensor_wire(bytes body) -> result<bytes> {
+    let mut check = 0;
+    for i in 0..buf.len(body) {
+        let mut rem = (check ^ sensor_reverse(byte_at(body, i))) << 8;
+        for bit in 0..8 {
+            if rem & (0x8000 >> bit) != 0 { rem = rem ^ (0x9880 >> bit); }
+        }
+        check = rem;
+    }
+    ok(buf.concat(body, encoding.uint_le(sensor_reverse(check), 1)?))
+}
+
+fn test_sensors_one_wire() -> result<unit> {
+    test.equal(s.one_wire_crc(b"123456789"), 0xa1);
+    test.equal(s.ds18b20(hex"91014b467fff0c1070")?.celsius, 25.0625f64);
+    test.expect(is_err(s.ds18b20_wait(8)) && is_err(s.ds18b20_wait(13)), "resolution bounds");
+    for body in [hex"00004b4600ff0c10", hex"ff7f4b467fff0c10", hex"01804b467fff0c10"] {
+        let padded = sensor_wire(body)?;
+        test.expect(is_err(s.ds18b20(padded)), "configuration or temperature out of bounds");
+    }
+    trials(|n| {
+        let id = n & 0xffffffffffff;
+        let serial = encoding.uint_le(id, 6)?;
+        let rom = sensor_wire(buf.concat(hex"28", serial))?;
+        test.equal(s.one_wire_crc(rom[0..7]), byte_at(rom, 7));
+        test.equal(s.ds18b20_serial(rom)?, id);
+        test.expect(is_err(s.ds18b20_serial(sensor_flip(rom, n % 64)?)), "ROM CRC");
+        test.expect(is_err(s.ds18b20_serial(sensor_wire(buf.concat(hex"10", serial))?)), "family code");
+        let bits = 9 + n % 4;
+        let step = 1 << (12 - bits);
+        let ticks = (draw(n, 2) % (2880 / step + 1)) * step;
+        let value = (65536 + ticks - 880 + step - 1) & 65535;
+        let config = 31 + 32 * (bits - 9);
+        let sample = sensor_wire(buf.join([encoding.uint_le(value, 2)?, hex"4bf6",
+            encoding.uint_le(config, 1)?, hex"ff0c10"], b""))?;
+        let probe = s.ds18b20(sample)?;
+        test.equal(probe.bits, bits);
+        test.equal(probe.low, -10f64);
+        test.equal(probe.high, 75f64);
+        test.equal(probe.celsius, math.real(ticks) / 16f64 - 55f64);
+        test.equal(s.ds18b20_wait(bits)?, 750000 / step);
+        test.expect(is_err(s.ds18b20(sensor_flip(sample, n % 72)?)), "scratchpad CRC");
+        test.expect(is_err(s.ds18b20(sample[0..(n % 9)])), "short scratchpad");
+        ok(())
+    })
+}
+
+// Bosch's worked BMP280 example gives 25.08 C and 100653.27 Pa.
+// Data bytes follow register order, with pressure before temperature.
+
+fn test_sensors_factory_data() -> result<unit> {
+    let bank_bytes = hex"706b436718fc7d8e43d6d00b270b8c00f9ff8c3cf8c67017";
+    let burst = hex"655ac07eed00";
+    let trim = s.bmp280_calibration(bank_bytes)?;
+    let reference = s.compensate(trim, burst)?;
+    test.expect(math.abs64(reference.celsius - 25.08f64) < 0.005f64, "reference temperature");
+    let pa = option_ok_or(reference.pascals, "reference pressure missing")?;
+    test.expect(math.abs64(pa - 100653.27f64) < 0.02f64, "reference pressure");
+    test.expect(is_none(reference.humidity), "BMP humidity");
+    let bank = buf.concat(bank_bytes, hex"004b");
+    let h = hex"6a01001425031e";
+    let climate = s.bme280_calibration(bank, h)?;
+    let reading = s.compensate(climate, buf.concat(burst, hex"7530"))?;
+    test.equal(reading.pascals, reference.pascals);
+    test.equal(reading.celsius, reference.celsius);
+    let rh = option_ok_or(reading.humidity, "missing humidity")?;
+    test.expect(math.abs64(rh - 50.726775281274f64) < 1e-9f64, "humidity curvature");
+    let partial = s.compensate(climate, hex"8000007eed008000")?;
+    test.expect(is_none(partial.pascals) && is_none(partial.humidity), "skipped channels");
+    test.expect(is_err(s.compensate(trim, hex"655ac0800000")), "temperature required");
+    test.expect(is_err(s.compensate(trim, hex"ffffffffffff")), "open bus");
+    test.expect(is_err(s.compensate(trim, hex"000000000000")), "empty bus");
+    for i in 0..26 { test.expect(is_err(s.bme280_calibration(bank[0..i], h)), "truncated trim"); }
+    for i in 0..7 { test.expect(is_err(s.bme280_calibration(bank, h[0..i])), "short humidity trim"); }
+    for i in 0..24 { test.expect(is_err(s.bmp280_calibration(bank[0..i])), "short pressure trim"); }
+    for i in 0..6 { test.expect(is_err(s.compensate(trim, burst[0..i])), "short data"); }
+    test.expect(is_err(s.bmp280_calibration(bank)), "extra calibration bytes");
+    test.expect(is_err(s.compensate(climate, burst)), "calibration and data length");
+    test.expect(is_err(s.bme280_calibration(bank, hex"ffffffffffffff")), "erased humidity trim");
+    let broken = buf.join([bank[0..6], hex"0000", bank[8..24]], b"");
+    test.expect(is_err(s.bmp280_calibration(broken)), "pressure scale");
+    ok(())
+}
+
+fn test_sensors_compensation() -> result<unit> {
+    let bank_bytes = hex"706b436718fc7d8e43d6d00b270b8c00f9ff8c3cf8c67017";
+    let burst = hex"655ac07eed00";
+    trials(|n| {
+        let bmp = s.bmp280_calibration(bank_bytes)?;
+        let raw = 400000 + draw(n, 1) % 200000;
+        let packet = buf.concat(encoding.uint_be(16 * raw + n % 16, 3)?, hex"7eed0f");
+        let sample = s.compensate(bmp, packet)?;
+        let pressure = option_ok_or(sample.pascals, "pressure absent")?;
+        // More pressure ADC counts mean lower pressure for this calibration.
+        let next = buf.concat(encoding.uint_be(16 * (raw + 1), 3)?, hex"7eed00");
+        let less = option_ok_or(s.compensate(bmp, next)?.pascals, "next pressure absent")?;
+        test.expect(pressure > less && pressure - less < 1f64, "pressure curve");
+        test.equal(sample.celsius, s.compensate(bmp, burst)?.celsius);
+
+        // With all nonlinear terms zero the result has a closed form.
+        // Select H4 and H5 independently across zero and pack their nibbles.
+        let a = draw(n, 2) % 257;
+        let b = draw(n, 3) % 257;
+        let h4 = (4096 + a - 128) & 4095;
+        let h5 = (4096 + b - 128) & 4095;
+        let middle = (h4 & 15) | ((h5 & 15) << 4);
+        let packed = option_ok_or(buf.from_octets([128, 0, 0, h4 >> 4, middle, h5 >> 4, 0]), "packing")?;
+        let climate = s.bme280_calibration(buf.concat(bank_bytes, hex"0000"), packed)?;
+        let adc = draw(n, 4) % 32000;
+        let data = buf.concat(burst, encoding.uint_be(adc, 2)?);
+        let rh = option_ok_or(s.compensate(climate, data)?.humidity, "missing humidity")?;
+        let base = math.real(adc) - 64f64 * (math.real(a) - 128f64);
+        let expected = (base - (math.real(b) - 128f64) * 51622f64 / 16384f64) / 512f64;
+        test.expect(math.abs64(rh - math.max64(expected, 0f64)) < 1e-10f64, "signed humidity coefficients");
+        ok(())
+    })
+}
+
+fn test_sensors_forced_measurement() -> result<unit> {
+    for invalid in [3, 5, 7, 9, 15, 17, ~0] {
+        test.expect(is_err(s.bmp280_request(invalid, 0)), "invalid temperature");
+        test.expect(is_err(s.bme280_request(2, invalid, 1)), "invalid pressure");
+        test.expect(is_err(s.bme280_request(1, 1, invalid)), "invalid humidity");
+    }
+    test.expect(is_err(s.bmp280_request(0, 4)), "missing temperature");
+    trials(|n| {
+        let rates = [0, 1, 2, 4, 8, 16];
+        let ti = 1 + n % 5;
+        let pi = draw(n, 1) % 6;
+        let hi = draw(n, 2) % 6;
+        let a = s.bmp280_request(rates[ti], rates[pi])?;
+        let b = s.bme280_request(rates[ti], rates[pi], rates[hi])?;
+        let trigger = encoding.uint_be(0xf401 | (ti << 5) | (pi << 2), 2)?;
+        let humidity = encoding.uint_be(0xf200 | hi, 2)?;
+        test.equal(a.writes, [trigger]);
+        test.equal(b.writes, [humidity, trigger]);
+        let costs = [0, 2875, 5175, 9775, 18975, 37375];
+        test.equal(a.wait_us, 1250 + 2300 * rates[ti] + costs[pi]);
+        test.equal(b.wait_us, a.wait_us + costs[hi]);
+        test.expect(a.select == hex"f7" && b.select == hex"f7" && a.size == 6 && b.size == 8, "read range");
+        ok(())
+    })
+}
