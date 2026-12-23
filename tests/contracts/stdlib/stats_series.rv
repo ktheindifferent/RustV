@@ -29,6 +29,14 @@ fn median_pair(int raw, bool negative, int pairs, int seed) -> result<unit> {
 fn test_stats_adjacent_medians() -> result<unit> {
     trials(|n| {
         let pairs = [0,14,15,16,17,31,32,64][n % 8];
+        let offset = math.real(n % 128);
+        let length = 33 + 2 * (n % 29);
+        let middle = math.real(length / 2);
+        let ascending = [for i in 0..length { offset + math.real(i) }];
+        let descending = [for i in 0..length+1 { offset - math.real(i) }];
+        test.expect(is_err(s.median([])), "empty median");
+        test.equal(s.median(ascending)?, offset + middle);
+        test.equal(s.median(descending)?, offset - middle - 0.5f64);
         let maximum = 0x7fefffffffffffff;
         let raw = draw(n, 3) % maximum;
         let tiny = n & 0x000fffffffffffff;
@@ -141,6 +149,37 @@ fn test_stats_invalid_observations() -> result<unit> {
             test.equal(original[position], math.real(position));
             test.equal(option_ok_or(s.summary(stable), "lost series")?.mean, 3f64);
         }
+        ok(())
+    })
+}
+
+fn test_stats_scaled_variance() -> result<unit> {
+    trials(|n| {
+        // Squaring the magnitude overflows. Its product with half the
+        // magnitude still fits and gives the exact population formula.
+        let v = 1.4e154f64 * (1f64 + math.real(n % 101) / 1000f64);
+        let variance = v * (v / 2f64);
+        let readings = [-v, v, 0f64, 0f64];
+        let reverse = [0f64, 0f64, v, -v];
+        let err(pair) = s.summarize([-v,v]) else { return err("unbounded pair variance"); };
+        test.equal(pair,"statistical overflow");
+        test.expect(is_err(s.moving_summary(reverse,2)), "unbounded window variance");
+        let rows = s.moving_summary(reverse,4)?;
+        test.equal(list_len(rows),1);
+        for row in [s.summarize(readings)?,rows[0]] {
+            test.equal(row.mean,0f64);
+            test.equal(row.count,4);
+            test.equal(row.minimum,-v);
+            test.equal(row.maximum,v);
+            test.close64(row.variance / variance,1f64,1e-14f64);
+            test.close64(row.stddev / math.sqrt64(variance),1f64,1e-14f64);
+        }
+
+        let top = math.from_bits64(0x7fefffffffffffff - n%1024);
+        let same = s.summarize([top,top,top])?;
+        test.equal(same.mean,top);
+        test.equal(same.variance,0f64);
+        test.expect(is_err(s.summarize([top,-top])), "nonrepresentable spread");
         ok(())
     })
 }

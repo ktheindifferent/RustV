@@ -280,7 +280,12 @@ sides of the 32-element selection threshold. A separate check doubles
 a constant series to reach the largest population count. The next addition
 or merge must return an error and preserve the series. Moving windows use
 integer offsets from 2⁵² to check variance independently of the rounded mean.
-Run `python3 tools/contracts.py stdlib.stats stdlib.stats_series --stage 2 --seed 2729161 --cases 1024`.
+The [column tests](../tests/contracts/stdlib/stats_columns.rv) rank raw
+bytes by counting how many keys should precede each one. They include
+empty fields, invalid UTF-8, duplicate selections and ties. A rejected
+batch must leave the counts intact, and later updates must leave earlier
+snapshots unchanged. Run all three suites with
+`python3 tools/contracts.py stdlib.stats stdlib.stats_series stdlib.stats_columns --stage 2 --seed 171114 --cases 1024`.
 
 The [autodiff tests](../tests/contracts/stdlib/autodiff.rv) compare
 derivatives with finite differences and exact dot-product gradients.

@@ -310,11 +310,12 @@ pass all frontend files to `rustv test --lcov`. Only lines inside
 `compiler/` count toward the reported execution totals. Test the driver
 separately with the randomized frontend checks above.
 
-Run `python3 tools/contracts.py stdlib.stats stdlib.stats_series --stage 2 --from-draw 0 --seed 2729161 --cases 1024`
-for median ties, count overflow and translated windows. Keep the explicit
-`stdlib.stats_series` mapping in `tools/contracts.py` so direct references
-count against `stats`. Compute window variance from integer offsets before
-adding the large origin, which can round the mean between observations.
+Run `python3 tools/contracts.py stdlib.stats stdlib.stats_series stdlib.stats_columns --stage 2 --from-draw 0 --seed 171114 --cases 1024`
+for population and table limits. Keep both extra suites mapped to `stats`
+in `tools/contracts.py` so direct references count. Compute variance from
+integer offsets before adding a large origin, which can round the mean.
+Double equal-key histograms to test the last two row counts in constant
+space per snapshot. Keep median tracking off for these large counts.
 
 Run `python3 tools/contracts.py language.ranges language.formatting --stage 2 --seed 3482130 --cases 2048`
 for endpoint order, inclusive maxima and formatted output. Reference

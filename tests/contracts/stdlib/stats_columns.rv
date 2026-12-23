@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std stats as s;
+use std test;
+
+// Count each distinct value with a linear scan. Rank it by counting
+// how many other keys must precede it, without sorting or using a map.
+fn check_frequencies(s.Table table, int slot, list<bytes> values, bool asc, int limit) -> result<unit> {
+    let mut keys = list<bytes>();
+    let mut counts = list<int>();
+    for value in values {
+        if list_contains(keys,value) { continue; }
+        let mut count = 0;
+        for item in values { if item == value { count += 1; } }
+        push(keys,value);
+        push(counts,count);
+    }
+    let got = s.ranked(table,slot,asc,limit)?;
+    let size = list_len(keys);
+    let wanted = if limit == 0 || limit > size { size } else { limit };
+    test.equal(list_len(got),wanted);
+    for i, key in keys {
+        let mut rank = 0;
+        for j, other in keys {
+            if counts[j] == counts[i] {
+                if other < key { rank += 1; }
+            } else if (counts[j] < counts[i]) == asc { rank += 1; }
+        }
+        if rank < wanted {
+            test.equal(got[rank].value,key);
+            test.equal(got[rank].count,counts[i]);
+        }
+    }
+    ok(())
+}
+
+fn test_stats_histogram_snapshots() -> result<unit> {
+    let fields = [(b"",b""), (b"  ",b""), (b"Z",b"Z"), (b"z",b"z"), (b" Z ",b"Z"),
+                  (hex"20ff20",hex"20ff20"), (hex"c2a061e38080",b"a"), (b"a",b"a"),
+                  (hex"200020",hex"00"), (hex"0000",hex"0000"), (b"aa",b"aa")];
+    trials(|n| {
+        let trim = n & 1 != 0;
+        let skip = n & 2 != 0;
+        let count = draw(n,0) % 32;
+        let split = draw(n,1) % (count+1);
+        let table = s.histograms([1,0,1],trim,skip)?;
+        let tail = s.histograms([1,0,1],trim,skip)?;
+        let mut rows = list<list<bytes>>();
+        let mut first = list<bytes>();
+        let mut all = list<bytes>();
+        for i in 0..count {
+            let pair = fields[draw(n,i+2) % list_len(fields)];
+            let value = if trim { pair.1 } else { pair.0 };
+            push(rows,[b"id",pair.0]);
+            if !skip || value != b"" {
+                push(all,value);
+                if i < split { push(first,value); }
+            }
+        }
+        let alias = table;
+        s.accumulate(table,rows[..split])?;
+        s.accumulate(tail,rows[split..])?;
+        test.expect(is_err(s.accumulate(alias,[[b"id",b"discard"],[b"id"]])), "short batch");
+        let snapshot = s.merge([alias,tail])?;
+        let limit = draw(n,90) % (list_len(fields)+2);
+        check_frequencies(table,0,first,false,0)?;
+        s.accumulate(alias,[[b"id",b"new"]])?;
+        push(first,b"new");
+        check_frequencies(table,2,first,true,MAX_INT)?;
+        for asc in [false,true] {
+            check_frequencies(snapshot,0,all,asc,limit)?;
+            check_frequencies(snapshot,2,all,asc,0)?;
+        }
+        check_frequencies(snapshot,1,[for _ in 0..count { b"id" }],false,1)?;
+        test.expect(is_err(s.ranked(snapshot,3,true,limit)) && is_err(s.ranked(snapshot,MAX_INT,true,0)),
+                    "slot outside selection");
+        ok(())
+    })
+}
+
+fn test_stats_mode_and_empty_columns() -> result<unit> {
+    trials(|n| {
+        let a = draw(n,0) % 6;
+        let b = draw(n,1) % 6;
+        let c = draw(n,2) % 6;
+        let fields = [b"",hex"00",hex"ff"];
+        let mut rows = list<list<bytes>>();
+        let mut mode: option<bytes> = none();
+        let mut distinct = 0;
+        let counts = [a,b,c];
+        for i, count in counts {
+            let key = fields[i];
+            if count != 0 { distinct += 1; }
+            // The unique mode must win every pairwise comparison and
+            // occur more than once. The empty key is a real candidate.
+            if count > 1 && count > counts[(i+1)%3] && count > counts[(i+2)%3] {
+                mode = some(key);
+            }
+            for _ in 0..count { push(rows,[key]); }
+        }
+        let left = s.table([0],false,false,true)?;
+        let right = s.table([0],false,false,true)?;
+        let split = draw(n,3) % (list_len(rows)+1);
+        s.accumulate(left,rows[..split])?;
+        s.accumulate(right,rows[split..])?;
+        let joined = s.merge([right,left])?;
+        let summary = s.describe(joined,1)?;
+        test.equal(list_len(summary),1);
+        test.equal(summary[0].mode,mode);
+        test.equal(summary[0].distinct,some(distinct));
+        let none_tracked = s.table([],false,false,true)?;
+        s.accumulate(none_tracked,[[],[b"x"]])?;
+        test.equal(list_len(s.describe(none_tracked,1)?),0);
+        test.expect(is_err(s.ranked(none_tracked,0,true,0)), "empty selection has no slots");
+        let disabled = s.table([0],false,false,false)?;
+        test.expect(is_err(s.ranked(disabled,0,true,0)), "disabled frequency count");
+        test.expect(is_err(s.merge([left,disabled])) && is_err(s.merge([])), "incompatible tables");
+        ok(())
+    })
+}
+
+fn test_stats_table_capacity() -> result<unit> {
+    let selection = [for _ in 0..65536 { 0 }];
+    let wide = s.histograms(selection,false,false)?;
+    test.equal(list_len(s.ranked(wide,65535,false,1)?),0);
+    test.expect(is_err(s.ranked(wide,65536,false,1)), "slot past maximum selection");
+    let extra = [..selection,0];
+    test.expect(is_err(s.histograms(extra,false,false)) && is_err(s.table(extra,false,false,false)),
+                "selection exceeds 65536");
+
+    // Histogram storage grows with distinct keys. Merge equal-key
+    // snapshots to reach 2^64 - 2 rows with one retained value.
+    let one = s.histograms([0],false,false)?;
+    s.accumulate(one,[[b"a"]])?;
+    let mut part = s.merge([one,one])?;
+    let mut parts = [part];
+    for i in 2..64 {
+        part = s.merge([part,part])?;
+        push(parts,part);
+    }
+    let near = s.merge(parts)?;
+    trials(|n| {
+        let copy = s.merge([near])?;
+        let key = if n % 2 == 0 { b"a" } else { sample_bytes(n,2) };
+        s.accumulate(copy,[[key]])?;
+        let err(update) = s.accumulate(copy,[[b"discard"]]) else { return err("row count wrapped"); };
+        let err(combine) = s.merge([copy,one]) else { return err("merged count wrapped"); };
+        test.equal(update,"too many rows");
+        test.equal(combine,update);
+        let ranked = s.ranked(copy,0,false,0)?;
+        let same = key == b"a";
+        test.equal(list_len(ranked),if same { 1 } else { 2 });
+        test.equal(ranked[0].value,b"a");
+        test.equal(ranked[0].count,if same { MAX_INT } else { MAX_INT-1 });
+        if !same {
+            test.equal(ranked[1].count,1);
+            test.equal(ranked[1].value,key);
+        }
+        let prior = s.ranked(near,0,true,0)?;
+        test.equal(list_len(prior),1);
+        test.equal(prior[0].value,b"a");
+        test.equal(prior[0].count,MAX_INT-1);
+        ok(())
+    })
+}
