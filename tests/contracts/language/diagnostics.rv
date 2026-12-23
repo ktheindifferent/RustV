@@ -141,3 +141,47 @@ fn test_language_type_arguments() -> result<unit> {
         ok(())
     })
 }
+
+fn test_language_data_modifiers() -> result<unit> {
+    let driver = option_ok_or(env.get("RUSTV_CONTRACT_DRIVER"), "use tools/contracts.py language.diagnostics")?;
+    let folder = fs.temporary()?;
+    let file = fs.join(folder.path, "modifiers.rv");
+    let orders = [["copy","ord","hash"], ["copy","hash","ord"],
+                  ["ord","copy","hash"], ["ord","hash","copy"],
+                  ["hash","ord","copy"], ["hash","copy","ord"]];
+    trials(|n| {
+        let count = 1 + draw(n,0) % 3;
+        let words = orders[draw(n,1) % 6][0..count];
+        let prefix = text_join(words," ");
+        let repeated = words[draw(n,2) % count];
+        let last = words[count-1];
+        let form = if draw(n,3)%2 == 0 {
+            "enum Tag { Idle, One(int), Pair { int from, int to } }"
+        } else { "struct Tag(int from, int to);" };
+        // The error belongs to the repeated modifier or the one that
+        // cannot introduce this declaration. 'eq' can only stand alone.
+        let (modifiers, offset, token, message) = match n % 7 {
+            0 { ("",0,"","") }
+            1 { ("eq",0,"","") }
+            2 { (prefix,0,"","") }
+            3 { (prefix + " " + repeated,text.byte_len(prefix)+1,repeated,"duplicate " + repeated + " modifier") }
+            4 { (prefix + " eq",text.byte_len(prefix)-text.byte_len(last),last,last + " requires a struct or enum declaration") }
+            5 { ("eq " + prefix,0,"eq","eq requires a struct or enum declaration") }
+            _ { ("eq eq",0,"eq","eq requires a struct or enum declaration") }
+        };
+        let indent = text.repeat(" ",draw(n,4)%12);
+        let head = "// λ🍐\n" + indent;
+        let source = head + modifiers + " " + form + "\n";
+        let report = contract_check(driver,file,source)?;
+        if report.ok != (message == "") { return err("unexpected declaration outcome for " + source); }
+        test.equal(list_len(report.diagnostics),if message == "" { 0 } else { 1 });
+        if message != "" {
+            let issue = report.diagnostics[0];
+            test.equal((issue.severity,issue.message),("error",message));
+            let start = text.byte_len(head)+offset;
+            test.equal((issue.location.start,issue.location.end),(start,start+text.byte_len(token)));
+            test.equal((issue.location.line,issue.location.column),(2,text.byte_len(indent)+offset+1));
+        }
+        ok(())
+    })
+}

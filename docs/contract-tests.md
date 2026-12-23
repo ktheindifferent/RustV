@@ -445,6 +445,12 @@ calls in order and compare the selected value with a left-to-right search.
 They also check list captures after mutation and compare signed ranges
 with checked integer conversions.
 
+Run `python3 tools/contracts.py language.variants language.diagnostics compiler.syntax --seed 46462 --cases 512`
+to check [enum keys and payloads](../tests/contracts/language/variants.rv).
+Named fields use declaration order for comparisons, even when passed in
+reverse. Generated declarations also check combinations of `copy`, `ord`
+and `hash`, repeated modifiers and the requirement that `eq` stand alone.
+
 Each [diagnostic input](../tests/contracts/language/diagnostics.rv)
 generates one small file for `check --fast --lib --json`. The checker
 must accept complete byte ranges and distinguish gaps, empty ranges

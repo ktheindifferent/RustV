@@ -431,6 +431,12 @@ one input so the recovery limit is reproducible. The first error and
 seven reparses in `bootstrap/recovery.rs` bound the returned spans.
 Reproduce with `python3 tools/contracts.py language.diagnostics --replay 1`.
 
+Run `python3 tools/contracts.py compiler.syntax language.variants language.diagnostics --seed 46462 --cases 512`
+for changes to `compiler/records.rv`. Compare the order of all variant pairs
+with their declaration ranks, including payloads at complementary integer
+values. The generated declarations check the location of a repeated
+modifier or a modifier that cannot precede `eq`.
+
 Declaration seed `20572935` put `U<U>` in a `where` bound. All stages
 accepted it until native checking. In `bootstrap/declarations.rs`, check
 the argument list before skipping a reference to a bound parameter.

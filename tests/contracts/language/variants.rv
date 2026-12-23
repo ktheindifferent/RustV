@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+copy hash ord enum VariantKey {
+    Empty,
+    At(int),
+    Span { int from, int to },
+    End,
+}
+
+// Independent ranks use the declaration order. The constructor arguments
+// below deliberately appear in the opposite order from the named fields.
+fn test_language_variant_keys() -> result<unit> {
+    trials(|n| {
+        let low = if n < ~n { n } else { ~n };
+        let high = ~low;
+        let ranked = [
+            VariantKey::Empty,
+            VariantKey::At(low),
+            VariantKey::At(high),
+            VariantKey::Span::{to: low, from: low},
+            VariantKey::Span::{to: high, from: low},
+            VariantKey::Span::{to: low, from: high},
+            VariantKey::Span::{to: high, from: high},
+            VariantKey::End,
+        ];
+        let mut keys = map<VariantKey,int>();
+        for i, key in ranked {
+            for j, other in ranked {
+                test.equal((key < other, key == other, key >= other), (i < j, i == j, i >= j));
+            }
+            let slot = (i*5 + n%8)%8;
+            test.equal(map_set(keys,ranked[slot],slot),none());
+        }
+        test.equal(map_keys(keys),ranked);
+        let snapshot = keys;
+        for i, key in ranked {
+            let rebuilt = match key {
+                VariantKey::Empty { VariantKey::Empty }
+                VariantKey::At(x) { VariantKey::At(x) }
+                VariantKey::Span::{to: y, from: x} { VariantKey::Span::{from: x, to: y} }
+                VariantKey::End { VariantKey::End }
+            };
+            test.equal(rebuilt,key);
+            test.equal(hash_code(rebuilt),hash_code(key));
+            test.equal(map_take(keys,rebuilt),some(i));
+            test.equal(map_take(keys,key),none());
+            test.equal(map_get(snapshot,rebuilt),some(i));
+            test.equal(map_len(keys),7-i);
+        }
+        ok(())
+    })
+}
+
+eq enum VariantChange<T> { Absent, Put(T), Replace { T before, T after } }
+
+fn variant_latest<T>(VariantChange<list<T>> change, int at) -> option<T> {
+    match change {
+        VariantChange::Absent { none() }
+        VariantChange::Put(items) | VariantChange::Replace::{after: items, ..} { list_get(items,at) }
+    }
+}
+
+fn test_language_variant_snapshots() -> result<unit> {
+    trials(|n| {
+        let count = n%24;
+        let mut previous = [for i in 0..count { sample_text(draw(n,i)) }];
+        let mut next = [..previous,"\0雪"];
+        let absent: VariantChange<list<text>> = VariantChange::Absent;
+        let changes = [absent,VariantChange::Put(previous),VariantChange::Replace::{after: next,before: previous}];
+        let saved = previous;
+        let updated = next;
+        list_truncate(previous,0);
+        next[count] = "changed";
+        test.equal(changes[2],VariantChange::Replace::{before: saved,after: updated});
+        test.expect(changes[2] != VariantChange::Replace::{before: updated,after: saved},"named fields swapped");
+        for index in [0,count/2,count,count+1,n,MAX_INT] {
+            let old = if index < count { some(saved[index]) } else { none() };
+            let new = if index == count { some("\0雪") } else { old };
+            test.equal(variant_latest(changes[0],index),none());
+            test.equal(variant_latest(changes[1],index),old);
+            test.equal(variant_latest(changes[2],index),new);
+        }
+        let bytes = sample_bytes(n,count);
+        let payload: VariantChange<list<option<bytes>>> = VariantChange::Put([some(bytes),none()]);
+        test.equal(variant_latest(payload,0),some(some(bytes)));
+        test.equal(variant_latest(payload,1),some(none()));
+        test.equal(variant_latest(payload,2),none());
+        ok(())
+    })
+}
