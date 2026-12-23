@@ -990,6 +990,8 @@ The native, compiled web and playground paths share `core/raster.rv`. Borrow RGB
 
 `core/raster_png.rv` validates lengths and checksums and derives the exact scanline storage for either the whole image or the seven Adam7 passes. The common single IDAT case borrows compressed bytes. For multiple IDAT chunks, concatenate once after checking their order. `core/raster_png_write.rv` filters 8-bit RGBA rows before compression. Keep native `image` for other formats including ICO, which can embed PNG. `python3 tests/raster_filters.py` includes independent PNG fixtures from `tests/raster_png.py`.
 
+`core/raster_farbfeld.rv` handles farbfeld. Preflight all eight bytes per pixel before allocating RGBA. Run `python3 tools/contracts.py stdlib.raster_farbfeld`.
+
 ## Cryptography
 
 `stdlib/modules/crypto.rs` calls the AWS-LC provider already used by native TLS. `crypto.seal` asks the provider to generate the nonce. The ciphertext with its appended tag works with `crypto.open` and the existing `encoding.open_aes256_gcm` spelling. `python3 tests/crypto.py` runs fixed independent test inputs on each compiler stage and optionally checks fresh output with the Python `cryptography` package. Keep secrets out of examples, logs and fixtures.

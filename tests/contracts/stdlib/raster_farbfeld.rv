@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std encoding;
+use std raster;
+use std test;
+
+fn test_farbfeld() -> result<unit> {
+    let head = bytes.concat(b"farbfeld",hex"0000000100000001");
+    let exact = bytes.concat(head,hex"007f00810080ffff");
+    test.equal(image_bytes(raster.decode(exact)?),hex"000100ff");
+    test.expect(is_err(raster.decode(bytes.concat(head,hex"00000000000000"))),"short pixel");
+    test.expect(is_err(raster.decode(bytes.concat(b"farbfeld",hex"ffffffffffffffff"))),"size");
+    trials(|n| {
+        let word = draw(n,0) & 0xffffffff;
+        let data = raster.encode(image_from_pixels(1,1,[word])?,"FF")?;
+        let pixel = encoding.uint_be(word,4)?;
+        let mut expected = head;
+        for i in 0..4 {
+            let sample = pixel[i..(i+1)];
+            expected = bytes.concat(expected,bytes.concat(sample,sample));
+        }
+        test.equal(data,expected);
+        test.equal(image_bytes(raster.decode_as(data,"ff")?),pixel);
+        ok(())
+    })
+}

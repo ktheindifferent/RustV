@@ -33,6 +33,12 @@ QOI stores the RGBA channels losslessly. Decoding accepts RGB or RGBA input, che
 
 Write an image to an in-memory byte buffer using a format name such as `png`, `jpeg`, `bmp` or `webp`. Use PNG, QOI or [32-bit BMP](../sdl.md#keep-a-transparent-bitmap) for lossless alpha. All three work in the browser. JPEG drops alpha. Unsupported formats and codec failures return errors.
 
+The following formats also work on native, web and playground targets.
+
+| Extension | Behavior |
+|---|---|
+| `ff` | Read big-endian 16-bit RGBA. Round samples to the nearest byte. Writing duplicates each byte into both halves of the sample. |
+
 ### `raster.decode`
 
 Detect a bitmap format from its header and decode a still RGBA image. Malformed input, an unknown header or excessive dimensions yields an error. Use `raster.decode_as` when detection is ambiguous.

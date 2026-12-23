@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// farbfeld uses 16-bit big-endian RGBA samples. Duplicate each byte when
+// expanding an 8-bit sample, and round to the nearest byte when reading.
+use native;
+
+fn _read_farbfeld(native.View data) -> result<image> {
+    if native.length(data) < 16 || !_prefix(data, b"farbfeld") {
+        return err("invalid farbfeld header");
+    }
+    let w = _be32(data, 8);
+    let h = _be32(data, 12);
+    dimensions(w, h)?;
+    if native.length(data) < 16 + 8 * w * h { return err("truncated farbfeld image"); }
+    canvas(w, h, |out| {
+        for i in 0..(4 * w * h) {
+            native.put_u8(out, i, (_be16(data, 16 + 2 * i) + 128) / 257);
+        }
+        ok(())
+    })
+}
+
+fn _write_farbfeld(image source) -> result<bytes> {
+    let (w, h) = shape(source)?;
+    let size = 16 + 8 * w * h;
+    encode_pixels(source, size, |data, out| {
+        native.copy(out, 0, b"farbfeld", 0, 8);
+        _put32(out, 8, w);
+        _put32(out, 12, h);
+        for i in 0..(4 * w * h) {
+            native.put_u16(out, 16 + 2 * i, 257 * native.u8(data, i));
+        }
+        ok(size)
+    })
+}
