@@ -140,7 +140,7 @@ impl<'de> MapAccess<'de> for Items<'_> {
         self.reader.at = next;
         seed.deserialize(Field {
             name: name.into(),
-            range: (&self.reader.src, first + 1, next - 1),
+            range: Some((&self.reader.src, first + 1, next - 1)),
         })
         .map(Some)
     }
@@ -311,13 +311,15 @@ impl<'de> VariantAccess<'de> for Bare {
 // must still be rejected when a number was requested.
 pub(super) struct Field<'a> {
     name: std::borrow::Cow<'a, str>,
-    range: (&'a rv::rv__Source, u64, u64),
+    range: Option<(&'a rv::rv__Source, u64, u64)>,
 }
 
 impl Field<'_> {
     fn number<'de, V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        let (src, start, end) = self.range;
-        let node = rv::rv__key_number(src.clone(), start, end, true)?;
+        let node = match self.range {
+            Some((src, start, end)) => rv::rv__key_number(src.clone(), start, end, true)?,
+            None => rv::rv__tree_key_number(self.name.into_owned())?,
+        };
         let value = match node.p_value.p_node {
             Node::v_Unsigned(v) => visitor.visit_u64(v),
             Node::v_Negative(v) => visitor.visit_i64(v),
@@ -367,8 +369,10 @@ impl<'de> Deserializer<'de> for Field<'_> {
     );
 
     fn deserialize_bool<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        let (src, first, _) = self.range;
-        let flag = rv::rv__key_flag(src.clone(), first)?;
+        let flag = match self.range {
+            Some((src, first, _)) => rv::rv__key_flag(src.clone(), first)?,
+            None => rv::rv__tree_key_flag(self.name.to_string()),
+        };
         match flag {
             Some(value) => visitor.visit_bool(value),
             None => Err(de::Error::invalid_type(
@@ -402,5 +406,21 @@ impl<'de> Deserializer<'de> for Field<'_> {
     serde::forward_to_deserialize_any! {
         char str string bytes byte_buf unit unit_struct seq tuple tuple_struct
         map struct identifier ignored_any
+    }
+}
+
+impl<'a> Field<'a> {
+    pub(super) fn borrowed(name: &'a str) -> Self {
+        Self {
+            name: name.into(),
+            range: None,
+        }
+    }
+}
+
+impl<'de> de::IntoDeserializer<'de, Error> for Field<'_> {
+    type Deserializer = Self;
+    fn into_deserializer(self) -> Self {
+        self
     }
 }

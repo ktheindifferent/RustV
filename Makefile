@@ -432,7 +432,7 @@ WEB_SDK_SOURCES += stdlib/modules/error.rs stdlib/modules/error_host.rs build/er
 WEB_SDK_SOURCES += stdlib/modules/text_values.rs
 WEB_SDK_SOURCES += stdlib/modules/math_values.rs build/math.rs
 WEB_SDK_SOURCES += stdlib/modules/json_scan.rs stdlib/modules/json_model.rs build/json_scan.rs build/json.rs
-WEB_SDK_SOURCES += stdlib/modules/json_input.rs stdlib/modules/json_typed.rs stdlib/modules/json_stream.rs stdlib/modules/json_events.rs
+WEB_SDK_SOURCES += stdlib/modules/json_input.rs stdlib/modules/json_tree.rs stdlib/modules/json_typed.rs stdlib/modules/json_stream.rs stdlib/modules/json_events.rs
 WEB_SDK_SOURCES += stdlib/modules/regex_text.rs build/regex.rs build/regex_template.rs
 WEB_SDK_SOURCES += stdlib/modules/seeded.rs build/random.rs build/seeded.rs
 build/light_pass.rs: core/light_pass.rv build/rustv0 Makefile

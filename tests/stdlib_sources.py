@@ -45,6 +45,7 @@ def main():
     assert {"json.value", "json.encode", "json.encode_lines", "json.encode_record", "json.encode_record_pretty",
             "json.encode_pretty"} <= set(functions["json"]["rustv"])
     assert {"json.decode", "json.decode_bytes"} <= set(functions["json"]["rustv"])
+    assert {"json.decode_at", "json.from_value"} <= set(functions["json"]["rustv"])
     assert {"json.decode_lines", "json.next_record"} <= set(functions["json"]["rustv"])
     assert {"json.parse", "json.parse_bytes", "json.next", "json.array", "json.at",
             "json.int", "json.real", "json.text", "json.bool", "json.is_null", "json.is_i64",

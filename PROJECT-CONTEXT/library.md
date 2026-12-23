@@ -542,6 +542,9 @@ records share the original bytes. Bound lookahead at `src.end` even when
 the next row begins with valid input. `stdlib/modules/json_input.rs`
 adapts the scanner to the generated record visitors. Do not construct a map
 before the visitor reads field names. A repeated name must still be visible.
+`json_tree.rs` borrows a pre-parsed node for each visit and builds
+`json.Value` fields directly. Keep the `serde_json::Value` conversions
+for host callers that still exchange their own JSON trees.
 Run `python3 tools/contracts.py stdlib.json` and `python3 tests/json_stream.py`.
 
 `core/json_scan.rv` walks a raw value with an explicit stack. Only keys

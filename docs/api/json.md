@@ -189,7 +189,7 @@ Deserialize JSON text into the type inferred from the surrounding RustV code or 
 
 ### `json.from_value`
 
-Deserialize an existing JSON value into the expected typed record or collection. Use `json.from_value::<Config>(value)` to set the type on the call. A shape mismatch yields an error. No text serialization round trip is required.
+Deserialize an existing JSON value into the expected typed record or collection. Use `json.from_value::<Config>(value)` to set the type on the call. A shape mismatch yields an error. The reader borrows the existing tree and leaves the original value available for another conversion.
 
 ## Read and change a nested value
 

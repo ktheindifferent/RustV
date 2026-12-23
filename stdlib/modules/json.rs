@@ -27,7 +27,3 @@ where
         )
     })
 }
-
-pub async fn rv_from_value<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
-    read_value(serde_json::Value::from(value), "$")
-}

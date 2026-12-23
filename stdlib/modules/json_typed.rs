@@ -38,22 +38,6 @@ pub async fn rv_decode_bytes<T: serde::de::DeserializeOwned>(
     Ok(item.expect("successful JSON read"))
 }
 
-fn read_value<'de, T, D>(input: D, path: &str) -> Result<T, String>
-where
-    T: serde::de::DeserializeOwned,
-    D: serde::Deserializer<'de, Error = serde_json::Error>,
-{
-    events::read(input).map_err(|(cause, events)| {
-        syntax::rv__diagnostic(
-            path.to_owned(),
-            syntax::RvList::new(events),
-            cause.to_string(),
-            cause.line() as u64,
-            cause.column() as u64,
-        )
-    })
-}
-
 pub async fn rv_pointer_text(parts: super::RvList<String>) -> String {
     syntax::rv_pointer_text(syntax::RvList::from_shared(parts.into_shared()))
 }
@@ -62,10 +46,38 @@ pub async fn rv_pointer_parts(pointer: String) -> Result<super::RvList<String>, 
     syntax::rv_pointer_parts(pointer).map(|parts| super::RvList::from_shared(parts.into_shared()))
 }
 
+#[path = "json_tree.rs"]
+mod tree;
+
+fn typed_tree<T: serde::de::DeserializeOwned>(
+    target: &mut Option<T>,
+    item: Value,
+) -> syntax::rv__Read {
+    match events::read(tree::Tree(&item)) {
+        Ok(value) => {
+            *target = Some(value);
+            syntax::rv__Read(0, None, false, syntax::RvList::new(Vec::new()))
+        }
+        Err((cause, events)) => syntax::rv__Read(
+            cause.at.unwrap_or(0),
+            Some(cause.detail),
+            false,
+            syntax::RvList::new(events),
+        ),
+    }
+}
+
+pub async fn rv_from_value<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
+    let mut item = None;
+    syntax::rv_from_value(value, |selected| typed_tree(&mut item, selected))?;
+    Ok(item.expect("successful JSON conversion"))
+}
+
 pub async fn rv_decode_at<T: serde::de::DeserializeOwned>(
     value: Value,
     pointer: String,
 ) -> Result<T, String> {
-    let (item, path, _) = model::rv__locate(value, pointer, false)?;
-    read_value(serde_json::Value::from(item), &path)
+    let mut item = None;
+    syntax::rv_decode_at(value, pointer, |selected| typed_tree(&mut item, selected))?;
+    Ok(item.expect("successful JSON selection"))
 }

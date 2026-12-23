@@ -141,3 +141,36 @@ fn _key_flag(_Source src, int first) -> result<option<bool>> {
     if ch == 102 { _literal_end(src,first,"false\"")?; return ok(some(false)); }
     ok(none())
 }
+
+// Binding a pre-parsed value has a field path, with no input line or
+// column. Apply the pointer before invoking the visitor so missing paths
+// and failed record conversions retain distinct diagnostics.
+fn _typed_tree(text path, _Read report) -> result<unit> {
+    if let some(detail) = report.issue {
+        let line = if report.at == 0 { 0 } else { 1 };
+        return err(_diagnostic(path, report.events, detail, line, report.at));
+    }
+    ok(())
+}
+
+fn from_value(Value value, mut fn(Value) -> _Read bind) -> result<unit> {
+    _typed_tree("$", bind(value))
+}
+
+fn decode_at(Value value, text pointer, mut fn(Value) -> _Read bind) -> result<unit> {
+    let (selected, path, _) = _locate(value, pointer, false)?;
+    _typed_tree(path, bind(selected))
+}
+
+// Within a parsed object, only a numeric key can supply a local column.
+// A conversion failure refers to its own spelling, never the whole tree.
+fn _tree_key_number(text name) -> result<_KeyNumber> {
+    let src = _source(name);
+    _key_number(src,0,src.end,false)
+}
+
+fn _tree_key_flag(text name) -> option<bool> {
+    if name == "true" { return some(true); }
+    if name == "false" { return some(false); }
+    none()
+}

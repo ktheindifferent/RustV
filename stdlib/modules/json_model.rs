@@ -23,7 +23,72 @@ impl Serialize for Value {
 
 impl<'de> Deserialize<'de> for Value {
     fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
-        serde_json::Value::deserialize(input).map(Into::into)
+        input.deserialize_any(dynamic::Dynamic)
+    }
+}
+
+// The playground also reads nested json.Value fields, without loading
+// the typed tree deserializer from the full SDK.
+mod dynamic {
+    use super::{model, Node, Value};
+    use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
+    use std::fmt;
+
+    pub(super) struct Dynamic;
+    impl<'de> Visitor<'de> for Dynamic {
+        type Value = Value;
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("a JSON value")
+        }
+        fn visit_unit<E>(self) -> Result<Value, E> {
+            Ok(model::rv_Value(Node::v_Null))
+        }
+        fn visit_none<E: de::Error>(self) -> Result<Value, E> {
+            self.visit_unit()
+        }
+        fn visit_some<D: Deserializer<'de>>(self, input: D) -> Result<Value, D::Error> {
+            input.deserialize_any(self)
+        }
+        fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
+            Ok(model::rv_Value(Node::v_Flag(v)))
+        }
+        fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
+            Ok(model::rv_Value(if v < 0 {
+                Node::v_Negative(v)
+            } else {
+                Node::v_Unsigned(v as u64)
+            }))
+        }
+        fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
+            Ok(model::rv_Value(Node::v_Unsigned(v)))
+        }
+        fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
+            Ok(model::rv_Value(if v.is_finite() {
+                Node::v_Real(v)
+            } else {
+                Node::v_Null
+            }))
+        }
+        fn visit_str<E: de::Error>(self, text: &str) -> Result<Value, E> {
+            self.visit_string(text.to_owned())
+        }
+        fn visit_string<E>(self, text: String) -> Result<Value, E> {
+            Ok(model::rv_Value(Node::v_String(text)))
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+            let mut items = Vec::new();
+            while let Some(item) = seq.next_element()? {
+                items.push(item);
+            }
+            Ok(model::rv_Value(Node::v_Array(model::RvList::new(items))))
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+            let mut fields = std::collections::BTreeMap::new();
+            while let Some((name, item)) = map.next_entry::<String, Value>()? {
+                fields.insert(name, item);
+            }
+            Ok(model::rv_Value(Node::v_Object(model::RvMap::from(fields))))
+        }
     }
 }
 

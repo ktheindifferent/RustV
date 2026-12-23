@@ -494,3 +494,58 @@ fn test_json_object_keys() -> result<unit> {
         ok(())
     })
 }
+
+json struct JsonTreeRow(json.Value body, list<option<int>> numbers);
+
+fn test_json_typed_tree() -> result<unit> {
+    let object = json.parse("{\"x\":-1,\"y\":18446744073709551615}")?;
+    test.equal(json.encode(json.from_value::<json.Value>(object)?),json.encode(object));
+    test.expect(is_err(json.from_value::<(int,int)>(json.parse("[1,2,3]")?)), "tuple length");
+    trials(|n| {
+        let number = draw(n,0);
+        let key = "field/" + sample_text(n) + "~";
+        let row = JsonTreeRow(json.value([number,0,MAX_INT])?, [none(),some(number)]);
+        let selected = json.value(row)?;
+        let root = json.with_field(json.parse("{}")?,key,selected)?;
+        let at = json.decode_at::<JsonTreeRow>(root,json.pointer_text([key]))?;
+        let direct = json.from_value::<JsonTreeRow>(selected)?;
+        test.equal(json.encode(at.body),json.encode(row.body));
+        test.equal(direct.numbers,at.numbers);
+        test.equal(at.numbers,[none(),some(number)]);
+        test.equal(json.encode(json.decode::<json.Value>(json.encode(root))?),json.encode(root));
+        let empty = json.parse("null")?;
+        test.equal(json.from_value::<option<int>>(empty)?,none());
+        test.expect(is_err(json.decode_at::<bool>(root,json.pointer_text([key,"body","0"]))), "number as flag");
+        ok(())
+    })
+}
+
+fn test_json_tree_delimiters() -> result<unit> {
+    let extra = json.parse("[1,true,3]")?;
+    test.equal(json.from_value::<(int,bool)>(extra),
+               err("$: expected fewer elements in array, found invalid length 3"));
+    test.equal(json.from_value::<result<int,text>>(json.parse("{\"Ok\":7}")?)?,ok(7));
+    test.equal(json.from_value::<result<int,text>>(json.parse("[]")?),
+               err("$: expected string or map, found list"));
+    test.equal(json.from_value::<result<int,text>>(json.parse("{}")?),
+               err("$: expected map with a single key, found object"));
+    ok(())
+}
+
+fn test_json_tree_keys() -> result<unit> {
+    let value = json.parse("{\"rows\":{\"\\u0031\":7,\"42\":5}}")?;
+    let rows: map<int,int> = json.decode_at(value,"/rows")?;
+    test.equal(map_get(rows,1),some(7));
+    test.equal(map_get(rows,42),some(5));
+    let flags: map<bool,int> = json.from_value(json.parse("{\"true\":1,\"false\":2}")?)?;
+    test.equal(map_get(flags,true),some(1));
+    let rejected = json.from_value::<map<int,int>>(json.parse("{\"-1\":false}")?);
+    test.expect(is_err(rejected),"negative key");
+    trials(|n| {
+        let key = draw(n,0);
+        let obj = json.parse("{\"" + int_text(key) + "\":true}")?;
+        let values: map<int,bool> = json.from_value(obj)?;
+        test.equal(map_get(values,key),some(true));
+        ok(())
+    })
+}
