@@ -220,3 +220,334 @@ fn test_plot_rejections() -> result<unit> {
     }
     ok(())
 }
+
+// Integer samples keep the unscaled sums and products exact in f64.
+// Compare the SDK's scaled, compensated implementation with two passes
+// over just the selected slice. Sentinel samples bracket every window.
+fn test_plot_slice_statistics() -> result<unit> {
+    trials(|n| {
+        let count = 1+draw(n,0)%128;
+        let first = 1+draw(n,1)%6;
+        let total = first+count+1;
+        let mut values = [for i in 0..first { -1e300f64 }];
+        for i in 0..count {
+            let value = math.real(draw(n,i+2)%2049)-1024f64;
+            push(values,if n%8 == 0 { math.real(n%9)-4f64 } else { value });
+        }
+        push(values,1e300f64);
+        let line = p.trace(values,[first,first+count])?;
+        let w = p.window(total,first,count)?;
+        test.equal(p.length(line),total);
+        test.equal(p.sample(line,total),none());
+        test.equal(p.sample(line,MAX_INT),none());
+
+        let mut sum = 0f64;
+        let mut squares = 0f64;
+        let mut low = first;
+        let mut high = first;
+        for i in first..first+count {
+            let x = values[i];
+            test.equal(p.sample(line,i),some(x));
+            if x < values[low] { low = i; }
+            if x > values[high] { high = i; }
+            sum += x;
+            squares += x*x;
+        }
+        let mean = sum/math.real(count);
+        let mut variance = 0f64;
+        for i in first..first+count {
+            let difference = values[i]-mean;
+            variance += difference*difference;
+        }
+        let stats = p.summarize(line,w)?;
+        test.equal(stats.count,count);
+        test.equal(stats.minimum,low);
+        test.equal(stats.maximum,high);
+        test.equal(stats.low,values[low]);
+        test.equal(stats.high,values[high]);
+        test.close64(stats.mean,mean,1e-10f64);
+        test.close64(stats.rms,math.sqrt64(squares/math.real(count)),1e-10f64);
+        test.close64(stats.deviation,math.sqrt64(variance/math.real(count)),1e-10f64);
+
+        let fraction = math.real(draw(n,131)%17)/16f64;
+        let scale = p.fit(line,w,fraction)?;
+        test.expect(scale.low <= values[low] && scale.high >= values[high] &&
+                    scale.low < scale.high,"fitted bounds");
+        if values[low] != values[high] {
+            let delta = (values[high]-values[low])*fraction;
+            test.equal(scale,p.linear(values[low]-delta,values[high]+delta)?);
+        }
+        let other = p.window(total+1,first,count)?;
+        test.expect(is_err(p.summarize(line,other)) && is_err(p.fit(line,other,fraction)),"foreign window");
+        for bad in [-1f64,1.001f64,math.from_bits64(0x7ff0000000000000),math.from_bits64(0x7ff8000000000001)] {
+            test.expect(is_err(p.fit(line,w,bad)),"invalid padding");
+        }
+        ok(())
+    })
+}
+
+fn test_plot_drag_limits() -> result<unit> {
+    trials(|n| {
+        let total = 2+draw(n,0)%16777215;
+        let first = draw(n,1)%total;
+        let count = 1+draw(n,2)%(total-first);
+        let w = p.window(total,first,count)?;
+        let width = 1+draw(n,3)%65536;
+        let a = draw(n,4)%width;
+        let b = draw(n,5)%width;
+        let some(start) = p.index_at(w,width,a) else { return err("drag origin"); };
+        let some(stop) = p.index_at(w,width,b) else { return err("drag endpoint"); };
+        let left = if start < stop { start } else { stop };
+        let right = if start < stop { stop } else { start };
+        let selection = p.window(total,left,right-left+1)?;
+        test.equal(p.select(w,width,a,b)?,selection);
+        test.equal(p.select(w,width,b,a)?,selection);
+        test.equal(p.column(w,width,w.end),none());
+        test.equal(p.column(w,0,w.first),none());
+        if first > 0 { test.equal(p.column(w,width,first-1),none()); }
+        // Zooming to all samples must clamp both extreme anchors.
+        let full = p.window(total,0,total)?;
+        test.equal(p.zoom(w,width,0,total)?,full);
+        test.equal(p.zoom(w,width,width-1,total)?,full);
+        let moved = p.pan(w,width,a,b)?;
+        let desired = first+start;
+        let origin = if desired < stop { 0 } else { desired-stop };
+        let clipped = if origin > total-count { total-count } else { origin };
+        test.equal(moved,p.window(total,clipped,count)?);
+        test.equal(p.shift(w,true,MAX_INT).end,total);
+        test.equal(p.shift(w,false,MAX_INT).first,0);
+        test.expect(is_err(p.window(total,first,total-first+1)),"sample beyond window");
+        for index in [width,MAX_INT] {
+            test.expect(is_err(p.pan(w,width,index,a)) && is_err(p.pan(w,width,b,index)),"pan extent");
+            test.expect(is_err(p.select(w,width,index,b)) && is_err(p.select(w,width,a,index)),"selection extent");
+            test.expect(is_err(p.zoom(w,width,index,count)),"zoom extent");
+            test.equal(p.index_at(w,width,index),none());
+        }
+        test.expect(is_err(p.zoom(w,width,a,0)) && is_err(p.zoom(w,width,a,total+1)),"zoom count");
+        ok(())
+    })
+}
+
+// A distinct pixel for each sample makes the expected path independent
+// of the column reduction algorithm. A cut splits both path and trigger.
+fn test_plot_gaps() -> result<unit> {
+    trials(|n| {
+        let count = 3+draw(n,0)%65;
+        let cut = 1+draw(n,1)%(count-1);
+        let wave = [for i in 0..count { if i%2 == 0 { -2f64 } else { 1f64 } }];
+        let line = p.trace(wave,[cut])?;
+        let w = p.window(count,0,count)?;
+        let vertical = p.linear(-1f64,1f64)?;
+        let other = p.window(count+1,0,count)?;
+        test.expect(is_err(p.project(line,other,vertical,count,3)),"project with foreign window");
+        test.expect(is_err(p.crossings(line,other,0f64,0f64,false)),"crossings with foreign window");
+        let tail = p.window(count,cut,count-cut)?;
+        let suffix = p.project(line,tail,vertical,count-cut,3)?;
+        test.equal(list_len(suffix),count-cut);
+        test.expect(suffix[0].start && suffix[0].index == cut,"segment at left edge");
+        let points = p.project(line,w,vertical,count,3)?;
+        test.equal(list_len(points),count);
+        let mut up = list<int>();
+        let mut down = list<int>();
+        for i in 0..count {
+            let item = points[i];
+            test.equal(item.index,i);
+            test.equal(item.x,i);
+            test.equal(item.y,if i%2 == 0 { 2 } else { 0 });
+            test.equal(item.clipped,i%2 == 0);
+            test.equal(item.start,i == 0 || i == cut);
+            if i > 0 && i != cut {
+                if i%2 == 0 { push(down,i); } else { push(up,i); }
+            }
+        }
+        for rising in [true,false] {
+            let hits = p.crossings(line,w,0f64,1f64,rising)?;
+            let expected = if rising { up } else { down };
+            test.equal(list_len(hits),list_len(expected));
+            for i, hit in hits {
+                test.equal(hit.right,expected[i]);
+                test.equal(hit.left+1,hit.right);
+                let delta = if rising { 2f64/3f64 } else { 1f64/3f64 };
+                test.close64(hit.position,math.real(hit.left)+delta,1e-12f64);
+            }
+            test.expect(is_err(p.crossings(line,w,0f64,-1f64,rising)),"negative hysteresis");
+        }
+        // A cut still starts a new segment when all x values coincide.
+        let compact = p.project(line,w,vertical,1,3)?;
+        let mut starts = list<int>();
+        for item in compact { if item.start { push(starts,item.index); } }
+        test.equal(starts,[0,cut]);
+        test.expect(is_err(p.trace(wave,[0])) && is_err(p.trace(wave,[cut,cut])) &&
+                    is_err(p.trace(wave,[count])),"invalid break");
+        test.expect(is_err(p.project(line,w,p.logarithmic(1f64,2f64)?,count,3)),"nonpositive sample");
+        for bad in [0,65537,MAX_INT] {
+            test.expect(is_err(p.project(line,w,vertical,bad,3)) &&
+                        is_err(p.project(line,w,vertical,count,bad)),"pixel dimensions");
+        }
+        ok(())
+    })
+}
+
+fn test_plot_marks() -> result<unit> {
+    trials(|n| {
+        let divisions = 1+draw(n,0)%256;
+        let each = 1+draw(n,1)%255;
+        let height = divisions*each+1;
+        let linear = p.linear(-1f64,math.real(divisions)-1f64)?;
+        let logarithmic = p.logarithmic(1f64,100f64)?;
+        for scale in [linear,logarithmic] {
+            let marks = p.marks(scale,height,divisions)?;
+            test.equal(list_len(marks),divisions+1);
+            test.equal(marks[0].value,scale.low);
+            test.equal(marks[divisions].value,scale.high);
+            for i, mark in marks {
+                test.equal(mark.pixel,(divisions-i)*each);
+                test.equal(p.row(scale,height,mark.value),some(mark.pixel));
+                test.equal(p.value_at(scale,height,mark.pixel),some(mark.value));
+                if i > 0 { test.expect(marks[i-1].value < mark.value,"axis order"); }
+            }
+            test.expect(is_err(p.marks(scale,height,0)) && is_err(p.marks(scale,height,height)) &&
+                        is_err(p.marks(scale,65536,257)),"division count");
+            test.equal(p.value_at(scale,height,height),none());
+            test.equal(p.row(scale,height,scale.low-1f64),none());
+        }
+        let a = math.from_bits64(0x7feffffffffffffe);
+        let b = math.from_bits64(0x7fefffffffffffff);
+        test.expect(is_err(p.logarithmic(a,b)),"indistinguishable log scale");
+        test.expect(is_err(p.marks(p.linear(a,b)?,3,2)),"rounded duplicate tick");
+        let invalid = math.from_bits64(0x7ff0000000000000 | (n&0xfffff));
+        test.expect(is_err(p.trace([invalid],[])) && is_err(p.linear(invalid,0f64)) &&
+            is_err(p.logarithmic(0f64,1f64)) && is_none(p.row(linear,height,invalid)),"nonfinite data");
+        ok(())
+    })
+}
+
+// Only the two named edge inputs allocate at the output limit. With a
+// break between every pair of samples even a one-pixel plot needs a
+// separate point for each sample. A sawtooth has a known trigger count.
+fn test_plot_output_limits() -> result<unit> {
+    trials(|n| {
+        let limit = 1048576;
+        let count = if n < 2 { limit } else { 1+draw(n,0)%64 };
+        if n%2 == 0 {
+            let total = count+1;
+            let values = [for i in 0..total { math.real(i%2) }];
+            let breaks = [for i in 1..total { i }];
+            let line = p.trace(values,breaks)?;
+            let s = p.linear(0f64,1f64)?;
+            let window = p.window(total,0,count)?;
+            let points = p.project(line,window,s,1,2)?;
+            test.equal(list_len(points),count);
+            test.equal(points[0].index,0);
+            test.equal(points[count-1].index,count-1);
+            test.expect(points[count-1].start,"lost final break");
+            let extra = p.project(line,p.window(total,0,total)?,s,1,2);
+            if count == limit { test.expect(is_err(extra),"extra point"); }
+            else { test.equal(list_len(extra?),count+1); }
+        } else {
+            let total = 2*count+2;
+            let values = [for i in 0..total { if i%2 == 0 { -1f64 } else { 1f64 } }];
+            let line = p.trace(values,[])?;
+            let window = p.window(total,0,2*count)?;
+            let found = p.crossings(line,window,0f64,1f64,true)?;
+            test.equal(list_len(found),count);
+            test.equal(found[0].position,0.5f64);
+            test.equal(found[count-1].position,math.real(2*count)-1.5f64);
+            let extra = p.crossings(line,p.window(total,0,total)?,0f64,1f64,true);
+            if count == limit { test.expect(is_err(extra),"extra crossing"); }
+            else { test.equal(list_len(extra?),count+1); }
+        }
+        ok(())
+    })
+}
+
+// A value near the bottom or top of a very narrow log interval can
+// round past the endpoint on conversion back to a linear scale.
+fn test_plot_scale_limits() -> result<unit> {
+    trials(|n| {
+        let max = math.from_bits64(0x7fefffffffffffff);
+        let tiny = math.from_bits64(1);
+        let w = p.window(2,0,2)?;
+        let line = p.trace([-max,max],[])?;
+        let wide = p.fit(line,w,1f64)?;
+        test.equal(wide,p.linear(-max,max)?);
+        test.equal(p.value_at(wide,1,0),some(0f64));
+        test.expect(is_err(p.logarithmic(max,max)),"equal bounds");
+        let near = p.trace([tiny,tiny],[])?;
+        test.equal(p.fit(near,w,0f64)?,p.linear(0f64,tiny+tiny)?);
+
+        let lower = 1.000000000000001e100f64;
+        let upper = 1.000000000000024e100f64;
+        let axis = p.logarithmic(lower,upper)?;
+        let rows = 5+draw(n,0)%65532;
+        let y = draw(n,1)%(rows-1);
+        let some(a) = p.value_at(axis,rows,y) else { return err("high mark"); };
+        let some(b) = p.value_at(axis,rows,y+1) else { return err("low mark"); };
+        test.expect(upper >= a && a >= b && b >= lower,"log position outside scale");
+        let unit = math.from_bits64(0x3fefffffffffffff);
+        let sign = if n%2 == 0 { 1f64 } else { -1f64 };
+        let close = p.trace([sign,sign*unit],[])?;
+        let summary = p.summarize(close,w)?;
+        test.equal(summary.mean,sign);
+        test.expect(summary.rms <= 1f64 && summary.rms >= unit,"adjacent RMS");
+        ok(())
+    })
+}
+
+// Exercise the actual sample count limit once per full edge corpus.
+fn test_plot_trace_capacity() -> result<unit> {
+    trials(|n| {
+        let limit = 16777216;
+        let count = if n == 2 { limit } else { 1+draw(n,1)%257 };
+        let value = math.real(n%65536);
+        let line = p.trace([value;count],[])?;
+        test.equal(p.length(line),count);
+        test.equal(p.sample(line,count-1),some(value));
+        test.equal(p.sample(line,count),none());
+        test.equal(p.sample(line,MAX_INT),none());
+        test.expect(is_err(p.trace([],[])),"zero-length trace");
+        if count == limit {
+            test.expect(is_err(p.trace([value;limit+1],[])),"extra sample");
+        }
+        ok(())
+    })
+}
+
+// Repeating a value and adding one nearby sample makes the mean
+// closer to the repeated value than to the next binary64 number.
+// Scaling by the largest magnitude can round outside the data range.
+fn test_plot_close_samples() -> result<unit> {
+    trials(|n| {
+        let sign = if (n&1) == 0 { 1f64 } else { -1f64 };
+        let (low,gap,count) = if (n&2) == 0 { (0x3ffa9b3e331ec834,1,40) }
+            else { (0x3ff39b7a14c0d4ca,4,79) };
+        let value = sign*math.from_bits64(low);
+        let extreme = sign*math.from_bits64(low+gap);
+        let at = draw(n,0)%count;
+        let mut samples = [value;count];
+        samples[at] = extreme;
+        let line = p.trace(samples,[])?;
+        let w = p.window(count,0,count)?;
+        let summary = p.summarize(line,w)?;
+        test.equal(summary.mean,value);
+        if summary.rms < math.abs64(value) || summary.rms > math.abs64(extreme) {
+            let actual = math.bits64(summary.rms);
+            return err(f"RMS bits {actual} outside sample magnitudes from {low}");
+        }
+        // With mixed signs the smallest magnitude can be strictly
+        // greater than both the absolute mean and the smallest value.
+        samples[at] = -extreme;
+        let mixed = p.summarize(p.trace(samples,[])?,w)?;
+        test.expect(mixed.rms >= math.abs64(value) && mixed.rms <= math.abs64(extreme),"mixed signs");
+        let mut band = [sign*math.from_bits64(0x3fff85f5be79942a);28];
+        band[at%28] = sign*math.from_bits64(0x3fff85f5be79a0e1);
+        let narrow = p.summarize(p.trace(band,[])?,p.window(28,0,28)?)?;
+        test.expect(narrow.rms >= math.abs64(narrow.mean),"RMS below absolute mean");
+
+        // A rising or falling trigger must stay armed through same-side samples.
+        let marks = p.crossings(line,w,extreme,0f64,sign > 0f64)?;
+        test.equal(list_len(marks),if at == 0 { 0 } else { 1 });
+        if at > 0 { test.equal(marks[0].right,at); }
+        ok(())
+    })
+}

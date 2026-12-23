@@ -126,9 +126,13 @@ each group, splitting at gaps even inside one column. Return first,
 minimum, maximum and last in temporal order without duplicate indices.
 Compute triggers and statistics on the source to retain narrow features.
 
-Run `python3 tools/contracts.py stdlib.plot --stage 2 --cases 512`
-for randomized projection against a forward scan, zoom anchoring,
-extreme scale bounds, discontinuities and threshold interpolation.
+Run `python3 tools/contracts.py stdlib.plot --stage 2 --cases 512 --seed 571250 --sdk-coverage --timeout 1200`
+for projection against a forward scan, zoom anchoring, discontinuities,
+extreme scale bounds and [capacity checks](../docs/contract-tests.md#check-plot-limits).
+Replay `2` checks a window where normalizing and restoring the sum of
+squares rounded the RMS one binary64 step below the smallest magnitude.
+Track that minimum during the existing scan, including for mixed signs.
+Keep the result at least as large as the absolute mean.
 See [the plot guide](../docs/api/plot.md).
 
 ## Digital filters

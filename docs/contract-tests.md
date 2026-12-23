@@ -528,6 +528,28 @@ output range and overflow in both passes of a zero-phase filter. The
 lengths directly to the RustV helper. This covers the 16,777,216-sample
 limit and checks padding without allocating a large signal.
 
+## Check plot limits
+
+```sh
+python3 tools/contracts.py stdlib.plot --stage 2 --seed 571250 --cases 512 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.plot --replay 2
+```
+
+The [plot trials](../tests/contracts/stdlib/plot.rv) compare visible
+statistics with two passes over integer samples and project discontinuous
+signals into narrow displays. They also check drags past either edge,
+triggers that must stop at gaps and logarithmic marks that nearly coincide.
+
+Inputs `0` and `1` check the 1,048,576-point and crossing limits, then
+add one more output. Input `2` checks the 16,777,216-sample limit and
+one extra sample. These cases can need several hundred MiB. To explore
+smaller cases separately, use `--from-draw 0 --cases 256` for generated
+values without the fixed edge inputs.
+
+Replay `2` also checks the root mean square of 79 readings. Only one
+magnitude differs, by four binary64 steps. The result must stay within
+the observed magnitudes and at least as large as the absolute mean.
+
 ## Check image formats
 
 ```sh

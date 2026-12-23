@@ -219,8 +219,11 @@ fn summarize(Trace line, Window w) -> result<Summary> {
     let mut tail = 0f64;
     let mut drift = 0f64;
     let mut energy = 0f64;
+    let mut smallest = scale;
     for i in w.first..w.end {
         let value = line.samples[i];
+        let magnitude = math.abs64(value);
+        if magnitude < smallest { smallest = magnitude; }
         let x = value/scale;
         let z = (value-center)/scale;
         tail += _residue(sum,x,sum+x);
@@ -242,7 +245,13 @@ fn summarize(Trace line, Window w) -> result<Summary> {
     let mut mean = if average >= 1f64 { high } else if average <= -1f64 { low } else { average*scale };
     if mean < low { mean = low; }
     if mean > high { mean = high; }
-    ok(Summary(w.count,bottom,top,low,high,mean,scale*_root(squares+energy,count),scale*_root(variance+remainder,count)))
+    // Scaling back can round one step below the smallest magnitude,
+    // even when the normalized sum was compensated. RMS also bounds
+    // the absolute mean for signals with either sign.
+    let mut rms = scale*_root(squares+energy,count);
+    if rms < smallest { rms = smallest; }
+    if rms < math.abs64(mean) { rms = math.abs64(mean); }
+    ok(Summary(w.count,bottom,top,low,high,mean,rms,scale*_root(variance+remainder,count)))
 }
 
 // Pad a constant trace relative to its magnitude. At the extremes of
