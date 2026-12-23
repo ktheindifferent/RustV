@@ -311,3 +311,231 @@ fn test_ui_keyboard_navigation() -> result<unit> {
         ok(())
     })
 }
+
+fn ui_panes() -> list<ui.Pane> {
+    [
+        ui.Pane("deck", "", l.Rect(30, 40, 152, 132), l.Size(280, 330), ["top"]),
+        ui.Pane("strip", "deck", l.Rect(44, 70, 116, 108), l.Size(240, 300), ["site", "mix", "lamp"])
+    ]
+}
+
+fn ui_nested() -> result<ui.View> {
+    let model = f.create([
+        f.required(f.input("site", "Site", "", 12)),
+        f.slider("mix", "Mix", 0, 0, 120, 1),
+        f.toggle("lamp", "Lamp", false)
+    ])?;
+    let mut items = ui.fields(model, [l.Rect(90, 230, 86, 28), l.Rect(0, 10, 121, 30), l.Rect(180, 200, 42, 20)])?;
+    push(items, ui.button("top", "Start", l.Rect(0, 0, 120, 28)));
+    push(items, ui.submit("go", "Send", l.Rect(30, 205, 90, 32)));
+    ui.view(ui.panel(model, items)?, ui_panes())
+}
+
+fn ui_region(ui.View v, text name) -> result<ui.Viewport> {
+    option_ok_or(ui.viewport(v, name), "missing pane")
+}
+
+fn test_ui_nested_clip_and_capture() -> result<unit> {
+    let start = ui_nested()?;
+    let controls = ui.placements(start);
+    test.equal(list_len(controls), 3);
+    test.equal(controls[0].item.name, "mix");
+    test.equal(controls[0].visible, l.Rect(74, 120, 96, 30));
+    test.equal(ui.view_hit(start, 169, 130), some("mix"));
+    test.equal(ui.view_hit(start, 170, 130), none());
+    test.equal(ui.view_hit(start, 30, 205), some("go"));
+    let outer = ui.view_move(start, "deck", 40, 60)?;
+    let view = ui.view_move(outer, "strip", 40, 20)?;
+    let cropped = ui.placements(view)[0];
+    test.equal(cropped.visible, l.Rect(34, 50, 81, 20));
+    test.equal(cropped.left, 40);
+    test.equal(cropped.top, 10);
+    let press = ui.pointer(34, 50, true, true, false);
+    let aim = option_ok_or(ui.view_target(view, press), "target")?;
+    test.equal(aim.x, 40);
+    test.equal(aim.y, 10);
+    let moving = ui.view_step(view, press)?;
+    test.equal(f.number(ui.model(ui.view_panel(moving)), "mix")?, 40);
+    test.equal(ui.view_captured(moving), true);
+    test.equal(ui.view_scroll(moving, 50, 60, true, false, ~0), moving);
+    let released = ui.view_step(moving, ui.pointer(~0, ~0, false, false, true))?;
+    test.equal(f.number(ui.model(ui.view_panel(released)), "mix")?, 120);
+    test.equal(ui.view_captured(released), false);
+    test.equal(ui.hovered(ui.view_panel(released)), none());
+    test.equal(ui.view_hit(start, 34, 50), some("top"));
+    let inset = ui.view_step_inset(start, ui.pointer(83, 120, true, false, true), 9)?;
+    test.equal(f.number(ui.model(ui.view_panel(inset)), "mix")?, 0);
+    test.equal(is_err(ui.view_step_inset(view, press, ~0)), true);
+    let hold = ui.view_step(start, ui.pointer(31, 42, true, true, false))?;
+    let miss = ui.view_step(hold, ui.pointer(31, 70, false, false, true))?;
+    test.equal(ui.action(ui.view_panel(miss)), none());
+    ok(())
+}
+
+fn test_ui_pane_navigation() -> result<unit> {
+    let start = ui_nested()?;
+    let tab = ui.key(ui.Key::Tab);
+    let focus = ui.view_step(start, tab)?;
+    test.equal(ui.focused(ui.view_panel(focus)), some("site"));
+    test.equal(ui_region(focus, "strip")?.window, l.Rect(72, 162, 104, 96));
+    test.equal(ui_region(focus, "deck")?.window, l.Rect(8, 46, 140, 120));
+    test.equal(ui.placements(focus)[0].visible, l.Rect(84, 132, 86, 28));
+    let rejected = ui.view_step(start, ui.pointer(35, 215, true, false, true))?;
+    test.equal(ui.focused(ui.view_panel(rejected)), some("site"));
+    test.equal(ui.action(ui.view_panel(rejected)), none());
+    test.equal(ui.view_hit(rejected, 84, 132), some("site"));
+    let hidden = ui.view_move(rejected, "strip", 0, 0)?;
+    test.equal(ui.view_hit(hidden, 84, 132), none());
+    let typed = ui.view_step(hidden, ui.typing("météo"))?;
+    test.equal(ui.view_hit(typed, 84, 132), some("site"));
+    let accepted = ui.view_step(typed, ui.key(ui.Key::Enter))?;
+    test.equal(ui.action(ui.view_panel(accepted)), some("go"));
+    let selected = ui.view_step(accepted, ui.key(ui.Key::All))?;
+    let panel = ui.view_panel(selected);
+    let replaced = ui.view_replace(selected, f.edit(ui.model(panel), "site", "東")?,
+        ui.controls(panel), ui_panes())?;
+    test.equal(ui_region(replaced, "strip")?.window, ui_region(focus, "strip")?.window);
+    test.equal(editing.selected(option_ok_or(ui.selection(ui.view_panel(replaced)), "selection")?), "東");
+    let inactive = ui.view_replace(selected, f.enable(ui.model(panel), "site", false)?, ui.controls(panel), ui_panes())?;
+    test.equal(ui.focused(ui.view_panel(inactive)), none());
+    test.equal(ui.view_hit(inactive, 84, 132), none());
+    test.equal(is_err(ui.view_focus(inactive, some("site"))), true);
+    let last = ui.view_focus(start, some("lamp"))?;
+    test.equal(ui.focused(ui.view_panel(last)), some("lamp"));
+    let together = ui.view_step(last, ui.key(ui.Key::Space))?;
+    test.equal(f.value(ui.model(ui.view_panel(together)), "lamp")?, "1");
+    let next = ui.view_step(together, tab)?;
+    test.equal(ui.focused(ui.view_panel(next)), some("top"));
+    test.equal(ui.view_hit(next, 30, 40), some("top"));
+    ok(())
+}
+
+fn test_ui_pane_wheel_and_drag() -> result<unit> {
+    let v = ui_nested()?;
+    let scrolled = ui.view_scroll(v, 93, 127, false, false, 302);
+    test.equal(ui_region(scrolled, "strip")?.window.y, 204);
+    test.equal(ui_region(scrolled, "deck")?.window.y, 98);
+    let across = ui.view_scroll(scrolled, 93, 75, true, false, ~0);
+    test.equal(ui_region(across, "strip")?.window.x, 136);
+    test.equal(ui_region(across, "deck")?.window.x, 140);
+    let page = ui.view_page(v, false, false);
+    test.equal(ui_region(page, "deck")?.window.y, 120);
+    let up = ui.view_page(page, false, true);
+    test.equal(ui_region(up, "deck")?.window.y, 0);
+    let bars = ui.scrollbars(v);
+    test.equal(list_len(bars), 2);
+    test.equal(bars[0].track, l.Rect(170, 40, 12, 120));
+    test.equal(bars[0].thumb, some(l.Rect(170, 40, 12, 44)));
+    let jump = ui.view_step(v, ui.pointer(178, 116, true, false, true))?;
+    test.equal(ui_region(jump, "deck")?.window.y, 120);
+    let hold = ui.view_step(v, ui.pointer(170, 55, true, true, false))?;
+    test.equal(ui.scrollbars(hold)[0].dragging, true);
+    let down = ui.view_step(hold, ui.pointer(0, ~0, false, true, false))?;
+    test.equal(ui_region(down, "deck")?.window.y, 210);
+    let back = ui.view_step(down, ui.pointer(160, 55, false, false, true))?;
+    test.equal(ui.view_captured(back), false);
+    test.equal(ui_region(back, "deck")?.window.y, 0);
+    let cancel = ui.view_step(down, ui.key(ui.Key::Escape))?;
+    test.equal(ui.view_captured(cancel), false);
+    let left = ui.view_step(v, ui.pointer(46, 160, true, true, false))?;
+    let right = ui.view_step(left, ui.pointer(~0, 160, false, false, true))?;
+    test.equal(ui_region(right, "deck")?.window.x, 140);
+    ok(())
+}
+
+fn test_ui_pane_reject_invalid_trees() -> result<unit> {
+    let v = ui_nested()?;
+    let p = ui.view_panel(v);
+    let tree = ui_panes();
+    let root = tree[0];
+    let child = tree[1];
+    test.equal(is_err(ui.view(p, [child, root])), true);
+    test.equal(is_err(ui.view(p, [root, root])), true);
+    test.equal(is_err(ui.view_move(v, "missing", 0, 0)), true);
+    test.equal(ui.viewport(v, "none"), none());
+    let mut bad = child;
+    bad.controls = ["ghost"];
+    test.equal(is_err(ui.view(p, [root, bad])), true);
+    bad.controls = ["site", "site"];
+    test.equal(is_err(ui.view(p, [root, bad])), true);
+    bad = child;
+    bad.extent = l.Size(180, 280);
+    test.equal(is_err(ui.view(p, [root, bad])), true);
+    bad = child;
+    bad.bounds = l.Rect(0, 5, 90, 60);
+    test.equal(is_err(ui.view(p, [root, bad])), true);
+    bad.bounds = l.Rect(10, 50, 12, 90);
+    test.equal(is_err(ui.view(p, [root, bad])), true);
+    bad.bounds = l.Rect(~0, ~0, 1, 1);
+    test.equal(is_err(ui.view(p, [root, bad])), true);
+    let empty = ui.panel(f.create(list<f.Field>())?, list<ui.Control>())?;
+    let mut panes = list<ui.Pane>();
+    let mut parent = "";
+    for i in 0..16 {
+        let name = int_text(i);
+        push(panes, ui.Pane(name, parent, l.Rect(0, 0, 30, 30), l.Size(30, 30), list<text>()));
+        parent = name;
+    }
+    let deep = ui.view(empty, panes)?;
+    test.equal(list_len(ui.scrollbars(deep)), 0);
+    push(panes, ui.Pane("extra", parent, l.Rect(0, 0, 1, 1), l.Size(1, 1), list<text>()));
+    test.equal(is_err(ui.view(empty, panes)), true);
+    let a = ui.Pane("a", "", l.Rect(10, 10, 100, 100), l.Size(100, 101), list<text>());
+    let b = ui.Pane("b", "", l.Rect(109, 109, 10, 10), l.Size(10, 10), list<text>());
+    test.equal(is_err(ui.view(empty, [a, b])), true);
+    test.equal(ui_region(ui.view(empty, [a])?, "a")?.window, l.Rect(0, 0, 88, 88));
+    ok(())
+}
+
+fn test_ui_pane_full_integer_extent() -> result<unit> {
+    let item = ui.button("end", "End", l.Rect(~0 - 17, ~0 - 20, 17, 20));
+    let panel = ui.panel(f.create(list<f.Field>())?, [item])?;
+    let root = ui.Pane("area", "", l.Rect(~0 - 100, ~0 - 90, 100, 90), l.Size(~0, ~0), ["end"]);
+    let v = ui.view_focus(ui.view(panel, [root])?, some("end"))?;
+    test.equal(ui_region(v, "area")?.window, l.Rect(~0 - 88, ~0 - 78, 88, 78));
+    test.equal(ui.placements(v)[0].visible, l.Rect(~0 - 29, ~0 - 32, 17, 20));
+    test.equal(ui.view_hit(v, ~0 - 13, ~0 - 13), some("end"));
+    test.equal(ui.view_hit(v, ~0 - 12, ~0 - 13), none());
+    let step = ui.view_step(v, ui.pointer(~0 - 14, ~0 - 14, true, false, true))?;
+    test.equal(ui.action(ui.view_panel(step)), some("end"));
+    let bar = ui.scrollbars(v)[0];
+    test.equal(bar.thumb, some(l.Rect(~0 - 12, ~0 - 24, 12, 12)));
+    let down = ui.view_step(v, ui.pointer(~0 - 2, ~0 - 18, true, true, false))?;
+    let low = ui.view_step(down, ui.pointer(0, 0, false, false, true))?;
+    test.equal(ui_region(low, "area")?.window.y, 0);
+    ok(())
+}
+
+fn test_ui_pane_local_projection() -> result<unit> {
+    let model = f.create(list<f.Field>())?;
+    trials(|n| {
+        // Compare each placement with a screen-space crop built from
+        // translated corners. Keep the arithmetic small for this oracle.
+        let x = draw(n, 1) % 190;
+        let y = draw(n, 2) % 135;
+        let r = l.Rect(12 + draw(n, 3) % 32, 11 + draw(n, 4) % 30,
+            80 + draw(n, 5) % 190, 78 + draw(n, 6) % 155);
+        let p = ui.panel(model, [ui.button("b", "Row", r)])?;
+        let area = ui.Pane("area", "", l.Rect(300, 260, 132, 100), l.Size(320, 280), ["b"]);
+        let v = ui.view_move(ui.view(p, [area])?, "area", x, y)?;
+        let raw = l.Rect(300 + r.x - x, 260 + r.y - y, r.width, r.height);
+        let expected = l.intersect(l.Rect(300, 260, 120, 88), raw);
+        let items = ui.placements(v);
+        if let some(box) = expected {
+            test.equal(list_len(items), 1);
+            test.equal(items[0].visible, box);
+            let aim = ui.pointer(box.x, box.y, true, false, true);
+            let target = option_ok_or(ui.view_target(v, aim), "pointer")?;
+            test.equal(target.x, box.x - raw.x);
+            test.equal(target.y, box.y - raw.y);
+            test.equal(ui.view_hit(v, box.x + box.width, box.y), none());
+            test.equal(ui.view_hit(v, box.x, box.y + box.height), none());
+            test.equal(ui.action(ui.view_panel(ui.view_step(v, aim)?)), some("b"));
+        } else { test.equal(list_len(items), 0); }
+        let showing = ui.view_focus(v, some("b"))?;
+        let visible = ui.placements(showing)[0].visible;
+        test.equal(visible.width, if r.width < 120 { r.width } else { 120 });
+        test.equal(visible.height, if r.height < 88 { r.height } else { 88 });
+        ok(())
+    })
+}

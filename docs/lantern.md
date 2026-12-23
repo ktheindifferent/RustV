@@ -541,6 +541,23 @@ Drag across several cells or extend the selection with Shift and the arrow keys.
 
 The [grid](api/datagrid.md) stores display positions. Signal Desk keeps a separate list of record IDs and rebuilds it only when sorting or filtering changes. The [renderer](api/lantern.md#browse-a-table) receives nine rows even near the end of the data. For a remote source, request the visible interval from your service and keep an independent limit on clipboard exports.
 
+## Mix a loop in nested panes
+
+[Loop Room](../examples/lantern/loop_room.rv) is a six-voice step sequencer. Press **Play** and drag across the grid to add notes. Start a drag on a lit pad to erase. Each column lasts an eighth note. Click **Shift steps** to rotate the active loop by one column. Changing the loop length keeps the unused steps for later.
+
+![A playing six-voice sequence with a mixer and fixed transport buttons](assets/loop-room.png)
+
+```sh
+rustv run examples/lantern/loop_room.rv
+rustv web --replay examples/lantern/loop_room.json examples/lantern/loop_room.rv -o loop-room.html
+```
+
+Scroll inside the mixer for level, pitch, reverse playback and loop length. Hold Shift over the voice levels and turn the wheel, or drag their horizontal thumb. Tab through the fields to bring each one into view. The note grid and transport stay in place. Press **Save loop** with an empty name to see validation move focus to the name. **Revert** restores both the saved settings and the note grid. The [recording](../examples/lantern/loop_room.json) uses isolated storage.
+
+On a clipboard-enabled desktop, click outside the name field and press Ctrl+C or Command+C to copy the active notes as a [Lantern score](api/music.md). This copies the pitches and rests in playback order. Set the score tempo to twice the displayed BPM to reproduce its eighth notes. Gain and note length belong to the mixer.
+
+The app stores each column in six bits and gets note frequencies from `music.frequency`. It follows [a beat clock](api/lantern.md) and plays only the latest column after a slow frame. [A single view](api/ui.md#scroll-a-form) handles fixed controls and both scroll directions. See [the smaller window example](api/lantern.md#scroll-in-a-window) to try the view without a synthesizer.
+
 ## Build a form with a live preview
 
 [Print Studio](../examples/lantern/print_studio.rv) uses the seven field types from [forms](api/forms.md). A [panel](api/ui.md) keeps a selection and a focused field. The [Lantern adapter](api/lantern.md#edit-a-form-in-a-window) handles input and draws the controls. The application draws a print proof from the same form on each frame.

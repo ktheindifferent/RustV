@@ -123,7 +123,7 @@ RUSTV_MODULES = ("algorithms", "archive", "arduino", "audio", "autodiff", "binar
 # These RustV records replace read-only host results. Keep their fields
 # in the editor without exporting unchecked positional constructors.
 READ_ONLY = {"bytes": ("SplitPair", "AsciiRun", "AsciiRuns"), "cli": ("Diagnostic",), "csv": ("Dialect",),
-             "color": ("Components", "Named", "Iteration", "Palette"), "navigation": ("Route",), "safetensors": ("Entry",), "tokenizer": ("Token",), "physics": ("Body", "Contact", "Event", "Hit"), "forms": ("Field", "Issue",), "layout": ("Scroll", "Row",), "ui": ("Control", "Event", "Line",), "webapp": ("Match", "ByteRange",), "devices": ("Poll", "Press", "Rotation", "Summary",), "wire": ("Batch",), "mqtt": ("Packet", "Batch", "Step",), "source": ("Token", "Section",), "firmware": ("Uf2",), "arduino": ("Profile", "Pin", "Serial", "Program",), "elf": ("Member", "Header", "Section", "Segment", "Plan",), "pe": ("Region", "Header",), "uefi": ("Summary",), "disk": ("Legacy", "Header",), "fat": ("Geometry", "Entry", "Report",), "neural": ("Gradient",), "seq": ("Partition",),
+             "color": ("Components", "Named", "Iteration", "Palette"), "navigation": ("Route",), "safetensors": ("Entry",), "tokenizer": ("Token",), "physics": ("Body", "Contact", "Event", "Hit"), "forms": ("Field", "Issue",), "layout": ("Scroll", "Row",), "ui": ("Control", "Event", "Line", "Placement", "Viewport", "Target", "Scrollbar",), "webapp": ("Match", "ByteRange",), "devices": ("Poll", "Press", "Rotation", "Summary",), "wire": ("Batch",), "mqtt": ("Packet", "Batch", "Step",), "source": ("Token", "Section",), "firmware": ("Uf2",), "arduino": ("Profile", "Pin", "Serial", "Program",), "elf": ("Member", "Header", "Section", "Segment", "Plan",), "pe": ("Region", "Header",), "uefi": ("Summary",), "disk": ("Legacy", "Header",), "fat": ("Geometry", "Entry", "Report",), "neural": ("Gradient",), "seq": ("Partition",),
              "datagrid": ("Window", "Region"), "error": ("Location",),
              "sensors": ("Plan", "Climate", "Probe", "Environment"),
              "packed": ("Field",), "multipart": ("Batch", "Piece"), "sse": ("Batch",), "regex": ("Match",), "storage": ("Save",),
@@ -158,6 +158,7 @@ def rustv_sources():
     yield "toml", ROOT / "core/record_values.rv"
     yield "toml", ROOT / "core/toml_value.rv"
     yield "toml", ROOT / "core/toml_codec.rv"
+    yield "ui", ROOT / "core/ui_view.rv"
     yield "math", ROOT / "core/math_text.rv"
     yield "text", ROOT / "core/text_case.rv"
     yield "text", ROOT / "core/text_views.rv"

@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A six-voice step sequencer. The notes and transport stay in place while
+// the patch editor and the nested channel strip scroll independently.
+use lantern as art;
+use std forms as f;
+use std json;
+use std layout as l;
+use std math;
+use std music;
+use std storage;
+use std text;
+use std ui;
+
+const APP = "rustv.loop-room";
+const INK = 0x172136;
+const GHOST = 0x92a6c8;
+const WHITE = 0xf5f9ff;
+const MINT = 0x68edc2;
+const PAPER = 0xf4f6fb;
+
+json struct Track(text title, int tempo, text scale, int gate, list<int> gain, int volume,
+    int shift, bool reverse, text length, list<int> notes);
+
+struct Mixer(ui.View editor, list<int> cells, list<int> saved, text message, bool playing,
+    art.BeatClock clock, bool painting, bool light);
+
+fn schema() -> result<f.Form> {
+    let mut items = [
+        f.required(f.input("title", "Loop name", "Glass elevator", 22)),
+        f.slider("tempo", "BPM", 116, 60, 180, 1),
+        f.required(f.choice("scale", "Scale", "minor", [("minor", "Minor"), ("major", "Major"), ("open", "Open")])),
+        f.slider("gate", "Note length (%)", 70, 10, 100, 5)
+    ];
+    for i in 0..6 { push(items, f.slider(f"level{i}", f"Voice {i + 1}", 80, 0, 100, 5)); }
+    push(items, f.slider("volume", "Master level (%)", 60, 0, 100, 5));
+    push(items, f.slider("shift", "Pitch", 0, 0, 12, 1));
+    push(items, f.toggle("reverse", "Reverse", false));
+    push(items, f.required(f.choice("length", "Loop steps", "16", [("8", "8"), ("12", "12"), ("16", "16")])));
+    f.create(items)
+}
+
+fn panes() -> list<ui.Pane> {
+    [
+        ui.Pane("options", "", l.Rect(640, 74, 300, 364), l.Size(288, 520),
+            ["title", "tempo", "scale", "gate", "volume", "shift", "reverse", "length"]),
+        ui.Pane("voices", "options", l.Rect(0, 212, 278, 80), l.Size(698, 68),
+            [for i in 0..6 { f"level{i}" }])
+    ]
+}
+
+fn controls(f.Form model, bool playing) -> result<list<ui.Control>> {
+    let mut boxes = [
+        l.Rect(0, 0, 278, 62), l.Rect(0, 70, 130, 62),
+        l.Rect(144, 70, 134, 62), l.Rect(0, 141, 278, 62)
+    ];
+    for i in 0..6 { push(boxes, l.Rect(i * 118, 0, 108, 62)); }
+    push(boxes, l.Rect(0, 307, 278, 62));
+    push(boxes, l.Rect(0, 377, 130, 62));
+    push(boxes, l.Rect(144, 377, 134, 62));
+    push(boxes, l.Rect(0, 447, 278, 62));
+    let mut items = ui.fields(model, boxes)?;
+    push(items, ui.button("toggle", if playing { "Pause" } else { "Play" }, l.Rect(26, 432, 130, 42)));
+    push(items, ui.button("start", "Restart", l.Rect(166, 432, 130, 42)));
+    push(items, ui.button("rotate", "Shift steps", l.Rect(306, 432, 146, 42)));
+    push(items, ui.button("clear", "Clear", l.Rect(462, 432, 126, 42)));
+    push(items, ui.reset("revert", "Revert", l.Rect(640, 458, 110, 38)));
+    push(items, ui.submit("save", "Save loop", l.Rect(762, 458, 178, 38)));
+    ok(items)
+}
+
+fn gains(f.Form form) -> result<list<int>> {
+    let mut out = list<int>();
+    for i in 0..6 { push(out, f.number(form, f"level{i}")?); }
+    ok(out)
+}
+
+fn store_track(f.Form form, list<int> cells) -> result<text> {
+    if !f.valid(form) { return err("check the highlighted fields"); }
+    let track = Track(f.value(form,"title")?, f.number(form,"tempo")?, f.value(form,"scale")?,
+        f.number(form,"gate")?, gains(form)?, f.number(form,"volume")?, f.number(form,"shift")?,
+        f.checked(form,"reverse")?, f.value(form,"length")?, cells);
+    json.encode_record(track)
+}
+
+fn open_track(text data) -> result<(f.Form, list<int>)> {
+    let t: Track = json.decode(data)?;
+    if list_len(t.gain) != 6 || list_len(t.notes) != 16 { return err("wrong track dimensions"); }
+    for mask in t.notes { if mask > 63 { return err("unknown voice"); } }
+    let mut pairs = [("title",t.title), ("tempo",int_text(t.tempo)), ("scale",t.scale),
+        ("gate",int_text(t.gate)), ("volume",int_text(t.volume)), ("shift",int_text(t.shift)),
+        ("reverse",if t.reverse { "1" } else { "0" }), ("length",t.length)];
+    for i, value in t.gain { push(pairs, (f"level{i}",int_text(value))); }
+    ok((f.commit(f.bind(schema()?, pairs)?)?, t.notes))
+}
+
+fn mixer(f.Form form, list<int> cells, text message) -> result<Mixer> {
+    let panel = ui.panel(form, controls(form, false)?)?;
+    let clock = art.metronome(f.number(form,"tempo")? * 2)?;
+    ok(Mixer(ui.view(panel, panes())?, cells, cells, message, false, clock, false, false))
+}
+
+fn start() -> result<Mixer> {
+    let mut message = "New loop";
+    if let some(old) = storage.load_versioned(APP, "track", 1)? {
+        if let ok((form, notes)) = open_track(old.data) { return mixer(form, notes, "Opened local loop"); }
+        message = "Invalid save. Opened the demo.";
+    }
+    mixer(schema()?, [40, 4, 16, 2, 9, 0, 16, 4, 33, 0, 10, 0, 20, 2, 8, 1], message)
+}
+
+fn pitches(f.Form model) -> result<list<int>> {
+    let scale = f.value(model, "scale")?;
+    let root = f.number(model, "shift")?;
+    let keys = if scale == "minor" { [72, 70, 67, 63, 60, 48] }
+        else if scale == "major" { [72, 69, 67, 64, 60, 48] }
+        else { [74, 69, 67, 62, 55, 48] };
+    ok([for key in keys { key + root }])
+}
+
+fn groove(art.BeatClock clock, int length, bool reverse) -> int {
+    let pos = clock.beat % length;
+    if reverse { length - 1 - pos } else { pos }
+}
+
+fn score(list<int> cells, list<int> keys, int length, bool reverse) -> result<text> {
+    let mut out = list<music.Step>();
+    for i in 0..length {
+        let mask = cells[if reverse { length - 1 - i } else { i }];
+        let mut chord = list<int>();
+        for row, key in keys { if mask & (1 << row) != 0 { push(chord, key); } }
+        push(out, music.Step(chord, 1));
+    }
+    music.format(out)
+}
+
+fn rotate(mut list<int> cells, int length) -> list<int> {
+    let end = cells[length - 1];
+    for i in 1..length { cells[length - i] = cells[length - i - 1]; }
+    cells[0] = end;
+    cells
+}
+
+fn cell(f32 x, f32 y) -> option<(int, int)> {
+    if x < 80.0 || y < 158.0 || x >= 592.0 || y >= 386.0 { return none(); }
+    let dx = math.saturating_int(x) - 80;
+    let dy = math.saturating_int(y) - 158;
+    if dx % 32 >= 28 || dy % 38 >= 32 { return none(); }
+    some((dx / 32, dy / 38))
+}
+
+fn paint(mut Mixer s, art.Input e) -> Mixer {
+    let pos = if e.clicked { cell(e.click_x, e.click_y) } else { cell(e.mouse_x, e.mouse_y) };
+    if e.left_pressed { s.painting = is_some(pos); }
+    if s.painting && (e.left || e.left_pressed || e.left_released) {
+        if let some((step, voice)) = pos {
+            let bit = 1 << voice;
+            let current = s.cells[step];
+            if e.left_pressed { s.light = current & bit == 0; }
+            s.cells[step] = if s.light { current | bit } else { current & ~bit };
+        }
+    }
+    if e.left_released || !e.left { s.painting = false; }
+    s
+}
+
+fn trigger(art.Input e, f.Form form, int mask, list<int> keys) -> result<unit> {
+    if !e.audio || mask == 0 { return ok(()); }
+    let master = f.number(form, "volume")?;
+    let gate = f.number(form, "gate")?;
+    let seconds = 0.3 * math.from_int(gate) / math.from_int(f.number(form, "tempo")?);
+    for row, key in keys {
+        if mask & (1 << row) != 0 {
+            let gain = f.number(form, f"level{row}")?;
+            if gain != 0 && master != 0 {
+                let hz = option_ok_or(music.frequency(key), "invalid note")?;
+                art.tone(e, hz, seconds, 0.16 * math.from_int(master * gain) / 10000.0)?;
+            }
+        }
+    }
+    ok(())
+}
+
+fn interact(mut Mixer s, art.Input e) -> result<Mixer> {
+    let held = ui.view_captured(s.editor);
+    s.editor = art.view_input(s.editor, e)?;
+    if !held { s = paint(s, e); }
+    let panel = ui.view_panel(s.editor);
+    let mut model = ui.model(panel);
+    let length = parse_int(f.value(model, "length")?)?;
+    let mut action = option_unwrap_or(ui.action(panel), "");
+    if art.pressed(e,"Space") && is_none(ui.focused(panel)) && !ui.view_captured(s.editor) { action = "toggle"; }
+    if action == "toggle" { s.playing = !s.playing; }
+    if action == "clear" { s.cells = [0; 16]; }
+    if action == "rotate" { s.cells = rotate(s.cells, length); }
+    if action == "revert" { s.cells = s.saved; s.message = "Reverted"; }
+    if action == "save" {
+        let payload = store_track(model, s.cells)?;
+        match storage.save_versioned(APP, "track", 1, payload) {
+            ok(_) {
+                s.saved = s.cells;
+                model = f.commit(model)?;
+                s.message = if storage.persistent() { "Saved locally" } else { "Saved for this session" };
+                print(f"Saved {f.value(model,"title")?} at {f.number(model,"tempo")?} BPM");
+            }
+            err(_) { s.message = "Save failed"; }
+        }
+    }
+    if action == "toggle" || action == "save" {
+        s.editor = ui.view_replace(s.editor, model, controls(model, s.playing)?, panes())?;
+    }
+    let reverse = f.checked(model, "reverse")?;
+    let keys = pitches(model)?;
+    let copy = art.pressed(e, "C") && (art.down(e, "LeftCtrl") || art.down(e, "RightCtrl") ||
+        art.down(e, "LeftGui") || art.down(e, "RightGui"));
+    if copy && is_none(ui.selection(panel)) {
+        let notes = score(s.cells, keys, length, reverse)?;
+        if art.copy_selection(e, notes)? { s.message = "Copied Lantern score"; }
+    }
+    let rate = f.number(model, "tempo")? * 2;
+    s.clock.bpm = rate;
+    let start = action == "start" || action == "revert";
+    let resumed = action == "toggle" && s.playing;
+    if start {
+        s.clock = art.metronome(rate)?;
+    } else if s.playing && !resumed {
+        s.clock = art.advance_beats(s.clock, e.dt)?;
+    }
+    if s.playing && (s.clock.pulses != 0 || resumed) {
+        // After a slow frame play only the newest column.
+        trigger(e, model, s.cells[groove(s.clock, length, reverse)], keys)?;
+    }
+    ok(s)
+}
+
+fn label(art.Frame p, f32 x, f32 y, text value, int color) -> result<unit> {
+    art.label(p, x, y, value, color, art.typeface("comfortable", 1))
+}
+
+fn draw_steps(art.Frame p, art.Input e, Mixer s, f.Form model) -> result<unit> {
+    let keys = pitches(model)?;
+    let colors = [0xff8b86, 0xffb669, 0xffdf79, MINT, 0x6bcbfc, 0xb69cff];
+    let length = parse_int(f.value(model, "length")?)?;
+    let current = groove(s.clock, length, f.checked(model, "reverse")?);
+    let over = cell(e.mouse_x, e.mouse_y);
+    for row, key in keys {
+        let y = 158.0 + math.from_int(38 * row);
+        let name = option_unwrap_or(music.name(key), "-");
+        art.rounded_rect(p, 26.0, y + 9.0, 4, 13, 2, colors[row])?;
+        label(p, 40.0, y + 8.0, name, WHITE)?;
+    }
+    for step, mask in s.cells {
+        let x = 80.0 + math.from_int(step * 32);
+        let active = s.playing && current == step;
+        let base = if step >= length { 0x1c273d } else if step / 4 % 2 == 1 { 0x263550 } else { 0x2a3a56 };
+        if active { art.rounded_rect(p, x - 2.0, 130.0, 32, 260, 5, 0x435572)?; }
+        label(p, x + if step < 9 { 11.0 } else { 7.0 }, 135.0, int_text(step + 1),
+            if active || step % 4 == 0 { WHITE } else { GHOST })?;
+        for row in 0..6 {
+            let y = 158.0 + math.from_int(row * 38);
+            let on = mask & (1 << row) != 0;
+            let color = if active && on { WHITE } else if on && step < length { colors[row] } else { base };
+            art.rounded_rect(p, x, y, 28, 32, 5, color)?;
+            if on {
+                art.rounded_rect(p, x + 8.0, y + 14.0, 12, 4, 2, if step < length { INK } else { GHOST })?;
+            }
+            if over == some((step, row)) { art.rounded_outline(p, x, y, 28, 32, 5, WHITE)?; }
+        }
+    }
+    for i in 0..4 {
+        art.rect(p, 80.0 + math.from_int(i * 128), 399.0, 124, 3,
+            if s.playing && current / 4 == i { MINT } else { 0x344864 })?;
+    }
+    ok(())
+}
+
+fn frame(art.Frame page, art.Input e, Mixer old) -> result<option<Mixer>> {
+    let s = interact(old, e)?;
+    let model = ui.model(ui.view_panel(s.editor));
+    let name = f.value(model, "title")?;
+    let title = if text.trim(name) == "" { "Untitled loop" } else { name };
+    let status = if !f.valid(model) { "Enter a loop name" }
+        else if s.message == "Save failed" { s.message }
+        else if f.dirty(model) || s.cells != s.saved { "Unsaved changes" } else { s.message };
+    art.clear(page, INK);
+    art.rect(page, 0.0, 0.0, 618, 74, 0x10192c)?;
+    for i, size in [10, 22, 34, 16, 9] {
+        art.rounded_rect(page, 27.0 + math.from_int(7 * i), 37.0 - math.from_int(size / 2), 4, size, 2, MINT)?;
+    }
+    art.text(page, 78.0, 29.0, 2, "LOOP ROOM", WHITE)?;
+    label(page, 396.0, 29.0, "SIX VOICES   /   16 STEPS", GHOST)?;
+    art.circle(page, 34.0, 104.0, 5.0, if s.playing { MINT } else { GHOST })?;
+    art.label(page, 51.0, 87.0, text.take_chars(title, 22), WHITE, art.typeface("comfortable", 2))?;
+    let rate = f.number(model, "tempo")?;
+    label(page, 421.0, 96.0, f"{rate} BPM", MINT)?;
+    label(page, 514.0, 96.0, if s.playing { "PLAYING" } else { "PAUSED" }, WHITE)?;
+    draw_steps(page, e, s, model)?;
+    label(page, 26.0, 501.0, "Drag to paint steps.   Ctrl + C copies the score.", GHOST)?;
+    art.rect(page, 618.0, 0.0, 342, 540, PAPER)?;
+    art.text(page, 640.0, 19.0, 2, "MIXER", INK)?;
+    label(page, 640.0, 43.0, "Scroll down. Shift + scroll for voices.", 0x4b5e7c)?;
+    let style = art.PanelStyle(0xffffff, INK, 0x586a86, 0xcbd4e5, 0xe0e7f4, 0x3459b0,
+        0xffffff, 0xb3313f, 0xb6d2ff);
+    art.draw_view(page, s.editor, style)?;
+    label(page, 640.0, 505.0, status, if !f.valid(model) { style.warning } else { style.accent })?;
+    ok(some(s))
+}
+
+fn test_loop_round_trip() -> result<unit> {
+    let model = schema()?;
+    let cells = [1, 0, 2, 4, 8, 16, 32, 63, 31, 3, 0, 0, 0, 0, 1, 0];
+    let (loaded, notes) = open_track(store_track(model, cells)?)?;
+    if notes != cells || f.dirty(loaded) || f.pairs(model)? != f.pairs(loaded)? {
+        return err("save and restore all controls");
+    }
+    let mut shifted = rotate(cells, 12);
+    if shifted[0] != 0 || shifted[1] != 1 || shifted[14] != 1 { return err("active range"); }
+    shifted[0] = 64;
+    if is_ok(open_track(store_track(model, shifted)?)) || is_ok(open_track("{}")) {
+        return err("accepted damaged loop");
+    }
+    let steps = music.parse(score(cells, pitches(model)?, 8, true)?)?;
+    if list_len(steps) != 8 || steps[0].keys != pitches(model)? || steps[7].keys != [72] {
+        return err("reversed score");
+    }
+    ok(())
+}
+
+fn test_loop_geometry_and_focus() -> result<unit> {
+    let s = mixer(schema()?, [0; 16], "")?;
+    let right = ui.view_focus(s.editor, some("level5"))?;
+    let pos = option_ok_or(ui.viewport(right, "voices"), "mix")?;
+    let down = ui.view_focus(right, some("length"))?;
+    let base = option_ok_or(ui.viewport(down, "options"), "options")?;
+    if pos.window.x != 420 || base.window.y != 145 || cell(587.0, 379.0) != some((15, 5)) ||
+        is_some(cell(588.0, 379.0)) || is_some(cell(80.0, 190.0)) {
+        return err("scroll and grid edges");
+    }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let mut window = art.window("Loop Room", 960, 540);
+    window.fps = 30;
+    window.scale = 1;
+    window.text_input = true;
+    window.audio = true;
+    window.volume = 0.6;
+    art.run(window, start()?, frame)
+}

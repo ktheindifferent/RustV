@@ -136,7 +136,7 @@ fn _panel_event(lantern.Input e) -> ui.Event {
     event
 }
 
-fn panel_input(ui.Panel previous, lantern.Input e) -> result<ui.Panel> {
+fn _panel_commands(ui.Panel previous, lantern.Input e) -> result<ui.Event> {
     let mut event = _panel_event(e);
     if event.word && (lantern.pressed(e, "C") || lantern.pressed(e, "X")) {
         if let some(line) = ui.selection(previous) {
@@ -146,6 +146,11 @@ fn panel_input(ui.Panel previous, lantern.Input e) -> result<ui.Panel> {
             }
         }
     }
+    ok(event)
+}
+
+fn panel_input(ui.Panel previous, lantern.Input e) -> result<ui.Panel> {
+    let mut event = _panel_commands(previous, e)?;
     if e.left_pressed || e.left || e.left_released {
         event = _panel_point(previous, event)?;
     }
@@ -179,15 +184,13 @@ fn _panel_text(lantern.Frame page, f32 x, f32 y, text value, int color, int widt
     lantern.label(page, x + math.from_int(dx), y, shown, color, lantern.typeface("comfortable", 1))
 }
 
-fn _panel_button(lantern.Frame page, ui.Control item, ui.Panel p, PanelStyle style) -> result<unit> {
+fn _panel_button(lantern.Frame page, ui.Control item, ui.Panel p, PanelStyle style, f32 x, f32 y) -> result<unit> {
     let r = item.bounds;
     if !layout.valid(r) || r.width < 24 || r.height < 22 ||
         r.width > 8192 || r.height > 8192 || r.x + r.width > 16384 ||
         r.y + r.height > 16384 {
         return err("a button needs at least 24 by 22 pixels within the drawing area");
     }
-    let x = math.from_int(r.x);
-    let y = math.from_int(r.y);
     let primary = item.role == ui.Role::Submit;
     let hot = ui.hovered(p) == some(item.name);
     let pressed = hot && ui.captured(p) == some(item.name);
@@ -227,11 +230,11 @@ fn _panel_button(lantern.Frame page, ui.Control item, ui.Panel p, PanelStyle sty
     _panel_text(page, x + 4.0, top, item.caption, ink, r.width - 8, true)
 }
 
-fn _panel_edit(lantern.Frame page, ui.Panel p, ui.Control item, forms.Field f, PanelStyle style, int ink) -> result<unit> {
+fn _panel_edit(lantern.Frame page, ui.Panel p, ui.Control item, forms.Field f, PanelStyle style, int ink, f32 left, f32 origin) -> result<unit> {
     let (cols, rows, top) = _panel_geometry(item.bounds, f.kind == forms.Kind::Memo)?;
-    let x = math.from_int(item.bounds.x + 9);
+    let x = left + 9.0;
     for i, line in ui.lines(p, item.name, cols, rows)? {
-        let y = math.from_int(top + i * 18);
+        let y = origin + math.from_int(top - item.bounds.y + i * 18);
         if line.left < line.right {
             lantern.rect(page, x + math.from_int(line.left * 7), y, (line.right - line.left) * 7, 18, style.selection)?;
         }
@@ -243,7 +246,7 @@ fn _panel_edit(lantern.Frame page, ui.Panel p, ui.Control item, forms.Field f, P
     ok(())
 }
 
-fn _panel_field(lantern.Frame page, ui.Panel p, ui.Control item, forms.Field f, PanelStyle style) -> result<unit> {
+fn _panel_field(lantern.Frame page, ui.Panel p, ui.Control item, forms.Field f, PanelStyle style, f32 x, f32 top) -> result<unit> {
     let data = ui.model(p);
     let name = item.name;
     let r = item.bounds;
@@ -274,8 +277,6 @@ fn _panel_field(lantern.Frame page, ui.Panel p, ui.Control item, forms.Field f, 
     let value = forms.value(data, name)?;
     let width = r.width;
     let height = r.height - 32;
-    let x = math.from_int(r.x);
-    let top = math.from_int(r.y);
     let y = top + 16.0;
     let mid = y + math.from_int(height) / 2.0;
     let caption = f.label + if f.required {
@@ -363,19 +364,21 @@ fn _panel_field(lantern.Frame page, ui.Panel p, ui.Control item, forms.Field f, 
             lantern.line(page, right, mid, right - 3.0, mid + dy, ink)?;
         }
     } else {
-        _panel_edit(page, p, item, f, style, ink)?;
+        _panel_edit(page, p, item, f, style, ink, x, top)?;
     }
     ok(())
 }
 
+fn _panel_paint(lantern.Frame page, ui.Panel p, ui.Control item, PanelStyle style, f32 x, f32 y) -> result<unit> {
+    if let some(field) = forms.field(ui.model(p), item.name) {
+        return _panel_field(page, p, item, field, style, x, y);
+    }
+    _panel_button(page, item, p, style, x, y)
+}
+
 fn draw_panel(lantern.Frame page, ui.Panel p, PanelStyle style) -> result<unit> {
-    let data = ui.model(p);
     for item in ui.controls(p) {
-        if let some(field) = forms.field(data, item.name) {
-            _panel_field(page, p, item, field, style)?;
-        } else {
-            _panel_button(page, item, p, style)?;
-        }
+        _panel_paint(page, p, item, style, math.from_int(item.bounds.x), math.from_int(item.bounds.y))?;
     }
     ok(())
 }

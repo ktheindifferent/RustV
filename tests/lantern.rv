@@ -1,4 +1,46 @@
 use lantern;
+use std ui;
+use std forms;
+use std layout;
+use std raster;
+
+fn nested_clips() -> result<unit> {
+    let form = forms.create([
+        forms.input("title", "Pattern", "Printed letters", 32),
+        forms.slider("level", "Level", 38, 0, 100, 1),
+        forms.toggle("mix", "Mix", true)
+    ])?;
+    let mut items = ui.fields(form, [
+        layout.Rect(0, 0, 152, 64),
+        layout.Rect(0, 64, 152, 64),
+        layout.Rect(0, 128, 152, 64)
+    ])?;
+    push(items, ui.submit("save", "Save", layout.Rect(0, 192, 152, 38)));
+    let p = ui.panel(form, items)?;
+    let view = ui.view(p, [
+        ui.Pane("page", "", layout.Rect(6, 8, 120, 118), layout.Size(160, 176), list<text>()),
+        ui.Pane("card", "page", layout.Rect(11, 12, 108, 94), layout.Size(152, 230), ["title", "level", "mix", "save"])
+    ])?;
+    let outer = ui.view_move(view, "page", 19, 21)?;
+    let style = lantern.panel_style(false);
+    let whole = lantern.frame(152, 230)?;
+    lantern.clear(whole, 0x291641);
+    lantern.draw_panel(whole, p, style)?;
+    let original = lantern.snapshot(whole)?;
+    let page = lantern.frame(132, 133)?;
+    for (x, y) in [(0, 0), (5, 10), (46, 55), (23, 106), (56, 148)] {
+        lantern.clear(page, 0x291641);
+        lantern.draw_view(page, ui.view_move(outer, "card", x, y)?, style)?;
+        // The parent hides the first 8 columns and 9 rows of the card.
+        let expected = raster.crop(original, x + 8, y + 9, 88, 73)?;
+        let actual = raster.crop(lantern.snapshot(page)?, 6, 8, 88, 73)?;
+        if image_bytes(actual) != image_bytes(expected) { return err(f"clipped form {x} {y}"); }
+        if lantern.pixel(page, 5, 20) != some(0x291641ff) || lantern.pixel(page, 42, 7) != some(0x291641ff) {
+            return err("form drew past the parent");
+        }
+    }
+    ok(())
+}
 
 fn fail(lantern.Frame frame, lantern.Input event, int state) -> result<option<int>> {
     if event.frame != 0 || state != 42 || event.left || event.clicked || event.text != "" {
@@ -24,6 +66,7 @@ fn count(lantern.Frame frame, lantern.Input event, int state) -> result<option<i
 }
 
 fn main() -> result<unit> {
+    nested_clips()?;
     if let ok(frame) = lantern.frame(0, 32) { return err("zero width"); }
     if let ok(frame) = lantern.frame(8192, 8192) { return err("oversized image"); }
     let page = lantern.frame(32, 24)?;

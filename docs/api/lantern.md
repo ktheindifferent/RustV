@@ -2835,6 +2835,53 @@ Build a palette from control background, text, secondary text, border, hover, ac
 
 Draw every control in order with the built-in comfortable face. Field bounds include the caption, input and a line for a hint or warning. Reserve at least 56 by 54 logical pixels for fields and 24 by 22 for buttons. Each side can be at most 8,192 with right and bottom edges at most 16,384. Use wider boxes for longer labels. Choice controls cycle forward when clicked, or backward on the left third. Text uses fixed-width scalar positions. For a custom font or complex shaping, pair `ui.step` with your own drawing and hit testing.
 
+## Scroll in a window
+
+The title and notes below move within a fixed document area. Tab between them, drag the thumb, page down, or scroll with the pointer inside the document. The save action stays in place. Try saving before entering a title. The first invalid field comes back into view.
+
+```rustv playground
+use lantern;
+use std forms;
+use std layout as l;
+use std ui;
+
+fn frame(lantern.Frame page, lantern.Input e, ui.View v) -> result<option<ui.View>> {
+    if lantern.pressed(e, "Escape") { return ok(none()); }
+    let next = lantern.view_input(v, e)?;
+    let p = ui.view_panel(next);
+    if ui.action(p) == some("save") {
+        print(forms.value(ui.model(p), "title")?);
+    }
+    lantern.clear(page, 0xe8f2f5);
+    lantern.draw_view(page, next, lantern.panel_style(false))?;
+    ok(some(next))
+}
+
+fn main() -> result<unit> {
+    let form = forms.create([
+        forms.required(forms.input("title", "Title", "", 24)),
+        forms.memo("notes", "Notes", "A short walk", 200)
+    ])?;
+    let p = ui.panel(form, [
+        ui.control("title", l.Rect(0, 0, 220, 64)),
+        ui.control("notes", l.Rect(0, 72, 220, 120)),
+        ui.submit("save", "Save", l.Rect(10, 158, 238, 32))
+    ])?;
+    let pane = ui.Pane("body", "", l.Rect(10, 10, 238, 136), l.Size(224, 192), ["title", "notes"]);
+    let mut w = lantern.window("Notebook", 258, 200);
+    w.text_input = true;
+    lantern.run(w, ui.view(p, [pane])?, frame)
+}
+```
+
+### `lantern.view_input`
+
+Update a [scrollable form](ui.md#scroll-a-form) from one Lantern frame. Panel keyboard and clipboard controls still work. Scroll by 48 logical pixels per wheel unit. Page Up and Page Down move one page. Hold Shift for horizontal movement. Slider thumbs stay nine pixels inside the control. Enable `window.text_input` for editable forms.
+
+### `lantern.draw_view`
+
+Paint visible controls and scrollbars using the panel style. Partial controls use a transparent frame only as large as the visible region. The field and button size limits from `lantern.draw_panel` still apply. Offscreen content coordinates can exceed the size of a drawing surface.
+
 ## Browse a table
 
 This example can navigate one million virtual records. Click a cell and press Page Down, drag the scrollbar, or hold Shift while moving with the arrow keys. Only visible rows need display strings. See the [data grid guide](datagrid.md) for keyboard commands and ordering.

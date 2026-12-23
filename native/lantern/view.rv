@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The form model owns scroll offsets and hit testing. Only the font grid,
+// track inset, wheel speed and choice of canvas depend on this renderer.
+use lantern;
+use std forms;
+use std layout;
+use std math;
+use std ui;
+
+fn _view_caret(ui.View v, ui.Event event) -> result<option<int>> {
+    let some(target) = ui.view_target(v, event) else { return ok(none()); };
+    let p = ui.view_panel(v);
+    let name = target.item.name;
+    let some(f) = forms.field(ui.model(p), name) else { return ok(none()); };
+    if f.kind == forms.Kind::Slider || f.kind == forms.Kind::Choice || f.kind == forms.Kind::Toggle {
+        return ok(none());
+    }
+    let r = target.item.bounds;
+    let box = layout.Rect(0, 0, r.width, r.height);
+    let (columns, rows, top) = _panel_geometry(box, f.kind == forms.Kind::Memo)?;
+    let shown = ui.lines(p, name, columns, rows)?;
+    let col = math.saturating_sub(target.x, 6) / 7;
+    let row = math.saturating_sub(target.y, top) / 18;
+    ok(ui.line_index(shown, col, row))
+}
+
+fn view_input(mut ui.View v, lantern.Input e) -> result<ui.View> {
+    let mut event = _panel_commands(ui.view_panel(v), e)?;
+    if e.left_pressed || e.left || e.left_released {
+        event.caret = _view_caret(v, event)?;
+    } else if e.wheel != 0.0 && event.inside {
+        let pixels = math.saturating_int(math.abs(e.wheel) * 48.0 + 0.5);
+        v = ui.view_scroll(v, event.x, event.y, event.shift, e.wheel > 0.0, if pixels == 0 { 1 } else { pixels });
+    }
+    v = ui.view_step_inset(v, event, 9)?;
+    if event.key == ui.Key::Idle && event.committed == "" && !e.left_pressed && !e.left_released {
+        if lantern.pressed(e, "PageUp") || lantern.repeated(e, "PageUp") {
+            return ok(ui.view_page(v, event.shift, true));
+        }
+        if lantern.pressed(e, "PageDown") || lantern.repeated(e, "PageDown") {
+            return ok(ui.view_page(v, event.shift, false));
+        }
+    }
+    ok(v)
+}
+
+fn _view_control(lantern.Frame page, ui.Panel p, ui.Placement pose, PanelStyle style,
+    layout.Rect visible) -> result<unit> {
+    let mut item = pose.item;
+    let r = item.bounds;
+    // Screen and content origins may be far apart. Only convert small
+    // on-screen positions and offsets inside the control to floats.
+    item.bounds = layout.Rect(0, 0, r.width, r.height);
+    let x = math.from_int(visible.x);
+    let y = math.from_int(visible.y);
+    if visible.width == r.width && visible.height == r.height {
+        return _panel_paint(page, p, item, style, x, y);
+    }
+    let layer = lantern.frame(visible.width, visible.height)?;
+    lantern.transparent(layer);
+    _panel_paint(layer, p, item, style, 0.0 - math.from_int(pose.left), 0.0 - math.from_int(pose.top))?;
+    lantern.blit(page, lantern.freeze(layer)?, x, y, visible.width, visible.height)
+}
+
+fn _view_fill(lantern.Frame page, layout.Rect screen, layout.Rect box, int color) -> result<unit> {
+    if let some(r) = layout.intersect(screen, box) {
+        lantern.rect(page, math.from_int(r.x), math.from_int(r.y), r.width, r.height, color)?;
+    }
+    ok(())
+}
+
+fn draw_view(lantern.Frame page, ui.View view, PanelStyle style) -> result<unit> {
+    let screen = layout.Rect(0, 0, lantern.width(page), lantern.height(page));
+    let p = ui.view_panel(view);
+    for pose in ui.placements(view) {
+        if let some(r) = layout.intersect(screen, pose.visible) {
+            _view_control(page, p, pose, style, r)?;
+        }
+    }
+    for bar in ui.scrollbars(view) {
+        _view_fill(page, screen, bar.track, style.hover)?;
+        if let some(r) = bar.thumb {
+            _view_fill(page, screen, r, if bar.dragging { style.accent } else { style.muted })?;
+        }
+    }
+    ok(())
+}

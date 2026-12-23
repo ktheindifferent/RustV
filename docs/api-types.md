@@ -394,6 +394,30 @@ A [panel snapshot](api/ui.md) holds the form, controls, interaction state and on
 
 The visible `text value` begins at `int start` in the original value. Selection extends from `int left` to `int right`, exclusive. The optional `option<int> caret` is relative to the visible text. Positions count Unicode scalars.
 
+### `ui.Pane`
+
+A [scroll container](api/ui.md#scroll-a-form) with a unique `text name`. Its `text parent` names an earlier pane, `layout.Rect bounds` gives the frame, `layout.Size extent` sizes the content and `list<text> controls` assigns panel controls by name.
+
+### `ui.View`
+
+An immutable snapshot of a panel, its panes, scroll offsets and drag state. Construct it with `ui.view` and keep the result of each input step.
+
+### `ui.Viewport`
+
+The `layout.Rect window` gives the pane's current offset and usable content size. The `layout.Size limit` gives the largest horizontal and vertical offsets. The `layout.Rect visible` gives the screen area after parent clipping.
+
+### `ui.Placement`
+
+Draw `ui.Control item` inside `layout.Rect visible` using source offsets `int left` and `int top`. Control geometry stays in its original content space.
+
+### `ui.Target`
+
+The pressed or captured `ui.Control item` and the pointer pixel `int x`, `int y` relative to that control.
+
+### `ui.Scrollbar`
+
+The `text pane` and `bool horizontal` identify a scrollbar. Both `layout.Rect track` and `option<layout.Rect> thumb` are clipped to the screen area of enclosing panes. The `bool dragging` flag marks a held thumb.
+
 ### `http_stream.Decoder`
 
 Opaque state for one [HTTP request](api/http_stream.md#read-a-request). After a successful feed, keep the returned decoder.

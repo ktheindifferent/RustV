@@ -53,7 +53,7 @@ COMPILER_SOURCES += core/devices.rv stdlib/modules/devices_types.rs
 COMPILER_SOURCES += core/encoding.rv core/encoding_sync.rv
 COMPILER_SOURCES += core/html.rv stdlib/modules/html_types.rs
 COMPILER_SOURCES += core/webapp.rv stdlib/modules/webapp_types.rs
-COMPILER_SOURCES += core/ui.rv stdlib/modules/ui_types.rs
+COMPILER_SOURCES += core/ui.rv core/ui_view.rv stdlib/modules/ui_types.rs
 COMPILER_SOURCES += core/layout.rv stdlib/modules/layout_types.rs
 COMPILER_SOURCES += core/forms.rv stdlib/modules/forms_types.rs
 COMPILER_SOURCES += core/navigation.rv stdlib/modules/navigation_types.rs
@@ -241,6 +241,7 @@ build/physics.rs: core/physics_contacts.rv core/physics_solver.rv
 build/initrd.rs: core/cpio.rv
 build/fat.rs: core/fat_tables.rv
 build/uefi.rs: core/uefi_serial.rv
+build/ui.rs: core/ui_view.rv
 build/autodiff.rs: core/autodiff_ops.rv
 build/random.rs: core/random_host.rv
 
@@ -613,7 +614,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/html.rs build/html-stage2.rs
 	build/rustv2 emit-module core/webapp.rv -o build/webapp-stage2.rs
 	cmp build/webapp.rs build/webapp-stage2.rs
-	build/rustv2 emit-module core/ui.rv -o build/ui-stage2.rs
+	build/rustv2 emit-module core/ui.rv core/ui_view.rv -o build/ui-stage2.rs
 	cmp build/ui.rs build/ui-stage2.rs
 	build/rustv2 emit-module core/layout.rv -o build/layout-stage2.rs
 	cmp build/layout.rs build/layout-stage2.rs

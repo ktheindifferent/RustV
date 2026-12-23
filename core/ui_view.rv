@@ -1,0 +1,452 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Coordinates stay local to their containing pane. Intersect in that
+// space first, then translate the nonnegative part into screen pixels.
+use std forms;
+use std layout;
+use std math;
+use std text;
+
+eq struct Pane(text name, text parent, layout.Rect bounds, layout.Size extent, list<text> controls);
+copy struct Viewport(layout.Rect window, layout.Size limit, layout.Rect visible);
+eq struct Placement(Control item, layout.Rect visible, int left, int top);
+eq struct Target(Control item, int x, int y);
+eq struct Scrollbar(text pane, bool horizontal, layout.Rect track, option<layout.Rect> thumb, bool dragging);
+
+copy struct _Surface(layout.Rect screen, int left, int top);
+copy struct _Node(int parent, int depth, layout.Rect bounds, layout.Rect window,
+    layout.Size limit, _Surface outer, _Surface content);
+copy struct _Grab(int pane, bool horizontal, int pointer, int offset, bool thumb);
+eq struct View(private Panel panel, private list<Pane> panes, private map<text, int> names,
+    private list<_Node> nodes, private list<int> owners, private option<_Grab> drag);
+
+fn _less(int a, int b) -> int { if a < b { a } else { b } }
+
+fn _empty_surface() -> _Surface {
+    _Surface(layout.Rect(0, 0, 0, 0), 0, 0)
+}
+
+fn _clip(_Surface parent, layout.Rect box) -> _Surface {
+    let s = parent.screen;
+    let local = layout.Rect(parent.left, parent.top, s.width, s.height);
+    let some(r) = layout.intersect(local, box) else { return _empty_surface(); };
+    let visible = layout.Rect(s.x + (r.x - local.x), s.y + (r.y - local.y), r.width, r.height);
+    _Surface(visible, r.x - box.x, r.y - box.y)
+}
+
+fn _project(View v, int owner, layout.Rect box) -> _Surface {
+    if owner == ~0 { return _Surface(box, 0, 0); }
+    _clip(v.nodes[owner].content, box)
+}
+
+fn _refresh(mut View v) -> View {
+    for i in 0..list_len(v.nodes) {
+        let mut node = v.nodes[i];
+        let w = node.window;
+        node.outer = _project(v, node.parent, node.bounds);
+        let area = _clip(node.outer, layout.Rect(0, 0, w.width, w.height));
+        node.content = _Surface(area.screen, area.left + w.x, area.top + w.y);
+        v.nodes[i] = node;
+    }
+    v
+}
+
+// Each overflowing axis reserves a 12-pixel strip. One strip can make
+// the other necessary. A second pass covers both possible dependencies.
+fn _node(View v, Pane pane) -> result<_Node> {
+    let r = pane.bounds;
+    let size = pane.extent;
+    if !layout.valid(r) || r.width == 0 || r.height == 0 || size.width == 0 || size.height == 0 {
+        return err("pane needs valid non-empty bounds and content");
+    }
+    let mut parent = ~0;
+    let mut depth = 1;
+    if pane.parent != "" {
+        parent = option_ok_or(map_get(v.names, pane.parent), "declare the parent pane first")?;
+        depth = v.nodes[parent].depth + 1;
+        if depth > 16 { return err("panes may nest up to 16 levels"); }
+        let limit = v.panes[parent].extent;
+        if r.x + r.width > limit.width || r.y + r.height > limit.height {
+            return err("pane exceeds its parent's content");
+        }
+    }
+    for other in v.nodes {
+        if parent == other.parent && is_some(layout.intersect(other.bounds, r)) {
+            return err("sibling panes cannot overlap");
+        }
+    }
+    let mut width = r.width;
+    let mut height = r.height;
+    for _ in 0..2 {
+        if size.height > height { width = math.saturating_sub(r.width, 12); }
+        if size.width > width { height = math.saturating_sub(r.height, 12); }
+    }
+    if width == 0 || height == 0 || (width < size.width && width < 24) ||
+        (height < size.height && height < 24) {
+        return err("pane is too small for its scrollbars");
+    }
+    let limit = layout.Size(math.saturating_sub(size.width, width), math.saturating_sub(size.height, height));
+    ok(_Node(parent, depth, r, layout.Rect(0, 0, width, height), limit, _empty_surface(), _empty_surface()))
+}
+
+fn _configure(mut Panel p, list<Pane> panes) -> result<View> {
+    if list_len(panes) > 128 { return err("at most 128 panes"); }
+    p.action = "";
+    p.hover = "";
+    p.capture = "";
+    let mut v = View(p, panes, map<text, int>(), list<_Node>(), [~0; list_len(p.items)], none());
+    for i, pane in panes {
+        if text.trim(pane.name) == "" || map_contains(v.names, pane.name) {
+            return err("empty or duplicate pane name");
+        }
+        let node = _node(v, pane)?;
+        put(v.names, pane.name, i);
+        push(v.nodes, node);
+        for name in pane.controls {
+            let at = option_ok_or(map_get(p.index, name), f"unknown control {name}")?;
+            if v.owners[at] != ~0 { return err("control assigned more than once"); }
+            let r = p.items[at].bounds;
+            if r.x + r.width > pane.extent.width || r.y + r.height > pane.extent.height {
+                return err(f"control exceeds pane content {name}");
+            }
+            v.owners[at] = i;
+        }
+    }
+    for i, item in p.items {
+        for node in v.nodes {
+            if node.parent == v.owners[i] && is_some(layout.intersect(node.bounds, item.bounds)) {
+                return err(f"control overlaps a pane {item.name}");
+            }
+        }
+    }
+    ok(_refresh(v))
+}
+
+fn view(Panel p, list<Pane> panes) -> result<View> {
+    ok(_reveal(_configure(p, panes)?))
+}
+
+fn view_panel(View v) -> Panel { v.panel }
+
+fn viewport(View v, text pane) -> option<Viewport> {
+    let node = v.nodes[map_get(v.names, pane)?];
+    some(Viewport(node.window, node.limit, node.content.screen))
+}
+
+fn _placement(View v, int i) -> option<Placement> {
+    let item = v.panel.items[i];
+    let area = _project(v, v.owners[i], item.bounds);
+    if area.screen.width == 0 { return none(); }
+    some(Placement(item, area.screen, area.left, area.top))
+}
+
+fn placements(View v) -> list<Placement> {
+    let mut out = list<Placement>();
+    for i in 0..list_len(v.panel.items) {
+        if let some(item) = _placement(v, i) { push(out, item); }
+    }
+    out
+}
+
+fn view_hit(View v, int x, int y) -> option<text> {
+    let mut i = list_len(v.panel.items);
+    while i > 0 {
+        i -= 1;
+        if let some(hit) = _placement(v, i) {
+            if layout.contains(hit.visible, x, y) {
+                if !_active(v.panel, hit.item) { return none(); }
+                return some(hit.item.name);
+            }
+        }
+    }
+    none()
+}
+
+fn _move(mut View v, int i, int x, int y) -> View {
+    let mut node = v.nodes[i];
+    node.window = layout.Rect(_less(x, node.limit.width), _less(y, node.limit.height),
+        node.window.width, node.window.height);
+    v.nodes[i] = node;
+    v
+}
+
+fn _release_view(mut View v) -> View {
+    v.drag = none();
+    v.panel.hover = "";
+    v.panel.capture = "";
+    v.panel.action = "";
+    v
+}
+
+fn view_move(View v, text pane, int x, int y) -> result<View> {
+    let i = option_ok_or(map_get(v.names, pane), "unknown pane")?;
+    ok(_refresh(_move(_release_view(v), i, x, y)))
+}
+
+fn _show(int offset, int span, int start, int length) -> int {
+    if start < offset || length > span { return start; }
+    if start + length > offset + span { return start + length - span; }
+    offset
+}
+
+// Reveal the requested part at each level, not the whole child pane.
+// A page larger than its parent must still be able to show its last row.
+fn _reveal(mut View v) -> View {
+    let some(index) = map_get(v.panel.index, v.panel.focus) else { return v; };
+    let mut r = v.panel.items[index].bounds;
+    let mut i = v.owners[index];
+    while i != ~0 {
+        let node = v.nodes[i];
+        let w = node.window;
+        let x = _show(w.x, w.width, r.x, r.width);
+        let y = _show(w.y, w.height, r.y, r.height);
+        v = _move(v, i, x, y);
+        r = layout.Rect(node.bounds.x + (r.x - x), node.bounds.y + (r.y - y),
+            _less(w.width, r.width), _less(w.height, r.height));
+        i = node.parent;
+    }
+    _refresh(v)
+}
+
+fn view_focus(mut View v, option<text> target) -> result<View> {
+    v = _release_view(v);
+    v.panel = focus(v.panel, target)?;
+    ok(_reveal(v))
+}
+
+fn view_replace(View previous, forms.Form data, list<Control> items, list<Pane> panes) -> result<View> {
+    let mut v = _configure(replace(previous.panel, data, items)?, panes)?;
+    for i, pane in panes {
+        if let some(pos) = map_get(previous.names, pane.name) {
+            let old = previous.nodes[pos].window;
+            v = _move(v, i, old.x, old.y);
+        }
+    }
+    ok(_refresh(v))
+}
+
+copy struct _Axis(int span, int limit, int offset, int grip, int travel, int start);
+
+fn _axis(_Node node, bool horizontal) -> _Axis {
+    let span = if horizontal { node.window.width } else { node.window.height };
+    let limit = if horizontal { node.limit.width } else { node.limit.height };
+    let offset = if horizontal { node.window.x } else { node.window.y };
+    if limit == 0 { return _Axis(span, 0, 0, span, 0, 0); }
+    let raw = _scale(span, span, span + limit);
+    let size = if raw < 12 { 12 } else { _less(raw, span - 1) };
+    let travel = span - size;
+    _Axis(span, limit, offset, size, travel, _scale(offset, travel, limit))
+}
+
+fn _bar(View v, int i, bool horizontal) -> option<Scrollbar> {
+    let node = v.nodes[i];
+    let a = _axis(node, horizontal);
+    if a.limit == 0 { return none(); }
+    let w = node.window;
+    let strip = if horizontal { layout.Rect(0, w.height, w.width, 12) }
+        else { layout.Rect(w.width, 0, 12, w.height) };
+    let grip = if horizontal { layout.Rect(a.start, w.height, a.grip, 12) }
+        else { layout.Rect(w.width, a.start, 12, a.grip) };
+    let track = _clip(node.outer, strip).screen;
+    if track.width == 0 { return none(); }
+    let knob = _clip(node.outer, grip).screen;
+    let mut dragging = false;
+    if let some(d) = v.drag { dragging = d.pane == i && d.horizontal == horizontal && d.thumb; }
+    some(Scrollbar(v.panes[i].name, horizontal, track,
+        if knob.width == 0 { none() } else { some(knob) }, dragging))
+}
+
+fn scrollbars(View v) -> list<Scrollbar> {
+    let mut out = list<Scrollbar>();
+    for i in 0..list_len(v.nodes) {
+        for horizontal in [false, true] {
+            if let some(bar) = _bar(v, i, horizontal) { push(out, bar); }
+        }
+    }
+    out
+}
+
+fn view_captured(View v) -> bool {
+    is_some(v.drag) || v.panel.capture != ""
+}
+
+fn _pane_at(View v, int x, int y) -> int {
+    let mut i = list_len(v.nodes);
+    while i > 0 {
+        i -= 1;
+        if layout.contains(v.nodes[i].outer.screen, x, y) { return i; }
+    }
+    ~0
+}
+
+fn _along(View v, int i, bool horizontal, int offset) -> View {
+    let w = v.nodes[i].window;
+    if horizontal { return _move(v, i, offset, w.y); }
+    _move(v, i, w.x, offset)
+}
+
+fn _shift(int value, int maximum, bool back, int pixels) -> int {
+    if back { return math.saturating_sub(value, pixels); }
+    value + _less(pixels, maximum - value)
+}
+
+fn _distance(int a, int b) -> int {
+    if a > b { a - b } else { b - a }
+}
+
+fn _over(mut View v, int x, int y) -> View {
+    v.panel.hover = option_unwrap_or(view_hit(v, x, y), "");
+    v
+}
+
+// Consume only the distance actually moved. An inner pane meeting an
+// edge passes the rest of this wheel sample to its parent.
+fn view_scroll(mut View v, int x, int y, bool horizontal, bool back, mut int pixels) -> View {
+    v.panel.action = "";
+    if view_captured(v) { return v; }
+    let mut i = _pane_at(v, x, y);
+    while i != ~0 && pixels != 0 {
+        let node = v.nodes[i];
+        let a = _axis(node, horizontal);
+        let next = _shift(a.offset, a.limit, back, pixels);
+        if a.offset != next {
+            v = _along(v, i, horizontal, next);
+            pixels -= _distance(next, a.offset);
+        }
+        i = node.parent;
+    }
+    _over(_refresh(v), x, y)
+}
+
+fn view_page(mut View v, bool horizontal, bool back) -> View {
+    v.panel.action = "";
+    if view_captured(v) { return v; }
+    let mut i = ~0;
+    if let some(index) = map_get(v.panel.index, v.panel.focus) {
+        i = v.owners[index];
+    }
+    if i == ~0 {
+        for pos, node in v.nodes {
+            if node.parent == ~0 && _axis(node, horizontal).limit != 0 {
+                i = pos;
+                break;
+            }
+        }
+    }
+    v.panel.hover = "";
+    while i != ~0 {
+        let node = v.nodes[i];
+        let a = _axis(node, horizontal);
+        let next = _shift(a.offset, a.limit, back, a.span);
+        if next != a.offset { return _refresh(_along(v, i, horizontal, next)); }
+        i = node.parent;
+    }
+    v
+}
+
+fn _press_bar(mut View v, Event input) -> option<View> {
+    let i = _pane_at(v, input.x, input.y);
+    if i == ~0 { return none(); }
+    let node = v.nodes[i];
+    let w = node.window;
+    let x = node.outer.left + (input.x - node.outer.screen.x);
+    let y = node.outer.top + (input.y - node.outer.screen.y);
+    if x < w.width && y < w.height { return none(); }
+    v = _release_view(v);
+    if x >= w.width && y >= w.height { return some(v); }
+    let horizontal = y >= w.height;
+    let a = _axis(node, horizontal);
+    let pos = if horizontal { x } else { y };
+    let pointer = if horizontal { input.x } else { input.y };
+    let thumb = pos >= a.start && pos - a.start < a.grip;
+    if !thumb {
+        let next = _shift(a.offset, a.limit, pos < a.start, a.span);
+        v = _refresh(_along(v, i, horizontal, next));
+    }
+    if !input.released { v.drag = some(_Grab(i, horizontal, pointer, a.offset, thumb)); }
+    some(v)
+}
+
+// Measure from the original grab, including on a clipped thumb. Reusing
+// the initial offset on return avoids rounding drift on very long pages.
+fn _drag_bar(mut View v, _Grab d, Event input) -> View {
+    if input.key == Key::Escape { return _release_view(v); }
+    if !input.pointer { return v; }
+    if d.thumb && (input.down || input.released) {
+        let a = _axis(v.nodes[d.pane], d.horizontal);
+        let pointer = if d.horizontal { input.x } else { input.y };
+        let origin = _scale(d.offset, a.travel, a.limit);
+        let pos = _shift(origin, a.travel, pointer < d.pointer, _distance(pointer, d.pointer));
+        let next = if pointer == d.pointer { d.offset } else { _scale(pos, a.limit, a.travel) };
+        v = _refresh(_along(v, d.pane, d.horizontal, next));
+    }
+    if input.released || !input.down {
+        v.drag = none();
+        if input.inside { v = _over(v, input.x, input.y); }
+    }
+    v
+}
+
+fn _local(int point, int origin, int clipped, int extent) -> int {
+    if point <= origin { return math.saturating_sub(clipped, origin - point); }
+    clipped + _less(point - origin, extent - 1 - clipped)
+}
+
+fn _target(View v, Event input, text hover) -> option<Target> {
+    let name = if input.pressed { hover } else { v.panel.capture };
+    let box = _placement(v, map_get(v.panel.index, name)?)?;
+    let x = _local(input.x, box.visible.x, box.left, box.item.bounds.width);
+    let y = _local(input.y, box.visible.y, box.top, box.item.bounds.height);
+    some(Target(box.item, x, y))
+}
+
+fn _view_hover(View v, Event input) -> text {
+    if !input.inside { return ""; }
+    option_unwrap_or(view_hit(v, input.x, input.y), "")
+}
+
+fn view_target(View v, Event input) -> option<Target> {
+    if !input.pointer || is_some(v.drag) { return none(); }
+    _target(v, input, _view_hover(v, input))
+}
+
+fn view_step_inset(mut View v, mut Event input, int inset) -> result<View> {
+    v.panel.action = "";
+    if let some(d) = v.drag { return ok(_drag_bar(v, d, input)); }
+    let old = v.panel.focus;
+    let screen = input;
+    if input.pointer {
+        if input.pressed && input.inside {
+            if let some(scrolled) = _press_bar(v, input) { return ok(scrolled); }
+        }
+        let hover = _view_hover(v, input);
+        if let some(target) = _target(v, input, hover) {
+            let r = target.item.bounds;
+            input.x = r.x + target.x;
+            input.y = r.y + target.y;
+            if let some(field) = forms.field(v.panel.data, target.item.name) {
+                if field.kind == forms.Kind::Slider && inset != 0 {
+                    if inset >= r.width / 2 { return err("slider inset exceeds track"); }
+                    let span = r.width - 1 - 2 * inset;
+                    let pos = _less(span, math.saturating_sub(target.x, inset));
+                    input.x = r.x + _scale(pos, r.width - 1, span);
+                }
+            }
+        }
+        v.panel = _point(v.panel, input, hover)?;
+    }
+    // Clicking a partly visible field leaves its position stable. Tab,
+    // keyboard traversal and validation failures reveal the new target.
+    let clicked = input.pointer && input.pressed && v.panel.focus == v.panel.hover;
+    v.panel = _keyboard(v.panel, input)?;
+    let keyboard = input.key != Key::Idle || input.committed != "";
+    if v.panel.capture == "" && (keyboard || (!clicked && v.panel.focus != old)) {
+        v = _reveal(v);
+        v.panel.hover = "";
+        if screen.pointer && screen.inside { v = _over(v, screen.x, screen.y); }
+    }
+    ok(v)
+}
+
+fn view_step(View v, Event input) -> result<View> {
+    view_step_inset(v, input, 0)
+}

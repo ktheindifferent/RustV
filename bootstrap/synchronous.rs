@@ -343,6 +343,9 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             if name == "uefi" {
                 inputs.push((Path::new("core/uefi_serial.rv"), include_str!("../core/uefi_serial.rv")));
             }
+            if name == "ui" {
+                inputs.push((Path::new("core/ui_view.rv"), include_str!("../core/ui_view.rv")));
+            }
             if name == "initrd" {
                 inputs.push((Path::new("core/cpio.rv"), include_str!("../core/cpio.rv")));
             }

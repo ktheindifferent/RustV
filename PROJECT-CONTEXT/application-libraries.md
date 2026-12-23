@@ -54,6 +54,14 @@ Run `python3 tools/contracts.py stdlib.forms stdlib.layout` for malformed submis
 
 Run `python3 tools/contracts.py stdlib.ui`. Build the [Lantern SDK](lantern.md), test `examples/lantern/print_studio.rv`, then run it with `RUSTV_LANTERN_REPLAY=examples/lantern/print_studio.json` and a fresh `RUSTV_LANTERN_PREVIEW_FILE`. Expect `Saved Morning ferry / 12 prints` in isolated storage. Use the [web export](../docs/lantern.md#build-a-form-with-a-live-preview) to check the same recording. Rebuild the frontend before regenerating capabilities when a new helper imports a new standard module.
 
+## Nested scroll panes
+
+`core/ui_view.rv` shares the panel's pointer and keyboard transitions in `core/ui.rv`. Intersect in the parent’s content coordinates before translating into screen pixels. Keep the offset into the original control as well as the visible rectangle. This avoids signed coordinates and supports a full-width `int` extent. Parent-first order and disjoint siblings let one forward pass refresh descendants. Wheel movement consumes distance inside out. Drag deltas use the initial thumb position to avoid rounding drift.
+
+`native/lantern/view.rv` draws full controls directly. For a partial control it draws at a negative local origin into a transparent frame and freezes just the visible region. This keeps the text grid, slider inset and pointer coordinates aligned. `tests/lantern.rv` compares five crops against an unscrolled panel.
+
+Run `python3 tools/contracts.py stdlib.ui stdlib.layout stdlib.forms stdlib.datagrid --stage 2 --cases 256`. With the [Lantern SDK](lantern.md) run `build/lantern-local/rustv1 test examples/lantern/loop_room.rv` and replay `examples/lantern/loop_room.json`. Frame 22 supplies `docs/assets/loop-room.png`. The recording exercises both axes, validation, typing, notes, save and revert. The two pane sources must stay under 32 KiB each for the Playground.
+
 ## Virtual tables
 
 `core/datagrid.rv` stores row indices and the geometry of one heading per column. Keep the scroll range in rows. Multiplying the full count by a stride would exclude large virtual sources. `window` bounds the last page before adding the first index. The scrollbar uses a full-width quotient and keeps the original row on a press and release at the same pixel. `order` sorts indices with an explicit tie break in either direction.

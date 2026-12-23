@@ -211,3 +211,149 @@ Validate a replacement form and control list. Preserve focus by name if possible
 ### `ui.controls`
 
 Return the panel's current controls in paint order.
+
+## Scroll a form
+
+Use a view to keep actions fixed while scrolling the fields. The panel still owns the data and the tab order. Read it with `ui.view_panel` after each input. Give a field bounds in its own pane's content coordinates. Leave fixed controls out of every pane.
+
+```rustv playground
+use std ui;
+use std layout as l;
+use std forms as f;
+
+fn main() -> result<unit> {
+    let data = f.create([f.required(f.input("title", "Title", "", 30))])?;
+    let p = ui.panel(data, [
+        ui.control("title", l.Rect(8, 206, 148, 60)),
+        ui.submit("save", "Save", l.Rect(10, 140, 120, 32))
+    ])?;
+    let body = ui.Pane("body", "", l.Rect(10, 10, 180, 120), l.Size(168, 276), ["title"]);
+    let before = ui.view(p, [body])?;
+    let press = ui.pointer(30, 150, true, false, true);
+    let errors = ui.view_step(before, press)?;
+    let place = option_ok_or(ui.viewport(errors, "body"), "missing pane")?;
+    print(int_text(place.window.y));
+    let draft = ui.view_step(errors, ui.typing("Weaving"))?;
+    let ready = ui.view_step(draft, ui.key(ui.Key::Enter))?;
+    let submitted = ui.view_panel(ready);
+    print(option_unwrap_or(ui.action(submitted), "pending"));
+    let stored = f.commit(ui.model(submitted))?;
+    let updated = ui.view_replace(ready, stored, ui.controls(submitted), [body])?;
+    let top = ui.view_move(updated, "body", 0, 0)?;
+    let page = ui.view_page(top, false, false);
+    let wheel = ui.view_scroll(page, 20, 50, false, true, 20);
+    print(int_text(option_ok_or(ui.viewport(wheel, "body"), "pane")?.window.y));
+    let again = ui.view_focus(wheel, some("title"))?;
+    print(int_text(option_ok_or(ui.viewport(again, "body"), "pane")?.window.y));
+    ok(())
+}
+```
+
+```text
+146
+save
+100
+146
+```
+
+### `ui.Pane`
+
+Give the pane a unique nonblank name, a parent name (`""` for the screen), outer bounds, a content size and the names of its controls. A child's outer bounds are relative to its parent's content. An overflowing axis reserves a 12-pixel scrollbar along the opposite edge. This can make a second scrollbar necessary. Leave at least 24 pixels of track length and one pixel of usable width and height.
+
+### `ui.view`
+
+Put a panel into up to 128 panes, at most 16 levels deep. List parents before children. Bounds and extents must be nonempty. Each control belongs to at most one pane. Contain controls and children in the specified content size. Keep sibling panes disjoint and leave their area clear of the parent's own controls. Overlapping controls in the same pane still follow panel paint order. Building the view clears pointer state and reveals the focused control.
+
+### `ui.view_panel`
+
+Get the current panel for `ui.model`, `ui.selection`, `ui.action` and the other panel queries. Use the view functions to step and hit test it in screen coordinates.
+
+### `ui.viewport`
+
+Look up a named pane. Read `window` for its offset and usable dimensions in content pixels, `limit` for the last legal offsets and `visible` for its clipped screen area. A completely hidden pane has an empty visible rectangle. An unknown name returns `none()`.
+
+### `ui.view_move`
+
+Set both offsets in one pane. Clamp them to its limits, discard the one-step action and cancel pointer capture. This works while a parent hides the pane.
+
+### `ui.view_scroll`
+
+Scroll under a screen point by a pixel distance. Set `horizontal` for horizontal movement or `back` for smaller offsets. Pass unused distance from the innermost pane to its parent until consumed or at the outer edge. A captured pointer blocks wheel movement.
+
+### `ui.view_page`
+
+Page by one usable width or height in the focused pane. At an edge try its parent. With no focused pane use the first scrollable root on that axis. Keyboard focus stays on its control.
+
+### `ui.view_focus`
+
+Focus an enabled control and scroll each containing pane enough to reveal it. For a control wider or taller than the visible space, align the start of that axis. Use `none()` to clear focus.
+
+### `ui.view_replace`
+
+Update the form, controls and panes. Preserve focus and clamp the text selection as in `ui.replace`. Restore pane offsets by name, clamp to the new sizes and clear capture. Call `ui.view_focus` to bring a moved control back into view.
+
+## Connect a window
+
+[Lantern](lantern.md#scroll-in-a-window) handles pointer coordinates, the clipboard, keyboard commands and rendering. A custom renderer can use the same clipped rectangles for painting and input. Here a horizontal scrollbar stays below a partly visible button.
+
+```rustv playground
+use std ui;
+use std layout as l;
+use std forms;
+
+fn main() -> result<unit> {
+    let p = ui.panel(forms.create(list<forms.Field>())?, [
+        ui.button("open", "Open", l.Rect(16, 4, 88, 32))
+    ])?;
+    let pane = ui.Pane("rail", "", l.Rect(10, 20, 100, 60), l.Size(240, 48), ["open"]);
+    let first = ui.view(p, [pane])?;
+    let next = ui.view_scroll(first, 34, 28, true, false, 40);
+    let visible = ui.placements(next)[0];
+    let event = ui.pointer(10, 24, true, true, false);
+    let target = option_ok_or(ui.view_target(next, event), "button")?;
+    print(f"{visible.left} {visible.visible.width} {target.x}");
+    print(option_unwrap_or(ui.view_hit(next, 10, 24), "miss"));
+    let held = ui.view_step_inset(next, event, 9)?;
+    print(f"{ui.view_captured(held)}");
+    print(int_text(list_len(ui.scrollbars(held))));
+    let up = ui.view_step(held, ui.pointer(10, 24, false, false, true))?;
+    print(option_unwrap_or(ui.action(ui.view_panel(up)), "cancelled"));
+    ok(())
+}
+```
+
+```text
+24 64 24
+open
+true
+1
+open
+```
+
+### `ui.placements`
+
+Read visible controls in paint order. Clip each to `visible` on screen. Begin the source at `left`, `top` inside the original control. Both offsets stay nonnegative even when the unclipped control would begin offscreen.
+
+### `ui.scrollbars`
+
+Get visible tracks and optional thumbs in screen coordinates. A parent can clip a thumb entirely while leaving part of the track visible. Use `dragging` for feedback.
+
+### `ui.view_hit`
+
+Find the top control under a screen point after clipping. Disabled controls block the hit. Right and bottom edges are exclusive. Scrollbars and empty areas return `none()`.
+
+### `ui.view_target`
+
+Resolve a press or captured pointer sample to the control and zero-based pixel coordinates inside it. While dragging outside the control the result clamps to its nearest pixel. Use these coordinates with `ui.lines` and `ui.line_index` to supply a text caret in the event.
+
+### `ui.view_captured`
+
+Return true while holding a control, thumb or scrollbar track. Continue forwarding release events outside the pane.
+
+### `ui.view_step`
+
+Process a screen-space pointer or keyboard event. A track click pages toward the pointer. Dragging uses the initial grip point. Tab and failed validation reveal the new focus. Pointer presses leave a partly visible control in place. Read `ui.action(ui.view_panel(next))` before the next event.
+
+### `ui.view_step_inset`
+
+Process the same event with each slider's endpoints moved in by the given number of pixels. Leave at least two distinct endpoint pixels. All other control geometry stays unchanged.
