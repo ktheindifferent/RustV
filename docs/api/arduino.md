@@ -51,7 +51,7 @@ Choose a UART divisor for the requested baud rate. The routine considers normal 
 
 ## Generate program bytes
 
-A host declaration describes a board operation. Compile the two entry functions together. Here `setup` configures D13 as an output and `cycle` drives it high.
+A host declaration describes a board operation. Compile the two entry functions together. Here `setup` configures D13 as an output and `cycle` drives it high. The second program finds the largest of four samples. Its SRAM total includes both the local array and the copy passed to `peak`.
 
 ```rustv playground
 use std arduino;
@@ -70,6 +70,13 @@ fn main() -> result<unit> {
     if firmware.read_ihex(file)? != memory { return err("HEX changed"); }
     print(f"{bytes.len(flash)} bytes of flash");
     print(f"{program.static_ram} static, {program.stack} stack");
+
+    let buffer = "fn peak(array<u16, 4> values) -> u16 { let mut high = 0u16; " +
+        "for value in values { if value > high { high = value; } } high } " +
+        "fn setup() { let samples = array[44u16, 62u16, 12u16, 17u16]; " +
+        "let result = peak(samples); } fn cycle() {}";
+    let batch = arduino.compile(arduino.Board::Uno, buffer)?;
+    print(f"{batch.static_ram} static, {batch.stack} stack");
     ok(())
 }
 ```
@@ -77,10 +84,11 @@ fn main() -> result<unit> {
 ```text
 48 bytes of flash
 0 static, 2 stack
+26 static, 6 stack
 ```
 
 ### `arduino.compile`
 
 Compile one board source string into an `arduino.Program` with raw `flash` bytes and SRAM usage. It reuses the RustV [source scanner](source.md). Syntax and type errors usually include a one-based line and column. The compiler checks the selected board's pins, timers, flash and SRAM. [Firmware files](firmware.md) can carry the byte image to a simulator or programmer.
 
-For board declarations, limits and the full serial example, see [Arduino and firmware](../boards.md).
+Check the [board language guide](../boards.md#keep-samples-in-a-fixed-array) for array bounds, option lookups, computed EEPROM addresses and the [temperature and humidity example](../boards.md#read-temperature-and-humidity).

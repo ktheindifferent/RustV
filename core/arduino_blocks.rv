@@ -1,0 +1,424 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Lower statements and allocate statically sized local variables. Frame
+// offsets grow monotonically, including both arms of a conditional.
+
+fn _find(_Code src, int start, int end, text symbol) -> int {
+    let mut i = start;
+    while i < end && _word(src, i) != symbol {
+        i = _max(i, src.pair[i]) + 1;
+    }
+    i
+}
+
+fn _assignment(text op) -> text {
+    match op {
+        "+=" { "+" }
+        "-=" { "-" }
+        "*=" { "*" }
+        "/=" { "/" }
+        "%=" { "%" }
+        _ { "" }
+    }
+}
+
+fn _block(_Context ctx, mut map<text, _Symbol> scope, int open, text output,
+    int depth, int repeat, mut list<int> w, mut int next) -> result<_Body> {
+    let src = ctx.tree.code;
+    if depth > 24 { return err(_error(src, open, "block exceeds 24 levels")); }
+    let end = src.pair[open];
+    let mut i = open + 1;
+    let mut breaks = list<int>();
+    let mut peak = 0;
+    let mut returns = false;
+    let board = profile(ctx.tree.board);
+    while i < end {
+        if list_len(w) * 2 > board.flash { return err(_error(src, i, "program exceeds flash")); }
+        if next > _base(ctx.tree.board) + board.ram { return err(_error(src, i, "program exceeds SRAM")); }
+        let keyword = _word(src, i);
+        if returns { return err(_error(src, i, "unreachable after return")); }
+        if keyword == "for" {
+            let body = _find(src, i + 1, end, "{");
+            if body == end { return err(_error(src, i, "expected a for body")); }
+            let step = _for_block(ctx, scope, i, body, output, depth, w, next)?;
+            w = step.w;
+            next = step.next;
+            peak = _max(peak, step.stack);
+            i = src.pair[body] + 1;
+            continue;
+        }
+        if keyword == "if" || keyword == "while" || keyword == "loop" {
+            let label = list_len(w);
+            let body = _find(src, i + 1, end, "{");
+            if body == end { return err(_error(src, i, "expected a block")); }
+            if keyword == "loop" {
+                if body != i + 1 { return err(_error(src, i + 1, "expected '{' after loop")); }
+            } else {
+                let test = _expr(ctx, scope, i + 1, body, 0, w)?;
+                if test.kind != "bool" { return err(_error(src, i, "expected a bool condition")); }
+                peak = _max(peak, test.stack);
+                w = _skip(test.w, false);
+            }
+            let skip = list_len(w) - 2;
+            let back = if keyword == "if" { repeat } else { label };
+            let branch = _block(ctx, scope, body, output, depth + 1, back, w, next)?;
+            w = branch.w;
+            next = branch.next;
+            peak = _max(peak, branch.stack);
+            i = src.pair[body] + 1;
+            if keyword != "if" {
+                w = _jump_to(w, label);
+                if keyword == "while" { w = _finish(w, skip); }
+                for exit in branch.breaks { w = _finish(w, exit); }
+            } else {
+                for exit in branch.breaks { push(breaks, exit); }
+                if _word(src, i) == "else" {
+                    _need(src, i + 1, "{")?;
+                    let after = list_len(w);
+                    w = _jump_to(w, 0);
+                    w = _finish(w, skip);
+                    let other = _block(ctx, scope, i + 1, output, depth + 1, repeat, w, next)?;
+                    w = _finish(other.w, after);
+                    next = other.next;
+                    peak = _max(peak, other.stack);
+                    for exit in other.breaks { push(breaks, exit); }
+                    i = src.pair[i + 1] + 1;
+                    returns = branch.returns && other.returns;
+                } else {
+                    w = _finish(w, skip);
+                }
+            }
+            continue;
+        }
+        let semi = _find(src, i, end, ";");
+        if keyword == "break" || keyword == "continue" {
+            if repeat == 0 || semi != i + 1 || semi == end {
+                return err(_error(src, i, "expected a loop control statement ending in ';'"));
+            }
+            if keyword == "break" { push(breaks, list_len(w)); }
+            w = _jump_to(w, repeat);
+        } else if keyword == "return" || semi == end {
+            let start = if keyword == "return" { i + 1 } else { i };
+            if start == semi {
+                if output != "unit" { return err(_error(src, i, "missing return value")); }
+            } else {
+                let value = _expr(ctx, scope, start, semi, 0, w)?;
+                if value.kind != output || keyword != "return" && depth > 0 && output != "unit" {
+                    return err(_error(src, i, f"expected return type {output}"));
+                }
+                w = value.w;
+                peak = _max(peak, value.stack);
+            }
+            if keyword == "return" || depth == 0 {
+                w = _ret(w);
+                returns = true;
+            }
+        } else if keyword == "let" {
+            let mutable = _word(src, i + 1) == "mut";
+            let at = if mutable { i + 2 } else { i + 1 };
+            let name = _name(src, at)?;
+            if map_contains(scope, name) || map_contains(ctx.tree.constants, name) {
+                return err(_error(src, at, f"duplicate binding {name}"));
+            }
+            let typed = _word(src, at + 1) == ":";
+            let annotation = if typed && _word(src, at + 2) == "array" {
+                some(_array_type(src, ctx.tree.constants, at + 2)?)
+            } else { none() };
+            let equals = if is_some(annotation) { at + 8 } else if typed { at + 3 } else { at + 1 };
+            _need(src, equals, "=")?;
+            let first = equals + 1;
+            let source = _word(src, first);
+            let copy_array = if let some(previous) = map_get(scope, source) {
+                first + 1 == semi && is_some(previous.length)
+            } else { false };
+            let literal = source == "array" && !map_contains(scope, source) &&
+                (_word(src, first + 1) == "[" || _word(src, first + 1) == "<");
+            if copy_array || literal {
+                let init = _array_init(ctx, scope, first, semi, next, w)?;
+                if typed && annotation != some((init.kind, init.count)) {
+                    return err(_error(src, at, "array type or length mismatch"));
+                }
+                w = init.w;
+                peak = _max(peak, init.stack);
+                put(scope, name, _Symbol(init.kind, next, mutable, some(init.count)));
+                next += 2 * init.count;
+            } else {
+                let value = _expr(ctx, scope, first, semi, 0, w)?;
+                if value.kind == "unit" { return err(_error(src, at, "binding requires a value")); }
+                if typed && _word(src, at + 2) != value.kind {
+                    return err(_error(src, at + 2, "binding type mismatch"));
+                }
+                if !typed && value.kind == "int" {
+                    return err(_error(src, at, "declare a bounded board index with ': int' or use a u16 suffix"));
+                }
+                w = _save_local(value.w, next, value.kind);
+                peak = _max(peak, value.stack);
+                put(scope, name, _Symbol(value.kind, next, mutable, none()));
+                next += if _optional(value.kind) != "" { 3 } else { 2 };
+            }
+        } else if _word(src, i + 1) == "[" && src.pair[i + 1] + 1 < semi &&
+            (_word(src, src.pair[i + 1] + 1) == "=" || _assignment(_word(src, src.pair[i + 1] + 1)) != "") {
+            let value = _array_write(ctx, scope, i, semi, w)?;
+            w = value.w;
+            peak = _max(peak, value.stack);
+        } else if _word(src, i + 1) == "=" || _assignment(_word(src, i + 1)) != "" {
+            let some(symbol) = map_get(scope, keyword) else {
+                return err(_error(src, i, f"unknown variable {keyword}"));
+            };
+            if !symbol.mutable { return err(_error(src, i, f"{keyword} is immutable")); }
+            if is_some(symbol.length) { return err(_error(src, i, "assign an array element by index")); }
+            let op = _assignment(_word(src, i + 1));
+            if op != "" {
+                if symbol.kind != "u16" && symbol.kind != "int" { return err(_error(src, i, "expected integer")); }
+                w = _save(_atom(ctx, scope, i, w)?.w);
+            }
+            let value = _expr(ctx, scope, i + 2, semi, 0, w)?;
+            if value.kind != symbol.kind { return err(_error(src, i, "assignment type mismatch")); }
+            w = value.w;
+            if op != "" {
+                w = _restore(w);
+                w = if symbol.kind == "int" { _index_math(w, op) } else { _math(w, op) };
+            }
+            peak = _max(peak, value.stack + if op != "" { 2 } else { 0 });
+            w = _save_local(w, symbol.slot, symbol.kind);
+        } else {
+            let value = _expr(ctx, scope, i, semi, 0, w)?;
+            w = value.w;
+            peak = _max(peak, value.stack);
+        }
+        i = semi + 1;
+    }
+    ok(_Body(w, next, peak, breaks, returns))
+}
+
+// Arrays live in consecutive static slots. A scalar has no length.
+// Optional scalars use one additional byte to distinguish absence.
+fn _optional(text kind) -> text {
+    match kind {
+        "option<u16>" { "u16" }
+        "option<bool>" { "bool" }
+        "option<int>" { "int" }
+        _ { "" }
+    }
+}
+
+fn _save_local(mut list<int> w, int slot, text kind) -> list<int> {
+    w = _store_value(w, slot);
+    if _optional(kind) != "" { w = _store(w, slot + 2, 20); }
+    w
+}
+
+fn _array_symbol(_Code src, map<text, _Symbol> scope, int at) -> result<_Symbol> {
+    let name = _word(src, at);
+    if let some(s) = map_get(scope, name) {
+        if is_some(s.length) { return ok(s); }
+    }
+    err(_error(src, at, f"expected a local array, found {name}"))
+}
+
+fn _builtin(_Context ctx, map<text, _Symbol> scope, int at, int end, int depth,
+    mut list<int> w) -> result<_Expr> {
+    let src = ctx.tree.code;
+    let name = _word(src, at);
+    let two = name == "array_get" || name == "option_unwrap_or";
+    let args = _arguments(src, at + 1, end - 1, if two { 2 } else { 1 })?;
+    let (first, last) = args[0];
+    if name == "array_len" || name == "array_get" {
+        if last != first + 1 { return err(_error(src, first, "expected an array name")); }
+        let array = _array_symbol(src, scope, first)?;
+        let n = option_unwrap_or(array.length, 0);
+        if name == "array_len" { return ok(_Expr(_pair(w, 24, n), "int", 0)); }
+        let index = _expr(ctx, scope, args[1].0, args[1].1, depth + 1, w)?;
+        if index.kind != "int" { return err(_error(src, args[1].0, "expected an int index")); }
+        return ok(_Expr(_try_read(index.w, array.slot, n), "option<" + array.kind + ">", index.stack));
+    }
+    let input = _expr(ctx, scope, first, last, depth + 1, w)?;
+    w = input.w;
+    if name == "to_int" || name == "to_u16" {
+        if input.kind != "u16" && input.kind != "int" { return err(_error(src, first, "expected u16 or int")); }
+        // Every representable board index fits a u16 and vice versa.
+        push(w, _ldi(20, 1));
+        return ok(_Expr(w, if name == "to_int" { "option<int>" } else { "option<u16>" }, input.stack));
+    }
+    let kind = _optional(input.kind);
+    if kind == "" { return err(_error(src, first, "expected an option")); }
+    if name == "is_some" || name == "is_none" {
+        w = _pair(w, 24, if name == "is_some" { 0 } else { 1 });
+        push(w, _rr(0x2400, 24, 20));
+        return ok(_Expr(w, "bool", input.stack));
+    }
+    // The fallback is an ordinary, eagerly evaluated argument.
+    w = _save(w);
+    push(w, 0x934f);
+    let fallback = _expr(ctx, scope, args[1].0, args[1].1, depth + 1, w)?;
+    if fallback.kind != kind { return err(_error(src, args[1].0, f"expected a {kind} fallback")); }
+    ok(_Expr(_take_default(fallback.w), kind, _max(input.stack, 3 + fallback.stack)))
+}
+
+fn _element_address(_Context ctx, map<text, _Symbol> scope, int at, int depth,
+    mut list<int> w) -> result<_Expr> {
+    let src = ctx.tree.code;
+    let symbol = _array_symbol(src, scope, at)?;
+    let count = option_unwrap_or(symbol.length, 0);
+    let first = at + 2;
+    let end = src.pair[at + 1];
+    if first + 1 == end {
+        if let ok(index) = _constant(ctx.tree, first, end) {
+            if index >= count { return err(_error(src, first, "array index out of bounds")); }
+            return ok(_Expr(_pair(w, 30, symbol.slot + 2 * index), symbol.kind, 0));
+        }
+    }
+    let index = _expr(ctx, scope, first, end, depth + 1, w)?;
+    if index.kind != "int" { return err(_error(src, first, "array index must be int")); }
+    w = _guard_flag(_bounds(index.w, count), true, 0);
+    ok(_Expr(_address(w, symbol.slot), symbol.kind, index.stack))
+}
+
+struct _Init(list<int> w, text kind, int count, int stack);
+
+fn _array_init(_Context ctx, map<text, _Symbol> scope, int at, int end, int slot,
+    mut list<int> w) -> result<_Init> {
+    let src = ctx.tree.code;
+    let limit = _base(ctx.tree.board) + profile(ctx.tree.board).ram;
+    let room = (limit - slot) / 2;
+    if at + 1 == end {
+        let from = _array_symbol(src, scope, at)?;
+        let n = option_unwrap_or(from.length, 0);
+        if n > room { return err(_error(src, at, "array copy exceeds SRAM")); }
+        return ok(_Init(_array_fill(w, slot, n, some(from.slot)), from.kind, n, 0));
+    }
+    if _word(src, at + 1) == "<" {
+        let (kind, count) = _array_type(src, ctx.tree.constants, at)?;
+        _need(src, at + 6, "[")?;
+        _need(src, at + 7, "]")?;
+        if count != 0 || at + 8 != end { return err(_error(src, at, "expected an empty array")); }
+        return ok(_Init(w, kind, 0, 0));
+    }
+    let open = at + 1;
+    _need(src, open, "[")?;
+    let close = src.pair[open];
+    if close + 1 != end { return err(_error(src, at, "expected one array initializer")); }
+    let sep = _find(src, open + 1, close, ";");
+    if sep < close {
+        let n = _constant(ctx.tree, sep + 1, close)?;
+        if n > room { return err(_error(src, at, "array exceeds SRAM")); }
+        let value = _expr(ctx, scope, open + 1, sep, 0, w)?;
+        if !_element_type(value.kind) {
+            return err(_error(src, at, "expected an array of u16, int or bool"));
+        }
+        return ok(_Init(_array_fill(value.w, slot, n, none()), value.kind, n, value.stack));
+    }
+    let values = _arguments(src, open, close, ~0)?;
+    if list_len(values) == 0 { return err(_error(src, at, "use array[value; 0] for an empty array")); }
+    if list_len(values) > room { return err(_error(src, at, "array exceeds SRAM")); }
+    let mut kind = "";
+    let mut peak = 0;
+    for i, part in values {
+        let value = _expr(ctx, scope, part.0, part.1, 0, w)?;
+        if !_element_type(value.kind) || i != 0 && kind != value.kind {
+            return err(_error(src, part.0, "expected matching u16, int or bool array elements"));
+        }
+        kind = value.kind;
+        w = _store_value(value.w, slot + 2 * i);
+        if list_len(w) * 2 > profile(ctx.tree.board).flash { return err(_error(src, at, "array exceeds flash")); }
+        peak = _max(peak, value.stack);
+    }
+    ok(_Init(w, kind, list_len(values), peak))
+}
+
+fn _array_write(_Context ctx, map<text, _Symbol> scope, int at, int semi,
+    mut list<int> w) -> result<_Expr> {
+    let src = ctx.tree.code;
+    let symbol = _array_symbol(src, scope, at)?;
+    if !symbol.mutable { return err(_error(src, at, "array is immutable")); }
+    let equals = src.pair[at + 1] + 1;
+    let op = _assignment(_word(src, equals));
+    let place = _element_address(ctx, scope, at, 0, w)?;
+    // Preserve Z across calls and nested array reads in the right side.
+    w = _save_z(place.w);
+    let mut saved = 2;
+    if op != "" {
+        if symbol.kind != "u16" && symbol.kind != "int" { return err(_error(src, at, "expected integer")); }
+        w = _save(_from_z(w));
+        saved += 2;
+    }
+    let value = _expr(ctx, scope, equals + 1, semi, 0, w)?;
+    if value.kind != symbol.kind { return err(_error(src, at, "array element type mismatch")); }
+    w = value.w;
+    if op != "" {
+        w = _restore(w);
+        w = if symbol.kind == "int" { _index_math(w, op) } else { _math(w, op) };
+    }
+    ok(_Expr(_put_z(w), "unit", _max(place.stack, saved + value.stack)))
+}
+
+fn _loop_name(_Context ctx, mut map<text, _Symbol> scope, int at, text kind,
+    int slot) -> result<map<text, _Symbol>> {
+    let src = ctx.tree.code;
+    if _word(src, at) == "_" { return ok(scope); }
+    let name = _name(src, at)?;
+    if map_contains(scope, name) || map_contains(ctx.tree.constants, name) {
+        return err(_error(src, at, f"duplicate binding {name}"));
+    }
+    put(scope, name, _Symbol(kind, slot, false, none()));
+    ok(scope)
+}
+
+fn _for_block(_Context ctx, mut map<text, _Symbol> scope, int at, int body,
+    text output, int depth, mut list<int> w, mut int next) -> result<_Body> {
+    let src = ctx.tree.code;
+    let indexed = _word(src, at + 2) == ",";
+    if _word(src, at + 1) != "_" { _name(src, at + 1)?; }
+    if indexed && _word(src, at + 3) != "_" { _name(src, at + 3)?; }
+    let first = at + if indexed { 5 } else { 3 };
+    _need(src, first - 1, "in")?;
+    if first >= body { return err(_error(src, at, "missing loop input")); }
+    let counter = next;
+    let limit = _base(ctx.tree.board) + profile(ctx.tree.board).ram;
+    next += 4;
+    if next > limit { return err(_error(src, at, "loop exceeds SRAM")); }
+    let mut peak = 0;
+    let mut read = none::<int>();
+    let split = _find(src, first, body, "..");
+    if split < body {
+        if indexed { return err(_error(src, at, "range loops take a single index")); }
+        let start = _expr(ctx, scope, first, split, 0, w)?;
+        let end = _expr(ctx, scope, split + 1, body, 0, _store_value(start.w, counter))?;
+        if start.kind != "int" || end.kind != "int" {
+            return err(_error(src, first, "expected int range bounds"));
+        }
+        peak = _max(start.stack, end.stack);
+        w = _store_value(end.w, counter + 2);
+        scope = _loop_name(ctx, scope, at + 1, "int", counter)?;
+    } else {
+        if body != first + 1 { return err(_error(src, first, "expected array name or half-open range")); }
+        let symbol = _array_symbol(src, scope, first)?;
+        let n = option_unwrap_or(symbol.length, 0);
+        w = _store_value(_pair(w, 24, 0), counter);
+        w = _store_value(_pair(w, 24, n), counter + 2);
+        if indexed { scope = _loop_name(ctx, scope, at + 1, "int", counter)?; }
+        let binding = first - 2;
+        if _word(src, binding) != "_" {
+            let mut slot = symbol.slot;
+            if symbol.mutable {
+                if n > (limit - next) / 2 { return err(_error(src, first, "array snapshot exceeds SRAM")); }
+                slot = next;
+                next += n * 2;
+                w = _array_fill(w, slot, n, some(symbol.slot));
+            }
+            read = some(slot);
+            scope = _loop_name(ctx, scope, binding, symbol.kind, next)?;
+            next += 2;
+            if next > limit { return err(_error(src, at, "loop value exceeds SRAM")); }
+        }
+    }
+    let step = list_len(w) + 2;
+    w = _for_head(w, counter);
+    let skip = list_len(w) - 2;
+    if let some(slot) = read {
+        w = _store_value(_from_z(_address(w, slot)), next - 2);
+    }
+    let branch = _block(ctx, scope, body, output, depth + 1, step, w, next)?;
+    w = _finish(_jump_to(branch.w, step), skip);
+    for exit in branch.breaks { w = _finish(w, exit); }
+    ok(_Body(w, branch.next, _max(peak, branch.stack), list<int>(), false))
+}

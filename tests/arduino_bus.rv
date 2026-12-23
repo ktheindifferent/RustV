@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Link the unmodified setup and cycle bodies with simulated host functions.
+// Every command and response passes through a pipe, including failed STOPs.
+use std io;
+use std process;
+use std text;
+
+fn reply() -> u16 {
+    print("?");
+    let ok(line) = io.read_line() else { return 65535u16; };
+    let some(value) = line else { return 65535u16; };
+    let ok(n) = parse_int(value) else { return 65535u16; };
+    option_unwrap_or(to_u16(n), 65535u16)
+}
+
+fn serial_begin(int n) { print(f"uart {n}"); }
+fn serial_put(u16 n) { print(f"put {n}"); }
+fn pin_input(int n, bool pull) { print(f"mode {n} {pull}"); }
+fn digital_read(int n) -> bool { print(f"input {n}"); true }
+fn delay_ms(u16 n) { print(f"delay {n}"); }
+fn i2c_begin(int n) { print(f"bus {n}"); }
+fn i2c_start(int addr, bool reading) -> bool { print(f"start {addr} {reading}"); reply() == 1u16 }
+fn i2c_write(u16 n) -> bool { print(f"write {n}"); reply() == 1u16 }
+fn i2c_stop() -> bool { print("stop"); reply() == 1u16 }
+fn i2c_read(bool ack) -> u16 { print(f"read {ack}"); reply() }
+
+fn check_trace(list<int> replies, list<text> commands) -> result<unit> {
+    let child = process.pipe_self([path("sensor")])?;
+    let mut actual = list<text>();
+    let mut cursor = 0;
+    while let some(line) = process.pipe_read(child)? {
+        if line == "?\n" {
+            let value = if cursor < list_len(replies) { replies[cursor] } else { 0 };
+            process.pipe_write(child, int_text(value))?;
+            cursor += 1;
+        } else {
+            push(actual, option_unwrap_or(text.strip_suffix(line, "\n"), line));
+        }
+    }
+    if !process.pipe_wait(child)? { return err("sensor trace worker failed"); }
+    let mut expected = ["uart 115200", "mode 2 true", "delay 2", "input 2", "bus 100000", "delay 1000"];
+    for command in commands { push(expected, command); }
+    if cursor != list_len(replies) || actual != expected {
+        let want = text_join(expected, ", ");
+        let got = text_join(actual, ", ");
+        return err(f"expected {want}, observed {got} with {cursor} replies");
+    }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    if list_len(args()) > 0 {
+        setup();
+        cycle();
+        return ok(());
+    }
+    let replies = [1, 1, 1, 1, 1, 102, 102, 147, 128, 0, 162, 1];
+    let events = ["start 68 false", "write 36", "write 0", "stop", "delay 20",
+        "start 68 true", "read true", "read true", "read true", "read true", "read true",
+        "read false", "stop"];
+    let mut complete = events;
+    for n in [102, 102, 147, 128, 0, 162, 192] { push(complete, f"put {n}"); }
+    check_trace(replies, complete)?;
+
+    // Flip each bit in both words and their checksums. No UART byte may escape.
+    for i in 5..11 {
+        for bit in 0..8 {
+            let mut damaged = replies;
+            damaged[i] = damaged[i] ^ (1 << bit);
+            check_trace(damaged, events)?;
+        }
+    }
+
+    // Each failed operation gets one STOP attempt. A failed STOP resets the bus.
+    for i in 0..list_len(replies) {
+        let mut fault = list<int>();
+        for j in 0..i { push(fault, replies[j]); }
+        push(fault, if i >= 5 && i <= 10 { 65535 } else { 0 });
+        let mut prefix = list<text>();
+        let count = i + if i > 3 { 2 } else { 1 };
+        for j in 0..count { push(prefix, events[j]); }
+        if i != 3 && i != 11 {
+            push(prefix, "stop");
+            let mut recovered = fault;
+            push(recovered, 1);
+            check_trace(recovered, prefix)?;
+            push(fault, 0);
+        }
+        push(prefix, "bus 100000");
+        check_trace(fault, prefix)?;
+    }
+    print("71 climate bus traces matched");
+    ok(())
+}

@@ -374,3 +374,73 @@ fn test_arduino_generated_sensors() -> result<unit> {
         ok(())
     })
 }
+
+fn test_arduino_generated_arrays() -> result<unit> {
+    let io = "host fn eeprom_read(int address) -> u16; host fn eeprom_update(int address, u16 value); ";
+    let helper = "fn add(int i, array<u16, N> samples, u16 extra) -> u16 { samples[i] + extra } ";
+    trials(|n| {
+        let board = [a.Board::Uno, a.Board::Nano, a.Board::Duemilanove168, a.Board::Mega2560][n % 4];
+        let count = 1 + draw(n, 1) % 122;
+        let seed = draw(n, 2) & 65535;
+        let body = io + f"const N = {count}; " + helper + "fn cycle() {} fn setup() { " +
+            "let mut values: array<u16, N> = array[" + int_text(seed) + "u16; N]; " +
+            "let previous = values; let mut flags = array[true, false]; " +
+            "for i, value in values { let mut opt = array_get(previous, i + 1); " +
+            "let half: int = option_unwrap_or(to_int(value), 0) / 2; " +
+            "if is_none(opt) { opt = array_get(previous, 0); } " +
+            "values[i] += add(i, previous, option_unwrap_or(opt, 0u16)); " +
+            "flags[i % 2] = is_some(opt) && half * 2 <= 65534; } " +
+            "for j in 0..array_len(previous) { if !flags[j % 2] { continue; } " +
+            "eeprom_update(j, eeprom_read(j + N) ^ values[j]); } }";
+        let program = a.compile(board, body)?;
+        let info = a.profile(board);
+        // Three arrays, a snapshot, four scalar bytes in the helper, four
+        // flag bytes, a three-byte option, a local index and two loops.
+        test.equal(program.static_ram, 8 * count + 23);
+        test.expect(program.static_ram + program.stack <= info.ram, "overcommitted board");
+        test.expect(buf.contains_window(program.flash, 4, hex"08f0ffcf"), "missing unsigned range guard");
+        test.expect(buf.contains_window(program.flash, 4, hex"8d919d91"), "missing snapshot copy");
+        test.expect(buf.contains_window(program.flash, 4, hex"fa9af99a"), "missing EEPROM update");
+        let large = "fn setup() { let a = array[0u16; " + int_text(info.ram / 2) + "]; } fn cycle() {}";
+        test.expect(is_err(a.compile(board, large)), "no room for the return address");
+        ok(())
+    })
+}
+
+fn test_arduino_array_diagnostics() -> result<unit> {
+    let prefix = "const N = 2; fn first(array<u16, N> x) -> u16 { x[0] } " +
+        "host fn eeprom_read(int address) -> u16; host fn eeprom_update(int address, u16 value); " +
+        "fn cycle() {} fn setup() { let mut samples = array[1u16, 2u16]; ";
+    for part in [
+        "let t = samples[2];", "samples[N] = 1u16;", "samples[false] = 1u16;",
+        "samples[] = 0u16;", "samples[0u16] = 7u16;", "samples[0] = true;",
+        "let alias = samples; alias[0] += 9u16;", "samples = samples;", "samples += 1u16;",
+        "let t = array[1u16, false];", "let z = array[false; 0]; let t = z[0];",
+        "let t = array[];", "let t = array<u16, 1>[];", "let t = array[true; false];",
+        "let t: array<u16, 3> = samples;", "let t: array<int, 2> = samples;",
+        "let t = array[0u16; 1024];", "let t = array[true; 700]; let u = t;",
+        "let mut t = array[false; 700]; for b in t { if b { break; } }",
+        "let t = array[true]; first(t);", "let t = array[0u16]; first(t);",
+        "first(samples[0]);", "first(1u16);", "let t = array_get(samples, 1u16);",
+        "let t = option_unwrap_or(array_get(samples, 0), true);", "is_none(1u16);",
+        "let t = array_len(1);", "let t = array_get(samples[0], 0);", "to_u16(true);",
+        "let t = array[true]; let u = array_get(t, 0); if u {}",
+        "for x, x in samples {}", "for samples in samples {}", "for x in 0u16..2u16 {}",
+        "for x in samples { x += 1u16; }", "for x in 0..2 { x += 1; }",
+        "for x, v in 0..2 {}", "for i in 0.. {}", "for i in 0..65536 {}",
+        "for i in samples", "for i, (in) {}", "for x in samples {} let t = x;",
+        "let bad: int = 65536;", "eeprom_read(false);", "eeprom_update(0 + 1, true);"
+    ] {
+        if is_ok(a.compile(a.Board::Uno, prefix + part + " }")) { return err(f"accepted {part}"); }
+    }
+    let too_big = "fn f(array<u16, 4097> values) {} fn setup() {} fn cycle() {}";
+    if is_ok(a.compile(a.Board::Mega2560, too_big)) { return err("unbounded parameter"); }
+    let edges = "fn setup() { let mut flags = array[true; 500]; " +
+        "for i, _ in flags { flags[i] = false; } } fn cycle() {}";
+    let fit = a.compile(a.Board::Duemilanove168, edges)?;
+    test.equal(fit.static_ram, 1004);
+    let empty = "fn zero(array<bool, 0> data) -> int { array_len(data) } " +
+        "fn cycle() {} fn setup() { let z = array<bool, 0>[]; let x: int = zero(z); }";
+    test.equal(a.compile(a.Board::Uno, empty)?.static_ram, 2);
+    ok(())
+}

@@ -38,7 +38,7 @@ COMPILER_SOURCES += core/buffer.rv stdlib/modules/buffer_types.rs
 COMPILER_SOURCES += core/elf.rv stdlib/modules/elf_types.rs
 COMPILER_SOURCES += core/pe.rv stdlib/modules/pe_types.rs
 COMPILER_SOURCES += core/uefi.rv stdlib/modules/uefi_types.rs
-COMPILER_SOURCES += core/arduino.rv core/arduino_avr.rv stdlib/modules/arduino_types.rs
+COMPILER_SOURCES += core/arduino.rv core/arduino_blocks.rv core/arduino_avr.rv stdlib/modules/arduino_types.rs
 COMPILER_SOURCES += core/firmware.rv stdlib/modules/firmware_types.rs
 COMPILER_SOURCES += core/source.rv stdlib/modules/source_types.rs
 COMPILER_SOURCES += core/mqtt.rv stdlib/modules/mqtt_types.rs
@@ -137,7 +137,11 @@ build/rustv-arduino: examples/arduino/compile.rv build/rustv1 build/sdk.version 
 check-arduino: compiler-arduino
 	build/rustv1 check --fast --lib examples/arduino/blink.rv
 	build/rustv1 check --fast --lib examples/arduino/register_reader.rv
+	build/rustv1 check --fast --lib examples/arduino/climate.rv
+	build/rustv1 check --fast --lib tests/fixtures/arduino_arrays.rv
 	build/rustv-arduino uno examples/arduino/blink.rv build/blink.hex
+	sed '/^host fn /d' examples/arduino/climate.rv > build/arduino-climate.rv
+	build/rustv1 run tests/arduino_bus.rv build/arduino-climate.rv
 	build/rustv1 run tests/arduino_qemu.rv
 
 build/rustv: build/rustv1
@@ -223,7 +227,7 @@ $(CORE_MODULES): build/%.rs: core/%.rv build/rustv0 Makefile
 build/math.rs: core/math_text.rv
 build/music.rs: core/notes.rv
 build/source.rs: compiler/scanner.rv compiler/integers.rv compiler/escapes.rv
-build/arduino.rs: core/arduino_avr.rv
+build/arduino.rs: core/arduino_blocks.rv core/arduino_avr.rv
 build/physics.rs: core/physics_contacts.rv core/physics_solver.rv
 build/initrd.rs: core/cpio.rv
 build/autodiff.rs: core/autodiff_ops.rv
@@ -554,7 +558,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/pe.rs build/pe-stage2.rs
 	build/rustv2 emit-module core/uefi.rv -o build/uefi-stage2.rs
 	cmp build/uefi.rs build/uefi-stage2.rs
-	build/rustv2 emit-module core/arduino.rv core/arduino_avr.rv -o build/arduino-stage2.rs
+	build/rustv2 emit-module core/arduino.rv core/arduino_blocks.rv core/arduino_avr.rv -o build/arduino-stage2.rs
 	cmp build/arduino.rs build/arduino-stage2.rs
 	build/rustv2 emit-module core/firmware.rv -o build/firmware-stage2.rs
 	cmp build/firmware.rs build/firmware-stage2.rs

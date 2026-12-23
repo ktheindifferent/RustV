@@ -481,10 +481,15 @@ fn _i2c_stop(mut list<int> w) -> list<int> {
 
 // Read before writing to avoid unnecessary erase cycles. Interrupts stay
 // disabled. The second SBI is inside the four-cycle write-enable window.
-fn _eeprom(mut list<int> w, int address, bool update) -> list<int> {
+fn _eeprom(mut list<int> w, option<int> constant, bool update) -> list<int> {
     w = _wait(w, 0x3f, 1, false);
-    w = _write(w, 0x42, address >> 8);
-    w = _write(w, 0x41, address);
+    if let some(address) = constant {
+        w = _write(w, 0x42, address >> 8);
+        w = _write(w, 0x41, address);
+    } else {
+        w = _store(w, 0x42, 19);
+        w = _store(w, 0x41, 18);
+    }
     w = _bit(w, 0x3f, 0, true);
     if !update {
         w = _load(w, 24, 0x40);
@@ -554,4 +559,135 @@ fn _drive(mut list<int> w, int address, int bit) -> list<int> {
 fn _store_value(mut list<int> w, int slot) -> list<int> {
     w = _store(w, slot, 24);
     _store(w, slot + 1, 25)
+}
+
+// Index values travel in r25:r24. They are bounded int values, so an
+// operation that needs more than sixteen bits must never silently wrap.
+fn _guard_flag(mut list<int> w, bool set, int flag) -> list<int> {
+    push(w, _branch(set, flag, 1));
+    push(w, 0xcfff); // rjmp . (same failure policy as division by zero)
+    w
+}
+
+fn _index_math(mut list<int> w, text op) -> list<int> {
+    if op == "*" {
+        // The upper byte product and both high cross bytes must be zero.
+        push(w, _rr(MUL, 19, 25));
+        w = _guard_flag(w, true, 1);
+        push(w, _rr(MUL, 18, 24));
+        push(w, 0x01b0); // movw r22, r0
+        for regs in [(19, 24), (18, 25)] {
+            push(w, _rr(MUL, regs.0, regs.1));
+            push(w, _test(1));
+            w = _guard_flag(w, true, 1);
+            push(w, _rr(ADD, 23, 0));
+            w = _guard_flag(w, false, 0);
+        }
+        push(w, 0x01cb);
+        return w;
+    }
+    w = _math(w, op);
+    if op == "+" || op == "-" { return _guard_flag(w, false, 0); }
+    w
+}
+
+fn _read_pair(mut list<int> w, int reg, int address) -> list<int> {
+    w = _load(w, reg, address);
+    _load(w, reg + 1, address + 1)
+}
+
+// Z indexes the array. Every dynamic access compares the unsigned index
+// before doubling it. Allocation has already bounded each slot by SRAM.
+fn _bounds(mut list<int> w, int count) -> list<int> {
+    w = _pair(w, 18, count);
+    push(w, _rr(CP, 24, 18));
+    push(w, _rr(CPC, 25, 19));
+    w
+}
+
+fn _address(mut list<int> w, int base) -> list<int> {
+    w = _pair(w, 30, base);
+    push(w, _rr(ADD, 24, 24));
+    push(w, _rr(ADC, 25, 25));
+    push(w, _rr(ADD, 30, 24));
+    push(w, _rr(ADC, 31, 25));
+    w
+}
+
+fn _from_z(mut list<int> w) -> list<int> {
+    push(w, 0x8180); // ld r24, Z
+    push(w, 0x8191); // ldd r25, Z+1
+    w
+}
+
+fn _save_z(mut list<int> w) -> list<int> {
+    push(w, 0x93ef);
+    push(w, 0x93ff);
+    w
+}
+
+fn _put_z(mut list<int> w) -> list<int> {
+    push(w, 0x91ff);
+    push(w, 0x91ef);
+    push(w, 0x8380); // st Z, r24
+    push(w, 0x8391); // std Z+1, r25
+    w
+}
+
+// Repeated initializers are evaluated exactly once. A mutable iteration
+// source needs a snapshot even when the loop changes that source.
+fn _array_fill(mut list<int> w, int slot, int count, option<int> source) -> list<int> {
+    if count == 0 { return w; }
+    if let some(first) = source { w = _pair(w, 26, first); }
+    w = _pair(w, 30, slot);
+    w = _pair(w, 28, count);
+    let start = list_len(w);
+    if is_some(source) {
+        push(w, 0x918d); // ld r24, X+
+        push(w, 0x919d);
+    }
+    push(w, 0x9381); // st Z+, r24
+    push(w, 0x9391);
+    push(w, 0x9721); // sbiw r28, 1
+    _back(w, false, 1, start)
+}
+
+// On entry jump directly to the comparison. A continue targets the
+// increment, so it cannot skip the loop's progress or wrap 65535.
+fn _for_head(mut list<int> w, int counter) -> list<int> {
+    let first = list_len(w);
+    w = _jump_to(w, 0);
+    w = _read_pair(w, 24, counter);
+    push(w, 0x9601); // adiw r24, 1
+    w = _store_value(w, counter);
+    w = _finish(w, first);
+    w = _read_pair(w, 24, counter);
+    w = _read_pair(w, 18, counter + 2);
+    push(w, _rr(CP, 24, 18));
+    push(w, _rr(CPC, 25, 19));
+    push(w, _branch(true, 0, 2)); // brlo body
+    _jump_to(w, 0)
+}
+
+// Optional scalar values use a separate presence byte in r20. A failed
+// array_get skips the memory access and returns a zero payload.
+fn _try_read(mut list<int> w, int slot, int count) -> list<int> {
+    w = _bounds(w, count);
+    push(w, _branch(true, 0, 5));
+    w = _pair(w, 24, 0);
+    push(w, _ldi(20, 0));
+    let jump = list_len(w);
+    w = _jump_to(w, 0);
+    w = _from_z(_address(w, slot));
+    push(w, _ldi(20, 1));
+    _finish(w, jump)
+}
+
+fn _take_default(mut list<int> w) -> list<int> {
+    push(w, 0x914f); // pop r20
+    w = _restore(w);
+    push(w, _test(20));
+    push(w, _branch(true, 1, 1)); // keep the fallback when absent
+    push(w, 0x01c9); // movw r24, r18
+    w
 }

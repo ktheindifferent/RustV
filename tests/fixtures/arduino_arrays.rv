@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Check the board compiler against the same program with a desktop UART.
+host fn serial_begin(int baud);
+host fn serial_u16(u16 n);
+host fn serial_text(text msg);
+const N = 4;
+
+fn show(u16 value) {
+    serial_u16(value);
+    serial_text(" ");
+}
+
+fn mark(u16 value) -> u16 {
+    show(value);
+    return value;
+}
+
+fn select(int at, array<u16, N> values, u16 extra) -> u16 {
+    return values[at] + extra;
+}
+
+fn first(array<bool, 2> flags) -> int {
+    for i, on in flags {
+        if on { return i; }
+    }
+    return array_len(flags);
+}
+
+fn fill_test() {
+    let mut buffer: array<u16, 300> = array[60123u16; 300];
+    let mut count = 0u16;
+    for i in 0..array_len(buffer) {
+        if buffer[i] == 60123u16 { count += 1u16; }
+        buffer[i] = option_unwrap_or(to_u16(i), 0u16);
+    }
+    show(count);
+    show(buffer[299]);
+    let mut lengths = array[255, 299, 42];
+    let mut next: int = 1;
+    lengths[next] -= 43;
+    show(buffer[lengths[next]]);
+    next += 2;
+    if is_none(array_get(lengths, next)) { serial_text("ok "); }
+    for _ in 21..12 { serial_text("bad "); }
+    for _ in 65535..65535 { serial_text("bad "); }
+}
+
+fn setup() {
+    serial_begin(115200);
+    let mut a = array[1u16, 4u16, 7u16, 10u16];
+    let mut b = array[mark(11u16); N];
+    for i in 0..array_len(b) { b[i] += a[N - 1 - i]; }
+    for i, elem in b {
+        if i == 1 { continue; }
+        a[i] = elem + b[i];
+        b[(i + 1) % N] = 0u16;
+        show(elem);
+    }
+    for elem in a { show(elem); }
+    for elem in b { show(elem); }
+    let index: int = 17 % 3;
+    show(a[index]);
+    let mut flag = array[true, false];
+    if flag[0] && !flag[1] { serial_text("Y"); }
+    let mut op = array_get(a, 4);
+    if is_none(op) { show(option_unwrap_or(op, 55u16)); }
+    op = array_get(a, 0);
+    if is_some(op) { show(option_unwrap_or(op, mark(22u16))); }
+    let mut total = 0u16;
+    for i in 65000..65535 {
+        if i == 65050 { break; }
+        total += 1u16;
+    }
+    show(total);
+    let copied: array<u16, N> = b;
+    b[1] = 123u16;
+    for _, value in copied { show(value); }
+    let z = array[mark(9u16); 0];
+    for el in z { show(el); }
+    let empty = array<bool, 0>[];
+    if is_some(array_get(empty, 0)) { serial_text("bad "); }
+    let j: int = option_unwrap_or(to_int(a[1]), 0);
+    show(option_unwrap_or(to_u16(j * j), 0u16));
+    flag[first(flag)] = false;
+    show(select(0, a, select(first(flag), b, 8u16)));
+    a[index] *= select(1, b, a[j / 2]);
+    show(a[index]);
+    if !option_unwrap_or(array_get(flag, j - 4), true) { serial_text("F "); }
+    fill_test();
+    serial_text("end");
+}
+
+fn cycle() {}

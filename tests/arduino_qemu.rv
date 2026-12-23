@@ -77,6 +77,32 @@ fn main() -> result<unit> {
         if encoding.bytes(expected) != actual { return err(f"{machine} arithmetic or UART mismatch"); }
         print(f"{machine} matched all 48 vectors");
     }
+    let arrays = fs.read_text_bounded(path("tests/fixtures/arduino_arrays.rv"), 65536)?;
+    let trace = b"11 21 15 12 42 4 30 12 0 0 15 0 30 Y55 22 42 50 0 0 15 0 9 16 65 4590 F 300 299 256 ok end";
+    for pair in [(a.Board::Uno, "uno"), (a.Board::Duemilanove168, "2009"),
+        (a.Board::Mega2560, "mega2560")] {
+        let (board, machine) = pair;
+        let actual = run_board(board, machine, "arrays-" + machine, arrays)?;
+        if actual != trace { return err(f"{machine} array trace differs from desktop RustV"); }
+        print(f"{machine} matched the desktop array trace");
+    }
+    let before = "host fn serial_begin(int baud); host fn serial_text(text value); " +
+        "host fn eeprom_update(int address, u16 value); " +
+        "fn touched() -> u16 { serial_text(\"touched\"); 1u16 } " +
+        "fn setup() { serial_begin(9600); serial_text(\"ready\"); " +
+        "let mut x = array[4u16, 5u16]; let i: int = array_len(x); ";
+    let after = " serial_text(\"continued\"); } fn cycle() { serial_text(\"unexpected\"); }";
+    for pair in [
+        ("index-read", "let y = x[i];"), ("index-write", "x[i] = touched();"),
+        ("index-max", "x[65535 - i] += touched();"), ("eeprom", "eeprom_update(1022 + i, touched());"),
+        ("overflow", "let n: int = 65534 + i;"), ("underflow", "let n: int = i - 3;"),
+        ("high-product", "let n: int = 256 * 256;"), ("cross-product", "let n: int = 32768 * i;"),
+        ("carry-product", "let n: int = 255 * 258;")
+    ] {
+        let actual = run_board(a.Board::Uno, "uno", pair.0, before + pair.1 + after)?;
+        if actual != b"ready" { return err(f"{pair.0} did not stop before the next side effect"); }
+    }
+    print("9 runtime guards stopped before the next side effect");
     for pair in [("divide", "/"), ("remainder", "%")] {
         let (name, op) = pair;
         let source = "host fn serial_begin(int baud); host fn serial_text(text value); " +
@@ -100,5 +126,14 @@ fn main() -> result<unit> {
         return err("bad probe trace");
     }
     print("15 valid serial frames");
+    let climate = fs.read_text_bounded(path("examples/arduino/climate.rv"), 65536)?;
+    let capture = run_board(a.Board::Uno, "uno", "climate", climate)?;
+    let readings = wire.feed(wire.decoder(wire.Format::Slip, 6, false)?, capture)?;
+    wire.finish(readings.next)?;
+    if readings.corrupt + readings.oversized + readings.invalid != 0 ||
+        readings.frames != [hex"6666938000a2", hex"c0dbc5dbc018", hex"beef92000081"] {
+        return err("sensor CRC or SLIP escaping");
+    }
+    print("3 valid climate frames, 2 damaged readings suppressed");
     ok(())
 }

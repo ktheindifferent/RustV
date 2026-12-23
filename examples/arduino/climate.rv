@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One SHT3x-DIS response per SLIP frame. Both CRC bytes travel with it.
+// Hold D2 low at reset to replay three good readings and two damaged ones.
+host fn pin_input(int pin, bool pullup);
+host fn digital_read(int pin) -> bool;
+host fn delay_ms(u16 duration);
+host fn serial_begin(int baud);
+host fn serial_put(u16 octet);
+host fn i2c_begin(int frequency);
+host fn i2c_start(int address, bool reading) -> bool;
+host fn i2c_write(u16 octet) -> bool;
+host fn i2c_read(bool acknowledge) -> u16;
+host fn i2c_stop() -> bool;
+
+const ADDRESS = 0x44;
+const WIDTH = 6;
+
+fn valid_word(array<u16, WIDTH> data, int start) -> bool {
+    let mut crc = 255u16;
+    for i in start..start + 2 {
+        crc = crc ^ data[i];
+        for _ in 0..8 {
+            let top = (crc & 128u16) != 0u16;
+            crc = (crc << 1) & 255u16;
+            if top { crc = crc ^ 0x31u16; }
+        }
+    }
+    crc == data[start + 2]
+}
+
+fn send(array<u16, WIDTH> data) {
+    if !valid_word(data, 0) || !valid_word(data, 3) { return; }
+    for octet in data {
+        if octet == 192u16 {
+            serial_put(219u16);
+            serial_put(220u16);
+            continue;
+        }
+        if octet == 219u16 {
+            serial_put(219u16);
+            serial_put(221u16);
+            continue;
+        }
+        serial_put(octet);
+    }
+    serial_put(192u16);
+}
+
+fn replay() {
+    let mut room = array[102u16, 102u16, 147u16, 128u16, 0u16, 162u16];
+    let escaped = array[192u16, 219u16, 197u16, 219u16, 192u16, 24u16];
+    let check = array[190u16, 239u16, 146u16, 0u16, 0u16, 129u16];
+    send(room);
+    room[2] += 1u16;
+    send(room);
+    send(escaped);
+    room[2] -= 1u16;
+    room[5] += 1u16;
+    send(room);
+    send(check);
+}
+
+fn setup() {
+    serial_begin(115200);
+    pin_input(2, true);
+    delay_ms(2u16);
+    if !digital_read(2) {
+        replay();
+        loop { delay_ms(1000u16); }
+    }
+    i2c_begin(100000);
+}
+
+fn stop() -> bool {
+    if i2c_stop() { return true; }
+    i2c_begin(100000);
+    false
+}
+
+fn cycle() {
+    delay_ms(1000u16);
+    // High repeatability, single shot, clock stretching disabled.
+    let ready = i2c_start(ADDRESS, false) && i2c_write(0x24u16) && i2c_write(0u16);
+    if !stop() || !ready { return; }
+    delay_ms(20u16);
+    if !i2c_start(ADDRESS, true) {
+        stop();
+        return;
+    }
+    let mut packet = array[0u16; WIDTH];
+    for i in 0..array_len(packet) {
+        let octet = i2c_read(i + 1 < WIDTH);
+        if octet > 255u16 {
+            stop();
+            return;
+        }
+        packet[i] = octet;
+    }
+    if stop() { send(packet); }
+}

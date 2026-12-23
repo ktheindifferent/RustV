@@ -83,7 +83,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/physics_contacts.rv")
             sources.append(ROOT / "core/physics_solver.rv")
         if name == "arduino":
-            sources.append(ROOT / "core/arduino_avr.rv")
+            sources.extend([ROOT / "core/arduino_blocks.rv", ROOT / "core/arduino_avr.rv"])
         if name == "source":
             sources.extend(ROOT / "compiler" / part for part in ("scanner.rv", "integers.rv", "escapes.rv"))
         if name == "math":

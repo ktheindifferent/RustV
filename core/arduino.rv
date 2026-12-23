@@ -84,11 +84,11 @@ fn serial(Board target, int baud) -> result<Serial> {
 struct _Code(list<lex.Token> tokens, list<int> pair);
 copy struct _Literal(int n, bool narrow);
 struct _Signature(list<text> types, text output);
-struct _Routine(text name, list<text> names, _Signature sig, int body, int end);
+struct _Routine(text name, list<text> names, list<option<int>> lengths, _Signature sig, int body, int end);
 struct _Module(_Code code, Board board, map<text, _Literal> constants,
     map<text, _Signature> hosts, list<_Routine> functions);
-struct _Symbol(text kind, int slot, bool mutable);
-struct _Function(_Signature sig, int entry, int args, int peak);
+struct _Symbol(text kind, int slot, bool mutable, option<int> length);
+struct _Function(_Signature sig, int entry, list<_Symbol> args, int peak);
 struct _Context(_Module tree, map<text, _Function> functions, int tx, int decimal);
 struct _Expr(list<int> w, text kind, int stack);
 struct _Body(list<int> w, int next, int stack, list<int> breaks, bool returns);
@@ -153,7 +153,24 @@ fn _literal(_Code src, int i) -> result<_Literal> {
     }
 }
 
-fn _header(_Code src, int start, bool host) -> result<_Routine> {
+fn _element_type(text kind) -> bool {
+    kind == "u16" || kind == "bool" || kind == "int"
+}
+
+// The same type syntax and fixed length apply to a helper parameter,
+// an explicit local annotation and an empty typed array literal.
+fn _array_type(_Code src, map<text, _Literal> constants, int at) -> result<(text, int)> {
+    _need(src, at, "array")?;
+    _need(src, at + 1, "<")?;
+    let kind = _word(src, at + 2);
+    if !_element_type(kind) { return err(_error(src, at + 2, "expected u16, bool or int")); }
+    _need(src, at + 3, ",")?;
+    let n = _int_literal(src, constants, at + 4)?;
+    _need(src, at + 5, ">")?;
+    ok((kind, n))
+}
+
+fn _header(_Code src, map<text, _Literal> constants, int start, bool host) -> result<_Routine> {
     _need(src, start, "fn")?;
     let name = _name(src, start + 1)?;
     let open = start + 2;
@@ -161,20 +178,30 @@ fn _header(_Code src, int start, bool host) -> result<_Routine> {
     let close = src.pair[open];
     let mut names = list<text>();
     let mut types = list<text>();
+    let mut lengths = list<option<int>>();
     let mut i = open + 1;
     while i < close {
-        let kind = _word(src, i);
-        if (kind != "bool" && kind != "u16" && !(host && (kind == "int" || kind == "text"))) ||
-            list_len(types) >= 8 {
-            return err(_error(src, i, "unsupported parameter type or more than eight parameters"));
+        if list_len(types) >= 8 { return err(_error(src, i, "more than eight parameters")); }
+        let mut kind = _word(src, i);
+        if kind == "array" && !host {
+            let (element, count) = _array_type(src, constants, i)?;
+            kind = element;
+            push(lengths, some(count));
+            i += 6;
+        } else {
+            if !_element_type(kind) && !(host && kind == "text") {
+                return err(_error(src, i, "unsupported parameter type"));
+            }
+            push(lengths, none());
+            i += 1;
         }
-        let param = _name(src, i + 1)?;
+        let param = _name(src, i)?;
         for old in names {
-            if old == param { return err(_error(src, i + 1, "duplicate parameter")); }
+            if old == param { return err(_error(src, i, "duplicate parameter")); }
         }
         push(names, param);
         push(types, kind);
-        i += 2;
+        i += 1;
         if i < close {
             _need(src, i, ",")?;
             i += 1;
@@ -185,13 +212,13 @@ fn _header(_Code src, int start, bool host) -> result<_Routine> {
     if _word(src, i) == "-" {
         _need(src, i + 1, ">")?;
         output = _word(src, i + 2);
-        if output != "u16" && output != "bool" && output != "unit" {
-            return err(_error(src, i + 2, "expected u16, bool or unit"));
+        if !_element_type(output) && output != "unit" {
+            return err(_error(src, i + 2, "expected u16, bool, int or unit"));
         }
         i += 3;
     }
     _need(src, i, if host { ";" } else { "{" })?;
-    ok(_Routine(name, names, _Signature(types, output), i, src.pair[i]))
+    ok(_Routine(name, names, lengths, _Signature(types, output), i, src.pair[i]))
 }
 
 fn _parse(Board target, text source) -> result<_Module> {
@@ -231,7 +258,7 @@ fn _parse(Board target, text source) -> result<_Module> {
             i += 3;
             continue;
         }
-        let routine = _header(src, start, host)?;
+        let routine = _header(src, constants, start, host)?;
         i = routine.end + 1;
         if host {
             let some(expected) = _interface(name) else {
@@ -271,8 +298,12 @@ fn _return_bytes(Board target) -> int {
 fn _constant(_Module tree, int first, int end) -> result<int> {
     let src = tree.code;
     if first + 1 != end { return err(_error(src, first, "expected a constant int")); }
+    _int_literal(src, tree.constants, first)
+}
+
+fn _int_literal(_Code src, map<text, _Literal> constants, int first) -> result<int> {
     let name = _word(src, first);
-    let literal = if let some(c) = map_get(tree.constants, name) {
+    let literal = if let some(c) = map_get(constants, name) {
         c
     } else {
         _literal(src, first)?
@@ -291,10 +322,10 @@ fn _arguments(_Code src, int open, int end, int expected) -> result<list<(int, i
             push(result, (start, i));
             start = i + 1;
         }
-        i = src.pair[i] + 1;
+        i = _max(i, src.pair[i]) + 1;
     }
     if start < end { push(result, (start, end)); }
-    if list_len(result) != expected {
+    if expected != ~0 && list_len(result) != expected {
         return err(_error(src, open, f"expected {expected} arguments"));
     }
     ok(result)
@@ -341,7 +372,7 @@ fn _host(_Context ctx, int at, text name, int fixed, int mode, text string,
             if fixed >= profile(board).eeprom {
                 return err(_error(src, at, "byte address outside EEPROM"));
             }
-            w = _eeprom(w, fixed, name == "eeprom_update");
+            w = _eeprom(w, some(fixed), name == "eeprom_update");
         }
         "analog_read" {
             if fixed >= profile(board).analog {
@@ -410,11 +441,33 @@ fn _host(_Context ctx, int at, text name, int fixed, int mode, text string,
     ok((w, stack))
 }
 
+// A computed EEAR is checked before evaluating the value of a write.
+// Preserve the address across nested calls and EEPROM reads on the right.
+fn _indexed_eeprom(_Context ctx, map<text, _Symbol> scope, list<(int, int)> args,
+    int depth, mut list<int> w) -> result<_Expr> {
+    let src = ctx.tree.code;
+    let address = _expr(ctx, scope, args[0].0, args[0].1, depth + 1, w)?;
+    if address.kind != "int" { return err(_error(src, args[0].0, "expected an int EEPROM address")); }
+    w = _guard_flag(_bounds(address.w, profile(ctx.tree.board).eeprom), true, 0);
+    if list_len(args) == 1 {
+        push(w, 0x019c); // movw r18,r24
+        return ok(_Expr(_eeprom(w, none(), false), "u16", address.stack));
+    }
+    let value = _expr(ctx, scope, args[1].0, args[1].1, depth + 1, _save(w))?;
+    if value.kind != "u16" { return err(_error(src, args[1].0, "expected a u16 EEPROM value")); }
+    let peak = _max(address.stack, 2 + value.stack);
+    ok(_Expr(_eeprom(_restore(value.w), none(), true), "unit", peak))
+}
+
 fn _call(_Context ctx, map<text, _Symbol> scope, int at, int end, int depth,
     mut list<int> w) -> result<_Expr> {
     let src = ctx.tree.code;
     let name = _word(src, at);
     let function = map_get(ctx.functions, name);
+    if !is_some(function) && list_contains(["array_len", "array_get", "option_unwrap_or",
+        "to_int", "to_u16", "is_some", "is_none"], name) {
+        return _builtin(ctx, scope, at, end, depth, w);
+    }
     let sig = if let some(f) = function {
         f.sig
     } else {
@@ -422,14 +475,31 @@ fn _call(_Context ctx, map<text, _Symbol> scope, int at, int end, int depth,
             _error(src, at, f"declare host or nonrecursive helper {name} before use"))?
     };
     let args = _arguments(src, at + 1, end - 1, list_len(sig.types))?;
+    if !is_some(function) && (name == "eeprom_read" || name == "eeprom_update") &&
+        is_err(_constant(ctx.tree, args[0].0, args[0].1)) {
+        return _indexed_eeprom(ctx, scope, args, depth, w);
+    }
     let mut fixed = 0;
     let mut mode = 0;
     let mut string = "";
     let mut peak = 0;
-    let mut saved = 0;
+    let mut saved = list<int>();
+    let mut copies = list<(int, int, int)>();
     for index, part in args {
         let kind = sig.types[index];
-        if kind == "int" {
+        if let some(f) = function {
+            let target = f.args[index];
+            if let some(count) = target.length {
+                if part.1 != part.0 + 1 { return err(_error(src, part.0, "expected an array name")); }
+                let from = _array_symbol(src, scope, part.0)?;
+                if from.kind != kind || from.length != target.length {
+                    return err(_error(src, part.0, f"expected array<{kind}, {count}>"));
+                }
+                push(copies, (target.slot, count, from.slot));
+                continue;
+            }
+        }
+        if kind == "int" && !is_some(function) {
             let n = _constant(ctx.tree, part.0, part.1)?;
             if index == 0 { fixed = n; }
             else { mode = n; }
@@ -446,22 +516,24 @@ fn _call(_Context ctx, map<text, _Symbol> scope, int at, int end, int depth,
             if value.kind != kind {
                 return err(_error(src, part.0, f"expected {kind}, found {value.kind}"));
             }
-            peak = _max(peak, saved + value.stack);
+            peak = _max(peak, 2 * list_len(saved) + value.stack);
             w = value.w;
-            if is_some(function) {
+            if let some(f) = function {
                 w = _save(w);
-                saved += 2;
-                peak = _max(peak, saved);
+                push(saved, f.args[index].slot);
+                peak = _max(peak, 2 * list_len(saved));
             }
         }
     }
     if let some(f) = function {
-        // Move arguments to static slots only after all nested calls finish.
-        while saved > 0 {
-            saved -= 2;
+        // Nested calls can use the same helper. Delay all parameter writes
+        // until argument evaluation has finished. Helpers cannot mutate
+        // their callers' locals, so the array copies can go straight to SRAM.
+        for copy in copies { w = _array_fill(w, copy.0, copy.1, some(copy.2)); }
+        while let some(slot) = list_pop(saved) {
             w = _restore(w);
-            w = _store(w, f.args + saved, 18);
-            w = _store(w, f.args + saved + 1, 19);
+            w = _store(w, slot, 18);
+            w = _store(w, slot + 1, 19);
         }
         w = _call_at(w, f.entry);
         peak = _max(peak, _return_bytes(ctx.tree.board) + f.peak);
@@ -480,8 +552,9 @@ fn _atom(_Context ctx, map<text, _Symbol> scope, int i, mut list<int> w) -> resu
         return ok(_Expr(_pair(w, 24, if word == "true" { 1 } else { 0 }), "bool", 0));
     }
     if let some(binding) = map_get(scope, word) {
-        w = _load(w, 24, binding.slot);
-        w = _load(w, 25, binding.slot + 1);
+        if is_some(binding.length) { return err(_error(src, i, "expected an array index")); }
+        w = _read_pair(w, 24, binding.slot);
+        if _optional(binding.kind) != "" { w = _load(w, 20, binding.slot + 2); }
         return ok(_Expr(w, binding.kind, 0));
     }
     let literal = if let some(c) = map_get(ctx.tree.constants, word) {
@@ -492,7 +565,10 @@ fn _atom(_Context ctx, map<text, _Symbol> scope, int i, mut list<int> w) -> resu
         }
         _literal(src, i)?
     };
-    if !literal.narrow { return err(_error(src, i, "use a u16 suffix for runtime integers")); }
+    if !literal.narrow {
+        if literal.n > 65535 { return err(_error(src, i, "board index exceeds 65535")); }
+        return ok(_Expr(_pair(w, 24, literal.n), "int", 0));
+    }
     ok(_Expr(_pair(w, 24, literal.n), "u16", 0))
 }
 
@@ -521,7 +597,7 @@ fn _operator(_Code src, int start, int end) -> (int, text, int) {
             width = n;
             lowest = level;
         }
-        i = src.pair[i] + n;
+        i = _max(i, src.pair[i]) + n;
     }
     (cut, symbol, width)
 }
@@ -539,6 +615,11 @@ fn _expr(_Context ctx, map<text, _Symbol> scope, int start, int end, int depth,
     if src.tokens[start].kind == lex.Kind::Name && _word(src, start + 1) == "(" &&
         src.pair[start + 1] == end - 1 {
         return _call(ctx, scope, start, end, depth, w);
+    }
+    if src.tokens[start].kind == lex.Kind::Name && _word(src, start + 1) == "[" &&
+        src.pair[start + 1] == end - 1 {
+        let place = _element_address(ctx, scope, start, depth, w)?;
+        return ok(_Expr(_from_z(place.w), place.kind, place.stack));
     }
     let (at, op, width) = _operator(src, start, end);
     if at == end {
@@ -573,7 +654,7 @@ fn _expr(_Context ctx, map<text, _Symbol> scope, int start, int end, int depth,
     let rhs = _expr(ctx, scope, rhs_start, end, depth + 1, w)?;
     w = rhs.w;
     if lhs.kind != rhs.kind || lhs.kind == "unit" || logic && lhs.kind != "bool" ||
-        !logic && lhs.kind != "u16" && op != "==" && op != "!=" {
+        _optional(lhs.kind) != "" || !logic && lhs.kind == "bool" && op != "==" && op != "!=" {
         return err(_error(src, at, f"invalid operands {lhs.kind} {op} {rhs.kind}"));
     }
     if logic {
@@ -581,149 +662,9 @@ fn _expr(_Context ctx, map<text, _Symbol> scope, int start, int end, int depth,
         return ok(_Expr(w, "bool", _max(lhs.stack, rhs.stack)));
     }
     w = _restore(w);
-    w = _math(w, op);
-    let kind = if _level(op) == 3 { "bool" } else { "u16" };
+    w = if lhs.kind == "int" { _index_math(w, op) } else { _math(w, op) };
+    let kind = if _level(op) == 3 { "bool" } else { lhs.kind };
     ok(_Expr(w, kind, _max(lhs.stack, 2 + rhs.stack)))
-}
-
-fn _find(_Code src, int start, int end, text symbol) -> int {
-    let mut i = start;
-    while i < end && _word(src, i) != symbol {
-        i = src.pair[i] + 1;
-    }
-    i
-}
-
-fn _assignment(text op) -> text {
-    match op {
-        "+=" { "+" }
-        "-=" { "-" }
-        "*=" { "*" }
-        "/=" { "/" }
-        "%=" { "%" }
-        _ { "" }
-    }
-}
-
-fn _block(_Context ctx, mut map<text, _Symbol> scope, int open, text output,
-    int depth, int repeat, mut list<int> w, mut int next) -> result<_Body> {
-    let src = ctx.tree.code;
-    if depth > 24 { return err(_error(src, open, "block exceeds 24 levels")); }
-    let end = src.pair[open];
-    let mut i = open + 1;
-    let mut breaks = list<int>();
-    let mut peak = 0;
-    let mut returns = false;
-    let board = profile(ctx.tree.board);
-    while i < end {
-        if list_len(w) * 2 > board.flash { return err(_error(src, i, "program exceeds flash")); }
-        if next > _base(ctx.tree.board) + board.ram { return err(_error(src, i, "program exceeds SRAM")); }
-        let keyword = _word(src, i);
-        if returns { return err(_error(src, i, "unreachable after return")); }
-        if keyword == "if" || keyword == "while" || keyword == "loop" {
-            let label = list_len(w);
-            let body = _find(src, i + 1, end, "{");
-            if body == end { return err(_error(src, i, "expected a block")); }
-            if keyword == "loop" {
-                if body != i + 1 { return err(_error(src, i + 1, "expected '{' after loop")); }
-            } else {
-                let test = _expr(ctx, scope, i + 1, body, 0, w)?;
-                if test.kind != "bool" { return err(_error(src, i, "expected a bool condition")); }
-                peak = _max(peak, test.stack);
-                w = _skip(test.w, false);
-            }
-            let skip = list_len(w) - 2;
-            let back = if keyword == "if" { repeat } else { label };
-            let branch = _block(ctx, scope, body, output, depth + 1, back, w, next)?;
-            w = branch.w;
-            next = branch.next;
-            peak = _max(peak, branch.stack);
-            i = src.pair[body] + 1;
-            if keyword != "if" {
-                w = _jump_to(w, label);
-                if keyword == "while" { w = _finish(w, skip); }
-                for exit in branch.breaks { w = _finish(w, exit); }
-            } else {
-                for exit in branch.breaks { push(breaks, exit); }
-                if _word(src, i) == "else" {
-                    _need(src, i + 1, "{")?;
-                    let after = list_len(w);
-                    w = _jump_to(w, 0);
-                    w = _finish(w, skip);
-                    let other = _block(ctx, scope, i + 1, output, depth + 1, repeat, w, next)?;
-                    w = _finish(other.w, after);
-                    next = other.next;
-                    peak = _max(peak, other.stack);
-                    for exit in other.breaks { push(breaks, exit); }
-                    i = src.pair[i + 1] + 1;
-                    returns = branch.returns && other.returns;
-                } else {
-                    w = _finish(w, skip);
-                }
-            }
-            continue;
-        }
-        let semi = _find(src, i, end, ";");
-        if keyword == "break" || keyword == "continue" {
-            if repeat == 0 || semi != i + 1 || semi == end {
-                return err(_error(src, i, "expected a loop control statement ending in ';'"));
-            }
-            if keyword == "break" { push(breaks, list_len(w)); }
-            w = _jump_to(w, repeat);
-        } else if keyword == "return" || semi == end {
-            let start = if keyword == "return" { i + 1 } else { i };
-            if start == semi {
-                if output != "unit" { return err(_error(src, i, "missing return value")); }
-            } else {
-                let value = _expr(ctx, scope, start, semi, 0, w)?;
-                if value.kind != output || keyword != "return" && depth > 0 && output != "unit" {
-                    return err(_error(src, i, f"expected return type {output}"));
-                }
-                w = value.w;
-                peak = _max(peak, value.stack);
-            }
-            if keyword == "return" || depth == 0 {
-                w = _ret(w);
-                returns = true;
-            }
-        } else if keyword == "let" {
-            let mutable = _word(src, i + 1) == "mut";
-            let at = if mutable { i + 2 } else { i + 1 };
-            let name = _name(src, at)?;
-            if map_contains(scope, name) || map_contains(ctx.tree.constants, name) {
-                return err(_error(src, at, f"duplicate binding {name}"));
-            }
-            _need(src, at + 1, "=")?;
-            let value = _expr(ctx, scope, at + 2, semi, 0, w)?;
-            if value.kind == "unit" { return err(_error(src, at, "binding requires a value")); }
-            w = _store_value(value.w, next);
-            peak = _max(peak, value.stack);
-            put(scope, name, _Symbol(value.kind, next, mutable));
-            next += 2;
-        } else if _word(src, i + 1) == "=" || _assignment(_word(src, i + 1)) != "" {
-            let some(symbol) = map_get(scope, keyword) else {
-                return err(_error(src, i, f"unknown variable {keyword}"));
-            };
-            if !symbol.mutable { return err(_error(src, i, f"{keyword} is immutable")); }
-            let op = _assignment(_word(src, i + 1));
-            if op != "" {
-                if symbol.kind != "u16" { return err(_error(src, i, "arithmetic requires u16")); }
-                w = _save(_atom(ctx, scope, i, w)?.w);
-            }
-            let value = _expr(ctx, scope, i + 2, semi, 0, w)?;
-            if value.kind != symbol.kind { return err(_error(src, i, "assignment type mismatch")); }
-            w = value.w;
-            if op != "" { w = _math(_restore(w), op); }
-            peak = _max(peak, value.stack + if op != "" { 2 } else { 0 });
-            w = _store_value(w, symbol.slot);
-        } else {
-            let value = _expr(ctx, scope, i, semi, 0, w)?;
-            w = value.w;
-            peak = _max(peak, value.stack);
-        }
-        i = semi + 1;
-    }
-    ok(_Body(w, next, peak, breaks, returns))
 }
 
 fn _base(Board board) -> int {
@@ -760,13 +701,19 @@ fn compile(Board target, text source) -> result<Program> {
     for routine in tree.functions {
         let start = list_len(w);
         let mut scope = map<text, _Symbol>();
-        let args = next;
+        let mut args = list<_Symbol>();
         for i, name in routine.names {
             if map_contains(tree.constants, name) {
                 return err(_error(tree.code, routine.body, f"parameter shadows constant {name}"));
             }
-            put(scope, name, _Symbol(routine.sig.types[i], next, false));
-            next += 2;
+            let param = _Symbol(routine.sig.types[i], next, false, routine.lengths[i]);
+            let size = option_unwrap_or(param.length, 1);
+            if next > base + info.ram || size > (base + info.ram - next) / 2 {
+                return err(_error(tree.code, routine.body, "parameters exceed SRAM"));
+            }
+            put(scope, name, param);
+            push(args, param);
+            next += 2 * size;
         }
         let ctx = _Context(tree, functions, tx, decimal);
         let block = _block(ctx, scope, routine.body, routine.sig.output, 0, 0, w, next)?;

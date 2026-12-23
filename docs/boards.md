@@ -16,11 +16,54 @@ In an installed SDK, use the included [command source](../examples/arduino/compi
 
 ## Language subset
 
-- Supply `fn setup()` and `fn cycle()`. Both take no parameters and return unit. Define nonrecursive helper functions before calling them. Helpers take up to eight `u16` or `bool` values and return `unit`, `bool` or `u16`. Parameters and locals use static slots that are initialized on entry. To keep state between samples, use a loop with mutable locals inside an entry function.
-- Use `const LED = 13` for an integer pin or `const MAX: u16 = 1023u16` for a runtime value. Pin numbers, channel numbers, baud rates, shift counts and other `int` arguments must be literals or named integer constants. Strings passed to `serial_text` must be quoted literals.
-- Use `let`, `let mut`, assignments and arithmetic compound assignments. Each local occupies two bytes. Names cannot shadow an existing local or constant. Use `if`, `else` with a block, `while`, `loop`, `break`, `continue`, `return` and a final value expression. A value-returning helper must cover all paths.
-- Use `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `~`, `<<` and `>>` on `u16`. Arithmetic wraps at sixteen bits. Shifts accept 0 through 15. Guard division and remainder against zero, which halts the program in a loop. Comparisons are unsigned. Booleans support equality, `!`, `&&` and `||` with short-circuit evaluation.
-- The limits are 128 KiB of source, 32,768 tokens, 128 functions, 24 nested blocks and 40 nested expression levels. The browser has smaller [playground limits](playground.md). Use the desktop compiler for larger projects. Imports, collections, allocation, interrupts and general host calls are outside this target.
+- Supply `fn setup()` and `fn cycle()`. Both take no parameters and return unit. Define helpers before calling them. A helper takes up to eight scalars or fixed arrays and returns `unit`, `bool`, `u16` or `int`. Recursive calls are unsupported.
+- Use `const LED = 13` for an integer pin or `const MAX: u16 = 1023u16` for a runtime value. Board operations require literal or named constants for pins, channels, rates, modes and I²C device addresses. EEPROM byte addresses may also be computed. Pass a quoted literal to `serial_text`.
+- Use `let`, `let mut`, assignments and arithmetic compound assignments. Names cannot shadow a local or constant. Use `if`, `else` with a block, `for`, `while`, `loop`, `break`, `continue`, `return` and a final value expression. A value-returning helper must cover all paths.
+- Use `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `~`, `<<` and `>>` on `u16`. Arithmetic wraps at sixteen bits. Shift counts are constants from 0 through 15. Division or remainder by zero halts execution. Comparisons are unsigned. Booleans support equality, `!`, `&&` and `||` with short-circuit evaluation.
+- Declare a runtime index with `let mut cursor: int = 0;`. On AVR a runtime `int` ranges from 0 through 65,535. It supports arithmetic, `&`, `|`, `^` and comparisons. Overflow and underflow halt execution. Keep larger constant arguments such as baud rates in their board calls.
+- The limits are 128 KiB of source, 32,768 tokens, 128 functions, 24 nested blocks and 40 nested expression levels. The browser has smaller [playground limits](playground.md). Imports, dynamic collections, heap allocation, interrupts and general host calls are outside this target.
+
+## Keep samples in a fixed array
+
+Use an array of `u16`, `bool` or bounded `int` values. Supply individual elements, repeat a value with `array[0u16; COUNT]` or use `array<bool, 0>[]` for an explicitly empty array. A length is an integer literal or a named constant defined before use. A repeated initializer runs once, even for zero elements.
+
+```rustv
+host fn analog_read(int channel) -> u16;
+host fn serial_begin(int baud);
+host fn serial_u16(u16 n);
+
+const COUNT = 8;
+
+fn mean(array<u16, COUNT> samples) -> u16 {
+    let mut sum = 0u16;
+    for value in samples { sum += value; }
+    sum / 8u16
+}
+
+fn setup() { serial_begin(115200); }
+
+fn cycle() {
+    let mut samples = array[0u16; COUNT];
+    for i in 0..array_len(samples) { samples[i] = analog_read(0); }
+    serial_u16(mean(samples));
+}
+```
+
+A range evaluates its bounds once and excludes the upper bound. Use `for i, value in samples` to get the index and the original value. A loop reading a mutable array takes a snapshot, so updates during the loop do not change later values. An immutable array needs no snapshot. Use a range to read changes as you go.
+
+A constant index outside the array is a compile error. A bad computed index stops the board before the memory access. For a recoverable read, use `let reading = array_get(samples, cursor);` and `option_unwrap_or(reading, 0u16)`. The fallback expression always runs. The same option operations, including `is_some` and `is_none`, work with `to_int` and `to_u16`.
+
+Parameters and locals use static slots initialized on entry. Each scalar and array element takes two bytes, each optional scalar three. Binding an array to another name and passing it to a helper both copy the array. A range reserves four bytes. An array loop reserves another two bytes for a named value. A mutable array snapshot costs the size of the array, unless the value is discarded with `_`. To keep samples between readings, declare the array outside a `loop` inside an entry function. Check the compiler report for the total including the stack.
+
+## Read temperature and humidity
+
+The [climate example](../examples/arduino/climate.rv) uses the [SHT3x-DIS protocol](https://sensirion.com/media/documents/213E6A3B/63A5A569/Datasheet_SHT3x_DIS.pdf). It starts a high-repeatability measurement at address `0x44`, waits 20 ms, then reads six octets. It checks the CRC-8 of each two-byte word before sending one SLIP frame at 115200 baud. The payload carries the original temperature word, checksum, humidity word and checksum. Both words are big-endian. Use `wire.decoder(wire.Format::Slip, 6, false)` because the sensor supplies its own checksums.
+
+```sh
+build/rustv-arduino uno examples/arduino/climate.rv build/climate.bin
+```
+
+Holding D2 low at reset replays three valid readings and two damaged packets, then idles. Only three frames should arrive. The first contains `66 66 93 80 00 A2`, corresponding to 25 °C and about 50% relative humidity. With D2 high, use a sensor at the configured address. A missing acknowledgement, failed read or bad checksum drops that measurement. The next sampling cycle tries again.
 
 ## Board operations
 
@@ -45,8 +88,8 @@ Declare only the functions you need. For example, `host fn digital_write(int pin
 | `i2c_write(u16 value) -> bool` | Send the low byte and check the acknowledgement. |
 | `i2c_read(bool acknowledge) -> u16` | Request a byte. Pass `false` for the last one. Returns 65535 on failure. |
 | `i2c_stop() -> bool` | Request STOP and report completion. I²C operations use bounded polling. |
-| `eeprom_read(int address) -> u16` | Read one persistent byte. |
-| `eeprom_update(int address, u16 value)` | Write the low byte only if it differs, then wait for the write to complete. |
+| `eeprom_read(int address) -> u16` | Read one persistent byte. A computed address is checked before access. |
+| `eeprom_update(int address, u16 value)` | Check the byte address, write the low byte only if it differs and wait for completion. An invalid computed address halts the board. |
 
 SPI, I²C, ADC, PWM and UART use the board's hardware pins and registers. Avoid assigning the same pin to conflicting functions. Check the [ATmega328P datasheet](https://ww1.microchip.com/downloads/en/DeviceDoc/Atmel-7810-Automotive-Microcontrollers-ATmega328P_Datasheet.pdf) or [ATmega2560 documentation](https://www.microchip.com/en-us/product/atmega2560) for the selected package. The [register reader](../examples/arduino/register_reader.rv) checks acknowledgement, uses a repeated START and recovers after an absent device.
 
