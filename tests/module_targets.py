@@ -17,6 +17,49 @@ def command(driver, *args, success=True):
     return result.stdout if success else result.stderr
 
 
+# Keep module ownership independent of the emitted Rust. Extra source
+# files may import modules the main file never names (e.g. tensor uses
+# bytes only in its quantized operations).
+PARTS = {
+    "arduino": ("arduino_blocks", "arduino_avr"),
+    "autodiff": ("autodiff_ops", "autodiff_recurrent"),
+    "bytes": ("byte_search", "byte_runs", "byte_segments", "utf8_decode"),
+    "disk": ("disk_tables",),
+    "encoding": ("encoding_sync",),
+    "error": ("error_context",),
+    "fat": ("fat_tables",),
+    "http_stream": ("calendar", "utc", "http_date", "http_content"),
+    "initrd": ("cpio",),
+    "music": ("notes",),
+    "physics": ("physics_contacts", "physics_solver"),
+    "random": ("random_draw", "seeded"),
+    "sensors": ("sensors_trace",),
+    "stats": ("stats_series",),
+    "tensor": ("tensor_quantized",),
+    "text": ("byte_search", "text_case", "text_views", "decimal", "decimal_shortest", "text_decimal"),
+    "uefi": ("uefi_serial", "uefi_ata", "uefi_io", "uefi_timer"),
+    "ui": ("ui_view",),
+}
+LEXER = ("scanner", "integers", "escapes", "names")
+
+
+def sources(name):
+    for stem in (name, *PARTS.get(name, ())):
+        yield ROOT / "core" / (stem + ".rv")
+    if name == "source":
+        for stem in LEXER:
+            yield ROOT / "compiler" / (stem + ".rv")
+
+
+# Fail on new companion files even if they only repeat existing imports.
+registry = (ROOT / "bootstrap/synchronous.rs").read_text(encoding="utf-8")
+registry_body = registry.split("fn compile_imports(", 1)[1].split("pub(super) fn module(", 1)[0]
+included = set(re.findall(r'include_str!\("\.\./((?:core|compiler)/\w+\.rv)"\)', registry_body))
+companions = {f"core/{stem}.rv" for group in PARTS.values() for stem in group}
+companions.update(f"compiler/{stem}.rv" for stem in LEXER)
+assert included == companions, included ^ companions
+
+
 def dependencies(name):
     # Independent check from the RustV imports, including aliases and
     # the stats module's self-import for its host functions.
@@ -25,24 +68,8 @@ def dependencies(name):
     while needed - visited:
         item = min(needed - visited)
         visited.add(item)
-        sources = [ROOT / "core" / (item + ".rv")]
-        if item in ("bytes", "text"):
-            sources.append(ROOT / "core/byte_search.rv")
-        if item == "text":
-            sources.append(ROOT / "core/text_case.rv")
-            sources.append(ROOT / "core/text_views.rv")
-            sources.append(ROOT / "core/decimal.rv")
-            sources.append(ROOT / "core/decimal_shortest.rv")
-            sources.append(ROOT / "core/text_decimal.rv")
-        if item == "bytes":
-            sources.extend(ROOT / "core" / part for part in ("byte_runs.rv", "byte_segments.rv", "utf8_decode.rv"))
-        if item == "music":
-            sources.append(ROOT / "core/notes.rv")
-        if item == "random":
-            sources.extend([ROOT / "core/random_draw.rv", ROOT / "core/seeded.rv"])
-        for path in sources:
-            if path.exists():
-                needed.update(re.findall(r"^use std (\w+)", path.read_text(), re.M))
+        for path in sources(item):
+            needed.update(re.findall(r"^use std (\w+)", path.read_text(encoding="utf-8"), re.M))
     return sorted(needed)
 
 

@@ -242,6 +242,7 @@
 
 ### Fixed
 
+- The [embedded module checks](tests/module_targets.py) follow imports through every file in a synchronous module, including the byte operations in quantized tensors. The missing Lantern SDK test now uses a small input to keep its timeout independent of the full callback example.
 - The [named-argument checks](tests/standard_labels.py) use a CSV record for typed reads and writes. This restores the compiler test that reverses the argument order of each standard call.
 - The [stream reader](docs/api/io.md) checks record limits before adding space for line endings. It rejects oversized replies, short exact reads and skips beyond the requested distance.
 - [JSON numbers](docs/api/json.md#jsondecode) round to the requested precision. A large ID stored as a real number keeps its value on a second read. Reading an overflowing `f32` now returns an error. The playground checks the original spelling of numeric and Boolean object keys. [Generated tests](docs/contract-tests.md#check-json-numbers-and-record-boundaries) cover rounding, edited JSON and CSV records, and compressed snapshots.

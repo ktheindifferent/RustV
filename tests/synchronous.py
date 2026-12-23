@@ -423,6 +423,10 @@ def exercise(work):
     first, second = work / "types.rv", work / "logic.rv"
     first.write_text(TYPES)
     second.write_text(APP)
+    # The missing-SDK diagnostic comes after source translation. Keep
+    # this probe small enough to isolate the link check on busy hosts.
+    probe = work / "link_probe.rv"
+    probe.write_text("fn sample() -> int { 42 }\n")
     (work / "unicode_case.bin").write_bytes(b"project")
     generated = work / "generated.rs"
     caller = work / "caller.rs"
@@ -494,7 +498,7 @@ def exercise(work):
         assert caller.read_text() == CALLER and second.read_text() == APP
         reject([driver, "build", "--lantern-host", first, first, "-o", binary],
                "requires a Rust source file")
-        reject([driver, "build", "--lantern-host", caller, first, "-o", binary],
+        reject([driver, "build", "--lantern-host", caller, probe, "-o", binary],
                "requires a private LanternEngine SDK")
     print("All three compiler stages agree on synchronous callbacks and diagnostics")
 
