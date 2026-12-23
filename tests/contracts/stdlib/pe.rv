@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std test;
 use std pe;
 use std buffer as b;
 use std bytes as buf;
@@ -94,4 +95,39 @@ fn test_pe_reject_truncated_directories() -> result<unit> {
         if is_ok(pe.parse(b.patch(file, [bad])?)) { return err("bad PE header"); }
     }
     ok(())
+}
+
+fn test_pe_generated_sections() -> result<unit> {
+    trials(|n| {
+        let base = (1 + n % 65535) * 65536;
+        let size = 8 + n % 1056;
+        let content = sample_bytes(n, size);
+        let code = pe.Section(".text", 4096, 1, true, false, hex"c3");
+        let data = pe.Section(".data", 8192, size, false, true, content);
+        let index = draw(n, 1) % (size - 7);
+        let address = 8192 + index;
+        let file = pe.efi_x64(base, 4096, [code, data], [address])?;
+        let exe = pe.parse(file)?;
+        let header = pe.header(exe);
+        let sections = pe.sections(exe);
+        test.equal(header.base, base);
+        test.equal(header.entry, 4096);
+        test.equal(header.image_size, 16384);
+        test.equal(list_len(sections), 3);
+        test.equal(sections[1].stored, (size + 511) / 512 * 512);
+        test.equal(sections[1].offset, 1024);
+        test.equal(sections[2].offset, 1024 + sections[1].stored);
+        test.equal(buf.len(file), sections[2].offset + 512);
+        test.equal(file[1024..1024 + size], content);
+        test.equal(pe.relocations(exe)?, [address]);
+        test.equal(pe.offset(exe, address, 8), some(1024 + index));
+        test.equal(pe.offset(exe, address, size - index + 1), none());
+        test.equal(pe.offset(exe, 8192 + size, 1), none());
+        test.expect(is_err(pe.efi_x64(base, 4096, [code, data], [8192 + size - 7])), "short pointer field");
+        test.expect(is_err(pe.efi_x64(base, 4096, [code, data], [address, address + 1])), "overlapping fixups");
+        test.expect(is_err(pe.parse(file[..buf.len(file) - 1])), "truncated final block");
+        let bad = b.patch(file, [b.uint(sections[2].offset + 4, 7, 4, true)?])?;
+        test.expect(is_err(pe.relocations(pe.parse(bad)?)), "short relocation block");
+        ok(())
+    })
 }

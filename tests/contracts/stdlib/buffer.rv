@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std math;
 use std buffer as b;
 use std bytes as buf;
 use std encoding;
@@ -88,4 +90,52 @@ fn test_buffer_writer_is_persistent() -> result<unit> {
         return err("writer capacity or snapshot");
     }
     ok(())
+}
+
+fn test_buffer_generated_operations() -> result<unit> {
+    trials(|n| {
+        let alignment = 1 << (draw(n, 0) % 64);
+        let aligned = b.align(n, alignment);
+        test.equal(is_ok(aligned), n <= MAX_INT - (alignment - 1));
+        if let ok(at) = aligned {
+            test.expect(at >= n && at % alignment == 0 && at - n < alignment, "minimal aligned address");
+        }
+        let width = 1 + draw(n, 1) % 8;
+        let mask = MAX_INT >> (64 - width * 8);
+        let little = n % 2 == 0;
+        let signed = math.i64_from_bits(n);
+        let field = b.signed(1, signed, width, little);
+        let sign = (mask >> 1) + 1;
+        test.equal(is_ok(field), n < sign || n > MAX_INT - sign);
+        if let ok(patch) = field {
+            test.equal(patch, b.uint(1, n & mask, width, little)?);
+        }
+        let size = n % 128;
+        let original = sample_bytes(n, size);
+        let offset = draw(n, 2) % (size + 1);
+        let length = draw(n, 3) % (size - offset + 1);
+        let destination = draw(n, 4) % (size - length + 1);
+        let piece = original[offset..offset + length];
+        let expected = buf.join([original[..destination], piece, original[destination + length..]], b"");
+        test.equal(b.copy_within(original, destination, offset, length)?, expected);
+        test.equal(b.patch(original, [b.Patch(destination, piece)])?, expected);
+        test.equal(b.splice(original, destination, length, piece)?, expected);
+        test.expect(is_err(b.copy_within(original, destination, offset, size - offset + 1)), "read past end");
+        test.expect(is_err(b.splice(original, destination, size - destination + 1, piece)), "remove past end");
+        let value = n & mask;
+        let limit = size + width;
+        let writer = b.append(b.writer(limit)?, original)?;
+        let full = b.write_uint(writer, value, width, little)?;
+        test.equal(b.position(full), limit);
+        test.equal(b.finish(writer), original);
+        test.equal(b.finish(full), b.build(limit, 0, [b.uint(size, value, width, little)?, b.Patch(0, original)])?);
+        test.expect(is_err(b.write_uint(full, 0, 1, false)), "full writer accepted another field");
+        let padded = b.pad(writer, 8, 0x57);
+        let extra = (8 - size % 8) % 8;
+        test.equal(is_ok(padded), extra <= width);
+        if let ok(state) = padded {
+            test.equal(b.finish(state), buf.concat(original, b.fill(extra, 0x57)?));
+        }
+        ok(())
+    })
 }

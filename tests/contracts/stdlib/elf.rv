@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std encoding;
+use std math;
 use std elf;
 use std buffer as b;
 use std bytes as buf;
@@ -133,4 +136,66 @@ fn test_elf_reject_corrupt_headers() -> result<unit> {
         return err("bad ELF definitions");
     }
     ok(())
+}
+
+fn test_elf_generated_mappings() -> result<unit> {
+    trials(|n| {
+        let little = (n & 1) == 0;
+        let addr = (1 + draw(n, 0) % 1024) * 4096;
+        let size = 1 + n % 256;
+        let bytes = sample_bytes(n, size);
+        let reserve = draw(n, 1) % 4096;
+        let map = elf.Mapping(addr, 5, bytes, reserve);
+        let entry = addr + draw(n, 2) % size;
+        let file = elf.executable64(62, little, entry, [map])?;
+        let obj = elf.parse(file)?;
+        let extent = size + reserve;
+        test.equal(elf.header(obj).little, little);
+        let plan = elf.plan(obj, 0, extent)?;
+        test.equal(plan.entry, entry);
+        test.equal(plan.size, extent);
+        test.equal(plan.mappings, [map]);
+        test.expect(is_err(elf.plan(obj, 0, extent - 1)), "zero fill omitted from budget");
+        let regions = elf.segments(obj);
+        test.equal(list_len(regions), 1);
+        test.equal(regions[0].file_size, size);
+        test.equal(regions[0].memory_size, extent);
+        test.equal(file[regions[0].offset..], bytes);
+        test.expect(is_err(elf.parse(file[..buf.len(file) - 1])), "truncated load segment");
+        test.expect(is_err(elf.executable64(62, little, addr + size, [map])), "entry in zero-fill tail");
+        test.expect(is_err(elf.executable64(62, little, addr, [elf.Mapping(addr, 7, bytes, 0)])), "writable code");
+        let broken = b.patch(file, [b.uint(72, MAX_INT - size + 1, 8, little)?])?;
+        test.expect(is_err(elf.parse(broken)), "offset plus size overflow");
+        ok(())
+    })
+}
+
+fn test_elf_generated_symbols() -> result<unit> {
+    trials(|n| {
+        let body = sample_bytes(n, 1 + n % 128);
+        let size = buf.len(body);
+        let name = "part_" + int_text(n);
+        let alignment = 1 << (n % 13);
+        let part = elf.Part(name, 6, alignment, body, 0);
+        let symbol = elf.Symbol("entry", 1, 2, 0, 1, 0, size);
+        let fix = elf.Relocation(1, draw(n, 0) % size, 1, 2, some(math.i64_from_bits(n)));
+        let file = elf.relocatable64(62, (n & 1) == 0, [part], [symbol], [fix])?;
+        let obj = elf.parse(file)?;
+        test.equal(elf.find(obj, name), some(1));
+        test.equal(elf.contents(obj, 1)?, body);
+        test.equal(elf.sections(obj)[1].offset % alignment, 0);
+        test.equal(elf.symbols(obj, 3)?[1], symbol);
+        test.equal(elf.relocations(obj, 4)?, [fix]);
+        test.expect(is_err(elf.contents(obj, list_len(elf.sections(obj)))), "past final section");
+        let header = elf_header(b"item.o/", encoding.bytes(int_text(size)))?;
+        let pad = if size % 2 != 0 { b"\n" } else { b"" };
+        let archive = buf.join([b"!<arch>\n", header, body, pad], b"");
+        let members = elf.archive(archive)?;
+        test.equal(list_len(members), 1);
+        test.equal(members[0].name, "item.o");
+        test.equal(members[0].data, body);
+        let corrupt = buf.join([b"!<arch>\n", header, body[..size - 1]], b"");
+        test.expect(is_err(elf.archive(corrupt)), "archive member extends beyond input");
+        ok(())
+    })
 }

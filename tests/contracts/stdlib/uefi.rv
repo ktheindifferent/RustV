@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std math;
 use std buffer as b;
 use std bytes as buf;
 use std elf;
@@ -112,4 +114,44 @@ fn test_uefi_memory_settings() -> result<unit> {
         if is_ok(uefi.application(kernel, bad, b"")) { return err("invalid boot memory options"); }
     }
     ok(())
+}
+
+fn test_uefi_generated_handoff() -> result<unit> {
+    trials(|n| {
+        let at = draw(n, 0) % 41;
+        let delta = n % 4;
+        let fix = elf.Relocation(1, at, 2, 1, some(math.i64_from_bits(delta)));
+        let object = uefi_object([fix], "unused")?;
+        let kernel = uefi.link(object, "rv_kernel")?;
+        let summary = uefi.summary(kernel);
+        test.equal(summary.relocations, 2);
+        test.equal(summary.entry, 0x2000);
+        let default = uefi.defaults();
+        let stack = 65536 + 4096 * (n % 64);
+        let workspace = 4096 * (draw(n, 1) % 80);
+        let capacity = 4096 * (1 + draw(n, 2) % 64);
+        let config = uefi.Options(workspace, stack, capacity, (n & 1) == 0);
+        let size = draw(n, 3) % 840;
+        let resource = sample_bytes(n, size);
+        let file = uefi.application(kernel, config, resource)?;
+        let exe = pe.parse(file)?;
+        let regions = pe.sections(exe);
+        let record = 0x4010;
+        let location = option_ok_or(pe.offset(exe, record, 160 + size), "missing boot record")?;
+        test.equal(file[location..location + 8], b"RUSTVOS1");
+        test.equal(uefi_word(exe, file, record + 112, 8)?, workspace);
+        test.equal(uefi_word(exe, file, record + 128, 8)?, stack);
+        test.equal(uefi_word(exe, file, record + 144, 8)?, size);
+        test.equal(file[location + 160..location + 160 + size], resource);
+        test.equal(pe.relocations(exe)?, [summary.entry + at, 0x3000]);
+        test.equal(uefi_word(exe, file, summary.entry + at, 8)?, pe.header(exe).base + 0x3020 + delta);
+        test.equal(regions[2].size, 4096 + capacity + workspace + stack);
+        test.equal(pe.offset(exe, 0x5000, 1), none());
+        test.expect(is_err(uefi.application(kernel,
+            uefi.Options(workspace, stack, capacity - 1, default.emulator), resource)), "unaligned map capacity");
+        let invalid = elf.Relocation(1, 41 + n % 7, 2, 1, some(0i64));
+        test.expect(is_err(uefi.link(uefi_object([invalid], "unused")?, "rv_kernel")), "partial relocation");
+        test.expect(is_err(uefi.link(object, "not_an_entry")), "missing entry point");
+        ok(())
+    })
 }
