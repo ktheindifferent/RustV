@@ -460,6 +460,23 @@ Array checks distinguish the 32-bit unsigned length limit from the
 64-bit input used to generate each test. The nesting tests consume
 exactly 96 levels and check the diagnostic one level further.
 
+## Check statement and expression parsing
+
+```sh
+python3 tools/contracts.py compiler.statements compiler.primaries compiler.syntax --stage 2 --seed 112030 --cases 512
+```
+
+The [statement tests](../tests/contracts/compiler/statements.rv) vary the
+starting position of a binding or loop exit. They check the next token
+and diagnostic for each form. Nested indices can contain a complete
+assignment operator while the outer index is still open.
+
+The [expression tests](../tests/contracts/compiler/primaries.rv) check what
+happens when a local has the name of a collection constructor. For example,
+`list < n` can be a comparison while `list<int>()` constructs a list.
+The tests also compare the emitted text of byte literals in native
+and hosted code, including empty literals and incomplete hex pairs.
+
 ## Check generated arithmetic programs
 
 ```sh

@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the absolute cursor in each comparison. Some statements hand
+// control back to the driver without consuming the first token.
+use std test;
+
+fn statement_kind(list<text> stream, int pos, bool inside) -> (text,int) {
+    let parsed = parse_statement(stream,pos,inside);
+    let code = match parsed.form {
+        Statement::For { "for" }
+        Statement::Return(value) { if value { "return value" } else { "return" } }
+        Statement::Defer { "defer" }
+        Statement::While { "while" }
+        Statement::Loop { "loop" }
+        Statement::BreakValue { "break value" }
+        Statement::Exit(word) { word }
+        Statement::Bind::{..} { "let" }
+        Statement::Assignment { "assign" }
+        Statement::Spawn { "spawn" }
+        Statement::Branch(conditional) { if conditional { "if" } else { "match" } }
+        Statement::Evaluate { "evaluate" }
+        Statement::Failure(message) { "error "+message }
+    };
+    (code,parsed.next)
+}
+
+fn test_compiler_control_positions() -> result<unit> {
+    trials(|n| {
+        let pad = [";";n%12];
+        let first = list_len(pad);
+        let name = "local"+int_text(n);
+        let numeric = int_text(n);
+        for inside in [true,false] {
+            for word in ["if","match","defer","while"] {
+                test.equal(statement_kind([..pad,word,name],first,inside),(word,first+1));
+            }
+            for word in ["for","spawn"] {
+                test.equal(statement_kind([..pad,word,name],first,inside),(word,first));
+            }
+            test.equal(statement_kind([..pad,name,"("],first,inside),("evaluate",first));
+            test.equal(statement_kind([..pad,"loop","{"],first,inside),("loop",first+1));
+            test.equal(statement_kind([..pad,"loop","("],first,inside),("evaluate",first));
+            test.equal(statement_kind([..pad,"return",numeric],first,inside),("return value",first+1));
+            test.equal(statement_kind([..pad,"return",";"],first,inside),("return",first+2));
+        }
+        for word in ["break","continue"] {
+            let start = [..pad,word];
+            for tail in [[";"],[name],[numeric],["}"],["@}"],[]] {
+                test.equal(statement_kind([..start,..tail],first,false),("error "+word+" outside a loop",first+1));
+            }
+            test.equal(statement_kind(start,first,true),("error unexpected end of file",first+1));
+            test.equal(statement_kind([..start,";"],first,true),(word,first+2));
+            test.equal(statement_kind([..start,"}"],first,true),("error expected ;, got }",first+2));
+            test.equal(statement_kind([..start,"@}"],first,true),
+                       ("error expected ; before the end of the interpolation field",first+2));
+        }
+        for value in [name,numeric,"("] {
+            test.equal(statement_kind([..pad,"break",value],first,true),("break value",first+1));
+            test.equal(statement_kind([..pad,"continue",value],first,true),("error expected ;, got "+value,first+2));
+        }
+        test.equal(statement_kind(pad,MAX_INT,false),("evaluate",MAX_INT));
+        ok(())
+    })
+}
+
+fn test_compiler_binding_forms() -> result<unit> {
+    trials(|n| {
+        let prefix = [";";n%7];
+        let pos = list_len(prefix);
+        let name = "item"+int_text(n);
+        let type_id = "Type"+int_text(draw(n,0));
+        for changeable in [false,true] {
+            let head = if changeable { [..prefix,"let","mut"] } else { [..prefix,"let"] };
+            let after = list_len(head)+1;
+            test.equal(statement_kind(head,pos,false),("error unexpected end of file",after-1));
+            for bad in ["@",":","&",")"] {
+                test.equal(statement_kind([..head,bad],pos,false),("error expected identifier, got "+bad,after));
+            }
+            for words in [[name,"="],[name,":",type_id],["_","="],["_","as",name],
+                          [type_id,":",":",name],[name,"("],["("],["["],["true"],["false"],
+                          ["-",int_text(n)],[int_text(n)],["\""+name+"\""]] {
+                let parsed = parse_statement([..head,..words],pos,false);
+                let Statement::Bind::{name: found, mutable, pattern} = parsed.form
+                    else { return err("expected a binding"); };
+                let identifier = words == [name,"="] || words == [name,":",type_id];
+                test.equal((found,mutable,pattern,parsed.next),(words[0],changeable,!identifier,after));
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_nested_assignments() -> result<unit> {
+    trials(|n| {
+        let prefix = [";";n%7];
+        let pos = list_len(prefix);
+        let name = "item"+int_text(n);
+        let key = "key"+int_text(draw(n,0));
+        let depth = 1+n%16;
+        let mut index = [int_text(n)];
+        for i in 0..depth { index = [key+int_text(i),"[",..index,"]"]; }
+        let place = [..prefix,name,".",key,"[",..index,"]",".",name];
+        for update in [["="],["+="],["-="],["*="],["/="],["%="],["&","="],["|","="],["^","="],
+                       ["<","<="],["<","<","="],[">",">","="]] {
+            let words = [..place,..update,key,";"];
+            test.expect(assignment_at(words,pos),"update after a nested subscript");
+            test.equal(statement_kind(words,pos,false),("assign",pos));
+            let incomplete = words[..list_len(words)-3];
+            test.expect(!assignment_at(incomplete,pos),"truncated operator");
+            let open = [..prefix,name,"[",..index,..update,key,";"];
+            test.expect(!assignment_at(open,pos),"unclosed outer index");
+        }
+        for op in [["=="],["!="],["<","<"],[">",">"],["&"],["|"],["^"],["<","="]] {
+            let expr = [..place,..op,key,";"];
+            test.equal(statement_kind(expr,pos,false),("evaluate",pos));
+        }
+        ok(())
+    })
+}

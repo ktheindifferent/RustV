@@ -408,6 +408,12 @@ token positions across shifted prefixes and truncated lists. In
 the 32-bit limit in `decimal_length`. A shift in parentheses inside the
 dimension must not close the array type.
 
+Run `python3 tools/contracts.py compiler.primaries compiler.statements compiler.syntax --seed 112030 --cases 512`
+for the statement and primary tags, diagnostics and absolute cursors
+returned by `compiler/syntax.rv`. A visible collection binding requires
+a complete constructor suffix. Keep incomplete expressions and truncated
+assignment operators in the generated cases.
+
 Run `python3 tools/contracts.py compiler.transfers compiler.reads --seed 961711 --cases 1024`
 and `python3 tests/value_transfers.py`. The return and last-input scans
 in `compiler/transfers.rv` include a token at distance 64. The local-list

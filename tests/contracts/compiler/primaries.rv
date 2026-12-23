@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std encoding;
+
+fn primary_kind(ParsedPrimary parsed) -> (text,int) {
+    let kind = match parsed.form {
+        Primary::Code(code) { "code "+code }
+        Primary::Interpolation { "interpolation" }
+        Primary::Group { "group" }
+        Primary::Conditional { "if" }
+        Primary::Match { "match" }
+        Primary::Loop { "loop" }
+        Primary::TryBlock(name) { "try "+name }
+        Primary::List { "list" }
+        Primary::Number { "number" }
+        Primary::Negative(word) { "negative "+word }
+        Primary::Bytes::{value, hex} { if hex { "hex "+value } else { "bytes "+value } }
+        Primary::Collection(name) { "collection "+name }
+        Primary::Embedded::{path, string} { if string { "text file "+path } else { "byte file "+path } }
+        Primary::Wrap::{left, right, prefix} {
+            let operand = if prefix { "prefix" } else { "argument" };
+            left+operand+right
+        }
+        Primary::Name { "name" }
+        Primary::Failure(message) { "error "+message }
+    };
+    (kind,parsed.next)
+}
+
+fn test_compiler_primary_operands() -> result<unit> {
+    trials(|n| {
+        let pad = [";";n%8];
+        let start = list_len(pad);
+        let next = start+1;
+        let name = "arg"+int_text(n);
+        let digits = int_text(n);
+        let literal = "\"dir/"+digits+".txt\"";
+        let eof = "error unexpected end of file";
+        for (words,expected,used) in [
+            ([],eof,0),([digits],"number",1),(["@text"],"interpolation",1),
+            (["if",name],"if",1),(["match",name],"match",1),(["loop","{"],"loop",1),
+            (["loop","("],"name",1),(["["],"list",1),(["(",name],"group",1),
+            (["(",")"],"code ()",2),(["true"],"code true",1),(["false"],"code false",1),
+            (["try","option"],"try option",2),(["try","result"],"try result",2),(["try",name],"name",1),
+            (["none","(",")"],"code Option::None",3),(["none","("],eof,2),
+            (["none","(",name],"error expected ), got "+name,3),
+            (["none","(","@}"],"error expected ) before the end of the interpolation field",3),
+            (["embed_text","(",literal,")"],"text file "+literal,3),
+            (["embed_bytes","(",literal,")"],"byte file "+literal,3),(["embed_bytes","("],eof,2),
+            ([name],"name",1),(["!",name],"(!{ let operand: bool = prefix; operand })",1),
+            (["~",name],"(!RvInteger::bits(prefix))",1),(["-",name],"(-prefix)",1),
+            (["-",digits+"u64"],"(-prefix)",1)] {
+            let actual = parse_primary([..pad,..words],start,false,false,false);
+            test.equal(primary_kind(actual),(expected,start+used));
+        }
+        for suffix in ["i8","i16","i32","i64"] {
+            let number = digits+suffix;
+            let signed = parse_primary([..pad,"-",number],start,false,false,false);
+            test.equal(primary_kind(signed),("negative "+number,next+1));
+        }
+        for symbol in [",",")","]",";","}","@}"] {
+            let place = if symbol == "@}" { "the end of the interpolation field" } else { symbol };
+            let actual = parse_primary([..pad,symbol],start,false,false,false);
+            test.equal(primary_kind(actual),("error expected an expression before "+place,next));
+        }
+        for (call,code) in [("borrow","&(argument)"),("owned","(argument).to_owned()"),
+                            ("rust_result","(argument).map_err(|error| error.to_string())"),
+                            ("some","Option::Some(argument)"),("ok","Result::Ok(argument)"),
+                            ("err","Result::Err(argument)"),("await_rust","(argument).await")] {
+            let words = [..pad,call,"(",name,")"];
+            let parsed = parse_primary(words,start,false,false,false);
+            test.equal(primary_kind(parsed),(code,next+1));
+            let sync = parse_primary(words,start,false,false,true);
+            let target = if call == "await_rust" { ("error await_rust needs the async runtime",next) }
+                         else { (code,next+1) };
+            test.equal(primary_kind(sync),target);
+            let simple = parse_primary(words[..next],start,false,false,false);
+            test.equal(primary_kind(simple),("name",next));
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_collection_shadowing() -> result<unit> {
+    trials(|n| {
+        let prefix = [";";n%8];
+        let pos = list_len(prefix);
+        let next = pos+1;
+        let depth = n%12;
+        let mut inner = ["app",".","Value"+int_text(n)];
+        for i in 0..depth {
+            inner = if i%2 == 0 { ["list","<",..inner,">"] }
+                    else { ["map","<","text",",",..inner,">"] };
+        }
+        let args = ["<",..inner,">"];
+        for head in ["list","map","set","array"] {
+            let words = [..prefix,head,..args,"(",")"];
+            let expected = ("collection "+head,next);
+            for bound in [true,false] {
+                test.equal(primary_kind(parse_primary(words,pos,bound,false,false)),expected);
+                let init = [..prefix,head,..args,"[",int_text(n),"]"];
+                test.equal(primary_kind(parse_primary(init,pos,bound,false,false)),expected);
+                let indexed = [..prefix,head,"[",int_text(n),"]"];
+                let kind = if bound || head == "list" { ("name",next) } else { expected };
+                test.equal(primary_kind(parse_primary(indexed,pos,bound,false,false)),kind);
+            }
+            // A visible local followed by an incomplete call can still
+            // start a comparison. Require the entire empty argument list.
+            for stop in [next,next+1,list_len(words)-3,list_len(words)-2,list_len(words)-1] {
+                test.equal(primary_kind(parse_primary(words[..stop],pos,true,false,false)),("name",next));
+            }
+            for rest in [["<",int_text(n)],["<","T",">","(",int_text(n),")"],["<","T","+",int_text(n)]] {
+                let input = [..prefix,head,..rest];
+                test.equal(primary_kind(parse_primary(input,pos,true,false,false)),("name",next));
+                test.equal(primary_kind(parse_primary(input,pos,false,false,false)),expected);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_comparison_literals() -> result<unit> {
+    trials(|n| {
+        let word = "\"read"+int_text(n)+"雪\\n\"";
+        let owned_code = "String::from("+word+")";
+        let prefix = [";";n%8];
+        let pos = list_len(prefix)+1;
+        let before = ["(","{","if","while","return","=","&&","||",","][n%9];
+        let after = [";",",",")","]","{","}","&&","||"][n%8];
+        let op = if draw(n,1)%2 == 0 { "==" } else { "!=" };
+        for (left,right,direct) in [(before,op,true),(op,after,true),("+",op,false),
+                                    (op,".",false),(op,"[",false),(before,"<",false)] {
+            let input = [..prefix,left,word,right];
+            for external in [true,false] {
+                let expected = if direct && !external { word } else { owned_code };
+                test.equal(literal_code(input,pos,word,right,external),expected);
+                let parsed = parse_primary(input,pos,false,external,false);
+                test.equal(primary_kind(parsed),("code "+expected,pos+1));
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_byte_spellings() -> result<unit> {
+    trials(|n| {
+        let raw = sample_bytes(n,n%40);
+        let original = "\"id"+int_text(n)+"🌱\\t\\\"\"";
+        let hex = "\""+encoding.hex(raw)+"\"";
+        let mut escaped = "";
+        for i in 0..n%40 { escaped += "\\x"+encoding.hex(raw[i..i+1]); }
+        test.equal(byte_expression(hex,true,true),some("rustv_modules::native::literal(b\""+escaped+"\")"));
+        test.equal(byte_expression(hex,true,false),some("std::sync::Arc::<[u8]>::from(&b\""+escaped+"\"[..])"));
+        test.equal(byte_expression(original,false,true),some("rustv_modules::native::literal("+original+".as_bytes())"));
+        test.equal(byte_expression(original,false,false),some("std::sync::Arc::<[u8]>::from("+original+".as_bytes())"));
+        let prefix = [";";n%6];
+        let pos = list_len(prefix);
+        for (kind,operand,label) in [("hex",hex,"hex "),("b",original,"bytes ")] {
+            let full = [..prefix,kind,operand];
+            test.equal(primary_kind(parse_primary(full,pos,false,false,false)),(label+operand,pos+2));
+            test.equal(primary_kind(parse_primary(full[..pos+1],pos,false,false,false)),("name",pos+1));
+        }
+        for broken in ["\""+encoding.hex(raw)+"g0\"","\""+encoding.hex(raw)+"0\"",hex+"x","\""+encoding.hex(raw)] {
+            test.equal(byte_expression(broken,true,n%2 == 0),none());
+        }
+        ok(())
+    })
+}
