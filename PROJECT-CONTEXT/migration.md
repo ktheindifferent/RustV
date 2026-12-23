@@ -26,7 +26,7 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 - `core/math.rv` defines 68 public scalar functions including integer overflow policies, Euclidean division, shifts, rotations, rounding and extrema. `core/math_text.rv` defines `fixed64` through the shared decimal formatter. The native SDK, embedded and web builds share the same arithmetic, including full-width multiply and divide. The host supplies machine operations, casts and transcendental functions. See [scalar math](library.md#scalar-math).
 
-- `core/json.rv` implements pointer conversion, numeric range checks and decimal formatting. The typed accessors share the strict parser. The host still stores values and handles Serde. See [typed JSON](library.md#typed-json-and-streaming).
+- `core/json.rv` implements numeric range checks and decimal formatting. `core/json_path.rv` shares the strict pointer parser and builds typed diagnostics. The SDK no longer depends on `serde_path_to_error`. The host still stores values and captures Serde events. See [typed JSON](library.md#typed-json-and-streaming).
 
 - `core/regex.rv` quotes literal patterns. `core/regex_template.rv` parses capture references for text, binary and streamed replacements. The host still compiles patterns and performs searches with `regex`. See [replacement templates](library.md#replacement-templates).
 

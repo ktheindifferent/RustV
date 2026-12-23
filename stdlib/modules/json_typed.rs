@@ -1,92 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Included by json.rs in the native and compiled WebAssembly runtimes.
 
-fn append_field(path: &mut String, key: &str) {
-    let mut chars = key.chars();
-    if chars
-        .next()
-        .is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
-        && chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
-    {
-        path.push('.');
-        path.push_str(key);
-    } else {
-        path.push('[');
-        path.push_str(&serde_json::to_string(key).unwrap());
-        path.push(']');
-    }
-}
-
-fn expected_kind(raw: &str) -> &str {
-    match raw {
-        "u64" => "int",
-        "a string" | "string" => "text",
-        "a boolean" | "boolean" => "bool",
-        "a sequence" => "list",
-        "a map" => "map",
-        "unit" => "null",
-        _ => raw.strip_prefix("struct rv_").unwrap_or(raw),
-    }
-}
-
-fn typed_error(prefix: &str, error: serde_path_to_error::Error<serde_json::Error>) -> String {
-    use serde_path_to_error::Segment;
-    let mut path = prefix.to_owned();
-    for segment in error.path() {
-        match segment {
-            Segment::Seq { index } => path.push_str(&format!("[{index}]")),
-            Segment::Map { key } => append_field(&mut path, key),
-            Segment::Enum { variant } => append_field(&mut path, variant),
-            Segment::Unknown => (),
-        }
-    }
-    let cause = error.inner();
-    let location = if cause.line() == 0 {
-        String::new()
-    } else {
-        format!(" at line {} column {}", cause.line(), cause.column())
-    };
-    let message = cause.to_string();
-    let message = message.strip_suffix(&location).unwrap_or(&message);
-    for label in ["missing field `", "duplicate field `"] {
-        if let Some(name) = message
-            .strip_prefix(label)
-            .and_then(|s| s.strip_suffix('`'))
-        {
-            append_field(&mut path, name);
-        }
-    }
-    // Unlike a missing key, an unknown key is already the last map
-    // segment. Its list of permitted names is not a type description.
-    if message.starts_with("unknown field `") {
-        return format!("{path}: {message}{location}");
-    }
-    if let Some((actual, wanted)) = message.rsplit_once(", expected ") {
-        let actual = actual
-            .strip_prefix("invalid type: ")
-            .or_else(|| actual.strip_prefix("invalid value: "))
-            .unwrap_or(actual);
-        let kind = match actual.split_whitespace().next() {
-            Some("string") => "text",
-            Some("boolean") => "bool",
-            Some("integer") => "integer",
-            Some("floating") => "float",
-            Some("sequence") => "list",
-            Some("map") => "object",
-            Some("unit") => "null",
-            _ => actual,
-        };
-        return format!(
-            "{path}: expected {}, found {kind}{location}",
-            expected_kind(wanted)
-        );
-    }
-    format!("{path}: {message}{location}")
+fn read_value<'de, T, D>(input: D, path: &str) -> Result<T, String>
+where
+    T: serde::de::DeserializeOwned,
+    D: serde::Deserializer<'de, Error = serde_json::Error>,
+{
+    events::read(input).map_err(|(cause, events)| {
+        syntax::rv__diagnostic(
+            path.to_owned(),
+            syntax::RvList::new(events),
+            cause.to_string(),
+            cause.line() as u64,
+            cause.column() as u64,
+        )
+    })
 }
 
 fn decode_json<T: serde::de::DeserializeOwned>(bytes: &[u8], path: &str) -> Result<T, String> {
     let mut decoder = serde_json::Deserializer::from_slice(bytes);
-    let value = serde_path_to_error::deserialize(&mut decoder).map_err(|e| typed_error(path, e))?;
+    let value = read_value(&mut decoder, path)?;
     // Deserializing a single T on its own would silently accept trailing input.
     decoder.end().map_err(|error| format!("{path}: {error}"))?;
     Ok(value)
@@ -96,6 +29,14 @@ pub async fn rv_decode_bytes<T: serde::de::DeserializeOwned>(
     bytes: std::sync::Arc<[u8]>,
 ) -> Result<T, String> {
     decode_json(&bytes, "$")
+}
+
+pub async fn rv_pointer_text(parts: super::RvList<String>) -> String {
+    syntax::rv_pointer_text(syntax::RvList::new(parts.into_vec()))
+}
+
+pub async fn rv_pointer_parts(pointer: String) -> Result<super::RvList<String>, String> {
+    syntax::rv_pointer_parts(pointer).map(|parts| super::RvList::new(parts.into_vec()))
 }
 
 fn array_index(key: &str) -> Option<usize> {
@@ -116,7 +57,7 @@ fn walk_json<'a>(mut value: &'a Value, parts: &[String]) -> Result<(&'a Value, S
                 .get(index)
                 .ok_or_else(|| format!("{path}: array index out of bounds"))?;
         } else {
-            append_field(&mut path, key);
+            path.push_str(&syntax::rv__member(key.clone()));
             value = value
                 .get(key)
                 .ok_or_else(|| format!("{path}: missing JSON field"))?;
@@ -129,9 +70,9 @@ pub async fn rv_decode_at<T: serde::de::DeserializeOwned>(
     value: Value,
     pointer: String,
 ) -> Result<T, String> {
-    let parts = rv_pointer_parts(pointer).await?;
+    let parts = syntax::rv_pointer_parts(pointer)?;
     let (item, path) = walk_json(&value, parts.as_slice())?;
-    serde_path_to_error::deserialize(item).map_err(|e| typed_error(&path, e))
+    read_value(item, &path)
 }
 
 pub async fn rv_replace_at(
@@ -139,16 +80,19 @@ pub async fn rv_replace_at(
     pointer: String,
     replacement: Value,
 ) -> Result<Value, String> {
-    let parts = rv_pointer_parts(pointer.clone()).await?;
+    let parts = syntax::rv_pointer_parts(pointer.clone())?;
     walk_json(&value, parts.as_slice())?;
     *value.pointer_mut(&pointer).ok_or("missing JSON value")? = replacement;
     Ok(value)
 }
 
 pub async fn rv_remove_at(mut value: Value, pointer: String) -> Result<Value, String> {
-    let parts = rv_pointer_parts(pointer.clone()).await?;
+    let parts = syntax::rv_pointer_parts(pointer.clone())?;
     walk_json(&value, parts.as_slice())?;
-    let last = parts.as_slice().last().ok_or("cannot remove the JSON root")?;
+    let last = parts
+        .as_slice()
+        .last()
+        .ok_or("cannot remove the JSON root")?;
     let (parent, _) = pointer
         .rsplit_once('/')
         .ok_or("expected a nonempty pointer")?;

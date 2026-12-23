@@ -18,7 +18,8 @@ pub async fn rv_equivalent(left: String, right: String) -> bool {
 #[forbid(unsafe_code)]
 pub(crate) mod shared {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/unicode_text.rs"));
-    pub(crate) use self::rustv_modules::text as text_values;
+    pub(crate) use self::rustv::rustv_modules::text as text_values;
+    pub(crate) use self::rustv::*;
 }
 
 pub type Graphemes = shared::rv_Graphemes;

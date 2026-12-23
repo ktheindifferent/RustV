@@ -269,7 +269,10 @@ UNICODE_SOURCES := core/utf8_decode.rv core/unicode_properties.rv core/unicode_g
 UNICODE_TABLES := core/unicode_graphemes.bin core/unicode_words.bin core/unicode_widths.bin \
     core/unicode_forms.bin core/unicode_mappings.bin
 build/unicode_text.rs: $(UNICODE_SOURCES) $(UNICODE_TABLES) build/rustv0 Makefile
-	$(call emit_source,build/rustv0 emit-sync --inline $(UNICODE_SOURCES))
+	$(call emit_source,build/rustv0 emit-sync --export-runtime $(UNICODE_SOURCES))
+
+build/json_path.rs: core/json_path.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $<)
 
 REGEX_TEMPLATE_SOURCES := core/regex_template.rv core/utf8_decode.rv
 build/regex_template.rs: $(REGEX_TEMPLATE_SOURCES) build/rustv0 Makefile
@@ -317,7 +320,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-SDK_SUPPORT := build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
+SDK_SUPPORT := build/json_path.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/compression.rs build/digests.rs build/table_summary.rs
 SDK_SUPPORT += build/zip_writer.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
@@ -488,7 +491,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/tween.rs build/tween-stage2.rs
 	build/rustv2 emit-module core/unicode.rv -o build/unicode-stage2.rs
 	cmp build/unicode.rs build/unicode-stage2.rs
-	build/rustv2 emit-sync --inline $(UNICODE_SOURCES) -o build/unicode_text-stage2.rs
+	build/rustv2 emit-sync --export-runtime $(UNICODE_SOURCES) -o build/unicode_text-stage2.rs
 	cmp build/unicode_text.rs build/unicode_text-stage2.rs
 	build/rustv2 emit-module core/url.rv -o build/url-stage2.rs
 	cmp build/url.rs build/url-stage2.rs
@@ -512,6 +515,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/iter.rs build/iter-stage2.rs
 	build/rustv2 emit-module core/json.rv -o build/json-stage2.rs
 	cmp build/json.rs build/json-stage2.rs
+	build/rustv2 emit-sync --use-runtime crate::unicode::shared::rustv core/json_path.rv -o build/json_path-stage2.rs
+	cmp build/json_path.rs build/json_path-stage2.rs
 	build/rustv2 emit-module core/matrix.rv -o build/matrix-stage2.rs
 	cmp build/matrix.rs build/matrix-stage2.rs
 	build/rustv2 emit-module core/fat.rv -o build/fat-stage2.rs

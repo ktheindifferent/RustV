@@ -7,6 +7,54 @@ use std text;
 json struct Line(text sku, int quantity);
 json struct Order(list<Line> items);
 
+json strict struct Basket(Order order);
+
+fn check_diagnostics() -> result<unit> {
+    // An invalid separator belongs to the container. Enter a child only
+    // once the deserializer actually starts reading it.
+    for (raw, expected) in [
+        ("{\"items\" [1]}",
+            "$: expected `:` at line 1 column 10"),
+        ("{\"items\":[{\"sku\":\"a\",\"quantity\":1} false]}",
+            "$.items: expected `,` or `]` at line 1 column 36"),
+        ("{\"items\":[{\"sku\":\"a\",\"quantity\":1,\"quantity\":2}]}",
+            "$.items[0].quantity: duplicate field `quantity` at line 1 column 44"),
+        ("{\"items\":[{\"sku\":\"a\",\"quantity\" 1}]}",
+            "$.items[0]: expected `:` at line 1 column 33"),
+        ("{\"items\":[{\"sku\":\"a\",\"quantity\":*}]}",
+            "$.items[0].quantity: expected value at line 1 column 33"),
+        ("{\"items\":[{\"sku\":\"a\",\"quantity\":true}]}",
+            "$.items[0].quantity: expected int, found bool at line 1 column 36"),
+        ("{\"items\":[null]}",
+            "$.items[0]: expected Line, found null at line 1 column 14"),
+        ("{\"items\":1}",
+            "$.items: expected list, found integer at line 1 column 10"),
+        ("{\"items\":[[{},{},3]]}",
+            "$.items[0][0]: expected text, found object at line 1 column 11")
+    ] {
+        let err(message) = json.decode::<Order>(raw) else { return err("accepted " + raw); };
+        if message != expected { return err(message); }
+    }
+    let nested = json.parse("{\"a\\n\\b\\f.\\u0000\":{\"0\":{\"/\":{\"items\":[{\"sku\":null}]}}}}")?;
+    let key = option_unwrap_or(json.keys(nested), list<text>());
+    let pointer = json.pointer_text([key[0], "0", "/"]);
+    let err(member) = json.decode_at::<Order>(nested, pointer) else { return err("null SKU"); };
+    if member != "$[\"a\\n\\b\\f.\\u0000\"][\"0\"][\"/\"].items[0].sku: expected text, found null" {
+        return err(member);
+    }
+    let err(unknown) = json.decode::<Basket>("{\"oops\":false}") else { return err("strict"); };
+    if unknown != "$.oops: unknown field `oops`, expected `order` at line 1 column 7" {
+        return err(unknown);
+    }
+    let err(element) = json.decode::<map<text, list<int>>>("{\"雪_1\":[false]}") else {
+        return err("map element");
+    };
+    if element != "$[\"雪_1\"][0]: expected int, found bool at line 1 column 15" {
+        return err(element);
+    }
+    ok(())
+}
+
 fn check_paths() -> result<unit> {
     let raw = "{\"items\":[{\"sku\":\"tea\",\"quantity\":2},{\"sku\":\"milk\",\"quantity\":\"oops\"}]}";
     let err(message) = json.decode::<Order>(raw) else { return err("bad order accepted"); };
@@ -58,6 +106,7 @@ fn read_row(json.Stream cursor) -> result<unit> {
 
 fn main() -> result<unit> {
     check_paths()?;
+    check_diagnostics()?;
     let raw = "{\"sku\":\"茶🍵\",\"quantity\":2}";
     let data = encoding.bytes(raw);
     let row = json.decode_bytes::<Line>(data)?;

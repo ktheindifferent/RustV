@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #[cfg(feature = "full")]
 pub use super::json_snapshot::{rv_read_zstd, rv_store_zstd};
+#[path = "json_events.rs"]
+mod events;
+mod paths {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/json_path.rs"));
+}
+use paths::rustv as syntax;
+
 #[allow(unused_parens, unused_braces)]
 mod values {
     use crate as rustv_modules;
-    use rustv_std::{try_push_codepoint, RvList};
     include!(concat!(env!("RUSTV_CORE_DIR"), "/json.rs"));
 }
-pub use values::{rv_fixed, rv_number_between, rv_pointer_parts, rv_pointer_text};
+pub use values::{rv_fixed, rv_number_between};
 
 include!("json_typed.rs");
 include!("json_stream.rs");
@@ -16,7 +22,7 @@ pub async fn rv_decode<T: serde::de::DeserializeOwned>(text: String) -> Result<T
     decode_json(text.as_bytes(), "$")
 }
 pub async fn rv_from_value<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
-    serde_path_to_error::deserialize(value).map_err(|e| typed_error("$", e))
+    read_value(value, "$")
 }
 pub async fn rv_encode_record<T: serde::Serialize>(value: T) -> Result<String, String> {
     serde_json::to_string(&value).map_err(|e| e.to_string())

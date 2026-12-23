@@ -476,15 +476,22 @@ Run `python3 tests/schema_migration.py` and compare `tests/schema_migration.rv` 
 
 ## Typed JSON and streaming
 
-`core/json.rv` handles JSON Pointer syntax for typed reads and edits.
+`core/json_path.rv` handles JSON Pointer syntax for typed reads and edits.
 Decode escapes left to right so `~01` becomes the literal key `~1`.
 The root is empty and `/` addresses an empty key. The optional untyped
-`json.pointer` retains its permissive lookup. Use `json.real` for
-the borrowed numeric view and `text.fixed` for up to 20 places.
+`json.pointer` retains its permissive lookup. `core/json.rv` uses `json.real`
+for the borrowed numeric view and `text.fixed` for up to 20 places.
 Run `python3 tools/contracts.py stdlib.json --stage 2` for generated
 pointer round trips, malformed escapes and numeric boundaries.
 
-`stdlib/modules/json.rs` includes `json_typed.rs` and `json_stream.rs` for both native and compiled WebAssembly. Keep the exact `serde_path_to_error` version in `stdlib/modules/Cargo.toml` and `web/Cargo.toml`, both locks and the source mirror. Always check for trailing text on single-value reads. Open streams must wait when a chunk ends in a number. Cursors share input and retain their own byte offsets.
+`stdlib/modules/json_events.rs` observes Serde reads of bytes and values.
+Enter a field or index when its seed starts so punctuation errors stay on
+the parent. On failure return events innermost first. `core/json_path.rv`
+renders the path, type names and location synchronously using the shared
+Unicode runtime. Keep the visitor on the Rust side while records use
+Serde. `json_typed.rs` checks for trailing input on single-value reads.
+Open streams in `json_stream.rs` wait when a chunk ends in a number.
+Cursors share input and retain their own byte offsets.
 
 Run `python3 tests/json_stream.py` after `make compiler build/rustv2`. `tests/lantern_component.py` runs the same program with the installed WebAssembly runtime. `tests/library_reference.py` runs examples extracted by heading from the native reference. `docs/highlight.js` resolves the example links, including `::<...>` calls.
 
