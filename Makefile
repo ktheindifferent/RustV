@@ -233,6 +233,8 @@ build/seeded.rs: $(SEEDED_SOURCES) build/rustv0 Makefile
 
 UTC_SOURCES := core/calendar.rv core/utc.rv
 build/time.rs: $(UTC_SOURCES)
+TOML_SOURCES := core/calendar.rv core/toml_scalars.rv core/toml_input.rv core/toml_document.rv core/toml_edit.rv
+build/toml.rs: $(TOML_SOURCES)
 build/file_time.rs: $(UTC_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(UTC_SOURCES))
 
@@ -382,7 +384,7 @@ vsix:
 docs-toolchain:
 	python3 tools/build_web_frontend.py --fetch
 
-WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,cli.rs color.rs csv_format.rs docopt.rs hash.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_draw.rs sdl_index.rs sdl_pixels.rs sdl_stamp.rs stats.rs stats_series.rs storage.rs toml.rs toml_document.rs uuid.rs) bootstrap/texture.rs
+WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,cli.rs color.rs csv_format.rs docopt.rs hash.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_draw.rs sdl_index.rs sdl_pixels.rs sdl_stamp.rs stats.rs stats_series.rs storage.rs toml.rs uuid.rs) bootstrap/texture.rs
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs byte_storage.rs byte_segments.rs ip.rs seq.rs seq_types.rs) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
 WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/toml.rs build/color.rs build/qr.rs
 WEB_SDK_SOURCES += stdlib/modules/text_values.rs
@@ -602,7 +604,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/stats_table.rs build/stats_table-stage2.rs
 	build/rustv2 emit-module core/terminal.rv -o build/terminal-stage2.rs
 	cmp build/terminal.rs build/terminal-stage2.rs
-	build/rustv2 emit-module core/toml.rv -o build/toml-stage2.rs
+	build/rustv2 emit-module core/toml.rv $(TOML_SOURCES) -o build/toml-stage2.rs
 	cmp build/toml.rs build/toml-stage2.rs
 	build/rustv2 emit-sync $(SEEDED_SOURCES) -o build/seeded-stage2.rs
 	cmp build/seeded.rs build/seeded-stage2.rs

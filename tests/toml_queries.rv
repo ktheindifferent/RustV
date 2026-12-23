@@ -1,8 +1,49 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std toml;
+use std json;
 use std text;
 
+fn verify_edits() -> result<unit> {
+    let raw = "\u{feff}# 雪\r\nb  =  'old' # keep\r\narr = {t.a=1,u=2,t.b=[3,4],}\r\n[[job]]\r\nid = 9";
+    let doc = toml.document(raw)?;
+    let root = toml.query(".")?;
+    let field = toml.query("b")?;
+    let updated = toml.set_text(doc,field,"new")?;
+    if toml.render(doc) != raw || toml.render(updated) != text_replace(raw,"'old'","\"new\"") {
+        return err("line endings, final newline or original source changed");
+    }
+    let keep = toml.query("arr.t")?;
+    let part = option_ok_or(toml.fragment(doc,keep),"dotted fragment")?;
+    if toml.get_json(toml.document(part)?,root)? != some("{\"arr\":{\"t\":{\"a\":1,\"b\":[3,4]}}}") ||
+        toml.get_json(toml.remove(doc,keep)?,toml.query("arr")?)? != some("{\"u\":2}") {
+        return err("nonadjacent dotted keys");
+    }
+    let path = toml.query("job.added")?;
+    let changed = toml.set_text(doc,path,"new")?;
+    if toml.get_text(changed,path) != some("new") || toml.get_json(changed,toml.query("job[0]")?)? != none() {
+        return err("replace a table array by a named table");
+    }
+    let key = toml.query("arr.t.b[0]")?;
+    let json_value = json.parse("{\"a.b\":[1,false],\"float\":1.25}")?;
+    let edited = toml.set_json(doc,key,json_value)?;
+    if toml.get_json(toml.document(toml.render(edited))?,key)? != some(json.encode(json_value)) {
+        return err("inline JSON edit");
+    }
+    let date = toml.document("day = 2000-02-29 23:59:59.0123456789z\nn = -9_223_372_036_854_775_808")?;
+    if toml.get_json(date,root)? != some("{\"day\":\"2000-02-29T23:59:59.012345678Z\",\"n\":-9223372036854775808}") {
+        return err("time precision and signed range");
+    }
+    for bad in ["a=+","a=+0xF","a=1__0","a=9223372036854775808","a=-9223372036854775809",
+                "a=1900-02-29","a=24:00","a=12:34:00Z","a=00:00:00.","a='\u{7f}'","a='x'\rb=2",
+                "a=1\na=2","a={x=1}\na.y=2","a.b=1\n[a]","[a.b]\n[a]\nb.c=1","[[a]]\n[a]",
+                "a=[1,,2]", "a={x=1,x=2}","a=[" + text.repeat("[",80) + text.repeat("]",81)] {
+        if is_ok(toml.document(bad)) { return err("invalid document accepted " + bad); }
+    }
+    ok(())
+}
+
 fn main() -> result<unit> {
+    verify_edits()?;
     let doc = toml.document("[group]\n'a.b' = [{ 'λ' = 'one' }, { 'λ' = 'two' }]\n'' = 'empty'\n")?;
     let group = toml.query("group")?;
     let items = toml.key(group, "a.b")?;

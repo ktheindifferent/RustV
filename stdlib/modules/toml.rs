@@ -2,7 +2,7 @@
 use serde::{de::DeserializeOwned, Serialize};
 
 #[allow(unused, nonstandard_style)]
-mod queries {
+mod syntax {
     use crate as rustv_modules;
     #[cfg(target_family = "wasm")]
     use crate::*;
@@ -13,18 +13,20 @@ mod queries {
         pub(super) async fn rv_index_limit() -> u64 {
             usize::MAX as u64
         }
+        pub(super) async fn rv_number_text(value: f64) -> String {
+            crate::csv_format::codec::rv__float(value.to_bits(), false)
+        }
     }
 
     include!(concat!(env!("RUSTV_CORE_DIR"), "/toml.rs"));
 }
-pub type Query = queries::rv_Query;
-pub use queries::{rv_index, rv_key, rv_query};
-
-#[path = "toml_document.rs"]
-mod document;
-pub use document::{
-    rv_document, rv_fragment, rv_get_json, rv_get_text, rv_remove, rv_render, rv_set_json,
-    rv_set_text, Document,
+pub type Query = syntax::rv_Query;
+pub type Document = syntax::rv_Document;
+#[cfg(not(target_family = "wasm"))]
+pub use syntax::rv_is_table_at;
+pub use syntax::{
+    rv_document, rv_fragment, rv_get_json, rv_get_text, rv_index, rv_key, rv_query, rv_remove,
+    rv_render, rv_set_json, rv_set_text,
 };
 
 pub async fn rv_parse(source: String) -> Result<serde_json::Value, String> {
@@ -43,21 +45,6 @@ pub async fn rv_encode_pretty<T: Serialize>(value: T) -> Result<String, String> 
     ::toml::to_string_pretty(&value).map_err(|e| e.to_string())
 }
 
-/// Address only real named tables. Inline tables are values in a TOML
-/// document and should not be silently expanded during a surgical edit.
-pub async fn rv_is_table_at(raw: String, path: rustv_std::RvList<String>) -> Result<bool, String> {
-    let document = raw
-        .parse::<toml_edit::DocumentMut>()
-        .map_err(|e| e.to_string())?;
-    let mut table = document.as_table();
-    for key in path.elements() {
-        let Some(next) = table.get(&key).and_then(toml_edit::Item::as_table) else {
-            return Ok(false);
-        };
-        table = next;
-    }
-    Ok(true)
-}
 fn inline(value: &serde_json::Value) -> Result<toml_edit::Value, String> {
     use serde_json::Value;
     Ok(match value {

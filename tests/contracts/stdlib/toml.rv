@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std json;
 use std toml;
 use std text;
 use std test;
@@ -29,6 +30,44 @@ fn test_toml_paths() -> result<unit> {
         test.equal(toml.get_text(doc,builtin),expected);
         test.equal(toml.get_text(doc,parsed),expected);
         test.equal(toml.get_text(doc,query),none());
+        ok(())
+    })
+}
+
+fn test_toml_documents() -> result<unit> {
+    let root = toml.query(".")?;
+    let slots = toml.query("item[1].data")?;
+    trials(|n| {
+        let suffix = int_text(n);
+        let label = "k.雪" + suffix;
+        let ending = if n % 2 == 0 { "\r\n" } else { "\n" };
+        let when = "2024-02-29 12:30:10.123400Z";
+        let raw = text_join(["# original", "when = " + when, "values=[0xF_F, +1_0, -1.25e2, true, nan]",
+            "[[item]]", "id=1", "[[item]]", "data={a.k=1,b=9,a.j=[2,3,4,],}", "[item.child]",
+            "name = '''" + suffix + "'''"],ending);
+        let doc = toml.document(raw)?;
+        test.equal(toml.render(doc),raw);
+        test.equal(toml.get_json(doc,toml.query("when")?)?,some("\"2024-02-29T12:30:10.1234Z\""));
+        test.equal(toml.get_json(doc,toml.query("values")?)?,some("[255,10,-125.0,true,null]"));
+        let index = n%3;
+        let pos = toml.index(toml.query("item[1].data.a.j")?,index)?;
+        let selection = option_ok_or(toml.fragment(doc,pos),"array fragment")?;
+        let selected = "{\"item\":[{\"data\":{\"a\":{\"j\":[" + int_text(index+2) + "]}}}]}";
+        test.equal(toml.get_json(toml.document(selection)?,root)?,some(selected));
+        let reduced = toml.remove(doc,toml.query("item[1].data.a")?)?;
+        test.equal(toml.get_json(reduced,slots)?,some("{\"b\":9}"));
+        let path = toml.key(slots,label)?;
+        let value = json.parse("{\"ok\":true,\"key\":[1,\"" + suffix + "\"]}")?;
+        let next = toml.set_json(reduced,path,value)?;
+        test.equal(toml.get_json(next,path)?,some(json.encode(value)));
+        let field = toml.key(toml.query("item[1].child")?,label)?;
+        let copied = toml.set_text(next,field,"😀\t" + suffix)?;
+        test.equal(toml.get_text(toml.document(toml.render(copied))?,field),some("😀\t" + suffix));
+        test.equal(toml.get_json(doc,path)?,none());
+        test.equal(toml.is_table_at("[a.b]\nx=" + int_text(index),["a","b"])?,true);
+        test.equal(toml.is_table_at("a.b = { k = 1 }",["a","b"])?,false);
+        test.expect(is_err(toml.document(raw + ending + "name = 0")), "duplicate assignment");
+        test.expect(is_err(toml.set_json(doc,slots,json.parse("[null]")?)), "nested null");
         ok(())
     })
 }

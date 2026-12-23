@@ -83,8 +83,10 @@ def main():
     assert not {"cli.Argument", "cli.Command", "cli.Matches", "cli.Diagnostic"} & {item["name"] for item in api}
     assert len(functions["docopt"]["rustv"]) == 6 and not functions["docopt"]["other"]
     assert not any(item["name"] == "docopt.Matches" for item in api)
-    assert functions["toml"]["rustv"] == ["toml.index", "toml.key", "toml.query"]
-    assert not any(item["name"] == "toml.Query" for item in api)
+    assert {"toml.index", "toml.key", "toml.query", "toml.document", "toml.get_json",
+            "toml.get_text", "toml.fragment", "toml.render", "toml.is_table_at",
+            "toml.remove", "toml.set_json", "toml.set_text"} <= set(functions["toml"]["rustv"])
+    assert not any(item["name"] in ("toml.Query", "toml.Document") for item in api)
     assert not functions["binary"]["other"]
     print(f"Checked source attribution for {len(catalog)} functions in {len(functions)} std modules")
 

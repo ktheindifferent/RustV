@@ -69,7 +69,7 @@ Decode TOML into a dynamic `json.Value`. Use the [JSON guide](json.md) to inspec
 
 ### `toml.document`
 
-Parse an editable snapshot that retains key order, comments and whitespace. Syntax errors are returned before any edits occur.
+Parse an editable snapshot that retains key order, comments and whitespace. Syntax errors include a line and column. Each key or table header can have up to 80 dotted components. Arrays and inline tables can nest up to 80 levels.
 
 ### `toml.query`
 
@@ -138,7 +138,7 @@ Remove a key or an indexed element and return a new document. A missing path lea
 
 ### `toml.render`
 
-Serialize the whole document back to TOML text, retaining the layout of untouched content. Call a writer separately to publish changes.
+Return the whole document as TOML text. Untouched source keeps its line endings, indentation and comments. Reading and rendering a document preserves the presence or absence of its final newline. Newly created fields may use dotted keys. Call a writer separately to publish changes.
 
 ## Patch a named table and undo one edit
 

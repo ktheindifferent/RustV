@@ -122,19 +122,24 @@ Run `python3 tests/audio.py` for signed samples and comparison with an
 independent resampler via `tests/audio_output.rs`. Linux also exercises
 playback errors after the first block with a null ALSA device.
 
-### TOML queries
+### TOML documents
 
-`core/toml.rv` owns query syntax and the immutable list of key and index
-steps. Both the SDK and the browser use `stdlib/modules/toml.rs` to supply
-the maximum native index. Check the limit before appending a numeric
-step so `toml_document.rs` can convert indexes to `usize` when accessing
-the host tree. Document edits and serialization still use `toml_edit`.
-`nom` stays in the graph through `cexpr` and `av1-grain`.
+`core/toml.rv` owns the query path and key syntax. `toml_input.rv` and
+`toml_scalars.rv` read scalars and names. `toml_document.rv` keeps
+ordered children and a separate lookup index. Links allow late parent
+headers and an iterative JSON walk. `toml_edit.rv` cuts spans in original
+Unicode scalar coordinates, then parses each new document. A dotted name
+can span several nonadjacent members. The SDK and browser share
+`core/calendar.rv`, CSV's RustV binary64 printer and the target index
+limit. Keep the source lists in Makefile and `tools/build_portable_sdk.py`
+in sync. Named table patching and restoration still use `toml_edit`.
+Generic codecs and dynamic parsing use `toml`. `nom` remains via
+`cexpr` and `av1-grain`.
 
-Run `python3 tests/toml_queries.py` or pass an SDK driver. The native
-tests compare decoded names and errors, including the depth limit.
-`tests/docs_worker.cjs` runs the same query client and checks both sides
-of the 32-bit subscript limit in the playground.
+Run `python3 tests/toml_queries.py` or pass an SDK driver. Check
+`tests/contracts/stdlib/toml.rv` for generated document edits.
+`tests/docs_worker.cjs` checks the query client and both sides of
+the 32-bit subscript limit in the playground.
 
 ### Terminal
 

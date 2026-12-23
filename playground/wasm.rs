@@ -119,6 +119,14 @@ mod qr;
 mod raster;
 #[path = "../stdlib/modules/sdl.rs"]
 mod sdl;
+// The TOML editor consumes the compact JSON representation on both targets.
+mod json {
+    pub type Value = serde_json::Value;
+
+    pub async fn rv_encode(value: Value) -> String {
+        value.to_string()
+    }
+}
 #[path = "../stdlib/modules/toml.rs"]
 mod settings;
 #[path = "../stdlib/modules/uuid.rs"]

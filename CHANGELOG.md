@@ -148,7 +148,7 @@
 
 - All three [WAV functions](docs/api/wav.md) now use RustV. They accept word-aligned metadata chunks, preserve multichannel speaker masks and allow comparing `wav.Info` records for equality. [Audio playback](docs/api/audio.md) uses RustV for decoding, sample rate conversion and channel mapping. It reports truncated samples and unsupported widths. Rust hosts importing `hound` or `rodio` should declare them in Cargo.
 
-- The SDK and browser playground now share a RustV parser for [TOML queries](docs/api/toml.md#tomlquery). It handles dotted and quoted keys, escaped characters and array indexes without a direct dependency on `nom`.
+- The SDK and browser playground now use RustV for [TOML documents and queries](docs/api/toml.md#tomldocument), including ordered JSON views, fragments and edits. Rendering preserves original line endings and a missing final newline. Edits leave untouched fields in place and may introduce dotted keys. Document errors include a line and column. The query parser no longer depends directly on `nom`.
 
 - All six [terminal functions](docs/api/terminal.md) now have RustV definitions, including color detection and stream selection for window size. Malformed hexadecimal colors containing non-ASCII text return `none()`. Rust hosts importing the removed `owo-colors` or `supports-color` bindings should declare them in Cargo.
 

@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Plan edits in the original source coordinates. Shared snapshots never
+// change. Each edit produces one new source with untouched spans copied.
+use std text as utf8;
+use std json;
+
+fn _below(Document doc, mut int i, int ancestor) -> bool {
+    while i != 0 && i != ancestor { i = doc.nodes[i].parent; }
+    i == ancestor
+}
+
+fn _enclosing(Document doc, int i) -> int {
+    let mut parent = doc.nodes[i].parent;
+    while doc.nodes[parent].kind == INNER { parent = doc.nodes[parent].parent; }
+    let kind = doc.nodes[parent].kind;
+    if kind == ARRAY || kind == INLINE { parent } else { 0 }
+}
+
+// A dotted key can occupy several disjoint slots in one inline table.
+// Keep the commas on one side of a cut, including the last trailing comma.
+fn _members(mut map<int, int> cuts, Document doc, int parent,
+            int selected, bool keep) -> map<int, int> {
+    let outer = doc.nodes[parent];
+    let mut previous = 0;
+    let mut first = 0;
+    let mut last = 0;
+    let mut i = parent + 1;
+    while i < list_len(doc.nodes) && doc.nodes[i].mark < outer.end {
+        let member = doc.nodes[i];
+        if member.kind != INNER && _enclosing(doc, i) == parent {
+            let chosen = _below(doc, i, selected) || (keep && _below(doc, selected, i));
+            if chosen != keep {
+                if first == 0 { first = i; }
+                last = i;
+            } else {
+                if first != 0 {
+                    put(cuts, doc.nodes[first].mark, member.mark);
+                    first = 0;
+                }
+                previous = i;
+            }
+        }
+        i += 1;
+    }
+    if first != 0 {
+        if previous == 0 {
+            put(cuts, outer.start + 1, outer.end - 1);
+        } else {
+            put(cuts, doc.nodes[previous].end, doc.nodes[last].end);
+        }
+    }
+    cuts
+}
+
+fn _cuts(Document doc, int id, bool keep) -> map<int, int> {
+    let mut cuts = map<int, int>();
+    let mut parent = _enclosing(doc, id);
+    if keep || parent == 0 {
+        for row in doc.rows {
+            let chosen = _below(doc, row.item, id) || (keep && _below(doc, id, row.item));
+            if chosen != keep { put(cuts, row.lead, row.end); }
+        }
+    }
+    while parent != 0 {
+        cuts = _members(cuts, doc, parent, id, keep);
+        if !keep { break; }
+        parent = _enclosing(doc, parent);
+    }
+    cuts
+}
+
+fn _trimmed(Document doc, map<int, int> cuts) -> text {
+    let mut out = "";
+    let mut at = 0;
+    for first, last in cuts {
+        text_append(out, _piece(doc.source, at, first));
+        at = last;
+    }
+    text_append(out, _piece(doc.source, at, list_len(doc.source)));
+    out
+}
+
+fn fragment(Document doc, Query query) -> option<text> {
+    let i = _find(doc, query)?;
+    some(_trimmed(doc, _cuts(doc, i, true)))
+}
+
+fn remove(Document doc, Query query) -> result<Document> {
+    let some(i) = _find(doc, query) else { return ok(doc); };
+    if i == 0 { return err("cannot remove the document root"); }
+    document(_trimmed(doc, _cuts(doc, i, false)))
+}
+
+fn _key_text(text name) -> text {
+    if name == "" { return "\"\""; }
+    for c in utf8.iter_codepoints(name) {
+        if !_bare(c) { return _quoted(name, true); }
+    }
+    name
+}
+
+// The JSON encoder supplies one compact stream. Read each member once
+// to avoid repeated object copies.
+fn _inline(json.Value value) -> result<text> {
+    let chars = utf8.codepoints(json.encode(value));
+    let n = list_len(chars);
+    let mut i = 0;
+    let mut out = "";
+    while i < n {
+        let c = chars[i];
+        i += 1;
+        match c {
+            110 { return err("TOML cannot encode null values"); }
+            123 {
+                text_append(out, "{");
+                if _at(chars, i) != 125 { text_append(out, " "); }
+            }
+            125 {
+                if i < 2 || chars[i - 2] != 123 { text_append(out, " "); }
+                text_append(out, "}");
+            }
+            91 | 93 { text_push_codepoint(out, c); }
+            44 { text_append(out, ", "); }
+            58 { text_append(out, " = "); }
+            34 {
+                // DEL is legal JSON but must be escaped in TOML. The
+                // encoder emits Unicode scalars directly, including '/'.
+                let first = i;
+                while i < n && chars[i] != 34 {
+                    if chars[i] == 92 { i += 1; }
+                    i += 1;
+                }
+                if i == n { return err("invalid JSON string"); }
+                let mut raw = _piece(chars, first - 1, i + 1);
+                raw = text_replace(raw, "\u{7f}", "\\u007f");
+                i += 1;
+                if _at(chars, i) == 58 {
+                    let some((key, after)) = _string(utf8.codepoints(raw), 0)
+                        else { return err("invalid JSON key"); };
+                    text_append(out, _key_text(key));
+                } else { text_append(out, raw); }
+            }
+            _ {
+                let start = i - 1;
+                while i < n && chars[i] != 44 && chars[i] != 93 && chars[i] != 125 { i += 1; }
+                let token = _piece(chars, start, i);
+                if _digit(c) && !text_contains(token, ".") && !text_contains(token, "e") &&
+                   !text_contains(token, "E") && !is_some(_whole(chars, start, i, 10, false)) {
+                    return err("integer exceeds the TOML signed range");
+                }
+                text_append(out, token);
+            }
+        }
+    }
+    ok(out)
+}
+
+fn _patch(list<int> chars, int first, int last, text content) -> text {
+    let mut out = _piece(chars, 0, first);
+    text_append(out, content);
+    text_append(out, _piece(chars, last, list_len(chars)));
+    out
+}
+
+fn _line_end(Document doc, int i) -> text {
+    if i > 1 && doc.source[i - 1] == 10 && doc.source[i - 2] == 13 { return "\r\n"; }
+    if i < 2 {
+        for row in doc.rows {
+            if row.end > 1 && doc.source[row.end - 2] == 13 { return "\r\n"; }
+            break;
+        }
+    }
+    "\n"
+}
+
+fn _at_line(Document doc, int at, text line) -> text {
+    let newline = _line_end(doc, at);
+    let prefix = if at == 0 || doc.source[at - 1] == 10 || doc.source[at - 1] == 0xfeff {
+        ""
+    } else { newline };
+    _patch(doc.source, at, at, prefix + line + newline)
+}
+
+fn _locate(Document doc, Query query) -> result<(int, int)> {
+    let mut item = 0;
+    let size = list_len(query.steps);
+    for depth, step in query.steps {
+        match step {
+            _Step::Name(key) {
+                if _sequence(doc.nodes[item].kind) { return ok((item, depth)); }
+                let some(id) = map_get(doc.names, (item, key)) else { return ok((item, depth)); };
+                item = id;
+            }
+            _Step::Index(index) {
+                let kind = doc.nodes[item].kind;
+                if !_sequence(kind) { return err("numeric index into non-array"); }
+                if kind == SERIES && depth + 1 == size {
+                    return err("an array of tables requires a table at this index");
+                }
+                let some(id) = map_get(doc.names, (item, int_text(index))) else {
+                    return err("array index out of bounds");
+                };
+                item = id;
+            }
+        }
+    }
+    ok((item, size))
+}
+
+fn _line_position(Document doc, int table) -> int {
+    let mut at = if _at(doc.source, 0) == 0xfeff { 1 } else { 0 };
+    for row in doc.rows {
+        if row.owner == table { at = row.end; }
+    }
+    at
+}
+
+fn _insert(Document doc, mut int parent, mut text name, text value) -> text {
+    let mut kind = doc.nodes[parent].kind;
+    while kind == INNER || kind == DOTTED || kind == IMPLICIT {
+        name = _key_text(doc.nodes[parent].key) + "." + name;
+        parent = doc.nodes[parent].parent;
+        kind = doc.nodes[parent].kind;
+    }
+    let line = name + " = " + value;
+    if kind == INLINE {
+        let node = doc.nodes[parent];
+        let mut at = node.start + 1;
+        if node.count == 0 {
+            return _patch(doc.source, at, at, " " + line + " ");
+        }
+        let mut i = parent + 1;
+        while i < list_len(doc.nodes) && doc.nodes[i].mark < node.end {
+            if doc.nodes[i].end > at { at = doc.nodes[i].end; }
+            i += 1;
+        }
+        return _patch(doc.source, at, at, ", " + line);
+    }
+    _at_line(doc, _line_position(doc, parent), line)
+}
+
+fn _create(Document doc, Query query, int item, int depth, text value) -> result<Document> {
+    let mut path = list<text>();
+    for i in depth..list_len(query.steps) {
+        match query.steps[i] {
+            _Step::Name(key) { push(path, _key_text(key)); }
+            _Step::Index(index) { return err("numeric index into non-array"); }
+        }
+    }
+    let name = text_join(path, ".");
+    let node = doc.nodes[item];
+    if _table(node.kind) || node.kind == INLINE || node.kind == INNER {
+        return document(_insert(doc, item, name, value));
+    }
+    if _enclosing(doc, item) != 0 {
+        let table = "{ " + name + " = " + value + " }";
+        return document(_patch(doc.source, node.start, node.end, table));
+    }
+    // A field below a scalar turns that assignment into a dotted key.
+    let mut at = node.start;
+    while at > node.mark && doc.source[at - 1] != 61 { at -= 1; }
+    if at == node.mark { return err("expected an assignment"); }
+    at -= 1;
+    while at > node.mark && (doc.source[at - 1] == 32 || doc.source[at - 1] == 9) { at -= 1; }
+    document(_patch(doc.source, at, node.end, "." + name + " = " + value))
+}
+
+fn _set(Document doc, Query query, text value) -> result<Document> {
+    if list_len(query.steps) == 0 { return err("cannot replace a TOML document with a value"); }
+    let (item, depth) = _locate(doc, query)?;
+    let node = doc.nodes[item];
+    if depth < list_len(query.steps) && node.kind != SERIES {
+        return _create(doc, query, item, depth, value);
+    }
+    if _table(node.kind) || node.kind == SERIES || node.kind == INNER {
+        // A name applied directly to an array of tables converts the
+        // entire sequence to a table. An index keeps its siblings.
+        let without = document(_trimmed(doc, _cuts(doc, item, false)))?;
+        let (parent, next) = _locate(without, query)?;
+        return _create(without, query, parent, next, value);
+    }
+    document(_patch(doc.source, node.start, node.end, value))
+}
+
+fn set_text(Document doc, Query query, text value) -> result<Document> {
+    _set(doc, query, _quoted(value, true))
+}
+
+fn set_json(Document doc, Query query, json.Value value) -> result<Document> {
+    _set(doc, query, _inline(value)?)
+}

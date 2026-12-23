@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Compare exact TOML query errors and independently generated key names."""
+"""Compare TOML queries, snapshots and edits with independent models."""
 import json
 from pathlib import Path
 import random
@@ -10,12 +10,29 @@ from module_examples import ROOT, STAGES, SUFFIX
 
 CLIENT = r'''
 use std toml;
+use std text;
+use std json;
 use std io;
 
 fn main() -> result<unit> {
     let doc = toml.document("")?;
     let root = toml.query(".")?;
     while let some(line) = io.read_line()? {
+        if text.starts_with(line, "[\"") {
+            let request: list<text> = json.decode(line)?;
+            let original = toml.document(request[0])?;
+            let item = toml.query(request[1])?;
+            let removed = toml.remove(original, item)?;
+            let fragment = option_ok_or(toml.fragment(original, item), "missing fragment")?;
+            let mut views = list<text>();
+            let mut sources = list<text>();
+            for snapshot in [original, removed, toml.document(fragment)?] {
+                push(views, option_ok_or(toml.get_json(snapshot, root)?, "missing root")?);
+                push(sources, toml.render(snapshot));
+            }
+            print(json.encode_record([views, sources])?);
+            continue;
+        }
         match toml.query(line) {
             err(reason) { print(reason); }
             ok(target) {
@@ -61,6 +78,45 @@ def cases():
         yield ".".join(reversed(tokens)), tree
 
 
+def documents():
+    """Generate TOML 1.0 documents with a separately constructed object model."""
+    rng = random.Random(173)
+    for _ in range(256):
+        key = "".join(rng.choices("_.a.b# λ😃'\\\"\t\n", k=rng.randrange(14)))
+        tag = json.dumps(key, ensure_ascii=False)
+        values = [rng.randint(-(2**63), 2**63 - 1) for _ in range(rng.randint(1, 7))]
+        tokens = [f"{n:_}" for n in values]
+        pos = rng.randrange(len(values))
+        path = f"job[1].data.{tag}[{pos}]"
+        before = {"job": [{"data": True}, {"data": {key: values}, "x": -0.5}]}
+        after = {"job": [{"data": True}, {"data": {key: values[:pos] + values[pos+1:]}, "x": -0.5}]}
+        fragment = {"job": [{"data": {key: [values[pos]]}}]}
+        end = rng.choice(("\n", "\r\n"))
+        raw = end.join(("[[job]]", "data = true # first", "[[job]]",
+                        f"data = {{ {tag} = [ " + (", # value" + end).join(tokens) + ", ] }",
+                        "x = -5e-1")) + rng.choice(("", end))
+        yield json.dumps([raw, path], ensure_ascii=False), [before, after, fragment]
+
+
+def verify_documents(driver, program):
+    samples = list(documents())
+    data = "".join(line + "\n" for line, _ in samples).encode()
+    output = subprocess.check_output([program], input=data, timeout=60).split(b"\n")
+    assert output.pop() == b""
+    try:
+        import tomllib
+    except ImportError:
+        tomllib = None
+    for (request, want), line in zip(samples, output, strict=True):
+        views, sources = json.loads(line)
+        assert [json.loads(view) for view in views] == want, (driver, request, views)
+        assert sources[0] == json.loads(request)[0]
+        if tomllib is not None:
+            assert [tomllib.loads(raw) for raw in sources] == want, (driver, request, sources)
+    return len(samples)
+
+
+
 def test(folder):
     samples = list(cases())
     source = folder / "query.rv"
@@ -78,7 +134,8 @@ def test(folder):
         for (path, want), line in zip(samples, output, strict=True):
             found = json.loads(line) if line.startswith(b"{") else line.rstrip(b"\r").decode()
             assert found == want, (driver.name, path, want, found)
-        print(driver.name, len(samples), "TOML queries, snapshots and edits passed")
+        count = verify_documents(driver, program)
+        print(driver.name, len(samples), "TOML queries and", count, "generated documents passed")
 
 
 if __name__ == "__main__":

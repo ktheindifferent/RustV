@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read scalar tokens without losing the sign of zero or the integer range.
+// The native and browser adapters share the RustV binary64 writer with CSV.
+use std text as utf8;
+
+host fn number_text(f64 value) -> text;
+
+fn _at(list<int> chars, int i) -> int {
+    if i >= list_len(chars) { 0x110000 } else { chars[i] }
+}
+
+fn _piece(list<int> chars, int start, int end) -> text {
+    let mut result = "";
+    for i in start..end { text_push_codepoint(result, chars[i]); }
+    result
+}
+
+fn _digit(int c) -> bool { c >= 48 && c <= 57 }
+
+fn _quoted(text value, bool toml) -> text {
+    let mut out = "\"";
+    let hexes = if toml { "0123456789ABCDEF" } else { "0123456789abcdef" };
+    for c in utf8.iter_codepoints(value) {
+        match c {
+            34 { text_append(out, "\\\""); }
+            92 { text_append(out, "\\\\"); }
+            8 { text_append(out, "\\b"); }
+            9 { text_append(out, "\\t"); }
+            10 { text_append(out, "\\n"); }
+            12 { text_append(out, "\\f"); }
+            13 { text_append(out, "\\r"); }
+            _ {
+                if c < 32 || (toml && c == 127) {
+                    text_append(out, "\\u00");
+                    text_push_codepoint(out, text_byte_at(hexes, c / 16));
+                    text_push_codepoint(out, text_byte_at(hexes, c % 16));
+                } else { text_push_codepoint(out, c); }
+            }
+        }
+    }
+    text_append(out, "\"");
+    out
+}
+
+// Decimal integer and fraction runs allow one underscore between digits.
+fn _digits(list<int> chars, mut int i, bool leading_zero) -> option<int> {
+    if !_digit(_at(chars, i)) { return none(); }
+    if !leading_zero && chars[i] == 48 { return some(i + 1); }
+    while i < list_len(chars) && _digit(chars[i]) {
+        i += 1;
+        if _at(chars, i) == 95 {
+            i += 1;
+            if !_digit(_at(chars, i)) { return none(); }
+        }
+    }
+    some(i)
+}
+
+fn _radix_digit(int c) -> int {
+    if _digit(c) { return c - 48; }
+    if c >= 65 && c <= 70 { return c - 55; }
+    if c >= 97 && c <= 102 { return c - 87; }
+    16
+}
+
+fn _whole(list<int> chars, int start, int end, int base, bool negative) -> option<text> {
+    let limit = if negative { 0x8000000000000000 } else { 0x7fffffffffffffff };
+    let mut number = 0;
+    let mut i = start;
+    if i == end { return none(); }
+    while i < end {
+        let digit = _radix_digit(chars[i]);
+        if digit >= base || number > (limit - digit) / base { return none(); }
+        number = number * base + digit;
+        i += 1;
+        if i < end && chars[i] == 95 {
+            i += 1;
+            if i == end { return none(); }
+        }
+    }
+    if negative && number != 0 { return some("-" + int_text(number)); }
+    some(int_text(number))
+}
+
+fn _number(list<int> chars, int start, int end) -> option<text> {
+    if chars[start] == 48 && start + 1 < end {
+        let base = match chars[start + 1] { 120 { 16 } 111 { 8 } 98 { 2 } _ { 0 } };
+        if base != 0 { return _whole(chars, start + 2, end, base, false); }
+    }
+    let negative = chars[start] == 45;
+    let first = if negative || chars[start] == 43 { start + 1 } else { start };
+    if first + 3 == end {
+        let word = _piece(chars, first, end);
+        if word == "nan" || word == "inf" { return some("null"); }
+    }
+    let mut i = _digits(chars, first, false)?;
+    if i == end { return _whole(chars, first, end, 10, negative); }
+    if chars[i] == 46 { i = _digits(chars, i + 1, true)?; }
+    if i < end && (chars[i] == 69 || chars[i] == 101) {
+        i += 1;
+        if i < end && (chars[i] == 43 || chars[i] == 45) { i += 1; }
+        i = _digits(chars, i, true)?;
+    }
+    if i != end { return none(); }
+    let raw = text_replace(_piece(chars, start, end), "_", "");
+    let digits = number_text(utf8.parse_f64(raw)?);
+    // JSON uses an explicit sign for positive exponents.
+    if text_contains(digits, "e") && !text_contains(digits, "e-") {
+        return some(text_replace(digits, "e", "e+"));
+    }
+    some(digits)
+}
+
+fn _two(list<int> chars, int start) -> option<int> {
+    if !_digit(_at(chars, start)) || !_digit(_at(chars, start + 1)) { return none(); }
+    some((chars[start] - 48) * 10 + chars[start + 1] - 48)
+}
+
+fn _clock(list<int> chars, int i) -> option<unit> {
+    if _two(chars, i)? > 23 || _at(chars, i + 2) != 58 || _two(chars, i + 3)? > 59 {
+        return none();
+    }
+    some(())
+}
+
+// Preserve optional seconds. Truncate fractions to nanoseconds and trim
+// redundant trailing zeroes, keeping one digit when a dot was present.
+fn _datetime(list<int> chars, int start, int end) -> option<text> {
+    let date = _at(chars, start + 4) == 45;
+    let mut i = start;
+    let mut out = "";
+    if date {
+        if end - start < 10 || chars[start + 7] != 45 { return none(); }
+        let year = 100 * _two(chars, i)? + _two(chars, i + 2)?;
+        _day_number(year, _two(chars, i + 5)?, _two(chars, i + 8)?)?;
+        i += 10;
+        out = _piece(chars, start, i);
+        if i == end { return some(out); }
+        if chars[i] != 84 && chars[i] != 116 && chars[i] != 32 { return none(); }
+        text_append(out, "T");
+        i += 1;
+    }
+    if end - i < 5 { return none(); }
+    _clock(chars, i)?;
+    text_append(out, _piece(chars, i, i + 5));
+    i += 5;
+    if i < end && chars[i] == 58 {
+        if end - i < 3 || _two(chars, i + 1)? > 60 { return none(); }
+        text_append(out, _piece(chars, i, i + 3));
+        i += 3;
+        if i < end && chars[i] == 46 {
+            let dot = i;
+            i += 1;
+            while i < end && _digit(chars[i]) { i += 1; }
+            if dot + 1 == i { return none(); }
+            let mut last = if i > dot + 10 { dot + 10 } else { i };
+            while last > dot + 2 && chars[last - 1] == 48 { last -= 1; }
+            text_append(out, _piece(chars, dot, last));
+        }
+    }
+    if i == end { return some(out); }
+    if !date { return none(); }
+    if end - i == 1 && (chars[i] == 90 || chars[i] == 122) { return some(out + "Z"); }
+    if end - i != 6 || (chars[i] != 43 && chars[i] != 45) { return none(); }
+    _clock(chars, i + 1)?;
+    let zone = _piece(chars, i, end);
+    if zone == "-00:00" { return some(out + "+00:00"); }
+    some(out + zone)
+}
