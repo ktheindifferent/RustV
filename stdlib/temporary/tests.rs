@@ -19,7 +19,7 @@ fn collision_retries_with_fresh_bytes_and_preserves_the_first_file() {
         false,
         || {
             draws += 1;
-            Ok((0, draws))
+            Ok(id::rv_Suffix(0, draws))
         },
         |path| match File::create_new(path) {
             Ok(file) => Ok(Some(Arc::new(file))),
@@ -46,7 +46,7 @@ fn retries_only_collisions_and_stops_when_full() {
         "".into(),
         "".into(),
         true,
-        || Ok((u64::MAX, 0)),
+        || Ok(id::rv_Suffix(u64::MAX, 0)),
         |name| {
             assert_eq!(name, parent.path().join("ffffffffffffffff0000000000000000"));
             attempts += 1;

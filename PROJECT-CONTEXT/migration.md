@@ -209,7 +209,9 @@ Test with `make build/gitbox` and `python3 tests/gitbox_prune.py build/gitbox`.
 rename for staged outputs. Use a hard link only when the exclusive
 rename operation is unavailable. A collision or an unrelated failure
 ends publication. Leave the source guard active after linking.
-SQLite creation and anonymous files still use `tempfile`.
+SQLite creation uses the same guard. Keep the host calls qualified and
+the random pair in a record so the [offline extension](architecture.md#sqlite-packages)
+can use the 0.0.2 compiler. Anonymous files still use `tempfile`.
 
 Run `python3 tests/file_ops.py` after building all three stages and
 [check the package guards](library.md#temporary-files-and-directories).

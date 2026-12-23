@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Native handles for the RustV temporary entry policy.
-#[path = "../modules/entropy.rs"]
+// The 0.0.2 Linux SDK shipped rustix without its rand feature.
+#[cfg_attr(rustv_linux_002, path = "../modules/getentropy.rs")]
+#[cfg_attr(not(rustv_linux_002), path = "../modules/entropy.rs")]
 mod entropy;
 #[path = "../file_identity.rs"]
 mod file_identity;
@@ -16,10 +18,10 @@ use std::{
     sync::Arc,
 };
 
-fn random() -> Result<(u64, u64), String> {
+fn random() -> Result<id::rv_Suffix, String> {
     let mut bytes = [0; 16];
     entropy::fill(&mut bytes).map_err(|e| e.to_string())?;
-    Ok((
+    Ok(id::rv_Suffix(
         u64::from_le_bytes(bytes[..8].try_into().unwrap()),
         u64::from_le_bytes(bytes[8..].try_into().unwrap()),
     ))

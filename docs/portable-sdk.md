@@ -480,7 +480,10 @@ with a copy of that SDK, run
 python3 tools/extend_portable_sdk.py --sdk build/host --package sqlite_store --package gzip --output build/extended
 ```
 
-Use a normal SDK build if your kit lacks the reader's compiled dependencies.
+The extension uses the installed compiler to build the RustV staging
+helper for each 0.0.2 target and records its checksum in `sdk.version`.
+Current kits already include the helper. Use a normal SDK build if your
+kit lacks the reader's compiled dependencies.
 
 To add [Linux clock status](api/clock_metrics.md) and [resource pressure](api/pressure_metrics.md)
 to a 0.0.2 or custom kit with a single precompiled libc and the matching

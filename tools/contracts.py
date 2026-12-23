@@ -43,7 +43,7 @@ FRAGMENTS = {
     "archive": (("use std bytes ", "host fn zeroes("), ("fn _portable(", "fn _short(")),
     "audio": (("fn _interpolate(", "fn play_wav("),),
     "file_identity": (("copy struct Info(", "struct Identity("), ("fn _kind(", "fn identify("),
-                      ("fn matches(", "host fn child("), ("fn _name_piece(", "// Each attempt"),
+                      ("fn matches(", "fn observe("), ("struct Temporary(", "// Each attempt"),
                       ("fn verify(", None)),
     "glob_walk": (("ord struct Entry(", "host fn joined("), ("enum Rule ", None)),
     "wav": (("use std math;", "host fn zeroes("), ("copy struct Info(", "fn _sample("),

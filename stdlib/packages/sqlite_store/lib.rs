@@ -260,7 +260,7 @@ fn run(
                 Err(e) => return Err(e.into()),
             }
         }
-        let staged = tempfile::NamedTempFile::new_in(directory)?;
+        let staged = rustv_temp::NamedFile::new_in(directory)?;
         let receipt = commit(connect(staged.path())?, app, version, schema, changes)?;
         staged.persist_noclobber(path)?;
         Ok(receipt)

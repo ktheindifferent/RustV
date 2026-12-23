@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Keep the original handle alive while checking an entry. A numeric
 // identifier alone can be reused as soon as the last handle is closed.
+// Keep host calls qualified and the random result a record. The
+// 0.0.2 driver can translate this module for an offline SQLite extension.
 use host;
 
 copy struct Info(bool directory, bool regular, bool link, int volume, int low, int high, bool wide);
 struct Identity(host.Handle handle, Info info);
-
-host fn open_entry(path name) -> result<host.Handle>;
-host fn information(host.Handle handle) -> result<Info>;
-
-host fn observe(path name) -> result<Info>;
 
 fn _kind(Info info, bool directory) -> result<Info> {
     let expected = if directory { info.directory } else { info.regular };
@@ -20,9 +17,11 @@ fn _kind(Info info, bool directory) -> result<Info> {
 }
 
 fn identify(host.Handle handle, bool directory) -> result<Identity> {
-    let info = _kind(information(handle)?, directory)?;
+    let info = _kind(host.information(handle)?, directory)?;
     ok(Identity(handle, info))
 }
+
+fn open_entry(path name) -> result<host.Handle> { host.open_entry(name) }
 
 fn capture(path name, bool directory) -> result<Identity> {
     identify(open_entry(name)?, directory)
@@ -43,10 +42,13 @@ fn owned(Identity original, path name) -> bool {
     same
 }
 
-struct Temporary(path name, Identity original);
+fn observe(path name) -> result<Info> { host.observe(name) }
+fn remove_entry(path name, bool directory) -> result<unit> {
+    host.remove_entry(name, directory)
+}
 
-host fn child(path parent, text leaf) -> path;
-host fn remove_entry(path name, bool directory) -> result<unit>;
+struct Temporary(path name, Identity original);
+copy struct Suffix(int hi, int lo);
 
 fn _name_piece(text piece) -> bool {
     !text_contains(piece, "/") && !text_contains(piece, "\\") &&
@@ -56,14 +58,16 @@ fn _name_piece(text piece) -> bool {
 // Each attempt draws a fresh 128-bit suffix. Only an exclusive create
 // can claim a name. Neither a probe nor deleting a collision is safe.
 fn temporary(path parent, text prefix, text suffix, bool directory,
-             mut fn() -> result<(int, int)> random,
+             mut fn() -> result<Suffix> random,
              mut fn(path) -> result<option<host.Handle>> create) -> result<Temporary> {
     if !_name_piece(prefix) || !_name_piece(suffix) {
         return err("expected a temporary name component");
     }
     for attempt in 0..128 {
-        let (hi, lo) = random()?;
-        let name = child(parent, f"{prefix}{hi:016x}{lo:016x}{suffix}");
+        let pair = random()?;
+        let hi = pair.hi;
+        let lo = pair.lo;
+        let name = host.child(parent, f"{prefix}{hi:016x}{lo:016x}{suffix}");
         if let some(handle) = create(name)? {
             // If we cannot identify the entry, leave the path alone.
             let original = identify(handle, directory)?;

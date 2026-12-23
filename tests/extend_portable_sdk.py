@@ -14,7 +14,8 @@ from portable_sdk import ROOT, SUFFIX, check_directory_reader, check_file_metada
 
 
 DEPENDENCIES = {"gzip": "rustv_std", "clock_metrics": "libc", "pressure_metrics": "libc",
-                "directory_reader": "libc", "file_metadata": "rustv_std"}
+                "directory_reader": "libc", "file_metadata": "rustv_std",
+                "sqlite_store": "rusqlite"}
 
 
 def digest(path):
@@ -75,6 +76,11 @@ def exercise(source, work, bindings, sdk_root=None):
         host = next(s.split()[1] for s in lines if s.startswith("host: "))
         expected = file.read_text(encoding="utf-8").splitlines()
         for name in bindings:
+            if (name == "sqlite_store" and
+                    (file.parent / "VERSION").read_text(encoding="utf-8").strip() == "0.0.2"):
+                helper = "stdlib-deps/librustv_temp-002.rlib"
+                assert not (file.parent / helper).exists()
+                expected.append(f"{digest(manifest.parent / helper)}  {helper}")
             rlib = f"packages/lib{name}.rlib"
             expected.append(f"{digest(manifest.parent / rlib)}  {rlib}")
             assert not (file.parent / rlib).exists()
@@ -82,12 +88,25 @@ def exercise(source, work, bindings, sdk_root=None):
         for name in bindings:
             for driver in ("rustv0", "rustv1"):
                 program = work / ("roundtrip.exe" if "-windows-" in target else "roundtrip")
+                source_file = ROOT / f"tests/{name}.rv"
+                if name == "sqlite_store":
+                    guide = (ROOT / "docs/api/sqlite_store.md").read_text(encoding="utf-8")
+                    source_file = work / "counter.rv"
+                    source_file.write_text(guide.split("```rustv\n", 1)[1].split("```", 1)[0],
+                                           encoding="utf-8")
                 subprocess.run([drivers / (driver + SUFFIX), "build", "--sdk-only", *flags, "--target", target,
-                                ROOT / f"tests/{name}.rv", "-o", program], cwd=work, env=env,
+                                source_file, "-o", program], cwd=work, env=env,
                                timeout=180, check=True)
                 check_target(program, target)
                 if host == target:
-                    if name == "directory_reader":
+                    if name == "sqlite_store":
+                        database = work / f"counter-{driver}-{target}.sqlite"
+                        run_counter = [program, database]
+                        assert subprocess.check_output(run_counter, cwd=work, text=True, timeout=20) == "1\n"
+                        before = digest(database)
+                        repeat = subprocess.run(run_counter, cwd=work, timeout=20, capture_output=True)
+                        assert repeat.returncode == 1 and repeat.stderr and digest(database) == before
+                    elif name == "directory_reader":
                         check_directory_reader(program, work)
                     elif name == "file_metadata":
                         check_file_metadata(program, work)
@@ -125,7 +144,7 @@ def exercise(source, work, bindings, sdk_root=None):
     # rustv_std must come from the kit root. Hashed copies in the
     # dependency directory cannot substitute for its public runtime.
     (deps / f"lib{dependency}-one.rlib").touch()
-    if binding in ("pressure_metrics", "directory_reader"):
+    if binding in ("pressure_metrics", "directory_reader", "sqlite_store"):
         run(binding, reject, "exactly one precompiled rustv_std", sdk=damaged)
     (deps / f"lib{dependency}-two.rlib").touch()
     run(binding, reject, f"exactly one precompiled {dependency}", sdk=damaged)

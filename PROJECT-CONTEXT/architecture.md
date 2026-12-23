@@ -564,10 +564,18 @@ Run `python3 tests/sqlite_store.py build/rustv0 build/rustv1` and
 `python3 tests/sqlite_snapshot.py build/rustv0 build/rustv1` with the
 two installed drivers. The store suite independently reads the committed
 files and checks rollback, row counts, concurrency and file preservation.
-The official 0.0.2 Linux x86-64 kit has the dependencies needed to extend
-it offline with both `sqlite_store` and `gzip`. Both drivers passed the
-store and snapshot suites in the extended kit. A custom kit built without
-`sqlite` can lack the precompiled `rusqlite` dependency.
+New databases use the same RustV identity check and exclusive publication
+as other staged files. An existing recovery sidecar still blocks creation.
+
+Current kits reuse the precompiled `rustv_temp` library. For a 0.0.2 kit,
+`tools/extend_portable_sdk.py` translates `core/file_identity.rv` once with
+the installed compiler, builds the helper for each target and records its
+digest. Linux uses `getentropy` because that kit lacks the `rustix` random
+feature. Windows probes the included bindings for a single compatible
+version. A custom kit can lack `rusqlite` or its features. Run
+`python3 tests/extend_portable_sdk.py build/host --package sqlite_store`
+against a kit with the SQLite reader and without the writer. Both drivers
+of the extended 0.0.2 Linux x86-64 kit passed the store and snapshot suites.
 
 ## Lantern
 

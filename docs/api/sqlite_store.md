@@ -31,7 +31,7 @@ Describe one insert, update or delete and the exact direct row count to require.
 
 ### `sqlite_store.create`
 
-Build a new database beside its destination, then publish it without replacing an existing file. Pass a nonempty list of table and index creation statements plus any initial changes. Supply `list<sqlite_store.Change>()` for an empty seed. Use a fresh file name without recovery sidecars.
+Build a new database beside its destination, then publish it without replacing an existing file. RustV checks the staging file against its original open handle before publication. Keep the directory private and stable throughout creation. Pass a nonempty list of table and index creation statements plus any initial changes. Supply `list<sqlite_store.Change>()` for an empty seed. Use a fresh file name without recovery sidecars.
 
 ### `sqlite_store.apply`
 

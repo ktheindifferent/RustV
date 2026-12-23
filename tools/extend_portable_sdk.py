@@ -50,6 +50,43 @@ def library(pack, name):
     raise ValueError(f"need exactly one precompiled {name} library in {pack}")
 
 
+def legacy_temporary(pack, flags, driver, target, work, manifest):
+    """Build the RustV staging helper missing from a 0.0.2 SQLite kit."""
+    generated = work / "file_identity.rs"
+    if not generated.exists():
+        subprocess.run([driver, "emit-sync", ROOT / "core/file_identity.rv", "-o", generated],
+                       check=True)
+    env = dict(os.environ, RUSTV_CORE_DIR=str(work))
+    args = list(flags)
+    args[args.index("--crate-name") + 1] = "rustv_temp"
+    args.append(ROOT / "stdlib/temporary/lib.rs")
+    deps = pack / "stdlib-deps"
+    output = deps / "librustv_temp-002.rlib"
+    if output.exists() or any(deps.glob("librustv_temp-*.rlib")):
+        raise ValueError(f"unexpected staging library in 0.0.2 kit {pack}")
+    if "-windows-" in target:
+        # These kits predate the crate version index. Ask the installed
+        # compiler which Windows binding supplies the required APIs.
+        candidates = []
+        for path in deps.glob("libwindows_sys-*.rlib"):
+            trial = [*args, "--extern", f"windows_sys={path}", "--emit=metadata",
+                     "-o", work / "probe.rmeta"]
+            if not subprocess.run(trial, env=env, capture_output=True).returncode:
+                candidates.append(path)
+        if len(candidates) != 1:
+            raise ValueError(f"need one compatible windows_sys library in {pack}")
+        args.extend(["--extern", f"windows_sys={candidates[0]}"])
+    else:
+        args.extend(["--extern", f"rustix={library(pack, 'rustix')}"])
+        if "-linux-" in target:
+            args.extend(["--cfg", "rustv_linux_002"])
+    subprocess.run([*args, "-o", output], env=env, check=True)
+    with output.open("rb") as file:
+        digest = hashlib.file_digest(file, "sha256").hexdigest()
+    manifest.append(f"{digest}  {output.relative_to(pack).as_posix()}")
+
+
+
 def extend(pack, compiler, identity, packages, driver, work):
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     manifest = pack / "sdk.version"
@@ -80,7 +117,10 @@ def extend(pack, compiler, identity, packages, driver, work):
             if not any(p.is_file() for p in libs.glob("libstd-*.rlib")):
                 raise ValueError(f"missing target standard library in {libs}")
             args.extend(["--sysroot", root])
+        flags = args.copy()
         for dep in dependencies:
+            if dep == "rustv_temp" and name == "sqlite_store" and installed == "0.0.2":
+                legacy_temporary(pack, flags, driver, target, work, lines)
             args.extend(["--extern", f"{dep}={library(pack, dep)}"])
         env = os.environ.copy()
         if name == "file_metadata":
