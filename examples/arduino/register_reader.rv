@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read the big-endian register at pointer zero from an I2C device.
+// Use the device's own documentation to interpret the raw 16 bits.
+host fn serial_begin(int baud);
+host fn serial_text(text message);
+host fn serial_u16(u16 value);
+host fn i2c_begin(int frequency);
+host fn i2c_start(int address, bool reading) -> bool;
+host fn i2c_write(u16 octet) -> bool;
+host fn i2c_read(bool acknowledge) -> u16;
+host fn i2c_stop() -> bool;
+host fn delay_ms(u16 duration);
+
+const ADDRESS = 0x48;
+
+fn restart() {
+    if !i2c_stop() { i2c_begin(100000); }
+}
+
+fn setup() {
+    serial_begin(9600);
+    i2c_begin(100000);
+}
+
+fn cycle() {
+    delay_ms(500u16);
+    if !i2c_start(ADDRESS, false) || !i2c_write(0u16) || !i2c_start(ADDRESS, true) {
+        restart();
+        serial_text("No response\n");
+        return;
+    }
+    let high = i2c_read(true);
+    if high > 255u16 {
+        restart();
+        serial_text("Missing high byte\n");
+        return;
+    }
+    let low = i2c_read(false);
+    restart();
+    if low > 255u16 {
+        serial_text("Missing low byte\n");
+        return;
+    }
+    serial_text("Register 0 = ");
+    serial_u16((high << 8) | low);
+    serial_text("\n");
+}

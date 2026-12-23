@@ -52,6 +52,9 @@ pub mod uuid;
 #[path = "math_values.rs"]
 pub mod math;
 pub mod matrix;
+pub mod arduino;
+pub mod firmware;
+pub mod source;
 pub mod mqtt;
 pub mod wire;
 pub mod devices;

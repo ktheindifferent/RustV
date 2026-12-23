@@ -138,6 +138,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`json` · Parse, query and serialize JSON](api/json.md)
 - [`parquet` · Export typed Parquet files](api/parquet.md)
 - [`regex` · Find and replace patterns](api/regex.md)
+- [`source` · Inspect and edit RustV source](api/source.md)
 - [`sqlite` · Query a read-only database snapshot](api/sqlite.md)
 - [`sqlite_store` · Commit a batch of SQLite changes](api/sqlite_store.md)
 - [`stats` · Summarize measurements and count values](api/stats.md)
@@ -194,6 +195,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 
 ### System integration
 
+- [`arduino` · Compile RustV for Arduino boards](api/arduino.md)
 - [`clock_metrics` · Read Linux clock synchronization](api/clock_metrics.md)
 - [`desktop` · Render and control a desktop form](api/desktop.md)
 - [`devices` · Sample switches, timers and sensors](api/devices.md)
@@ -201,6 +203,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`directory_tree` · Traverse a directory tree](api/directory_tree.md)
 - [`document` · Extract text from documents](api/document.md)
 - [`file_metadata` · Inspect a local file entry](api/file_metadata.md)
+- [`firmware` · Read and write device firmware](api/firmware.md)
 - [`host_metrics` · Read memory and CPU counters](api/host_metrics.md)
 - [`native` · Borrow byte buffers from a host](api/native.md)
 - [`pressure_metrics` · Read Linux pressure and group limits](api/pressure_metrics.md)

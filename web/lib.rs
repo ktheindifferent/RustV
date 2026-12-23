@@ -70,6 +70,12 @@ pub mod json;
 pub mod math;
 #[path = "../stdlib/modules/matrix.rs"]
 pub mod matrix;
+#[path = "../stdlib/modules/arduino.rs"]
+pub mod arduino;
+#[path = "../stdlib/modules/firmware.rs"]
+pub mod firmware;
+#[path = "../stdlib/modules/source.rs"]
+pub mod source;
 #[path = "../stdlib/modules/mqtt.rs"]
 pub mod mqtt;
 #[path = "../stdlib/modules/wire.rs"]

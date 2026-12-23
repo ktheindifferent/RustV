@@ -1,0 +1,557 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Instruction addresses are word indices until final serialization. AVR
+// CALL and JMP split the 17th address bit into bit 0 of the first word.
+fn _imm(int op, int reg, int value) -> int {
+    op | ((value & 240) << 4) | ((reg - 16) << 4) | (value & 15)
+}
+
+fn _ldi(int reg, int value) -> int {
+    _imm(0xe000, reg, value)
+}
+
+fn _rr(int op, int d, int r) -> int {
+    op | (d << 4) | (r & 15) | ((r & 16) << 5)
+}
+
+fn _load(mut list<int> w, int d, int address) -> list<int> {
+    push(w, 0x9000 | (d << 4));
+    push(w, address);
+    w
+}
+
+fn _store(mut list<int> w, int address, int r) -> list<int> {
+    push(w, 0x9200 | (r << 4));
+    push(w, address);
+    w
+}
+
+fn _write(mut list<int> w, int address, int value) -> list<int> {
+    push(w, _ldi(16, value));
+    _store(w, address, 16)
+}
+
+fn _change(mut list<int> w, int address, int clear, int set) -> list<int> {
+    w = _load(w, 16, address);
+    if clear != 0 { push(w, _imm(0x7000, 16, 255 - clear)); }
+    if set != 0 { push(w, _imm(0x6000, 16, set)); }
+    _store(w, address, 16)
+}
+
+fn _bit(mut list<int> w, int address, int index, bool high) -> list<int> {
+    if address < 0x40 {
+        let op = if high { 0x9a00 } else { 0x9800 };
+        push(w, op | ((address - 32) << 3) | index);
+        return w;
+    }
+    let mask = 1 << index;
+    if high { _change(w, address, 0, mask) }
+    else { _change(w, address, mask, 0) }
+}
+
+fn _jump(mut list<int> w, int op, int address) -> list<int> {
+    push(w, op | ((address >> 16) & 1));
+    push(w, address & 65535);
+    w
+}
+
+fn _jump_to(list<int> w, int destination) -> list<int> {
+    _jump(w, JMP, destination)
+}
+
+fn _call_at(list<int> w, int destination) -> list<int> {
+    _jump(w, CALL, destination)
+}
+
+fn _ret(mut list<int> w) -> list<int> {
+    push(w, RET);
+    w
+}
+
+fn _reset(int sp) -> list<int> {
+    [0x94f8, _ldi(16, sp >> 8), 0xbf0e, _ldi(16, sp), 0xbf0d,
+        _rr(0x2400, 1, 1), CALL, 0, CALL, 0, 0xcffd]
+}
+
+fn _send(mut list<int> w, int tx, bytes data) -> list<int> {
+    // Append the three words together. A long string must not clone
+    // the accumulated instruction list per byte.
+    for value in data {
+        push(w, _ldi(24, value));
+        push(w, CALL | ((tx >> 16) & 1));
+        push(w, tx & 65535);
+    }
+    w
+}
+
+fn _patch(mut list<int> w, int at, int address) -> list<int> {
+    w[at] = (w[at] & 0xfffe) | ((address >> 16) & 1);
+    w[at + 1] = address & 65535;
+    w
+}
+
+fn _finish(list<int> w, int at) -> list<int> {
+    let end = list_len(w);
+    _patch(w, at, end)
+}
+
+fn _pair(mut list<int> w, int d, int value) -> list<int> {
+    push(w, _ldi(d, value));
+    push(w, _ldi(d + 1, value >> 8));
+    w
+}
+
+fn _test(int r) -> int {
+    _rr(0x2000, r, r)
+}
+
+fn _branch(bool set, int flag, int offset) -> int {
+    let op = if set { 0xf000 } else { 0xf400 };
+    op | ((offset & 127) << 3) | flag
+}
+
+fn _back(mut list<int> w, bool set, int flag, int start) -> list<int> {
+    let offset = 127 - (list_len(w) - start);
+    push(w, _branch(set, flag, offset));
+    w
+}
+
+fn _skip(mut list<int> w, bool when_true) -> list<int> {
+    push(w, _test(24));
+    push(w, _branch(when_true, 1, 2));
+    _jump(w, 0x940c, 0)
+}
+
+// Values use r25:r24. Binary operators preserve the left operand on
+// the hardware stack, then restore it in r19:r18. r1 stays zero.
+const JMP = 0x940c;
+const CALL = 0x940e;
+const RET = 0x9508;
+const ADD = 0x0c00;
+const ADC = 0x1c00;
+const SUB = 0x1800;
+const SBC = 0x0800;
+const CP = 0x1400;
+const CPC = 0x0400;
+const MUL = 0x9c00;
+
+fn _save(mut list<int> w) -> list<int> {
+    push(w, 0x938f);
+    push(w, 0x939f);
+    w
+}
+
+fn _restore(mut list<int> w) -> list<int> {
+    push(w, 0x913f);
+    push(w, 0x912f);
+    w
+}
+
+fn _multiply(mut list<int> w) -> list<int> {
+    push(w, _rr(MUL, 18, 24));
+    push(w, 0x01b0); // movw r22, r0
+    push(w, _rr(MUL, 19, 24));
+    push(w, _rr(ADD, 23, 0));
+    push(w, _rr(MUL, 18, 25));
+    push(w, _rr(ADD, 23, 0));
+    push(w, _rr(0x2400, 1, 1));
+    push(w, 0x01cb); // movw r24, r22
+    w
+}
+
+// Unsigned restoring division. The partial remainder may need 17 bits.
+// A zero divisor enters a stopped loop with interrupts disabled.
+fn _divide(mut list<int> w, bool remainder) -> list<int> {
+    push(w, 0x9700); // sbiw r24, 0
+    push(w, _branch(false, 1, 1));
+    push(w, 0xcfff);
+    push(w, _ldi(20, 16));
+    w = _pair(w, 22, 0);
+    let start = list_len(w);
+    push(w, _rr(ADD, 18, 18));
+    push(w, _rr(ADC, 19, 19));
+    push(w, _rr(ADC, 22, 22));
+    push(w, _rr(ADC, 23, 23));
+    push(w, _branch(true, 0, 3));
+    push(w, _rr(CP, 22, 24));
+    push(w, _rr(CPC, 23, 25));
+    push(w, _branch(true, 0, 3));
+    push(w, _rr(SUB, 22, 24));
+    push(w, _rr(SBC, 23, 25));
+    push(w, _imm(0x6000, 18, 1));
+    push(w, 0x954a); // dec r20
+    w = _back(w, false, 1, start);
+    push(w, if remainder { 0x01cb } else { 0x01c9 });
+    w
+}
+
+fn _compare(mut list<int> w, text op) -> list<int> {
+    let reverse = op == ">" || op == "<=";
+    let a = if reverse { 24 } else { 18 };
+    let b = if reverse { 18 } else { 24 };
+    push(w, _rr(CP, a, b));
+    push(w, _rr(CPC, a + 1, b + 1));
+    let flag = if op == "==" || op == "!=" { 1 } else { 0 };
+    let set = op == "==" || op == "<" || op == ">";
+    w = _pair(w, 24, 1);
+    push(w, _branch(set, flag, 1));
+    push(w, _ldi(24, 0));
+    w
+}
+
+fn _level(text op) -> int {
+    match op {
+        "||" { 1 }
+        "&&" { 2 }
+        "==" | "!=" | "<" | ">" | "<=" | ">=" { 3 }
+        "|" { 4 }
+        "^" { 5 }
+        "&" { 6 }
+        "<<" | ">>" { 7 }
+        "+" | "-" { 8 }
+        "*" | "/" | "%" { 9 }
+        _ { 0 }
+    }
+}
+
+fn _math(mut list<int> w, text op) -> list<int> {
+    if op == "*" { return _multiply(w); }
+    if op == "/" || op == "%" { return _divide(w, op == "%"); }
+    if _level(op) == 3 { return _compare(w, op); }
+    let low = match op {
+        "+" { ADD }
+        "-" { SUB }
+        "&" { 0x2000 }
+        "|" { 0x2800 }
+        _ { 0x2400 }
+    };
+    let high = if op == "+" { ADC } else if op == "-" { SBC } else { low };
+    push(w, _rr(low, 18, 24));
+    push(w, _rr(high, 19, 25));
+    push(w, 0x01c9);
+    w
+}
+
+fn _shift(mut list<int> w, bool right, int count) -> list<int> {
+    for _ in 0..count {
+        if right {
+            push(w, 0x9596); // lsr r25
+            push(w, 0x9587); // ror r24
+        } else {
+            push(w, _rr(ADD, 24, 24));
+            push(w, _rr(ADC, 25, 25));
+        }
+    }
+    w
+}
+
+fn _pause(mut list<int> w, bool ms) -> list<int> {
+    push(w, 0x9700);
+    push(w, _branch(true, 1, if ms { 6 } else { 14 }));
+    let outer = list_len(w);
+    if ms {
+        w = _pair(w, 30, 3999);
+        push(w, 0x9731); // sbiw Z, 1
+        push(w, _branch(false, 1, 126));
+    } else {
+        for _ in 0..12 { push(w, 0); }
+    }
+    push(w, 0x9701);
+    _back(w, false, 1, outer)
+}
+
+fn _wait(mut list<int> w, int address, int bit, bool high) -> list<int> {
+    w = _load(w, 16, address);
+    let op = if high { 0xff00 } else { 0xfd00 }; // sbrs / sbrc r16
+    push(w, op | bit);
+    push(w, 0xcffc);
+    w
+}
+
+fn _read_bit(mut list<int> w, int address, int bit) -> list<int> {
+    w = _load(w, 16, address);
+    w = _pair(w, 24, 0);
+    push(w, 0xfd00 | bit); // sbrc r16
+    push(w, _ldi(24, 1));
+    w
+}
+
+fn _tx(mut list<int> w) -> list<int> {
+    w = _wait(w, 0xc0, 5, true);
+    w = _store(w, 0xc6, 24);
+    push(w, RET);
+    w
+}
+
+fn _decimal(mut list<int> w, int tx) -> list<int> {
+    push(w, 0x019c); // movw r18, r24
+    push(w, _ldi(17, 0));
+    for place in [10000, 1000, 100, 10, 1] {
+        w = _pair(w, 20, place);
+        push(w, _ldi(24, 48));
+        push(w, _rr(CP, 18, 20));
+        push(w, _rr(CPC, 19, 21));
+        push(w, _branch(true, 0, 4));
+        push(w, _rr(SUB, 18, 20));
+        push(w, _rr(SBC, 19, 21));
+        push(w, 0x9583); // inc r24
+        push(w, 0xcff9);
+        if place != 1 {
+            push(w, _test(17));
+            push(w, _branch(false, 1, 2));
+            push(w, _imm(0x3000, 24, 48));
+            push(w, _branch(true, 1, 3));
+            push(w, _ldi(17, 1));
+        }
+        w = _jump(w, CALL, tx);
+    }
+    push(w, RET);
+    w
+}
+
+fn _adc(mut list<int> w, bool mega, int channel) -> list<int> {
+    if mega {
+        w = _write(w, 0x7b, channel & 8);
+    }
+    w = _write(w, 0x7c, 0x40 | (channel & 7));
+    w = _write(w, 0x7a, 0xc7);
+    w = _wait(w, 0x7a, 6, false);
+    w = _load(w, 24, 0x78);
+    _load(w, 25, 0x79)
+}
+
+fn _disconnect(mut list<int> w, bool mega, int number) -> list<int> {
+    if let some(timer) = _timer(mega, number) {
+        w = _change(w, timer.control, 3 << (timer.shift - 2), 0);
+    }
+    w
+}
+
+// Output compare in fast PWM mode, with exact off and on at both ends.
+// Preserve the other channel's COM bits when sharing a timer.
+fn _pwm(mut list<int> w, int input, int bit, _Pwm timer) -> list<int> {
+    w = _bit(w, input + 1, bit, true);
+    let mask = 3 << (timer.shift - 2);
+    w = _change(w, timer.control, mask, 0);
+    push(w, 0x9700);
+    push(w, _branch(false, 1, 2));
+    let low = list_len(w);
+    w = _jump(w, JMP, 0);
+    w = _pair(w, 18, 255);
+    push(w, _rr(CP, 24, 18));
+    push(w, _rr(CPC, 25, 19));
+    push(w, _branch(false, 0, 2));
+    let mid = list_len(w);
+    w = _jump(w, JMP, 0);
+    w = _bit(w, input + 2, bit, true);
+    let high_end = list_len(w);
+    w = _jump(w, JMP, 0);
+    w = _finish(w, mid);
+    w = _finish(w, low);
+    w = _bit(w, input + 2, bit, false);
+    push(w, _test(24));
+    push(w, _branch(false, 1, 2));
+    let low_end = list_len(w);
+    w = _jump(w, JMP, 0);
+    if timer.wide { w = _store(w, timer.compare + 1, 1); }
+    w = _store(w, timer.compare, 24);
+    let mode = if timer.wide { 1 } else { 3 };
+    let prescale = if timer.wide { 11 } else if timer.control == 0xb0 { 4 } else { 3 };
+    w = _change(w, timer.control, 3, mode | (1 << (timer.shift - 1)));
+    w = _write(w, timer.control + 1, prescale);
+    w = _finish(w, low_end);
+    _finish(w, high_end)
+}
+
+// Peripheral polling has a timeout path. Status tests use r16 and the
+// retry count uses Z. The pending byte in r24 survives both checks.
+fn _timed(mut list<int> w, int address, int bit, bool high) -> (list<int>, int) {
+    w = _pair(w, 30, 65535);
+    let start = list_len(w);
+    w = _load(w, 16, address);
+    let skip = if high { 0xfd00 } else { 0xff00 };
+    push(w, skip | bit);
+    push(w, 0xc004);
+    push(w, 0x9731);
+    w = _back(w, false, 1, start);
+    let failure = list_len(w);
+    w = _jump(w, JMP, 0);
+    (w, failure)
+}
+
+fn _recover(mut list<int> w, list<int> errors, int sentinel) -> list<int> {
+    let end = list_len(w);
+    w = _jump(w, JMP, 0);
+    for offset in errors { w = _finish(w, offset); }
+    w = _pair(w, 24, sentinel);
+    _finish(w, end)
+}
+
+fn _spi_rate(int frequency) -> option<(int, int)> {
+    match frequency {
+        8000000 { some((0, 1)) }
+        4000000 { some((0, 0)) }
+        2000000 { some((1, 1)) }
+        1000000 { some((1, 0)) }
+        500000 { some((2, 1)) }
+        250000 { some((2, 0)) }
+        125000 { some((3, 0)) }
+        _ { none() }
+    }
+}
+
+fn _spi_begin(mut list<int> w, bool mega, (int, int) rate, int mode) -> list<int> {
+    let ss = if mega { 0 } else { 2 };
+    let clock = if mega { 1 } else { 5 };
+    let mosi = if mega { 2 } else { 3 };
+    let miso = if mega { 3 } else { 4 };
+    if !mega {
+        w = _disconnect(w, mega, 10);
+        w = _disconnect(w, mega, 11);
+    }
+    w = _bit(w, 0x25, ss, true);
+    w = _bit(w, 0x25, clock, mode >= 2);
+    w = _change(w, 0x24, 1 << miso, (1 << ss) | (1 << clock) | (1 << mosi));
+    w = _write(w, 0x4d, rate.1);
+    _write(w, 0x4c, 0x50 | (mode << 2) | rate.0)
+}
+
+fn _spi_transfer(mut list<int> w) -> list<int> {
+    w = _store(w, 0x4e, 24);
+    let (waited, failure) = _timed(w, 0x4d, 7, true);
+    w = _load(waited, 24, 0x4e);
+    push(w, _ldi(25, 0));
+    _recover(w, [failure], 65535)
+}
+
+fn _status(mut list<int> w, int a, int b) -> (list<int>, int) {
+    w = _load(w, 16, 0xb9);
+    push(w, _imm(0x7000, 16, 0xf8));
+    if a != b {
+        push(w, _imm(0x3000, 16, a));
+        push(w, _branch(true, 1, 4));
+    }
+    push(w, _imm(0x3000, 16, b));
+    push(w, _branch(true, 1, 2));
+    let error = list_len(w);
+    w = _jump(w, JMP, 0);
+    (w, error)
+}
+
+fn _i2c_start(mut list<int> w, int address) -> list<int> {
+    w = _write(w, 0xbc, 0xa4); // TWINT | TWSTA | TWEN
+    let (started, timeout) = _timed(w, 0xbc, 7, true);
+    let (ready, busy) = _status(started, 8, 0x10); // START or repeated START
+    w = ready;
+    push(w, _imm(0x6000, 24, address << 1));
+    w = _store(w, 0xbb, 24);
+    w = _write(w, 0xbc, 0x84);
+    let (sent, stalled) = _timed(w, 0xbc, 7, true);
+    let (ack, nack) = _status(sent, 0x18, 0x40); // SLA+W or SLA+R acknowledged
+    w = _pair(ack, 24, 1);
+    _recover(w, [timeout, busy, stalled, nack], 0)
+}
+
+fn _i2c_write(mut list<int> w) -> list<int> {
+    w = _store(w, 0xbb, 24);
+    w = _write(w, 0xbc, 0x84);
+    let (sent, timeout) = _timed(w, 0xbc, 7, true);
+    let (ack, nack) = _status(sent, 0x28, 0x28);
+    w = _pair(ack, 24, 1);
+    _recover(w, [timeout, nack], 0)
+}
+
+fn _i2c_read(mut list<int> w) -> list<int> {
+    push(w, _ldi(16, 0x84));
+    push(w, 0xfd80); // sbrc r24, 0
+    push(w, _ldi(16, 0xc4));
+    w = _store(w, 0xbc, 16);
+    let (received, timeout) = _timed(w, 0xbc, 7, true);
+    let (ready, failed) = _status(received, 0x50, 0x58);
+    w = _load(ready, 24, 0xbb);
+    push(w, _ldi(25, 0));
+    _recover(w, [timeout, failed], 65535)
+}
+
+fn _i2c_stop(mut list<int> w) -> list<int> {
+    w = _write(w, 0xbc, 0x94);
+    let (stopped, timeout) = _timed(w, 0xbc, 4, false);
+    w = _pair(stopped, 24, 1);
+    _recover(w, [timeout], 0)
+}
+
+// Read before writing to avoid unnecessary erase cycles. Interrupts stay
+// disabled. The second SBI is inside the four-cycle write-enable window.
+fn _eeprom(mut list<int> w, int address, bool update) -> list<int> {
+    w = _wait(w, 0x3f, 1, false);
+    w = _write(w, 0x42, address >> 8);
+    w = _write(w, 0x41, address);
+    w = _bit(w, 0x3f, 0, true);
+    if !update {
+        w = _load(w, 24, 0x40);
+        push(w, _ldi(25, 0));
+        return w;
+    }
+    w = _load(w, 16, 0x40);
+    push(w, _rr(CP, 16, 24));
+    push(w, _branch(false, 1, 2));
+    let same = list_len(w);
+    w = _jump(w, JMP, 0);
+    w = _store(w, 0x40, 24);
+    w = _bit(w, 0x3f, 2, true);
+    w = _bit(w, 0x3f, 1, true);
+    w = _wait(w, 0x3f, 1, false);
+    _finish(w, same)
+}
+
+// Timer control A, low compare register, compare output bit and timer width.
+copy struct _Pwm(int control, int compare, int shift, bool wide);
+
+fn _timer(bool mega, int pin) -> option<_Pwm> {
+    if mega {
+        return match pin {
+            2 { some(_Pwm(0x90, 0x9a, 6, true)) }
+            3 { some(_Pwm(0x90, 0x9c, 4, true)) }
+            4 { some(_Pwm(0x44, 0x48, 6, false)) }
+            5 { some(_Pwm(0x90, 0x98, 8, true)) }
+            6 { some(_Pwm(0xa0, 0xa8, 8, true)) }
+            7 { some(_Pwm(0xa0, 0xaa, 6, true)) }
+            8 { some(_Pwm(0xa0, 0xac, 4, true)) }
+            9 { some(_Pwm(0xb0, 0xb4, 6, false)) }
+            10 { some(_Pwm(0xb0, 0xb3, 8, false)) }
+            11 { some(_Pwm(0x80, 0x88, 8, true)) }
+            12 { some(_Pwm(0x80, 0x8a, 6, true)) }
+            13 { some(_Pwm(0x44, 0x47, 8, false)) }
+            44 { some(_Pwm(0x120, 0x12c, 4, true)) }
+            45 { some(_Pwm(0x120, 0x12a, 6, true)) }
+            46 { some(_Pwm(0x120, 0x128, 8, true)) }
+            _ { none() }
+        };
+    }
+    match pin {
+        3 { some(_Pwm(0xb0, 0xb4, 6, false)) }
+        5 { some(_Pwm(0x44, 0x48, 6, false)) }
+        6 { some(_Pwm(0x44, 0x47, 8, false)) }
+        9 { some(_Pwm(0x80, 0x88, 8, true)) }
+        10 { some(_Pwm(0x80, 0x8a, 6, true)) }
+        11 { some(_Pwm(0xb0, 0xb3, 8, false)) }
+        _ { none() }
+    }
+}
+
+
+fn _drive(mut list<int> w, int address, int bit) -> list<int> {
+    w = _skip(w, false);
+    let low = list_len(w) - 2;
+    w = _bit(w, address, bit, true);
+    let end = list_len(w);
+    w = _jump(w, JMP, 0);
+    w = _finish(w, low);
+    w = _bit(w, address, bit, false);
+    _finish(w, end)
+}
+
+
+fn _store_value(mut list<int> w, int slot) -> list<int> {
+    w = _store(w, slot, 24);
+    _store(w, slot + 1, 25)
+}

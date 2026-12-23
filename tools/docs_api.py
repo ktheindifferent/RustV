@@ -117,13 +117,13 @@ def module_sources(source, directory):
         yield with_includes(path.read_text(), directory), selected
 
 
-RUSTV_MODULES = ("algorithms", "archive", "audio", "binary", "bytes", "cli", "collections", "color", "csv", "devices", "docopt", "editing", "encoding", "forms", "geo", "glob", "graph", "grid", "history", "html", "http", "ids", "io", "iter", "layout", "math", "matrix", "mqtt", "music", "navigation", "neural", "numeric", "option", "parallel", "pcm", "qr", "random", "ranges", "regex", "resample", "result", "seq", "stats", "streams", "task", "tensor", "terminal", "test", "time", "toml", "text", "tween", "ui", "unicode", "url", "uuid", "wav", "webapp", "wire", "xml")
+RUSTV_MODULES = ("algorithms", "archive", "arduino", "audio", "binary", "bytes", "cli", "collections", "color", "csv", "devices", "docopt", "editing", "encoding", "firmware", "forms", "geo", "glob", "graph", "grid", "history", "html", "http", "ids", "io", "iter", "layout", "math", "matrix", "mqtt", "music", "navigation", "neural", "numeric", "option", "parallel", "pcm", "qr", "random", "ranges", "regex", "resample", "result", "seq", "source", "stats", "streams", "task", "tensor", "terminal", "test", "time", "toml", "text", "tween", "ui", "unicode", "url", "uuid", "wav", "webapp", "wire", "xml")
 
 
 # These RustV records replace read-only host results. Keep their fields
 # in the editor without exporting unchecked positional constructors.
 READ_ONLY = {"bytes": ("SplitPair", "AsciiRun", "AsciiRuns"), "cli": ("Diagnostic",), "csv": ("Dialect",),
-             "color": ("Components", "Named", "Iteration", "Palette"), "navigation": ("Route",), "forms": ("Field", "Issue",), "layout": ("Scroll", "Row",), "ui": ("Control", "Event", "Line",), "webapp": ("Match", "ByteRange",), "devices": ("Poll", "Press", "Rotation", "Summary",), "wire": ("Batch",), "mqtt": ("Packet", "Batch", "Step",), "neural": ("Gradient",), "seq": ("Partition",),
+             "color": ("Components", "Named", "Iteration", "Palette"), "navigation": ("Route",), "forms": ("Field", "Issue",), "layout": ("Scroll", "Row",), "ui": ("Control", "Event", "Line",), "webapp": ("Match", "ByteRange",), "devices": ("Poll", "Press", "Rotation", "Summary",), "wire": ("Batch",), "mqtt": ("Packet", "Batch", "Step",), "source": ("Token", "Section",), "firmware": ("Uf2",), "arduino": ("Profile", "Pin", "Serial", "Program",), "neural": ("Gradient",), "seq": ("Partition",),
              "terminal": ("Colors", "Size"), "text": ("SplitPair",),
              "url": ("Ip",), "uuid": ("Timestamp",), "wav": ("Info",), "xml": ("Item",)}
 

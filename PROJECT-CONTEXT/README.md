@@ -8,6 +8,7 @@ Read the files relevant to your change and keep them current as part of that cha
 | [Architecture](architecture.md) | Compiler stages, native and browser behavior, standard library and Lantern |
 | [RustV migration](migration.md) | Compiler bootstrap, remaining dependencies and RustV replacements |
 | [Standard library](library.md) | Native and browser APIs, documentation conventions, tasks and channels |
+| [Board development](bare-metal.md) | RustV source tools, AVR firmware, memory images and emulator checks |
 | [Application libraries](application-libraries.md) | Tensors, dense models, game navigation, panels and sensor protocols |
 | [Lantern](lantern.md) | Shared game helpers, scene timing, motion, backend registration and replay tests |
 | [Projects and CLI](projects.md) | Source selection, manifests, CLI names and project tests |

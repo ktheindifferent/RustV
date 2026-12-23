@@ -4,6 +4,8 @@ Use `std mqtt` to build [MQTT 3.1.1](https://docs.oasis-open.org/mqtt/mqtt/v3.1.
 
 To run the node, start a test broker on a local port with anonymous access. Run `build/rustv1 run examples/iot/sensor_node.rv -- 1883` from the checkout, replacing `1883` with the port. The node uses only `127.0.0.1`, subscribes to `rustv/demo/probe/light` and publishes three simulated ADC readings. The output shows one reading per delivery level.
 
+To use the [Arduino light probe](../boards.md#send-a-probe-capture-to-a-broker), pass a capture after the port or use `-` for a stream on standard input. The node collects fifteen good SLIP frames from the first 4096 bytes before connecting. It skips oversized frames, damaged checksums and values outside the ten-bit ADC range. A stream with too few valid readings fails before publication.
+
 ## Build a publication
 
 A topic names the data. A filter can select several topics. Quality of service 0 sends once without waiting, 1 expects an acknowledgement and allows duplicate delivery, and 2 uses a four-packet exchange to deliver once within a session.

@@ -430,6 +430,54 @@ An in-memory MQTT 3.1.1 session. Keep its snapshots private because they can hol
 
 Use `mqtt.Client client` for the next operation. Send `list<bytes> writes` in order. Consume `list<mqtt.Message> deliveries`, `int issued` for a new outgoing request and `int completed` for a completed request. Zero means no identifier.
 
+### `source.Kind`
+
+`Name`, `Integer`, `Real`, `Quoted` or `Symbol`. The numeric variants describe a candidate spelling before range checking.
+
+### `source.Token`
+
+Read `source.Kind kind`, `text word`, `int start`, `int end`, `int line` and `int column`. The byte range is half open. Locations start at one.
+
+### `source.Section`
+
+Read `int first` and `int end`. These are token indices with an exclusive end.
+
+### `source.Change`
+
+`int start` and `int end` select a byte range. `text replacement` supplies the new text.
+
+### `firmware.Region`
+
+`int address` selects the first byte. `bytes data` contains the consecutive payload.
+
+### `firmware.Memory`
+
+A checked collection of disjoint address ranges, optionally with a start address. Inspect with `firmware.regions`, `firmware.entry` and `firmware.size`.
+
+### `firmware.Uf2`
+
+Read `firmware.Memory image` and `option<int> family` after decoding a UF2 file.
+
+### `arduino.Board`
+
+`Uno`, `Nano`, `Duemilanove168` and `Mega2560` select classic 16 MHz AVR boards.
+
+### `arduino.Profile`
+
+Read `text chip`, `int clock_hz`, `int flash`, `int ram`, `int eeprom`, `int digital` and `int analog`. Capacities are in bytes and pin counts include digital aliases for analog pins.
+
+### `arduino.Pin`
+
+Read `int input` for the PIN register's data-space address, `int bit` for its bit number and `bool pwm` for timer support.
+
+### `arduino.Serial`
+
+Read `int divider` for the UART baud register, `bool double_speed` for the U2X bit and `int actual` for the rounded baud rate.
+
+### `arduino.Program`
+
+Read `arduino.Board target`, `bytes flash`, `int static_ram` and `int stack`. The stack estimate includes return addresses and saved expression values.
+
 ### `neural.Network`
 
 A [dense predictor](api/neural.md) with validated widths, activation and finite parameters. Use `neural.initialize`, `neural.from_parameters` or `neural.decode`.

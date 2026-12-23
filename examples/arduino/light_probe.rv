@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A0 is the light sensor. D5 carries the inverse PWM level. D2 selects
+// the input at startup. Hold it low for a repeatable fifteen-sample trace.
+host fn pin_input(int pin, bool pullup);
+host fn digital_read(int pin) -> bool;
+host fn analog_read(int channel) -> u16;
+host fn analog_write(int pin, u16 duty);
+host fn delay_ms(u16 duration);
+host fn serial_begin(int baud);
+host fn serial_put(u16 octet);
+
+const INPUT = 0;
+const MODE = 2;
+const LAMP = 5;
+
+fn checksum(u16 previous, u16 octet) -> u16 {
+    let mut crc = previous ^ (octet << 8);
+    let mut bit = 0u16;
+    while bit < 8u16 {
+        if crc & 32768u16 == 0u16 {
+            crc = crc << 1;
+        } else {
+            crc = (crc << 1) ^ 0x1021u16;
+        }
+        bit += 1u16;
+    }
+    crc
+}
+
+fn escape(u16 octet) {
+    if octet == 192u16 {
+        serial_put(219u16);
+        serial_put(220u16);
+        return;
+    }
+    if octet == 219u16 {
+        serial_put(219u16);
+        serial_put(221u16);
+        return;
+    }
+    serial_put(octet);
+}
+
+// Little-endian ADC reading followed by a big-endian CRC-16, then END.
+// The SDK's wire.decoder(wire.Format::Slip, 2, true) reads this stream.
+fn sample(u16 value) {
+    let low = value & 255u16;
+    let high = value >> 8;
+    let crc = checksum(checksum(65535u16, low), high);
+    escape(low);
+    escape(high);
+    escape(crc >> 8);
+    escape(crc & 255u16);
+    serial_put(192u16);
+    analog_write(LAMP, 255u16 - (value >> 2));
+}
+
+fn setup() {
+    serial_begin(115200);
+    pin_input(MODE, true);
+    delay_ms(2u16);
+    if !digital_read(MODE) {
+        sample(111u16);
+        sample(115u16);
+        sample(192u16);
+        sample(110u16);
+        sample(113u16);
+        sample(475u16);
+        sample(509u16);
+        sample(510u16);
+        sample(512u16);
+        sample(514u16);
+        sample(911u16);
+        sample(0u16);
+        sample(913u16);
+        sample(915u16);
+        sample(918u16);
+        loop { delay_ms(1000u16); }
+    }
+}
+
+fn cycle() {
+    sample(analog_read(INPUT));
+    delay_ms(100u16);
+}

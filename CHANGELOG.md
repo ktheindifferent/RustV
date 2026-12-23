@@ -8,6 +8,10 @@
 
 ### Added
 
+- [Arduino](docs/api/arduino.md) compiles a RustV subset for four AVR board profiles. `make compiler-arduino` builds a file-only compiler. [Firmware tools](docs/api/firmware.md) read and write Intel HEX and UF2 and plan partial flash updates. The [sensor node](examples/iot/sensor_node.rv) accepts SLIP captures or a binary stream. SDK examples include the Arduino programs, sensor node and Horizon Press.
+
+- [Source tools](docs/api/source.md) expose the compiler's scanner, literal conversion, delimiter matching and UTF-8 edits to RustV programs.
+
 - [Device controls](docs/api/devices.md) handle wrapping timers, switches, encoders and calibrated sensor readings. [Serial framing](docs/api/wire.md) adds COBS, SLIP and CRC-16. Synchronous modules gain [encoding conversions](docs/api/encoding.md) for UTF-8, UTF-16, integers, Base64 and hex. The [MQTT 3.1.1 client](docs/api/mqtt.md) supports all three delivery levels, keepalive and in-memory session replay. A [sensor node](examples/iot/sensor_node.rv) combines them over loopback TCP.
 
 - [Web applications](docs/api/webapp.md) can route requests, bind form data and negotiate content. [HTML](docs/api/html.md) renders pages from the same field definitions as Lantern. The [HTTP server](docs/api/http.md#dispatch-a-request) adds JSON, forms, conditional responses and byte ranges. Try [Horizon Press](examples/web/horizon_press.rv) to design a print in a browser and retrieve the proof as PNG or JSON.

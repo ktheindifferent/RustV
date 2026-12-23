@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std arduino as a;
+use std bytes as buf;
+use std encoding;
+use std text;
+
+fn test_arduino_pins() -> result<unit> {
+    for board in [a.Board::Uno, a.Board::Nano, a.Board::Duemilanove168, a.Board::Mega2560] {
+        let p = a.profile(board);
+        let mut ports = set<int>();
+        let mut pwm = 0;
+        for i in 0..p.digital {
+            let pin = a.pin(board, i)?;
+            let id = 8 * pin.input + pin.bit;
+            if pin.bit >= 8 || set_contains(ports, id) {
+                return err("duplicate port bit");
+            }
+            if pin.pwm { pwm += 1; }
+            set_insert(ports, id);
+        }
+        if pwm != (if board == a.Board::Mega2560 { 15 } else { 6 }) ||
+            is_ok(a.pin(board, p.digital)) || is_ok(a.pin(board, ~0)) {
+            return err("pin capabilities");
+        }
+        let uart = a.serial(board, 115200)?;
+        let slow = a.serial(board, 9600)?;
+        if uart.divider != 16 || !uart.double_speed || uart.actual != 117647 ||
+            slow.divider != 103 || slow.double_speed || slow.actual != 9615 ||
+            is_ok(a.serial(board, 0)) || is_ok(a.serial(board, 1)) ||
+            is_ok(a.serial(board, 1500000)) || is_ok(a.serial(board, ~0)) {
+            return err("baud divisor");
+        }
+    }
+    let led = a.pin(a.Board::Uno, 13)?;
+    let other = a.pin(a.Board::Mega2560, 45)?;
+    if led.input != 0x23 || led.bit != 5 || led.pwm ||
+        other.input != 0x109 || other.bit != 4 || !other.pwm ||
+        a.profile(a.Board::Nano).analog != 8 || a.profile(a.Board::Duemilanove168).ram != 1024 {
+        return err("pin mapping");
+    }
+    ok(())
+}
+
+fn test_arduino_reset_and_stack() -> result<unit> {
+    let empty = a.compile(a.Board::Uno, "fn setup() {} fn cycle() {}")?;
+    if empty.flash != hex"f89408e00ebf0fef0dbf11240e940b000e940c00fdcf08950895" ||
+        empty.target != a.Board::Uno || empty.static_ram != 0 || empty.stack != 2 {
+        return err("reset and call targets");
+    }
+    let code = "host fn pin_output(int n); host fn digital_write(int p, bool on);" +
+        "const LED = 13; fn setup() { pin_output(LED); } fn cycle() { digital_write(LED,true); }";
+    let uno = a.compile(a.Board::Uno, code)?;
+    let mega = a.compile(a.Board::Mega2560, code)?;
+    if uno.flash[22..24] != hex"259a" || mega.flash[22..24] == hex"259a" ||
+        mega.stack != 3 || mega.flash[2..4] != hex"01e2" {
+        return err("stack pointer and port initialization");
+    }
+    let calls = "fn add(u16 x, u16 y) -> u16 { x + y } " +
+        "fn twice(u16 n) -> u16 { add(n,n) } fn setup() {} " +
+        "fn cycle() { let total = add(2u16, twice(600u16)); }";
+    let result = a.compile(a.Board::Uno, calls)?;
+    if result.stack != 10 || result.static_ram != 8 {
+        return err(f"nested argument peak {result.stack} and storage {result.static_ram}");
+    }
+    ok(())
+}
+
+fn test_arduino_diagnostics() -> result<unit> {
+    for bad in ["", "fn setup() {}", "fn setup() {} fn cycle(bool a) {}",
+        "fn setup() {} fn cycle() {} fn cycle() {}",
+        "host fn typo();", "host fn serial_begin(bool a);", "const n: u16 = 3;",
+        "fn rec() { rec(); } fn setup(){} fn cycle(){}",
+        "fn bad() -> u16 { if true { return 1u16; } } fn setup(){} fn cycle(){}",
+        "fn setup(){ let n = 1u16; n = 2u16; } fn cycle(){}"] {
+        if is_ok(a.compile(a.Board::Uno, bad)) { return err(f"accepted {bad}"); }
+    }
+    let header = "host fn digital_write(int pin, bool on); host fn analog_read(int ch) -> u16;" +
+        "host fn analog_write(int pin, u16 level); host fn pin_input(int n, bool pullup);" +
+        "host fn serial_begin(int baud); host fn serial_text(text msg); " +
+        "fn setup() {} fn cycle() {\n  ";
+    for statement in ["digital_write(20, true);", "digital_write(1, 1u16);", "pin_input(1);",
+        "analog_write(13, 1u16);", "serial_begin(1);", "analog_read(6);", "serial_text(2u16);",
+        "let x = 65536u16;", "let x = 2;", "let x = 1u16 << 16;", "if 1u16 {}",
+        "if true { let x = false; } if x {}", "let x = true && 0u16;", "let x = 1u16 + ;",
+        "let x = 1u16; let x = false;", "let n = 2u16; digital_write(n,true);",
+        "break;", "continue;", "return 1u16;", "cycle();", "let x = !!1u16;"] {
+        let result = a.compile(a.Board::Uno, header + statement + "}");
+        let err(message) = result else { return err(f"accepted {statement}"); };
+        if !text.starts_with(message, "2:") { return err(f"missing line number for {statement}"); }
+    }
+    let deep = "let n = " + text.repeat("(", 44) + "1u16" + text.repeat(")", 44) + ";";
+    if is_ok(a.compile(a.Board::Uno, header + deep + "}")) { return err("expression limit"); }
+    ok(())
+}
+
+fn test_arduino_flash_and_ram() -> result<unit> {
+    let header = "host fn serial_text(text s); fn setup() { serial_text(\"";
+    let program = header + text.repeat("Z", 22000) + "\"); } fn cycle() {}";
+    if is_ok(a.compile(a.Board::Uno, program)) || is_ok(a.compile(a.Board::Mega2560,
+        header + text.repeat("Z", 43000) + "\"); } fn cycle() {}")) {
+        return err("crossed bootloader boundary");
+    }
+    let mega = a.compile(a.Board::Mega2560, program)?;
+    let low = option_ok_or(encoding.read_uint_le(mega.flash, 18, 2), "CALL address")?;
+    if mega.flash[16..18] != hex"0f94" || (65536 + low) * 2 + 2 != buf.len(mega.flash) {
+        return err("17-bit CALL target");
+    }
+    let mut code = "fn setup() {";
+    for i in 0..511 { text_append(code, f"let v{i} = 1u16; "); }
+    let limit = a.compile(a.Board::Duemilanove168, code + "} fn cycle(){}")?;
+    if limit.static_ram + limit.stack != 1024 ||
+        is_ok(a.compile(a.Board::Duemilanove168, code + "let last = true; } fn cycle(){}")) {
+        return err("static and stack storage overlap");
+    }
+    ok(())
+}
+
+fn test_arduino_bus_checks() -> result<unit> {
+    let header = "host fn spi_begin(int freq, int mode); host fn spi_transfer(u16 n) -> u16;" +
+        "host fn i2c_begin(int freq); host fn i2c_start(int addr, bool read) -> bool;" +
+        "host fn i2c_read(bool ack) -> u16; host fn i2c_write(u16 n) -> bool;" +
+        "host fn i2c_stop() -> bool; host fn eeprom_read(int address) -> u16;" +
+        "host fn eeprom_update(int address, u16 n); fn setup() {} fn cycle() { ";
+    for bad in ["spi_begin(3000,0);", "spi_begin(250000,4);", "i2c_begin(500000);",
+        "i2c_start(127, true);", "i2c_start(1,false);", "eeprom_read(1024);",
+        "eeprom_update(65535,0u16);", "i2c_write(true);"] {
+        if is_ok(a.compile(a.Board::Uno, header + bad + "}")) {
+            return err(f"invalid peripheral request {bad}");
+        }
+    }
+    let code = header + "spi_begin(4000000,3); let byte = spi_transfer(42u16);" +
+        "i2c_begin(400000); if i2c_start(72,false) && i2c_write(1u16) {" +
+        "if i2c_start(72,true) { let value = i2c_read(false); eeprom_update(1023,value); }" +
+        "} i2c_stop(); let saved = eeprom_read(1023); }";
+    let program = a.compile(a.Board::Uno, code)?;
+    if program.static_ram != 6 || is_ok(a.compile(a.Board::Duemilanove168, code)) ||
+        !buf.contains_window(program.flash, 4, hex"fa9af99a") {
+        return err("peripheral storage and EEPROM write sequence");
+    }
+    ok(())
+}
+
+fn test_arduino_sampling() -> result<unit> {
+    let code = "host fn analog_read(int channel) -> u16; host fn analog_write(int pin,u16 duty);" +
+        "host fn delay_us(u16 n); host fn delay_ms(u16 n); host fn serial_ready() -> bool;" +
+        "host fn serial_get() -> u16; host fn serial_put(u16 data); host fn serial_begin(int rate);" +
+        "host fn serial_u16(u16 n); const PIN = 45; fn setup() { serial_begin(9600); } " +
+        "fn cycle() { let adc = analog_read(15); analog_write(PIN, adc >> 2); " +
+        "if serial_ready() { serial_put(serial_get()); } serial_u16(adc); " +
+        "let mut i = 0u16; while i < 5u16 { i += 1u16; if i == 2u16 { continue; } " +
+        "if i == 4u16 { break; } delay_us(i); } delay_ms(1u16); }";
+    let output = a.compile(a.Board::Mega2560, code)?;
+    if output.static_ram != 4 || output.stack != 9 ||
+        is_ok(a.compile(a.Board::Uno, code)) || buf.len(output.flash) == 0 {
+        return err("sampling program resources");
+    }
+    ok(())
+}

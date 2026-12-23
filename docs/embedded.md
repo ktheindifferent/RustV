@@ -488,12 +488,12 @@ Synchronous code supports value operations, records, enums, lists, sets, maps, s
 | --- | --- |
 | Parse an IP address or encode and decode a path segment | [url](api/url.md) (`ip`, `Ip`, `segment` and `decode_segment`) |
 | Convert UTF-16 code units, lengths and offsets | [unicode conversions](api/unicode.md#convert-utf-16-positions) |
-| Work with text and bytes | [binary](api/binary.md), [bytes](api/bytes.md), [editing](api/editing.md), [text](api/text.md) |
+| Work with text and bytes | [binary](api/binary.md), [bytes](api/bytes.md), [editing](api/editing.md), [source](api/source.md), [text](api/text.md) |
 | Organize values and iterate | [algorithms](api/algorithms.md), [collections](api/collections.md), [graph](api/graph.md), [grid](api/grid.md), [navigation](api/navigation.md), [history](api/history.md), [iter](api/iter.md), [ranges](api/ranges.md), [seq](api/seq.md) |
 | Handle optional values and errors | [error](api/error.md), [option](api/option.md), [result](api/result.md) |
 | Compute and analyze | [geo](api/geo.md), [math](api/math.md), [matrix](api/matrix.md), [neural](api/neural.md), [numeric](api/numeric.md), [tensor](api/tensor.md), [seeded random draws and noise](api/random.md#replay-any-turn), [numerical statistics](api/stats.md#measure-variation-in-a-moving-window) |
 | Convert UTF-8, UTF-16, integers, hex and Base64 | [encoding](api/encoding.md) (conversions only) |
-| Process sensor readings and IoT data | [devices](api/devices.md), [wire](api/wire.md), [mqtt](api/mqtt.md) |
+| Compile firmware and process sensor readings | [arduino](api/arduino.md), [firmware](api/firmware.md), [devices](api/devices.md), [wire](api/wire.md), [mqtt](api/mqtt.md) |
 | Build forms, panels and web pages | [forms](api/forms.md), [layout](api/layout.md), [ui](api/ui.md), [html](api/html.md), [webapp](api/webapp.md) |
 | Generate sound and motion | [music](api/music.md), [pcm](api/pcm.md), [resample](api/resample.md), [tween](api/tween.md) and the portable Lantern vector library |
 

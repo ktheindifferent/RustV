@@ -58,8 +58,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("file_time", calendar, "emit-sync")
     for name in ("file_identity", "tree_walk"):
         translate(name, [ROOT / "core" / (name + ".rv")], "emit-sync")
-    for name in ("algorithms", "binary", "cli", "collections", "csv_file", "cuid", "devices", "docopt", "editing", "encoding", "forms", "geo", "glob", "graph", "grid", "history", "html", "ids", "io", "iter", "layout", "math", "matrix", "mqtt", "music", "navigation", "neural", "numeric", "object_id", "option", "parallel", "pcm", "random", "random_native", "ranges",
-                 "regex", "resample", "result", "seq", "stats", "stats_table", "streams", "task", "tensor", "terminal", "test", "time", "toml", "tween", "ui", "unicode", "url", "url_scope", "uuid", "uuid_native", "webapp", "wire"):
+    for name in ("algorithms", "arduino", "binary", "cli", "collections", "csv_file", "cuid", "devices", "docopt", "editing", "encoding", "firmware", "forms", "geo", "glob", "graph", "grid", "history", "html", "ids", "io", "iter", "layout", "math", "matrix", "mqtt", "music", "navigation", "neural", "numeric", "object_id", "option", "parallel", "pcm", "random", "random_native", "ranges",
+                 "regex", "resample", "result", "seq", "source", "stats", "stats_table", "streams", "task", "tensor", "terminal", "test", "time", "toml", "tween", "ui", "unicode", "url", "url_scope", "uuid", "uuid_native", "webapp", "wire"):
         sources = [ROOT / "core" / (name + ".rv")]
         if name == "cli":
             sources.extend(sorted((ROOT / "core").glob("cli_*.rv")))
@@ -71,6 +71,10 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.extend(calendar)
         if name == "random":
             sources.append(ROOT / "core/random_host.rv")
+        if name == "arduino":
+            sources.append(ROOT / "core/arduino_avr.rv")
+        if name == "source":
+            sources.extend(ROOT / "compiler" / part for part in ("scanner.rv", "integers.rv", "escapes.rv"))
         if name == "music":
             sources.append(ROOT / "core/notes.rv")
         translate(name, sources, "emit-module")
@@ -398,6 +402,12 @@ def main():
         install_importer(sdk, host)
         for name in ("native_pack.py", "native_pack.rv", "native_libraries.py", "native_test.rv"):
             shutil.copy2(ROOT / "tools" / name, sdk / name)
+        for folder in ("arduino", "iot", "web"):
+            destination = sdk / "examples" / folder
+            destination.mkdir(parents=True)
+            for source in (ROOT / "examples" / folder).glob("*.rv"):
+                shutil.copy2(source, destination)
+        shutil.copy2(ROOT / "examples/shape_classifier.rv", sdk / "examples")
         shutil.copy2(ROOT / "LICENSE", sdk)
         shutil.copy2(ROOT / "core/LICENSE.color.txt", sdk)
         shutil.copy2(ROOT / "core/LICENSE.unicode.txt", sdk)

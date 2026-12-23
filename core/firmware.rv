@@ -1,0 +1,369 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Addressed device images. Gaps stay sparse until a caller requests an
+// explicit fill byte. Check all sizes before allocating page data.
+use std bytes as buf;
+use std encoding;
+use std text;
+
+const SPACE = 0x100000000;
+const LIMIT = 16777216;
+const PIECES = 262144;
+
+eq struct Region(int address, bytes data);
+eq struct Memory(private list<Region> regions, private option<int> entry, private int size);
+eq struct Uf2(Memory image, option<int> family);
+
+fn _min(int a, int b) -> int {
+    if a < b { a } else { b }
+}
+
+fn _end(Region r) -> int {
+    r.address + buf.len(r.data)
+}
+
+fn image(list<Region> regions, option<int> entry) -> result<Memory> {
+    if option_unwrap_or(entry, 0) >= SPACE || list_len(regions) > PIECES {
+        return err("entry outside 32 bits or too many regions");
+    }
+    let mut out = list<Region>();
+    let mut parts = list<bytes>();
+    let mut size = 0;
+    let mut start = 0;
+    let mut end = 0;
+    for r in sorted_by(regions, |item| item.address) {
+        let n = buf.len(r.data);
+        if n == 0 || r.address >= SPACE || n > SPACE - r.address {
+            return err("expected nonempty data inside the 32-bit address space");
+        }
+        if r.address < end { return err("overlapping firmware regions"); }
+        if n > LIMIT - size { return err("firmware exceeds sixteen MiB"); }
+        if r.address != end {
+            if list_len(parts) != 0 {
+                push(out, Region(start, buf.join(parts, b"")));
+                parts = list<bytes>();
+            }
+            start = r.address;
+        }
+        push(parts, r.data);
+        size += n;
+        end = r.address + n;
+    }
+    if list_len(parts) > 0 { push(out, Region(start, buf.join(parts, b""))); }
+    ok(Memory(out, entry, size))
+}
+
+fn regions(Memory data) -> list<Region> { data.regions }
+fn entry(Memory data) -> option<int> { data.entry }
+fn size(Memory data) -> int { data.size }
+
+fn _octets(list<int> data) -> bytes {
+    option_unwrap_or(buf.from_octets(data), b"")
+}
+
+fn _pad(int n, int fill) -> bytes {
+    if n == 0 { return b""; }
+    let mut parts = list<bytes>();
+    let mut piece = _octets([fill]);
+    let mut count = n;
+    while count > 0 {
+        if count & 1 == 1 { push(parts, piece); }
+        count >>= 1;
+        if count > 0 { piece = buf.concat(piece, piece); }
+    }
+    buf.join(parts, b"")
+}
+
+// Find the first intersecting region by binary search. A small read of a
+// large, fragmented image need only visit the regions it actually uses.
+fn _slice(Memory data, int start, int end, int fill) -> bytes {
+    let mut lo = 0;
+    let mut hi = list_len(data.regions);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if _end(data.regions[mid]) <= start { lo = mid + 1; }
+        else { hi = mid; }
+    }
+    let mut parts = list<bytes>();
+    let mut at = start;
+    while lo < list_len(data.regions) && data.regions[lo].address < end {
+        let r = data.regions[lo];
+        if at < r.address {
+            push(parts, _pad(r.address - at, fill));
+            at = r.address;
+        }
+        let stop = _min(end, _end(r));
+        push(parts, r.data[at - r.address..stop - r.address]);
+        at = stop;
+        lo += 1;
+    }
+    if at < end { push(parts, _pad(end - at, fill)); }
+    buf.join(parts, b"")
+}
+
+fn read(Memory data, int address, int count, int fill) -> result<bytes> {
+    if address >= SPACE || count > LIMIT || count > SPACE - address || fill > 255 {
+        return err("invalid address, length or fill byte");
+    }
+    ok(_slice(data, address, address + count, fill))
+}
+
+fn _addresses(Memory data, int page) -> result<list<int>> {
+    if page == 0 || page > 65536 || page & (page - 1) != 0 {
+        return err("page size must be a power of two up to 65536");
+    }
+    let mut addresses = list<int>();
+    let mut next = 0;
+    for r in data.regions {
+        let mut at = r.address / page * page;
+        if at < next { at = next; }
+        while at < _end(r) {
+            if list_len(addresses) >= PIECES || list_len(addresses) >= LIMIT / page {
+                return err("expanded page list exceeds the firmware budget");
+            }
+            push(addresses, at);
+            at += page;
+        }
+        next = at;
+    }
+    ok(addresses)
+}
+
+fn pages(Memory data, int page, int fill) -> result<list<Region>> {
+    if fill > 255 { return err("expected a fill byte"); }
+    let mut out = list<Region>();
+    for address in _addresses(data, page)? {
+        push(out, Region(address, _slice(data, address, address + page, fill)));
+    }
+    ok(out)
+}
+
+fn changed_pages(Memory original, Memory patch, int page, int fill) -> result<list<Region>> {
+    if fill > 255 { return err("expected a fill byte"); }
+    let mut out = list<Region>();
+    let mut index = 0;
+    for address in _addresses(patch, page)? {
+        let end = address + page;
+        let old = _slice(original, address, end, fill);
+        let mut updated = old;
+        while index < list_len(patch.regions) && patch.regions[index].address < end {
+            let r = patch.regions[index];
+            let start = if r.address > address { r.address } else { address };
+            let stop = _min(end, _end(r));
+            for i in start..stop {
+                updated[i - address] = r.data[i - r.address];
+            }
+            if stop < _end(r) { break; }
+            index += 1;
+        }
+        if old != updated { push(out, Region(address, updated)); }
+    }
+    ok(out)
+}
+
+// Intel HEX records use big-endian addresses and a two's-complement
+// checksum. The data field is always contained in one 64 KiB window.
+fn _record(int kind, int offset, bytes data) -> text {
+    let mut values = [buf.len(data), offset >> 8, offset & 255, kind];
+    let mut sum = buf.len(data) + (offset >> 8) + (offset & 255) + kind;
+    for c in data {
+        push(values, c);
+        sum += c;
+    }
+    push(values, (256 - (sum & 255)) & 255);
+    ":" + encoding.hex_upper(_octets(values)) + "\n"
+}
+
+fn ihex(Memory data, int width) -> result<text> {
+    if width == 0 || width > 255 { return err("expected a record width of 1 to 255 bytes"); }
+    let mut out = "";
+    let mut bank = 0;
+    let mut records = 0;
+    for region in data.regions {
+        let mut i = 0;
+        while i < buf.len(region.data) {
+            let address = region.address + i;
+            let high = address >> 16;
+            if high != bank {
+                text_append(out, _record(4, 0, encoding.uint_be(high, 2)?));
+                bank = high;
+                records += 1;
+            }
+            let offset = address & 65535;
+            let n = _min(width, _min(buf.len(region.data) - i, 65536 - offset));
+            text_append(out, _record(0, offset, region.data[i..i + n]));
+            i += n;
+            records += 1;
+            if records > PIECES { return err("too many HEX records, increase the width"); }
+        }
+    }
+    if let some(entry) = data.entry { text_append(out, _record(5, 0, encoding.uint_be(entry, 4)?)); }
+    text_append(out, ":00000001FF\n");
+    ok(out)
+}
+
+struct _Record(int kind, int offset, bytes data);
+
+fn _decode_line(bytes line) -> result<_Record> {
+    let n = buf.len(line);
+    if n < 11 || n > 521 || line[0] != 58 { return err("malformed HEX record"); }
+    let data = encoding.unhex(encoding.text(line[1..])?)?;
+    if buf.len(data) != data[0] + 5 { return err("incorrect HEX length"); }
+    let mut sum = 0;
+    for c in data { sum += c; }
+    if sum & 255 != 0 { return err("HEX checksum mismatch"); }
+    let address = (data[1] << 8) | data[2];
+    let kind = data[3];
+    let size = data[0];
+    if kind == 0 {
+        if size == 0 || address + size > 65536 { return err("invalid HEX data extent"); }
+    } else {
+        if address != 0 || kind > 5 { return err("unsupported HEX record"); }
+        let expected = if kind == 1 { 0 } else if kind == 2 || kind == 4 { 2 } else { 4 };
+        if size != expected { return err("wrong HEX metadata size"); }
+    }
+    ok(_Record(kind, address, data[4..4 + size]))
+}
+
+fn _be(bytes data, int offset, int width) -> int {
+    option_unwrap_or(encoding.read_uint_be(data, offset, width), 0)
+}
+
+fn read_ihex(text source) -> result<Memory> {
+    if text.byte_len(source) > 50331648 { return err("HEX file exceeds 48 MiB"); }
+    let data = encoding.bytes(source);
+    let mut i = 0;
+    let mut line = 0;
+    let mut regions = list<Region>();
+    let mut base = 0;
+    let mut entry: option<int> = none();
+    let mut done = false;
+    let mut count = 0;
+    let mut size = 0;
+    while i < buf.len(data) {
+        line += 1;
+        let start = i;
+        while i < buf.len(data) && data[i] != 10 && data[i] != 13 {
+            i += 1;
+            if i - start > 521 { return err(f"line {line}: HEX record too long"); }
+        }
+        let end = i;
+        if byte_at(data, i) == 13 { i += 1; }
+        if byte_at(data, i) == 10 { i += 1; }
+        if start == end { continue; }
+        if done { return err(f"line {line}: data after HEX end record"); }
+        let r = match _decode_line(data[start..end]) {
+            ok(record) { record }
+            err(why) { return err(f"line {line}: {why}"); }
+        };
+        if r.kind == 0 {
+            size += buf.len(r.data);
+            if size > LIMIT { return err("HEX payload exceeds sixteen MiB"); }
+            push(regions, Region(base + r.offset, r.data));
+        } else if r.kind == 1 {
+            done = true;
+        } else if r.kind == 2 || r.kind == 4 {
+            base = _be(r.data, 0, 2) << if r.kind == 2 { 4 } else { 16 };
+        } else {
+            if is_some(entry) { return err(f"line {line}: duplicate start address"); }
+            let address = if r.kind == 3 {
+                (_be(r.data, 0, 2) << 4) + _be(r.data, 2, 2)
+            } else {
+                _be(r.data, 0, 4)
+            };
+            entry = some(address);
+        }
+        if r.kind == 0 || r.kind == 2 || r.kind == 4 {
+            count += 1;
+            if count > PIECES { return err("too many HEX records"); }
+        }
+    }
+    if !done { return err("missing HEX end record"); }
+    image(regions, entry)
+}
+
+// Main-flash UF2 blocks. Preserve the family ID explicitly. Reject tagged
+// extensions, containers and other block types instead of dropping them.
+const START0 = 0x0a324655;
+const START1 = 0x9e5d5157;
+const FINISH = 0x0ab16f30;
+const FAMILY = 0x2000;
+
+fn _word(bytes block, int offset) -> int {
+    option_unwrap_or(encoding.read_uint_le(block, offset, 4), 0)
+}
+
+fn _le(int value) -> bytes {
+    encoding.u64_le(value)[..4]
+}
+
+fn uf2(Memory data, option<int> family, int payload) -> result<bytes> {
+    if payload < 4 || payload > 476 || payload % 4 != 0 {
+        return err("UF2 payload must be a multiple of four in 4..=476");
+    }
+    let id = option_unwrap_or(family, 0);
+    if is_some(family) && (id == 0 || id >= SPACE) {
+        return err("expected a nonzero 32-bit family ID");
+    }
+    if is_some(data.entry) { return err("UF2 cannot represent a start address"); }
+    let mut count = 0;
+    for r in data.regions {
+        if r.address % 4 != 0 || buf.len(r.data) % 4 != 0 {
+            return err("UF2 requires four-byte aligned regions");
+        }
+        count += (buf.len(r.data) + payload - 1) / payload;
+    }
+    if count == 0 || count > 65536 { return err("expected one to 65536 UF2 blocks"); }
+    let flags = if is_some(family) { FAMILY } else { 0 };
+    let prefix = buf.join([_le(START0), _le(START1), _le(flags)], b"");
+    let suffix = buf.concat(_le(count), _le(id));
+    let padding = _pad(476, 0);
+    let mut blocks = list<bytes>();
+    for r in data.regions {
+        let mut i = 0;
+        while i < buf.len(r.data) {
+            let n = _min(payload, buf.len(r.data) - i);
+            let block = buf.join([prefix, _le(r.address + i), _le(n), _le(list_len(blocks)),
+                suffix, r.data[i..i + n], padding[..476 - n], _le(FINISH)], b"");
+            push(blocks, block);
+            i += n;
+        }
+    }
+    ok(buf.join(blocks, b""))
+}
+
+fn read_uf2(bytes file) -> result<Uf2> {
+    let n = buf.len(file);
+    if n == 0 || n % 512 != 0 || n > 33554432 { return err("expected one to 65536 complete UF2 blocks"); }
+    let count = n / 512;
+    let flags = _word(file, 8);
+    if flags != 0 && flags != FAMILY { return err("unsupported UF2 flags"); }
+    let id = _word(file, 28);
+    if flags == FAMILY && id == 0 { return err("empty UF2 family ID"); }
+    let mut seen = set<int>();
+    let mut parts = list<Region>();
+    for i in 0..count {
+        let start = i * 512;
+        let block = file[start..start + 512];
+        if _word(block, 0) != START0 || _word(block, 4) != START1 || _word(block, 508) != FINISH {
+            return err(f"UF2 block {i}: invalid magic");
+        }
+        if _word(block, 8) != flags || _word(block, 28) != id || _word(block, 24) != count {
+            return err(f"UF2 block {i}: inconsistent flags, family, size or count");
+        }
+        let number = _word(block, 20);
+        if number >= count || set_contains(seen, number) {
+            return err(f"UF2 block {i}: invalid or duplicate index");
+        }
+        set_insert(seen, number);
+        let address = _word(block, 12);
+        let size = _word(block, 16);
+        if size == 0 || size > 476 || size % 4 != 0 || address % 4 != 0 {
+            return err(f"UF2 block {i}: invalid payload extent");
+        }
+        push(parts, Region(address, block[32..32 + size]));
+    }
+    let data = image(parts, none())?;
+    if flags == 0 && id != 0 && id != data.size { return err("incorrect UF2 file size"); }
+    let family = if flags == FAMILY { some(id) } else { none() };
+    ok(Uf2(data, family))
+}

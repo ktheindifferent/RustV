@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Run against a local MQTT 3.1.1 broker. The only argument is its loopback
-// port. An ADC trace stands in for the board and traverses a serial frame
-// before publication. The client subscribes to its own data for verification.
+// Run against a loopback MQTT 3.1.1 broker. After the optional port, pass
+// a capture or "-" for the binary serial stream from arduino/light_probe.rv.
+// The client subscribes to its own data for verification.
+use std io;
+use std bytes as buf;
 use std devices;
 use std wire;
 use std mqtt;
@@ -77,13 +79,44 @@ fn exchange(net.Connection link, mut mqtt.Decoder decoder, mqtt.Step action, int
     ok(Station(client, decoder, messages))
 }
 
-fn run_probe(net.Connection link) -> result<unit> {
+fn collect_samples(io.Reader input) -> result<list<list<int>>> {
+    let mut decoder = wire.decoder(wire.Format::Slip, 2, true)?;
+    let mut groups = list<list<int>>();
+    let mut group = list<int>();
+    let mut remaining = 4096;
+    while remaining > 0 {
+        let data = io.read_chunk(input, if remaining < 32 { remaining } else { 32 })?;
+        if data == b"" {
+            wire.finish(decoder)?;
+            break;
+        }
+        remaining -= buf.len(data);
+        let batch = wire.feed(decoder, data)?;
+        decoder = batch.next;
+        // Wait for 15 good readings. A damaged frame or a partial packet
+        // at the start of a capture cannot contribute to the median.
+        for frame in batch.frames {
+            if buf.len(frame) != 2 { continue; }
+            let value = frame[0] | (frame[1] << 8);
+            if value > 1023 { continue; }
+            push(group, value);
+            if list_len(group) == 5 {
+                push(groups, group);
+                group = list<int>();
+                if list_len(groups) == 3 { return ok(groups); }
+            }
+        }
+    }
+    err("expected fifteen valid light-probe frames in the first 4096 bytes")
+}
+
+fn run_probe(net.Connection link, list<list<int>> groups) -> result<unit> {
     let options = mqtt.Options("rustvLightProbe", true, 30, none(), none(), none());
     let start = mqtt.start(options, time.monotonic_ms())?;
     let connected = exchange(link, mqtt.decoder(4096)?, start, 0)?;
     let subscribe = mqtt.watch(connected.client, [(TOPIC, 2)], time.monotonic_ms())?;
     let mut state = exchange(link, connected.decoder, subscribe, 0)?;
-    for qos, trace in [[111, 115, 900, 110, 113], [501, 509, 510, 512, 514], [911, 0, 913, 915, 918]] {
+    for qos, trace in groups {
         let payload = reading(qos + 1, trace)?;
         let message = mqtt.Message(TOPIC, payload, qos, false);
         let next = mqtt.send(state.client, message, time.monotonic_ms())?;
@@ -105,8 +138,16 @@ fn main() -> result<unit> {
         port = parse_int(path_text(arg)?)?;
         if port == 0 || port > 65535 { return err("invalid port"); }
     }
+    let files = args();
+    if list_len(files) > 2 { return err("usage: sensor_node [PORT [CAPTURE|-]]"); }
+    let groups = if list_len(files) == 2 {
+        let input = if files[1] == path("-") { io.stdin() } else { io.open(files[1])? };
+        collect_samples(input)?
+    } else {
+        [[111, 115, 900, 110, 113], [501, 509, 510, 512, 514], [911, 0, 913, 915, 918]]
+    };
     let link = net.tcp_connect("127.0.0.1:" + int_text(port), 3000)?;
-    let status = run_probe(link);
+    let status = run_probe(link, groups);
     net.tcp_close(link);
     status
 }

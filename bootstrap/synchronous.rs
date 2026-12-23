@@ -171,6 +171,9 @@ embedded_modules! {
     "history" => include_str!("../stdlib/modules/history_types.rs"),
     "iter" => include_str!("../stdlib/modules/iter_types.rs"),
     "matrix" => include_str!("../stdlib/modules/matrix_types.rs"),
+    "arduino" => include_str!("../stdlib/modules/arduino_types.rs"),
+    "firmware" => include_str!("../stdlib/modules/firmware_types.rs"),
+    "source" => include_str!("../stdlib/modules/source_types.rs"),
     "mqtt" => include_str!("../stdlib/modules/mqtt_types.rs"),
     "wire" => include_str!("../stdlib/modules/wire_types.rs"),
     "devices" => include_str!("../stdlib/modules/devices_types.rs"),
@@ -240,6 +243,14 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             if name == "random" {
                 inputs.push((Path::new("core/random_draw.rv"), include_str!("../core/random_draw.rv")));
                 inputs.push((Path::new("core/seeded.rv"), include_str!("../core/seeded.rv")));
+            }
+            if name == "arduino" {
+                inputs.push((Path::new("core/arduino_avr.rv"), include_str!("../core/arduino_avr.rv")));
+            }
+            if name == "source" {
+                inputs.push((Path::new("compiler/scanner.rv"), include_str!("../compiler/scanner.rv")));
+                inputs.push((Path::new("compiler/integers.rv"), include_str!("../compiler/integers.rv")));
+                inputs.push((Path::new("compiler/escapes.rv"), include_str!("../compiler/escapes.rv")));
             }
             if name == "music" {
                 inputs.push((Path::new("core/notes.rv"), include_str!("../core/notes.rv")));

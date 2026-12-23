@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// SDK command-line wrapper around the RustV AVR backend. This only
+// publishes files. The program never opens a board or a serial port.
+use std arduino;
+use std firmware;
+use std bytes as buf;
+use std encoding;
+use std fs;
+use std io;
+
+fn target(text board) -> result<arduino.Board> {
+    match board {
+        "uno" { ok(arduino.Board::Uno) }
+        "nano" { ok(arduino.Board::Nano) }
+        "duemilanove168" { ok(arduino.Board::Duemilanove168) }
+        "mega2560" { ok(arduino.Board::Mega2560) }
+        _ { err("expected uno, nano, duemilanove168 or mega2560") }
+    }
+}
+
+fn main() -> result<unit> {
+    let files = args();
+    if list_len(files) != 3 {
+        return err("usage: rustv-arduino BOARD PROGRAM.rv OUTPUT.hex|OUTPUT.bin");
+    }
+    let board = target(path_text(files[0])?)?;
+    if fs.extension(files[1]) != some(path("rv")) { return err("expected a .rv source file"); }
+    let ext = option_ok_or(fs.extension(files[2]), "use .hex or .bin")?;
+    let code = fs.read_text_bounded(files[1], 131072)?;
+    let program = arduino.compile(board, code)?;
+    let data = if ext == path("hex") {
+        let image = firmware.image([firmware.Region(0, program.flash)], none())?;
+        encoding.bytes(firmware.ihex(image, 16)?)
+    } else if ext == path("bin") {
+        program.flash
+    } else {
+        return err("expected .hex or .bin output");
+    };
+    let file = io.stage(files[2])?;
+    io.write(file, data)?;
+    io.commit(file)?;
+    let part = arduino.profile(board);
+    print(f"{part.chip}   flash {buf.len(program.flash)}/{part.flash} bytes");
+    print(f"SRAM {program.static_ram} static + {program.stack} stack / {part.ram} bytes");
+    ok(())
+}

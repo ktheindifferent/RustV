@@ -51,6 +51,7 @@ SECTIONS = {
         ("lantern-web", "Lantern for the web"),
         ("sdl", "RustV-SDL"),
         ("embedded", "Embedding RustV"),
+        ("boards", "Arduino and firmware"),
         ("native", "C and C++ libraries"),
         ("system", "System interfaces"),
         ("host-metrics", "Memory and CPU counters"),
@@ -428,6 +429,11 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
         raise ValueError("missing collections target boundary")
     libraries = {"lantern": api, "editing": [(ROOT / "core/editing.rv").read_text()],
                  "geo": [(ROOT / "core/geo.rv").read_text()],
+                 "arduino": [(ROOT / "core/arduino.rv").read_text(), (ROOT / "core/arduino_avr.rv").read_text()],
+                 "firmware": [(ROOT / "core/firmware.rv").read_text()],
+                 "source": [(ROOT / path).read_text() for path in (
+                     "core/source.rv", "compiler/scanner.rv", "compiler/integers.rv",
+                     "compiler/escapes.rv", "core/source_playground.rv")],
                  "mqtt": [(ROOT / "core/mqtt.rv").read_text()],
                  "wire": [(ROOT / "core/wire.rv").read_text()],
                  "devices": [(ROOT / "core/devices.rv").read_text()],

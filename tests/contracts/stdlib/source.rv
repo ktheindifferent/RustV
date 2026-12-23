@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std source as s;
+use std text;
+
+fn test_source_scanner() -> result<unit> {
+    let code = "// note 雪\nlet label = \"é🦀\"; // between\n    let n = 0xff32 + 7u16;";
+    let tokens = s.tokenize(code)?;
+    if list_len(tokens) != 12 || tokens[0].word != "let" || tokens[0].line != 2 ||
+        tokens[0].column != 1 || tokens[1].kind != s.Kind::Name || tokens[3].kind != s.Kind::Quoted ||
+        tokens[3].end - tokens[3].start != 8 || tokens[4].column != 17 ||
+        tokens[5].column != 5 || tokens[5].line != 3 || tokens[8].kind != s.Kind::Integer ||
+        tokens[10].word != "7u16" || tokens[11].kind != s.Kind::Symbol {
+        return err("UTF-8 token locations");
+    }
+    let more = s.tokenize("pair.0.1 1.25e-4 1..=7 //end")?;
+    if more[2].word != "0" || more[4].word != "1" || more[5].kind != s.Kind::Real ||
+        more[7].word != "..=" || is_ok(s.tokenize("let x = \"unfinished")) ||
+        is_ok(s.tokenize("fn Ω() {}")) || s.tokenize("a = 1e+")?[2].word != "1e+" {
+        return err("token shape");
+    }
+    ok(())
+}
+
+fn test_source_grouping() -> result<unit> {
+    let code = s.tokenize("f(a,[1,2],g(\",\",{4}),)")?;
+    let back = s.matching(code)?;
+    let sections = s.arguments(code, 1)?;
+    if list_len(sections) != 3 || back[1] != list_len(code) - 1 || back[2] != 2 ||
+        sections[0].first != 2 || sections[0].end != 3 ||
+        code[sections[1].first].word != "[" || code[sections[1].end - 1].word != "]" ||
+        code[sections[2].first].word != "g" || code[sections[2].end - 1].word != ")" ||
+        list_len(s.arguments(s.tokenize("[]")?, 0)?) != 0 {
+        return err("split nested arguments");
+    }
+    for i, partner in back {
+        if back[partner] != i { return err("pair symmetry"); }
+    }
+    for bad in ["(", "}", "[{]}", "d(a, b]"] {
+        if is_ok(s.matching(s.tokenize(bad)?)) { return err("unbalanced group"); }
+    }
+    if is_ok(s.arguments(code, 0)) || is_ok(s.arguments(code, ~0)) ||
+        is_ok(s.arguments(s.tokenize("(x,,y)")?, 0)) {
+        return err("invalid argument separators");
+    }
+    ok(())
+}
+
+fn test_source_literals() -> result<unit> {
+    if s.integer("0xf_f", 255)? != 255 || s.integer("0b101", 20)? != 5 ||
+        s.integer("0o10", 100)? != 8 || s.integer("18_446_744_073_709_551_615", ~0)? != ~0 ||
+        is_ok(s.integer("0xffff", 65534)) || is_ok(s.integer("0x12_", ~0)) ||
+        is_ok(s.integer("18446744073709551616", ~0)) || is_ok(s.integer("0o8", ~0)) {
+        return err("integer parsing");
+    }
+    if s.unquote("\"\\u{1_f980}\\x21\\n\"")? != "🦀!\n" ||
+        s.quote("a\\\"\0\r\n\t") != "\"a\\\\\\\"\\0\\r\\n\\t\"" {
+        return err("escape spelling");
+    }
+    for i in 0..512 {
+        let scalar = option_ok_or(text.from_codepoint(i), "scalar")?;
+        let input = scalar + "雪\"\\";
+        if s.unquote(s.quote(input))? != input { return err(f"round trip {i}"); }
+    }
+    for bad in ["no quotes", "\"unclosed", "\"\" \"\"", "\"\\x80\"", "\"\\u{d800}\"",
+        "\"\\u{110000}\"", "\"\\u{}\"", "\"\\u{_a}\"", "\"\\k\"", "\"abc\\\""] {
+        if is_ok(s.unquote(bad)) { return err("bad string literal"); }
+    }
+    ok(())
+}
+
+fn test_source_rewrites() -> result<unit> {
+    let code = "let key = key2; // key\nprint(\"key\"); use_key(key);";
+    if s.rename_tokens(code, "key", "count")? !=
+        "let count = key2; // key\nprint(\"key\"); use_key(count);" ||
+        s.rename_tokens("f\"{f}\" + f", "f", "g")? != "f\"{f}\" + g" ||
+        is_ok(s.rename_tokens(code, "1abc", "x")) || is_ok(s.rename_tokens(code, "key", "x y")) ||
+        s.rewrite("a雪z", [s.Change(1, 4, "X"), s.Change(5, 5, "!")])? != "aXz!" ||
+        is_ok(s.rewrite("a雪z", [s.Change(2, 4, "x")])) ||
+        is_ok(s.rewrite("Hello", [s.Change(0, 2, ""), s.Change(1, 2, "")])) ||
+        is_ok(s.rewrite("Hello", [s.Change(7, 9, "")])) {
+        return err("ordered byte edits");
+    }
+    ok(())
+}

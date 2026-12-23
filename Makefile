@@ -26,6 +26,9 @@ COMPILER_SOURCES += core/binary.rv stdlib/modules/binary_types.rs
 COMPILER_SOURCES += core/ranges.rv stdlib/modules/ranges_types.rs
 COMPILER_SOURCES += core/iter.rv stdlib/modules/iter_types.rs
 COMPILER_SOURCES += core/matrix.rv stdlib/modules/matrix_types.rs
+COMPILER_SOURCES += core/arduino.rv core/arduino_avr.rv stdlib/modules/arduino_types.rs
+COMPILER_SOURCES += core/firmware.rv stdlib/modules/firmware_types.rs
+COMPILER_SOURCES += core/source.rv stdlib/modules/source_types.rs
 COMPILER_SOURCES += core/mqtt.rv stdlib/modules/mqtt_types.rs
 COMPILER_SOURCES += core/wire.rv stdlib/modules/wire_types.rs
 COMPILER_SOURCES += core/devices.rv stdlib/modules/devices_types.rs
@@ -60,7 +63,7 @@ STAGE1 := build/scanner.rs
 STAGE2 := build/scanner-stage2.rs
 LIBRARIES := librustv_std.rlib librustv_modules.rlib librustv_audio.rlib librustv_parquet.rlib
 SDK_LIBS := $(LIBRARIES) librustv_lantern.rlib librustv_visual_check.rmeta librustv_visual_check.rlib
-SDK_GUIDES := core/LICENSE.color.txt core/LICENSE.unicode.txt stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) $(sort $(wildcard docs/*.md docs/api/*.md docs/assets/*.png docs/tutorials/*.rv docs/tutorials/*/* docs/tutorials/*.json examples/*.rv examples/embedded/*.rv examples/embedded/*.rs examples/embedded/*.c examples/lantern/*.rv examples/lantern/*.json))
+SDK_GUIDES := core/LICENSE.color.txt core/LICENSE.unicode.txt stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) $(sort $(wildcard docs/*.md docs/api/*.md docs/assets/*.png docs/tutorials/*.rv docs/tutorials/*/* docs/tutorials/*.json examples/*.rv examples/arduino/*.rv examples/iot/*.rv examples/web/*.rv examples/embedded/*.rv examples/embedded/*.rs examples/embedded/*.c examples/lantern/*.rv examples/lantern/*.json))
 STD_FLAGS := --extern rustv_std=build/librustv_std.rlib -L build -L build/stdlib-deps
 GITBOX_PORT_FILES := $(wildcard ports/gitbox/*.rv ports/gitbox/examples/*.rv ports/gitbox/gui/*.rv ports/gitbox/gui/*.desktop ports/gitbox/gui/icons/hicolor/*/apps/*.png ports/gitbox/storage/*.rs ports/gitbox/storage/*.rv ports/gitbox/compat/src/*.rs ports/gitbox/compat/tests/*.rs) ports/gitbox/compat/build.rs ports/gitbox/compat/Cargo.toml ports/gitbox/compat/Cargo.lock ports/gitbox/compat/README.md ports/gitbox/LICENSE stdlib/packages/gitbox_storage/Cargo.toml
 # Track only the bootstrap files included by stdlib/lib.rs and runtime.rs.
@@ -78,7 +81,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary cli collections csv_file cuid devices docopt editing encoding forms geo glob graph grid history html http ids io iter layout math matrix mqtt music navigation neural numeric object_id option parallel pcm random random_native ranges regex resample result seq stats stats_table streams task tensor terminal test time toml tween ui unicode url url_scope uuid uuid_native webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino binary cli collections csv_file cuid devices docopt editing encoding firmware forms geo glob graph grid history html http ids io iter layout math matrix mqtt music navigation neural numeric object_id option parallel pcm random random_native ranges regex resample result seq source stats stats_table streams task tensor terminal test time toml tween ui unicode url url_scope uuid uuid_native webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -98,6 +101,20 @@ build/rustv-import: $(IMPORT_INPUTS) build/toolchain.id build/vendor.toml
 SDK_HELPERS := build/cargo_build.py build/native_pack.py build/native_pack.rv build/native_libraries.py build/native_test.rv
 bootstrap: build/rustv0 build/rustv-import build/sdk.version $(SDK_HELPERS)
 compiler: build/rustv build/rustv-import build/sdk.version $(SDK_HELPERS)
+
+.PHONY: compiler-arduino
+compiler-arduino: build/rustv-arduino
+
+build/rustv-arduino: examples/arduino/compile.rv build/rustv1 build/sdk.version $(SDK_HELPERS)
+	build/rustv1 build $< -o $@
+
+# Optional Linux integration test with GNU timeout and qemu-system-avr.
+.PHONY: check-arduino
+check-arduino: compiler-arduino
+	build/rustv1 check --fast --lib examples/arduino/blink.rv
+	build/rustv1 check --fast --lib examples/arduino/register_reader.rv
+	build/rustv-arduino uno examples/arduino/blink.rv build/blink.hex
+	build/rustv1 run tests/arduino_qemu.rv
 
 build/rustv: build/rustv1
 	ln -sfn rustv1 "$@"
@@ -180,6 +197,8 @@ $(CORE_MODULES): build/%.rs: core/%.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^))
 
 build/music.rs: core/notes.rv
+build/source.rs: compiler/scanner.rv compiler/integers.rv compiler/escapes.rv
+build/arduino.rs: core/arduino_avr.rv
 build/random.rs: core/random_host.rv
 
 SEEDED_SOURCES := core/random_draw.rv core/seeded.rv
@@ -305,8 +324,8 @@ build/sdk.version: Makefile $(SDK_PACKAGES) $(HOST_MANIFEST) $(addprefix build/,
 	(cat build/toolchain.id; if rustc -Zthreads=2 --print cfg >/dev/null 2>&1; then echo parallel-frontend; fi; sha256sum $(SDK_PACKAGES) $(HOST_MANIFEST) $(HOST_RLIBS) $(addprefix build/,$(SDK_LIBS))) > "$$version"; \
 	chmod 644 "$$version"; mv -f "$$version" "$@"
 
-sdk: compiler build/sdk-deps.list
-	tar -C build -czf build/rustv-sdk.tar.gz rustv rustv1 rustv-import sdk.version $(notdir $(SDK_HELPERS)) $(SDK_LIBS) -T build/sdk-deps.list -C .. VERSION LICENSE README.md $(SDK_GUIDES) $(GITBOX_PORT_FILES)
+sdk: compiler compiler-arduino build/sdk-deps.list
+	tar -C build -czf build/rustv-sdk.tar.gz rustv rustv1 rustv-import rustv-arduino sdk.version $(notdir $(SDK_HELPERS)) $(SDK_LIBS) -T build/sdk-deps.list -C .. VERSION LICENSE README.md $(SDK_GUIDES) $(GITBOX_PORT_FILES)
 
 bench: compiler
 	python3 tools/bench.py
@@ -473,6 +492,12 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/iter.rs build/iter-stage2.rs
 	build/rustv2 emit-module core/matrix.rv -o build/matrix-stage2.rs
 	cmp build/matrix.rs build/matrix-stage2.rs
+	build/rustv2 emit-module core/arduino.rv core/arduino_avr.rv -o build/arduino-stage2.rs
+	cmp build/arduino.rs build/arduino-stage2.rs
+	build/rustv2 emit-module core/firmware.rv -o build/firmware-stage2.rs
+	cmp build/firmware.rs build/firmware-stage2.rs
+	build/rustv2 emit-module core/source.rv compiler/scanner.rv compiler/integers.rv compiler/escapes.rv -o build/source-stage2.rs
+	cmp build/source.rs build/source-stage2.rs
 	build/rustv2 emit-module core/mqtt.rv -o build/mqtt-stage2.rs
 	cmp build/mqtt.rs build/mqtt-stage2.rs
 	build/rustv2 emit-module core/wire.rv -o build/wire-stage2.rs
@@ -889,6 +914,8 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/navigation.rv tests/contracts/stdlib/layout.rv tests/contracts/stdlib/forms.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/ui.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/devices.rv tests/contracts/stdlib/wire.rv tests/contracts/stdlib/mqtt.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/source.rv tests/contracts/stdlib/firmware.rv tests/contracts/stdlib/arduino.rv
+	build/rustv1 check --fast --lib examples/arduino/light_probe.rv
 	python3 tests/numeric.py
 	python3 tests/stream_traits.py
 	python3 tests/stats_numeric.py
@@ -1114,7 +1141,7 @@ build/librustv_sdk.so: stdlib/sdk.rs $(addprefix build/,$(SDK_LIBS)) build/sdk-d
 
 sdk-linux: build/rustv-linux-sdk.tar.gz
 
-LINUX_SDK_INPUTS := VERSION LICENSE README.md $(SDK_GUIDES) $(GITBOX_PORT_FILES) $(wildcard stdlib/packages/*/*/tests.rs) tools/package_backend.py tools/lantern_package.py tools/release_sources.py tools/check_staged_sdk.py build/rustv-import build/sdk.version $(SDK_HELPERS) build/sdk-deps.list build/rustv-linux-driver build/rustv-linker build/librustv_sdk.so
+LINUX_SDK_INPUTS := VERSION LICENSE README.md $(SDK_GUIDES) $(GITBOX_PORT_FILES) $(wildcard stdlib/packages/*/*/tests.rs) tools/package_backend.py tools/lantern_package.py tools/release_sources.py tools/check_staged_sdk.py build/rustv-import build/rustv-arduino build/sdk.version $(SDK_HELPERS) build/sdk-deps.list build/rustv-linux-driver build/rustv-linker build/librustv_sdk.so
 build/rustv-linux-sdk.tar.gz: $(LINUX_SDK_INPUTS)
 	python3 tools/package_backend.py
 

@@ -4,6 +4,8 @@ Browse the [API guides by task](api.md) or use the [searchable API index](index.
 
 Read the [getting started guide](getting-started.md), [design principles](principles.md), [language reference](language.md), [collections walkthrough](collections.md) and [standard API](standard.md). Explore [command-line development](cli.md), [visual development](lantern.md), [art and project files](lantern-assets.md), [music with Lantern](lantern-music.md), [Lantern for the web](lantern-web.md), [RustV-SDL](sdl.md), [system interfaces](system.md), [Rust imports](rust-import.md), [C and C++ libraries](native.md) and [the native toolchain](toolchain.md). Try the [command-line recipes](ports.md), query a [SQLite snapshot](sqlite.md), or serve a page over [loopback HTTP](local-http.md). See [portable SDKs](portable-sdk.md) for cross-compilation.
 
+The [Arduino and firmware guide](boards.md) shows how to compile a RustV board program and send a serial capture to a local MQTT broker.
+
 ## Find an example
 
 Press `/` or Ctrl + K (Command + K on a Mac) to search the interactive site. Choose **Examples** to find a worked program or **Types** to look up a record and its fields. The up and down arrows move between results, including across pages. Press Enter to follow the selected link and Escape to dismiss the search.

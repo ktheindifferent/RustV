@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std firmware as fw;
+use std bytes as buf;
+
+fn test_firmware_sparse_pages() -> result<unit> {
+    let data = fw.image([fw.Region(14, b"XY"), fw.Region(3, b"ef"),
+        fw.Region(1, b"ab"), fw.Region(10, b"31")], some(14))?;
+    if fw.entry(data) != some(14) || fw.size(data) != 8 || list_len(fw.regions(data)) != 3 ||
+        fw.regions(data)[0] != fw.Region(1, b"abef") ||
+        fw.read(data, 2, 14, 46)? != b"bef.....31..XY" || fw.read(data, 2, 0, 0)? != b"" ||
+        fw.pages(data, 8, 46)? != [fw.Region(0, b".abef..."), fw.Region(8, b"..31..XY")] {
+        return err("sparse image normalization");
+    }
+    let patch = fw.image([fw.Region(3, b"ef"), fw.Region(7, b"ABC"), fw.Region(18, b"Q")], none())?;
+    let changed = fw.changed_pages(data, patch, 8, 46)?;
+    if changed != [fw.Region(0, b".abef..A"), fw.Region(8, b"BC31..XY"), fw.Region(16, b"..Q.....")] ||
+        fw.changed_pages(data, data, 8, 0)? != list<fw.Region>() {
+        return err("read-modify-write across page boundary");
+    }
+    let high = fw.image([fw.Region(0xffffffff, b"Z")], none())?;
+    if fw.pages(high, 4, 46)? != [fw.Region(0xfffffffc, b"...Z")] ||
+        fw.read(high, 0xffffffff, 1, 0)? != b"Z" {
+        return err("last byte of address space");
+    }
+    ok(())
+}
+
+fn test_firmware_bad_extents() -> result<unit> {
+    let empty = fw.image(list<fw.Region>(), none())?;
+    if is_ok(fw.image([fw.Region(0, b"")], none())) ||
+        is_ok(fw.image([fw.Region(0, b"ab"), fw.Region(1, b"c")], none())) ||
+        is_ok(fw.image([fw.Region(0xffffffff, b"xy")], none())) ||
+        is_ok(fw.image([fw.Region(~0, b"x")], none())) ||
+        is_ok(fw.image(list<fw.Region>(), some(0x100000000))) ||
+        is_ok(fw.pages(empty, 3, 0)) || is_ok(fw.pages(empty, 0, 0)) ||
+        is_ok(fw.read(empty, 0xffffffff, 2, 0)) || is_ok(fw.read(empty, 0, 1, 256)) ||
+        is_ok(fw.read(empty, 1, ~0, 0)) || is_ok(fw.changed_pages(empty, empty, 1, 256)) ||
+        is_ok(fw.ihex(empty, 256)) || is_ok(fw.ihex(empty, 0)) {
+        return err("accepted invalid region or page size");
+    }
+    ok(())
+}
+
+fn test_firmware_hex() -> result<unit> {
+    // Independent record spellings, including the instruction bytes 01 02 03 04.
+    let simple = fw.image([fw.Region(0, hex"01020304")], none())?;
+    let encoded = ":0400000001020304F2\n:00000001FF\n";
+    if fw.ihex(simple, 16)? != encoded || fw.read_ihex(encoded)? != simple {
+        return err("Intel HEX vector");
+    }
+    let segmented = fw.read_ihex(":020000021234B6\r\n:0100120001EC\r:0400000312345678E5\n:00000001FF")?;
+    if fw.entry(segmented) != some(0x179b8) || fw.regions(segmented) != [fw.Region(0x12352, hex"01")] {
+        return err("segment and instruction pointer");
+    }
+    let data = fw.image([fw.Region(0xfffe, b"abcde"), fw.Region(0x4ffff, b"xy"),
+        fw.Region(0xfffffff8, b"abcdefgh")], some(0xfffffff9))?;
+    for width in [1, 2, 3, 4, 16, 32, 64, 255] {
+        let hexfile = fw.ihex(data, width)?;
+        if fw.read_ihex(hexfile)? != data { return err("linear bank transition"); }
+    }
+    for bad in ["", ":00000001FE", ":00000001FF\n:00000001FF", ":0000000100",
+        ":0100010002FC", ":0100000001FE\n:0100000001FE\n:00000001FF",
+        ":00000006FA\n:00000001FF", ":02FFFF00000000\n:00000001FF",
+        ":0400000500000000F7\n:0400000500000000F7\n:00000001FF",
+        ":0G000001FF", ":FF000001FF", ":00000101FE", ":0000000000\n:00000001FF"] {
+        if is_ok(fw.read_ihex(bad)) { return err(f"accepted invalid HEX {bad}"); }
+    }
+    ok(())
+}
+
+fn test_firmware_uf2() -> result<unit> {
+    let original = fw.image([fw.Region(0x10000000, b"12345678"), fw.Region(0x10001000, b"abcd")], none())?;
+    let id = some(0xe48bff56);
+    let blocks = fw.uf2(original, id, 8)?;
+    if buf.len(blocks) != 1024 || blocks[..32] !=
+        hex"5546320a57515d9e002000000000001008000000000000000200000056ff8be4" ||
+        blocks[508..512] != hex"306fb10a" || blocks[32..40] != b"12345678" {
+        return err("UF2 header");
+    }
+    let loaded = fw.read_uf2(buf.concat(blocks[512..], blocks[..512]))?;
+    if loaded.family != id || loaded.image != original ||
+        fw.read_uf2(fw.uf2(original, none(), 4)?)?.image != original {
+        return err("out of order blocks");
+    }
+    for i in [0, 4, 8, 12, 16, 20, 24, 28, 508, 512, 520, 532, 536, 540, 1023] {
+        let mut bad = blocks;
+        bad[i] ^= 1;
+        if is_ok(fw.read_uf2(bad)) { return err(f"accepted malformed block byte {i}"); }
+    }
+    let code = fw.image([fw.Region(0, b"abcd")], some(0))?;
+    let odd = fw.image([fw.Region(0, b"abc")], none())?;
+    if is_ok(fw.read_uf2(b"")) || is_ok(fw.read_uf2(blocks[..512])) || is_ok(fw.read_uf2(blocks[..1023])) ||
+        is_ok(fw.uf2(original, some(0), 256)) || is_ok(fw.uf2(original, some(~0), 256)) ||
+        is_ok(fw.uf2(original, none(), 5)) || is_ok(fw.uf2(code, none(), 256)) ||
+        is_ok(fw.uf2(odd, none(), 256)) {
+        return err("invalid UF2 extent");
+    }
+    ok(())
+}
+
+fn test_firmware_round_trips() -> result<unit> {
+    let mut seed = 431;
+    for n in 1..65 {
+        let mut values = list<int>();
+        for _ in 0..n * 8 {
+            seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+            push(values, seed & 255);
+        }
+        let input = option_ok_or(buf.from_octets(values), "bytes")?;
+        let start = 0x0800ff00 + n * 4;
+        let image = fw.image([fw.Region(start, input)], none())?;
+        let width = n * 4 % 255 + 1;
+        if fw.read_ihex(fw.ihex(image, width)?)? != image ||
+            fw.read_uf2(fw.uf2(image, some(7), 64)?)?.image != image ||
+            fw.read(image, start, buf.len(input), 0)? != input {
+            return err(f"round trip {n}");
+        }
+    }
+    ok(())
+}

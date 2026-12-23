@@ -1,0 +1,86 @@
+# Compile RustV for Arduino boards
+
+Use `std arduino` to compile a small, statically allocated subset of RustV directly to AVR instructions. The compiler runs on the host. The resulting program runs without a heap, runtime library or operating system. It starts with interrupts disabled, initializes the stack, calls `setup` once and repeats `cycle`. The board compiler never opens a serial port or writes to a device.
+
+## Choose a board and pin
+
+The Uno's D13 LED is on bit 5 of port B. The onboard LED on the Mega uses a different bit. Look up the pin before choosing an output.
+
+```rustv playground
+use std arduino as a;
+
+fn main() -> result<unit> {
+    let board = a.Board::Uno;
+    let chip = a.profile(board);
+    print(f"{chip.chip} with {chip.ram} bytes of RAM");
+    for target in [board, a.Board::Mega2560] {
+        let led = a.pin(target, 13)?;
+        print(f"bit {led.bit}");
+    }
+    let rate = a.serial(board, 115200)?;
+    print(f"divider {rate.divider} gives {rate.actual} baud");
+    ok(())
+}
+```
+
+```text
+atmega328p with 2048 bytes of RAM
+bit 5
+bit 7
+divider 16 gives 117647 baud
+```
+
+### `arduino.profile`
+
+Select a classic 16 MHz AVR model. The [Arduino AVR definitions](https://github.com/arduino/ArduinoCore-avr/blob/master/boards.txt) give the space available to applications below the bootloader. Verify the chip and clock on your particular board. The Uno R4, Nano Every, Nano 33 and Nano RP2040 use other processors.
+
+| Board variant | Command | Chip | Flash bytes | SRAM bytes | EEPROM bytes |
+| --- | --- | --- | ---: | ---: | ---: |
+| `Board::Uno` | `uno` | ATmega328P | 32,256 | 2,048 | 1,024 |
+| `Board::Nano` | `nano` | ATmega328P | 30,720 | 2,048 | 1,024 |
+| `Board::Duemilanove168` | `duemilanove168` | ATmega168 | 14,336 | 1,024 | 512 |
+| `Board::Mega2560` | `mega2560` | ATmega2560 | 253,952 | 8,192 | 4,096 |
+
+### `arduino.pin`
+
+Look up a digital pin to get its input register's data-space address, bit number and PWM capability. An out-of-range pin returns an error. D14 through D19 double as A0 through A5 on the three smaller boards. Classic Nano A6 and A7 are analog-only. On the [Mega](https://github.com/arduino/ArduinoCore-avr/blob/master/variants/mega/pins_arduino.h) D54 through D69 double as A0 through A15. Use analog channel numbers starting at zero with `analog_read`.
+
+### `arduino.serial`
+
+Choose a UART divisor for the requested baud rate. The routine considers normal and double speed and prefers normal on ties. It rejects an error above three percent. The returned `actual` rate is rounded to the nearest whole baud. Check that the receiving device tolerates the difference.
+
+## Generate program bytes
+
+A host declaration describes a board operation. Compile the two entry functions together. Here `setup` configures D13 as an output and `cycle` drives it high.
+
+```rustv playground
+use std arduino;
+use std bytes;
+use std firmware;
+
+fn main() -> result<unit> {
+    let code = "host fn pin_output(int pin);\n" +
+        "host fn digital_write(int pin, bool high);\n" +
+        "fn setup() { pin_output(13); }\n" +
+        "fn cycle() { digital_write(13, true); }";
+    let program = arduino.compile(arduino.Board::Uno, code)?;
+    let flash = program.flash;
+    let memory = firmware.image([firmware.Region(0,flash)], none())?;
+    let file = firmware.ihex(memory,16)?;
+    if firmware.read_ihex(file)? != memory { return err("HEX changed"); }
+    print(f"{bytes.len(flash)} bytes of flash");
+    print(f"{program.static_ram} static, {program.stack} stack");
+    ok(())
+}
+```
+
+```text
+48 bytes of flash
+0 static, 2 stack
+```
+
+### `arduino.compile`
+
+Compile one board source string into an `arduino.Program` with raw `flash` bytes and SRAM usage. It reuses the RustV [source scanner](source.md). Syntax and type errors usually include a one-based line and column. The compiler checks the selected board's pins, timers, flash and SRAM. [Firmware files](firmware.md) can carry the byte image to a simulator or programmer.
+
+For board declarations, limits and the full serial example, see [Arduino and firmware](../boards.md).

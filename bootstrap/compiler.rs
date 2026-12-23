@@ -110,6 +110,7 @@ enum StandardLibrary {
 const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("algorithms", StandardLibrary::Modules),
     ("archive", StandardLibrary::Modules),
+    ("arduino", StandardLibrary::Modules),
     ("audio", StandardLibrary::Audio),
     ("binary", StandardLibrary::Modules),
     ("bytes", StandardLibrary::Modules),
@@ -126,6 +127,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("encoding", StandardLibrary::Modules),
     ("env", StandardLibrary::Modules),
     ("error", StandardLibrary::Modules),
+    ("firmware", StandardLibrary::Modules),
     ("forms", StandardLibrary::Modules),
     ("fs", StandardLibrary::Modules),
     ("geo", StandardLibrary::Modules),
@@ -167,6 +169,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("sdl", StandardLibrary::Modules),
     ("seq", StandardLibrary::Modules),
     ("service", StandardLibrary::Modules),
+    ("source", StandardLibrary::Modules),
     ("stats", StandardLibrary::Modules),
     ("storage", StandardLibrary::Modules),
     ("streams", StandardLibrary::Modules),
