@@ -5,6 +5,7 @@
 #![allow(dead_code, unexpected_cfgs)]
 
 extern crate self as rustv_std;
+use serde;
 use std::sync::Arc;
 
 mod bridge;
@@ -39,10 +40,7 @@ pub async fn worker<T>(work: impl FnOnce() -> T) -> T {
 }
 
 include!("../bootstrap/value_types.rs");
-rustv_value_types!(
-    list #[derive(serde::Serialize)],
-    map #[derive(serde::Serialize)]
-);
+rustv_value_types!(list, map);
 include!("../bootstrap/collections.rs");
 include!("../bootstrap/maps.rs");
 include!("../bootstrap/sets.rs");

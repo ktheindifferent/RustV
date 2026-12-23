@@ -69,7 +69,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.extend([ROOT / "core/uuid.rv", ROOT / "core/uuid_clock.rv"])
         if name == "toml":
             sources.append(ROOT / "core/calendar.rv")
-            sources.extend(ROOT / f"core/toml_{part}.rv" for part in ("scalars", "input", "document", "edit", "tables", "value"))
+            sources.extend(ROOT / f"core/toml_{part}.rv" for part in ("scalars", "input", "document", "edit", "tables"))
+            sources.extend(ROOT / f"core/{part}.rv" for part in ("record_values", "toml_value", "toml_codec"))
         if name == "time":
             sources.extend(calendar)
         if name == "random":

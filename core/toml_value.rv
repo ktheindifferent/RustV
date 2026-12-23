@@ -1,34 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The dynamic TOML view distinguishes datetimes from strings. Document
-// queries instead expose their ISO representation directly in JSON text.
+// Typed records and the dynamic view share one walk of the parsed document.
+// Dates have a tagged representation that differs from a quoted string.
 use std json;
+use std math;
 use std text as utf8;
 
-fn _scalar_value(_Item item) -> result<json.Value> {
+fn _scalar_value(Document doc, _Item item) -> result<_Record> {
     let token = item.value;
-    if item.kind == STRING { return json.value(token); }
+    if item.kind == STRING { return ok(_Record::String(token)); }
     if item.kind == DATE {
-        let mut tagged = map<text, text>();
-        put(tagged, "$__toml_private_datetime", token);
-        return json.value(tagged);
+        return ok(_Record::Table([("$__toml_private_datetime", _Record::String(token))]));
     }
-    if token == "true" || token == "false" { return json.value(token == "true"); }
+    if token == "true" || token == "false" { return ok(_Record::Flag(token == "true")); }
     if token == "null" {
-        let empty: option<bool> = none();
-        return json.value(empty);
+        // Explicit infinities and NaNs are only null in the JSON view.
+        let negative = doc.source[item.start] == 45;
+        let bits = if doc.source[item.end - 1] == 110 { 0x7ff8000000000000 } else { 0x7ff0000000000000 };
+        let sign = if negative { 0x8000000000000000 } else { 0 };
+        return ok(_Record::Real(math.from_bits64(bits | sign)));
     }
     if text_contains(token, ".") || text_contains(token, "e") {
         let some(number) = utf8.parse_f64(token) else { return err("invalid TOML float"); };
-        return json.value(number);
+        return ok(_Record::Real(number));
     }
-    if text_byte_at(token, 0) == 45 { return json.value(parse_i64(token)?); }
-    json.value(parse_int(token)?)
+    if text_byte_at(token, 0) == 45 { return ok(_Record::Signed(parse_i64(token)?)); }
+    ok(_Record::Unsigned(parse_int(token)?))
 }
 
 // Visit the rightmost child first so popping values restores array order.
 // A late parent header can move a subtree after its original siblings.
-fn _materialize(Document doc) -> result<json.Value> {
-    let mut values = list<json.Value>();
+fn _materialize(Document doc) -> result<_Record> {
+    let mut values = list<_Record>();
     let mut i = 0;
     let mut entering = true;
     loop {
@@ -38,23 +40,23 @@ fn _materialize(Document doc) -> result<json.Value> {
             continue;
         }
         if _sequence(item.kind) {
-            let mut items = list<json.Value>();
+            let mut items = list<_Record>();
             for index in 0..item.count {
                 let some(value) = list_pop(values) else { return err("missing TOML element"); };
                 push(items, value);
             }
-            push(values, json.value(items)?);
+            push(values, _Record::Array(items));
         } else if item.kind == STRING || item.kind == DATE || item.kind == LITERAL {
-            push(values, _scalar_value(item)?);
+            push(values, _scalar_value(doc, item)?);
         } else {
-            let mut fields = map<text, json.Value>();
+            let mut fields = list<(text, _Record)>();
             let mut child = item.first;
             while child != 0 {
                 let some(value) = list_pop(values) else { return err("missing TOML field"); };
-                put(fields, doc.nodes[child].key, value);
+                push(fields, (doc.nodes[child].key, value));
                 child = doc.nodes[child].next;
             }
-            push(values, json.value(fields)?);
+            push(values, _Record::Table(fields));
         }
         if i == 0 { return option_ok_or(list_pop(values), "missing TOML root"); }
         entering = item.previous != 0;
@@ -62,6 +64,10 @@ fn _materialize(Document doc) -> result<json.Value> {
     }
 }
 
+fn decode<T: json>(text source) -> result<T> {
+    deserialized::<T>(_materialize(_read(source, true)?)?)
+}
+
 fn parse(text source) -> result<json.Value> {
-    _materialize(_read(source, true)?)
+    decode::<json.Value>(source)
 }

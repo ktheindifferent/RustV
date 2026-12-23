@@ -18,15 +18,32 @@ fn _piece(list<int> chars, int start, int end) -> text {
 fn _digit(int c) -> bool { c >= 48 && c <= 57 }
 
 fn _quoted(text value, bool toml) -> text {
-    let mut out = "\"";
+    _basic(value, toml, false)
+}
+
+fn _basic(text value, bool toml, bool lines) -> text {
+    let quote = if lines { "\"\"\"" } else { "\"" };
+    let mut out = quote;
+    if lines && text_contains(value, "\n") { text_append(out, "\n"); }
+    let mut run = 0;
     let hexes = if toml { "0123456789ABCDEF" } else { "0123456789abcdef" };
     for c in utf8.iter_codepoints(value) {
+        if c != 34 { run = 0; }
         match c {
-            34 { text_append(out, "\\\""); }
+            34 {
+                // A third unescaped quote would close a multiline string.
+                if lines && run < 2 {
+                    text_append(out, "\"");
+                    run += 1;
+                } else {
+                    text_append(out, "\\\"");
+                    run = 0;
+                }
+            }
             92 { text_append(out, "\\\\"); }
             8 { text_append(out, "\\b"); }
             9 { text_append(out, "\\t"); }
-            10 { text_append(out, "\\n"); }
+            10 { if lines { text_append(out, "\n"); } else { text_append(out, "\\n"); } }
             12 { text_append(out, "\\f"); }
             13 { text_append(out, "\\r"); }
             _ {
@@ -38,7 +55,7 @@ fn _quoted(text value, bool toml) -> text {
             }
         }
     }
-    text_append(out, "\"");
+    text_append(out, quote);
     out
 }
 

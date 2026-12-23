@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std json;
+use std math;
 use std toml;
 use std text;
 use std test;
@@ -59,6 +60,71 @@ fn test_toml_dynamic_values() -> result<unit> {
         test.equal(json.encode(toml.parse(rows)?),"{\"a\":{\"b\":{\"x\":" + id + "},\"z\":1},\"c\":{}}");
         test.expect(is_err(toml.parse("v = 18446744073709551616")),"unsigned overflow");
         test.expect(is_err(toml.parse("v = -9223372036854775809")),"signed overflow");
+        ok(())
+    })
+}
+
+json struct TomlRow(text name, int count, bool ready);
+json strict struct TomlSettings(list<TomlRow> rows, text title, list<int> items,
+                                option<text> note, i64 debt, f32 weight, f64 ratio);
+json struct TomlList(list<option<int>> entries);
+
+fn test_toml_records() -> result<unit> {
+    trials(|n| {
+        let title = "run " + int_text(n);
+        let row = TomlRow("a.b", n, true);
+        let note = if n % 2 == 0 { some("a\nb") } else { none() };
+        let cfg = TomlSettings([row, row], title, [0,n], note, -5i64, 0.125, -0f64);
+        let compact = toml.encode(cfg)?;
+        let pretty = toml.encode_pretty(cfg)?;
+        let lines = "title = \"" + title + "\"\nitems = ";
+        let opt = if is_some(note) { "note = \"\"\"\na\nb\"\"\"\n" } else { "" };
+        let entry = "\n[[rows]]\nname = \"a.b\"\ncount = " + int_text(n) + "\nready = true\n";
+        let suffix = opt + "debt = -5\nweight = 0.125\nratio = -0.0\n" + entry + entry;
+        test.equal(compact, lines + "[0, " + int_text(n) + "]\n" + suffix);
+        test.equal(pretty, lines + "[\n    0,\n    " + int_text(n) + ",\n]\n" + suffix);
+        for source in [compact, pretty] {
+            let loaded: TomlSettings = toml.decode(source)?;
+            test.equal(toml.encode(loaded)?, compact);
+            test.equal(loaded.rows[1].count, n);
+            test.equal(loaded.note, note);
+            test.equal(math.bits64(loaded.ratio), 0x8000000000000000);
+        }
+        let integer = "'" + int_text(n) + "' = true\n";
+        let keys = toml.decode::<map<int,bool>>(integer)?;
+        test.equal(map_get(keys, n),some(true));
+        test.equal(toml.encode(keys)?, int_text(n) + " = true\n");
+        let floats = toml.decode::<map<text,list<f64>>>("v = [inf, -inf, nan, -nan]")?;
+        test.equal(toml.encode(floats)?, "v = [inf, -inf, nan, nan]\n");
+        test.expect(is_err(toml.encode(row.name)), "scalar root");
+        test.expect(is_err(toml.encode(TomlList([some(n), none()]))), "missing array item");
+        test.expect(is_err(toml.decode::<TomlSettings>(compact + "count = 0")), "duplicate");
+        test.expect(is_err(toml.decode::<TomlSettings>("unknown = 1\n" + compact)), "unknown field");
+        let err(message) = toml.decode::<TomlSettings>(text_replace(compact, "ready = true", "ready = 1"))
+            else { return err("accepted a number as a boolean"); };
+        test.expect(text.starts_with(message,"$.rows[0].ready:"), message);
+        ok(())
+    })
+}
+
+fn test_toml_record_layout() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let prefix = "a" + id;
+        let name = prefix + ".paths";
+        let mut paths = map<text,text>();
+        for raw in ["x\"y", "x\\y", "x'\\y", "a\nb", "'''\"\"\"\n", "\t\r\n\\\"", "é"] {
+            put(paths, name, raw);
+            let loaded = toml.decode::<map<text,text>>(toml.encode(paths)?)?;
+            test.equal(map_get(loaded, name),some(raw));
+        }
+        let data = json.parse("{\"a\":{\"b\":{\"v\":" + id +
+            "}},\"b\":[{\"d\":true,\"e\":[1,2]},0,{}],\"c\":[]}")?;
+        let inline = "b = [{ d = true, e = [1, 2] }, 0, {}]\nc = []\n\n[a.b]\nv = " + id + "\n";
+        test.equal(toml.encode(data)?, inline);
+        test.equal(json.encode(toml.parse(inline)?), json.encode(data));
+        test.equal(json.encode(toml.parse(toml.encode_pretty(data)?)?), json.encode(data));
+        test.expect(is_err(toml.encode(json.parse("{\"v\":null}")?)), "unit field");
         ok(())
     })
 }

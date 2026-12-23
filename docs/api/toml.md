@@ -23,11 +23,11 @@ fn main() -> result<unit> {
 
 ### `toml.decode`
 
-Deserialize TOML source into the requested type. A record annotation selects the schema. Invalid TOML and incompatible fields return errors.
+Deserialize TOML source into the requested type. A record annotation selects the schema. Invalid TOML and incompatible fields return errors. Syntax errors include a line and column. Field errors use paths such as `$.jobs[0].name`. Typed records accept the full `int` range and preserve non-finite floats in floating-point fields.
 
 ### `toml.encode`
 
-Serialize a compatible record or table as TOML text. A value that TOML cannot represent, such as an unsupported top-level shape, returns an error.
+Serialize a compatible record or table as TOML text. A value that TOML cannot represent, such as an unsupported top-level shape, returns an error. Absent optional fields are omitted. An absent array element is an error. The encoder writes scalar fields first, then tables and arrays of tables in declaration order.
 
 ### `toml.encode_pretty`
 

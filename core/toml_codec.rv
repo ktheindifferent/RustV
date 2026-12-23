@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A new document has no source decoration to retain. Use literal strings
+// for paths and quotes when safe. Only values may occupy several lines.
+use std json;
+use std text as utf8;
+
+fn _spelling(text value, bool key) -> text {
+    let mut bare = key && value != "";
+    let mut safe = true;
+    let mut lines = false;
+    let mut single = false;
+    let mut double = false;
+    let mut slash = false;
+    for c in utf8.iter_codepoints(value) {
+        if !_bare(c) { bare = false; }
+        match c {
+            10 { lines = true; }
+            34 { double = true; }
+            39 { single = true; }
+            92 { slash = true; }
+            _ { if c == 127 || (c < 32 && c != 9) { safe = false; } }
+        }
+    }
+    if bare { return value; }
+    if !lines && !single && safe && (slash || double) { return "'" + value + "'"; }
+    if !key {
+        let literal = safe && !text_contains(value, "'''");
+        let quotes = text_contains(value, "\"\"\"");
+        if literal && (slash || quotes) {
+            if lines { return "'''\n" + value + "'''"; }
+            return "'''" + value + "'''";
+        }
+        if lines || (safe && double && !quotes && !slash) { return _basic(value, true, true); }
+    }
+    _quoted(value, true)
+}
+
+fn _float_text(text digits) -> text {
+    if digits == "NaN" { return "nan"; }
+    if digits == "inf" || digits == "-inf" || text_contains(digits, ".") { return digits; }
+    digits + ".0"
+}
+
+// Use a stack for mixed arrays and inline tables. A pending separator
+// belongs to the element that follows it, so absent fields leave no comma.
+enum _Part { Write(_Record), Append(text) }
+
+fn _record_inline(_Record value, bool pretty) -> result<text> {
+    let mut out = "";
+    let mut work = [_Part::Write(value)];
+    while let some(part) = list_pop(work) {
+        let node = match part {
+            _Part::Append(token) { text_append(out, token); continue; }
+            _Part::Write(item) { item }
+        };
+        match node {
+            _Record::Flag(v) { if v { text_append(out, "true"); } else { text_append(out, "false"); } }
+            _Record::Unsigned(v) { text_append(out, int_text(v)); }
+            _Record::Signed(v) { text_append(out, f"{v}"); }
+            _Record::Single(v) { text_append(out, _float_text(utf8.decimal32(v))); }
+            _Record::Real(v) { text_append(out, _float_text(utf8.decimal(v))); }
+            _Record::String(v) { text_append(out, _spelling(v, false)); }
+            _Record::Array(items) {
+                text_append(out, "[");
+                let mut i = list_len(items);
+                let expanded = pretty && i > 1;
+                push(work, _Part::Append(if expanded { ",\n]" } else { "]" }));
+                while i != 0 {
+                    i -= 1;
+                    push(work, _Part::Write(items[i]));
+                    if i != 0 { push(work, _Part::Append(if expanded { ",\n    " } else { ", " })); }
+                }
+                if expanded { text_append(out, "\n    "); }
+            }
+            _Record::Table(fields) {
+                text_append(out, "{");
+                let mut i = list_len(fields);
+                let mut empty = true;
+                while i != 0 {
+                    i -= 1;
+                    let (name, child) = fields[i];
+                    if _absent(child) { continue; }
+                    push(work, _Part::Append(if empty { " }" } else { ", " }));
+                    push(work, _Part::Write(child));
+                    push(work, _Part::Append(_spelling(name, true) + " = "));
+                    empty = false;
+                }
+                text_append(out, if empty { "}" } else { " " });
+            }
+            _Record::Absent { return err("TOML cannot encode an absent array element"); }
+            _Record::Unit { return err("TOML cannot encode a unit value"); }
+        }
+    }
+    ok(out)
+}
+
+fn _absent(_Record value) -> bool {
+    match value { _Record::Absent { true } _ { false } }
+}
+
+fn _rows(list<_Record> items) -> bool {
+    if list_len(items) == 0 { return false; }
+    for item in items {
+        match item { _Record::Table(_) {} _ { return false; } }
+    }
+    true
+}
+
+// A table's scalar lines must precede every subtable, even when declared
+// after it in the record. Only omit an implicit parent with child headers.
+struct _Block(text path, bool row, list<(text, _Record)> fields);
+
+fn _write(_Record value, bool pretty) -> result<text> {
+    let fields = match value {
+        _Record::Table(entries) { entries }
+        _ { return err("TOML requires a top-level record or table"); }
+    };
+    let mut out = "";
+    let mut work = [_Block("", false, fields)];
+    while let some(block) = list_pop(work) {
+        let mut nested = list<_Block>();
+        let mut lines = "";
+        for (name, item) in block.fields {
+            if _absent(item) { continue; }
+            let key = _spelling(name, true);
+            let path = if block.path == "" { key } else { block.path + "." + key };
+            match item {
+                _Record::Table(entries) {
+                    push(nested, _Block(path, false, entries));
+                    continue;
+                }
+                _Record::Array(items) {
+                    if _rows(items) {
+                        for row in items {
+                            match row {
+                                _Record::Table(entries) { push(nested, _Block(path, true, entries)); }
+                                _ { return err("expected a TOML table row"); }
+                            }
+                        }
+                        continue;
+                    }
+                }
+                _ {}
+            }
+            text_append(lines, key);
+            text_append(lines, " = ");
+            text_append(lines, _record_inline(item, pretty)?);
+            text_append(lines, "\n");
+        }
+        if block.path != "" && (block.row || lines != "" || list_len(nested) == 0) {
+            if out != "" { text_append(out, "\n"); }
+            text_append(out, if block.row { "[[" } else { "[" });
+            text_append(out, block.path);
+            text_append(out, if block.row { "]]\n" } else { "]\n" });
+        }
+        text_append(out, lines);
+        while let some(child) = list_pop(nested) { push(work, child); }
+    }
+    ok(out)
+}
+
+fn encode<T: json>(T value) -> result<text> {
+    _write(serialized(value)?, false)
+}
+
+fn encode_pretty<T: json>(T value) -> result<text> {
+    _write(serialized(value)?, true)
+}

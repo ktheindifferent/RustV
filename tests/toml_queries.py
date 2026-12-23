@@ -31,7 +31,11 @@ fn main() -> result<unit> {
                 push(sources, toml.render(snapshot));
             }
             let dynamic = toml.parse(request[0])?;
-            print(json.encode_record([views, sources, [json.encode(dynamic)]])?);
+            let decoded: json.Value = toml.decode(request[0])?;
+            let fresh = [toml.encode(decoded)?, toml.encode_pretty(decoded)?];
+            let results = [json.encode(dynamic), json.encode(toml.parse(fresh[0])?),
+                json.encode(toml.parse(fresh[1])?)];
+            print(json.encode_record([views, sources, results, fresh])?);
             continue;
         }
         match toml.query(line) {
@@ -109,11 +113,12 @@ def verify_documents(driver, program):
     except ImportError:
         tomllib = None
     for (request, want), line in zip(samples, output, strict=True):
-        views, sources, dynamic = json.loads(line)
-        assert json.loads(dynamic[0]) == want[0], (driver, request, dynamic)
+        views, sources, dynamic, fresh = json.loads(line)
+        assert [json.loads(raw) for raw in dynamic] == [want[0]] * 3, (driver, request, dynamic)
         assert [json.loads(view) for view in views] == want, (driver, request, views)
         assert sources[0] == json.loads(request)[0]
         if tomllib is not None:
+            assert [tomllib.loads(raw) for raw in fresh] == [want[0]] * 2, (driver, request, fresh)
             assert [tomllib.loads(raw) for raw in sources] == want, (driver, request, sources)
     return len(samples)
 

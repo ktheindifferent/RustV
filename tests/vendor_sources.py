@@ -58,9 +58,11 @@ with tempfile.TemporaryDirectory() as td:
         vendor_sdk.graphics_pins(temp_lock)
     # Every platform uses the RustV watcher, including the fallback.
     assert "notify" not in {p["name"] for p in vendor_sdk.packages(ROOT / "stdlib")}
-    # Some build tools still use toml_edit. The SDK and browser editor
-    # no longer import it directly.
-    assert "toml_edit" not in {name for name, _, _ in listed}
+    # Cargo tooling still uses TOML. The native SDK only has an older
+    # transitive reader and the browser resolves no TOML packages.
+    assert {"toml", "toml_edit"}.isdisjoint(name for name, _, _ in listed)
+    assert not any(p["name"] == "toml" and p["version"].startswith("1.")
+                   for p in vendor_sdk.packages(ROOT / "stdlib"))
     assert {"toml", "toml_edit", "toml_parser", "toml_writer"}.isdisjoint(
         p["name"] for p in vendor_sdk.packages(ROOT / "playground"))
     archives = set(vendor_sdk.registry())
