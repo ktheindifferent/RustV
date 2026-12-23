@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std bytes;
+use std encoding;
 use std raster;
 use std test;
 
 fn dds_block(bytes code, bytes body) -> result<image> {
-    let head = hex"444453207c000000071008000100000004000000";
+    dds_region(4,1,code,body)
+}
+
+fn dds_region(int w, int h, bytes code, bytes body) -> result<image> {
+    let head = bytes.join([hex"444453207c00000007100800",
+                           encoding.uint_le(h,4)?,encoding.uint_le(w,4)?],b"");
     let padding = option_ok_or(bytes.from_octets([0;56]),"padding")?;
     let masks = option_ok_or(bytes.from_octets([0;20]),"masks")?;
     let caps = hex"0010000000000000000000000000000000000000";
@@ -31,6 +37,62 @@ fn test_dds_blocks() -> result<unit> {
         let file = raster.encode(image,"dds")?;
         test.equal(file[0..4],b"DDS ");
         test.equal(image_bytes(raster.decode(file)?),image_bytes(image));
+        ok(())
+    })
+}
+
+// Exercise selectors in all sixteen positions, including three-bit
+// alpha codes that straddle bytes. Only the upper-left w by h portion
+// of the block may appear in the result.
+fn test_dds_partial_blocks() -> result<unit> {
+    trials(|n| {
+        let w = 1+n%4;
+        let h = 1+(n>>2)%4;
+        let kind = draw(n,0)%3;
+        let reversed = (n&16) != 0;
+        let codes = draw(n,1)&0xffffffff;
+        let bits = draw(n,2);
+        let transparent = kind == 0 && reversed;
+        let colors = if transparent { [0x0000ff,0xff0000,0x800080,0] }
+            else { [0xff0000,0x0000ff,0xaa0055,0x5500aa] };
+        let anchors = if transparent { hex"1f0000f8" } else { hex"00f81f00" };
+        let table = if reversed { [10,210,50,90,130,170,0,255] }
+                    else { [224,14,194,164,134,104,74,44] };
+        let alpha = match kind {
+            0 { b"" }
+            1 { encoding.uint_le(bits,8)? }
+            _ {
+                let prefix = if reversed { hex"0ad2" } else { hex"e00e" };
+                bytes.concat(prefix,encoding.uint_le(bits&0xffffffffffff,6)?)
+            }
+        };
+        let block = bytes.join([alpha,anchors,encoding.uint_le(codes,4)?],b"");
+        let format = [b"DXT1",b"DXT3",b"DXT5"][kind];
+        let tile = dds_region(w,h,format,block)?;
+        test.equal((image_width(tile),image_height(tile)),(w,h));
+        let id = [71,74,77][kind];
+        let extension = hex"030000000000000001000000";
+        let opaque = (n&32) != 0;
+        let mode = if opaque { 3 } else { 0 };
+        let dx10 = bytes.join([encoding.uint_le(id,4)?,extension,encoding.uint_le(mode,4)?,block],b"");
+        let other = dds_region(w,h,b"DX10",dx10)?;
+        for y in 0..h {
+            for x in 0..w {
+                let i = y*4+x;
+                let color = (codes>>(i*2))&3;
+                let channel = match kind {
+                    0 { if transparent && color == 3 { 0 } else { 255 } }
+                    1 { 17*((bits>>(i*4))&15) }
+                    _ { table[(bits>>(i*3))&7] }
+                };
+                let rgb = colors[color]<<8;
+                test.equal(image_pixel(tile,x,y),rgb|channel);
+                test.equal(image_pixel(other,x,y),rgb|(if opaque { 255 } else { channel }));
+            }
+        }
+        let short = block[..(bytes.len(block)-1)];
+        test.expect(is_err(dds_region(w,h,format,short)),"clipped tile still needs a complete block");
+        test.expect(is_err(dds_region(5,h,format,block)),"missing adjacent block");
         ok(())
     })
 }

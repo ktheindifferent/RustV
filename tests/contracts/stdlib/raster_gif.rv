@@ -54,3 +54,65 @@ fn test_gif_palette() -> result<unit> {
     }
     ok(())
 }
+
+// Arrange the input rows in the four GIF passes. Turning on the
+// interlace flag must put the original row numbers back in order.
+fn test_gif_interlace() -> result<unit> {
+    trials(|n| {
+        let h = 1+n%64;
+        let w = 3;
+        let mut pixels = list<int>();
+        for (first,step) in [(0,8),(4,8),(2,4),(1,2)] {
+            let mut y = first;
+            while y < h {
+                for x in 0..w { push(pixels,(y<<24)|(x<<16)|255); }
+                y += step;
+            }
+        }
+        let mut packet = raster.encode(image_from_pixels(w,h,pixels)?,"gif")?;
+        let descriptor = 13+3*(2<<(packet[10]&7));
+        test.equal(packet[descriptor],44);
+        packet[descriptor+9] = 64;
+        let frame = raster.decode(packet)?;
+        test.equal((image_width(frame),image_height(frame)),(w,h));
+        for y in 0..h {
+            for x in 0..w { test.equal(image_pixel(frame,x,y),(y<<24)|(x<<16)|255); }
+        }
+        packet[descriptor+1] = 1;
+        test.expect(is_err(raster.decode(packet)),"frame extends beyond canvas");
+        ok(())
+    })
+}
+
+// Two distinct colors share each five-bit histogram bin. With more
+// colors than slots but fewer bins than slots, each reduced color is
+// just the weighted average in its bin. Transparent pixels use one slot.
+fn test_gif_color_limits() -> result<unit> {
+    trials(|n| {
+        let bins = if n < 2 { 128 } else { 129+draw(n,1)%32 };
+        let clear = (n&1) == 1;
+        let copies = 1+draw(n,2)%3;
+        let offset = draw(n,3)&0x18181800;
+        let mut samples = list<int>();
+        let mut expected = list<int>();
+        for i in 0..bins {
+            let low = ((i%8)<<29)|(((i/8)%8)<<21)|((i/64)<<14)|offset|255;
+            let high = low|0x07070700;
+            let rounded = [4,2,2][copies-1];
+            let average = low|(rounded*0x01010100);
+            let exact = bins == 128 && !clear;
+            for j in 0..copies {
+                push(samples,low);
+                push(expected,if exact { low } else { average });
+            }
+            push(samples,high);
+            push(expected,if exact { high } else { average });
+        }
+        if clear { push(samples,0x12345600); push(expected,0); }
+        let w = list_len(samples);
+        let input = image_from_pixels(w,1,samples)?;
+        let result = raster.decode(raster.encode(input,"gif")?)?;
+        test.equal(image_bytes(result),image_bytes(image_from_pixels(w,1,expected)?));
+        ok(())
+    })
+}

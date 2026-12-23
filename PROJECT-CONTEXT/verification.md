@@ -332,6 +332,15 @@ Build the indexed, interlaced and 16-bit inputs independently to reach
 Keep dimensions fixed during QOI payload mutation so the oracle can
 require exactly four output bytes for each declared pixel.
 
+Run `python3 tools/contracts.py stdlib.raster_dds stdlib.raster_gif stdlib.raster_ico stdlib.raster_jpeg stdlib.raster_tiff --stage 2 --cases 512 --seed 740337 --sdk-coverage --timeout 1200`.
+The [image trials](../docs/contract-tests.md#check-image-formats) use
+known selectors for DDS, exact bin averages for GIF palette reduction
+and separate color and mask strides for ICO. Mutate only the entropy
+data in the JPEG restart fixture. Keep the dimensions fixed and check
+all accepted edits for the expected grayscale layout. The BigTIFF
+fixture uses two tiles per plane and a table of 64-bit offsets. A
+nonzero high word must never alias an in-range low word.
+
 Run `python3 tools/contracts.py stdlib.sensors --stage 2 --replay 8082603314235940354`
 for a pressure pair starting at 0x7ffff and replay 91591 for 0x80000.
 The latter raw count marks a skipped channel. Compare the nearest

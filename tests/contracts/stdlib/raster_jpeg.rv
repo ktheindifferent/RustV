@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std bytes;
+use std encoding;
 use std raster;
 use std test;
 
@@ -7,7 +8,7 @@ fn jpeg_close(int a, int b, int margin) -> bool {
     a <= b + margin && b <= a + margin
 }
 
-fn test_jpeg_scans() -> result<unit> {
+fn jpeg_gradient() -> (bytes,bytes,bytes) {
     // Libjpeg independently encoded a 19 by 11 gradient, first in six
     // progressive scans and then with a restart every two blocks.
     let progressive = bytes.join([
@@ -37,6 +38,11 @@ fn test_jpeg_scans() -> result<unit> {
         hex"7079828b959da6afb8c1c92d363f48525a636c757e87909aa2abb4bdc6ce313b444c565e67717983",
         hex"8c949ea6afb9c2cbd3"
     ],b"");
+    (progressive,restarted,expected)
+}
+
+fn test_jpeg_scans() -> result<unit> {
+    let (progressive,restarted,expected) = jpeg_gradient();
     for file in [progressive,restarted] {
         let frame = raster.decode(file)?;
         test.equal(image_width(frame),19);
@@ -88,11 +94,113 @@ fn test_jpeg_narrow() -> result<unit> {
         hex"999c7200db400224002bf41fc3e4ff009cd74ed3a6e273b9d4ebb6b9677776fe57775035554fdb55",
         hex"4ab54aaaaafdfcffd9"
     ],b"");
-    let pixels = image_bytes(raster.decode(tiny)?);
     let expected = hex"fc0100ffff0600ff0000f9ffff0800fff60000ff0802ffff00fd00ff01ff01fffff4ffff";
-    test.equal(bytes.len(pixels),36);
-    for i in 0..36 {
-        test.expect(jpeg_close(byte_at(pixels,i),byte_at(expected,i),3),"tiny JPEG");
-    }
-    ok(())
+    trials(|n| {
+        let decorated = jpeg_comment(tiny,sample_bytes(n,n%31))?;
+        let pixels = image_bytes(raster.decode(decorated)?);
+        test.equal(bytes.len(pixels),36);
+        for i in 0..36 {
+            test.expect(jpeg_close(byte_at(pixels,i),byte_at(expected,i),3),"tiny JPEG");
+        }
+        ok(())
+    })
+}
+
+// The comment length includes its two length bytes and excludes the
+// marker. Even an end-of-image marker inside a comment is plain data.
+fn jpeg_comment(bytes file, bytes payload) -> result<bytes> {
+    let count = encoding.uint_be(bytes.len(payload)+2,2)?;
+    ok(bytes.join([file[..2],hex"fffe",count,payload,file[2..]],b""))
+}
+
+fn test_jpeg_marker_bounds() -> result<unit> {
+    let (progressive,restarted,expected) = jpeg_gradient();
+    trials(|n| {
+        let file = if (n&1) == 0 { progressive } else { restarted };
+        let payload = if n == 0 { b"" } else if n == 1 {
+            option_ok_or(bytes.from_octets([255;65533]),"maximum comment")?
+        } else {
+            bytes.join([hex"ffd9ff00ffda",sample_bytes(n,draw(n,0)%97)],b"")
+        };
+        let decorated = jpeg_comment(file,payload)?;
+        let image = raster.decode_as(decorated,"JPEG")?;
+        test.equal((image_width(image),image_height(image)),(19,11));
+        for i in 0..209 {
+            let actual = image_pixel(image,i%19,i/19);
+            let value = actual>>24;
+            test.equal(actual,(value*0x01010100)|255);
+            test.expect(jpeg_close(value,byte_at(expected,i),1),"comment changed samples");
+        }
+        // Stop before the declared end, or make the length itself too small.
+        let cut = 2+draw(n,1)%(4+bytes.len(payload));
+        test.expect(is_err(raster.decode_as(decorated[..cut],"jpg")),"truncated comment");
+        let mut invalid = decorated;
+        invalid[4] = 0;
+        invalid[5] = n%2;
+        test.expect(is_err(raster.decode(invalid)),"short comment length");
+        let mark = if (n&1) == 0 { hex"ffc2" } else { hex"ffc0" };
+        let start = option_ok_or(bytes.find(file,mark),"missing JPEG frame")?;
+        for sides in [hex"00000013",hex"000b0000",hex"ffffffff"] {
+            let changed = bytes.join([file[..(start+5)],sides,file[(start+9)..]],b"");
+            test.expect(is_err(raster.decode(changed)),"invalid JPEG dimensions");
+        }
+        ok(())
+    })
+}
+
+// Restart markers and a complete header bound the decoder's destination.
+// Mutations can leave a different but legal grayscale scan.
+fn test_jpeg_scan_edits() -> result<unit> {
+    let (_,file,_) = jpeg_gradient();
+    let marker = option_ok_or(bytes.find(file,hex"ffda"),"missing scan")?;
+    let start = marker+2+byte_at(file,marker+2)*256+byte_at(file,marker+3);
+    let header = file[..start];
+    let scan = file[start..(bytes.len(file)-2)];
+    trials(|n| {
+        fuzz_bytes(scan,n,|body| {
+            let changed = bytes.join([header,body,hex"ffd9"],b"");
+            if let ok(frame) = raster.decode_as(changed,"jpg") {
+                test.equal((image_width(frame),image_height(frame)),(19,11));
+                test.equal(bytes.len(image_bytes(frame)),836);
+                for i in 0..209 {
+                    let pixel = image_pixel(frame,i%19,i/19);
+                    test.equal(pixel,((pixel>>24)*0x01010100)|255);
+                }
+            }
+            ok(())
+        })
+    })
+}
+
+// A smooth grayscale ramp exercises nonzero coefficients in both
+// dimensions. JPEG rounds samples and discards alpha. Changing only
+// alpha must leave the encoded bytes unchanged.
+fn test_jpeg_ramps() -> result<unit> {
+    trials(|n| {
+        let sizes = [1,2,7,8,9,15,16,17,23,24,25,31,32,33];
+        let w = sizes[draw(n,0)%list_len(sizes)];
+        let h = sizes[draw(n,1)%list_len(sizes)];
+        let base = draw(n,2)%80;
+        let mut input = list<int>();
+        let mut opaque = list<int>();
+        for i in 0..(w*h) {
+            let level = base+2*(i%w)+3*(i/w);
+            let gray = if (n&1) == 0 { level } else { 255-level };
+            push(input,(gray*0x01010100)|(draw(n,3+i)&255));
+            push(opaque,(gray*0x01010100)|255);
+        }
+        let source = image_from_pixels(w,h,input)?;
+        let encoded = raster.encode(source,"jpg")?;
+        test.equal(encoded,raster.encode(image_from_pixels(w,h,opaque)?,"jpeg")?);
+        test.equal(encoded[(bytes.len(encoded)-2)..],hex"ffd9");
+        let frame = raster.decode(encoded)?;
+        test.equal((image_width(frame),image_height(frame)),(w,h));
+        for i in 0..(w*h) {
+            let pixel = image_pixel(frame,i%w,i/w);
+            let value = pixel>>24;
+            test.equal(pixel,(value*0x01010100)|255);
+            test.expect(jpeg_close(value,opaque[i]>>24,8),"JPEG ramp error");
+        }
+        ok(())
+    })
 }

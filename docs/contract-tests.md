@@ -547,6 +547,25 @@ that wrap, indexed pixels and repeated runs. Only the payload goes
 through the byte mutator. Every accepted edit must produce the declared
 dimensions and survive a second encode and decode with identical pixels.
 
+```sh
+python3 tools/contracts.py stdlib.raster_dds stdlib.raster_gif stdlib.raster_ico --stage 2 --seed 173611 --cases 1024 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.raster_jpeg stdlib.raster_tiff --stage 2 --seed 740337 --cases 512 --sdk-coverage --timeout 1200
+```
+
+The [DDS tests](../tests/contracts/stdlib/raster_dds.rv) read clipped
+blocks with known colors and alpha values. The [GIF tests](../tests/contracts/stdlib/raster_gif.rv)
+check all four interlace passes and the transition from an exact palette
+to weighted color averages. The [icon tests](../tests/contracts/stdlib/raster_ico.rv)
+compare each bitmap row with its transparency mask across byte and word
+boundaries, including a width of 256 encoded as zero.
+
+The [JPEG tests](../tests/contracts/stdlib/raster_jpeg.rv) insert comments
+in progressive and sequential files, check grayscale ramps and mutate
+scan data between a fixed header and the end marker. The [TIFF tests](../tests/contracts/stdlib/raster_tiff.rv)
+check all eight orientations, compressed strips, shared JPEG tables and
+BigTIFF tiles. They edit the upper half of 64-bit fields while preserving
+the lower half, so accepting a truncated offset fails the test.
+
 ## Check CSV records
 
 ```sh

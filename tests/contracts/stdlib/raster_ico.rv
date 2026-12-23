@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std bytes;
+use std encoding;
 use std raster;
 use std test;
 
@@ -21,6 +22,48 @@ fn test_icons() -> result<unit> {
         let source = image_from_pixels(width,1,[draw(n,1) & 0xffffffff;width])?;
         let encoded = raster.encode(source,"ICO")?;
         test.equal(image_bytes(raster.decode_as(encoded,"ico")?),image_bytes(source));
+        ok(())
+    })
+}
+
+// A 24-bit bitmap stores BGR rows and a separate one-bit transparency
+// mask. Each plane has its own four-byte row padding.
+fn test_icon_masks() -> result<unit> {
+    trials(|n| {
+        let sizes = [1,7,8,9,15,16,17,31,32,33,63,64,65,255,256];
+        let w = sizes[draw(n,0)%list_len(sizes)];
+        let h = 1+draw(n,1)%4;
+        let top = (n&1) == 1;
+        let rows = if top { 0x100000000-2*h } else { 2*h };
+        let stride = 4*((w*3+3)/4);
+        let row_bits = 4*((w+31)/32);
+        let colors = sample_bytes(n,stride*h);
+        let masks = sample_bytes(draw(n,2),row_bits*h);
+        let info = bytes.join([hex"28000000",encoding.uint_le(w,4)?,encoding.uint_le(rows,4)?,
+            hex"0100180000000000",encoding.uint_le(bytes.len(colors),4)?,
+            hex"00000000000000000000000000000000"],b"");
+        let body = bytes.join([info,colors,masks],b"");
+        let lead = bytes.join([hex"000001000100",encoding.uint_le(w%256,1)?,encoding.uint_le(h,1)?,
+                             hex"000001001800"],b"");
+        let location = hex"16000000";
+        let file = bytes.join([lead,encoding.uint_le(bytes.len(body),4)?,location,body],b"");
+        let frame = raster.decode_as(file,"ico")?;
+        test.equal((image_width(frame),image_height(frame)),(w,h));
+        for row in 0..h {
+            let y = if top { row } else { h-1-row };
+            for x in 0..w {
+                let at = row*stride+x*3;
+                let bits = byte_at(masks,row*row_bits+x/8);
+                let alpha = if (bits&(128>>(x%8))) == 0 { 255 } else { 0 };
+                let rgb = (colors[at+2]<<24)|(colors[at+1]<<16)|(colors[at]<<8);
+                test.equal(image_pixel(frame,x,y),rgb|alpha);
+            }
+        }
+        let short = bytes.len(body)-1;
+        let partial = bytes.join([lead,encoding.uint_le(short,4)?,location,body[..short]],b"");
+        test.expect(is_err(raster.decode(partial)),"short AND mask");
+        let past = bytes.join([lead,encoding.uint_le(bytes.len(body),4)?,hex"ffffffff",body],b"");
+        test.expect(is_err(raster.decode(past)),"invalid icon offset");
         ok(())
     })
 }

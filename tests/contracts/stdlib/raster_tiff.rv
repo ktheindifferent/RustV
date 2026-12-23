@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std bytes;
 use std encoding;
+use std hash;
 use std raster;
 use std test;
 
@@ -71,8 +72,153 @@ fn test_tiff_jpeg() -> result<unit> {
         hex"b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9",
         hex"faffd9"
     ],b"");
-    let decoded = raster.decode(file)?;
-    test.equal(image_pixel(decoded,0,0),0x1880ebff);
-    test.equal(image_pixel(decoded,7,7),0x1880ebff);
-    ok(())
+    // The last directory entry points to the shared JPEG tables.
+    // Insert a legal comment inside those tables and adjust its byte count.
+    test.equal(file[172..176],hex"5b010700");
+    test.equal(file[194..196],hex"ffd8");
+    trials(|n| {
+        let body = sample_bytes(n,draw(n,0)%121);
+        let count = bytes.len(file)-194+4+bytes.len(body);
+        let tables = bytes.join([file[..176],encoding.uint_le(count,4)?,file[180..196],
+            hex"fffe",encoding.uint_be(bytes.len(body)+2,2)?,body,file[196..]],b"");
+        let decoded = raster.decode(tables)?;
+        test.equal((image_width(decoded),image_height(decoded)),(8,8));
+        for i in 0..64 { test.equal(image_pixel(decoded,i%8,i/8),0x1880ebff); }
+        let truncated = tables[..(bytes.len(tables)-1)];
+        test.expect(is_err(raster.decode(truncated)),"short shared JPEG tables");
+        let mut bad = tables;
+        bad[8+n%2] = 0;
+        test.expect(is_err(raster.decode(bad)),"invalid JPEG start");
+        ok(())
+    })
+}
+
+// Each list gives the six input indices in output order for one TIFF
+// orientation. Orientations 5 to 8 transpose the stored rectangle.
+fn test_tiff_gray_samples() -> result<unit> {
+    let order = [[0,1,2,3,4,5],[2,1,0,5,4,3],[5,4,3,2,1,0],[3,4,5,0,1,2],
+                 [0,3,1,4,2,5],[3,0,4,1,5,2],[5,2,4,1,3,0],[2,5,1,4,0,3]];
+    trials(|n| {
+        let orientation = 1+n%8;
+        let w = if orientation < 5 { 3 } else { 2 };
+        let a = n&255;
+        let b = draw(n,1)&255;
+        let c = draw(n,2)&255;
+        let d = draw(n,3)&255;
+        let first = option_ok_or(bytes.from_octets([a,b,c]),"gray row")?;
+        let last = option_ok_or(bytes.from_octets([d,d,d]),"uniform row")?;
+        let raw = bytes.concat(first,last);
+        let repeat = bytes.concat(first,first);
+        let mut word = 256;
+        for code in [a,b,c,258,c,257] { word = (word<<9)|code; }
+        let lzw = encoding.uint_be(word<<1,8)?;
+        let pack = bytes.join([hex"8002",first,hex"fe",last[..1]],b"");
+        let checksum = encoding.uint_be(hash.adler32(raw),4)?;
+        let stored = bytes.join([hex"7801010600f9ff",raw,checksum],b"");
+        let codec = [1,32773,5,8,32946][draw(n,4)%5];
+        let body = match codec {
+            1 { raw }
+            32773 { pack }
+            5 { lzw }
+            _ { stored }
+        };
+        let mut file = tiff_gray(codec,body)?;
+        test.equal(file[82..84],hex"0112");
+        file[91] = orientation;
+        let pixels = raster.decode_as(file,"tif")?;
+        test.equal((image_width(pixels),image_height(pixels)),(w,6/w));
+        let expected = if codec == 5 { repeat } else { raw };
+        for i,index in order[orientation-1] {
+            let v = byte_at(expected,index);
+            test.equal(image_pixel(pixels,i%w,i/w),v*0x01010100+255);
+        }
+        file[91] = if n%2 == 0 { 0 } else { 9 };
+        test.expect(is_err(raster.decode(file)),"invalid TIFF orientation");
+        // Keep the tag offsets valid but declare a block that extends
+        // past the file or starts beyond the last byte.
+        let mut range = tiff_gray(codec,body)?;
+        range[117] = bytes.len(body)+1;
+        test.expect(is_err(raster.decode(range)),"excess strip length");
+        range[117] = bytes.len(body);
+        range[78] = 255;
+        test.expect(is_err(raster.decode(range)),"past-end strip offset");
+        ok(())
+    })
+}
+
+// A two-tile, three-plane BigTIFF. Store horizontal differences in
+// 16-bit samples. Scale each source byte by 257 so the exact expected
+// value survives conversion to eight bits. Both border tiles have padding.
+fn tiff_number(bool be, int number, int width) -> result<bytes> {
+    if be { encoding.uint_be(number,width) } else { encoding.uint_le(number,width) }
+}
+
+fn tiff_level(int seed, int channel, int x, int y) -> int {
+    (seed+43*x+71*y+53*channel)&255
+}
+
+fn test_tiff_planar_tiles() -> result<unit> {
+    trials(|n| {
+        let be = n%2 == 0;
+        let w = 17+draw(n,0)%15;
+        let h = 1+draw(n,1)%15;
+        let seed = draw(n,2)&255;
+        let header = if be { hex"4d4d002b00080000" } else { hex"49492b0008000000" };
+        let mut parts = [header,tiff_number(be,16,8)?,tiff_number(be,12,8)?];
+        let fields = [(256,w),(257,h),(258,16),(259,1),(262,2),(277,3),(284,2),
+                      (317,2),(322,16),(323,16),(324,272),(325,320)];
+        for (tag,value) in fields {
+            push(parts,tiff_number(be,tag,2)?);
+            if tag >= 324 {
+                // Six LONG8 entries in the offset and length tables.
+                push(parts,tiff_number(be,16,2)?);
+                push(parts,tiff_number(be,6,8)?);
+                push(parts,tiff_number(be,value,8)?);
+            } else {
+                let size = if tag == 258 { 3 } else { 1 };
+                push(parts,tiff_number(be,3,2)?);
+                push(parts,tiff_number(be,size,8)?);
+                for j in 0..4 { push(parts,tiff_number(be,if j < size { value } else { 0 },2)?); }
+            }
+        }
+        push(parts,tiff_number(be,0,8)?);
+        for i in 0..6 { push(parts,tiff_number(be,368+512*i,8)?); }
+        for i in 0..6 { push(parts,tiff_number(be,512,8)?); }
+        let prefix = bytes.join(parts,b"");
+        test.equal(bytes.len(prefix),368);
+        let mut samples = list<int>();
+        for plane in 0..3 {
+            for tile in 0..2 {
+                for y in 0..16 {
+                    let mut previous = 0;
+                    for x in 0..16 {
+                        let current = 257*tiff_level(seed,plane,tile*16+x,y);
+                        let delta = (65536+current-previous)&65535;
+                        push(samples,if be { delta>>8 } else { delta&255 });
+                        push(samples,if be { delta&255 } else { delta>>8 });
+                        previous = current;
+                    }
+                }
+            }
+        }
+        let file = bytes.concat(prefix,option_ok_or(bytes.from_octets(samples),"tile data")?);
+        let frame = raster.decode_as(file,"tiff")?;
+        test.equal((image_width(frame),image_height(frame)),(w,h));
+        for y in 0..h {
+            for x in 0..w {
+                let red = tiff_level(seed,0,x,y);
+                let green = tiff_level(seed,1,x,y);
+                let blue = tiff_level(seed,2,x,y);
+                test.equal(image_pixel(frame,x,y),(red<<24)|(green<<16)|(blue<<8)|255);
+            }
+        }
+        // A nonzero high word must never alias an in-range low word.
+        for (at,low) in [(8,16),(16,12),(228,6),(236,272),(272,368),(320,512)] {
+            let invalid = tiff_number(be,0x100000000+low,8)?;
+            let edited = bytes.join([file[..at],invalid,file[(at+8)..]],b"");
+            test.expect(is_err(raster.decode(edited)),"oversized BigTIFF field");
+        }
+        test.expect(is_err(raster.decode(file[..(bytes.len(file)-1)])),"short last plane");
+        ok(())
+    })
 }
