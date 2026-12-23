@@ -190,6 +190,13 @@ python3 tools/contracts.py stdlib.arduino --seed 35781 --cases 256
 The [autodiff tests](../tests/contracts/stdlib/autodiff.rv) compare
 derivatives with finite differences and exact dot-product gradients.
 They check clipping and restore Adam checkpoints from lossless files.
+Run `python3 tools/contracts.py stdlib.tensor --cases 2048` for generated
+tensor checks. The [tests](../tests/contracts/stdlib/tensor.rv) compare
+batched products with individual dot products, check image borders and
+pooling windows, and vary the number of attention heads. The attention
+inputs produce weights proportional to small integers or their squares.
+This lets the test calculate the expected result without using softmax.
+
 The [SafeTensors checks](../tests/contracts/stdlib/safetensors.rv) verify
 UTF-8 byte limits, tensor sizes, slice boundaries and rounding on either
 side of a tie in both 16-bit floating-point formats.

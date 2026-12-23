@@ -220,7 +220,14 @@ and output extents. Use `trials` in `tests/contracts/support.rv` for bounded
 generated inputs. Include the support file when running the application
 library tests directly, for example
 `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/tensor.rv`.
-Keep test names unique across files. For gradients and model files, run
+Keep test names unique across files. Run
+`python3 tools/contracts.py stdlib.tensor --stage 2 --cases 2048` for
+batched products, attention and padded filters. Empty tensor data lets
+the shape test distinguish the 16,777,216-element limit from one row
+over it without materializing either shape. The attention test places
+a nonfinite product above the diagonal to check masking before evaluation.
+
+For gradients and model files, run
 `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors --seed 49204 --cases 1024`.
 The clipping reference uses a 3-4-5 triangle. Compute rounding inputs from
 binary64 bits so a binary32 conversion cannot erase midpoint neighbors. Run

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
 use std math;
+use std task;
 use std tensor as t;
 
 fn tensor_near(t.Tensor actual, list<f64> expected) -> bool {
@@ -236,6 +237,271 @@ fn test_tensor_random_rows() -> result<unit> {
         let uniform = t.attention(zero, zero, a, false)?;
         let average = t.broadcast(t.mean(a, 0)?, [rows, 2])?;
         test.expect(tensor_near(uniform, t.data(average)), "uniform attention");
+        ok(())
+    })
+}
+
+// Integers small enough for exact products and sums in binary64.
+fn tensor_samples(int n, int first, int count) -> list<f64> {
+    [for i in 0..count { math.real(draw(n,first + i) % 17) - 8f64 }]
+}
+
+fn test_tensor_batch_axes() -> result<unit> {
+    trials(|n| {
+        let groups = 1 + draw(n,0) % 3;
+        let heads = 1 + draw(n,1) % 3;
+        let rows = 1 + draw(n,2) % 4;
+        let cols = 1 + draw(n,3) % 4;
+        let inner = 1 + draw(n,4) % 5;
+        let left = tensor_samples(n,10,groups * rows * inner);
+        let right = tensor_samples(n,100,heads * inner * cols);
+        let a = t.create([groups,1,rows,inner],left)?;
+        let b = t.create([1,heads,inner,cols],right)?;
+        let product = t.matmul(a,b)?;
+        let moved = t.permute(product,[3,0,2,1])?;
+        let selected = t.gather(product,1,[heads - 1,0,heads - 1])?;
+        let totals = t.sum(product,1)?;
+        test.equal(t.shape(product),[groups,heads,rows,cols]);
+        test.equal(t.shape(moved),[cols,groups,rows,heads]);
+        test.equal(t.shape(selected),[groups,3,rows,cols]);
+        test.equal(t.shape(totals),[groups,rows,cols]);
+        test.equal(t.permute(moved,[1,3,2,0])?,product);
+
+        // Form each cell from one contiguous input row and a strided
+        // column. Neither side has both batch dimensions in storage.
+        for group in 0..groups {
+            for row in 0..rows {
+                for col in 0..cols {
+                    let mut total = 0f64;
+                    for head in 0..heads {
+                        let mut dot = 0f64;
+                        for k in 0..inner {
+                            dot += left[(group * rows + row) * inner + k] *
+                                right[(head * inner + k) * cols + col];
+                        }
+                        test.equal(t.at(product,[group,head,row,col]),some(dot));
+                        test.equal(t.at(moved,[col,group,row,head]),some(dot));
+                        if head == 0 { test.equal(t.at(selected,[group,1,row,col]),some(dot)); }
+                        if head + 1 == heads {
+                            test.equal(t.at(selected,[group,0,row,col]),some(dot));
+                            test.equal(t.at(selected,[group,2,row,col]),some(dot));
+                        }
+                        total += dot;
+                    }
+                    test.equal(t.at(totals,[group,row,col]),some(total));
+                }
+            }
+        }
+        for indices in [[groups,0,0,0],[0,heads,0,0],[0,0,rows,0],[0,0,0,cols],[~0,0,0,0],[0,0,0]] {
+            test.equal(t.at(product,indices),none::<f64>());
+            test.expect(is_err(t.with_value(product,indices,9f64)),"bad tensor write");
+        }
+        test.expect(is_err(t.gather(product,1,[0,heads,0])),"bad index in middle of gather");
+        test.expect(is_err(t.permute(product,[3,2,1,3])),"repeated axis");
+        test.expect(is_err(t.matmul(a,t.filled([1,heads,inner+1,cols],1f64)?)),"unequal inner dimensions");
+        ok(())
+    })
+}
+
+fn test_tensor_weighted_attention() -> result<unit> {
+    trials(|n| {
+        let heads = 1 + draw(n,0) % 3;
+        let steps = 2 + draw(n,1) % 5;
+        let channels = 1 + draw(n,2) % 4;
+        let count = heads * steps;
+        let values = tensor_samples(n,100,count * channels);
+        let weights = [for i in 0..count { math.real(1 + draw(n,10+i) % 7) }];
+        let mut q = list<f64>();
+        let mut k = list<f64>();
+        for i in 0..count {
+            // Depth four divides the score by two. These inputs give
+            // weights w or w^2, with no exponentials in the reference.
+            let factor = if i % 2 == 0 { 1f64 } else { 2f64 };
+            for x in [factor,0f64,factor,1f64] { push(q,x); }
+            let key = math.ln64(weights[i]);
+            for x in [key,37f64,key,0f64] { push(k,x); }
+        }
+        let query = t.create([1,heads,steps,4],q)?;
+        let key = t.create([1,heads,steps,4],k)?;
+        let value = t.create([1,heads,steps,channels],values)?;
+        for causal in [true,false] {
+            let output = t.attention(query,key,value,causal)?;
+            test.equal(t.shape(output),[1,heads,steps,channels]);
+            let mut expected = list<f64>();
+            for i in 0..count {
+                let first = i / steps * steps;
+                let end = if causal { i + 1 } else { first + steps };
+                for channel in 0..channels {
+                    let mut sum = 0f64;
+                    let mut total = 0f64;
+                    for j in first..end {
+                        let w = if i % 2 == 0 { weights[j] } else { weights[j] * weights[j] };
+                        sum += w * values[j * channels + channel];
+                        total += w;
+                    }
+                    push(expected,sum / total);
+                }
+            }
+            test.expect(tensor_near(output,expected),"attention mixed heads, rows or channels");
+        }
+        // The sole overflowing dot product is above the causal diagonal.
+        // Even evaluating it before applying the mask would fail this case.
+        let x = t.from_rows([[2f64],[0f64]])?;
+        let y = t.from_rows([[0f64],[math.from_bits64(0x7fefffffffffffff)]])?;
+        let z = t.create([2,1],[values[0],values[1]])?;
+        let masked = t.attention(x,y,z,true)?;
+        test.equal(t.data(masked),[values[0],(values[0]+values[1])/2f64]);
+        test.expect(is_err(t.attention(x,y,z,false)),"nonfinite attention score");
+        test.expect(is_err(t.attention(t.slice(query,2,0,1)?,key,value,true)),"causal length mismatch");
+        ok(())
+    })
+}
+
+// Pixel coordinates include the zero border. Both channels are in the
+// original input order and a negative source coordinate is never formed.
+fn tensor_pixel(list<f64> pixels, int group, int h, int w, int pad,
+                int y, int x, int channel) -> f64 {
+    if y < pad || x < pad || y - pad >= h || x - pad >= w { return 0f64; }
+    let row = group * h + (y - pad);
+    pixels[2 * (row * w + (x - pad)) + channel]
+}
+
+fn test_tensor_spatial_windows() -> result<unit> {
+    // Two asymmetric taps and one mixed channel. The reference below
+    // uses their positions directly, without scanning the filter.
+    let mut taps = [0f64; 36];
+    taps[21] = 1f64;   // (1,0,1) -> 0
+    taps[13] = -2f64;  // (0,2,0) -> 1
+    taps[8] = 1f64;    // (0,1,0) -> 2
+    taps[11] = -1f64;  // (0,1,1) -> 2
+    taps[35] = 3f64;   // (1,2,1) -> 2
+    let filters = t.create([2,3,2,3],taps)?;
+    trials(|n| {
+        let h = 2 + draw(n,0) % 4;
+        let w = 3 + draw(n,1) % 5;
+        let stride = 1 + draw(n,2) % 3;
+        let pad = draw(n,3) % 3;
+        let pixels = tensor_samples(n,4,4 * h * w);
+        let input = t.create([2,h,w,2],pixels)?;
+        let image = t.conv2d(input,filters,stride,pad)?;
+        let rows = (h + 2 * pad - 2) / stride + 1;
+        let cols = (w + 2 * pad - 3) / stride + 1;
+        test.equal(t.shape(image),[2,rows,cols,3]);
+        let mut expected = list<f64>();
+        for g in 0..2 {
+            for row in 0..rows {
+                let y = row * stride;
+                for col in 0..cols {
+                    let x = col * stride;
+                    push(expected,tensor_pixel(pixels,g,h,w,pad,y+1,x,1));
+                    push(expected,-2f64 * tensor_pixel(pixels,g,h,w,pad,y,x+2,0));
+                    let diff = tensor_pixel(pixels,g,h,w,pad,y,x+1,0) -
+                               tensor_pixel(pixels,g,h,w,pad,y,x+1,1);
+                    push(expected,diff + 3f64 * tensor_pixel(pixels,g,h,w,pad,y+1,x+2,1));
+                }
+            }
+        }
+        test.equal(t.data(image),expected);
+
+        let pool = t.max_pool2d(input,2,stride)?;
+        let ph = (h - 2) / stride + 1;
+        let pw = (w - 2) / stride + 1;
+        test.equal(t.shape(pool),[2,ph,pw,2]);
+        for g in 0..2 {
+            for y in 0..ph {
+                for x in 0..pw {
+                    let first = 2 * ((g * h + y * stride) * w + x * stride);
+                    for c in 0..2 {
+                        let at = first + c;
+                        let top = math.max64(pixels[at],pixels[at+2]);
+                        let bottom = math.max64(pixels[at+2*w],pixels[at+2*w+2]);
+                        test.equal(t.at(pool,[g,y,x,c]),some(math.max64(top,bottom)));
+                    }
+                }
+            }
+        }
+        test.equal(t.data(input),pixels);
+        test.expect(is_err(t.conv2d(input,filters,0,pad)),"zero convolution stride");
+        test.expect(is_err(t.conv2d(input,filters,stride,~0)),"unbounded border");
+        test.expect(is_err(t.conv2d(input,t.filled([1,1,1,1],1f64)?,stride,0)),"channel mismatch");
+        test.expect(is_err(t.max_pool2d(input,2,0)),"zero pooling stride");
+        test.expect(is_err(t.max_pool2d(input,h+1,stride)),"pooling past height");
+        test.equal(t.shape(t.max_pool2d(input,2,~0)?),[2,1,1,2]);
+        ok(())
+    })
+}
+
+fn test_tensor_output_bounds() -> result<unit> {
+    // Empty storage distinguishes an accepted shape with the wrong data
+    // length from a rejected shape without allocating millions of cells.
+    let err(at_limit) = t.create([4096,4096],[]) else { return err("missing tensor data"); };
+    let err(over_limit) = t.create([4096,4097],[]) else { return err("oversized tensor"); };
+    test.equal(at_limit,"tensor shape does not match data");
+    test.equal(over_limit,"tensor exceeds 16777216 elements");
+    let tall = t.filled([4097,1],1f64)?;
+    let wide = t.filled([1,4096],1f64)?;
+    test.expect(is_err(t.matmul(tall,wide)),"matrix product exceeds output limit");
+    test.expect(is_err(t.attention(tall,t.filled([1,1],1f64)?,wide,false)),"attention output limit");
+    let pixel = t.filled([1,1,1,1],1f64)?;
+    test.expect(is_err(t.conv2d(pixel,pixel,1,2048)),"padded image exceeds output limit");
+    trials(|n| {
+        let rank = n % 33;
+        let value = math.real(n & 255);
+        let dims = [1;rank];
+        let indices = [0;rank];
+        let scalar = t.create([],[value])?;
+        let expanded = t.broadcast(scalar,dims)?;
+        test.equal(t.reshape(expanded,[])?,scalar);
+        test.equal(t.size(expanded),1);
+        test.equal(t.rank(expanded),rank);
+        test.equal(t.at(expanded,indices),some(value));
+        let changed = t.with_value(expanded,indices,value+1f64)?;
+        test.equal(t.at(changed,indices),some(value+1f64));
+        test.equal(t.at(expanded,indices),some(value));
+        test.expect(is_err(t.reshape(scalar,[1;33+rank])),"rank above 32");
+        let mut impossible = [1;32];
+        impossible[draw(n,0)%32] = if n % 2 == 0 { 0 } else { ~0 };
+        test.expect(is_err(t.broadcast(scalar,impossible)),"invalid broadcast dimension");
+        test.expect(is_err(t.sum(expanded,rank)),"axis after last dimension");
+        ok(())
+    })
+}
+
+fn test_tensor_finite_outputs() -> result<unit> {
+    let huge = math.from_bits64(0x7fefffffffffffff);
+    let small = math.from_bits64(1);
+    trials(|n| {
+        let finite = math.real(1 + n % 100);
+        let pair = t.create([2],[huge,huge])?;
+        let opposite = t.create([2],[huge,-huge])?;
+        let triple = t.create([3],[huge,finite,-huge])?;
+        test.equal(t.data(t.sum(triple,0)?),[finite]);
+        test.equal(t.data(t.mean(pair,0)?),[huge]);
+        test.equal(t.data(t.softmax(opposite,0)?),[1f64,0f64]);
+        test.equal(t.data(t.layer_norm(pair,small)?),[0f64,0f64]);
+        test.equal(t.data(t.layer_norm(opposite,small)?),[1f64,-1f64]);
+        test.expect(is_err(t.sum(pair,0)),"nonfinite sum");
+        test.expect(is_err(t.add(pair,pair)),"nonfinite addition");
+        test.expect(is_err(t.subtract(pair,opposite)),"nonfinite subtraction");
+        test.expect(is_err(t.multiply(pair,pair)),"nonfinite product");
+        test.expect(is_err(t.divide(pair,t.create([],[small])?)),"nonfinite division");
+        test.expect(is_err(t.log_softmax(opposite,0)),"nonfinite log probability");
+
+        let start = draw(n,1) % 13;
+        let data = t.create([15],[for i in 0..15 { math.real(i) }])?;
+        let calls: task.Slot<int> = task.slot();
+        let invalid = math.from_bits64(0x7ff0000000000000 | (n & 65535));
+        let mapped = t.map_values(data,|x| {
+            let pos = task.slot_read(calls);
+            let i = option_unwrap_or(pos.value,0);
+            test.equal(x,math.real(i));
+            test.expect(task.slot_publish(calls,pos.revision,i+1),"callback position");
+            if i == start { invalid } else { x }
+        });
+        test.expect(is_err(mapped),"nonfinite callback");
+        test.equal(task.slot_read(calls).value,some(start+1));
+        test.expect(is_err(t.with_value(data,[start],invalid)),"nonfinite replacement");
+        test.equal(t.at(data,[start]),some(math.real(start)));
         ok(())
     })
 }
