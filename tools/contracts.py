@@ -43,6 +43,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.quantized": ("tensor", "transformer"),
     "stdlib.raster_farbfeld": ("raster",),
     "stdlib.raster_tga": ("raster",),
+    "stdlib.raster_pnm": ("raster",),
     "stdlib.raster_png": ("raster",),
     "stdlib.raster_qoi": ("raster",),
     "stdlib.regex_budget": ("regex",),

@@ -39,6 +39,7 @@ The following formats also work on native, web and playground targets.
 |---|---|
 | `ff` | Read big-endian 16-bit RGBA. Round samples to the nearest byte. Writing duplicates each byte into both halves of the sample. |
 | `tga` | Use `decode_as` for TGA. Read palette, grayscale and true-color samples. Write 32-bit BGRA with run-length packets and a top-left origin. |
+| `pbm`, `pgm`, `ppm`, `pam`, `pnm` | Read P1 through P7. PBM writes one-bit pixels at a luminance threshold of 128, PGM writes grayscale and PPM writes RGB. Choose PAM or PNM for RGBA. |
 
 ### `raster.decode`
 

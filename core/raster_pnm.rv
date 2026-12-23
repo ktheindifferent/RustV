@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Netpbm P1 through P7. Only the header and the plain formats use
+// whitespace and comments. The first binary sample can itself be '#',
+// a space or a newline.
+use native;
+use std text as utf8;
+
+copy struct _Pnm(int kind, int w, int h, int depth, int maximum, int start);
+copy struct _Number(int value, int end);
+
+fn _space(int value) -> bool {
+    value == 32 || (value >= 9 && value <= 13)
+}
+
+fn _line_end(native.View data, mut int pos) -> int {
+    while pos < native.length(data) {
+        let c = native.u8(data, pos);
+        if c == 10 || c == 13 { break; }
+        pos += 1;
+    }
+    pos
+}
+
+fn _after_line(native.View data, int end) -> int {
+    if end == native.length(data) { return end; }
+    if native.u8(data, end) == 13 && native.u8(data, end + 1) == 10 { return end + 2; }
+    end + 1
+}
+
+fn _skip_blanks(native.View data, mut int pos, int end) -> int {
+    while pos < end && _space(native.u8(data, pos)) { pos += 1; }
+    pos
+}
+
+fn _pnm_skip(native.View data, mut int pos) -> int {
+    let n = native.length(data);
+    while pos < n {
+        pos = _skip_blanks(data, pos, n);
+        if native.u8(data, pos) != 35 { break; }
+        pos = _after_line(data, _line_end(data, pos));
+    }
+    pos
+}
+
+fn _unsigned(native.View data, int start, int end) -> result<_Number> {
+    let mut pos = start;
+    let mut number = 0;
+    while pos < end {
+        let c = native.u8(data, pos);
+        if c < 48 || c > 57 { break; }
+        number = 10 * number + c - 48;
+        if number > 65535 { return err("image number exceeds 65535"); }
+        pos += 1;
+    }
+    if pos == start { return err("missing image number"); }
+    ok(_Number(number, pos))
+}
+
+fn _pnm_number(native.View data, int pos) -> result<_Number> {
+    let field = _unsigned(data, _pnm_skip(data, pos), native.length(data))?;
+    if field.end < native.length(data) {
+        let c = native.u8(data, field.end);
+        if !_space(c) && c != 35 { return err("invalid Netpbm separator"); }
+    }
+    ok(field)
+}
+
+fn _tuple(native.View name) -> int {
+    if native.equal(name, b"BLACKANDWHITE") { return 5; }
+    if native.equal(name, b"BLACKANDWHITE_ALPHA") { return 6; }
+    if native.equal(name, b"GRAYSCALE") { return 1; }
+    if native.equal(name, b"GRAYSCALE_ALPHA") { return 2; }
+    if native.equal(name, b"RGB") { return 3; }
+    if native.equal(name, b"RGB_ALPHA") { return 4; }
+    0
+}
+
+fn _pam_layout(native.View data) -> result<_Pnm> {
+    let mut pos = 2;
+    let mut width = 0;
+    let mut height = 0;
+    let mut depth = 0;
+    let mut maximum = 0;
+    let mut tuple = 0;
+    while pos < native.length(data) {
+        let stop = _line_end(data, pos);
+        let mut end = pos;
+        while end < stop && native.u8(data, end) != 35 { end += 1; }
+        let start = _skip_blanks(data, pos, end);
+        pos = _after_line(data, stop);
+        if start == end { continue; }
+        let mut split = start;
+        while split < end && !_space(native.u8(data, split)) { split += 1; }
+        let key = native.slice(data, start, split - start);
+        let value = _skip_blanks(data, split, end);
+        while end > value && _space(native.u8(data, end - 1)) { end -= 1; }
+        if native.equal(key, b"ENDHDR") {
+            if value != end || width == 0 || height == 0 || depth == 0 ||
+               depth > 4 || maximum == 0 { return err("invalid PAM header"); }
+            if (tuple >= 5 && maximum != 1) ||
+               (tuple > 0 && (tuple - 1) % 4 + 1 != depth) {
+                return err("inconsistent PAM tuple type");
+            }
+            return ok(_Pnm(7, width, height, depth, maximum, pos));
+        }
+        if native.equal(key, b"TUPLTYPE") {
+            if tuple != 0 { return err("ambiguous PAM tuple type"); }
+            tuple = _tuple(native.slice(data, value, end - value));
+            if tuple == 0 { return err("unsupported PAM tuple type"); }
+            continue;
+        }
+        let n = _unsigned(data, value, end)?;
+        if n.end != end || n.value == 0 { return err("invalid PAM header field"); }
+        if native.equal(key, b"WIDTH") && width == 0 { width = n.value; }
+        else if native.equal(key, b"HEIGHT") && height == 0 { height = n.value; }
+        else if native.equal(key, b"MAXVAL") && maximum == 0 { maximum = n.value; }
+        else if native.equal(key, b"DEPTH") && depth == 0 { depth = n.value; }
+        else { return err("unknown or repeated PAM field"); }
+    }
+    err("missing PAM ENDHDR")
+}
+
+fn _pnm_layout(native.View data) -> result<_Pnm> {
+    let digit = native.u8(data, 1);
+    if native.u8(data, 0) != 80 || digit < 49 || digit > 55 ||
+       (!_space(native.u8(data, 2)) && native.u8(data, 2) != 35) {
+        return err("invalid Netpbm header");
+    }
+    if digit == 55 { return _pam_layout(data); }
+    let kind = digit - 48;
+    let width = _pnm_number(data, 2)?;
+    let height = _pnm_number(data, width.end)?;
+    let mut maximum = _Number(1, height.end);
+    if kind != 1 && kind != 4 { maximum = _pnm_number(data, height.end)?; }
+    if maximum.value == 0 { return err("invalid Netpbm maximum"); }
+    let mut pos = maximum.end;
+    if native.u8(data, pos) == 35 { pos = _line_end(data, pos); }
+    if !_space(native.u8(data, pos)) { return err("missing Netpbm raster"); }
+    pos = _after_line(data, pos);
+    let channels = if kind == 3 || kind == 6 { 3 } else { 1 };
+    ok(_Pnm(kind, width.value, height.value, channels, maximum.value, pos))
+}
+
+fn _pnm_pixels(native.View data, native.Buffer out, _Pnm p) -> result<unit> {
+    let mut pos = p.start;
+    let stride = (p.w + 7) / 8;
+    for i in 0..(p.w * p.h) {
+        let mut color = 0;
+        for j in 0..p.depth {
+            let mut value = 0;
+            if p.kind == 1 {
+                pos = _pnm_skip(data, pos);
+                let c = native.u8(data, pos);
+                if c != 48 && c != 49 { return err("invalid PBM bit"); }
+                value = 49 - c;
+                pos += 1;
+            } else if p.kind == 4 {
+                let x = i % p.w;
+                let byte = native.u8(data, p.start + (i / p.w) * stride + x / 8);
+                value = 1 - ((byte >> (7 - (x & 7))) & 1);
+            } else if p.kind <= 3 {
+                let field = _pnm_number(data, pos)?;
+                value = field.value;
+                pos = field.end;
+            } else if p.maximum < 256 {
+                value = native.u8(data, pos);
+                pos += 1;
+            } else {
+                value = _be16(data, pos);
+                pos += 2;
+            }
+            if value > p.maximum { return err("Netpbm sample exceeds maximum"); }
+            let byte = (255 * value + p.maximum / 2) / p.maximum;
+            color = (color << 8) | byte;
+        }
+        if p.depth == 1 { color = color * 0x01010100 + 255; }
+        else if p.depth == 2 { color = (color >> 8) * 0x01010100 + (color & 255); }
+        else if p.depth == 3 { color = (color << 8) | 255; }
+        native.put_u32(out, i * 4, _word(color));
+    }
+    ok(())
+}
+
+fn _read_pnm(native.View data) -> result<image> {
+    let info = _pnm_layout(data)?;
+    dimensions(info.w, info.h)?;
+    let count = info.w * info.h * info.depth;
+    let unit_size = if info.maximum > 255 { 2 } else { 1 };
+    let minimum = if info.kind == 4 { ((info.w + 7) / 8) * info.h }
+                  else if info.kind <= 3 { count } else { count * unit_size };
+    if info.start + minimum > native.length(data) { return err("truncated Netpbm image"); }
+    canvas(info.w, info.h, |out| { _pnm_pixels(data, out, info) })
+}
+
+fn _pnm_kind(text name) -> int {
+    if name == "pbm" { return 4; }
+    if name == "pgm" { return 5; }
+    if name == "ppm" { return 6; }
+    if name == "pam" || name == "pnm" { return 7; }
+    0
+}
+
+fn _pnm_label(int kind, int w, int h) -> text {
+    if kind == 4 { return f"P4\n{w} {h}\n"; }
+    if kind == 5 { return f"P5\n{w} {h}\n255\n"; }
+    if kind == 6 { return f"P6\n{w} {h}\n255\n"; }
+    f"P7\nWIDTH {w}\nHEIGHT {h}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n"
+}
+
+fn _label_bytes(native.Buffer out, text label) -> int {
+    let count = utf8.byte_len(label);
+    for i in 0..count { native.put_u8(out, i, text_byte_at(label, i)); }
+    count
+}
+
+fn _write_pnm(image source, int kind) -> result<bytes> {
+    let (w, h) = shape(source)?;
+    let label = _pnm_label(kind, w, h);
+    let stride = if kind == 4 { (w + 7) / 8 } else if kind == 5 { w }
+                 else if kind == 6 { 3 * w } else { 4 * w };
+    let size = utf8.byte_len(label) + stride * h;
+    encode_pixels(source, size, |data, out| {
+        let start = _label_bytes(out, label);
+        if kind == 7 {
+            native.copy(out, start, data, 0, 4 * w * h);
+        } else if kind == 6 {
+            for i in 0..(w * h) { native.copy(out, start + 3 * i, data, 4 * i, 3); }
+        } else if kind == 5 {
+            for i in 0..(w * h) {
+                native.put_u8(out, start + i, _luma(_word(native.u32(data, 4 * i))));
+            }
+        } else {
+            for y in 0..h {
+                let mut bits = 0;
+                for x in 0..w {
+                    let pixel = _word(native.u32(data, 4 * (y * w + x)));
+                    if _luma(pixel) < 128 { bits = bits | (128 >> (x & 7)); }
+                    if (x & 7) == 7 || x + 1 == w {
+                        native.put_u8(out, start + y * stride + x / 8, bits);
+                        bits = 0;
+                    }
+                }
+            }
+        }
+        ok(size)
+    })
+}

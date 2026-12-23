@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std raster;
+use std test;
+
+fn test_netpbm_samples() -> result<unit> {
+    let rows = b"P1\n# small\n3 2\n010\n1 0 1\n";
+    let mask = hex"ffffffff000000ffffffffff000000ffffffffff000000ff";
+    test.equal(image_bytes(raster.decode(rows)?),mask);
+    let packed = bytes.concat(b"P4\r\n3 2\r\n",hex"5fbf");
+    test.equal(image_bytes(raster.decode(packed)?),mask);
+    let gray = raster.decode(b"P2\n3 1\n10\n0 5 # note\n10\n")?;
+    test.equal(image_bytes(gray),hex"000000ff808080ffffffffff");
+    let color = raster.decode(b"P3\n1 1\n65535\n65535 0 32768\n")?;
+    test.equal(image_bytes(color),hex"ff0080ff");
+    let values = bytes.concat(b"P5\n2 1\n65535\n",hex"00800081");
+    test.equal(image_bytes(raster.decode(values)?),hex"000000ff010101ff");
+    let spaces = bytes.concat(b"P6\n1 1\n255\n",hex"230a20");
+    test.equal(image_bytes(raster.decode(spaces)?),hex"230a20ff");
+    let fields = b"P7\nDEPTH 2\nWIDTH 1\nHEIGHT 1\nMAXVAL 3\nTUPLTYPE GRAYSCALE_ALPHA\nENDHDR\n";
+    test.equal(image_bytes(raster.decode(bytes.concat(fields,hex"0201"))?),hex"aaaaaa55");
+    test.expect(is_err(raster.decode(b"P2\n1 1\n10\n11")),"sample too large");
+    test.expect(is_err(raster.decode(b"P4\n9 2\nabc")),"short packed row");
+    test.expect(is_err(raster.decode(b"P6\n65535 65535\n255\nx")),"size");
+    test.expect(is_err(raster.decode(b"P7\nWIDTH 1\nWIDTH 2\nENDHDR\n")),"duplicate field");
+    test.expect(is_err(raster.decode(b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB\nENDHDR\nabcd")),"mismatched depth");
+    ok(())
+}
+
+fn test_netpbm_writer() -> result<unit> {
+    let black = image_from_pixels(9,1,[0;9])?;
+    test.equal(raster.encode(black,"pbm")?,bytes.concat(b"P4\n9 1\n",hex"ff80"));
+    let white = image_from_pixels(1,1,[0xffffff11])?;
+    test.equal(raster.encode(white,"pgm")?,bytes.concat(b"P5\n1 1\n255\n",hex"ff"));
+    test.equal(raster.encode(white,"ppm")?,bytes.concat(b"P6\n1 1\n255\n",hex"ffffff"));
+    trials(|n| {
+        let color = draw(n,0) & 0xffffffff;
+        let source = image_from_pixels(2,1,[color,color ^ 0xffffffff])?;
+        let data = raster.encode(source,"pam")?;
+        test.equal(image_bytes(raster.decode_as(data,"PNM")?),image_bytes(source));
+        let ppm = raster.decode(raster.encode(source,"ppm")?)?;
+        test.equal(image_pixel(ppm,0,0),color | 255);
+        test.equal(image_pixel(ppm,1,0),(color ^ 0xffffffff) | 255);
+        ok(())
+    })
+}

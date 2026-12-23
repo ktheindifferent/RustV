@@ -994,6 +994,8 @@ The native, compiled web and playground paths share `core/raster.rv`. Borrow RGB
 
 `core/raster_tga.rv` handles TGA. Subtract the palette origin after checking the index. Accept row interleaving and both axis reversals. Keep encoded packets inside one row. Run `python3 tools/contracts.py stdlib.raster_tga`.
 
+`core/raster_pnm.rv` handles Netpbm. The binary raster begins immediately after the delimiter. Space, newline and hash bytes are valid samples. Comments are permitted between plain samples. P4 padding is per row. Run `python3 tools/contracts.py stdlib.raster_pnm`.
+
 ## Cryptography
 
 `stdlib/modules/crypto.rs` calls the AWS-LC provider already used by native TLS. `crypto.seal` asks the provider to generate the nonce. The ciphertext with its appended tag works with `crypto.open` and the existing `encoding.open_aes256_gcm` spelling. `python3 tests/crypto.py` runs fixed independent test inputs on each compiler stage and optionally checks fresh output with the Python `cryptography` package. Keep secrets out of examples, logs and fixtures.
