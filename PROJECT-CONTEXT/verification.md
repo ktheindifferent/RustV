@@ -416,6 +416,10 @@ full layouts in 512 bytes. `stdlib.fat` checks the full volume and backup
 on fixed inputs. Run
 `python3 tools/contracts.py stdlib.cli stdlib.terminal stdlib.fat_info --from-draw 0 --seed 1477271 --cases 128 --measure-stdlib`.
 
+For FAT directory decoding, compare the [hosted and native readers](kernels.md#freestanding-file-access).
+Run `python3 tools/contracts.py kernel.fat stdlib.fat --stage 2 --sdk-coverage --cases 256 --timeout 720`.
+Check `_fat_oem` in both reports. The same table is compiled in two contexts.
+
 The native `--coverage-by-test` option prints line ranges before each
 case status. `bootstrap/test_coverage.rs` derives them from the same
 probe vector as the LCOV counters and discards them after each file.

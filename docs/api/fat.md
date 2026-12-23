@@ -62,6 +62,8 @@ Return the BIOS parameter block settings. The hidden sector count is metadata. S
 
 List immediate children in on-disk order. Use `"/"` for the root. Volume labels, deleted entries and dot links are omitted. The reader decodes short names with code page 437 and checks VFAT ordinal order, UTF-16 and the alias checksum. A broken long-name chain falls back to the short alias.
 
+The reader removes trailing ASCII space bytes (`0x20`) from each part of a short alias and from the boot label. It preserves `0xff`, which decodes to a nonbreaking space. Use the name returned by `list_dir` unchanged when opening a file. Reading a label does not imply that `fat.build` can write it.
+
 ### `fat.stat`
 
 Resolve a path by long name or short alias. Comparisons use RustV uppercase mappings. Ambiguous entries fail. A missing component, a file in the middle of the path or an invalid component returns an error.

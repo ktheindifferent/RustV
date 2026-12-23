@@ -221,3 +221,52 @@ fn test_fat_generated_files_and_ranges() -> result<unit> {
         ok(())
     })
 }
+
+// The high half of code page 437 in byte order. The last character is
+// data even when followed by ASCII padding in an 8.3 name or label.
+fn test_fat_oem_names() -> result<unit> {
+    let table = text.codepoints("ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒ"+
+        "áíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐"+
+        "└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀"+
+        "αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u{a0}");
+    let base = fat.build(12,64,0,5,"",[fat.Source("AX.BY",false,b"first"),fat.Source("A.B",false,b"second")])?;
+    let g = fat.geometry(fat.parse(base)?);
+    let root = (g.reserved + g.copies * g.fat_sectors) * g.sector_size;
+    if list_len(table) != 128 || base[root..root+11] != b"AX      BY " { return err("short name fixture"); }
+    trials(|n| {
+        let mut patches = [b.Patch(root+1,hex"ff"),b.Patch(root+9,hex"ff"),
+                           b.Patch(43,hex"58ff202020202020202020")];
+        let shift = draw(n,0)%128;
+        let mut names = ["A\u{a0}.B\u{a0}","A.B"];
+        // Rotate the whole code page through 16 full-width aliases.
+        // An initial 0x05 stands for 0xe5, the deletion marker.
+        for i in 0..16 {
+            let mut stem = "";
+            let mut raw = list<int>();
+            for j in 0..8 {
+                let index = (shift + 8*i + j) % 128;
+                text_push_codepoint(stem,table[index]);
+                let code = index + 128;
+                push(raw,if j == 0 && code == 229 { 5 } else { code });
+            }
+            let flag = if (n >> i) & 1 != 0 { 16 } else { 0 };
+            let alias = option_ok_or(buf.from_octets([..raw,66,73,78,32,flag]),"invalid alias")?;
+            push(patches,b.Patch(root + 32*(i+2),alias));
+            push(names,stem+(if flag == 0 { ".BIN" } else { ".bin" }));
+        }
+        let image = b.patch(base,patches)?;
+        let v = fat.parse(image)?;
+        if fat.geometry(v).label != "X\u{a0}" { return err("lost volume label byte"); }
+        let entries = fat.list_dir(v,"/")?;
+        if list_len(entries) != list_len(names) { return err("short alias count"); }
+        for i,entry in entries {
+            if entry.name != names[i] || entry.alias != names[i] { return err("OEM alias or padding"); }
+        }
+        if fat.read(v,names[0])? != b"first" || fat.read(v,names[1])? != b"second" {
+            return err("different short names resolved to the same file");
+        }
+        let bad = b.patch(base,[b.uint(root + 1 + (n%2)*8,9 + n%5,1,true)?])?;
+        if is_ok(fat.list_dir(fat.parse(bad)?,"/")) { return err("control byte accepted as padding"); }
+        ok(())
+    })
+}

@@ -548,3 +548,71 @@ export fn test_kernel_fat_stream_wide(int n, native.View data, native.Buffer out
     }
     0
 }
+
+export fn test_kernel_fat_oem_names(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    // Code page 437, indexed by the low seven bits of an extended byte.
+    let high = array[
+        0x00c7,0x00fc,0x00e9,0x00e2,0x00e4,0x00e0,0x00e5,0x00e7,
+        0x00ea,0x00eb,0x00e8,0x00ef,0x00ee,0x00ec,0x00c4,0x00c5,
+        0x00c9,0x00e6,0x00c6,0x00f4,0x00f6,0x00f2,0x00fb,0x00f9,
+        0x00ff,0x00d6,0x00dc,0x00a2,0x00a3,0x00a5,0x20a7,0x0192,
+        0x00e1,0x00ed,0x00f3,0x00fa,0x00f1,0x00d1,0x00aa,0x00ba,
+        0x00bf,0x2310,0x00ac,0x00bd,0x00bc,0x00a1,0x00ab,0x00bb,
+        0x2591,0x2592,0x2593,0x2502,0x2524,0x2561,0x2562,0x2556,
+        0x2555,0x2563,0x2551,0x2557,0x255d,0x255c,0x255b,0x2510,
+        0x2514,0x2534,0x252c,0x251c,0x2500,0x253c,0x255e,0x255f,
+        0x255a,0x2554,0x2569,0x2566,0x2560,0x2550,0x256c,0x2567,
+        0x2568,0x2564,0x2565,0x2559,0x2558,0x2552,0x2553,0x256b,
+        0x256a,0x2518,0x250c,0x2588,0x2584,0x258c,0x2590,0x2580,
+        0x03b1,0x00df,0x0393,0x03c0,0x03a3,0x03c3,0x00b5,0x03c4,
+        0x03a6,0x0398,0x03a9,0x03b4,0x221e,0x03c6,0x03b5,0x2229,
+        0x2261,0x00b1,0x2265,0x2264,0x2320,0x2321,0x00f7,0x2248,
+        0x00b0,0x2219,0x00b7,0x221a,0x207f,0x00b2,0x25a0,0x00a0
+    ];
+    _fs_image(out,n);
+    _fs_record(out,1600,b"AX      BY ",32,0,0);
+    _fs_record(out,1632,b"A       B  ",32,0,0);
+    let image = native.view(out);
+    let scratch = native.region(work,0,800);
+    let memory = native.view(scratch);
+    let expected = native.region(work,832,16);
+    let some(root) = native.fat_open(image,b"/",scratch) else { return violation(report,b"root"); };
+    for i in 0..128 {
+        let index = (i + (n & 127)) % 128;
+        native.put_u8(out,1601,128+index);
+        native.put_u8(out,1609,128+index);
+        native.put_u8(out,1612,n & 24);
+        native.put_u8(expected,0,if (n & 8) == 0 { 65 } else { 97 });
+        let size = native.put_utf8(expected,1,high[index]);
+        native.put_u8(expected,1+size,46);
+        native.put_u8(expected,2+size,if (n & 16) == 0 { 66 } else { 98 });
+        native.put_utf8(expected,3+size,high[index]);
+        let name = native.slice(native.view(expected),0,3+2*size);
+        let some(item) = native.fat_next(image,root,2,scratch) else { return violation(report,b"OEM entry"); };
+        if size < 2 || size > 3 || item.next != 3 || item.done || item.long_name ||
+            !native.equal(native.fat_name(memory,item),name) ||
+            !native.equal(native.fat_alias(memory,item),name) { return violation(report,b"OEM padding"); }
+        if index == 127 {
+            if native.fat_open(image,name,scratch) != some(item) ||
+                !native.equal(native.fat_name(memory,item),name) { return violation(report,b"nonbreaking space"); }
+            let some(plain) = native.fat_open(image,b"A.B",scratch) else { return violation(report,b"plain alias"); };
+            if plain.next != 4 || !native.equal(native.fat_name(memory,plain),b"A.B") {
+                return violation(report,b"distinct short names");
+            }
+        }
+    }
+    _fs_record(out,1600,hex"0520202020202020202020",32,0,0);
+    let some(sigma) = native.fat_open(image,hex"cf83",scratch) else { return violation(report,b"escaped 0xe5"); };
+    if !native.equal(native.fat_alias(memory,sigma),hex"cf83") ||
+        native.fat_open(image,hex"cf83",native.region(scratch,0,799)) != none() ||
+        !guard(native.region(work,800,32),0) { return violation(report,b"alias bounds"); }
+    native.put_u8(out,1600,229);
+    let some(next) = native.fat_next(image,root,2,scratch) else { return violation(report,b"deleted record"); };
+    if next.next != 4 || !native.equal(native.fat_alias(memory,next),b"A.B") {
+        return violation(report,b"deletion marker");
+    }
+    native.put_u8(out,1633,9+n%5);
+    if native.fat_next(image,root,2,scratch) != none() { return violation(report,b"control as padding"); }
+    0
+}
