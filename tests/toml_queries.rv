@@ -22,6 +22,25 @@ fn verify_tables() -> result<unit> {
     ok(())
 }
 
+fn verify_values() -> result<unit> {
+    let raw = "n = 0xffff_ffff_ffff_ffff\nx = [1.25, false, nan]\nd = 2024-02-29";
+    let serialized = json.encode(toml.parse(raw)?);
+    let expected = "{\"d\":{\"$__toml_private_datetime\":\"2024-02-29\"}," +
+        "\"n\":18446744073709551615,\"x\":[1.25,false,null]}";
+    if serialized != expected { return err("dynamic TOML values " + serialized); }
+    if is_ok(toml.document(raw)) || is_ok(toml.parse("n = 18446744073709551616")) {
+        return err("TOML integer range");
+    }
+    let literal = "d = 2024-02-29\nx = [{a = [1,2]}, {a = [3,4]}]";
+    let doc = toml.document(literal)?;
+    if toml.get_json(doc,toml.query("d")?)? != some("\"2024-02-29\"") ||
+        toml.get_json(doc,toml.query("x[1].a[0]")?)? != some("3") ||
+        toml.get_json(doc,toml.query("x[0].a[4294967295]")?)? != none() {
+        return err("document date or nested index");
+    }
+    ok(())
+}
+
 fn verify_edits() -> result<unit> {
     let raw = "\u{feff}# 雪\r\nb  =  'old' # keep\r\narr = {t.a=1,u=2,t.b=[3,4],}\r\n[[job]]\r\nid = 9";
     let doc = toml.document(raw)?;
@@ -63,6 +82,7 @@ fn verify_edits() -> result<unit> {
 
 fn main() -> result<unit> {
     verify_edits()?;
+    verify_values()?;
     verify_tables()?;
     let doc = toml.document("[group]\n'a.b' = [{ 'λ' = 'one' }, { 'λ' = 'two' }]\n'' = 'empty'\n")?;
     let group = toml.query("group")?;

@@ -39,7 +39,10 @@ pub async fn worker<T>(work: impl FnOnce() -> T) -> T {
 }
 
 include!("../bootstrap/value_types.rs");
-rustv_value_types!(list, map);
+rustv_value_types!(
+    list #[derive(serde::Serialize)],
+    map #[derive(serde::Serialize)]
+);
 include!("../bootstrap/collections.rs");
 include!("../bootstrap/maps.rs");
 include!("../bootstrap/sets.rs");
@@ -119,18 +122,8 @@ mod qr;
 mod raster;
 #[path = "../stdlib/modules/sdl.rs"]
 mod sdl;
-// The TOML editor consumes the compact JSON representation on both targets.
-mod json {
-    pub type Value = serde_json::Value;
-
-    pub async fn rv_is_null(value: Value) -> bool {
-        value.is_null()
-    }
-
-    pub async fn rv_encode(value: Value) -> String {
-        value.to_string()
-    }
-}
+#[path = "../stdlib/modules/json_value.rs"]
+mod json;
 #[path = "../stdlib/modules/toml.rs"]
 mod settings;
 #[path = "../stdlib/modules/uuid.rs"]

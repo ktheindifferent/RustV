@@ -30,7 +30,8 @@ fn main() -> result<unit> {
                 push(views, option_ok_or(toml.get_json(snapshot, root)?, "missing root")?);
                 push(sources, toml.render(snapshot));
             }
-            print(json.encode_record([views, sources])?);
+            let dynamic = toml.parse(request[0])?;
+            print(json.encode_record([views, sources, [json.encode(dynamic)]])?);
             continue;
         }
         match toml.query(line) {
@@ -108,7 +109,8 @@ def verify_documents(driver, program):
     except ImportError:
         tomllib = None
     for (request, want), line in zip(samples, output, strict=True):
-        views, sources = json.loads(line)
+        views, sources, dynamic = json.loads(line)
+        assert json.loads(dynamic[0]) == want[0], (driver, request, dynamic)
         assert [json.loads(view) for view in views] == want, (driver, request, views)
         assert sources[0] == json.loads(request)[0]
         if tomllib is not None:

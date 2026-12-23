@@ -42,6 +42,27 @@ fn test_toml_named_tables() -> result<unit> {
     })
 }
 
+fn test_toml_dynamic_values() -> result<unit> {
+    trials(|n| {
+        let number = int_text(n);
+        let token = "v = +" + number;
+        let data = toml.parse(token)?;
+        test.equal(json.int(option_ok_or(json.get(data,"v"),"missing integer")?),some(n));
+        test.equal(is_ok(toml.document(token)),n <= 0x7fffffffffffffff);
+        let id = int_text(n%97);
+        let raw = "v = [-9223372036854775808, 1.25e2, false, true, -inf, nan, 'hi', " +
+            id + "]\nday = 2000-02-29\n[[list]]\nx = " + id + "\n[[list]]\nx = 2";
+        let expected = "{\"day\":{\"$__toml_private_datetime\":\"2000-02-29\"}," +
+            "\"list\":[{\"x\":" + id + "},{\"x\":2}],\"v\":[-9223372036854775808,125.0,false,true,null,null,\"hi\"," + id + "]}";
+        test.equal(json.encode(toml.parse(raw)?),expected);
+        let rows = "[a.b]\nx=" + id + "\n[c]\n[a]\nz=1\n";
+        test.equal(json.encode(toml.parse(rows)?),"{\"a\":{\"b\":{\"x\":" + id + "},\"z\":1},\"c\":{}}");
+        test.expect(is_err(toml.parse("v = 18446744073709551616")),"unsigned overflow");
+        test.expect(is_err(toml.parse("v = -9223372036854775809")),"signed overflow");
+        ok(())
+    })
+}
+
 fn test_toml_paths() -> result<unit> {
     let doc = toml.document("[meta]\n'items.list' = ['A','B','C']\n")?;
     let query = toml.key(toml.query("meta")?, "items.list")?;

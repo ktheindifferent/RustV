@@ -67,6 +67,8 @@ local
 
 Decode TOML into a dynamic `json.Value`. Use the [JSON guide](json.md) to inspect it. Invalid source returns an error and source formatting is discarded.
 
+Dynamic parsing accepts integers from `-9223372036854775808` to `18446744073709551615`. Editable documents use signed 64-bit integers. Non-finite floats become JSON null. A date or time is an object such as `{"$__toml_private_datetime":"2024-02-29"}`. Use `toml.get_json` on an editable document to read it as a JSON string.
+
 ### `toml.document`
 
 Parse an editable snapshot that retains key order, comments and whitespace. Syntax errors include a line and column. Each key or table header can have up to 80 dotted components. Arrays and inline tables can nest up to 80 levels.

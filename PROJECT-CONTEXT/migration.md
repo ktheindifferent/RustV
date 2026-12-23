@@ -137,8 +137,13 @@ coordinates. Restoration copies a child's assignments and absolute
 headers, adjusting dotted prefixes when the parent changed form. The
 Rust import tool and transitive dependencies still need `toml_edit` in
 the mirror. Keep it out of the SDK binding list and the playground.
-Generic codecs and dynamic parsing use `toml`. `nom` remains via
-`cexpr` and `av1-grain`.
+`toml_value.rv` materializes dynamic values in reverse sibling order so
+array elements can be popped in source order. The RustV reader accepts
+unsigned positive integers here and keeps dates tagged. Only the native
+generic codecs still use `toml`. The browser shares scalar conversions in
+`stdlib/modules/json_value.rs`. Keep array positions in their own compact
+index to avoid allocating and comparing text keys for every element.
+`nom` remains via `cexpr` and `av1-grain`.
 
 Run `python3 tests/toml_queries.py` or pass an SDK driver. Use
 `python3 tools/contracts.py stdlib.toml --seed 8024101 --cases 1024`

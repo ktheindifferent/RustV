@@ -15,6 +15,7 @@ mod values {
 }
 pub use values::{rv_fixed, rv_number_between};
 
+include!("json_value.rs");
 include!("json_typed.rs");
 include!("json_stream.rs");
 
@@ -34,10 +35,6 @@ pub async fn rv_encode_pretty<T: serde::Serialize>(value: T) -> Result<String, S
     let mut json = serde_json::to_value(value).map_err(|e| e.to_string())?;
     json.sort_all_objects();
     serde_json::to_string_pretty(&json).map_err(|e| e.to_string())
-}
-pub type Value = serde_json::Value;
-pub async fn rv_value<T: serde::Serialize>(value: T) -> Result<Value, String> {
-    serde_json::to_value(value).map_err(|error| error.to_string())
 }
 pub async fn rv_real(value: Value) -> Option<f64> {
     value.as_f64()
@@ -62,9 +59,6 @@ pub async fn rv_parse_bytes(bytes: super::Arc<[u8]>) -> Result<Value, String> {
 }
 pub async fn rv_parse(text: String) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|e| e.to_string())
-}
-pub async fn rv_encode(value: Value) -> String {
-    value.to_string()
 }
 pub async fn rv_get(value: Value, key: String) -> Option<Value> {
     value.get(key).cloned()
@@ -98,9 +92,6 @@ pub async fn rv_array(value: Value) -> Result<super::RvList<Value>, String> {
 }
 pub async fn rv_bool(value: Value) -> Option<bool> {
     value.as_bool()
-}
-pub async fn rv_is_null(value: Value) -> bool {
-    value.is_null()
 }
 pub async fn rv_is_i64(value: Value) -> bool {
     value.is_i64()

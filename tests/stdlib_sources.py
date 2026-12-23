@@ -86,7 +86,7 @@ def main():
     assert {"toml.index", "toml.key", "toml.query", "toml.document", "toml.get_json",
             "toml.get_text", "toml.fragment", "toml.render", "toml.is_table_at",
             "toml.remove", "toml.set_json", "toml.set_text",
-            "toml.edit_table", "toml.restore_entry"} <= set(functions["toml"]["rustv"])
+            "toml.edit_table", "toml.restore_entry", "toml.parse"} <= set(functions["toml"]["rustv"])
     assert not any(item["name"] in ("toml.Query", "toml.Document") for item in api)
     assert not functions["binary"]["other"]
     print(f"Checked source attribution for {len(catalog)} functions in {len(functions)} std modules")

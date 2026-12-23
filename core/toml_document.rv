@@ -15,13 +15,14 @@ const STRING = 8;
 const DATE = 9;
 const LITERAL = 10;
 
-struct _Item(int kind, int parent, text key, int first, int last, int previous, int next, int count,
+struct _Item(int kind, int parent, text key, int first, int last, int previous, int next, int count, int slot,
              int mark, int start, int end, text value);
 struct _Row(int owner, int item, bool header, int lead, int start, int end);
 struct _Reader(list<int> source, list<_Item> nodes, map<(int, text), int> names,
-               list<_Row> rows, int current);
+               list<list<int>> indices, list<_Row> rows, int current);
 struct Document(private list<int> source, private list<_Item> nodes,
-                private map<(int, text), int> names, private list<_Row> rows);
+                private map<(int, text), int> names, private list<list<int>> indices,
+                private list<_Row> rows);
 
 fn _add(mut _Reader doc, int parent, text key, int kind, int mark, int start,
         int end, text value) -> _Reader {
@@ -31,8 +32,20 @@ fn _add(mut _Reader doc, int parent, text key, int kind, int mark, int start,
     else { doc.nodes[previous].next = id; }
     doc.nodes[parent].last = id;
     doc.nodes[parent].count += 1;
-    put(doc.names, (parent, key), id);
-    push(doc.nodes, _Item(kind, parent, key, 0, 0, previous, 0, 0, mark, start, end, value));
+    // Array positions are already dense, including for repeated headers.
+    // Keep one compact index per array. Named fields use the ordered map.
+    if _sequence(doc.nodes[parent].kind) {
+        let index = doc.nodes[parent].slot;
+        push(doc.indices[index], id);
+    } else {
+        put(doc.names, (parent, key), id);
+    }
+    let mut slot = 0;
+    if _sequence(kind) {
+        slot = list_len(doc.indices);
+        push(doc.indices, list<int>());
+    }
+    push(doc.nodes, _Item(kind, parent, key, 0, 0, previous, 0, 0, slot, mark, start, end, value));
     doc
 }
 
@@ -101,13 +114,13 @@ fn _header(mut _Reader doc, list<text> names, bool series, int start, int end) -
         doc = _add(doc, base, key, SERIES, start, start, end, "");
         parent = list_len(doc.nodes) - 1;
     }
-    if series { name = int_text(doc.nodes[parent].count); }
+    if series { name = ""; }
     doc = _add(doc, parent, name, TABLE, start, start, end, "");
     doc.current = list_len(doc.nodes) - 1;
     ok(doc)
 }
 
-fn _atom(list<int> chars, int start) -> option<(int, text, int)> {
+fn _atom(list<int> chars, int start, bool unsigned) -> option<(int, text, int)> {
     let c = chars[start];
     if c == 34 || c == 39 {
         let (body, after) = _string(chars, start)?;
@@ -134,13 +147,13 @@ fn _atom(list<int> chars, int start) -> option<(int, text, int)> {
         (i - start >= 10 && chars[start + 4] == 45 && chars[start + 7] == 45) {
         return some((DATE, _datetime(chars, start, i)?, i));
     }
-    some((LITERAL, _number(chars, start, i)?, i))
+    some((LITERAL, _number(chars, start, i, unsigned)?, i))
 }
 
 // Parse a complete value without recursion. Only arrays and inline tables
 // enter the stack, never the intermediate tables of a dotted key.
 fn _value(mut _Reader doc, mut int parent, mut text key, mut int mark,
-          mut int i) -> result<_Reader> {
+          mut int i, bool unsigned) -> result<_Reader> {
     let chars = doc.source;
     let mut stack = list<int>();
     loop {
@@ -174,10 +187,10 @@ fn _value(mut _Reader doc, mut int parent, mut text key, mut int mark,
                 key = keys[list_len(keys) - 1];
                 i = _gap(chars, equal + 1);
             } else {
-                key = int_text(count);
+                key = "";
             }
         }
-        if map_contains(doc.names, (parent, key)) { return err(_error(chars, mark, "duplicate key")); }
+        if doc.nodes[parent].kind != ARRAY && map_contains(doc.names, (parent, key)) { return err(_error(chars, mark, "duplicate key")); }
         if i == list_len(chars) { return err(_error(chars, i, "expected a value")); }
         let c = chars[i];
         if c == 91 || c == 123 {
@@ -187,7 +200,7 @@ fn _value(mut _Reader doc, mut int parent, mut text key, mut int mark,
             doc = _add(doc, parent, key, kind, mark, i, i, "");
             i += 1;
         } else {
-            let some((kind, value, next)) = _atom(chars, i) else {
+            let some((kind, value, next)) = _atom(chars, i, unsigned) else {
                 return err(_error(chars, i, "invalid TOML value"));
             };
             doc = _add(doc, parent, key, kind, mark, i, next, value);
@@ -197,11 +210,12 @@ fn _value(mut _Reader doc, mut int parent, mut text key, mut int mark,
     }
 }
 
-fn document(text source) -> result<Document> {
+// The dynamic and typed APIs also accept positive 64-bit unsigned values.
+fn _read(text source, bool unsigned) -> result<Document> {
     let chars = utf8.codepoints(source);
     let n = list_len(chars);
-    let root = _Item(TABLE, 0, "", 0, 0, 0, 0, 0, 0, 0, n, "");
-    let mut doc = _Reader(chars, [root], map<(int, text), int>(), list<_Row>(), 0);
+    let root = _Item(TABLE, 0, "", 0, 0, 0, 0, 0, 0, 0, 0, n, "");
+    let mut doc = _Reader(chars, [root], map<(int, text), int>(), list<list<int>>(), list<_Row>(), 0);
     let mut section = 0;
     let mut i = if _at(chars, 0) == 0xfeff { 1 } else { 0 };
     while i < n {
@@ -231,7 +245,7 @@ fn document(text source) -> result<Document> {
             item = list_len(doc.nodes);
             let key = keys[list_len(keys) - 1];
             let at = _space(chars, next + 1);
-            doc = _value(doc, parent, key, start, at)?;
+            doc = _value(doc, parent, key, start, at, unsigned)?;
             i = doc.nodes[item].end;
         }
         i = _comment(chars, _space(chars, i));
@@ -243,7 +257,11 @@ fn document(text source) -> result<Document> {
         }
         push(doc.rows, _Row(section, item, header, lead, start, i));
     }
-    ok(Document(chars, doc.nodes, doc.names, doc.rows))
+    ok(Document(chars, doc.nodes, doc.names, doc.indices, doc.rows))
+}
+
+fn document(text source) -> result<Document> {
+    _read(source, false)
 }
 
 fn render(Document doc) -> text {
@@ -263,7 +281,7 @@ fn _child(Document doc, int parent, _Step step) -> option<int> {
         }
         _Step::Index(i) {
             if !sequence { return none(); }
-            map_get(doc.names, (parent, int_text(i)))
+            list_get(doc.indices[doc.nodes[parent].slot], i)
         }
     }
 }

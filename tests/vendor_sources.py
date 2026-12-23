@@ -61,7 +61,8 @@ with tempfile.TemporaryDirectory() as td:
     # Some build tools still use toml_edit. The SDK and browser editor
     # no longer import it directly.
     assert "toml_edit" not in {name for name, _, _ in listed}
-    assert "toml_edit" not in {p["name"] for p in vendor_sdk.packages(ROOT / "playground")}
+    assert {"toml", "toml_edit", "toml_parser", "toml_writer"}.isdisjoint(
+        p["name"] for p in vendor_sdk.packages(ROOT / "playground"))
     archives = set(vendor_sdk.registry())
     # A clean core checkout has no staged LanternEngine for Cargo metadata.
     # Its web lock can still be checked against the mirror independently.

@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The dynamic TOML view distinguishes datetimes from strings. Document
+// queries instead expose their ISO representation directly in JSON text.
+use std json;
+use std text as utf8;
+
+fn _scalar_value(_Item item) -> result<json.Value> {
+    let token = item.value;
+    if item.kind == STRING { return json.value(token); }
+    if item.kind == DATE {
+        let mut tagged = map<text, text>();
+        put(tagged, "$__toml_private_datetime", token);
+        return json.value(tagged);
+    }
+    if token == "true" || token == "false" { return json.value(token == "true"); }
+    if token == "null" {
+        let empty: option<bool> = none();
+        return json.value(empty);
+    }
+    if text_contains(token, ".") || text_contains(token, "e") {
+        let some(number) = utf8.parse_f64(token) else { return err("invalid TOML float"); };
+        return json.value(number);
+    }
+    if text_byte_at(token, 0) == 45 { return json.value(parse_i64(token)?); }
+    json.value(parse_int(token)?)
+}
+
+// Visit the rightmost child first so popping values restores array order.
+// A late parent header can move a subtree after its original siblings.
+fn _materialize(Document doc) -> result<json.Value> {
+    let mut values = list<json.Value>();
+    let mut i = 0;
+    let mut entering = true;
+    loop {
+        let item = doc.nodes[i];
+        if entering && item.last != 0 {
+            i = item.last;
+            continue;
+        }
+        if _sequence(item.kind) {
+            let mut items = list<json.Value>();
+            for index in 0..item.count {
+                let some(value) = list_pop(values) else { return err("missing TOML element"); };
+                push(items, value);
+            }
+            push(values, json.value(items)?);
+        } else if item.kind == STRING || item.kind == DATE || item.kind == LITERAL {
+            push(values, _scalar_value(item)?);
+        } else {
+            let mut fields = map<text, json.Value>();
+            let mut child = item.first;
+            while child != 0 {
+                let some(value) = list_pop(values) else { return err("missing TOML field"); };
+                put(fields, doc.nodes[child].key, value);
+                child = doc.nodes[child].next;
+            }
+            push(values, json.value(fields)?);
+        }
+        if i == 0 { return option_ok_or(list_pop(values), "missing TOML root"); }
+        entering = item.previous != 0;
+        i = if entering { item.previous } else { item.parent };
+    }
+}
+
+fn parse(text source) -> result<json.Value> {
+    _materialize(_read(source, true)?)
+}
