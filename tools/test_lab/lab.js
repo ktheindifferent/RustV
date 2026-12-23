@@ -495,6 +495,21 @@ document.addEventListener('DOMContentLoaded', () => {
     const target = event.target;
     const chip = target.closest('.lookup');
     if (chip) return describeFunction(chip.textContent);
+    const change = target.closest('.visit-case');
+    if (change) {
+      const item = rows.find(r => r.name === change.dataset.suite);
+      if (!item) return;
+      const test = item.panel.querySelectorAll(':scope > ul > li')[Number(change.dataset.testIndex)];
+      if (!test) return;
+      $('#search-box').value = '';
+      $('#status').value = 'all';
+      active = item.name;
+      filter('all');
+      test.tabIndex = -1;
+      test.focus({preventScroll: true});
+      test.scrollIntoView({block: 'center'});
+      return;
+    }
     const row = target.closest('tbody tr');
     if (row && !target.closest('input')) inspect(rows[Number(row.dataset.i)], true);
     if (target.closest('#clear')) {

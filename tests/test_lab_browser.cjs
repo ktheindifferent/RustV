@@ -20,6 +20,29 @@ async function test(browser) {
     const page = await browser.newPage();
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
+    await page.goto(pathToFileURL("comparison.html").href);
+    await page.click(".comparison > summary");
+    assert.equal(await page.locator(".comparison .visit-case").count(), 3);
+    assert.equal(await page.locator("new").count(), 0);
+    for (const width of [1440, 840, 390, 320]) {
+        await page.setViewportSize({width, height: 640});
+        assert.ok(await page.evaluate(() => Array.from(document.querySelectorAll(
+            ".comparison, .comparison summary, .case-group, .visit-case"
+        )).every(node => node.scrollWidth <= node.clientWidth + 1)), width);
+    }
+    for (const [style, area, index] of [["worse", "stdlib", 2], ["better", "stdlib", 1], ["unchanged", "compiler", 0]]) {
+        await page.fill("#search-box", "nothing_can_match_this");
+        await page.selectOption("#status", "passed");
+        await page.focus(".comparison ." + style + " .visit-case");
+        await page.keyboard.press("Enter");
+        assert.equal(await page.getAttribute("tr.current", "data-name"), area + ".example");
+        assert.equal(await page.locator(".inspector:visible li:focus").count(), 1);
+        assert.ok(await page.locator(".inspector:visible li").nth(index).evaluate(node =>
+            node === document.activeElement && node.getBoundingClientRect().top < innerHeight));
+        assert.equal(await page.inputValue("#status"), "all");
+        assert.equal(await page.inputValue("#search-box"), "");
+    }
+    await page.setViewportSize({width: 1280, height: 800});
     await page.goto(pathToFileURL("legacy.html").href);
     await inspect(page, "bytes.len");
     assert.equal(await page.textContent("#function-suites .recorded"), "Failed · Phase unknown");

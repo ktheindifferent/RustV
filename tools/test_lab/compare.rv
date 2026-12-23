@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// A replay uses just its recorded input. An explicit first draw of zero
+// skips the fixed boundary values, unlike a run without a draw index.
+fn same_inputs(Report current, Report earlier) -> bool {
+    if let some(value) = current.replay {
+        let some(prior) = earlier.replay else { return false; };
+        return parse_int(value) == parse_int(prior);
+    }
+    if is_some(earlier.replay) || current.trials != earlier.trials ||
+       parse_int(current.seed) != parse_int(earlier.seed) { return false; }
+    if let some(start) = current.from_draw {
+        let some(prior) = earlier.from_draw else { return false; };
+        return parse_int(start) == parse_int(prior);
+    }
+    is_none(earlier.from_draw)
+}
+
+fn compared_case(text suite, text name, int index) -> text {
+    let label = escape(suite);
+    f"<button class='visit-case' data-suite='{label}' data-test-index='{index}'>" +
+        f"<span>{label}</span><code>{escape(name)}</code>{icon("right")}</button>"
+}
+
+fn compared_group(text label, text style, list<text> rows) -> text {
+    if list_len(rows) == 0 { return ""; }
+    f"<div class='case-group {style}'><h3>{label} · {list_len(rows)}</h3>" + text_join(rows,"") + "</div>"
+}
+
+// Compare actual test outcomes only. A timed-out suite can have no
+// results, or a partial list. Suite and coverage failures stay separate.
+fn comparison(Report current, Report earlier) -> text {
+    let mut prior = map<(text,text),bool>();
+    for suite in earlier.suites {
+        if let some(results) = suite.results {
+            for name, check in results { put(prior,(suite.name,name),check.passed); }
+        }
+    }
+    let mut failing = list<text>();
+    let mut passing = list<text>();
+    let mut repeated = list<text>();
+    let mut matched = 0;
+    let mut counted = 0;
+    for suite in current.suites {
+        let some(results) = suite.results else { continue; };
+        for index, name in suite.cases {
+            let some(check) = map_get(results,name) else { continue; };
+            counted += 1;
+            let some(passed) = map_get(prior,(suite.name,name)) else { continue; };
+            matched += 1;
+            if passed && check.passed { continue; }
+            let row = compared_case(suite.name,name,index);
+            if passed { push(failing,row); }
+            else if check.passed { push(passing,row); }
+            else { push(repeated,row); }
+        }
+    }
+    let mut notes = list<text>();
+    if is_none(current.source_id) || is_none(earlier.source_id) {
+        push(notes,"Source comparison unavailable.");
+    } else if current.source_id != earlier.source_id { push(notes,"RustV sources or tests differ."); }
+    if current.stage != earlier.stage { push(notes,f"Compiler stage changed from {earlier.stage} to {current.stage}."); }
+    if !same_inputs(current,earlier) { push(notes,"Input settings differ."); }
+    if current.timeout != earlier.timeout { push(notes,"Timeout settings differ."); }
+    if is_some(current.library) != is_some(earlier.library) ||
+       is_some(current.sdk_coverage) != is_some(earlier.sdk_coverage) { push(notes,"Coverage settings differ."); }
+    let mut counts = [f"{matched} compared"];
+    if list_len(failing) > 0 { push(counts,f"<span class='worse'>{list_len(failing)} now failing</span>"); }
+    if list_len(passing) > 0 { push(counts,f"<span class='better'>{list_len(passing)} now passing</span>"); }
+    if list_len(repeated) > 0 { push(counts,f"{list_len(repeated)} still failing"); }
+    let missing = case_total(current) - counted;
+    let old = map_len(prior);
+    let mut context = f"Stage {earlier.stage}";
+    if let some(id) = earlier.source_id { context += " · Sources " + source_label(id); }
+    if let some(value) = earlier.replay { context += " · Replay " + escape(value); }
+    else {
+        context += f" · Seed {escape(earlier.seed)} · {earlier.trials} draws";
+        if let some(first) = earlier.from_draw { context += " from " + escape(first); }
+        else { context += " plus boundaries"; }
+    }
+    "<details class='gaps comparison'><summary>Test changes · " + text_join(counts," · ") + "</summary>" +
+    f"<p>Baseline · {context}</p><p class='differences'>" + text_join(notes," ") + "</p>" +
+    f"<p>Only results with matching suite and test names are compared. Current only · {counted - matched}" +
+    f" · Baseline only · {old - matched} · No current result · {missing}</p>" +
+    compared_group("Now failing","worse",failing) + compared_group("Now passing","better",passing) +
+    compared_group("Still failing","unchanged",repeated) + "</details>"
+}

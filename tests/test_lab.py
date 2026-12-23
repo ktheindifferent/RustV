@@ -18,12 +18,71 @@ LAB = BUILD / "test-lab"
 LIMIT = str((1 << 64) - 1)
 
 
+def verify_comparison(work):
+    def suite(area, results):
+        return dict(name=area + ".example", passed=False, source="sample.rv", calls=[],
+                    cases=list(results), results={name: dict(passed=status, detail="")
+                                                 for name, status in results.items() if status is not None})
+
+    unusual = "test_<new>'&\"_" + "x" * 100
+    current = dict(stage=2, trials=3, seed="42", seconds=1, missing=[], source_id="a" * 64,
+                   stdlib=1, compiler=1, suites=[
+                       suite("stdlib", {"same": True, "changed": True, unusual: False,
+                                        "timeout": None, "extra": True}),
+                       suite("compiler", {"changed": False, "shared": True})])
+    # Reorder the suites and cases. Identically named cases in other
+    # suites and incomplete results must never count as a fix.
+    earlier = dict(current, stage=0, from_draw="0", source_id="b" * 64, suites=[
+        suite("compiler", {"changed": False}),
+        suite("stdlib", {unusual: True, "changed": False, "same": True, "timeout": False, "shared": False})])
+    earlier["suites"][0]["results"]["changed"]["detail"] = "private baseline diagnostic"
+    page = work / "build/contracts/index.html"
+    saved = work / "build/contracts/last.json"
+    source, baseline = work / "current.json", work / "earlier.json"
+
+    def compare(prior, error=None):
+        source.write_text(json.dumps(current), encoding="utf-8")
+        baseline.write_text(json.dumps(prior), encoding="utf-8")
+        if error:
+            before = page.read_bytes(), saved.read_bytes()
+        command = [LAB, "--export", source, "--baseline", baseline]
+        run = subprocess.run(command, cwd=work, capture_output=True, timeout=45)
+        if error:
+            assert run.returncode and error in run.stderr, run
+            assert before == (page.read_bytes(), saved.read_bytes())
+            return
+        assert not run.returncode, run.stderr
+        assert json.loads(saved.read_text(encoding="utf-8"))["seed"] == current["seed"]
+        return page.read_text(encoding="utf-8")
+
+    html = compare(earlier)
+    for expected in ("4 compared", "1 now failing", "1 now passing", "1 still failing",
+                     "Current only · 2", "Baseline only · 2", "No current result · 1",
+                     "RustV sources or tests differ.", "Compiler stage changed from 0 to 2.",
+                     "Input settings differ.", "data-suite='stdlib.example' data-test-index='2'"):
+        assert expected in html, expected
+    assert "<new>" not in html and "private baseline diagnostic" not in html and "id='history'" not in html
+    if "--browser" in sys.argv:
+        (work / "comparison.html").write_text(html, encoding="utf-8")
+    compare(dict(earlier, stage=3), b"Invalid run settings")
+    assert "Input settings differ." not in compare(dict(current, seed="0042"))
+    current.update(from_draw="01")
+    assert "Input settings differ." not in compare(dict(current, from_draw="1"))
+    current.update(replay=LIMIT, from_draw=None)
+    assert "Input settings differ." not in compare(dict(current, seed="10", trials=1))
+    assert "Input settings differ." in compare(dict(current, replay=str(int(LIMIT) - 1)))
+    html = compare(dict(current, suites=[suite("language", {"same": True})], source_id=None))
+    assert "0 compared" in html and "Source comparison unavailable." in html
+    assert "class='visit-case'" not in html
+
+
 def export(work):
     # Freeze the list across imports, then change it during the second
     # server run to exercise refresh and archived results.
     catalog = subprocess.check_output(
         [sys.executable, ROOT / "tools/contracts.py", "--list", "--json"], cwd=work, timeout=45)
     (work / "catalog.json").write_bytes(catalog)
+    verify_comparison(work)
     fixture = json.loads(catalog)
     fixture["suites"] = [s for s in fixture["suites"] if s["name"] == "stdlib.bytes"]
     suite, = fixture["suites"]
@@ -541,6 +600,10 @@ def exercise(work, server):
     assert suite["name"] == "stdlib.bytes" and suite["passed"] and saved["replay"] == LIMIT
     offline = (work / "build/contracts/index.html").read_text(encoding="utf-8")
     assert "data-timeout='420'" in offline
+    for view in (html, offline):
+        assert "class='gaps comparison'" in view and "now passing" in view
+        assert "Input settings differ." in view
+    assert "class='gaps comparison'" not in request("GET", "/view?1", 200)
     assert key not in offline and "data-state='passed'" in offline and "id='history'" not in offline
 
     # An otherwise passing run can still fail the full coverage check.

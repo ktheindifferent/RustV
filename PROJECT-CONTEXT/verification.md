@@ -851,6 +851,16 @@ after building `build/contracts/test-lab` to check private session access,
 concurrent submissions, export escaping, history and replay. The check
 uses a temporary workspace to preserve the developer's last report.
 
+[compare.rv](../tools/test_lab/compare.rv) pairs only recorded results
+by suite and case name. Keep omitted outcomes distinct from passes.
+Live reports compare with the next older entry. Use
+`build/contracts/test-lab --export current.json --baseline earlier.json`
+for two saved reports. Validate both before saving either output.
+The offline page keeps the counts, settings and case links without
+embedding the earlier diagnostics. Test replays by input alone and
+distinguish an explicit first draw of zero from the default boundary
+set. The browser tests cover keyboard navigation from a filtered view.
+
 Run `python3 tools/contracts.py compiler.syntax --stage 2 --cases 1 --report build/contracts/syntax.json`
 with a fresh report path to see partial compiler coverage. The
 `coverage.functions` rows in `tools/contracts.py` use LCOV for counts, block

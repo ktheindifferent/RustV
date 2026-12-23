@@ -152,6 +152,30 @@ python3 tools/contracts.py stdlib.math --stage 2 --report build/contracts/math-r
 build/contracts/test-lab --export build/contracts/math-run.json
 ```
 
+## Compare test results
+
+Open **Test changes** in a report to compare it with the next older
+run in Test Lab’s history. Select a test under **Now failing**,
+**Now passing** or **Still failing** to open it in the inspector. This
+clears the filters and preserves your suite selections. The latest
+saved HTML keeps the comparison. Restarting the server restores only
+the latest JSON report.
+
+To choose a different baseline, keep both JSON files and run
+
+```sh
+build/contracts/test-lab --export build/contracts/current.json \
+    --baseline build/contracts/previous.json
+```
+
+The comparison pairs results by suite and test name. A timeout can
+leave a test without a result. A skipped or renamed test has no pair.
+Review the suite diagnostics and full check separately. A test can
+change from passing to failing because its inputs changed. Check the
+stage, seed, draw range and source identifiers before drawing conclusions.
+The source identifiers cover the selected RustV inputs to the runner
+and cannot establish that two native builds are identical.
+
 ## Run from a terminal
 
 Each suite lives under `tests/contracts` and uses the
