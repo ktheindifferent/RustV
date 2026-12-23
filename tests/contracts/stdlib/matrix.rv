@@ -77,3 +77,126 @@ fn test_matrix_solver() -> result<unit> {
         ok(())
     })
 }
+
+fn test_matrix_unit_vectors() -> result<unit> {
+    trials(|n| {
+        let tiny = math.from_bits64(1);
+        let large = math.from_bits64(0x7fefffffffffffff);
+        let sample = math.from_bits64(1 + n % 0x7fefffffffffffff);
+        for v in [tiny, math.from_bits64(1 + n % 65535), sample, large] {
+            let pair = m.normalize([v, -v])?;
+            test.close64(m.norm(pair)?, 1f64, 1e-14f64);
+            test.close64(pair[0], 0.7071067811865475f64, 1e-15f64);
+            test.equal(pair[1], -pair[0]);
+            let four = [v, -v, -v, v];
+            matrix_near(m.normalize(four)?, [0.5f64, -0.5f64, -0.5f64, 0.5f64]);
+            if v <= large / 2f64 {
+                test.close64(m.norm(four)? / v, 2f64, 1e-14f64);
+            } else {
+                test.expect(is_err(m.norm(four)), "norm outside f64 range");
+            }
+        }
+        let bad = math.from_bits64(0x7ff0000000000000 | (n & 255));
+        test.expect(is_err(m.normalize([tiny,bad])) && is_err(m.norm([bad,large])), "nonfinite input");
+        ok(())
+    })
+}
+
+fn test_matrix_small_regression() -> result<unit> {
+    trials(|n| {
+        let t = math.from_bits64(1 + n % 65535);
+        let x = math.real(draw(n, 0) % 15) - 7f64;
+        let y = math.real(draw(n, 1) % 15) - 7f64;
+        let a = m.Matrix(2, 1, [t, t]);
+        matrix_near(m.least_squares(a, [t, t])?, [1f64]);
+        matrix_near(m.least_squares(a, [(x-1f64)*t, (x+1f64)*t])?, [x]);
+
+        // Orthogonal columns isolate the two coefficients. The alternating
+        // residual is orthogonal to both, so it must leave the fit unchanged.
+        let rhs = [x+y+1f64, x-y+1f64, x+y-1f64, x-y-1f64];
+        let target = [for v in rhs { v*t }];
+        let tiny = m.Matrix(4, 2, [t,t, t,-t, t,t, t,-t]);
+        matrix_near(m.least_squares(tiny, target)?, [x,y]);
+        let mixed = m.Matrix(4, 2, [t,1f64, t,-1f64, t,1f64, t,-1f64]);
+        let fitted = m.least_squares(mixed, target)?;
+        matrix_near([fitted[0], fitted[1]/t], [x,y]);
+        test.expect(is_err(m.least_squares(m.Matrix(2,2,[t,t,t,t]), [t,t])), "dependent columns");
+        test.expect(is_err(m.least_squares(a, [1f64,1f64])), "coefficient overflow");
+        ok(())
+    })
+}
+
+fn test_matrix_small_rotations() -> result<unit> {
+    trials(|n| {
+        let t = math.from_bits64(1 + n % 65535);
+        let x = math.real(draw(n,0) % 101);
+        // Both columns have ordinary lengths. The first Givens rotation
+        // combines two subnormal entries. Its weights must still be unit.
+        let a = m.Matrix(4,2,[t,1f64, t,-1f64, 1f64,0f64, 0f64,1f64]);
+        matrix_near(m.least_squares(a, [3f64,5f64,x,2f64])?, [x,0f64]);
+        ok(())
+    })
+}
+
+fn test_matrix_mixed_target_scales() -> result<unit> {
+    trials(|n| {
+        let t = math.from_bits64(1 + n % 65535);
+        let huge = math.from_bits64(0x7fefffffffffffff);
+        let sign = if n%2 == 0 { 1f64 } else { -1f64 };
+        // The last equation is independent of the first two. Its scale
+        // must not affect the first solution, including a subnormal one.
+        for v in [7f64, huge] {
+            let rhs = [sign*t, sign*t, v];
+            let small = m.Matrix(3, 2, [t,0f64, t,0f64, 0f64,v]);
+            matrix_near(m.least_squares(small, rhs)?, [sign,1f64]);
+            let large = m.Matrix(3, 2, [1f64,0f64, 1f64,0f64, 0f64,v]);
+            let fit = m.least_squares(large, rhs)?;
+            test.equal(fit[0], sign*t);
+            test.equal(fit[1], 1f64);
+            test.equal(rhs, [sign*t, sign*t, v]);
+        }
+        ok(())
+    })
+}
+
+fn test_matrix_storage_and_output_bounds() -> result<unit> {
+    trials(|n| {
+        let side = 1 + n % 8;
+        let id = m.identity(side)?;
+        let mut data = id.data;
+        let bad = math.from_bits64(0x7ff0000000000000 | (n & 65535));
+        let at = draw(n,1) % (side*side);
+        data[at] = bad;
+        let tainted = m.Matrix(side,side,data);
+        test.equal(m.get(tainted,at/side,at%side), none());
+        // get inspects just the requested cell, while row/column
+        // extraction requires the entire input to be finite.
+        if side > 1 {
+            let other = (at + 1) % (side*side);
+            test.equal(m.get(tainted,other/side,other%side), some(id.data[other]));
+        }
+        let short = m.Matrix(side,side,id.data[0..(side*side - 1)]);
+        let long = m.Matrix(side,side,[0f64; side*side+1]);
+        let target = [1f64; side];
+        let order = [for i in 0..side { i }];
+        for a in [tainted,short,long] {
+            test.expect(!m.valid(a), "damaged storage");
+            test.expect(is_none(m.row(a,0)) && is_none(m.column(a,side-1)), "read from invalid matrix");
+            test.expect(is_err(m.rows(a)) && is_err(m.transpose(a)), "rearranged invalid storage");
+            test.expect(is_err(m.add(a,id)) && is_err(m.subtract(id,a)), "accepted invalid operand");
+            test.expect(is_err(m.multiply(a,id)) && is_err(m.transform(a,target)), "invalid product");
+            test.expect(is_err(m.lu(a)) && is_err(m.solve(a,target)), "solver accepted invalid data");
+            test.expect(is_err(m.solve_lu(m.LU(a, order, false), target)), "invalid factors");
+            test.expect(is_err(m.least_squares(a,target)), "invalid fit");
+            test.expect(is_err(m.determinant(a)) && is_err(m.inverse(a)), "invalid square matrix");
+            test.expect(is_err(m.power(a,0)), "zero power skipped validation");
+        }
+        let limit = math.from_bits64(0x7fefffffffffffff);
+        let large = m.diagonal([limit])?;
+        test.expect(is_err(m.scale(large,2f64)) && is_err(m.add(large,large)), "overflowing entry");
+        test.expect(is_err(m.multiply(large,large)) && is_err(m.power(large,2)), "overflowing product");
+        test.expect(is_err(m.outer([limit],[2f64])) && is_err(m.transform(large,[2f64])), "overflowing vector");
+        test.expect(is_err(m.zeros(MAX_INT/(side+1)+1,side+1)), "overflowing output shape");
+        ok(())
+    })
+}

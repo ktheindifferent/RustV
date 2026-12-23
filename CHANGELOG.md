@@ -208,6 +208,8 @@
 - `rustv check --fast` now reports `E0109` on a type parameter used with type arguments, including inside a `where` clause. [Generated diagnostics](docs/contract-tests.md#check-pattern-matching-and-diagnostics) verify the source span and check that a generic record in the same position still compiles.
 
 - [`layout.fit`](docs/api/layout.md#layoutfit) chooses the limiting axis before rounding. An 11 by 12 image now fits a 10 by 10 box at 9 by 10. [Layout tests](tests/contracts/stdlib/layout.rv) also check weighted shares, clipped rows and the limits on tracks and grid cells.
+- [Vector normalization](docs/api/matrix.md#matrixnormalize) preserves direction even when the length overflows or rounds to a subnormal value. `matrix.least_squares` now rescales tiny rotations, columns and observations. [Matrix tests](tests/contracts/stdlib/matrix.rv) cover mixed scales, malformed storage and nonfinite results.
+
 
 - [`tween.lerp`](docs/api/tween.md#tweenlerp) preserves equal finite endpoints even at the largest finite positive and negative amounts. [Curve tests](tests/contracts/stdlib/tween.rv) check extrapolation, easing, Bézier samples, keyframes and motion.
 

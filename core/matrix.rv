@@ -105,17 +105,33 @@ fn dot(list<f64> left, list<f64> right) -> result<f64> {
     ok(result)
 }
 
+// Keep the magnitude in two parts until the caller knows whether it
+// needs the length or just the direction. Scale by a power of two so
+// even the smallest subnormal has a normal scaled coordinate.
+fn _scaled_norm(list<f64> values) -> result<(f64, f64)> {
+    let mut peak = 0f64;
+    for x in values {
+        if !math.finite64(x) { return err("vector norm must be finite"); }
+        peak = math.max64(peak, math.abs64(x));
+    }
+    let exponent = math.bits64(peak) & 0x7ff0000000000000;
+    let unit = math.from_bits64(if exponent == 0 { 0x0010000000000000 } else { exponent });
+    let mut length = 0f64;
+    for x in values { length = math.hypot64(length, x / unit); }
+    ok((length, unit))
+}
+
 fn norm(list<f64> values) -> result<f64> {
-    let mut size = 0f64;
-    for x in values { size = math.hypot64(size, x); }
+    let (length, unit) = _scaled_norm(values)?;
+    let size = length * unit;
     if !math.finite64(size) { return err("vector norm must be finite"); }
     ok(size)
 }
 
 fn normalize(list<f64> values) -> result<list<f64>> {
-    let size = norm(values)?;
-    if size == 0f64 { return err("cannot normalize a zero vector"); }
-    ok([for x in values { x / size }])
+    let (length, unit) = _scaled_norm(values)?;
+    if length == 0f64 { return err("cannot normalize a zero vector"); }
+    ok([for x in values { (x / unit) / length }])
 }
 
 fn outer(list<f64> left, list<f64> right) -> result<Matrix> {
@@ -288,6 +304,15 @@ fn determinant(Matrix a) -> result<f64> {
     ok(product)
 }
 
+// Lift a subnormal group by exactly 2^1022. In particular, two
+// smallest subnormals have a rounded hypotenuse equal to either one.
+fn _rotation_scale(f64 peak) -> f64 {
+    if peak > 0f64 && peak < math.from_bits64(0x0010000000000000) {
+        return math.from_bits64(0x7fd0000000000000);
+    }
+    1f64
+}
+
 // Apply Givens rotations to the right side along with the matrix. This
 // avoids forming A^T A, which would square the condition number.
 fn least_squares(Matrix a, list<f64> target) -> result<list<f64>> {
@@ -295,23 +320,63 @@ fn least_squares(Matrix a, list<f64> target) -> result<list<f64>> {
         return err("least squares needs at least as many rows as columns");
     }
     if a.rows != list_len(target) { return err("right side length must match the matrix rows"); }
-    for x in target { if !math.finite64(x) { return err("right side must be finite"); } }
+    let mut smallest = 0f64;
+    let mut peak = 0f64;
+    for x in target {
+        if !math.finite64(x) { return err("right side must be finite"); }
+        let size = math.abs64(x);
+        peak = math.max64(peak, size);
+        if size > 0f64 && (smallest == 0f64 || size < smallest) { smallest = size; }
+    }
+    let factor = _rotation_scale(smallest);
+    if factor == _rotation_scale(peak) { return _fit(a, target, factor); }
+
+    // A target can span the entire f64 range. Scaling it as a whole
+    // would either overflow or lose small observations. The fit is
+    // linear in the target, so combine two separately scaled fits.
+    let normal = [for y in target { if _rotation_scale(math.abs64(y)) == 1f64 { y } else { 0f64 } }];
+    let tiny = [for i, y in target { y - normal[i] }];
+    let high = _fit(a, normal, 1f64)?;
+    let low = _fit(a, tiny, factor)?;
+    let mut output = list<f64>();
+    for i, x in high {
+        let y = x + low[i];
+        if !math.finite64(y) { return err("least squares solution must be finite"); }
+        push(output, y);
+    }
+    ok(output)
+}
+
+fn _fit(Matrix a, list<f64> target, f64 right_scale) -> result<list<f64>> {
     let n = a.columns;
     let mut data = a.data;
     let mut rhs = target;
+    // Scale whole columns before any rotations. Tiny right sides can
+    // lose a significant fraction of the solution at each addition.
+    if right_scale != 1f64 { for i in 0..a.rows { rhs[i] *= right_scale; } }
+    let mut scales = list<f64>();
+    for j in 0..n {
+        let mut largest = 0f64;
+        for i in 0..a.rows { largest = math.max64(largest, math.abs64(data[i * n + j])); }
+        let factor = _rotation_scale(largest);
+        push(scales, factor);
+        if factor != 1f64 { for i in 0..a.rows { data[i * n + j] *= factor; } }
+    }
     let tolerance = math.real(a.rows) * 2.220446049250313e-16f64;
     for k in 0..n {
         let mut original = 0f64;
-        for i in 0..a.rows { original = math.hypot64(original, a.data[i * n + k]); }
+        for i in 0..a.rows { original = math.hypot64(original, a.data[i * n + k] * scales[k]); }
         for i in (k + 1)..a.rows {
             let y = data[i * n + k];
             if y == 0f64 { continue; }
             let x = data[k * n + k];
-            let radius = math.hypot64(x, y);
+            // Two entries can still be tiny in a column of ordinary length.
+            let factor = _rotation_scale(math.max64(math.abs64(x), math.abs64(y)));
+            let radius = math.hypot64(x * factor, y * factor);
             if !math.finite64(radius) { return err("least squares rotation overflow"); }
-            let cosine = x / radius;
-            let sine = y / radius;
-            data[k * n + k] = radius;
+            let cosine = x * factor / radius;
+            let sine = y * factor / radius;
+            data[k * n + k] = radius / factor;
             data[i * n + k] = 0f64;
             for j in (k + 1)..n {
                 let top = data[k * n + j];
@@ -335,6 +400,12 @@ fn least_squares(Matrix a, list<f64> target) -> result<list<f64>> {
         let x = value / data[i * n + i];
         if !math.finite64(x) { return err("least squares solution must be finite"); }
         output[i] = x;
+    }
+    // Solve the triangular system in scaled units before converting
+    // each coefficient back to the units of the original columns.
+    for i in 0..n {
+        output[i] *= scales[i] / right_scale;
+        if !math.finite64(output[i]) { return err("least squares solution must be finite"); }
     }
     ok(output)
 }

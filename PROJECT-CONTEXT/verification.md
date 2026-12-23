@@ -232,6 +232,14 @@ to compare anchored expressions with reachable prefix lengths in a small
 alphabet. Keep its class tables independent of the engine. The offset
 tests distinguish one Unicode scalar from one byte on empty matches.
 
+Run `python3 tools/contracts.py stdlib.matrix --seed 123456 --cases 4096`
+and `python3 tests/matrix.py`. Replay input `0` uses the smallest subnormal.
+Two equal entries previously produced a direction of length √2 and a fit
+of 2 for a unit slope. Keep the vector length in scaled units for division
+in `core/matrix.rv`. A mixed target can also include the largest finite
+value, so fit normal and subnormal contributions separately in that case.
+The storage test checks invalid extents before arithmetic or allocation.
+
 Run `python3 tools/contracts.py stdlib.layout --seed 3011534 --cases 16384`
 for track allocation, pixel clipping and the exact grid and visible row
 limits. Replay `0` includes an 11 by 12 image in a 10 by 10 box. A

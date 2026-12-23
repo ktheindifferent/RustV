@@ -132,11 +132,11 @@ fn main() -> result<unit> {
 
 ### `matrix.norm`
 
-Compute the Euclidean length using successive hypotenuses. This avoids first squaring large coordinates. The empty vector has length zero.
+Compute the Euclidean length using scaled coordinates and successive hypotenuses. The empty vector has length zero. A length too large to represent as a finite `f64` returns an error.
 
 ### `matrix.normalize`
 
-Divide by the vector length. A zero vector has no direction and returns an error.
+Return a unit vector in the same direction. Scaling keeps the direction accurate for subnormal coordinates and lets a finite vector have a unit direction even when its length exceeds the `f64` range. A zero vector has no direction and returns an error.
 
 ### `matrix.dot`
 
@@ -215,4 +215,4 @@ fn main() -> result<unit> {
 
 ### `matrix.least_squares`
 
-Use Givens rotations on the matrix and target vector. Supply at least as many rows as columns, with one observation per row. A column is treated as dependent when its remaining pivot magnitude is at most its original length times the row count times the `f64` machine epsilon. Dependent columns return an error.
+Use Givens rotations on the matrix and target vector. Supply at least as many rows as columns, with one observation per row. A column is treated as dependent when its remaining pivot magnitude is at most its original length times the row count times the `f64` machine epsilon. Dependent columns return an error. The solver rescales subnormal columns. If the target mixes normal and subnormal values, it fits their contributions separately and adds them in the original units. Coefficients outside the finite `f64` range return an error.
