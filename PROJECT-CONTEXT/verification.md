@@ -451,6 +451,12 @@ indexing a term or expanding its descendants in `compiler/inference.rv`.
 Test a missing root, a short child table and a valid last argument. The
 solver must skip incomplete constraints and preserve independent links.
 
+Run `python3 tools/contracts.py compiler.diagnostics compiler.control compiler.headers --seed 481099 --cases 1024`,
+`python3 tests/recovery.py` and `python3 tests/source_diagnostics.py`.
+Nested returns and guards must preserve the outer token positions. A
+broken binding used later forces body recovery. A safe removal ends
+after the semicolon and keeps any preceding completed block.
+
 Run `python3 tools/contracts.py compiler.patterns compiler.control compiler.syntax --seed 4828125 --cases 1024`
 and `python3 tests/pattern_coverage.py`. The pattern parser leaves a
 single colon for a type annotation. A second colon introduces named

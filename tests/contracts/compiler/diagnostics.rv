@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_warning_positions() -> result<unit> {
+    trials(|n| {
+        let depth = 1+n%16;
+        let prefix = ["{";depth];
+        let suffix = ["}";depth];
+        let name = "active"+int_text(n);
+        let other = "next"+int_text(n);
+        let clean = list<(int,int)>();
+        for exit in ["return","break","continue"] {
+            let end = [..prefix,exit,";"];
+            test.equal(flow_warnings([..end,..suffix]),clean);
+            test.equal(flow_warnings([..end,";",..suffix]),clean);
+            let at = list_len(end);
+            // The first unreachable statement is also a self-assignment.
+            let both = [..end,name,"=",name,";",..suffix];
+            test.equal(flow_warnings(both),[(at,1),(at,2)]);
+            test.equal(flow_warnings([..end,name,"=",other,";",..suffix]),[(at,1)]);
+            test.equal(flow_warnings([..prefix,exit,..suffix,name,";"]),clean);
+        }
+        let nested = [..prefix,"return","{",name,";",other,"}",";",other,";",..suffix];
+        test.equal(flow_warnings(nested),[(depth+7,1)]);
+        for keyword in ["if","while"] {
+            for literal in ["true","false"] {
+                let words = [..prefix,keyword,literal,"{","}",..suffix];
+                let constant = keyword == "if" || literal == "false";
+                test.equal(flow_warnings(words),if constant { [(depth+1,3)] } else { clean });
+                for op in ["==","!="] {
+                    let test_words = [..prefix,keyword,name,op,literal,"{","}",..suffix];
+                    test.equal(flow_warnings(test_words),[(depth+1,4)]);
+                    test.equal(flow_warnings(test_words[..depth+4]),clean);
+                }
+            }
+            for op in ["&&","||","==","!="] {
+                let left = [..prefix,keyword,name,op];
+                let logical = op == "&&" || op == "||";
+                test.equal(flow_warnings([..left,name,"{","}",..suffix]),
+                           if logical { [(depth+1,5)] } else { clean });
+                test.equal(flow_warnings([..left,other,"{","}",..suffix]),clean);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_recover_bindings() -> result<unit> {
+    trials(|n| {
+        let name = "pending"+int_text(n);
+        let open = n%7;
+        let pad = [";";open];
+        let mut prefix = [..pad,"{","previous",";"];
+        let block = ["if","match","while","for","loop","defer"][draw(n,0)%6];
+        list_extend(prefix,[block,"{","{",";","}","}"]);
+        let start = list_len(prefix);
+        for binder in [["let",name,"="],["let","mut",name,":","int","="]] {
+            let broken = [..prefix,..binder,"@{",";","@}",";"];
+            let end = list_len(broken);
+            let source = [..broken,"next",";","}"];
+            let close = list_len(source)-1;
+            let at = end-1;
+            test.equal(recovery_plan(source,open,close,at,false),Recovery::Remove(start,end));
+            test.equal(recovery_plan(source,open,close,at,true),Recovery::Semicolon);
+            let dependent = [..broken,name,";","}"];
+            test.equal(recovery_plan(dependent,open,close,at,false),Recovery::Body);
+            test.equal(recovery_plan(dependent,open,close,MAX_INT,false),Recovery::Body);
+            test.equal(recovery_plan(source,open,MAX_INT,at,false),Recovery::Body);
+            test.equal(recovery_plan(source[..at],open,at,at,false),Recovery::Body);
+        }
+        for head in [["let"],["let","mut"],["let","!","="],["let",name,"+"],
+                     ["return"],["if"],["match"],["for"],["loop"],["while"]] {
+            let source = [..pad,"{",..head,";","}"];
+            let close = list_len(source)-1;
+            test.equal(recovery_plan(source,open,close,close-1,false),Recovery::Body);
+        }
+        let words = [..pad,"{",name,"(",")",";","}"];
+        test.equal(recovery_plan(words,open,open+5,open+2,false),Recovery::Remove(open+1,open+5));
+        ok(())
+    })
+}
+
+fn test_compiler_fallthrough_contexts() -> result<unit> {
+    let start = FlowAction::Block;
+    let end = FlowAction::Close;
+    let stop = FlowAction::Stop;
+    let escape = FlowAction::Propagate;
+    let leave = FlowAction::BreakLoop;
+    let attempt = FlowAction::Attempt;
+    let repeat = FlowAction::Repeat;
+    let tail = FlowAction::Tail;
+    trials(|n| {
+        let depth = 1+n%19;
+        let layers = [start;depth];
+        let closes = [end;depth];
+        let none_left = list<int>();
+        for (frame,events,falls) in [
+            (repeat,[leave],true),(repeat,[stop],false),(attempt,[stop],false),
+            (attempt,[escape,stop],true),(FlowAction::Iterate,[stop],true),
+            (FlowAction::Optional,[stop],true),(FlowAction::Fallback,[stop],true),
+            (FlowAction::Closure,[stop],true)] {
+            let program = [start,frame,..layers,..events,..closes,end,end];
+            let last = list_len(program)-1;
+            test.equal(flow_fallthrough(program),if falls { [last] } else { none_left });
+            test.equal(flow_fallthrough(program[..last]),none_left);
+        }
+        // A closure owns its own exits. A nested loop consumes break.
+        for program in [[start,repeat,FlowAction::Closure,leave,end,end,end],
+                        [start,repeat,repeat,leave,end,end,end],
+                        [start,attempt,FlowAction::Closure,escape,stop,end,stop,end,end]] {
+            test.equal(flow_fallthrough(program),none_left);
+        }
+        let choice = [start,FlowAction::Choice,FlowAction::Guard,end];
+        test.equal(flow_fallthrough([..choice,end,end]),none_left);
+        let alternatives = 1+draw(n,0)%11;
+        let survivor = draw(n,1)%alternatives;
+        let mut branches = choice;
+        for i in 0..alternatives {
+            list_extend(branches,[start,if i == survivor { tail } else { stop },end]);
+        }
+        list_extend(branches,[end,end]);
+        test.equal(flow_fallthrough(branches),[list_len(branches)-1]);
+        test.equal(flow_fallthrough([..layers,..closes]),[for i in 0..depth { depth+i }]);
+        ok(())
+    })
+}
