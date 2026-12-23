@@ -476,12 +476,18 @@ Run `python3 tests/json_stream.py` after `make compiler build/rustv2`. `tests/la
 
 `core/math.rv` implements scalar algorithms without a heap, including
 binary16 and bfloat16, IEEE ordering, classification, signed floor
-multiples and integer roots. `_high` computes the upper word of a
+multiples and integer roots. `mul_high` computes the upper word of a
 64-by-64 product. `mul_div` rejects a zero divisor or a high word at
 least as large as the divisor before long division. `hypot_int`
 checks the carry out of the two-word sum of squares before comparing
 candidate squares. Keep float classification bitwise so Clippy accepts
 the generated source. Use the correct rounded constant at each precision.
+
+`_integral` clears fractional bits directly. Retain the sign when
+rounding to zero and the payload when the input is NaN. A tie in
+`min` or `max` selects the second operand. The browser uses the same
+implementation through WebAssembly. The standalone test covers each
+exponent at both signs and the adjacent values around exact halves.
 
 `stdlib/modules/math_values.rs` combines these algorithms with host
 primitives from `math.rs`. Standalone, C and borrowed-slice outputs

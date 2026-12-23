@@ -36,7 +36,7 @@ fn isqrt(int value) -> int {
 }
 
 // Accumulate the 32-bit cross products without exceeding 64 bits.
-fn _high(int x, int y) -> int {
+fn mul_high(int x, int y) -> int {
     let a = x >> 32;
     let b = x & 0xffffffff;
     let c = y >> 32;
@@ -48,7 +48,7 @@ fn _high(int x, int y) -> int {
 
 fn mul_div(int value, int multiplier, int divisor) -> option<int> {
     if divisor == 0 { return none(); }
-    let mut high = _high(value, multiplier);
+    let mut high = mul_high(value, multiplier);
     if high >= divisor { return none(); }
     let mut low = raw.wrapping_mul(value, multiplier);
     if high == 0 { return some(low / divisor); }
@@ -69,7 +69,7 @@ fn mul_div(int value, int multiplier, int divisor) -> option<int> {
 
 fn hypot_int(int x, int y) -> option<int> {
     let (low, carry) = raw.overflowing_add(raw.wrapping_mul(x, x), raw.wrapping_mul(y, y));
-    let (sum, overflow) = raw.overflowing_add(_high(x, x), _high(y, y));
+    let (sum, overflow) = raw.overflowing_add(mul_high(x, x), mul_high(y, y));
     if overflow || (carry && sum == ~0) { return none(); }
     let high = if carry { sum + 1 } else { sum };
     if high == 0 { return some(raw.isqrt(low)); }
@@ -79,7 +79,7 @@ fn hypot_int(int x, int y) -> option<int> {
     while lower < upper {
         let width = upper - lower;
         let mid = lower + (width >> 1) + (width & 1);
-        let top = _high(mid, mid);
+        let top = mul_high(mid, mid);
         if top < high || (top == high && raw.wrapping_mul(mid, mid) <= low) {
             lower = mid;
         } else {
@@ -103,6 +103,55 @@ fn is_infinite64(f64 value) -> bool { (raw.bits64(value) & 0x7fffffffffffffff) =
 fn signum(f32 value) -> f32 {
     if raw.is_nan(value) { return raw.from_bits(0x7fc00000); }
     raw.from_bits((raw.bits(value) & 0x80000000) | 0x3f800000)
+}
+
+// A single NaN loses to the other input. Equal values keep the second
+// operand so mixed signed zeros have the same result on every target.
+fn min(f32 a, f32 b) -> f32 { if a < b || raw.is_nan(b) { a } else { b } }
+fn max(f32 a, f32 b) -> f32 { if a > b || raw.is_nan(b) { a } else { b } }
+fn min64(f64 a, f64 b) -> f64 { if a < b || raw.is_nan64(b) { a } else { b } }
+fn max64(f64 a, f64 b) -> f64 { if a > b || raw.is_nan64(b) { a } else { b } }
+
+// Clear only the fractional bits of a finite value. Incrementing the
+// retained portion carries into the exponent when the result is a power
+// of two. Rounding a magnitude below one can yield a signed zero.
+fn _integral(int bits, int sign, int fraction, int bias, bool nearest, bool up) -> int {
+    let magnitude = bits & (sign - 1);
+    let exponent = magnitude >> fraction;
+    if magnitude == 0 || exponent >= bias + fraction { return bits; }
+    let negative = bits & sign;
+    let outward = (negative == 0) == up;
+    if exponent < bias {
+        let one = if nearest { exponent == bias - 1 } else { outward };
+        if one { return negative | (bias << fraction); }
+        return negative;
+    }
+    let unit_bit = 1 << (bias + fraction - exponent);
+    let mask = unit_bit - 1;
+    let tail = magnitude & mask;
+    if tail == 0 { return bits; }
+    let whole = bits & ~mask;
+    let increment = if nearest { tail >= (unit_bit >> 1) } else { outward };
+    if increment { whole + unit_bit } else { whole }
+}
+
+fn floor(f32 value) -> f32 {
+    raw.from_bits(_integral(raw.bits(value), 0x80000000, 23, 127, false, false))
+}
+fn ceil(f32 value) -> f32 {
+    raw.from_bits(_integral(raw.bits(value), 0x80000000, 23, 127, false, true))
+}
+fn round(f32 value) -> f32 {
+    raw.from_bits(_integral(raw.bits(value), 0x80000000, 23, 127, true, false))
+}
+fn floor64(f64 value) -> f64 {
+    raw.from_bits64(_integral(raw.bits64(value), 0x8000000000000000, 52, 1023, false, false))
+}
+fn ceil64(f64 value) -> f64 {
+    raw.from_bits64(_integral(raw.bits64(value), 0x8000000000000000, 52, 1023, false, true))
+}
+fn round64(f64 value) -> f64 {
+    raw.from_bits64(_integral(raw.bits64(value), 0x8000000000000000, 52, 1023, true, false))
 }
 
 // The negative half of IEEE totalOrder runs in reverse bit order.

@@ -3,6 +3,8 @@ use std math as m;
 use std test;
 
 fn test_math_integer_bounds() -> result<unit> {
+    test.equal(m.mul_high(MAX_INT, MAX_INT), MAX_INT - 1);
+    test.equal(m.mul_high(0, MAX_INT), 0);
     test.equal(m.hypot_int(MAX_INT,MAX_INT),none());
     test.equal(m.hypot_int(MAX_INT,1),some(MAX_INT));
     test.equal(m.mul_div(MAX_INT,MAX_INT,MAX_INT-1),none());
@@ -14,6 +16,7 @@ fn test_math_integer_bounds() -> result<unit> {
     test.equal(m.swap_bytes16(0x1122),0x2211);
     test.equal(m.swap_bytes32(0x11223344),0x44332211);
     trials(|n| {
+        test.equal(m.mul_high(n, 1 << 32), n >> 32);
         let root = m.isqrt(n);
         // Avoid squaring a root outside the range we are checking.
         test.expect(root <= 0xffffffff && (root == 0 || root <= n/root), "root too large");
@@ -120,6 +123,43 @@ fn test_math_short_floats() -> result<unit> {
         test.expect(m.half_bits(f) <= 65535 && m.bfloat_bits(f) <= 65535, "16-bit encoding width");
         test.equal(m.bits(m.from_half_bits(n)),m.bits(m.from_half_bits(n & 65535)));
         test.equal(m.bits(m.from_bfloat_bits(n)),m.bits(m.from_bfloat_bits(n & 65535)));
+        ok(())
+    })
+}
+
+fn test_math_rounding() -> result<unit> {
+    test.equal(m.round(-0.5), -1.0);
+    test.equal(m.round64(0.5f64), 1f64);
+    test.equal(m.floor(-0.25), -1.0);
+    test.equal(m.ceil64(-2.25f64), -2f64);
+    test.equal(m.bits(m.ceil(-0.125)), 0x80000000);
+    test.equal(m.bits64(m.round64(-0.49999999999999994f64)), 0x8000000000000000);
+    test.equal(m.bits(m.min(0.0, -0.0)), 0x80000000);
+    test.equal(m.bits(m.max(-0.0, 0.0)), 0);
+    test.equal(m.bits64(m.min64(-0f64, 0f64)), 0);
+    test.equal(m.bits64(m.max64(0f64, -0f64)), 0x8000000000000000);
+    let nan = m.from_bits(0x7fc00001);
+    test.equal(m.min(nan, 3.0), 3.0);
+    test.equal(m.max(3.0, nan), 3.0);
+    trials(|bits| {
+        let x = m.from_bits(bits & 0xffffffff);
+        if m.finite(x) {
+            let down = m.floor(x);
+            let up = m.ceil(x);
+            test.expect(down <= x && up >= x && up - down <= 1.0, "single bounds");
+            test.equal(m.round(x), if x - down < up - x { down }
+                else if x - down > up - x { up }
+                else if x < 0.0 { down } else { up });
+        }
+        let v = m.from_bits64(bits);
+        if m.finite64(v) {
+            let low = m.floor64(v);
+            let high = m.ceil64(v);
+            test.expect(low <= v && high >= v && high - low <= 1f64, "double bounds");
+            test.equal(m.round64(-v), -m.round64(v));
+            test.equal(m.min64(v, low), low);
+            test.equal(m.max64(v, high), high);
+        }
         ok(())
     })
 }

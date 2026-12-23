@@ -23,8 +23,6 @@ pub async fn rv_i64_from_bits(bits: u64) -> i64 { bits as i64 }
 pub async fn rv_swap_bytes64<T: RvInteger>(bits: T) -> T {
     T::rv_from_bits(bits.integer().swap_bytes() >> (64 - T::WIDTH))
 }
-pub async fn rv_min64(a: f64, b: f64) -> f64 { a.min(b) }
-pub async fn rv_max64(a: f64, b: f64) -> f64 { a.max(b) }
 pub async fn rv_clamp64(value: f64, lower: f64, upper: f64) -> f64 { value.clamp(lower, upper) }
 pub async fn rv_trunc_i64(value: f64) -> i64 { value as i64 }
 pub async fn rv_saturating_int64(value: f64) -> u64 { value as u64 }
@@ -68,8 +66,6 @@ pub async fn rv_rotate_right<T: RvInteger>(value: T, count: u64) -> T {
     T::rv_from_bits(value.integer() >> n | value.integer() << ((T::WIDTH - n) % T::WIDTH))
 }
 
-pub async fn rv_min(a: f32, b: f32) -> f32 { a.min(b) }
-pub async fn rv_max(a: f32, b: f32) -> f32 { a.max(b) }
 pub async fn rv_from_i64(value: i64) -> f32 { value as f32 }
 pub async fn rv_saturating_int(value: f32) -> u64 { value as u64 }
 pub async fn rv_saturating_i64(value: f32) -> i64 { value as i64 }
@@ -83,9 +79,6 @@ pub async fn rv_exp64(value: f64) -> f64 { value.exp() }
 pub async fn rv_exp_m1_64(value: f64) -> f64 { value.exp_m1() }
 pub async fn rv_sqrt64(value: f64) -> f64 { value.sqrt() }
 pub async fn rv_pow64(value: f64, exponent: f64) -> f64 { value.powf(exponent) }
-pub async fn rv_round64(value: f64) -> f64 { value.round() }
-pub async fn rv_floor64(value: f64) -> f64 { value.floor() }
-pub async fn rv_ceil64(value: f64) -> f64 { value.ceil() }
 pub async fn rv_sin64(angle: f64) -> f64 { angle.sin() }
 pub async fn rv_cos64(angle: f64) -> f64 { angle.cos() }
 pub async fn rv_asin64(value: f64) -> f64 { value.asin() }
@@ -105,9 +98,6 @@ pub async fn rv_ln_1p(value: f32) -> f32 { value.ln_1p() }
 pub async fn rv_log2(value: f32) -> f32 { value.log2() }
 pub async fn rv_log10(value: f32) -> f32 { value.log10() }
 pub async fn rv_pow(value: f32, exponent: f32) -> f32 { value.powf(exponent) }
-pub async fn rv_floor(value: f32) -> f32 { value.floor() }
-pub async fn rv_ceil(value: f32) -> f32 { value.ceil() }
-pub async fn rv_round(value: f32) -> f32 { value.round() }
 pub async fn rv_rem_euclid(value: f32, divisor: f32) -> f32 { value.rem_euclid(divisor) }
 pub async fn rv_rem_euclid64(value: f64, divisor: f64) -> f64 { value.rem_euclid(divisor) }
 pub async fn rv_tan(angle: f32) -> f32 { angle.tan() }

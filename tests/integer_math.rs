@@ -20,6 +20,7 @@ fn unsigned(a: u64, b: u64) {
     assert_eq!(distance, (x - y).unsigned_abs() as u64);
     let v = u128::from(a) * u128::from(b);
     let fit = u64::try_from(v).ok();
+    assert_eq!(rustv::rv_high_product(a, b), (v >> 64) as u64);
     assert_eq!(
         mul,
         (fit, fit.unwrap_or(u64::MAX), v as u64, (v as u64, fit.is_none()))
@@ -136,7 +137,57 @@ fn short_formats() {
     }
 }
 
+fn rounding() {
+    macro_rules! check {
+        ($x:expr, $y:expr, $integral:ident) => {{
+            let (x, y) = ($x, $y);
+            let (floor, ceil, round, min, max) = rustv::$integral(x, y);
+            let low = if x == y { y } else { x.min(y) };
+            let high = if x == y { y } else { x.max(y) };
+            for (got, want) in [
+                (floor, x.floor()),
+                (ceil, x.ceil()),
+                (round, x.round()),
+                (min, low),
+                (max, high),
+            ] {
+                if want.is_nan() {
+                    assert!(got.is_nan());
+                } else {
+                    assert_eq!(got.to_bits(), want.to_bits(), "{x:?} and {y:?}");
+                }
+            }
+        }};
+    }
+    // Each exponent at both signs, including zeros, tiny magnitudes and
+    // nonfinite values. Check both adjacent values around each half unit.
+    for mask in [0, 1, (1 << 22) - 1, 1 << 22, (1 << 22) + 1, (1 << 23) - 1] {
+        for prefix in 0..512 {
+            let x = f32::from_bits(prefix << 23 | mask);
+            check!(x, -x, rv_integral);
+            check!(x, 0.5, rv_integral);
+        }
+    }
+    for mask in [0, 1, (1 << 51) - 1, 1 << 51, (1 << 51) + 1, (1 << 52) - 1] {
+        for prefix in 0..4096 {
+            let x = f64::from_bits(prefix << 52 | mask);
+            check!(x, -x, rv_integral64);
+            check!(x, -0.5, rv_integral64);
+        }
+    }
+    for i in -512..512 {
+        let x = f64::from(i) + 0.5;
+        for delta in -1..=1 {
+            let a = f32::from_bits((x as f32).to_bits().wrapping_add_signed(delta));
+            let b = f64::from_bits(x.to_bits().wrapping_add_signed(i64::from(delta)));
+            check!(a, f32::NAN, rv_integral);
+            check!(b, f64::NAN, rv_integral64);
+        }
+    }
+}
+
 fn main() {
+    rounding();
     short_formats();
     rustv::rv_main().unwrap();
     let sign = 1 << 63;

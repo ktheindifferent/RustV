@@ -95,6 +95,8 @@ fn combine<T: integer>(T a, T b, int n) -> T {
 export fn signed(i64 a, i64 b, int n) -> i64 { combine(a, b, n) }
 export fn unsigned(int a, int b, int n) -> int { combine(a, b, n) }
 export fn encode(f32 value) -> int { m.half_bits(value) }
+export fn nearest(f64 x, f64 limit) -> f64 { m.min64(limit, m.round64(x)) }
+export fn upper(f32 x) -> f32 { m.ceil(x) }
 export fn scale(int n) -> int { option_unwrap_or(m.mul_div(n, 2, 3), 0) }
 """, encoding="utf-8")
         emit(work, bare, "--slices")

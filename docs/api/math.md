@@ -56,6 +56,7 @@ fn main() {
     percent(250_000_000_000_000_000, 1_000_000_000_000_000_000);
     percent(2, 3);
     percent(0, 0);
+    print(int_text(math.mul_high(1 << 32, 1 << 32)));
 }
 ```
 
@@ -63,13 +64,18 @@ fn main() {
 25%
 66%
 unknown
+1
 ```
 
-Change `percent(0, 0)` to `percent(0, 3)`. With a known total, the final line changes from `unknown` to `0%`.
+Change `percent(0, 0)` to `percent(0, 3)`. With a known total, the third line changes from `unknown` to `0%`.
 
 ### `math.mul_div`
 
 Calculate `value * multiplier / divisor` with a full-width product and round down. Return `none()` if the divisor is zero or the final quotient exceeds the range of `int`. For example, `math.mul_div(~0, 3, 3)` returns `some(~0)` even though the product alone would overflow.
+
+### `math.mul_high`
+
+Return the upper 64 bits of the exact product of two unsigned `int` values. For example, `math.mul_high(1 << 32, 1 << 32)` returns `1`. Use `math.wrapping_mul` for the lower 64 bits.
 
 ## Measure the diagonal of a pixel grid
 
@@ -578,11 +584,11 @@ Return the magnitude of a single-precision number, clearing the sign bit. A nega
 
 ### `math.min`
 
-Select the smaller of two `f32` values. If just one argument is NaN the other value wins.
+Select the smaller of two `f32` values. If just one argument is NaN the other value wins. Equal values return the second argument, preserving its sign for zero.
 
 ### `math.max`
 
-Select the larger of two `f32` values. If just one argument is NaN the other value wins.
+Select the larger of two `f32` values. If just one argument is NaN the other value wins. Equal values return the second argument, preserving its sign for zero.
 
 ## Convert a direction between angles and components
 
@@ -808,11 +814,11 @@ Return the absolute value of a double. Negative zero becomes positive zero.
 
 ### `math.min64`
 
-Return the smaller double. If exactly one argument is NaN, return the other argument.
+Return the smaller double. If exactly one argument is NaN, return the other argument. Equal values return the second argument, preserving its sign for zero.
 
 ### `math.max64`
 
-Return the larger double. If exactly one argument is NaN, return the other argument.
+Return the larger double. If exactly one argument is NaN, return the other argument. Equal values return the second argument, preserving its sign for zero.
 
 ### `math.clamp64`
 

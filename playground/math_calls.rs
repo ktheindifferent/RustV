@@ -18,6 +18,7 @@ scalar! {
     math_magnitude(value: i64) -> u64 = rv_magnitude;
     math_swap_bytes16(bits: u64) -> u64 = rv_swap_bytes16;
     math_swap_bytes32(bits: u64) -> u64 = rv_swap_bytes32;
+    math_mul_high(x: u64, y: u64) -> u64 = rv_mul_high;
     math_isqrt(value: u64) -> u64 = rv_isqrt;
     math_abs(x: f32) -> f32 = rv_abs;
     math_abs64(x: f64) -> f64 = rv_abs64;
@@ -27,6 +28,16 @@ scalar! {
     math_is_nan64(x: f64) -> bool = rv_is_nan64;
     math_is_infinite(x: f32) -> bool = rv_is_infinite;
     math_is_infinite64(x: f64) -> bool = rv_is_infinite64;
+    math_min(a: f32, b: f32) -> f32 = rv_min;
+    math_min64(a: f64, b: f64) -> f64 = rv_min64;
+    math_max(a: f32, b: f32) -> f32 = rv_max;
+    math_max64(a: f64, b: f64) -> f64 = rv_max64;
+    math_floor(x: f32) -> f32 = rv_floor;
+    math_floor64(x: f64) -> f64 = rv_floor64;
+    math_ceil(x: f32) -> f32 = rv_ceil;
+    math_ceil64(x: f64) -> f64 = rv_ceil64;
+    math_round(x: f32) -> f32 = rv_round;
+    math_round64(x: f64) -> f64 = rv_round64;
     math_signum(x: f32) -> f32 = rv_signum;
     math_total_less(x: f32, y: f32) -> bool = rv_total_less;
     math_total_less64(x: f64, y: f64) -> bool = rv_total_less64;

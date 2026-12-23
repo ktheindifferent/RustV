@@ -243,8 +243,7 @@ function standard(vm) {
     def("math.log2_64", "f64", n => new Double(Math.log2(n.value)));
     def("math.log10_64", "f64", n => new Double(Math.log10(n.value)));
     def("math.pow64", "f64 f64", (n, e) => new Double(Math.pow(n.value, e.value)));
-    def("math.round64", "f64", n => new Double(Math.sign(n.value) * Math.round(Math.abs(n.value))));
-    for (const name of ["floor", "ceil", "sin", "cos", "tan", "asin", "acos", "sinh", "exp"]) {
+    for (const name of ["sin", "cos", "tan", "asin", "acos", "sinh", "exp"]) {
         def("math." + name + "64", "f64", n => new Double(Math[name](n.value)));
     }
     def("math.trunc_i64", "f64", n => new Signed(saturate(n.value, MIN_I64, MAX_I64)));
@@ -323,13 +322,14 @@ function standard(vm) {
     }
     def("math.isqrt", "int", n => vm.wasm.math_isqrt(n));
     def("math.hypot_int", "int int", (x, y) => mathOption(vm.wasm.math_hypot_int(x, y)));
+    def("math.mul_high", "int int", (a, b) => mathWord(vm.wasm.math_mul_high(a, b)));
     def("math.mul_div", "int int int", (a, b, divisor) => mathOption(vm.wasm.math_mul_div(a, b, divisor)));
     for (const name of ["floor_int", "truncate_u64", "integer"]) {
         def("math." + name, "f64", n => mathOption(vm.wasm["math_" + name](n.value)));
     }
     def("math.pi", "", () => vm.wasm.math_pi());
     def("math.pi64", "", () => new Double(vm.wasm.math_pi64()));
-    for (const name of ["abs", "radians", "degrees"]) {
+    for (const name of ["abs", "radians", "degrees", "floor", "ceil", "round"]) {
         def("math." + name, "f32", n => vm.wasm["math_" + name](n));
         def("math." + name + "64", "f64", n => new Double(vm.wasm["math_" + name + "64"](n.value)));
     }
@@ -344,17 +344,16 @@ function standard(vm) {
     def("math.ln", "f32", n => Math.fround(Math.log(n)));
     def("math.ln_1p", "f32", n => Math.fround(Math.log1p(n)));
     def("math.exp_m1", "f32", n => Math.fround(Math.expm1(n)));
-    for (const name of ["exp", "ceil", "floor", "tan", "acos", "asin", "log2", "log10"]) {
+    for (const name of ["exp", "tan", "acos", "asin", "log2", "log10"]) {
         def("math." + name, "f32", n => Math.fround(Math[name](n)));
     }
     for (const name of ["min", "max"]) {
-        def("math." + name, "f32 f32", (a, b) => Number.isNaN(a) ? b : Number.isNaN(b) ? a : Math[name](a, b));
-        def("math." + name + "64", "f64 f64", (a, b) => Number.isNaN(a.value) ? b :
-            Number.isNaN(b.value) ? a : new Double(Math[name](a.value, b.value)));
+        def("math." + name, "f32 f32", (a, b) => vm.wasm["math_" + name](a, b));
+        def("math." + name + "64", "f64 f64", (a, b) =>
+            new Double(vm.wasm["math_" + name + "64"](a.value, b.value)));
     }
     def("math.pow", "f32 f32", (v, p) => Math.fround(Math.pow(v, p)));
     def("math.signum", "f32", n => vm.wasm.math_signum(n));
-    def("math.round", "f32", n => Math.sign(n) * Math.round(Math.abs(n)));
     def("math.rem_euclid", "f32 f32", (n, base) => {
         const r = Math.fround(n % base);
         return r < 0 ? Math.fround(r + Math.abs(base)) : r;
