@@ -152,11 +152,20 @@ impl Declarations {
             if !super::modules::ident(name) || matches!(name, "_" | "fn")
                 || i > 0 && words[i - 1] == "."
                 || words.get(i + 1).is_some_and(|next| next == ".")
-                || SIMPLE_TYPES.contains(&name) || self.parameters.contains(name)
+                || SIMPLE_TYPES.contains(&name)
             {
                 continue;
             }
             let tail = &words[i + 1..end];
+            if self.parameters.contains(name) {
+                // Parameters stand for complete types, including in trait
+                // arguments that were moved here from a where clause.
+                if tail.first().is_some_and(|word| word == "<") {
+                    self.typing.graph.note(i, "E0109",
+                        format!("type parameter {name} cannot take type arguments"));
+                }
+                continue;
+            }
             if CONTAINERS.contains(&name) && tail.first().is_some_and(|word| word == "<") {
                 // The parser checked collection arity. Only the key of
                 // a map, view or set carries a declaration constraint.

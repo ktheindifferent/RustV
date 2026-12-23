@@ -433,6 +433,13 @@ and UTF-8 byte span. Replay input `1` creates ten independent errors
 and expects recovery to stop at eight. The generated files stay in a
 temporary directory and are never executed.
 
+The same suite tries nested type arguments in fields, callbacks, return
+types, aliases and trait bounds. A generic record can take an argument.
+A type parameter already names a complete type. The checker must flag
+`T<int>` with `E0109` on `T`, even in a `where` clause. Replay the original
+generated declaration on all three stages with
+`python3 tests/compiler_fuzz.py --declarations --native --seed 20572935 --cases 1`.
+
 ## Compare numeric literals across compiler stages
 
 ```sh

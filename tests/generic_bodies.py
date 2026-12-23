@@ -60,6 +60,13 @@ trait Wrong { fn copy(self) -> Self { "text" } }
 fn bad<U>(U value) -> int { value.cost }
 """, "expected `V`, found `bool`", "expected `Self`, found `text`", "type parameter U has no field cost")
     reject(work, "struct X<T>(T x); impl<T> X<T> { fn a<T>(self, T y) {} }", "hides an enclosing type parameter")
+    # Declaration seed 20572935 passed every fast check and failed native translation.
+    reject(work, """trait Measure<T: integer> { fn size(self) -> T; }
+fn count<R, U: integer>(R row) -> U where R: Measure<U<U>> { row.size() }
+""", "error[E0109]: type parameter U cannot take type arguments")
+    for declaration in ("type Bad<T> = option<T<int>>;", "struct Bad<T>(T<int> field);",
+                        "fn f<T>(T x) -> T<int> { x }", "fn f<T>(T pair) { let x: T<int> = pair; }"):
+        reject(work, declaration, "error[E0109]: type parameter T cannot take type arguments")
     reject(work, """trait Size { fn size(self) -> int; }
 struct A();
 impl Size for A { fn size(self) -> int { 1 } }

@@ -408,6 +408,14 @@ use the runner's selected driver. Keep each diagnostic file a function of
 one input so the recovery limit is reproducible. The first error and
 seven reparses in `bootstrap/recovery.rs` bound the returned spans.
 Reproduce with `python3 tools/contracts.py language.diagnostics --replay 1`.
+
+Declaration seed `20572935` put `U<U>` in a `where` bound. All stages
+accepted it until native checking. In `bootstrap/declarations.rs`, check
+the argument list before skipping a reference to a bound parameter.
+`python3 tests/generic_bodies.py` covers the original and
+`python3 tools/contracts.py language.diagnostics --stage 2 --seed 20572935`
+checks `E0109` at the original token, including rewritten clauses.
+
 For the exact decimal path run
 `python3 tools/contracts.py stdlib.text --measure-stdlib --cases 1 --seed 18446744073709551615`.
 Powers through 10^22 are exact in binary64 and exercise

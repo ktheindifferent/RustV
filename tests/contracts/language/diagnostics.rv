@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// A closed grammar of byte-range matches. Only the type checker sees
+// Closed grammars for matches and generic types. Only the type checker sees
 // these programs. Each input generates a complete, replayable file.
 use std env;
 use std fs;
@@ -8,11 +8,24 @@ use std process;
 use std test;
 use std text;
 
-json struct MatchSpan(int start, int end, int line, int column);
-json struct MatchIssue(text severity, text message, MatchSpan location);
-json struct MatchReport(text format, bool ok, list<MatchIssue> diagnostics);
+json struct CheckSpan(int start, int end, int line, int column);
+json struct CheckIssue(text severity, option<text> code, text message, CheckSpan location);
+json struct CheckReport(text format, bool ok, list<CheckIssue> diagnostics);
 
 struct MatchSource(text before, text token, text after, text issue);
+
+fn contract_check(text driver, path file, text source) -> result<CheckReport> {
+    test.expect(text.byte_len(source) < 4096, "diagnostic source size");
+    fs.replace_text(file, source)?;
+    let run = process.capture_command(path(driver), ["check", "--fast", "--lib", "--json", path_text(file)?])?;
+    if run.stderr != "" || text.byte_len(run.stdout) > 65536 {
+        return err("unexpected checker output: " + run.stderr);
+    }
+    let report = json.decode::<CheckReport>(run.stdout)?;
+    test.equal(report.format, "rustv-check-v1");
+    test.equal(report.ok, run.success);
+    ok(report)
+}
 
 fn match_fragment(int n, int index, int kind) -> MatchSource {
     let split = 2 + draw(n, 1) % 252;
@@ -60,15 +73,7 @@ fn test_language_match_diagnostics() -> result<unit> {
             push(pieces, part);
             source += part.before + part.token + part.after;
         }
-        test.expect(text.byte_len(source) < 4096, "match source size");
-        fs.replace_text(file, source)?;
-        let run = process.capture_command(path(driver), ["check", "--fast", "--lib", "--json", path_text(file)?])?;
-        if run.stderr != "" || text.byte_len(run.stdout) > 65536 {
-            return err("unexpected checker output: " + run.stderr);
-        }
-        let report = json.decode::<MatchReport>(run.stdout)?;
-        test.equal(report.format, "rustv-check-v1");
-        test.equal(report.ok, run.success);
+        let report = contract_check(driver, file, source)?;
         let mut offset = 0;
         let mut issue = 0;
         for i, piece in pieces {
@@ -91,6 +96,48 @@ fn test_language_match_diagnostics() -> result<unit> {
         test.equal(offset, text.byte_len(source));
         test.equal(list_len(report.diagnostics), issue);
         test.equal(report.ok, issue == 0);
+        ok(())
+    })
+}
+
+fn test_language_type_arguments() -> result<unit> {
+    let driver = option_ok_or(env.get("RUSTV_CONTRACT_DRIVER"), "use tools/contracts.py language.diagnostics")?;
+    let folder = fs.temporary()?;
+    let file = fs.join(folder.path, "arguments.rv");
+    trials(|n| {
+        let param = "P" + int_text(draw(n, 0));
+        let head = "// 🫖\nstruct Holder<T>(T x);\ntrait Accept<T> {}\n";
+        let (left, right) = match n % 6 {
+            0 { ("fn f<R, " + param + ">(R row) where R: Accept<", "> {}") }
+            1 { ("fn f<R: Accept<", ">, " + param + ">(R row) {}") }
+            2 { ("type Wrapped<" + param + "> = option<", ">;") }
+            3 { ("struct Slot<" + param + ">(list<", "> items);") }
+            4 { ("fn f<" + param + ">(fn(", ") -> int callback) {}") }
+            _ { ("fn f<" + param + ">() -> option<", "> { none() }") }
+        };
+        let arg = match draw(n, 1) % 3 {
+            0 { param }
+            1 { "list<" + param + ">" }
+            _ { "option<(" + param + ", bool)>" }
+        };
+        // Only change the name before '<'. A record accepts arguments,
+        // while a parameter already denotes a complete type.
+        let valid = draw(n, 2) % 3 == 0;
+        let name = if valid { "Holder" } else { param };
+        let source = head + left + name + "<" + arg + ">" + right + "\n";
+        let report = contract_check(driver, file, source)?;
+        test.equal(report.ok, valid);
+        test.equal(list_len(report.diagnostics), if valid { 0 } else { 1 });
+        if !valid {
+            let issue = report.diagnostics[0];
+            test.equal(issue.code, some("E0109"));
+            test.equal(issue.severity, "error");
+            test.equal(issue.message, "type parameter " + param + " cannot take type arguments");
+            test.equal(issue.location.start, text.byte_len(head + left));
+            test.equal(issue.location.end, text.byte_len(head + left + name));
+            test.equal(issue.location.line, 4);
+            test.equal(issue.location.column, text.char_count(left) + 1);
+        }
         ok(())
     })
 }
