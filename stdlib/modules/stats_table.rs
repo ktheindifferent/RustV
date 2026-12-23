@@ -5,7 +5,6 @@ use super::series::median;
 use crate::csv_format::Rows;
 use crate::native_core::rustv::{self as moments, rv_Extent as Extent, rv_Moments as Moments};
 use rustv_std::{prelude::TaskFuture, worker, RvList};
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::Semaphore;
 
@@ -25,16 +24,6 @@ enum Kind {
     Bytes,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Options {
-    summarize: bool,
-    zeros: bool,
-    median: bool,
-    counts: bool,
-    trim: bool,
-    skip_empty: bool,
-}
-
 #[derive(Clone, Default)]
 struct State {
     kind: Kind,
@@ -47,7 +36,7 @@ struct State {
     sum: Option<f64>,
     samples: Moments,
     values: Vec<f64>,
-    counts: HashMap<Arc<[u8]>, u64>,
+    counts: Option<Counts>,
 }
 
 #[derive(Clone)]
@@ -68,31 +57,26 @@ pub struct Column {
     pub p_distinct: Option<u64>,
 }
 
-#[derive(Clone)]
-pub struct Frequency {
-    pub p_value: Arc<[u8]>,
-    pub p_count: u64,
-}
-
 impl State {
     fn add(&mut self, mut field: Arc<[u8]>, spec: Options) {
-        if spec.trim {
+        if spec.p_trim {
             if let Ok(s) = std::str::from_utf8(&field) {
                 if s.trim().len() != s.len() {
                     field = Arc::from(s.trim().as_bytes());
                 }
             }
         }
-        if spec.counts && (!spec.skip_empty || !field.is_empty()) {
-            *self.counts.entry(field.clone()).or_default() += 1;
+        if spec.p_counts && (!spec.p_skip_empty || !field.is_empty()) {
+            let counts = self.counts.take().unwrap_or_else(Counts::new);
+            self.counts = Some(rustv::rv__record(counts, field.clone()));
         }
-        if !spec.summarize {
+        if !spec.p_summarize {
             return;
         }
         self.size = moments::rv_include(self.size.take(), field.len() as u64);
         if field.is_empty() {
             self.missing += 1;
-            if spec.zeros {
+            if spec.p_zeros {
                 self.samples = moments::rv_sample(self.samples, 0.0);
             }
             return;
@@ -125,7 +109,7 @@ impl State {
         };
         self.samples = moments::rv_sample(self.samples, x);
         self.reals = moments::rv_include_real(self.reals.take(), x);
-        if spec.median {
+        if spec.p_median {
             self.values.push(x);
         }
     }
@@ -146,8 +130,11 @@ impl State {
         }
         self.samples = moments::rv_combine(self.samples, other.samples);
         self.values.append(&mut other.values);
-        for (field, count) in other.counts {
-            *self.counts.entry(field).or_default() += count;
+        if let Some(more) = other.counts {
+            self.counts = Some(match self.counts.take() {
+                None => more,
+                Some(counts) => rustv::rv__merge_counts(counts, more),
+            });
         }
     }
 
@@ -188,16 +175,10 @@ impl State {
                 None,
             ),
         };
-        let mut mode = None;
-        let mut top = 1;
-        for (value, &count) in &self.counts {
-            if count > top {
-                mode = Some(value.clone());
-                top = count;
-            } else if count == top {
-                mode = None;
-            }
-        }
+        let distinct = spec
+            .p_counts
+            .then(|| self.counts.as_ref().map_or(0, |m| m.as_map().len() as u64));
+        let mode = self.counts.and_then(rustv::rv__mode);
         Ok(Column {
             p_kind: kind.into(),
             p_count: self.size.as_ref().map_or(0, |v| v.p_count),
@@ -210,50 +191,26 @@ impl State {
             p_mean: numeric.then_some(self.samples.p_mean),
             p_variance: numeric.then_some(self.samples.p_variance),
             p_stddev: numeric.then(|| moments::rv_deviation(self.samples)),
-            p_median: if numeric && spec.median {
+            p_median: if numeric && spec.p_median {
                 Some(median(self.values)?)
             } else {
                 None
             },
             p_mode: mode,
-            p_distinct: spec.counts.then_some(self.counts.len() as u64),
+            p_distinct: distinct,
         })
     }
 }
 
 #[derive(Clone)]
-struct Data {
+pub(crate) struct Data {
     rows: u64,
     cells: Vec<State>,
 }
 
-#[derive(Clone)]
-pub struct Table {
-    columns: RvList<u64>,
-    options: Options,
-    data: Arc<Mutex<Data>>,
-}
-
-impl Table {
-    fn new(columns: RvList<u64>, options: Options) -> Result<Self, String> {
-        if columns.len() > 65536 {
-            return Err("at most 65536 columns may be tracked".into());
-        }
-        let data = Data {
-            rows: 0,
-            cells: vec![State::default(); columns.len()],
-        };
-        Ok(Self {
-            columns,
-            options,
-            data: Arc::new(Mutex::new(data)),
-        })
-    }
-
-    fn snapshot(&self) -> Result<Data, String> {
-        Ok(self.data.lock().map_err(|e| e.to_string())?.clone())
-    }
-}
+include!(concat!(env!("RUSTV_CORE_DIR"), "/stats_columns.rs"));
+pub use self::rustv::{rv_Frequency as Frequency, rv_Table as Table};
+use self::rustv::{rv__Counts as Counts, rv__Options as Options};
 
 pub async fn rv_table(
     columns: RvList<u64>,
@@ -261,16 +218,11 @@ pub async fn rv_table(
     median: bool,
     counts: bool,
 ) -> Result<Table, String> {
-    Table::new(
-        columns,
-        Options {
-            summarize: true,
-            zeros,
-            median,
-            counts,
-            trim: false,
-            skip_empty: false,
-        },
+    rustv::rv_table(
+        moments::RvList::from_shared(columns.into_shared()),
+        zeros,
+        median,
+        counts,
     )
 }
 
@@ -279,62 +231,20 @@ pub async fn rv_histograms(
     trim: bool,
     skip_empty: bool,
 ) -> Result<Table, String> {
-    Table::new(
-        columns,
-        Options {
-            summarize: false,
-            zeros: false,
-            median: false,
-            counts: true,
-            trim,
-            skip_empty,
-        },
+    rustv::rv_histograms(
+        moments::RvList::from_shared(columns.into_shared()),
+        trim,
+        skip_empty,
     )
 }
 
 pub fn rv_accumulate(table: Table, rows: Rows) -> TaskFuture<Result<(), String>> {
-    Box::pin(worker(move || {
-        // Reject short rows before adding any samples from this batch.
-        if let Some(max) = table.columns.elements().max() {
-            if rows.elements().any(|row| max >= row.len() as u64) {
-                return Err(format!("missing column {max} in statistics batch"));
-            }
-        }
-        let mut data = table.data.lock().map_err(|e| e.to_string())?;
-        data.rows = data
-            .rows
-            .checked_add(rows.len() as u64)
-            .ok_or("too many rows")?;
-        for row in rows.elements() {
-            for (column, cell) in table.columns.elements().zip(&mut data.cells) {
-                cell.add(row.element(column), table.options);
-            }
-        }
-        Ok(())
-    }))
+    Box::pin(worker(move || rustv::rv_accumulate(table, rows)))
 }
 
 pub fn rv_merge(tables: RvList<Table>) -> TaskFuture<Result<Table, String>> {
     Box::pin(worker(move || {
-        let mut entries = tables.elements();
-        let first = entries.next().ok_or("no tables to merge")?;
-        // Never hold two locks. A repeated handle represents a second copy.
-        let mut data = first.snapshot()?;
-        for table in entries {
-            if table.columns != first.columns || table.options != first.options {
-                return Err("cannot combine different statistics selections or options".into());
-            }
-            let other = table.snapshot()?;
-            data.rows = data.rows.checked_add(other.rows).ok_or("too many rows")?;
-            for (a, b) in data.cells.iter_mut().zip(other.cells) {
-                a.combine(b);
-            }
-        }
-        Ok(Table {
-            columns: first.columns,
-            options: first.options,
-            data: Arc::new(Mutex::new(data)),
-        })
+        rustv::rv_merge(moments::RvList::from_shared(tables.into_shared()))
     }))
 }
 
@@ -345,55 +255,78 @@ pub fn rv_ranked(
     limit: u64,
 ) -> TaskFuture<Result<RvList<Frequency>, String>> {
     Box::pin(worker(move || {
-        if !table.options.counts {
-            return Err("frequency tracking was disabled".into());
-        }
-        let mut items = {
-            let data = table.data.lock().map_err(|e| e.to_string())?;
-            let cell = data
-                .cells
-                .get(usize::try_from(slot).map_err(|_| "invalid column slot")?)
-                .ok_or("invalid column slot")?;
-            cell.counts
-                .iter()
-                .map(|(key, &count)| Frequency {
-                    p_value: key.clone(),
-                    p_count: count,
-                })
-                .collect::<Vec<_>>()
-        };
-        let order = |a: &Frequency, b: &Frequency| {
-            let cmp = if ascending {
-                a.p_count.cmp(&b.p_count)
-            } else {
-                b.p_count.cmp(&a.p_count)
-            };
-            cmp.then_with(|| a.p_value.cmp(&b.p_value))
-        };
-        if limit > 0 && limit < items.len() as u64 {
-            items.select_nth_unstable_by(limit as usize, order);
-            items.truncate(limit as usize);
-        }
-        items.sort_unstable_by(order);
-        Ok(RvList::new(items))
+        rustv::rv_ranked(table, slot, ascending, limit)
+            .map(|items| RvList::from_shared(items.into_shared()))
     }))
 }
 
-// Only this module can access the copy consumed by the RustV scheduler.
-// Snapshot under one lock before any parallel work is submitted.
+// The synchronous table operations already run on a worker. The async
+// scheduler below also uses this lock to acquire its private snapshot.
 mod host {
     use super::*;
+    pub(crate) use crate::csv_format::Rows;
     pub(crate) use crate::task::worker_limit as rv_worker_limit;
+    pub(crate) type Handle = Arc<Mutex<Data>>;
+
+    pub(super) fn rv_allocate(length: u64) -> Handle {
+        Arc::new(Mutex::new(Data {
+            rows: 0,
+            cells: vec![State::default(); length as usize],
+        }))
+    }
+
+    fn snapshot(handle: &Handle) -> Result<Data, String> {
+        Ok(handle.lock().map_err(|e| e.to_string())?.clone())
+    }
+
+    pub(super) fn rv_snapshot_data(handle: Handle) -> Result<Handle, String> {
+        snapshot(&handle).map(|data| Arc::new(Mutex::new(data)))
+    }
+
+    pub(super) fn rv_narrowest(rows: Rows) -> Option<u64> {
+        rows.as_slice().iter().map(|row| row.len() as u64).min()
+    }
+
+    pub(super) fn rv_update_cells(table: Table, rows: Rows) -> Result<(), String> {
+        let mut data = table.p_data.lock().map_err(|e| e.to_string())?;
+        data.rows = rustv::rv__row_total(data.rows, rows.len() as u64)?;
+        for row in rows.as_slice() {
+            for (&column, cell) in table.p_columns.as_slice().iter().zip(&mut data.cells) {
+                cell.add(row.element(column), table.p_options);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn rv_append_cells(copy: Handle, source: Handle) -> Result<(), String> {
+        // Release the first lock before opening the destination.
+        let other = snapshot(&source)?;
+        let mut data = copy.lock().map_err(|e| e.to_string())?;
+        data.rows = rustv::rv__row_total(data.rows, other.rows)?;
+        for (a, b) in data.cells.iter_mut().zip(other.cells) {
+            a.combine(b);
+        }
+        Ok(())
+    }
+
+    pub(super) fn rv_frequencies(handle: Handle, slot: u64) -> Result<Counts, String> {
+        let data = handle.lock().map_err(|e| e.to_string())?;
+        let cell = data
+            .cells
+            .get(usize::try_from(slot).map_err(|_| "invalid column slot")?)
+            .ok_or("invalid column slot")?;
+        Ok(cell.counts.clone().unwrap_or_else(Counts::new))
+    }
 
     pub(super) async fn rv_snapshot(mut table: Table) -> Result<(Table, u64, u64), String> {
-        if !table.options.summarize {
+        if !table.p_options.p_summarize {
             return Err("histograms do not track numeric summaries".into());
         }
         worker(move || {
-            let data = table.snapshot()?;
+            let data = snapshot(&table.p_data)?;
             let rows = data.rows;
             let count = data.cells.len() as u64;
-            table.data = Arc::new(Mutex::new(data));
+            table.p_data = Arc::new(Mutex::new(data));
             Ok((table, rows, count))
         })
         .await
@@ -401,7 +334,7 @@ mod host {
 
     fn summarize(table: Table, start: u64, count: u64) -> Result<RvList<Column>, String> {
         let cells = {
-            let mut data = table.data.lock().map_err(|e| e.to_string())?;
+            let mut data = table.p_data.lock().map_err(|e| e.to_string())?;
             if start == 0 && count == data.cells.len() as u64 {
                 std::mem::take(&mut data.cells)
             } else {
@@ -414,7 +347,7 @@ mod host {
         };
         cells
             .into_iter()
-            .map(|cell| cell.summary(table.options))
+            .map(|cell| cell.summary(table.p_options))
             .collect::<Result<Vec<_>, _>>()
             .map(RvList::new)
     }

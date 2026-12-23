@@ -132,7 +132,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("zip_writer", [ROOT / "core/zip_layout.rv", ROOT / "core/zip_writer.rv"], "emit-sync")
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")
     translate("table_summary", [ROOT / "core/table_summary.rv"], "emit-sync", "--export-runtime")
-    for name in ("archive", "csv_index", "fsevents", "glob_walk", "inotify", "random_stream", "wav", "watch_snapshot", "watch_windows", "windows_arguments", "xml"):
+    for name in ("archive", "csv_index", "fsevents", "glob_walk", "inotify", "random_stream", "stats_columns", "wav", "watch_snapshot", "watch_windows", "windows_arguments", "xml"):
         translate(name, [ROOT / "core" / (name + ".rv")], "emit-sync", "--use-runtime",
                   "crate::native_core::rustv")
     if not headless:

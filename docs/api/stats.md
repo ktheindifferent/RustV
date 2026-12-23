@@ -140,7 +140,7 @@ Create frequency-only tables for selected input columns. `trim` removes surround
 
 ### `stats.ranked`
 
-List byte values and their counts for a selected slot. Set `ascending` to false for most frequent first. Equal counts sort by bytes. A limit of zero returns all values. Missing slots and disabled frequency tracking yield errors.
+List byte values and their counts for a selected slot. Set `ascending` to false for most frequent first. Equal counts sort by bytes. A limit of zero returns all values. A positive limit smaller than the number of distinct values bounds the number of candidates held during ranking. Missing slots and disabled frequency tracking yield errors.
 
 ## Choose a typical value
 

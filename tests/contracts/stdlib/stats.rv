@@ -221,3 +221,73 @@ fn test_stats_combined_table() -> result<unit> {
         ok(())
     })
 }
+
+fn test_stats_frequencies() -> result<unit> {
+    let too_many = [for _ in 0..65537 { 0 }];
+    test.expect(is_err(s.table(too_many, false, false, false)), "table width");
+    test.expect(is_err(s.histograms(too_many, true, true)), "histogram width");
+    test.expect(is_err(s.merge([])), "empty merge");
+    let off = s.table([0], false, false, false)?;
+    test.expect(is_err(s.ranked(off, 0, true, 1)), "disabled counts");
+    let empty = s.histograms([], true, true)?;
+    s.accumulate(empty, [[], []])?;
+    test.expect(is_err(s.ranked(empty, 0, false, 0)), "empty selection");
+    let mixed = s.histograms([0], true, true)?;
+    s.accumulate(mixed, [[encoding.bytes("\u{a0} α  ")], [encoding.bytes("α")],
+                         [b"  "], [hex"20ff20"], [b""]])?;
+    let entries = s.ranked(mixed, 0, false, MAX_INT)?;
+    test.equal(list_len(entries), 2);
+    test.equal(entries[0].value, encoding.bytes("α"));
+    test.equal(entries[0].count, 2);
+    test.equal(entries[1].value, hex"20ff20");
+    test.expect(is_err(s.ranked(mixed, MAX_INT, true, 0)), "invalid slot");
+    test.expect(is_err(s.describe(mixed, 0)), "histogram description");
+    test.expect(is_err(s.merge([mixed, s.histograms([0],false,true)?])), "incompatible options");
+    trials(|n| {
+        let table = s.table([1,1], false, true, true)?;
+        let histogram = s.histograms([1], true, true)?;
+        let mut rows = list<list<bytes>>();
+        let mut expected = list<(int,bytes)>();
+        for i in 0..12 {
+            let value = encoding.bytes("item" + int_text(i));
+            let count = 1 + draw(n, i) % 5;
+            for _ in 0..count { push(rows, [b"other",value]); }
+            push(expected, (count, value));
+        }
+        s.accumulate(table, rows)?;
+        s.accumulate(histogram, rows)?;
+        test.expect(is_err(s.accumulate(table, [[b"",b"extra"],[b""]])), "incomplete row");
+        let joined = s.merge([table,table])?;
+        let columns = s.describe(joined, 1)?;
+        test.equal(columns[0].count, 2 * list_len(rows));
+        test.equal(columns[1].distinct, some(12));
+        for asc in [false,true] {
+            let order = sorted_with(expected, |a,b| {
+                if a.0 == b.0 { a.1 < b.1 }
+                else if asc { a.0 < b.0 } else { a.0 > b.0 }
+            });
+            let limit = 1 + n % 11;
+            let first = s.ranked(histogram, 0, asc, limit)?;
+            let all = s.ranked(table, n % 2, asc, 0)?;
+            let twice = s.ranked(joined, 0, asc, 13)?;
+            test.equal(list_len(first), limit);
+            test.equal(list_len(all), 12);
+            test.equal(list_len(twice), 12);
+            for i, pair in order {
+                test.equal(all[i].value, pair.1);
+                test.equal(all[i].count, pair.0);
+                test.equal(twice[i].value, pair.1);
+                test.equal(twice[i].count, pair.0 * 2);
+                if i < limit {
+                    test.equal(first[i].value, pair.1);
+                    test.equal(first[i].count, pair.0);
+                }
+            }
+            if !asc {
+                let mode = if order[0].0 > order[1].0 { some(order[0].1) } else { none() };
+                test.equal(columns[0].mode, mode);
+            }
+        }
+        ok(())
+    })
+}

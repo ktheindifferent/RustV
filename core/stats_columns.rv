@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A table owns an immutable selection and shares one locked set of cells.
+// The native adapter runs batch and ordering operations on the worker pool.
+use std math;
+use host;
+
+type Rows = host.Rows;
+type _Counts = map<bytes, int>;
+copy struct _Options(bool summarize, bool zeros, bool median, bool counts,
+                     bool trim, bool skip_empty);
+struct Table(private list<int> columns, private _Options options, private host.Handle data);
+struct Frequency(bytes value, int count);
+
+host fn allocate(int length) -> host.Handle;
+host fn snapshot_data(host.Handle data) -> result<host.Handle>;
+host fn narrowest(Rows rows) -> option<int>;
+host fn update_cells(Table table, Rows rows) -> result<unit>;
+host fn append_cells(host.Handle copy, host.Handle source) -> result<unit>;
+host fn frequencies(host.Handle data, int slot) -> result<_Counts>;
+
+fn _new(list<int> columns, _Options options) -> result<Table> {
+    let length = list_len(columns);
+    if length > 65536 { return err("at most 65536 columns may be tracked"); }
+    ok(Table(columns, options, allocate(length)))
+}
+
+fn table(list<int> columns, bool zeros, bool median, bool counts) -> result<Table> {
+    _new(columns, _Options(true, zeros, median, counts, false, false))
+}
+
+fn histograms(list<int> columns, bool trim, bool skip_empty) -> result<Table> {
+    _new(columns, _Options(false, false, false, true, trim, skip_empty))
+}
+
+fn _row_total(int prior, int added) -> result<int> {
+    option_ok_or(math.checked_add(prior, added), "too many rows")
+}
+
+fn accumulate(Table table, Rows rows) -> result<unit> {
+    // Validate the entire batch before updating even the first cell.
+    if list_len(table.columns) > 0 {
+        let mut last = 0;
+        for index in table.columns { if index > last { last = index; } }
+        if let some(width) = narrowest(rows) {
+            if last >= width { return err(f"missing column {last} in statistics batch"); }
+        }
+    }
+    update_cells(table, rows)
+}
+
+fn merge(list<Table> tables) -> result<Table> {
+    if list_len(tables) == 0 { return err("no tables to merge"); }
+    let first = tables[0];
+    let data = snapshot_data(first.data)?;
+    for i in 1..list_len(tables) {
+        let next = tables[i];
+        if next.columns != first.columns || next.options != first.options {
+            return err("cannot combine different statistics selections or options");
+        }
+        // Each occurrence contributes its own snapshot, even for aliases.
+        append_cells(data, next.data)?;
+    }
+    ok(Table(first.columns, first.options, data))
+}
+
+// Let empty columns and tables without counts share the same empty case.
+// The adapter hands ownership back for each edit so only live snapshots
+// force a copy of the ordered index.
+fn _record(mut _Counts counts, bytes value) -> _Counts {
+    let old = option_unwrap_or(map_get(counts, value), 0);
+    put(counts, value, old + 1);
+    counts
+}
+
+fn _merge_counts(mut _Counts counts, _Counts more) -> _Counts {
+    for value, added in more {
+        let old = option_unwrap_or(map_get(counts, value), 0);
+        put(counts, value, old + added);
+    }
+    counts
+}
+
+fn _mode(_Counts counts) -> option<bytes> {
+    let mut best: option<bytes> = none();
+    let mut top = 1;
+    for value, count in counts {
+        if count > top {
+            best = some(value);
+            top = count;
+        } else if count == top { best = none(); }
+    }
+    best
+}
+
+// Invert only the count for descending order. Equal counts always use
+// ascending raw byte order. Keep at most limit keys for a short result.
+fn _rank(_Counts entries, bool ascending, int limit) -> list<Frequency> {
+    if limit == 0 || limit >= map_len(entries) {
+        let mut ordered = [for value, count in entries {
+            (if ascending { count } else { ~count }, value)
+        }];
+        list_sort_unstable(ordered);
+        return [for key in ordered {
+            Frequency(key.1, if ascending { key.0 } else { ~key.0 })
+        }];
+    }
+    let mut best = map<(int, bytes), int>();
+    for value, count in entries {
+        let rank = if ascending { count } else { ~count };
+        let key = (rank, value);
+        if map_len(best) == limit {
+            let some(worst) = map_last_key(best) else { continue; };
+            if key >= worst { continue; }
+            map_take(best, worst);
+        }
+        put(best, key, count);
+    }
+    [for key, count in best { Frequency(key.1, count) }]
+}
+
+fn ranked(Table table, int slot, bool ascending, int limit) -> result<list<Frequency>> {
+    if !table.options.counts { return err("frequency tracking was disabled"); }
+    if slot >= list_len(table.columns) { return err("invalid column slot"); }
+    ok(_rank(frequencies(table.data, slot)?, ascending, limit))
+}

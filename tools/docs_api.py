@@ -124,7 +124,7 @@ RUSTV_MODULES = ("algorithms", "archive", "arduino", "audio", "autodiff", "binar
 # in the editor without exporting unchecked positional constructors.
 READ_ONLY = {"bytes": ("SplitPair", "AsciiRun", "AsciiRuns"), "cli": ("Diagnostic",), "csv": ("Dialect",),
              "color": ("Components", "Named", "Iteration", "Palette"), "navigation": ("Route",), "safetensors": ("Entry",), "tokenizer": ("Token",), "physics": ("Body", "Contact", "Event", "Hit"), "forms": ("Field", "Issue",), "layout": ("Scroll", "Row",), "ui": ("Control", "Event", "Line", "Placement", "Viewport", "Target", "Scrollbar",), "webapp": ("Match", "ByteRange",), "devices": ("Poll", "Press", "Rotation", "Summary",), "wire": ("Batch",), "mqtt": ("Packet", "Batch", "Step",), "source": ("Token", "Section",), "firmware": ("Uf2",), "arduino": ("Profile", "Pin", "Serial", "Program",), "elf": ("Member", "Header", "Section", "Segment", "Plan",), "pe": ("Region", "Header",), "uefi": ("Summary",), "disk": ("Legacy", "Header",), "fat": ("Geometry", "Entry", "Report",), "neural": ("Gradient",), "seq": ("Partition",),
-             "datagrid": ("Window", "Region"), "error": ("Location",), "stats": ("Summary",),
+             "datagrid": ("Window", "Region"), "error": ("Location",), "stats": ("Summary", "Frequency"),
              "sensors": ("Plan", "Climate", "Probe", "Environment"),
              "packed": ("Field",), "multipart": ("Batch", "Piece"), "sse": ("Batch",), "regex": ("Match",), "storage": ("Save",),
              "terminal": ("Colors", "Size"), "text": ("SplitPair",),
@@ -186,6 +186,7 @@ def rustv_sources():
     yield "ids", ROOT / "core/cuid.rv"
     yield "ids", ROOT / "core/cuid_state.rv"
     yield "stats", ROOT / "core/stats_series.rv"
+    yield "stats", ROOT / "core/stats_columns.rv"
     yield "stats", ROOT / "core/stats_table.rv"
 
 
