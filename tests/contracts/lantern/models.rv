@@ -47,6 +47,8 @@ fn triangle_asset(int n) -> result<bytes> {
 fn test_lantern_model() -> result<unit> {
     let temp = fs.temporary()?;
     let file = path_text(fs.join(temp.path, "triangle.glb"))?;
+    let png = path_text(fs.join(temp.path, "base.png"))?;
+    let ppm = path_text(fs.join(temp.path, "base.ppm"))?;
     let vertices = [art.Vec3(0.0, 0.0, 0.0), art.Vec3(1.0, 0.0, 0.0), art.Vec3(0.0, 1.0, -2.0)];
     trials(|n| {
         write_bytes(file, triangle_asset(n)?);
@@ -80,6 +82,15 @@ fn test_lantern_model() -> result<unit> {
         let tex = art.model_base_texture(asset, 0, 0);
         if image_width(tex) != 1 || image_height(tex) != 1 || image_bytes(tex) != colors[8..12] {
             return err("base texture offset, size or alpha");
+        }
+        // Load the same color as an external texture. PNG retains the
+        // model's alpha byte and PPM has an implicit opaque alpha.
+        write_bytes(png, art.texture_encode_png(tex));
+        write_bytes(ppm, bytes.concat(b"P6\n1 1\n255\n", colors[8..11]));
+        let rgb = (colors[8] << 24) | (colors[9] << 16) | (colors[10] << 8);
+        if art.texture_pixel(art.texture_load_png(png), 0, 0) != (rgb | colors[11]) ||
+            art.texture_pixel(art.texture_load_ppm(ppm), 0, 0) != (rgb | 255) {
+            return err("external texture disagrees with model color");
         }
         ok(())
     })

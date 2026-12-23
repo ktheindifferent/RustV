@@ -505,11 +505,29 @@ def source_coverage(root, suites, measurement):
                 shared=sorted(name for name, count in registered.items() if count > 1))
 
 
+def trial_calls(suites):
+    """Credit a listed entry if a trial reached it in a suite that names it."""
+    listed = set()
+    reached = set()
+    for suite in suites:
+        names = set(suite["calls"])
+        listed.update(names)
+        for row in suite["results"].values():
+            if row.get("inputs", 0):
+                reached.update(names.intersection(row.get("hits", ()), row.get("trial_hits", ())))
+    return dict(total=len(listed), executed=len(reached), missing=sorted(listed - reached))
+
+
 def coverage_gaps(report):
     """Explain why an otherwise successful measured run is incomplete."""
     gaps = []
     if report.get("missing"):
         gaps.append("No direct call: " + ", ".join(report["missing"]))
+    calls = report.get("trial_calls")
+    if not calls or not calls["total"]:
+        gaps.append("No trial measurements for direct calls")
+    elif calls["missing"]:
+        gaps.append("No trial hit in a suite naming: " + ", ".join(calls["missing"]))
     coverage = report.get("coverage")
     if not coverage or not coverage["lines"] or not coverage["branches"]:
         gaps.append("No compiler coverage")
@@ -601,9 +619,11 @@ def execute(report, args, measurement, root=ROOT):
         library = report["library"] = measurement.report()
         lantern = report["lantern"] = measurement.lantern_report()
         sources = report["sources"] = source_coverage(root, suites, measurement)
+        calls = report["trial_calls"] = trial_calls(suites)
         if args.strict and (library["missing"] or lantern["missing"]):
             success = False
         if not args.json:
+            print("Listed functions reached in a suite naming them {executed}/{total}".format(**calls))
             print("Lantern entries {executed}/{public}".format(**lantern))
             if lantern["missing"] and args.strict:
                 print("No Lantern hit:", ", ".join(lantern["missing"]))
@@ -632,7 +652,8 @@ def main():
     parser.add_argument("--strict", action="store_true", help="require all std, kernel, Lantern and compiler functions")
     parser.add_argument("--require-all", action="store_true",
                         help="include --strict --measure-stdlib and require input trials to reach "
-                             "all RustV bodies, plus all compiler lines and branch outcomes")
+                             "all RustV bodies and each named entry in a suite that references it, "
+                             "plus all compiler lines and branch outcomes")
     parser.add_argument("--measure-stdlib", action="store_true",
                         help="build an isolated SDK with RustV function entry probes")
     parser.add_argument("--json", action="store_true")

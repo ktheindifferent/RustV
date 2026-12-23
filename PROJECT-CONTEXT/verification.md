@@ -292,6 +292,15 @@ Run `python3 tools/contracts.py stdlib.streams --measure-stdlib` to
 check the nine stream methods. The runner regression also adds a file
 outside the build lists and checks that its bodies appear as unassigned.
 
+The measured `trial_calls` total counts each listed entry once. A trial
+must enter that name in a suite that references it. Cross-check the
+per-case evidence when importing the saved report in Test Lab. Simple
+`bytes.len` arguments can be lowered to direct reads in `bootstrap/reads.rs`.
+Keep a call on a fresh buffer expression to exercise the SDK wrapper.
+Child process hits also stay out of parent traces. The model tests
+compare PNG and PPM samples in the parent as well as checking child exits.
+Run `python3 tools/contracts.py stdlib.bytes compiler.types compiler.literals lantern.models --measure-stdlib`.
+
 The `kernel` area uses [checked slice tests](../tests/contracts/kernel/fields.rv).
 Keep `tools/contract_kernels.py` aligned with `SDL_KERNELS`, the rendering
 and audio sources and the `native_algorithms` prelude. Probe the native

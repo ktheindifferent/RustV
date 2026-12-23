@@ -57,6 +57,11 @@ tried. With measurement enabled, the expanded case groups functions under
 both during setup and inside the property appears in the first group.
 For a failed property, use **Replay** to repeat the failing input.
 
+In a measured report, **Direct calls** shows how many named functions
+ran during that suite’s input trials. A dashed outline marks a function
+without a trial hit in this suite. Look in the expanded source summary
+for functions with no such hit in *any* suite that names them.
+
 Test Lab runs one job at a time. It keeps the six most recent reports
 in memory and saves the latest one in `build/contracts/last.json` and
 `build/contracts/index.html`. Restart it after changing the SDK or test
@@ -263,6 +268,13 @@ Trial coverage records the union of hits across inputs. Use a single
 `--replay` to see what one input reaches. Older reports without
 `trial_executed` distinguish whole test cases only.
 
+The JSON `trial_calls` object counts distinct entries listed by the
+selected suites. A function counts as executed when an input trial reaches
+it in a suite that references it. Hits in other suites alone do not count.
+A helper may be the immediate caller. For example, the compiler can lower
+`bytes.len(data)` to a direct buffer read. The bytes suite also measures
+`bytes.len` on a newly joined buffer to exercise the SDK entry.
+
 A function shared across targets counts once here. For example, both the standard
 library and the boot kernel must run the shared CPIO reader.
 
@@ -382,6 +394,6 @@ the reported source comment with `--cases 1`.
 - `--list --json` reports cases, source files, explicit function calls and missing names. The standard library denominator comes from the [migration inventory](../tools/stdlib_progress.py). It counts public `std` functions with RustV bodies, including those using host operations. Constructors, prelude built-ins, private helpers, engine bindings and SDK packages are outside that count.
 - Compiler suites link the current `compiler/*.rv` sources into the test program. The runner reads native LCOV data and reports executed compiler lines, branch outcomes and functions with no line hit. A direct call in a test file is a source reference. It does not measure the paths inside an installed library.
 - `--strict` checks the full inventory and fails on missing direct calls, compiler functions with no line hit or kernel exports with no entry hit. Adding `--measure-stdlib` also requires an execution hit on each tracked public RustV standard library and core Lantern function. Use `--list --strict` for a source-only check. With `--json`, seeds and replay inputs are decimal strings to preserve all 64 bits.
-- `make check-contracts CONTRACT_FLAGS=--require-all` enables both checks and requires at least one input trial to reach every RustV body in the source inventory. It also requires each measured helper, compiler line and reported branch outcome. A hit alone does not establish correctness or safety on other inputs.
+- `make check-contracts CONTRACT_FLAGS=--require-all` enables both checks and requires at least one input trial to reach every RustV body in the source inventory. It also requires trial evidence for every named entry in a suite that references it, plus each measured helper, compiler line and reported branch outcome. A hit alone does not establish correctness or safety on other inputs.
 - Reports from `--require-all` include `full_check.passed` for the combined outcome and `full_check.gaps` for unmet coverage requirements. Check individual suite results for failed cases. The `timeout` field records the per-batch budget in seconds.
 - Also run the [stage comparisons](toolchain.md#bootstrap) and the [randomized frontend checks](../tests/compiler_fuzz.py) with `python3 tests/compiler_fuzz.py --native --seed 0 --cases 5500`. Review contracts when a port changes. Passing tests cover the inputs exercised by the suite.

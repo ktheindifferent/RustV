@@ -100,11 +100,24 @@ def export(work):
     sample = suite["results"][suite["cases"][0]]
     sample["trial_hits"] = ["bytes.len"]
     fixture["sources"].update(unassigned=[], total=19, trial_executed=17)
+    total = len(suite["calls"])
+    missing = sorted(set(suite["calls"]) - {"bytes.len"})
+    fixture["trial_calls"] = dict(total=total, executed=1, missing=missing)
     source.write_text(json.dumps(fixture), encoding="utf-8")
     subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
     html = page.read_text(encoding="utf-8")
     assert "18 of 19 RustV functions reached" in html and "17 during input trials" in html
     assert "Reached only outside input trials" in html
+    assert f"1 of {total} reached during this suite’s input trials" in html
+    assert f"1 of {total} named functions reached" in html
+    assert "No trial hit in a suite naming these functions" in html
+    assert html.count("class='call-gap'") == len(missing)
+    for bad in [dict(executed=2), dict(total=total + 1), dict(missing=["bytes.len", *missing[1:]])]:
+        changed = dict(fixture, trial_calls={**fixture["trial_calls"], **bad})
+        source.write_text(json.dumps(changed), encoding="utf-8")
+        failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        assert failed.returncode and b"Invalid direct call trial coverage" in failed.stderr, failed
+        assert page.read_text(encoding="utf-8") == html
     section = html.split("During input trials", 1)[1].split("</details>", 1)[0]
     inside, outside = section.split("Outside trials only", 1)
     assert "bytes.len" in inside and "example.rv" not in inside

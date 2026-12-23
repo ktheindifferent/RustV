@@ -17,13 +17,14 @@ json sparse struct Sources(int total, int executed, list<text> missing, list<tex
 json sparse struct Library(int public, int executed, int helpers, int observed, list<text> missing,
                            list<text> untouched, option<list<text>> source_only);
 json struct FullCheck(bool passed, list<text> gaps);
+json struct TrialCalls(int total, int executed, list<text> missing);
 json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<text> missing,
                           int stage, text seed, int trials, option<text> replay,
                           option<Coverage> coverage, option<f64> seconds,
                           option<text> version, option<text> started, option<Library> library,
                           option<int> kernels, option<Library> kernel,
                           option<int> lantern_exports, option<Entries> lantern, option<Sources> sources,
-                          option<FullCheck> full_check, option<int> timeout);
+                          option<FullCheck> full_check, option<int> timeout, option<TrialCalls> trial_calls);
 json strict struct Plan(list<text> suites, int stage, text seed, int trials, option<text> replay, bool measure,
                         option<bool> require_all);
 
@@ -49,6 +50,36 @@ fn valid_trials(Check check) -> bool {
     true
 }
 
+// A function may appear in multiple suites. Count it once when a suite
+// that names it also reaches it inside its own input loop.
+fn trial_names(Suite suite) -> set<text> {
+    let mut names = set<text>();
+    if let some(rows) = suite.results {
+        for _, row in rows {
+            if let some(hits) = row.trial_hits {
+                for name in hits { set_insert(names,name); }
+            }
+        }
+    }
+    names
+}
+
+fn valid_trial_calls(TrialCalls calls, list<Suite> suites) -> bool {
+    let mut listed = set<text>();
+    let mut reached = set<text>();
+    for suite in suites {
+        let hits = trial_names(suite);
+        for name in suite.calls {
+            set_insert(listed,name);
+            if set_contains(hits,name) { set_insert(reached,name); }
+        }
+    }
+    if calls.total != set_len(listed) || calls.executed != set_len(reached) { return false; }
+    let mut missing = set_difference(listed,reached);
+    for name in calls.missing { if !set_remove(missing,name) { return false; } }
+    set_len(missing) == 0
+}
+
 // A saved full check needs evidence from all four targets and input
 // trials. A passing set of case results alone is insufficient.
 fn complete_measurement(Report report) -> bool {
@@ -57,6 +88,10 @@ fn complete_measurement(Report report) -> bool {
     let some(kernel) = report.kernel else { return false; };
     let some(light) = report.lantern else { return false; };
     let some(src) = report.sources else { return false; };
+    if let some(calls) = report.trial_calls {
+        if calls.total == 0 || report.compiler > calls.total || calls.executed != calls.total ||
+           calls.total != report.compiler + lib.public + kernel.public + light.public { return false; }
+    }
     // Shared bodies may have multiple names. The distinct names in
     // the case traces must at least account for every unique body.
     let mut entries = set<text>();
@@ -132,6 +167,9 @@ fn read_report(path file) -> result<Report> {
                 if !valid_trials(check) { return err("Invalid trial hits."); }
             }
         }
+    }
+    if let some(calls) = report.trial_calls {
+        if !valid_trial_calls(calls,report.suites) { return err("Invalid direct call trial coverage."); }
     }
     if let some(check) = report.full_check {
         let failed = list_contains([for suite in report.suites { suite.passed }],some(false));

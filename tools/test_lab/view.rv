@@ -145,7 +145,7 @@ fn case_row(text name, option<Check> item) -> text {
     f"<li class='failed'>{icon("cross")}<div>{heading}{detail}</div></li>"
 }
 
-fn inspector(Suite suite, int i) -> text {
+fn inspector(Suite suite, int i, bool measured) -> text {
     let label = escape(suite.name);
     let state = state_of(suite);
     let results = option_unwrap_or(suite.results,map<text,Check>());
@@ -162,8 +162,19 @@ fn inspector(Suite suite, int i) -> text {
     for name in suite.cases { push(details,case_row(name,map_get(results,name))); }
     push(details,"</ul>");
     if list_len(suite.calls) > 0 {
-        push(details,f"<h3>Direct calls <span>{list_len(suite.calls)}</span></h3><div class='chips'>");
-        for name in suite.calls { push(details,f"<code>{escape(name)}</code>"); }
+        let total = list_len(suite.calls);
+        push(details,f"<h3>Direct calls <span>{total}</span></h3>");
+        let mut missing = set<text>();
+        if measured && is_some(suite.results) {
+            missing = set_difference(set_from(suite.calls),trial_names(suite));
+            let reached = total - set_len(missing);
+            push(details,f"<p class='call-count'>{reached} of {total} reached during this suite’s input trials</p>");
+        }
+        push(details,"<div class='chips'>");
+        for name in suite.calls {
+            let mark = if set_contains(missing,name) { " class='call-gap' title='No trial hit in this suite'" } else { "" };
+            push(details,f"<code{mark}>{escape(name)}</code>");
+        }
         push(details,"</div>");
     }
     push(details,"</section>");
@@ -184,6 +195,7 @@ fn summary(Report report) -> text {
     let stamp = option_unwrap_or(report.started,"");
     let when = if stamp == "" { "" } else { f"<time datetime='{escape(stamp)}'>{escape(stamp)}</time> · " };
     let trials = if let some(input) = report.replay { "Replay "+escape(input) }
+        else if report.trials == 1 { f"Seed {escape(report.seed)} · 1 generated trial" }
         else { f"Seed {escape(report.seed)} · {report.trials} generated trials" };
     f"<span class='stamp {tone}'><i></i>{title}</span> · {trials} · {when}{duration:.2}s"
 }
@@ -195,9 +207,17 @@ fn source_group(text heading, list<text> names) -> text {
         "<div class='chips'>" + text_join(entries,"") + "</div>"
 }
 
-fn source_summary(Sources src, list<text> direct, list<text> untouched) -> text {
+fn source_summary(Sources src, list<text> direct, list<text> untouched, option<TrialCalls> calls) -> text {
     let examples = option_unwrap_or(src.examples_only,list<text>());
-    let tone = if src.executed == src.total && list_len(examples) == 0 { "helpers" } else { "incomplete" };
+    let mut detail = "";
+    let mut missing_calls = list<text>();
+    if let some(count) = calls {
+        if count.total > 0 {
+            detail = f"<p>{count.executed} of {count.total} named functions reached in input trials of a suite that calls them.</p>";
+            missing_calls = count.missing;
+        }
+    }
+    let tone = if src.executed == src.total && list_len(examples) == 0 && list_len(missing_calls) == 0 { "helpers" } else { "incomplete" };
     let label = if is_some(src.trial_executed) { "Reached only outside input trials" }
         else { "Reached only by fixed examples" };
     let info = if list_len(src.unassigned) > 0 { f" · {list_len(src.unassigned)} without a probe" }
@@ -207,6 +227,7 @@ fn source_summary(Sources src, list<text> direct, list<text> untouched) -> text 
         else { "" };
     f"<details class='gaps sources {tone}'><summary>{src.executed} of {src.total} RustV functions reached{info}</summary>" +
         "<p>Each function in core, stdlib and compiler counts once, including methods and private helpers.</p>" +
+        detail + source_group("No trial hit in a suite naming these functions",missing_calls) +
         source_group("Missing a probe",src.unassigned) + source_group("No test reached these functions",src.missing) +
         source_group(label,examples) +
         source_group("Additional bodies without a hit on their target",untouched) +
@@ -276,7 +297,7 @@ fn render(Report catalog, list<Report> history, int index) -> text {
     let direct = if let some(lib) = shown.library { option_unwrap_or(lib.source_only,list<text>()) }
         else { list<text>() };
     if let some(src) = shown.sources {
-        push(out,source_summary(src,direct,untouched));
+        push(out,source_summary(src,direct,untouched,shown.trial_calls));
     } else if list_len(direct) > 0 {
         push(out,f"<details class='gaps helpers'><summary>{list_len(direct)} helpers reached only through direct source tests</summary><div class='chips'>");
         for name in direct { push(out,f"<code>{escape(name)}</code>"); }
@@ -290,7 +311,7 @@ fn render(Report catalog, list<Report> history, int index) -> text {
     for i, current in catalog.suites {
         let suite = option_unwrap_or(map_get(reports,current.name),current);
         push(out,suite_row(suite,i));
-        push(panels,inspector(suite,i));
+        push(panels,inspector(suite,i,is_some(shown.trial_calls)));
     }
     push(out,"</tbody></table><div id='empty' hidden>No matching suites. <button id='clear'>Clear filters</button></div>" +
              "</div><footer><span id='visible'></span><button id='deselect' hidden>Clear selection</button></footer></section>");

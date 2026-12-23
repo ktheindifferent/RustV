@@ -98,13 +98,26 @@ measured.source_hits.update(["core/example.rv/defer", "example.identity", "core/
 measured.helpers.add("core/extra.rv/f")
 assert measured.report()["source_only"] == ["core/extra.rv/f"]
 assert measured.report()["executed"] == 1 and measured.report()["observed"] == 2
+# Reaching a name only during setup, or only in a suite that does not
+# reference it, cannot substitute for a trial in a suite that names it.
+sampled = dict(inputs=1, hits=["other.len", "bytes.len"], trial_hits=["other.len"])
+other = dict(inputs=1, hits=["bytes.len"], trial_hits=["bytes.len"])
+callers = [dict(calls=["other.len", "bytes.len"], results=dict(first=sampled)),
+           dict(calls=["other.len"], results=dict(second=other))]
+calls = contracts.trial_calls(callers)
+assert calls == dict(total=2, executed=1, missing=["bytes.len"])
+callers[1]["calls"].append("bytes.len")
+assert contracts.trial_calls(callers) == dict(total=2, executed=2, missing=[])
 incomplete = dict(coverage=dict(lines=5, hit=4, branches=2, taken=1), lantern=dict(public=1),
+                  trial_calls=calls,
                   library=dict(public=2, untouched=["first"]), kernel=dict(public=1, untouched=["second"]),
                   sources=dict(total=3, executed=1, missing=["third"], unassigned=["fourth"],
                                examples_only=["fifth"]))
-assert len(contracts.coverage_gaps(incomplete)) == 7
+assert len(contracts.coverage_gaps(incomplete)) == 8
+assert "No trial hit in a suite naming: bytes.len" in contracts.coverage_gaps(incomplete)
+incomplete["trial_calls"] = contracts.trial_calls(callers)
 assert "No input trial reached: fifth" in contracts.coverage_gaps(incomplete)
-assert len(contracts.coverage_gaps({})) == 5
+assert len(contracts.coverage_gaps({})) == 6
 incomplete["coverage"].update(hit=5, taken=2)
 incomplete["sources"].update(executed=3, missing=[], unassigned=[], examples_only=[])
 for key in ("library", "kernel"):
