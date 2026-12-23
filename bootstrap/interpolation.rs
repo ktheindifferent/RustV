@@ -296,8 +296,18 @@ fn field_end(bytes: &[u8], mut i: usize) -> Option<(usize, Option<usize>)> {
     None
 }
 
+#[cfg(rv_scanner)]
+fn alignment(spec: &str) -> (&str, &str) {
+    let mut chars = spec.chars();
+    let Some(first) = chars.next() else { return ("", spec); };
+    let second = chars.next().map_or(0, |c| c as u64);
+    let count = super::scanner::rv_format_alignment(first as u64, second);
+    spec.split_at(if count == 2 { first.len_utf8() + 1 } else { count as usize })
+}
+
 // A single fill character can precede alignment. Exclude the field and
 // literal delimiters. The surrounding string scanner owns those bytes.
+#[cfg(not(rv_scanner))]
 fn alignment(spec: &str) -> (&str, &str) {
     let mut chars = spec.chars();
     let Some(first) = chars.next() else { return ("", spec); };

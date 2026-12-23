@@ -97,7 +97,7 @@ PEAKS = "freezer -14 above limit\nhumidity 45 within limit\n"
 def playground():
     # Use the exact transcripts from the native and compiled WebAssembly runs.
     names = ("arrays", "const_lengths", "methods", "default_arguments", "function_values", "nested_callbacks",
-             "widths", "bit_updates", "integer_math", "numeric_bounds", "csv_bytes", "url_segments")
+             "widths", "bit_updates", "integer_math", "numeric_bounds", "csv_bytes", "url_segments", "format_fields")
     programs = {str(ROOT / "tests" / f"{name}.rv"): FIXTURES[name] for name in names}
     programs[str(SENSOR)] = PEAKS
     subprocess.run(["node", ROOT / "tests/modern_playground.cjs"], check=True, timeout=120,

@@ -687,10 +687,12 @@ class Parser {
                     if (this.peek()?.startsWith("@:")) {
                         const spec = this.at();
                         // The front end canonicalizes and bounds both numbers.
-                        const match = /^@:([<>^]?)([+#]?)(0?)(\d*)(?:\.(\d+))?([eExXbo%]?)$/.exec(this.take());
+                        // An optional fill is one Unicode scalar, including a
+                        // supplementary character or a second alignment marker.
+                        const match = /^@:(?:(.)?([<>^]))?([+#]?)(0?)(\d*)(?:\.(\d+))?([eExXbo%]?)$/su.exec(this.take());
                         if (!match) throw new Diagnostic(spec, "invalid interpolation format");
-                        const [, align, prefix, zero, width, precision, style] = match;
-                        part.format = {at: spec, align, prefix, zero, width: Number(width), precision, style};
+                        const [, fill = " ", align, prefix, zero, width, precision, style] = match;
+                        part.format = {at: spec, fill, align, prefix, zero, width: Number(width), precision, style};
                     }
                     parts.push(part);
                     this.take("@}");

@@ -190,6 +190,8 @@
 
 - The compilers reject stale pattern positions and skip list and value transfer optimizations on incomplete input. Assignment lookahead checks its starting position. Constant folding skips invalid integer widths and values outside their declared range, including zero-width shifts.
 
+- The playground now accepts a single [fill character](docs/language.md#put-values-into-text) before an alignment marker, including emoji. For example, `f"{42:🌱>4}"` produces `🌱🌱42` on every target.
+
 - An incomplete array type with an interpolated length now reports the invalid length at the same token in every compiler stage.
 
 - A filesystem glob with an internal root prefix longer than the pattern now produces an empty result. This prevents a stale starting position from returning the root as a match.

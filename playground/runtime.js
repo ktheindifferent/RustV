@@ -108,7 +108,7 @@ class Runtime {
         }
         const align = format.align || (integer || real ? ">" : "<");
         const before = align === ">" ? spaces : align === "^" ? Math.floor(spaces / 2) : 0;
-        return " ".repeat(before) + rendered + " ".repeat(spaces - before);
+        return format.fill.repeat(before) + rendered + format.fill.repeat(spaces - before);
     }
     run() {
         let status = this.invoke("main", [], this.program.functions.get("main").at);
