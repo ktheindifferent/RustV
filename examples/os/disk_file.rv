@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A read-only viewer for the separate primary IDE disk. Boot the
+// application from virtio. The default source is made by volume_data.rv.
+use native;
+
+const BG = 0x101d2b;
+const PANEL = 0x1b3247;
+const TEXT = 0xf2f4ec;
+const AQUA = 0x73e8d0;
+const GOLD = 0xffcd85;
+const MUTED = 0xa7bfd6;
+const PREFIX = 512;
+const HEADER = 32;
+
+fn trim_line(native.View value) -> native.View {
+    let mut end = native.length(value);
+    while end > 0 && (native.u8(value,end-1) == 13 || native.u8(value,end-1) == 10) { end -= 1; }
+    native.slice(value,0,end)
+}
+
+fn filename(native.View archive) -> native.View {
+    if native.length(archive) == 0 { return b"Current/Harbor winds.txt"; }
+    let some(item) = native.initrd_find(archive,b"path") else { return b""; };
+    trim_line(native.initrd_data(archive,item))
+}
+
+fn partition(native.View archive) -> option<int> {
+    if native.length(archive) == 0 { return some(5); }
+    let some(item) = native.initrd_find(archive,b"slot") else { return some(0); };
+    let digits = trim_line(native.initrd_data(archive,item));
+    if native.length(digits) == 0 || native.length(digits) > 4 { return none(); }
+    let mut slot = 0;
+    for i in 0..native.length(digits) {
+        let byte = native.u8(digits,i);
+        if byte < 48 || byte > 57 { return none(); }
+        slot = slot*10+(byte-48);
+    }
+    some(slot)
+}
+
+// Confine disk text to its panel, stop before scrolling and never
+// interpret cursor movement other than tabs and line endings.
+fn preview(native.Buffer video, mut native.Console c, native.View data) -> bool {
+    if native.length(data) == 0 { return !native.console_write(video,c,b"(empty file)").failed; }
+    let mut binary = native.utf8_count(data) == none();
+    for i in 0..native.length(data) {
+        let ch = native.u8(data,i);
+        if ch < 32 && ch != 9 && ch != 10 && ch != 13 || ch == 127 { binary = true; }
+    }
+    for i in 0..native.length(data) {
+        let ch = native.u8(data,i);
+        if c.row+1 >= c.rows && (ch == 10 || c.column >= c.columns) { break; }
+        if binary {
+            if i >= 128 { break; }
+            c = native.console_number(video,c,ch,16,2);
+            c = native.console_write(video,c,b" ");
+        } else {
+            c = native.console_write(video,c,native.slice(data,i,1));
+        }
+    }
+    !native.console_flush(video,c).failed
+}
+
+fn draw(native.Buffer video, native.Surface s, native.View result, native.View path,
+    native.FatFile file) -> bool {
+    let mut scale = s.width/400;
+    if scale > s.height/240 { scale = s.height/240; }
+    if scale == 0 { return false; }
+    let x = (s.width-400*scale)/2;
+    let y = (s.height-240*scale)/2;
+    if !native.surface_fill(video,s,0,0,s.width,s.height,BG) ||
+        !native.surface_fill(video,s,x+13*scale,y+59*scale,374*scale,129*scale,PANEL) ||
+        !native.surface_fill(video,s,x+13*scale,y+59*scale,3*scale,129*scale,AQUA) {
+        return false;
+    }
+    let some(title) = native.console(s,x+24*scale,y+12*scale,348*scale,18*scale,2*scale)
+        else { return false; };
+    let mut h = native.console_write(video,native.console_colors(title,TEXT,BG),b"FILE READER");
+    h = native.console_write(video,native.console_colors(native.console_move(h,24,0),AQUA,BG),b"FAT");
+    h = native.console_number(video,h,file.bits,10,1);
+    let some(line) = native.console(s,x+24*scale,y+40*scale,348*scale,9*scale,scale)
+        else { return false; };
+    let mut p = native.console_colors(line,MUTED,BG);
+    let slot = native.u32(result,4);
+    if slot != 0 {
+        p = native.console_write(video,p,b"GPT ");
+        p = native.console_number(video,p,slot,10,1);
+    } else { p = native.console_write(video,p,b"RAW"); }
+    p = native.console_write(video,p,b"   /   ");
+    let length = native.length(path);
+    let clipped = length > 40;
+    p = native.console_write(video,native.console_colors(p,TEXT,BG),
+        native.slice(path,0,if clipped { 37 } else { length }));
+    if clipped { p = native.console_write(video,p,b"..."); }
+    let some(body) = native.console(s,x+26*scale,y+69*scale,348*scale,108*scale,scale)
+        else { return false; };
+    let size = if file.size < PREFIX { file.size } else { PREFIX };
+    if !preview(video,native.console_colors(body,TEXT,PANEL),native.slice(result,HEADER,size)) {
+        return false;
+    }
+    let some(info) = native.console(s,x+24*scale,y+199*scale,348*scale,27*scale,scale)
+        else { return false; };
+    let mut c = native.console_number(video,native.console_colors(info,AQUA,BG),file.size,10,1);
+    c = native.console_write(video,c,b" BYTES     ");
+    c = native.console_number(video,c,native.u64(result,16),10,1);
+    c = native.console_write(video,c,b" SECTOR READS");
+    c = native.console_write(video,native.console_colors(native.console_move(c,0,2),GOLD,BG),b"CRC-32  ");
+    c = native.console_number(video,c,native.u32(result,8),16,8);
+    c = native.console_write(video,native.console_colors(c,MUTED,BG),b"     FIRST PAGE    /    READ ONLY");
+    !h.failed && !p.failed && !c.failed
+}
+
+// Header bytes 0..7 select the phase and slot. Bytes 8..23 hold
+// CRC-32, bytes received and the count of completed sector reads.
+fn open_file(native.Buffer work, native.Buffer storage, native.View archive, int base,
+    int blocks, int sector) -> native.AtaReply {
+    let step = native.fat_stream_begin(storage,base,blocks,sector,filename(archive),0,~0);
+    if step.fault != 0 { return native.ata_exit(80+step.fault); }
+    native.put_u32(work,0,1);
+    native.ata_read(step.lba)
+}
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.AtaEvent event,
+    native.View sector) -> native.AtaReply {
+    if event.fault != 0 { return native.ata_exit(60+event.fault); }
+    let some(drive) = event.drive else { return native.ata_exit(65); };
+    if native.capacity(work) < HEADER+PREFIX { return native.ata_exit(66); }
+    let storage = native.region(work,HEADER+PREFIX,native.capacity(work)-HEADER-PREFIX);
+    let result = native.view(work);
+    if event.opened {
+        let archive = native.boot_resource(boot);
+        let some(slot) = partition(archive) else { return native.ata_exit(67); };
+        native.fill_u8(work,0,HEADER,0);
+        native.put_u32(work,4,slot);
+        if slot == 0 { return open_file(work,storage,archive,0,drive.sectors,drive.logical); }
+        let step = native.gpt_begin(storage,drive.logical,drive.sectors);
+        if step.fault != 0 { return native.ata_exit(70+step.fault); }
+        return native.ata_read(step.lba);
+    }
+    native.put_u64(work,16,native.u64(result,16)+1);
+    if native.u32(result,0) == 0 {
+        let step = native.gpt_feed(storage,event.lba,sector);
+        if step.fault != 0 { return native.ata_exit(70+step.fault); }
+        if !step.done { return native.ata_read(step.lba); }
+        let state = native.view(storage);
+        let some(disk) = native.gpt_disk(state) else { return native.ata_exit(76); };
+        let some(entry) = native.gpt_entry(state,disk,native.u32(result,4))
+            else { return native.ata_exit(77); };
+        // Both bounds are values. Reuse the entire GPT workspace.
+        return open_file(work,storage,native.boot_resource(boot),entry.start,entry.sectors,drive.logical);
+    }
+    let step = native.fat_stream_feed(storage,event.lba,sector);
+    if step.fault != 0 { return native.ata_exit(80+step.fault); }
+    // A step may deliver the final bytes and complete at the same time.
+    if step.length != 0 {
+        let chunk = native.fat_stream_chunk(sector,step);
+        if step.output != native.u32(result,12) { return native.ata_exit(88); }
+        native.put_u32(work,8,native.crc32_append(native.u32(result,8),chunk));
+        native.put_u32(work,12,step.output+step.length);
+        if step.output < PREFIX {
+            let left = PREFIX-step.output;
+            let amount = if step.length < left { step.length } else { left };
+            if !native.copy(work,HEADER+step.output,chunk,0,amount) { return native.ata_exit(88); }
+        }
+    }
+    if !step.done { return native.ata_read(step.lba); }
+    let some(file) = native.fat_stream_file(native.view(storage)) else { return native.ata_exit(89); };
+    if file.size != native.u32(result,12) { return native.ata_exit(90); }
+    let archive = native.boot_resource(boot);
+    if let some(item) = native.initrd_find(archive,b"check") {
+        let check = native.initrd_data(archive,item);
+        if native.length(check) != 8 || native.u32(check,0) != file.size ||
+            native.u32(check,4) != native.u32(result,8) { return native.ata_exit(91); }
+    }
+    if let some(screen) = native.boot_surface(boot) {
+        if !draw(video,screen,result,filename(archive),file) { return native.ata_exit(92); }
+    }
+    native.ata_exit(0)
+}

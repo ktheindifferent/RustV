@@ -2766,6 +2766,14 @@ The logical sector size is `int sector_size` bytes and the disk holds `int secto
 
 An occupied [GPT partition](api/native.md#use-a-gpt-partition) has `int slot`, `int start`, `int sectors`, `int attributes` and `bool system`. The last field indicates the EFI system partition type.
 
+### `native.FatStep`
+
+One [FAT read step](api/native.md#stream-a-fat-file-from-disk). Check `int fault` first. A successful feed may expose `int length` bytes starting at `int input` in the supplied sector and at `int output` in the selected range. Then `bool done` signals completion or `int lba` gives the next absolute sector.
+
+### `native.FatFile`
+
+The completed read describes a file of `int size` bytes with first `int cluster` and FAT `int attributes`. Its volume has `int bits` per FAT entry (12, 16 or 32), `int sector_size` and `int cluster_size` in bytes. The request selected `int length` bytes at `int offset`.
+
 ### `native.BlockRange`
 
 A [byte range](api/native.md#plan-a-byte-range-on-a-block-device) projected onto whole sectors. Read `int count` blocks starting at LBA `int first`. Each block contains `int sector` bytes. The requested result has `int length` bytes.

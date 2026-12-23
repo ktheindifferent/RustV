@@ -222,3 +222,329 @@ export fn test_kernel_fat_long_names(int n, native.View data, native.Buffer out,
     }
     0
 }
+
+export fn test_kernel_fat_stream_ranges(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = _fs_image(out,n);
+    let image = native.view(out);
+    let path = b"/LOGS/report.dat";
+    let base = if n % 3 == 0 { ~7 } else { n % (1 << 47) };
+    let some(needed) = native.fat_stream_bytes(512,native.length(path))
+        else { return violation(report,b"storage dimensions"); };
+    let state = native.region(work,11,needed);
+    let view = native.view(state);
+    if needed != 3008+native.length(path) || native.fat_stream_next(view).fault != 3 ||
+        native.fat_stream_file(view) != none() { return violation(report,b"uninitialized"); }
+    let offset = if n % 5 == 0 { size } else { _draw(n,1) % (size+1) };
+    let count = if n % 3 == 0 { ~0 } else { _draw(n,2) % (size+1-offset) };
+    let length = if count == ~0 { size-offset } else { count };
+    // The path can borrow part of the request storage at initialization.
+    native.copy(state,5,path,0,native.length(path));
+    let local = native.slice(view,5,native.length(path));
+    let mut step = native.fat_stream_begin(state,base,8,512,local,offset,count);
+    if step.fault != 0 || step.lba != base || step.done { return violation(report,b"first request"); }
+    let mut taken = 0;
+    let mut requests = 0;
+    while !step.done {
+        if step.fault != 0 || step.lba < base || step.lba-base >= 8 || requests >= 8 {
+            return violation(report,b"invalid sector or cycle");
+        }
+        let pos = (step.lba-base)*512;
+        let sector = native.slice(image,pos,512);
+        let current = native.fat_stream_next(view);
+        if current.fault != 0 || current.done || current.length != 0 || current.lba != step.lba ||
+            native.fat_stream_file(view) != none() ||
+            native.fat_stream_feed(state,step.lba ^ 1,sector).fault != 3 ||
+            native.fat_stream_feed(state,step.lba,native.slice(sector,0,511)).fault != 3 ||
+            native.fat_stream_next(view) != current { return violation(report,b"retry semantics"); }
+        step = native.fat_stream_feed(state,current.lba,sector);
+        requests += 1;
+        let chunk = native.fat_stream_chunk(sector,step);
+        if step.fault != 0 {
+            native.copy(report,0,b"read 0 failed with 0",0,20);
+            native.put_u8(report,5,48+pos/512);
+            native.put_u8(report,19,48+step.fault);
+            return 20;
+        }
+        if native.length(chunk) != step.length ||
+            native.length(native.fat_stream_chunk(image,step)) != 0 {
+            return violation(report,b"chunk binding");
+        }
+        let payload = pos >= 2048 && pos < 3584;
+        if !payload && step.length != 0 || payload && (step.length == 0 || step.input != (offset+taken)%512 ||
+            step.output != taken || taken+step.length > length) { return violation(report,b"chunk bounds"); }
+        for i in 0..step.length {
+            let j = offset+taken+i;
+            if native.u8(chunk,i) != (((n & 255)+j*17+j/512) & 255) {
+                return violation(report,b"streamed payload");
+            }
+        }
+        taken += step.length;
+    }
+    let some(file) = native.fat_stream_file(view) else { return violation(report,b"file metadata"); };
+    if file.size != size || file.cluster != 2 || file.attributes != 32 || file.bits != 12 ||
+        file.offset != offset || file.length != length || file.sector_size != 512 || file.cluster_size != 512 ||
+        taken != length || !native.fat_stream_next(view).done ||
+        native.fat_stream_feed(state,base,native.slice(image,0,512)).fault != 3 ||
+        native.u8(native.view(work),10) != 165 || !guard(work,11+needed) {
+        return violation(report,b"range completion");
+    }
+    0
+}
+
+// Perform a metadata-only read, rejecting any unexpected access to a
+// payload sector even if a later step would have reported an error.
+fn _fs_verify(native.View image, native.Buffer work, native.View path, int offset, int count) -> int {
+    let mut step = native.fat_stream_begin(work,91,8,512,path,offset,count);
+    for i in 0..16 {
+        if step.length != 0 || native.fat_stream_next(native.view(work)) != step { return 8; }
+        if step.done { return 0; }
+        if step.fault != 0 {
+            if native.fat_stream_file(native.view(work)) != none() { return 9; }
+            return step.fault;
+        }
+        if step.lba < 91 || step.lba > 98 || (step.lba >= 95 && step.lba <= 97) { return 10; }
+        let sector = native.slice(image,(step.lba-91)*512,512);
+        step = native.fat_stream_feed(work,step.lba,sector);
+    }
+    11
+}
+
+export fn test_kernel_fat_stream_errors(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = _fs_image(out,n);
+    let image = native.view(out);
+    let path = b"logs/REPORT.DAT";
+    let some(needed) = native.fat_stream_bytes(512,native.length(path))
+        else { return violation(report,b"storage"); };
+    if native.fat_stream_bytes(1023,1) != none() || native.fat_stream_bytes(512,0) != none() ||
+        native.fat_stream_bytes(1024,16385) != none() || native.fat_stream_bytes(4096,1) != some(6593) ||
+        native.fat_stream_begin(native.region(work,0,needed-1),0,8,512,path,0,0).fault != 2 ||
+        native.fat_stream_begin(work,0,0,512,path,0,0).fault != 1 ||
+        native.fat_stream_begin(work,~6,8,512,path,0,0).fault != 1 ||
+        native.fat_stream_begin(work,0,8,512,path,1 << 32,0).fault != 1 ||
+        native.fat_stream_begin(work,0,8,512,path,0,~1).fault != 1 ||
+        native.fat_stream_begin(work,0,8,512,b"//logs",0,0).fault != 1 ||
+        native.fat_stream_begin(work,0,8,512,b"a/../b",0,0).fault != 1 ||
+        native.fat_stream_begin(work,0,8,512,b"logs/",0,0).fault != 1 ||
+        native.fat_stream_begin(work,0,8,512,hex"eda080",0,0).fault != 1 || !guard(work,0) {
+        return violation(report,b"argument boundaries");
+    }
+    if _fs_verify(image,work,b"empty.bin",0,~0) != 0 || _fs_verify(image,work,path,size,0) != 0 ||
+        _fs_verify(image,work,b"missing",0,0) != 6 || _fs_verify(image,work,b"/logs",0,0) != 6 ||
+        _fs_verify(image,work,b"empty.bin/sub",0,0) != 6 || _fs_verify(image,work,path,size,1) != 7 ||
+        _fs_verify(image,work,path,size+1,~0) != 7 { return violation(report,b"path or range validation"); }
+    // Even a one-byte read must verify the entire allocation chain.
+    let links = array[0,1,2,3,4,5,6,0xff0,0xff7];
+    _fs_link(out,3,links[n%array_len(links)]);
+    if _fs_verify(image,work,path,0,1) != 5 { return violation(report,b"invalid last link"); }
+    _fs_link(out,3,0xfff);
+    _fs_link(out,2,0xff8);
+    if _fs_verify(image,work,path,0,1) != 5 { return violation(report,b"short chain"); }
+    _fs_link(out,2,4);
+    _fs_link(out,5,5);
+    if _fs_verify(image,work,path,0,1) != 5 { return violation(report,b"cyclic directory"); }
+    _fs_link(out,5,0xfff);
+    _fs_record(out,3712,b"REPORT  DAT",32,2,size);
+    if _fs_verify(image,work,path,0,1) != 6 { return violation(report,b"ambiguous file"); }
+    native.put_u8(out,3712,0);
+    native.put_u16(out,3680+26,5);
+    if _fs_verify(image,work,path,0,1) != 5 { return violation(report,b"directory reused as file"); }
+    native.put_u8(out,1024,0);
+    if _fs_verify(image,work,path,0,1) != 4 { return violation(report,b"mirror mismatch"); }
+    native.put_u8(out,512,0);
+    if _fs_verify(image,work,path,0,1) != 4 { return violation(report,b"reserved entries"); }
+    native.put_u16(out,19,9);
+    if _fs_verify(image,work,path,0,1) != 4 { return violation(report,b"volume crosses extent"); }
+    0
+}
+
+// Synthesize only the requested sector. The FAT12 links for cluster 341
+// (odd) and 682 (even) straddle different pairs of sectors. The UTF-16
+// surrogate pair spans the last and first slots of two root sectors.
+fn _fs_split_page(native.Buffer sector, int block, int size, int damage) -> bool {
+    native.fill_u8(sector,0,512,0);
+    if block == 0 {
+        native.put_u8(sector,0,0xe9);
+        native.put_u16(sector,11,512);
+        native.put_u8(sector,13,1);
+        native.put_u16(sector,14,1);
+        native.put_u8(sector,16,2);
+        native.put_u16(sector,17,32);
+        native.put_u16(sector,19,709);
+        native.put_u8(sector,21,0xf8);
+        native.put_u16(sector,22,3);
+        native.put_u16(sector,510,0xaa55);
+    } else if block < 7 {
+        if (block-1)%3 == 0 {
+            native.copy(sector,0,hex"f8ffffaa02",0,5);
+            native.put_u8(sector,511,0x20);
+        } else if (block-1)%3 == 1 {
+            native.put_u8(sector,0,if damage == 1 && block == 5 { 1 } else { 0 });
+            native.put_u8(sector,511,0xff);
+        } else {
+            native.put_u8(sector,0,if damage == 2 { 0 } else { 15 });
+            // Unused padding can differ across FAT copies.
+            native.put_u8(sector,511,block);
+        }
+    } else if block == 7 || block == 8 {
+        let alias = b"GLOBE~1 TXT";
+        let mut sum = 0;
+        for i in 0..11 { sum = ((sum/2)+(sum%2)*128+native.u8(alias,i))%256; }
+        if block == 7 {
+            for i in 0..15 { native.put_u8(sector,32*i,229); }
+            _fs_long(sector,480,66,sum);
+            native.put_u16(sector,481,0xdf10);
+            native.put_u16(sector,483,0);
+        } else {
+            _fs_long(sector,0,1,if damage == 3 { sum^1 } else { sum });
+            let positions = array[1,3,5,7,9,14,16,18,20,22,24,28];
+            for i in 0..12 { native.put_u16(sector,positions[i],97+i); }
+            native.put_u16(sector,30,0xd83c);
+            _fs_record(sector,32,alias,33,341,size);
+        }
+    } else if block == 348 || block == 9 || block == 689 {
+        let value = if block == 348 { 31 } else if block == 9 { 63 } else { 127 };
+        native.fill_u8(sector,0,512,value);
+    } else { return false; }
+    true
+}
+
+export fn test_kernel_fat_stream_boundaries(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let sector = native.region(out,16,512);
+    let size = 1025+n%512;
+    let full = hex"6162636465666768696a6b6cf09f8c90";
+    for mode in 0..5 {
+        let path = if mode == 4 { b"globe~1.txt" } else { full };
+        let damage = if mode == 4 { 3 } else { mode };
+        let expected = if mode == 1 { 4 } else if mode == 2 { 5 } else if mode == 3 { 6 } else { 0 };
+        let mut step = native.fat_stream_begin(work,0,709,512,path,511,~0);
+        let mut turns = 0;
+        let mut taken = 0;
+        while step.fault == 0 && !step.done {
+            let block = step.lba;
+            if turns >= 30 || !_fs_split_page(sector,block,size,damage) ||
+                (block >= 9 && expected != 0) { return violation(report,b"split sector order"); }
+            turns += 1;
+            step = native.fat_stream_feed(work,block,native.view(sector));
+            let bytes_in = native.fat_stream_chunk(native.view(sector),step);
+            for i in 0..step.length {
+                let index = 511+taken+i;
+                let value = if index == 511 { 31 } else if index < 1024 { 63 } else { 127 };
+                if native.u8(bytes_in,i) != value { return violation(report,b"split sector bytes"); }
+            }
+            taken += step.length;
+        }
+        if step.fault != expected || (expected == 0 && (!step.done || taken != size-511)) ||
+            !guard(out,528) { return violation(report,b"split sector result"); }
+    }
+    0
+}
+
+// Large synthetic volumes use 1 KiB sectors and 4 KiB clusters. Test
+// a high cluster number, a distant table page and a read spanning the
+// last sector of a cluster and the first two sectors of its successor.
+copy struct _WideVolume(int bits, int first, int blocks, int start, int sectors);
+
+fn _fs_wide_page(native.Buffer sector, _WideVolume v, int lba, bool bad) -> bool {
+    let wide = v.bits == 32;
+    let width = v.bits/8;
+    let root = 1+v.blocks*2;
+    native.fill_u8(sector,0,1024,0);
+    if lba == 0 {
+        native.put_u8(sector,0,0xeb);
+        native.put_u16(sector,11,1024);
+        native.put_u8(sector,13,4);
+        native.put_u16(sector,14,1);
+        native.put_u8(sector,16,2);
+        native.put_u8(sector,21,0xff);
+        if wide {
+            native.put_u32(sector,32,v.sectors);
+            native.put_u32(sector,36,v.blocks);
+            native.put_u16(sector,40,129);
+            native.put_u32(sector,44,2);
+        } else {
+            native.put_u16(sector,17,32);
+            native.put_u16(sector,19,v.sectors);
+            native.put_u16(sector,22,v.blocks);
+        }
+        native.put_u16(sector,510,0xaa55);
+    } else if lba < root {
+        if wide && lba <= v.blocks { return false; }
+        let page = (lba-1)%v.blocks;
+        if page == 0 {
+            // Status flags are clear on the second reserved entry.
+            if wide {
+                native.put_u32(sector,0,0xffffffff);
+                native.put_u32(sector,4,0xf3ffffff);
+                native.put_u32(sector,8,0xfffffff8);
+                native.put_u32(sector,36,0x0fffffff);
+            } else {
+                native.put_u16(sector,0,0xffff);
+                native.put_u16(sector,2,0x3fff);
+                native.put_u16(sector,18,0xfffa);
+            }
+        } else if page == v.first*width/1024 {
+            let at = v.first*width%1024;
+            if wide { native.put_u32(sector,at,if bad { 0x0ffffff7 } else { 0xc0000009 }); }
+            else { native.put_u16(sector,at,if bad && lba > v.blocks { 8 } else { 9 }); }
+        } else { return false; }
+    } else if lba == root {
+        _fs_record(sector,0,hex"4341469020202020545854",32,v.first & 65535,5200);
+        native.put_u16(sector,20,v.first >> 16);
+    } else if lba == v.start+(v.first-2)*4+3 {
+        native.fill_u8(sector,0,1024,17);
+    } else if lba == v.start+28 || lba == v.start+29 {
+        native.fill_u8(sector,0,1024,18+(lba-v.start-28));
+    } else { return false; }
+    true
+}
+
+export fn test_kernel_fat_stream_wide(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let sector = native.region(out,0,1024);
+    for bits in array[16,32] {
+        let v = if bits == 16 { _WideVolume(16,4300+n%500,10,22,20022) }
+            else { _WideVolume(32,66000+n%4000,274,549,280549) };
+        let base = 1 << 37;
+        for mode in 0..2 {
+            let offset = 3072+_draw(n,1)%1024;
+            let end = 5121+_draw(n,2)%80;
+            let mut step = native.fat_stream_begin(work,base,v.sectors,1024,
+                hex"636166c3892e747874",offset,end-offset);
+            let mut turns = 0;
+            let mut taken = 0;
+            while step.fault == 0 && !step.done {
+                if step.lba < base || step.lba-base >= v.sectors || turns >= 18 ||
+                    !_fs_wide_page(sector,v,step.lba-base,mode == 1) {
+                    return violation(report,b"unexpected FAT sector");
+                }
+                turns += 1;
+                step = native.fat_stream_feed(work,step.lba,native.view(sector));
+                let piece = native.fat_stream_chunk(native.view(sector),step);
+                if step.length != 0 && (step.output != taken || mode != 0) {
+                    return violation(report,b"misordered FAT payload");
+                }
+                for j in 0..step.length {
+                    if native.u8(piece,j) != 14+(offset+taken+j)/1024 {
+                        return violation(report,b"wide volume bytes");
+                    }
+                }
+                taken += step.length;
+            }
+            if mode == 1 {
+                if step.fault != (if bits == 16 { 4 } else { 5 }) { return violation(report,b"damaged page"); }
+            } else {
+                let some(file) = native.fat_stream_file(native.view(work))
+                    else { return violation(report,b"wide volume metadata"); };
+                if file.bits != bits || file.cluster != v.first || file.attributes != 32 || file.size != 5200 ||
+                    file.cluster_size != 4096 || file.sector_size != 1024 || file.offset != offset ||
+                    file.length != end-offset || taken != end-offset || !step.done {
+                    return violation(report,b"wide file result");
+                }
+            }
+        }
+    }
+    0
+}

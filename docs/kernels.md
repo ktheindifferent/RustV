@@ -258,6 +258,37 @@ Start a [GPT scan](api/native.md#read-gpt-sectors-on-demand) on the opening ATA 
 
 The sample stops with status 0 on a clean disk, 2 when reading from the backup, 3 when only the primary is usable and 4 when both tables are valid but the protective MBR is missing or invalid. A reader fault returns 70 plus its code. Two inconsistent valid tables give status 75. No recovery path writes to the disk.
 
+## Open a file on a second disk
+
+[File Reader](../examples/os/disk_file.rv) boots from virtio and reads a file from a separate IDE disk. With the sample below, it opens GPT slot 5, finds `Current/Harbor winds.txt`, and displays the first page. The file stays on the data disk. Only a 512-byte preview and the running CRC-32 are kept.
+
+```sh
+make compiler-os
+build/rustv1 run examples/os/volume_data.rv -- build/volumes.raw
+build/rustv-os --ata --paging --stack 65536 --workspace 36864 \
+  examples/os/disk_file.rv -o build/disk_file.img
+```
+
+Use the [second-disk QEMU command](#read-a-second-disk) with `build/disk_file.img` for virtio and `build/volumes.raw` for IDE. Expect 116 bytes and CRC-32 `167764F8`.
+
+![File Reader showing the GPT slot, long name, wind readings, number of reads and CRC-32](assets/disk-file.png)
+
+To view a different file, package its path and a decimal GPT slot as small text files. The path uses forward slashes. Omit `slot` when the IDE disk itself is a FAT volume. A trailing CR or LF in the request is ignored.
+
+```sh
+printf '2\n' > build/slot.txt
+printf 'Logs/Station 01.csv\n' > build/path.txt
+build/rustv-os --ata --paging --stack 65536 --workspace 36864 \
+  --file slot=build/slot.txt --file path=build/path.txt \
+  examples/os/disk_file.rv -o build/station.img
+```
+
+The first 544 bytes hold counters and preview data. The rest holds [GPT state](#find-partitions-on-a-disk) until the kernel copies the selected bounds. Then the [FAT stream](api/native.md#stream-a-fat-file-from-disk) reuses the same buffer. A raw FAT volume with 512-byte sectors needs just 3,552 bytes plus the path for this viewer. The firmware handoff, stack, input sector and framebuffer are separate.
+
+In a custom callback, pass the partition start LBA and sector count to `native.fat_stream_begin`. Each request already contains an absolute LBA. On the next ATA event pass `event.lba` and the borrowed sector to `native.fat_stream_feed`. Consume a nonempty chunk before checking for completion or scheduling another read. Never retain the sector between callbacks. Use a stable disk throughout the operation.
+
+A successful read returns status zero. GPT lookup of an empty slot gives 77. A FAT error gives 80 plus the [fault code](api/native.md#stream-a-fat-file-from-disk), including 86 for a missing file. For headless checks, `--file check=PATH` can supply two little-endian 32-bit integers, first the expected size and then the expected CRC-32. A mismatch returns 91. The check covers every byte, including bytes beyond the preview.
+
 ## Write a kernel
 
 For an ordinary one-shot entry, define `kernel` with these three parameters, in order. The names are up to you. Every file that uses borrowed buffers needs `use native;`. This example fills the display with gray when one is available and returns a status.

@@ -290,6 +290,53 @@ fn partition_checks(path sdk, path root, path esp, path target, path log) -> res
     ata_boot(esp,log,false,device,75,"EPKD")
 }
 
+// The guest sees the file name and an eight-byte reference, never the
+// file itself. Read a GPT partition and then the same filesystem alone.
+fn stream_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
+    let source = fs.join(root,"stream.raw");
+    let device = path_text(source)?;
+    let location = fs.join(root,"request.txt");
+    let slot = fs.join(root,"partition.txt");
+    let check = fs.join(root,"reference.bin");
+    let name = "Trip log/Morning report.dat";
+    fs.replace_text(location,"trip LOG/Morning report.dat\r\n")?;
+    fs.replace_text(slot,"7\n")?;
+    let data = buffer.build(12739,0x6a,[buffer.Patch(0,b"test"),
+        buffer.Patch(510,b"boundary"),buffer.Patch(12735,b"tail")])?;
+    write_fixture(check,buffer.build(8,0,[buffer.uint(0,buf.len(data),4,true)?,
+        buffer.uint(4,hash.crc32(data),4,true)?])?)?;
+    let label = disk.Partition(7,"ebd0a0a2-b9e5-4433-87c0-68b6b72699c7",
+        "193724ea-4f16-4be0-b1fe-3d42742da4a3","Log",96,384,0);
+    let volume = fat.build(12,label.sectors,label.start,17,"LOGS",[fat.Source(name,false,data)])?;
+    let image = disk.build(512,640,"08d28943-c332-45f9-8f80-032c3912ff7b",[disk.Volume(label,volume)])?;
+    let options = [path("examples/os/disk_file.rv"),path("--ata"),path("--paging"),path("--emulator"),
+        path("--stack"),path("65536"),path("--file"),path("path=" + path_text(location)?),
+        path("--file"),path("check=" + path_text(check)?),path("--checksum"),path("-o"),target];
+    let mut whole = options;
+    push(whole,path("--file"));
+    push(whole,path("slot=" + path_text(slot)?));
+    push(whole,path("--workspace"));
+    push(whole,path("36864"));
+    if command(sdk,whole)? != 0 { return err("GPT file viewer compilation failed"); }
+    write_fixture(source,image)?;
+    ata_boot(esp,log,true,device,0,"EPKD")?;
+    write_fixture(source,buffer.patch(image,[buffer.Patch(512,b"X")])?)?;
+    ata_boot(esp,log,false,device,0,"EPKD")?;
+    let mut bare = options;
+    push(bare,path("--workspace"));
+    push(bare,path("4096"));
+    if command(sdk,bare)? != 0 { return err("bare FAT reader compilation failed"); }
+    write_fixture(source,volume)?;
+    ata_boot(esp,log,false,device,0,"EPKD")?;
+    let changed = buffer.patch(data,[buffer.Patch(12738,b"!")])?;
+    write_fixture(source,fat.build(12,label.sectors,0,17,"LOGS",[fat.Source(name,false,changed)])?)?;
+    ata_boot(esp,log,false,device,91,"EPKD")?;
+    write_fixture(source,fat.build(12,label.sectors,0,17,"LOGS",[fat.Source("other",false,data)])?)?;
+    ata_boot(esp,log,false,device,86,"EPKD")?;
+    write_fixture(source,buffer.patch(volume,[buffer.Patch(510,b"X")])?)?;
+    ata_boot(esp,log,false,device,84,"EPKD")
+}
+
 fn named_files(path sdk, path volume, path target, path log, path message) -> result<unit> {
     let fixture = fs.join(volume, "data=1");
     let body = hex"74776f006279746573fe";
@@ -511,6 +558,7 @@ fn main() -> result<unit> {
     serial_checks(sdk,root.path,esp,target,log)?;
     ata_checks(sdk,root.path,esp,target,log)?;
     partition_checks(sdk,root.path,esp,target,log)?;
+    stream_checks(sdk,root.path,esp,target,log)?;
     // Split an arrow across the first two chunks and fill the three-slot mailbox.
     fs.replace_text(resource, "0123456789ABCDEF→ received\n" +
         "Reader pauses until the display releases the messages.\nEnd\n")?;

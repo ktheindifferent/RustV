@@ -1904,3 +1904,73 @@ Borrow the 16 partition type bytes in on-disk order. `entry.system` identifies t
 ### `native.gpt_id`
 
 Borrow the 16 unique partition identifier bytes in on-disk order. Keep the state alive and unchanged for the lifetime of the view.
+
+## Stream a FAT file from disk
+
+Use [the file viewer](../kernels.md#open-a-file-on-a-second-disk) as a template for a kernel. The same interface works with a whole image. This example reads up to EOF, checks each chunk's position and reports the CRC-32 with bit 32 set on success. Smaller values are error codes. Keep the volume stable for the entire request. Keep the work buffer separate from input sectors.
+
+```rustv
+use native;
+
+export fn verify(native.View image, native.Buffer work) -> int {
+    let name = b"Notes/Field log.txt";
+    let some(n) = native.fat_stream_bytes(512,native.length(name)) else { return 1; };
+    if native.capacity(work) < n || native.length(image)%512 != 0 { return 2; }
+    let mut step = native.fat_stream_begin(work,0,native.length(image)/512,512,name,0,~0);
+    let mut size = 0;
+    let mut crc = 0;
+    while step.fault == 0 && !step.done {
+        let block = native.slice(image,step.lba*512,512);
+        step = native.fat_stream_feed(work,step.lba,block);
+        if step.fault != 0 { return step.fault; }
+        if step.length != 0 {
+            if step.output != size { return 3; }
+            crc = native.crc32_append(crc,native.fat_stream_chunk(block,step));
+            size += step.length;
+        }
+    }
+    let state = native.view(work);
+    if !native.fat_stream_next(state).done { return step.fault; }
+    let some(file) = native.fat_stream_file(state) else { return 3; };
+    if size != file.size { return 3; }
+    return (1 << 32) | crc;
+}
+```
+
+### `native.fat_stream_bytes`
+
+Return the required capacity for the logical sector size and UTF-8 path length. It is 2,496 bytes plus one sector plus the path. Supported sector sizes are 512, 1,024, 2,048 and 4,096. The path takes 1 to 16,384 bytes. The device supplies the input sector separately.
+
+### `native.fat_stream_begin`
+
+Start a read with caller storage, first LBA, sector count, sector size, path, byte offset and byte count. Use `~0` for the count to read through EOF. A zero-length read still checks the allocation chain. The first request is for the volume boot sector. On success the storage owns a copy of the path and any previous reader in it is invalidated.
+
+Paths are relative to the root with one optional leading slash. Use at most 64 components of up to 255 UTF-16 units each. Short aliases use CP437 and long names use UTF-16. Matching folds ASCII letters only. Empty components, `.`, `..` and trailing separators fail. Use [the in-memory reader](#browse-an-in-memory-fat-volume) for directory listings.
+
+### `native.fat_stream_next`
+
+Read the outstanding request, terminal fault or completion from an unchanged buffer. This operation never replays a payload. The caller can move the entire work buffer between callbacks. Check `fault` before using any other field.
+
+| Code | Meaning |
+| --- | --- |
+| 1 | Invalid extent, sector size, path or argument outside the file size field's range. |
+| 2 | Insufficient workspace. |
+| 3 | Invalid reader state, unexpected LBA, wrong length or input after completion. |
+| 4 | Invalid geometry, reserved entries or mismatched allocation table pages. |
+| 5 | Malformed directory record, cycle, invalid link, incorrect chain size or directory over 2 MiB. |
+| 6 | Missing or ambiguous name, wrong component type or target is a directory. |
+| 7 | Byte range extends outside this file. |
+
+### `native.fat_stream_feed`
+
+Supply exactly the requested LBA and one whole logical sector. A wrong LBA or length leaves the request available for retry. Other failures during the read terminate the request. Cancel by discarding the reader on a device error. Never supply a fabricated sector.
+
+The reader checks allocation links through the end of the selected file before requesting payload. It compares the used bytes of each visited FAT sector with the enabled mirrors and respects the active FAT32 table. The single-sector cache may require another read during delivery. This is a local chain check. For volume-wide ownership checks use [fat.check](fat.md).
+
+### `native.fat_stream_chunk`
+
+When a successful feed reports a nonzero `length`, borrow the indicated bytes from **that same input sector**. Consume them before replacing it. The `output` position starts at zero within the requested range. A feed can deliver bytes and request another sector or signal completion at the same time. Consume the chunk before acting on `done` or `lba`. Passing a buffer of the wrong length gives an empty view.
+
+### `native.fat_stream_file`
+
+Return file metadata and the selected byte range once the entire read succeeds. An empty file has size and starting cluster zero. On failure or while reading, this returns `none()`.

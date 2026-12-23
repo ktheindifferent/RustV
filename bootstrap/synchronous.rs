@@ -168,6 +168,7 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         (Path::new("core/native_mailbox.rv"), include_str!("../core/native_mailbox.rv")),
         (Path::new("core/fat_tables.rv"), include_str!("../core/fat_tables.rv")),
         (Path::new("core/native_fat.rv"), include_str!("../core/native_fat.rv")),
+        (Path::new("core/native_fat_stream.rv"), include_str!("../core/native_fat_stream.rv")),
     ];
     let items = compile_sources(&sources, &mut libraries)?;
     Ok(format!("\nuse super::super::{{rustv_modules, RvPropagate, RvAdd, RvInteger, RvNumber, RvArray, RvWriteIndex}};\n{items}
@@ -219,6 +220,8 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type GptEntry = rv_GptEntry;
         pub type GptDisk = rv_GptDisk;
         pub type GptStep = rv_GptStep;
+        pub type FatStep = rv_FatStep;
+        pub type FatFile = rv_FatFile;
         pub type BootInfo = rv_BootInfo;
         pub type MemoryRegion = rv_MemoryRegion;
         pub type FrameStats = rv_FrameStats;

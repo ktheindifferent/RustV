@@ -1,6 +1,6 @@
 # Read and build FAT volumes
 
-Use `std fat` for a single volume. For a whole disk, first select a partition with [`disk.content`](disk.md#build-and-inspect-a-small-disk). All operations use bytes in memory. No mounting or raw device access is involved. The [kernel guide](../kernels.md#build-a-boot-disk) shows how to boot from a FAT32 system partition.
+Use `std fat` for a single volume. For a whole disk, first select a partition with [`disk.content`](disk.md#build-and-inspect-a-small-disk). All operations use bytes in memory. No mounting or raw device access is involved. A [sector reader](native.md#stream-a-fat-file-from-disk) is available to kernels that keep file data on a separate drive. The [kernel guide](../kernels.md#build-a-boot-disk) shows how to boot from a FAT32 system partition.
 
 ## Make a small data volume
 

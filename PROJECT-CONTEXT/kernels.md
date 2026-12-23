@@ -56,6 +56,25 @@ to check the sample layout and long filenames independently.
 
 Run `python3 tools/contracts.py kernel.fat stdlib.fat --stage 2 --cases 256` for short aliases, split UTF-16 pairs, fragmentation, mirroring, invalid cursors and failed copies. `make check-os` boots [Cabinet](../docs/kernels.md#read-a-fat-volume-after-boot) against a standalone volume and archived paths. To check the example writer independently, run `fsck.fat -n build/survey.fat` and `mdir -i build/survey.fat ::` after generating it with the guide.
 
+`core/native_fat_stream.rv` reads a stable disk one sector at a time.
+Keep state independent of the borrowed ATA sector across callbacks. The
+path can overlap the workspace on entry. Record its component boundary
+and copy it before initialization. The 2,496-byte fixed part stores the
+cursor, ancestor list, BPB, pending VFAT slots and decoded names. Add one
+cached FAT sector and the path. Validate the selected file's full chain
+before exposing data and verify only the visited mirror pages. A step
+may return a final slice and completion together.
+
+Run `python3 tools/contracts.py kernel.fat --stage 2 --cases 512` for
+wrong-sector retries, partial ranges, FAT12 links crossing pages, split
+surrogates, active FAT32 tables and corruption. `make check-os` runs
+`stream_checks` in `tests/uefi_qemu.rv` against raw and partitioned
+volumes with a separate host CRC. See [File Reader](../docs/kernels.md#open-a-file-on-a-second-disk).
+For independent coverage, format a file with `mkfs.fat`, copy files
+with `mcopy` and check the runs with `mshowfat`. The viewer can read
+a fragmented file from a raw volume with `--workspace 4096` for short
+paths. Physical hardware remains unverified.
+
 ## Boot archives
 
 `core/cpio.rv` supplies one bounded header, path and archive validator to `core/initrd.rv` and `core/native_initrd.rv`. Register the same source in the synchronous module, native generation, SDK source lists and playground. Keep the fixed array types in the native algorithm imports in `bootstrap/synchronous.rs`. The native reader indexes at most 1,024 paths with 2,048 stack words, compares exact names on collision and checks ancestor conflicts in a second pass. A single entry read cannot validate the rest of the archive. See [the CLI guide](../docs/kernels.md#pack-named-boot-files).

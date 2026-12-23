@@ -251,6 +251,38 @@ fn _fat_record(native.View data, _FatBpb b, int at, int start, int next,
     some(FatEntry(cluster,size,attr,dir,false,next,length,short,long_name,at,start,sum))
 }
 
+copy struct _FatPrefix(int count, int pending, int check);
+
+fn _fat_piece(native.View data, int at, mut int count, mut int pending, mut int check) -> _FatPrefix {
+    let code = native.u8(data,at);
+    let seq = code & 63;
+    if (code & 64) != 0 {
+        count = 0;
+        pending = seq;
+        check = native.u8(data,at+13);
+    }
+    if seq == 0 || seq > 20 || code >= 128 || seq != pending ||
+        check != native.u8(data,at+13) || native.u8(data,at+12) != 0 ||
+        native.u16(data,at+26) != 0 || count >= 20 {
+        return _FatPrefix(0,0,0);
+    }
+    _FatPrefix(count+1,pending-1,check)
+}
+
+fn _fat_regular(native.View data, int at) -> option<bool> {
+    let attr = native.u8(data,at+11);
+    if (attr & 8) != 0 {
+        if (attr & 16) != 0 { return none(); }
+        return some(false);
+    }
+    let short = native.slice(data,at,11);
+    if native.equal(short,b".          ") || native.equal(short,b"..         ") {
+        if (attr & 16) == 0 { return none(); }
+        return some(false);
+    }
+    some(true)
+}
+
 // Scan a validated directory chain once for a complete component.
 // When wanted is empty, stop at the next live record for enumeration.
 fn _fat_scan(native.View data, _FatBpb b, int first, int capacity, int cursor,
@@ -277,36 +309,18 @@ fn _fat_scan(native.View data, _FatBpb b, int first, int capacity, int cursor,
         if code == 229 { pending = 0; count = 0; continue; }
         let attr = native.u8(data,at + 11);
         if attr == 15 {
-            let seq = code & 63;
-            if (code & 64) != 0 {
-                count = 0;
-                pending = seq;
-                check = native.u8(data,at + 13);
-            }
-            if seq == 0 || seq > 20 || code >= 128 || seq != pending ||
-                check != native.u8(data,at + 13) || native.u8(data,at + 12) != 0 ||
-                native.u16(data,at + 26) != 0 || count >= 20 {
-                pending = 0;
-                count = 0;
-                continue;
-            }
-            pieces[count] = at;
-            count += 1;
-            pending -= 1;
+            let f = _fat_piece(data,at,count,pending,check);
+            count = f.count;
+            pending = f.pending;
+            check = f.check;
+            if count > 0 { pieces[count-1] = at; }
             continue;
         }
         let prefix = if pending == 0 { count } else { 0 };
         pending = 0;
         count = 0;
-        if (attr & 8) != 0 {
-            if (attr & 16) != 0 { return none(); }
-            continue;
-        }
-        let short = native.slice(data,at,11);
-        if native.equal(short,b".          ") || native.equal(short,b"..         ") {
-            if (attr & 16) == 0 { return none(); }
-            continue;
-        }
+        let regular = _fat_regular(data,at)?;
+        if !regular { continue; }
         let some(item) = _fat_record(data,b,at,i - prefix,i + 1,pieces,prefix,check,scratch)
             else { return none(); };
         if native.length(wanted) == 0 { return some(item); }

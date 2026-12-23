@@ -31,7 +31,26 @@ fn _fat_error(int error) -> _FatBpb {
     _FatBpb(error,0,0,0,0,0,0,0,0,0,0,0,0,0,false)
 }
 
+// The boot sector is available before the first FAT sector when reading
+// a block device. Check dimensions first and reserved entries separately.
+fn _fat_markers(int bits, int table, int media, fn(int,int) -> int load_uint) -> int {
+    let marker = _fat_mask(bits);
+    if _fat_link(bits,table,0,load_uint) != ((marker & ~255) | media) { return 9; }
+    // The two high bits of the second FAT16/32 entry can be status flags.
+    let required = if bits == 12 { marker } else { marker >> 2 };
+    if (_fat_link(bits,table,1,load_uint) & required) < required - 7 { return 10; }
+    0
+}
+
 fn _fat_bpb(int n, fn(int,int) -> int load_uint) -> _FatBpb {
+    let b = _fat_geometry(n,load_uint);
+    if b.error != 0 { return b; }
+    let code = _fat_markers(b.bits,b.table,load_uint(21,1),load_uint);
+    if code != 0 { return _fat_error(code); }
+    b
+}
+
+fn _fat_geometry(int n, fn(int,int) -> int load_uint) -> _FatBpb {
     if n < 512 || load_uint(510,2) != 0xaa55 || (load_uint(0,1) != 0xe9 && load_uint(0,1) != 0xeb) {
         return _fat_error(1);
     }
@@ -72,11 +91,6 @@ fn _fat_bpb(int n, fn(int,int) -> int load_uint) -> _FatBpb {
         if !_fat_valid(bits,clusters,first) { return _fat_error(8); }
     } else if narrow == 0 || roots == 0 { return _fat_error(7); }
     let table = (reserved + active * blocks) * sector;
-    let marker = _fat_mask(bits);
-    if _fat_link(bits,table,0,load_uint) != ((marker & ~255) | media) { return _fat_error(9); }
-    // The two high bits of the second FAT16/32 entry can be status flags.
-    let required = if bits == 12 { marker } else { marker >> 2 };
-    if (_fat_link(bits,table,1,load_uint) & required) < required - 7 { return _fat_error(10); }
     _FatBpb(0,bits,sector,per_cluster,total,clusters,reserved,copies,blocks,first,roots,
         table,root * sector,start * sector,mirror)
 }
