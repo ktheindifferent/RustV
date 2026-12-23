@@ -242,6 +242,7 @@
 
 - The playground checks its 128 KiB output limit before copying each part of a regex replacement, including the unchanged suffix.
 
+- [Expression rendering](tests/contracts/compiler/expressions.rv) now checks that every operation reads earlier operands exactly once and contributes to the final result. Literal tests check separator placement and overflow across bases 2, 8, 10 and 16.
 - [Argument planning](tests/contracts/compiler/parameters.rv) rejects invalid or duplicate positions and checks missing arguments without allocating for an unverified parameter count. Closure rendering ignores stale hints when the number of inputs changes.
 - The type checker treats out-of-range callback inputs, incomplete type argument tables and invalid type links as unknown. Looking up the largest integer index no longer overflows. [Solver tests](tests/contracts/compiler/solver.rv) check truncated nested arguments, deferred callback types and the 64-conflict limit.
 

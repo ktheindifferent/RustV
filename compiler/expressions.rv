@@ -81,7 +81,23 @@ fn binary_pair(text lhs, Opcode op, text rhs) -> text {
 // repeatedly copies a growing left operand.
 fn binary_expression(list<text> values, list<BinaryStep> steps) -> text {
     let count = list_len(values);
-    let mut pending = [(count + list_len(steps) - 1, 0)];
+    if count == 0 { return ""; }
+    let last = count + list_len(steps) - 1;
+    // A surviving operation must belong to the result exactly once.
+    // Leaves removed by folding may remain unused. Check the whole
+    // plan before appending any operand or following a reference.
+    let mut used = [for i in 0..last { false }];
+    for i, step in steps {
+        let slot = count + i;
+        if step.left >= slot || step.right >= slot { return ""; }
+        if step.left == step.right || used[step.left] || used[step.right] { return ""; }
+        used[step.left] = true;
+        used[step.right] = true;
+    }
+    for slot in count..last {
+        if !used[slot] { return ""; }
+    }
+    let mut pending = [(last, 0)];
     let mut out = "";
     while let some((slot, phase)) = list_pop(pending) {
         if slot < count {

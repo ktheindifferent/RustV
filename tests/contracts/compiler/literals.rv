@@ -318,3 +318,63 @@ fn test_compiler_floating_literals() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_magnitude_separators() -> result<unit> {
+    trials(|n| {
+        for (prefix,digits) in [("",int_text(n)),("0b",f"{n:b}"),("0o",f"{n:o}"),("0x",f"{n:x}")] {
+            let padded = prefix+"0_"+digits;
+            let Magnitude::Number(value) = parse_magnitude(padded,n) else {
+                return err("leading zero separated from magnitude");
+            };
+            test.equal(value,n);
+            for invalid in [prefix+"_"+digits,padded+"_",prefix+"0__"+digits,padded+"_é"] {
+                let Magnitude::Invalid = parse_magnitude(invalid,n) else {
+                    return err("bad separator");
+                };
+            }
+        }
+        // The first rejected digit is one past the last allowable digit.
+        // Reading a smaller digit later cannot undo an earlier overflow.
+        let high = 1+n%10000;
+        let digit = 1+draw(n,0)%9;
+        let bound = high*10+digit-1;
+        let large = int_text(high)+"_"+int_text(digit)+"_0";
+        let Magnitude::Overflow = parse_magnitude(large,bound) else { return err("overflow lost"); };
+        let Magnitude::Invalid = parse_magnitude(large+"_",bound) else { return err("missing digit"); };
+        ok(())
+    })
+}
+
+fn test_compiler_float_boundaries() -> result<unit> {
+    trials(|n| {
+        let digits = int_text(n%1000);
+        for prefix in ["0b","0o","0x"] {
+            let data = encoding.bytes(prefix+digits+"ef32");
+            test.expect(!float_candidate(bytes.len(data),|i| data[i]),"integer prefix");
+        }
+        for suffix in ["f32","f64"] {
+            let data = encoding.bytes(digits+suffix);
+            let end = bytes.len(data);
+            for size in end-3..=end {
+                let slice = data[..size];
+                test.equal(float_candidate(size,|i| slice[i]),size == end);
+            }
+            test.equal(float_literal(suffix),err("invalid floating-point literal"));
+            test.equal(float_literal(digits+"_0.1_2_5"+suffix)?,int_text((n%1000)*10)+".125"+suffix);
+            for bad in ["_"+digits,digits+"_",digits+"__0",digits+"_e1",digits+"._0",digits+"e_2"] {
+                test.equal(float_literal(bad+suffix),err("invalid separator in floating-point literal"));
+            }
+            for tail in ["e","E-","e+"] {
+                test.equal(float_literal(digits+tail+suffix),err("missing exponent digits"));
+            }
+        }
+        let zeros = 4+draw(n,0)%25;
+        test.equal(float_spelling("0."+text.repeat("0",zeros)),"0.0");
+        let leading = int_text(1+n%9);
+        let power = 1+zeros;
+        let expected = leading+"e-"+int_text(power);
+        test.equal(float_spelling("0."+text.repeat("0",zeros)+leading),expected);
+        test.equal(float_literal(leading+"e-"+int_text(power)+"f64")?,expected+"f64");
+        ok(())
+    })
+}

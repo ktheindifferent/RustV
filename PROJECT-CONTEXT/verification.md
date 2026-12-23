@@ -425,6 +425,14 @@ token positions across shifted prefixes and truncated lists. In
 the 32-bit limit in `decimal_length`. A shift in parentheses inside the
 dimension must not close the array type.
 
+Run `python3 tools/contracts.py compiler.expressions compiler.operators compiler.syntax --seed 582010 --cases 1024`
+and `python3 tests/binary_expressions.py`. `binary_expression` returns
+empty text for invalid postorder plans. Reject forward references and
+repeated operands before rendering. Folding can leave unused leaves,
+but every remaining operation except the root must have one parent.
+Run `python3 tools/contracts.py compiler.literals compiler.interpolation compiler.tables --seed 522128 --cases 1024`
+for digit separators, suffix boundaries and decimal overflow.
+
 Run `python3 tools/contracts.py compiler.parameters compiler.callbacks compiler.calls --seed 6136177 --cases 1024`
 and the `named_arguments`, `default_arguments`, `closure_types` and
 `function_values` scripts under `tests/`. A missing slot is below the

@@ -370,8 +370,23 @@ fn pair(lhs: String, op: Op, rhs: String) -> String {
 #[cfg(not(rv_scanner))]
 fn emit(values: Vec<String>, program: Vec<Step>) -> String {
     use Op::*;
+    if values.is_empty() {
+        return String::new();
+    }
+    let last = values.len() + program.len() - 1;
+    let mut used = vec![false; last];
+    for (i, step) in program.iter().enumerate() {
+        for index in [step.p_left, step.p_right] {
+            if index >= (values.len() + i) as u64 || std::mem::replace(&mut used[index as usize], true) {
+                return String::new();
+            }
+        }
+    }
+    if used.iter().skip(values.len()).any(|&taken| !taken) {
+        return String::new();
+    }
     let mut code = String::new();
-    let mut pending = vec![(values.len() + program.len() - 1, 0)];
+    let mut pending = vec![(last, 0)];
     while let Some((slot, phase)) = pending.pop() {
         if let Some(input) = values.get(slot) {
             code.push_str(input);

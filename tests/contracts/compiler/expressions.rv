@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn test_compiler_operation_rules() -> result<unit> {
+    trials(|n| {
+        let left = "left"+int_text(n);
+        let right = "right"+int_text(draw(n,0));
+        let update = n%2 == 0;
+        let scalar = draw(n,1)%2 == 0;
+        for (op,level,mark,rule) in [
+            (Opcode::Store,0,"=",OperandRule::Same),
+            (Opcode::Or,1,"||",OperandRule::Logical),
+            (Opcode::And,2,"&&",OperandRule::Logical),
+            (Opcode::Equal,3,"==",OperandRule::Equality),
+            (Opcode::Unequal,3,"!=",OperandRule::Equality),
+            (Opcode::Less,3,"<",OperandRule::Ordering),
+            (Opcode::LessEqual,3,"<=",OperandRule::Ordering),
+            (Opcode::Greater,3,">",OperandRule::Ordering),
+            (Opcode::GreaterEqual,3,">=",OperandRule::Ordering),
+            (Opcode::Subtract,8,"-",OperandRule::Arithmetic),
+            (Opcode::Multiply,9,"*",OperandRule::Arithmetic),
+            (Opcode::Divide,9,"/",OperandRule::Arithmetic),
+            (Opcode::Remainder,9,"%",OperandRule::Arithmetic)] {
+            let expected = "("+left+" "+mark+" "+right+")";
+            test.equal(binary_operator(op),level);
+            test.equal(binary_pair(left,op,right),expected);
+            test.equal(binary_expression([right,left],[BinaryStep(op,1,0,0)]),expected);
+            for tag in [false,true] {
+                let plan = plan_operation(op,update,tag,scalar);
+                let want = if tag && level == 3 && (mark == "==" || mark == "!=") {
+                    OperandRule::Same
+                } else { rule };
+                test.equal((plan.rule,plan.snapshot),(want,update && !scalar));
+            }
+        }
+        for (op,rule) in [(Opcode::BitOr,OperandRule::Mask),(Opcode::BitAnd,OperandRule::Mask),
+                          (Opcode::BitXor,OperandRule::Mask),(Opcode::ShiftLeft,OperandRule::Shift),
+                          (Opcode::ShiftRight,OperandRule::Shift)] {
+            let plan = plan_operation(op,update,true,scalar);
+            test.equal((plan.rule,plan.snapshot),(rule,update && !scalar));
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_boolean_operands() -> result<unit> {
+    trials(|n| {
+        let a = n%2;
+        for b in [0,1] {
+            test.equal(fold_operation(Opcode::And,1,a,1,b),some(a*b));
+            test.equal(fold_operation(Opcode::Or,1,a,1,b),some(if a+b > 0 { 1 } else { 0 }));
+            test.equal(fold_operation(Opcode::Equal,1,a,1,b),some(if a == b { 1 } else { 0 }));
+            test.equal(fold_operation(Opcode::Unequal,1,a,1,b),some(if a != b { 1 } else { 0 }));
+        }
+        for width in [0,65,MAX_INT] {
+            test.expect(is_none(fold_operation(Opcode::Add,width,a,width,n)),"bad width");
+        }
+        for op in [Opcode::ShiftLeft,Opcode::ShiftRight] {
+            test.expect(is_none(fold_operation(op,1,a,64,n)),"boolean shift");
+            test.expect(is_none(fold_operation(op,8,a,32,n)),"shift count width");
+        }
+        for op in [Opcode::Store,Opcode::Subtract,Opcode::Less,Opcode::Multiply] {
+            test.expect(is_none(fold_operation(op,1,a,1,a)),"not a boolean operation");
+        }
+        let missing = "Option::None";
+        let item = "value"+int_text(n);
+        for (op,word,method) in [(Opcode::Equal,"true","is_none"),(Opcode::Unequal,"false","is_some")] {
+            test.equal(binary_pair(missing,op,missing),word);
+            let step = BinaryStep(op,0,1,0);
+            test.equal(binary_expression([missing,missing],[step]),word);
+            let code = "::core::option::Option::"+method+"(&("+item+"))";
+            for (x,y) in [(item,missing),(missing,item)] {
+                test.equal(binary_pair(x,op,y),code);
+                test.equal(binary_expression([x,y],[step]),code);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_expression_slots() -> result<unit> {
+    trials(|n| {
+        let name = "v"+int_text(n);
+        let leaves = [name,"b","c","d"];
+        let add = BinaryStep(Opcode::Add,0,1,0);
+        let mul = BinaryStep(Opcode::Multiply,2,3,0);
+        let root = BinaryStep(Opcode::Subtract,4,5,0);
+        test.equal(binary_expression([],[]),"");
+        test.equal(binary_expression([],[add]),"");
+        test.equal(binary_expression([name],[]),name);
+        test.equal(binary_expression(leaves,[add,mul,root]),"(RvAdd::rv_plus("+name+",b) - (c * d))");
+        // A fold may leave unused leaves. Surviving instructions must
+        // still form one tree rooted at the final operation.
+        let used = BinaryStep(Opcode::Subtract,4,3,0);
+        test.equal(binary_expression(leaves,[add,used]),"(RvAdd::rv_plus("+name+",b) - d)");
+        test.equal(binary_expression(leaves,[add,mul]),"");
+        for id in [5,6,7,MAX_INT] {
+            test.equal(binary_expression(leaves,[add,BinaryStep(Opcode::Or,id,2,n)]),"");
+            test.equal(binary_expression(leaves,[add,BinaryStep(Opcode::And,4,id,n)]),"");
+        }
+        // Neither a consumed leaf nor a computed value may be reused.
+        for (x,y) in [(1,4),(4,0),(4,4),(2,2)] {
+            test.equal(binary_expression(leaves,[add,BinaryStep(Opcode::Add,x,y,n)]),"");
+        }
+        let size = 1+draw(n,0)%20;
+        let mut steps = list<BinaryStep>();
+        let mut lhs = 0;
+        for i in 0..size {
+            push(steps,BinaryStep(Opcode::Subtract,lhs,i+1,0));
+            lhs = size+1+i;
+        }
+        let expected = text.repeat("(",size)+name+text.repeat(" - y)",size);
+        test.equal(binary_expression([name,..["y";size]],steps),expected);
+        let broken = n%size;
+        steps[broken] = BinaryStep(Opcode::Add,0,size+1+broken,0);
+        test.equal(binary_expression([name,..["y";size]],steps),"");
+        ok(())
+    })
+}
