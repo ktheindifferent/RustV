@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Regular expressions keep their Unicode 16 repertoire. The table layout
+// and Unicode data license are in tools/regex_tables.py and LICENSE.unicode.txt.
+use std text as utf8;
+
+type _Ranges = list<(int, int)>;
+
+fn _u16(bytes data, int at) -> int {
+    byte_at(data, at) | (byte_at(data, at + 1) << 8)
+}
+
+fn _u24(bytes data, int at) -> int {
+    _u16(data, at) | (byte_at(data, at + 2) << 16)
+}
+
+fn _u32(bytes data, int at) -> int {
+    _u16(data, at) | (_u16(data, at + 2) << 16)
+}
+
+fn _varint(bytes data, int at) -> (int, int) {
+    let lo = byte_at(data, at);
+    if lo < 128 { return (lo, at + 1); }
+    let mid = byte_at(data, at + 1);
+    let part = (lo & 127) | ((mid & 127) << 7);
+    if mid < 128 { return (part, at + 2); }
+    (part | (byte_at(data, at + 2) << 14), at + 3)
+}
+
+fn _ascii_word(int c) -> bool {
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+}
+
+// Word boundaries use the fixed-width table without expanding a class.
+fn _word_char(int c, bool unicode) -> bool {
+    if c < 128 { return _ascii_word(c); }
+    if !unicode || c > 0x10ffff { return false; }
+    let data = embed_bytes("unicode_regex.bin");
+    let offset = _u32(data, 4);
+    let mut lo = 0;
+    let mut hi = _u32(data, 8);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let pos = offset + 6 * mid;
+        if c < _u24(data, pos) { hi = mid; }
+        else if c > _u24(data, pos + 3) { lo = mid + 1; }
+        else { return true; }
+    }
+    false
+}
+
+// Match property identifiers loosely. The prefix on IsC is part of the
+// Unicode abbreviation, even though IsGreek and Greek are equivalent.
+fn _loose(text raw) -> text {
+    let n = utf8.byte_len(raw);
+    let skip = n >= 2 && (text_byte_at(raw, 0) | 32) == 105 && (text_byte_at(raw, 1) | 32) == 115;
+    let mut name = "";
+    let start = if skip { 2 } else { 0 };
+    for i in start..n {
+        let c = text_byte_at(raw, i);
+        if c >= 128 || c == 32 || c == 45 || c == 95 { continue; }
+        if c >= 65 && c <= 90 { text_push_codepoint(name, c + 32); }
+        else { text_push_codepoint(name, c); }
+    }
+    if skip && name == "c" { return "isc"; }
+    name
+}
+
+// Return the ordering of the key relative to a zero-terminated table name.
+fn _compare_name(bytes data, int at, text key) -> int {
+    let n = utf8.byte_len(key);
+    for i in 0..n {
+        let next = byte_at(data, at + i);
+        let ch = text_byte_at(key, i);
+        if next == 0 || ch > next { return 2; }
+        if ch < next { return 0; }
+    }
+    if byte_at(data, at + n) == 0 { 1 } else { 0 }
+}
+
+fn _property(text key) -> option<_Ranges> {
+    let data = embed_bytes("unicode_regex.bin");
+    let mut lo = 0;
+    let mut hi = _u32(data, 0);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let ptr = 20 + 10 * mid;
+        match _compare_name(data, _u32(data, ptr), key) {
+            0 { hi = mid; }
+            2 { lo = mid + 1; }
+            _ {
+                let mut out = list<(int, int)>();
+                let mut at = _u32(data, ptr + 4);
+                let mut base = 0;
+                for i in 0.._u16(data, ptr + 8) {
+                    let (gap, next) = _varint(data, at);
+                    let (width, end) = _varint(data, next);
+                    let start = base + gap;
+                    push(out, (start, start + width));
+                    at = end;
+                    base = start + width + 1;
+                }
+                return some(out);
+            }
+        }
+    }
+    none()
+}
+
+// Find only the folds whose sources lie in this span. A single source
+// can have several partners, for example K, k and the Kelvin sign.
+fn _partners(mut _Ranges out, int first, int last, bool unicode) -> _Ranges {
+    if !unicode {
+        if first <= 90 && last >= 65 {
+            push(out, (if first < 65 { 97 } else { first + 32 }, if last > 90 { 122 } else { last + 32 }));
+        }
+        if first <= 122 && last >= 97 {
+            push(out, (if first < 97 { 65 } else { first - 32 }, if last > 122 { 90 } else { last - 32 }));
+        }
+        return out;
+    }
+    let data = embed_bytes("unicode_regex.bin");
+    let offset = _u32(data, 12);
+    let count = _u32(data, 16);
+    let mut lo = 0;
+    let mut hi = count;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if _u24(data, offset + 6 * mid) < first { lo = mid + 1; }
+        else { hi = mid; }
+    }
+    while lo < count {
+        let at = offset + 6 * lo;
+        if _u24(data, at) > last { break; }
+        let target = _u24(data, at + 3);
+        push(out, (target, target));
+        lo += 1;
+    }
+    out
+}

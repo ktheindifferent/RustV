@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Nested brackets, ASCII classes and set algebra. The union within each
+// operand binds more tightly than &&, -- and ~~, which associate left.
+
+fn _ascii_class(list<int> chars, int start, int flags) -> result<option<(_Ranges, int)>> {
+    if _at(chars, start + 1) != 58 { return ok(none()); }
+    let negate = _at(chars, start + 2) == 94;
+    let mut at = start + if negate { 3 } else { 2 };
+    let mut name = "";
+    while at < list_len(chars) && chars[at] >= 97 && chars[at] <= 122 {
+        if at - start > 8 { return ok(none()); }
+        text_push_codepoint(name, chars[at]);
+        at += 1;
+    }
+    if _at(chars, at) != 58 || _at(chars, at + 1) != 93 { return ok(none()); }
+    let set = match name {
+        "alnum" { [(48, 57), (65, 90), (97, 122)] }
+        "alpha" { [(65, 90), (97, 122)] }
+        "ascii" { [(0, 127)] }
+        "blank" { [(9, 9), (32, 32)] }
+        "cntrl" { [(0, 31), (127, 127)] }
+        "digit" { [(48, 57)] }
+        "graph" { [(33, 126)] }
+        "lower" { [(97, 122)] }
+        "print" { [(32, 126)] }
+        "punct" { [(33, 47), (58, 64), (91, 96), (123, 126)] }
+        "space" { [(9, 13), (32, 32)] }
+        "upper" { [(65, 90)] }
+        "word" { [(48, 57), (65, 90), (95, 95), (97, 122)] }
+        "xdigit" { [(48, 57), (65, 70), (97, 102)] }
+        _ { return ok(none()); }
+    };
+    ok(some((_final_set(set, flags, negate, start)?, at + 2)))
+}
+
+fn _member(list<int> chars, int start, int flags) -> result<(_Token, int)> {
+    if start >= list_len(chars) { return err(_error(start, "unclosed character class")); }
+    let (token, end) = if chars[start] == 92 { _escape(chars, start, flags)? }
+        else { (_Token::Rune(chars[start], false), start + 1) };
+    match token {
+        _Token::Check(_) { return err(_error(start, "assertion in character class")); }
+        _Token::Rune(code, raw) {
+            if code >= 128 && !raw && flags & RX_UNICODE == 0 {
+                return err(_error(start, "Unicode not allowed here"));
+            }
+        }
+        _ { }
+    }
+    ok((token, end))
+}
+
+fn _span(list<int> chars, int start, int flags) -> result<(_Ranges, int)> {
+    let (token, end) = _member(chars, start, flags)?;
+    let dash = _spacing(chars, end, flags);
+    if _at(chars, dash) == 45 {
+        let next = _spacing(chars, dash + 1, flags);
+        let ch = _at(chars, next);
+        if ch != 45 && ch != 93 {
+            let (last, stop) = _member(chars, next, flags)?;
+            let _Token::Rune(a, _) = token else { return err(_error(start, "expected a literal range boundary")); };
+            let _Token::Rune(b, _) = last else { return err(_error(next, "expected a literal range boundary")); };
+            if b < a { return err(_error(start, "reversed character range")); }
+            return ok(([(a, b)], stop));
+        }
+    }
+    match token {
+        _Token::Rune(c, _) { ok(([(c, c)], end)) }
+        _Token::Set(set) { ok((set, end)) }
+        _ { err(_error(start, "invalid character class")) }
+    }
+}
+
+struct _Bracket(int start, bool negative, _Ranges left, int op, _Ranges right, int height, int prior);
+
+fn _open_bracket(list<int> chars, int start, int flags) -> (_Bracket, int) {
+    let mut at = _spacing(chars, start + 1, flags);
+    let negative = _at(chars, at) == 94;
+    if negative { at = _spacing(chars, at + 1, flags); }
+    let mut set = list<(int, int)>();
+    // A leading ] or a run of initial - characters are literals.
+    if _at(chars, at) == 93 {
+        push(set, (93, 93));
+        at = _spacing(chars, at + 1, flags);
+    } else if _at(chars, at) == 45 {
+        push(set, (45, 45));
+        while _at(chars, at) == 45 { at = _spacing(chars, at + 1, flags); }
+    }
+    (_Bracket(start, negative, list<(int, int)>(), 0, set, 1, 0), at)
+}
+
+fn _operand(_Bracket bracket, int flags) -> _Ranges {
+    let mut right = _compact(bracket.right);
+    if flags & RX_FOLD != 0 { right = _case_union(right, flags & RX_UNICODE != 0); }
+    if bracket.op == 0 { return right; }
+    _combine(bracket.left, right, bracket.op)
+}
+
+// An explicit stack bounds nesting independently of the machine stack.
+// Charge expanded sets as we go, so repeated large properties are bounded
+// even when a later intersection leaves a tiny result.
+fn _bracket(list<int> chars, int start, int flags, mut int budget) -> result<(_Ranges, int, int)> {
+    let mut stack = list<_Bracket>();
+    let (initial, first) = _open_bracket(chars, start, flags);
+    let mut item = initial;
+    let mut at = first;
+    while at < list_len(chars) {
+        if budget == 0 { return err(_error(start, "character class too large")); }
+        let c = chars[at];
+        let closing = c == 93;
+        if closing || ((c == 38 || c == 45 || c == 126) && _at(chars, at + 1) == c) {
+            let mut height = item.height;
+            if item.prior > 0 {
+                if height < item.prior { height = item.prior; }
+                height += 1;
+            }
+            if height + list_len(stack) > 250 { return err(_error(at, "character class nesting limit exceeded")); }
+            let result = _operand(item, flags);
+            let cost = list_len(result) + 1;
+            if cost > budget { return err(_error(start, "character class too large")); }
+            budget -= cost;
+            if closing {
+                let set = _final_set(result, flags & ~RX_FOLD, item.negative, item.start)?;
+                let some(parent) = list_pop(stack) else { return ok((set, at + 1, height)); };
+                item = parent;
+                if item.height <= height { item.height = height + 1; }
+                list_extend(item.right, set);
+                at = _spacing(chars, at + 1, flags);
+            } else {
+                item = _Bracket(item.start, item.negative, result, c, list<(int, int)>(), 1, height);
+                at = _spacing(chars, at + 2, flags);
+            }
+        } else if c == 91 {
+            if let some((set, next)) = _ascii_class(chars, at, flags)? {
+                list_extend(item.right, set);
+                at = _spacing(chars, next, flags);
+            } else {
+                if list_len(stack) >= 249 { return err(_error(at, "character class nesting limit exceeded")); }
+                let (nested, next) = _open_bracket(chars, at, flags);
+                push(stack, item);
+                item = nested;
+                at = next;
+            }
+            budget -= 1;
+        } else {
+            let (set, next) = _span(chars, at, flags)?;
+            let cost = list_len(set) + 1;
+            if cost > budget { return err(_error(at, "character class too large")); }
+            budget -= cost;
+            list_extend(item.right, set);
+            at = _spacing(chars, next, flags);
+        }
+    }
+    err(_error(item.start, "unclosed character class"))
+}

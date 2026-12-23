@@ -289,8 +289,11 @@ build/unicode_text.rs: $(UNICODE_SOURCES) $(UNICODE_TABLES) build/rustv0 Makefil
 build/json_path.rs: core/json_path.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $<)
 
-REGEX_TEMPLATE_SOURCES := core/regex_template.rv core/utf8_decode.rv
-build/regex_template.rs: $(REGEX_TEMPLATE_SOURCES) build/rustv0 Makefile
+REGEX_TEMPLATE_SOURCES := core/byte_search.rv core/utf8_decode.rv core/regex_template.rv \
+    core/regex_unicode.rv core/regex_ranges.rv core/regex_escape.rv core/regex_class.rv \
+    core/regex_groups.rv core/regex_parse.rv core/regex_program.rv core/regex_assert.rv \
+    core/regex_search.rv core/regex_filter.rv core/regex_runs.rv core/regex_api.rv core/regex_rewrite.rv
+build/regex_template.rs: $(REGEX_TEMPLATE_SOURCES) core/unicode_regex.bin build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(REGEX_TEMPLATE_SOURCES))
 
 CSV_SOURCES := core/csv.rv core/csv_columns.rv core/csv_cursor.rv core/decimal.rv core/decimal_shortest.rv core/csv_float.rv core/csv_input.rv core/csv_output.rv

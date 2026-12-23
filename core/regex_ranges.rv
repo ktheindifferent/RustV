@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Inclusive ranges are sorted and disjoint after every set operation.
+
+fn _compact(mut _Ranges ranges) -> _Ranges {
+    if list_len(ranges) < 2 { return ranges; }
+    list_sort_unstable(ranges);
+    let mut kept = 0;
+    for i in 1..list_len(ranges) {
+        let (start, end) = ranges[i];
+        let (left, right) = ranges[kept];
+        if right + 1 < start {
+            kept += 1;
+            ranges[kept] = (start, end);
+        } else if end > right {
+            ranges[kept] = (left, end);
+        }
+    }
+    list_truncate(ranges, kept + 1);
+    ranges
+}
+
+fn _in_class(_Ranges ranges, int code) -> bool {
+    let mut lo = 0;
+    let mut hi = list_len(ranges);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let (start, end) = ranges[mid];
+        if code < start { hi = mid; }
+        else if code > end { lo = mid + 1; }
+        else { return true; }
+    }
+    false
+}
+
+fn _case_union(mut _Ranges ranges, bool unicode) -> _Ranges {
+    let mut extra = list<(int, int)>();
+    for (start, end) in ranges {
+        extra = _partners(extra, start, end, unicode);
+    }
+    list_extend(ranges, extra);
+    _compact(ranges)
+}
+
+fn _minus(_Ranges left, _Ranges right) -> _Ranges {
+    let mut out = list<(int, int)>();
+    let mut i = 0;
+    for (first, end) in left {
+        let mut start = first;
+        while i < list_len(right) {
+            let (a, b) = right[i];
+            if a > end { break; }
+            if a > start { push(out, (start, a - 1)); }
+            if b + 1 > start { start = b + 1; }
+            if b > end { break; }
+            i += 1;
+        }
+        if start <= end { push(out, (start, end)); }
+    }
+    out
+}
+
+fn _invert(_Ranges ranges, bool unicode) -> _Ranges {
+    if unicode { return _minus([(0, 0xd7ff), (0xe000, 0x10ffff)], ranges); }
+    _minus([(0, 255)], ranges)
+}
+
+fn _combine(_Ranges left, _Ranges right, int operator) -> _Ranges {
+    if operator == 45 { return _minus(left, right); }
+    if operator == 38 { return _minus(left, _minus(left, right)); }
+    let mut out = _minus(left, right);
+    list_extend(out, _minus(right, left));
+    _compact(out)
+}

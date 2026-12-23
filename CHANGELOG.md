@@ -125,7 +125,7 @@
 
 - Native and compiled web programs use RustV for [JSON Pointer escaping and validation](docs/api/json.md#read-and-change-a-nested-value), [inclusive number checks and fixed-point output](docs/api/json.md#check-a-measurement). Reading, replacing and removing typed fields share one pointer parser. RustV now formats paths, types and positions in decoding errors. The [JSON contracts](tests/contracts/stdlib/json.rv) check escaped field names, byte columns, array bounds and the original value after a replacement. Rust hosts that import `serde_path_to_error` directly should declare it in Cargo.
 
-- [Regular expressions](docs/api/regex.md#use-captures-in-a-replacement) now share RustV literal escaping and capture syntax across text, byte buffers and streamed records. A stream parses the replacement once and resets the limit for each record.
+- [Regular expressions](docs/api/regex.md#capture-a-field-and-its-position) now compile, search and expand captures in RustV on native and browser targets. The playground also supports `regex.replace_bytes`. Streamed replacements still reset the limit for each record. Pattern diagnostics and compiled size estimates have changed. Rust hosts using `regex` directly should declare their own dependency and use the SDK functions for opaque RustV patterns.
 
 - Later compiler stages and the formatter use RustV to find quoted strings inside interpolation fields. An explicit stack keeps the existing nesting limit and preserves byte offsets for diagnostics, including fields with escaped quotes. RustV now emits [interpolated text](docs/language.md#put-values-into-text) into a single compiler buffer. Percentage fields still count the percent sign in the width and evaluate the value once.
 

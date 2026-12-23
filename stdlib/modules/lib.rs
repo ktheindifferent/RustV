@@ -87,45 +87,6 @@ mod replace;
 pub mod regex {
     pub use super::regex_text::rv_escape;
     pub use super::replace::*;
-    use super::{Arc, RvList};
-
-    pub type Pattern = Arc<::regex::Regex>;
-
-    #[derive(Clone)]
-    pub struct Match {
-        pub p_text: String,
-        pub p_start: u64,
-        pub p_end: u64,
-    }
-
-    pub async fn rv_compile(pattern: String) -> Result<Pattern, String> {
-        ::regex::Regex::new(&pattern)
-            .map(Arc::new)
-            .map_err(|e| e.to_string())
-    }
-
-    pub async fn rv_is_match(pattern: Pattern, text: String) -> bool {
-        pattern.is_match(&text)
-    }
-
-    pub async fn rv_find(pattern: Pattern, text: String) -> Option<String> {
-        pattern.find(&text).map(|m| m.as_str().to_owned())
-    }
-
-    pub async fn rv_find_all(pattern: Pattern, text: String) -> RvList<Match> {
-        let matches = pattern.find_iter(&text).map(|m| Match {
-            p_text: m.as_str().to_owned(),
-            p_start: m.start() as u64,
-            p_end: m.end() as u64,
-        });
-        RvList::new(matches.collect())
-    }
-
-    pub async fn rv_captures(pattern: Pattern, text: String) -> Option<RvList<Option<String>>> {
-        let groups = pattern.captures(&text)?;
-        let values = groups.iter().map(|m| m.map(|s| s.as_str().to_owned()));
-        Some(RvList::new(values.collect()))
-    }
 }
 
 #[cfg(feature = "full")]

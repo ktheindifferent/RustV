@@ -427,6 +427,7 @@ function sdkBindings(vm, def) {
     fallible("csv.align_tabs", "bytes int int", fromHex);
     fallible("regex.compile_bytes", "text bool bool bool", handle("regex.BytePattern"));
     bind("regex.matches_bytes", "regex.BytePattern bytes");
+    bind("regex.replace_bytes", "regex.BytePattern bytes bytes int bool", fromHex);
     bind("regex.escape", "text");
     fallible("regex.compile", "text", handle("regex.Pattern"));
     bind("regex.is_match", "regex.Pattern text");

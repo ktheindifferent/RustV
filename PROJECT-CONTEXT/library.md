@@ -868,21 +868,32 @@ The native, compiled web and playground paths share `stdlib/modules/raster_filte
 
 `stdlib/modules/crypto.rs` calls the AWS-LC provider already used by native TLS. `crypto.seal` asks the provider to generate the nonce. The ciphertext with its appended tag works with `crypto.open` and the existing `encoding.open_aes256_gcm` spelling. `python3 tests/crypto.py` runs fixed independent test inputs on each compiler stage and optionally checks fresh output with the Python `cryptography` package. Keep secrets out of examples, logs and fixtures.
 
-## Replacement templates
+## Regular expressions
 
-`core/regex_template.rv` records byte ranges in the original replacement.
-Keep a shared closing brace and the end of the last malformed UTF-8
-sequence so repeated invalid `${` prefixes take linear work. A later
-reference can still be valid. Unbraced names consume ASCII letters,
-digits and underscores. Braces allow Unicode names.
+`core/regex_parse.rv` builds a bounded syntax tree. `regex_program.rv`
+emits an ordered Thompson program. The first path reaching an instruction
+at a given byte has priority. `regex_search.rv` delays multibyte transitions
+so Unicode and byte alternatives compete in order. A nullable star enters
+as an optional plus to preserve empty captures. `regex_filter.rv` reuses
+the two-way byte search and rejects only impossible starts. `regex_runs.rv`
+handles one repeated character class. Text offsets count UTF-8 bytes.
 
-`stdlib/modules/regex_text.rs` borrows the original text or bytes for
-each literal range and looks up captures in the host matcher. Construct
-the plan once per stream in `stdlib/modules/replace.rs`. Reset the count
-for each record. The playground bridge checks its byte budget before
-copying each span, including the suffix. Run `build/rustv1 run tests/regex_time.rv`,
-`python3 tests/streams.py` and `echo "[]" | node tests/docs_worker.cjs`
-after rebuilding the playground.
+`tools/regex_tables.py` reads the pinned Unicode 16 archive to preserve
+the existing regex repertoire independently of the text library. Check
+the compact names, ranges, word and folding data with
+`python3 tools/regex_tables.py UCD.zip`. The SDK embeds
+`core/unicode_regex.bin` and works offline.
+
+`regex_template.rv` remembers the closing brace and the last malformed
+UTF-8 sequence so repeated invalid `${` prefixes take linear work.
+`regex_rewrite.rv` binds names once per stream, resets the limit for each
+record and checks the browser byte budget before copying each span.
+`regex_text.rs` adapts text storage. `replace.rs` owns blocking I/O.
+Preserve its reader and writer locks across the stream.
+
+Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/regex.rv`,
+`build/rustv1 run tests/regex_time.rv`, `python3 tests/streams.py` and
+`echo "[]" | node tests/docs_worker.cjs` after rebuilding the playground.
 
 ## Networking
 

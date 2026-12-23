@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The byte engine distinguishes the start and end of the haystack from
+// an invalid UTF-8 neighbor. The latter disallows a negative Unicode
+// boundary on that side, including inside a multibyte scalar.
+const RX_INVALID = 0x110000;
+const RX_OUTSIDE = 0x110001;
+
+fn _left(bytes data, int at, bool unicode) -> int {
+    if at == 0 { return RX_OUTSIDE; }
+    let last = byte_at(data, at - 1);
+    if !unicode || last < 128 { return last; }
+    let mut start = at - 1;
+    while start != 0 && at - start < 4 && byte_at(data, start) & 192 == 128 { start -= 1; }
+    let (value, end) = _utf8_point(data, start, at);
+    if let some(code) = value {
+        if end == at { return code; }
+    }
+    RX_INVALID
+}
+
+fn _check(bytes data, int size, int at, int current, int point, int kind, int flags) -> bool {
+    if kind == RX_START { return at == 0; }
+    if kind == RX_END { return at == size; }
+    let lines = flags & RX_MULTI != 0;
+    let crlf = flags & RX_CRLF != 0;
+    if kind == RX_BOL {
+        if at == 0 { return true; }
+        if !lines { return false; }
+        let prev = byte_at(data, at - 1);
+        return prev == 10 || (crlf && prev == 13 && current != 10);
+    }
+    if kind == RX_EOL {
+        if at == size { return true; }
+        if !lines { return false; }
+        if !crlf { return current == 10; }
+        return current == 13 || (current == 10 && (at == 0 || byte_at(data, at - 1) != 13));
+    }
+    let unicode = flags & RX_UNICODE != 0;
+    let before = _left(data, at, unicode);
+    let after = if unicode { point } else { current };
+    let a = _word_char(before, unicode);
+    let b = _word_char(after, unicode);
+    if kind == RX_BOUND { return a != b; }
+    if kind == RX_INSIDE { return before != RX_INVALID && after != RX_INVALID && a == b; }
+    if kind == RX_LEFT { return !a && b; }
+    if kind == RX_RIGHT { return a && !b; }
+    if kind == RX_LEFT_HALF { return before != RX_INVALID && !a; }
+    after != RX_INVALID && !b
+}

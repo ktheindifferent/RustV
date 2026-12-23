@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Bind capture names once per replacement. Literals keep their original
+// bytes, including invalid UTF-8 in binary replacements.
+use std bytes as buf;
+
+enum _Part { Literal(bytes), Group(int) }
+struct _Template(list<_Part> pieces, bool captures);
+
+fn _template(_Program program, bytes data, bool literal) -> _Template {
+    if literal || !buf.contains(data, 36) { return _Template([_Part::Literal(data)], false); }
+    let mut parts = list<_Part>();
+    let mut groups = false;
+    for token in replacement(data, buf.len(data)) {
+        let index = match token {
+            Piece::Literal(a, b) {
+                push(parts, _Part::Literal(data[a..b]));
+                continue;
+            }
+            Piece::Name(a, b) {
+                let name = buf.utf8_lossy(data[a..b]);
+                option_unwrap_or(map_get(program.names, name), ~0)
+            }
+            Piece::Group(i) { i }
+        };
+        if index >= program.groups { continue; }
+        if index > 0 { groups = true; }
+        push(parts, _Part::Group(index));
+    }
+    _Template(parts, groups)
+}
+
+// Flush small pieces in batches to keep memory bounded on dense matches.
+// A zero match limit means replace every occurrence. The browser supplies
+// a separate byte budget, checked before materializing each piece.
+fn _rewrite(_Program program, bytes input, _Template plan, int limit, int budget) -> option<bytes> {
+    let size = buf.len(input);
+    let mut parts = list<bytes>();
+    let mut blocks = list<bytes>();
+    let mut count = 0;
+    let mut length = 0;
+    let mut copied = 0;
+    let mut previous = ~0;
+    while limit == 0 || count < limit {
+        let some(hit) = _next(program, input, size, previous, plan.captures) else { break; };
+        for i in 0..(1 + list_len(plan.pieces)) {
+            let (data, start, end) = if i == 0 { (input, copied, hit.start) }
+            else {
+                match plan.pieces[i - 1] {
+                    _Part::Literal(value) { (value, 0, buf.len(value)) }
+                    _Part::Group(index) {
+                        let some((a, b)) = _capture(hit, index) else { continue; };
+                        (input, a, b)
+                    }
+                }
+            };
+            if start == end { continue; }
+            if end - start > budget - length { return none(); }
+            length += end - start;
+            if start == 0 && end == buf.len(data) { push(parts, data); }
+            else { push(parts, data[start..end]); }
+            if list_len(parts) == 512 {
+                push(blocks, buf.join(parts, b""));
+                parts = list<bytes>();
+            }
+        }
+        copied = hit.end;
+        previous = hit.end;
+        count += 1;
+    }
+    if size - copied > budget - length { return none(); }
+    if count == 0 { return some(input); }
+    if copied < size { push(parts, input[copied..size]); }
+    if list_len(blocks) == 0 { return some(buf.join(parts, b"")); }
+    if list_len(parts) > 0 { push(blocks, buf.join(parts, b"")); }
+    some(buf.join(blocks, b""))
+}
+
+fn _replace_text(Pattern pattern, text input, text replacement, int limit, bool literal, int budget) -> option<text> {
+    let plan = _template(pattern.engine, text_data(replacement), literal);
+    let data = _rewrite(pattern.engine, text_data(input), plan, limit, budget)?;
+    some(buf.utf8_lossy(data))
+}
+
+fn replace(Pattern pattern, text input, text replacement, int limit, bool literal) -> text {
+    option_unwrap_or(_replace_text(pattern, input, replacement, limit, literal, ~0), "")
+}
+
+fn replace_bytes(BytePattern pattern, bytes input, bytes replacement, int limit, bool literal) -> bytes {
+    let plan = _template(pattern.engine, replacement, literal);
+    option_unwrap_or(_rewrite(pattern.engine, input, plan, limit, ~0), b"")
+}

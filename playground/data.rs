@@ -138,17 +138,21 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
             )?;
             Ok(json!(wire_hex(output)))
         }
-        "regex.compile_bytes" => save(Object::BytePattern(
-            regex::bytes::RegexBuilder::new(string(a)?)
-                .case_insensitive(flag(b)?)
-                .multi_line(flag(c)?)
-                .dot_matches_new_line(flag(d)?)
-                .size_limit(2 << 20)
-                .dfa_size_limit(512 << 10)
-                .build()
-                .map_err(|e| e.to_string())?,
-        )),
-        "regex.matches_bytes" => Ok(json!(handle!(a, BytePattern).is_match(&bytes(b)?))),
+        "regex.compile_bytes" => save(Object::BytePattern(regex::rv__binary(
+            text(a)?,
+            flag(b)?,
+            flag(c)?,
+            flag(d)?,
+            2 << 20,
+        )?)),
+        "regex.matches_bytes" => Ok(json!(regex::rv_matches_bytes(handle!(a, BytePattern), bytes(b)?))),
+        "regex.replace_bytes" => {
+            let program = handle!(a, BytePattern).p_engine;
+            let plan = regex::rv__template(program.clone(), bytes(c)?, flag(&v[5])?);
+            let output = regex::rv__rewrite(program, bytes(b)?, plan, number(d)?, MAX_TEXT as u64)
+                .ok_or("regex output exceeds the playground limit")?;
+            Ok(json!(wire_hex(output)))
+        }
         _ => Err("unknown SDK data operation".into()),
     }
 }

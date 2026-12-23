@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A frontier holds the still viable paths in leftmost-first order.
+// At a given byte the first path to an instruction wins, even if its
+// capture history differs. A split cannot cause recursive backtracking.
+struct _Hit(int start, int end, list<int> slots);
+struct _Path(int pc, int skip, int start, list<int> slots);
+
+fn _point(bytes data, int size, int at, int current) -> (int, int) {
+    if at == size { return (RX_OUTSIDE, 1); }
+    if current < 128 { return (current, 1); }
+    let (point, end) = _utf8_point(data, at, size);
+    if let some(c) = point { return (c, end - at); }
+    (RX_INVALID, 1)
+}
+
+fn _search(_Program program, bytes data, int size, mut int at, bool capture, bool any) -> option<_Hit> {
+    if at > size { return none(); }
+    if !program.binary {
+        while at < size && byte_at(data, at) & 192 == 128 { at += 1; }
+    }
+    let length = program.filter.plan.width;
+    if length > 0 {
+        let start = _locate(program.filter, data, size, at)?;
+        if program.filter.exact && (!capture || program.groups == 1) {
+            return some(_Hit(start, start + length, list<int>()));
+        }
+        if program.filter.prefix { at = start; }
+    }
+    if let some(plan) = program.run { return _run_search(plan, data, size, at, any); }
+    if let some(lead) = program.lead { at = _candidate(lead, data, size, at)?; }
+    let mut seen = list<int>();
+    for i in 0..list_len(program.code) { push(seen, ~0); }
+    let mut blank = list<int>();
+    if capture && program.groups > 1 {
+        for i in 0..(2 * program.groups) { push(blank, ~0); }
+    }
+    let mut active = list<_Path>();
+    let mut next = list<_Path>();
+    let mut found = false;
+    let mut best = _Hit(0, 0, blank);
+    while at <= size {
+        let current = byte_at(data, at);
+        let (point, width) = _point(data, size, at, current);
+        if !found && (program.binary || current & 192 != 128) {
+            push(active, _Path(program.entry, 0, at, blank));
+        }
+        list_reverse(active);
+        while let some(item) = list_pop(active) {
+            let mut path = item;
+            // Byte and scalar transitions can occur in the same expression.
+            // Delay a wider transition without changing its priority.
+            if path.skip != 0 {
+                path.skip -= 1;
+                push(next, path);
+                continue;
+            }
+            loop {
+                if seen[path.pc] == at { break; }
+                seen[path.pc] = at;
+                match program.code[path.pc] {
+                    _Inst::Accept {
+                        best = _Hit(path.start, at, path.slots);
+                        if any { return some(best); }
+                        found = true;
+                        // Only higher-priority paths already queued for a
+                        // future byte can still improve this match.
+                        list_truncate(active, 0);
+                        break;
+                    }
+                    _Inst::Split(first, second) {
+                        push(active, _Path(second, 0, path.start, path.slots));
+                        path.pc = first;
+                    }
+                    _Inst::Check(kind, flags, target) {
+                        if !_check(data, size, at, current, point, kind, flags) { break; }
+                        path.pc = target;
+                    }
+                    _Inst::Save(slot, target) {
+                        if capture { path.slots[slot] = at; }
+                        path.pc = target;
+                    }
+                    _Inst::Rune(c, target) {
+                        if c == point { push(next, _Path(target, width - 1, path.start, path.slots)); }
+                        break;
+                    }
+                    _Inst::Class(set, unicode, target) {
+                        if _in_class(set, if unicode { point } else { current }) {
+                            let delay = if unicode { width - 1 } else { 0 };
+                            push(next, _Path(target, delay, path.start, path.slots));
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        if found && list_len(next) == 0 { break; }
+        let old = active;
+        active = next;
+        next = old;
+        at += 1;
+    }
+    if found { some(best) } else { none() }
+}
+
+// Empty matches may occur at the start and end of a string, but do not
+// report a second match at the end of the previous match.
+fn _next(_Program program, bytes data, int size, int previous, bool capture) -> option<_Hit> {
+    let from = if previous == ~0 { 0 } else { previous };
+    let some(hit) = _search(program, data, size, from, capture, false) else { return none(); };
+    if previous != hit.end { return some(hit); }
+    if previous >= size { return none(); }
+    _search(program, data, size, previous + 1, capture, false)
+}

@@ -98,7 +98,10 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("json_path", [ROOT / "core/json_path.rv"], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
     csv_sources = ("csv", "csv_columns", "csv_cursor", "decimal", "decimal_shortest", "csv_float", "csv_input", "csv_output")
-    translate("regex_template", [ROOT / "core/regex_template.rv", ROOT / "core/utf8_decode.rv"], "emit-sync", "--inline")
+    regex = ["byte_search", "utf8_decode", "regex_template", "regex_unicode", "regex_ranges", "regex_escape",
+             "regex_class", "regex_groups", "regex_parse", "regex_program", "regex_assert", "regex_search",
+             "regex_filter", "regex_runs", "regex_api", "regex_rewrite"]
+    translate("regex_template", [ROOT / "core" / (name + ".rv") for name in regex], "emit-sync", "--inline")
     translate("csv", [ROOT / f"core/{name}.rv" for name in csv_sources], "emit-sync", "--inline")
     digests = ("digest_blocks", "sha1", "sha1_api", "uuid_digest", "sha256", "sha256_api")
     translate("digests", [ROOT / "core" / (name + ".rv") for name in digests], "emit-sync")

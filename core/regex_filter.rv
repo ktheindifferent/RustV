@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A literal present on every path can rule out a haystack with a single
+// two-way search. Prefixes also give a lower bound for the start of a
+// match. Only an entirely literal pattern can bypass the machine.
+use std text as utf8;
+
+struct _Filter(list<int> bytes, _Pattern plan, bool prefix, bool exact);
+
+fn _filter(_Tree tree) -> _Filter {
+    let mut work = [~0, tree.root];
+    let mut run = list<int>();
+    let mut best = list<int>();
+    let mut first = true;
+    let mut prefix = false;
+    let mut exact = true;
+    while let some(id) = list_pop(work) {
+        if id == ~0 {
+            if list_len(run) > list_len(best) {
+                best = run;
+                prefix = first;
+            }
+            run = list<int>();
+            first = false;
+            continue;
+        }
+        match tree.nodes[id].expr {
+            _Expr::Rune(code) {
+                if code < 128 { push(run, code); }
+                else {
+                    let mut ch = "";
+                    text_push_codepoint(ch, code);
+                    for i in 0..utf8.byte_len(ch) { push(run, text_byte_at(ch, i)); }
+                }
+            }
+            _Expr::Class(set, unicode) {
+                if !unicode && list_len(set) == 1 && set[0].0 == set[0].1 { push(run, set[0].0); }
+                else { exact = false; push(work, ~0); }
+            }
+            _Expr::Empty { }
+            _Expr::Check(_, _) { exact = false; }
+            _Expr::Capture(_, child) { push(work, child); }
+            _Expr::Chain(items) {
+                let mut n = list_len(items);
+                while n > 0 {
+                    n -= 1;
+                    push(work, items[n]);
+                }
+            }
+            _Expr::Choice(_) { exact = false; push(work, ~0); }
+            _Expr::Repeat(child, low, high, _) {
+                // Only the first required iteration is guaranteed adjacent
+                // to the preceding run. Never expand a counted repetition.
+                if high != 1 || low != 1 { exact = false; push(work, ~0); }
+                if low > 0 { push(work, child); }
+            }
+        }
+    }
+    let plan = _prepare(list_len(best), |i| best[i]);
+    _Filter(best, plan, prefix, exact)
+}
+
+fn _locate(_Filter filter, bytes data, int size, int start) -> option<int> {
+    let hit = _scan(filter.plan, size - start, |i| byte_at(data, start + i),
+        |i| _word(start + i, |j| byte_at(data, j)), |i| filter.bytes[i])?;
+    some(start + hit)
+}
+
+// Track possible ASCII bytes in the first few positions of short
+// programs. Unioning alternatives and ignoring assertions can only add
+// candidates. Stop at the shortest accepting path. On non-ASCII input
+// the main matcher resumes early enough to check every partial prefix.
+struct _Lead(list<int> masks, int width, int last);
+
+fn _leading(list<_Inst> code, int entry) -> _Lead {
+    let mut masks = [0; 129];
+    let mut layer = [entry];
+    let mut seen = [0; list_len(code)];
+    let mut width = 0;
+    let mut bit = 1;
+    while width < 8 && list_len(layer) > 0 {
+        let mut next = list<int>();
+        while let some(pc) = list_pop(layer) {
+            if seen[pc] == bit { continue; }
+            seen[pc] = bit;
+            match code[pc] {
+                _Inst::Accept { return _Lead(masks, width, bit >> 1); }
+                _Inst::Check(_, _, target) | _Inst::Save(_, target) { push(layer, target); }
+                _Inst::Split(a, b) { push(layer, a); push(layer, b); }
+                _Inst::Rune(c, target) {
+                    if c < 128 { masks[c] |= bit; } else { masks[128] |= bit; }
+                    push(next, target);
+                }
+                _Inst::Class(set, _, target) {
+                    if list_len(set) > 0 && set[list_len(set) - 1].1 >= 128 { masks[128] |= bit; }
+                    for (a, b) in set {
+                        if a >= 128 { break; }
+                        let stop = if b < 128 { b + 1 } else { 128 };
+                        for i in a..stop { masks[i] |= bit; }
+                    }
+                    push(next, target);
+                }
+            }
+        }
+        layer = next;
+        width += 1;
+        bit = bit << 1;
+    }
+    _Lead(masks, width, bit >> 1)
+}
+
+fn _candidate(_Lead lead, bytes data, int size, int start) -> option<int> {
+    if lead.width == 0 { return some(start); }
+    let mut partial = 0;
+    for i in start..size {
+        let c = byte_at(data, i);
+        if c >= 128 {
+            if ((partial << 1) | 1) & lead.masks[128] == 0 {
+                partial = 0;
+                continue;
+            }
+            if i + 1 - start <= lead.width { return some(start); }
+            return some(i + 1 - lead.width);
+        }
+        partial = ((partial << 1) | 1) & lead.masks[c];
+        if partial & lead.last != 0 { return some(i + 1 - lead.width); }
+    }
+    none()
+}

@@ -58,6 +58,10 @@ with tempfile.TemporaryDirectory() as td:
         vendor_sdk.graphics_pins(temp_lock)
     # Every platform uses the RustV watcher, including the fallback.
     assert "notify" not in {p["name"] for p in vendor_sdk.packages(ROOT / "stdlib")}
+    # Native build tooling and tree-sitter still use regex transitively.
+    assert "regex" not in {name for name, _, _ in listed}
+    assert not {"regex", "regex-automata", "regex-syntax", "aho-corasick"} & {
+        p["name"] for p in vendor_sdk.packages(ROOT / "playground")}
     # Cargo tooling still uses TOML. The native SDK only has an older
     # transitive reader and the browser resolves no TOML packages.
     assert {"toml", "toml_edit"}.isdisjoint(name for name, _, _ in listed)

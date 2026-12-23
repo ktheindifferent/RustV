@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A single quantified character class needs no parallel paths. Keep an
+// ASCII mask for the common case and use the same ranges for wider input.
+struct _Run(_Ranges set, int low, int high, bool greedy, bool unicode, int lower, int upper);
+
+fn _run_plan(_Tree tree) -> option<_Run> {
+    let mut low = 1;
+    let mut high = 1;
+    let mut greedy = true;
+    let mut id = tree.root;
+    if let _Expr::Repeat(child, least, most, prefer) = tree.nodes[id].expr {
+        id = child;
+        low = least;
+        high = most;
+        greedy = prefer;
+    }
+    let (set, unicode) = match tree.nodes[id].expr {
+        _Expr::Class(ranges, scalar) { (ranges, scalar) }
+        _Expr::Rune(c) { ([(c, c)], true) }
+        _ { return none(); }
+    };
+    let mut lower = 0;
+    let mut upper = 0;
+    for (a, b) in set {
+        if a >= 128 { break; }
+        let end = if b < 128 { b + 1 } else { 128 };
+        for i in a..end {
+            if i < 64 { lower |= 1 << i; }
+            else { upper |= 1 << (i - 64); }
+        }
+    }
+    some(_Run(set, low, high, greedy, unicode, lower, upper))
+}
+
+fn _run_search(_Run plan, bytes data, int size, mut int at, bool any) -> option<_Hit> {
+    let mut first = at;
+    let mut count = 0;
+    if plan.low == 0 && (!plan.greedy || any) { return some(_Hit(at, at, list<int>())); }
+    while at < size {
+        let byte = byte_at(data, at);
+        let mut width = 1;
+        let mut member = false;
+        if byte < 64 { member = plan.lower & (1 << byte) != 0; }
+        else if byte < 128 { member = plan.upper & (1 << (byte - 64)) != 0; }
+        else if plan.unicode {
+            let (point, step) = _point(data, size, at, byte);
+            width = step;
+            member = _in_class(plan.set, point);
+        } else { member = _in_class(plan.set, byte); }
+        if member {
+            at += width;
+            count += 1;
+            if count == plan.high || (count >= plan.low && (!plan.greedy || any)) { break; }
+        } else {
+            if count >= plan.low { break; }
+            // No later start in a short run can reach the minimum.
+            at += width;
+            first = at;
+            count = 0;
+        }
+    }
+    if count < plan.low { return none(); }
+    some(_Hit(first, at, list<int>()))
+}

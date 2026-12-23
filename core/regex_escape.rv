@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Offsets in the parser count scalars. All offsets returned to callers are bytes.
+use std text as utf8;
+
+const RX_FOLD = 1;
+const RX_MULTI = 2;
+const RX_DOT = 4;
+const RX_SWAP = 8;
+const RX_UNICODE = 16;
+const RX_CRLF = 32;
+const RX_SPACE = 64;
+const RX_BYTES = 128;
+
+const RX_START = 1;
+const RX_END = 2;
+const RX_BOL = 3;
+const RX_EOL = 4;
+const RX_BOUND = 5;
+const RX_INSIDE = 6;
+const RX_LEFT = 7;
+const RX_RIGHT = 8;
+const RX_LEFT_HALF = 9;
+const RX_RIGHT_HALF = 10;
+
+// Under -u, only a fixed-width \xHH escape can denote a non-ASCII raw
+// byte. A literal or braced escape still spells a UTF-8 character.
+enum _Token { Rune(int, bool), Set(_Ranges), Check(int) }
+
+fn _at(list<int> chars, int at) -> int {
+    if at < list_len(chars) { chars[at] } else { 0x110000 }
+}
+
+fn _error(int start, text why) -> text {
+    "regex parse error at character " + int_text(start + 1) + "\n" + why
+}
+
+fn _spacing(list<int> chars, mut int at, int flags) -> int {
+    if flags & RX_SPACE == 0 { return at; }
+    while at < list_len(chars) {
+        let c = chars[at];
+        if c == 35 {
+            while at < list_len(chars) && chars[at] != 10 { at += 1; }
+        } else if utf8.is_whitespace(c) { at += 1; }
+        else { break; }
+    }
+    at
+}
+
+fn _hex(int c) -> int {
+    if c >= 48 && c <= 57 { return c - 48; }
+    let lower = c | 32;
+    if lower >= 97 && lower <= 102 { return lower - 87; }
+    16
+}
+
+fn _hex_escape(list<int> chars, int start, int flags) -> result<(_Token, int)> {
+    let kind = chars[start];
+    let mut at = _spacing(chars, start + 1, flags);
+    let braced = _at(chars, at) == 123;
+    if braced { at = _spacing(chars, at + 1, flags); }
+    let width = if kind == 120 { 2 } else if kind == 117 { 4 } else { 8 };
+    let mut digits = 0;
+    let mut value = 0;
+    loop {
+        if braced && _at(chars, at) == 125 && digits > 0 {
+            at += 1;
+            break;
+        }
+        let d = _hex(_at(chars, at));
+        if d == 16 { return err(_error(at, "expected a hexadecimal digit")); }
+        value = value * 16 + d;
+        if value > 0x10ffff { return err(_error(start, "invalid Unicode scalar")); }
+        digits += 1;
+        at += 1;
+        if !braced && digits == width { break; }
+        at = _spacing(chars, at, flags);
+    }
+    if value >= 0xd800 && value <= 0xdfff { return err(_error(start, "invalid Unicode scalar")); }
+    let raw = !braced && width == 2 && flags & RX_UNICODE == 0;
+    if raw && value >= 128 && flags & RX_BYTES == 0 {
+        return err(_error(start, "pattern can match invalid UTF-8"));
+    }
+    ok((_Token::Rune(value, raw), at))
+}
+
+fn _final_set(mut _Ranges set, int flags, bool negate, int start) -> result<_Ranges> {
+    let unicode = flags & RX_UNICODE != 0;
+    if flags & RX_FOLD != 0 { set = _case_union(set, unicode); }
+    if negate { set = _invert(set, unicode); }
+    let count = list_len(set);
+    if !unicode && flags & RX_BYTES == 0 && count > 0 && set[count - 1].1 >= 128 {
+        return err(_error(start, "pattern can match invalid UTF-8"));
+    }
+    ok(set)
+}
+
+fn _word_ranges() -> _Ranges {
+    let data = embed_bytes("unicode_regex.bin");
+    let mut out = list<(int, int)>();
+    let mut at = _u32(data, 4);
+    for i in 0.._u32(data, 8) {
+        push(out, (_u24(data, at), _u24(data, at + 3)));
+        at += 6;
+    }
+    out
+}
+
+fn _perl(int c, int flags, int start) -> result<_Ranges> {
+    let kind = c | 32;
+    let mut set = list<(int, int)>();
+    if flags & RX_UNICODE != 0 {
+        if kind == 119 { set = _word_ranges(); }
+        else {
+            let key = if kind == 100 { "decimalnumber" } else { "whitespace" };
+            let some(ranges) = _property(key) else { return err(_error(start, "unknown character class")); };
+            set = ranges;
+        }
+    } else if kind == 119 { set = [(48, 57), (65, 90), (95, 95), (97, 122)]; }
+    else if kind == 100 { set = [(48, 57)]; }
+    else { set = [(9, 13), (32, 32)]; }
+    _final_set(set, flags, c != kind, start)
+}
+
+fn _property_escape(list<int> chars, int start, int flags) -> result<(_Token, int)> {
+    if flags & RX_UNICODE == 0 { return err(_error(start, "Unicode not allowed here")); }
+    let mut negative = chars[start] == 80;
+    let mut at = _spacing(chars, start + 1, flags);
+    let mut field = "";
+    let mut name = "";
+    if _at(chars, at) == 123 {
+        at = _spacing(chars, at + 1, flags);
+        while at < list_len(chars) && chars[at] != 125 {
+            let c = chars[at];
+            let neq = c == 33 && _at(chars, at + 1) == 61;
+            if field == "" && (neq || c == 61 || c == 58) {
+                field = _loose(name) + "=";
+                name = "";
+                if neq { negative = !negative; at += 1; }
+            } else { text_push_codepoint(name, c); }
+            at = _spacing(chars, at + 1, flags);
+        }
+        if at == list_len(chars) { return err(_error(start, "unclosed Unicode class")); }
+    } else {
+        if at == list_len(chars) { return err(_error(start, "expected a Unicode class")); }
+        text_push_codepoint(name, chars[at]);
+    }
+    let some(set) = _property(field + _loose(name)) else { return err(_error(start, "unknown Unicode class")); };
+    ok((_Token::Set(_final_set(set, flags, negative, start)?), at + 1))
+}
+
+fn _boundary(list<int> chars, int start, int flags) -> result<(_Token, int)> {
+    // Leave a repetition like \b{2} for the quantifier parser.
+    if _at(chars, start) != 123 { return ok((_Token::Check(RX_BOUND), start)); }
+    let mut at = _spacing(chars, start + 1, flags);
+    let mut name = "";
+    while at < list_len(chars) && chars[at] != 125 {
+        let c = chars[at];
+        if c != 45 && (c < 97 || c > 122) { return ok((_Token::Check(RX_BOUND), start)); }
+        text_push_codepoint(name, c);
+        at = _spacing(chars, at + 1, flags);
+    }
+    if at >= list_len(chars) { return err(_error(start, "unclosed word boundary")); }
+    let kind = match name {
+        "start" { RX_LEFT }
+        "end" { RX_RIGHT }
+        "start-half" { RX_LEFT_HALF }
+        "end-half" { RX_RIGHT_HALF }
+        _ { return err(_error(start, "expected start, end, start-half or end-half")); }
+    };
+    ok((_Token::Check(kind), at + 1))
+}
+
+fn _escape(list<int> chars, int start, int flags) -> result<(_Token, int)> {
+    let at = start + 1;
+    let c = _at(chars, at);
+    if c == 0x110000 { return err(_error(start, "trailing backslash")); }
+    if c == 120 || c == 117 || c == 85 { return _hex_escape(chars, at, flags); }
+    if c == 112 || c == 80 { return _property_escape(chars, at, flags); }
+    let lower = c | 32;
+    if lower == 100 || lower == 115 || lower == 119 {
+        return ok((_Token::Set(_perl(c, flags, at)?), at + 1));
+    }
+    if c == 98 { return _boundary(chars, at + 1, flags); }
+    let token = match c {
+        65 { _Token::Check(RX_START) }
+        122 { _Token::Check(RX_END) }
+        66 { _Token::Check(RX_INSIDE) }
+        60 { _Token::Check(RX_LEFT) }
+        62 { _Token::Check(RX_RIGHT) }
+        97 { _Token::Rune(7, false) }
+        102 { _Token::Rune(12, false) }
+        110 { _Token::Rune(10, false) }
+        114 { _Token::Rune(13, false) }
+        116 { _Token::Rune(9, false) }
+        118 { _Token::Rune(11, false) }
+        _ {
+            if c >= 48 && c <= 57 { return err(_error(start, "backreferences are not supported")); }
+            if c >= 128 || (lower >= 97 && lower <= 122) { return err(_error(start, "unrecognized escape")); }
+            _Token::Rune(c, false)
+        }
+    };
+    ok((token, at + 1))
+}

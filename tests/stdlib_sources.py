@@ -37,7 +37,9 @@ def main():
             "text.parse_radix", "text.from_codepoints"} <= set(functions["text"]["rustv"])
     assert {"json.pointer_parts", "json.pointer_text", "json.fixed", "json.number_between"} <= set(functions["json"]["rustv"])
     assert "fs.watch_paths" in functions["fs"]["rustv"]
-    assert "regex.escape" in functions["regex"]["rustv"]
+    assert len(functions["regex"]["rustv"]) == 10
+    assert functions["regex"]["other"] == ["regex.replace_records"]
+    assert not {"regex.Pattern", "regex.BytePattern", "regex.Match"} & {item["name"] for item in api}
     assert not functions["archive"]["other"]
     assert len(functions["archive"]["rustv"]) == 5
     assert not any(item["name"] == "archive.Writer" for item in api)

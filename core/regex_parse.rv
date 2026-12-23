@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The syntax tree is an arena in postorder. Edges are indices, so parsing,
+// compilation and dropping the tree require no recursive calls.
+use std text as utf8;
+
+enum _Expr {
+    Empty, Rune(int), Class(_Ranges, bool), Check(int, int),
+    Chain(list<int>), Choice(list<int>), Capture(int, int), Repeat(int, int, int, bool)
+}
+struct _Node(_Expr expr, int height, bool nullable, int cost);
+struct _Tree(list<_Node> nodes, int root, int groups, map<text, int> names);
+struct _Frame(int start, int flags, int slot, list<int> arms, list<int> items, bool repeatable);
+
+fn _frame(int start, int flags, int slot) -> _Frame {
+    _Frame(start, flags, slot, list<int>(), list<int>(), false)
+}
+
+fn _class_node(_Ranges set, bool unicode, int height) -> _Node {
+    if list_len(set) == 1 && set[0].0 == set[0].1 && (unicode || set[0].0 < 128) {
+        return _Node(_Expr::Rune(set[0].0), height, false, 32);
+    }
+    _Node(_Expr::Class(set, unicode), height, false, 32 + 16 * list_len(set))
+}
+
+fn _atom(list<int> chars, int start, int flags, int limit) -> result<(_Node, int)> {
+    let c = chars[start];
+    let unicode = flags & RX_UNICODE != 0;
+    if c == 91 {
+        let (set, end, height) = _bracket(chars, start, flags, limit / 16)?;
+        return ok((_class_node(set, unicode, height), end));
+    }
+    if c == 46 {
+        if !unicode && flags & RX_BYTES == 0 { return err(_error(start, "pattern can match invalid UTF-8")); }
+        let mut except = list<(int, int)>();
+        if flags & RX_DOT == 0 {
+            push(except, (10, 10));
+            if flags & RX_CRLF != 0 { push(except, (13, 13)); }
+        }
+        return ok((_class_node(_invert(except, unicode), unicode, 0), start + 1));
+    }
+    let (token, end) = match c {
+        92 { _escape(chars, start, flags)? }
+        94 { (_Token::Check(RX_BOL), start + 1) }
+        36 { (_Token::Check(RX_EOL), start + 1) }
+        _ { (_Token::Rune(c, false), start + 1) }
+    };
+    let node = match token {
+        _Token::Check(kind) { _Node(_Expr::Check(kind, flags), 0, true, 32) }
+        _Token::Set(set) { _class_node(set, unicode, 0) }
+        _Token::Rune(code, raw) {
+            if flags & RX_FOLD != 0 && (unicode || code < 128) {
+                _class_node(_case_union([(code, code)], unicode), unicode, 0)
+            } else if raw && code >= 128 {
+                _class_node([(code, code)], false, 0)
+            } else { _Node(_Expr::Rune(code), 0, false, 32) }
+        }
+    };
+    ok((node, end))
+}
+
+fn _sequence(list<_Node> nodes, list<int> indices, bool choice) -> _Node {
+    if list_len(indices) == 0 { return _Node(_Expr::Empty, 0, true, 0); }
+    if list_len(indices) == 1 { return nodes[indices[0]]; }
+    let mut height = 0;
+    let mut nullable = !choice;
+    let mut cost = if choice { (list_len(indices) - 1) * 32 } else { 0 };
+    for i in indices {
+        if nodes[i].height > height { height = nodes[i].height; }
+        if nodes[i].nullable == choice { nullable = choice; }
+        cost += nodes[i].cost;
+    }
+    let kind = if choice { _Expr::Choice(indices) } else { _Expr::Chain(indices) };
+    _Node(kind, height + 1, nullable, cost)
+}
+
+// Account for the program before expanding any repetition. Each node
+// has already passed the limit, and counts fit in 32 bits.
+fn _repeat(list<_Node> nodes, int child, _Count count) -> _Node {
+    let node = nodes[child];
+    if count.most == 0 || node.cost == 0 { return _Node(_Expr::Empty, node.height + 1, true, 0); }
+    let mut cost = node.cost;
+    if count.most == ~0 {
+        if count.least > 0 { cost = count.least * node.cost; }
+        cost += 64;
+    } else { cost = count.most * node.cost + (count.most - count.least) * 32; }
+    _Node(_Expr::Repeat(child, count.least, count.most, count.greedy),
+          node.height + 1, count.least == 0 || node.nullable, cost)
+}
+
+fn _check_node(_Node node, int start, int limit) -> result<unit> {
+    if node.height > 250 { return err(_error(start, "nesting limit exceeded")); }
+    if node.cost > limit { return err(_error(start, "compiled pattern too large")); }
+    ok(())
+}
+
+fn _parse(text pattern, int flags, int limit) -> result<_Tree> {
+    if utf8.byte_len(pattern) > limit { return err("regex pattern too large"); }
+    let chars = utf8.codepoints(pattern);
+    let mut nodes = list<_Node>();
+    let mut stack = list<_Frame>();
+    let mut frame = _frame(0, flags, 0);
+    let mut groups = 1;
+    let mut names = map<text, int>();
+    let mut at = 0;
+    let mut expanded = 0;
+    loop {
+        at = _spacing(chars, at, frame.flags);
+        let c = _at(chars, at);
+        if list_len(nodes) * 32 + expanded > limit { return err(_error(at, "pattern too large")); }
+        if c == 40 {
+            let group = _group(chars, at, frame.flags)?;
+            if group.scoped {
+                if list_len(stack) >= 250 { return err(_error(at, "nesting limit exceeded")); }
+                let mut slot = 0;
+                if group.capture {
+                    slot = groups;
+                    groups += 1;
+                    if group.name != "" {
+                        if map_contains(names, group.name) { return err(_error(at, "duplicate capture group name")); }
+                        put(names, group.name, slot);
+                    }
+                }
+                push(stack, frame);
+                frame = _frame(at, group.flags, slot);
+            } else {
+                frame.flags = group.flags;
+                frame.repeatable = false;
+            }
+            at = group.end;
+            continue;
+        }
+        if c == 124 || c == 41 || c == 0x110000 {
+            let branch = _sequence(nodes, frame.items, false);
+            _check_node(branch, frame.start, limit)?;
+            push(frame.arms, list_len(nodes));
+            push(nodes, branch);
+            if c == 124 {
+                frame.items = list<int>();
+                frame.repeatable = false;
+                at += 1;
+                continue;
+            }
+            let body = _sequence(nodes, frame.arms, true);
+            _check_node(body, frame.start, limit)?;
+            if c == 0x110000 {
+                if list_len(stack) > 0 { return err(_error(frame.start, "unclosed group")); }
+                let root = list_len(nodes);
+                push(nodes, body);
+                return ok(_Tree(nodes, root, groups, names));
+            }
+            let some(parent) = list_pop(stack) else { return err(_error(at, "unmatched closing parenthesis")); };
+            let mut node = body;
+            if frame.slot != 0 {
+                let child = list_len(nodes);
+                push(nodes, body);
+                node.expr = _Expr::Capture(frame.slot, child);
+                node.cost += 64;
+            }
+            node.height += 1;
+            _check_node(node, frame.start, limit)?;
+            frame = parent;
+            push(frame.items, list_len(nodes));
+            push(nodes, node);
+            frame.repeatable = true;
+            at += 1;
+            continue;
+        }
+        if c == 63 || c == 42 || c == 43 || c == 123 {
+            if !frame.repeatable { return err(_error(at, "repetition operator missing expression")); }
+            let some(child) = list_pop(frame.items) else { return err(_error(at, "missing expression")); };
+            let repeat = _quantifier(chars, at, frame.flags)?;
+            let node = _repeat(nodes, child, repeat);
+            _check_node(node, at, limit)?;
+            push(frame.items, list_len(nodes));
+            push(nodes, node);
+            at = repeat.end;
+        } else {
+            let (node, next) = _atom(chars, at, frame.flags, limit)?;
+            _check_node(node, at, limit)?;
+            expanded += node.cost - 32;
+            push(frame.items, list_len(nodes));
+            push(nodes, node);
+            frame.repeatable = true;
+            at = next;
+        }
+    }
+}

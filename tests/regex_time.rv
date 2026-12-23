@@ -1,4 +1,5 @@
 use std regex;
+use std text;
 use std time;
 
 fn check(regex.Pattern pattern) -> result<unit> {
@@ -45,6 +46,26 @@ fn check(regex.Pattern pattern) -> result<unit> {
     if regex.replace_bytes(raw, hex"00ff", b"$$$x$0", 0, false) != hex"0024ffff" ||
         regex.replace_bytes(raw, hex"ff", hex"247bff24317d", 0, false) != hex"247bffff7d" {
         return err("binary capture expansion");
+    }
+    // Empty matches advance by scalar for text and by byte for binary data.
+    let blank = regex.compile_bytes("", false, false, false)?;
+    if regex.replace_bytes(blank, hex"c3a9ff", b".", 0, true) != hex"2ec32ea92eff2e" {
+        return err("byte boundary");
+    }
+    let names = regex.compile("(?<item[0]>ab)|(?<skip>β)")?;
+    if regex.replace(names, "βab", "${item[0]}${skip}!", 0, false) != "β!ab!" {
+        return err("capture alternation");
+    }
+    // Exercise both sides of a batch of replacement pieces and an
+    // ambiguous repetition with no possible final match.
+    let dense = text.repeat("a", 1025);
+    if regex.replace(regex.compile("(a)")?, dense, "$1$1", 0, false) != dense + dense ||
+       regex.is_match(regex.compile("(?:a|aa)+[bc]")?, dense) {
+        return err("repetition and replacement");
+    }
+    let literal = regex.compile("💡[a-z]+🌙")?;
+    if regex.find(literal, "ab💡night🌙é") != some("💡night🌙") {
+        return err("literal filter offsets");
     }
     if time.format_rfc3339(0)? != "1970-01-01T00:00:00.000Z" ||
        time.parse_rfc3339("1970-01-01T01:00:00.123456+01:00")? != 123 {

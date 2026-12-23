@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep offsets in bytes through search, capture extraction and replacement.
+// Text patterns can consume only complete UTF-8 scalars.
+use std bytes as buf;
+
+host fn text_data(text input) -> bytes;
+
+struct Pattern(private _Program engine);
+struct BytePattern(private _Program engine);
+struct Match(text text, int start, int end);
+
+fn _pattern(text pattern, int limit) -> result<Pattern> {
+    ok(Pattern(_compile(pattern, RX_UNICODE, limit)?))
+}
+
+fn compile(text pattern) -> result<Pattern> {
+    _pattern(pattern, 10 << 20)
+}
+
+fn _binary(text pattern, bool ignore_case, bool multiline, bool dot_all, int limit) -> result<BytePattern> {
+    let mut flags = RX_BYTES | RX_UNICODE;
+    if ignore_case { flags |= RX_FOLD; }
+    if multiline { flags |= RX_MULTI; }
+    if dot_all { flags |= RX_DOT; }
+    ok(BytePattern(_compile(pattern, flags, limit)?))
+}
+
+fn compile_bytes(text pattern, bool ignore_case, bool multiline, bool dot_all) -> result<BytePattern> {
+    _binary(pattern, ignore_case, multiline, dot_all, 10 << 20)
+}
+
+fn is_match(Pattern pattern, text text) -> bool {
+    let data = text_data(text);
+    is_some(_search(pattern.engine, data, buf.len(data), 0, false, true))
+}
+
+fn matches_bytes(BytePattern pattern, bytes input) -> bool {
+    is_some(_search(pattern.engine, input, buf.len(input), 0, false, true))
+}
+
+fn find(Pattern pattern, text text) -> option<text> {
+    let data = text_data(text);
+    let hit = _search(pattern.engine, data, buf.len(data), 0, false, false)?;
+    some(buf.utf8_lossy(data[hit.start..hit.end]))
+}
+
+fn _collect(Pattern pattern, text text, int limit) -> list<Match> {
+    let data = text_data(text);
+    let size = buf.len(data);
+    let mut matches = list<Match>();
+    let mut previous = ~0;
+    while list_len(matches) < limit {
+        let some(hit) = _next(pattern.engine, data, size, previous, false) else { break; };
+        let value = buf.utf8_lossy(data[hit.start..hit.end]);
+        push(matches, Match(value, hit.start, hit.end));
+        previous = hit.end;
+    }
+    matches
+}
+
+fn find_all(Pattern pattern, text text) -> list<Match> {
+    _collect(pattern, text, ~0)
+}
+
+fn _capture(_Hit hit, int group) -> option<(int, int)> {
+    if group == 0 { return some((hit.start, hit.end)); }
+    if group >= list_len(hit.slots) / 2 { return none(); }
+    let start = hit.slots[2 * group];
+    if start == ~0 { return none(); }
+    some((start, hit.slots[2 * group + 1]))
+}
+
+fn captures(Pattern pattern, text text) -> option<list<option<text>>> {
+    let data = text_data(text);
+    let hit = _search(pattern.engine, data, buf.len(data), 0, true, false)?;
+    let mut out = list<option<text>>();
+    for i in 0..pattern.engine.groups {
+        if let some((a, b)) = _capture(hit, i) { push(out, some(buf.utf8_lossy(data[a..b]))); }
+        else { push(out, none()); }
+    }
+    some(out)
+}

@@ -124,7 +124,7 @@ RUSTV_MODULES = ("algorithms", "archive", "arduino", "audio", "autodiff", "binar
 # in the editor without exporting unchecked positional constructors.
 READ_ONLY = {"bytes": ("SplitPair", "AsciiRun", "AsciiRuns"), "cli": ("Diagnostic",), "csv": ("Dialect",),
              "color": ("Components", "Named", "Iteration", "Palette"), "navigation": ("Route",), "safetensors": ("Entry",), "physics": ("Body", "Contact", "Event", "Hit"), "forms": ("Field", "Issue",), "layout": ("Scroll", "Row",), "ui": ("Control", "Event", "Line",), "webapp": ("Match", "ByteRange",), "devices": ("Poll", "Press", "Rotation", "Summary",), "wire": ("Batch",), "mqtt": ("Packet", "Batch", "Step",), "source": ("Token", "Section",), "firmware": ("Uf2",), "arduino": ("Profile", "Pin", "Serial", "Program",), "elf": ("Member", "Header", "Section", "Segment", "Plan",), "pe": ("Region", "Header",), "uefi": ("Summary",), "disk": ("Legacy", "Header",), "fat": ("Geometry", "Entry", "Report",), "neural": ("Gradient",), "seq": ("Partition",),
-             "multipart": ("Batch", "Piece"), "sse": ("Batch",),
+             "multipart": ("Batch", "Piece"), "sse": ("Batch",), "regex": ("Match",),
              "terminal": ("Colors", "Size"), "text": ("SplitPair",),
              "url": ("Ip",), "uuid": ("Timestamp",), "wav": ("Info",), "xml": ("Item",)}
 
@@ -133,6 +133,8 @@ def rustv_sources():
     """A target-specific part can add declarations to a public module."""
     for module in RUSTV_MODULES:
         yield module, ROOT / "core" / f"{module}.rv"
+    yield "regex", ROOT / "core/regex_api.rv"
+    yield "regex", ROOT / "core/regex_rewrite.rv"
     yield "json", ROOT / "core/json_path.rv"
     yield "toml", ROOT / "core/toml_document.rv"
     yield "toml", ROOT / "core/toml_edit.rv"
@@ -224,7 +226,6 @@ ATOMIC = {
     "String": "text", "PathBuf": "path", "u64": "int", "()": "unit", "Image": "image",
     "Arc<[u8]>": "bytes", "glb::Handle": "model", "RvMount": "Mount", "RvSpace": "Space",
     "serde_json::Value": "json.Value", "super::git::HttpsCredentials": "git.HttpsCredentials",
-    "super::regex::Pattern": "regex.Pattern",
 }
 CONTAINERS = {
     "Option": "option", "Result": "result", "RvList": "list", "RvArray": "array", "RvBox": "box", "RvMap": "map", "RvSet": "set",

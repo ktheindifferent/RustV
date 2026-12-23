@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The current group carries flag changes through alternatives. Popping
+// the group restores the parent flags, including whitespace handling.
+use std text as utf8;
+
+struct _Group(int flags, bool scoped, bool capture, text name, int end);
+struct _Count(int least, int most, bool greedy, int end);
+
+fn _name(list<int> chars, int start) -> result<(text, int)> {
+    let mut at = start;
+    let mut name = "";
+    let mut letters = list<(int, int)>();
+    let mut numbers = list<(int, int)>();
+    while at < list_len(chars) && chars[at] != 62 {
+        let c = chars[at];
+        let mut valid = c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+        if at != start && ((c >= 48 && c <= 57) || c == 46 || c == 91 || c == 93) { valid = true; }
+        if c >= 128 {
+            if list_len(letters) == 0 {
+                let some(alpha) = _property("alphabetic") else { return err(_error(at, "missing Alphabetic class")); };
+                let some(num) = _property("number") else { return err(_error(at, "missing Number class")); };
+                letters = alpha;
+                numbers = num;
+            }
+            valid = _in_class(letters, c) || (at != start && _in_class(numbers, c));
+        }
+        if !valid { return err(_error(at, "invalid capture group name")); }
+        text_push_codepoint(name, c);
+        at += 1;
+    }
+    if at == start || at == list_len(chars) { return err(_error(start, "expected capture group name and >")); }
+    ok((name, at + 1))
+}
+
+fn _group(list<int> chars, int start, mut int flags) -> result<_Group> {
+    let mut at = _spacing(chars, start + 1, flags);
+    if _at(chars, at) != 63 { return ok(_Group(flags, true, true, "", at)); }
+    at += 1;
+    let next = _at(chars, at);
+    if next == 60 || (next == 80 && _at(chars, at + 1) == 60) {
+        if next == 80 { at += 1; }
+        let (name, end) = _name(chars, at + 1)?;
+        return ok(_Group(flags, true, true, name, end));
+    }
+    let mut seen = 0;
+    let mut disable = false;
+    let mut dangling = false;
+    while at < list_len(chars) {
+        let c = chars[at];
+        if c == 58 || c == 41 {
+            if dangling || (c == 41 && seen == 0) { return err(_error(at, "expected a flag")); }
+            return ok(_Group(flags, c == 58, false, "", at + 1));
+        }
+        if c == 45 {
+            if disable { return err(_error(at, "repeated flag negation")); }
+            disable = true;
+            dangling = true;
+        } else {
+            let bit = match c {
+                105 { RX_FOLD }
+                109 { RX_MULTI }
+                115 { RX_DOT }
+                85 { RX_SWAP }
+                117 { RX_UNICODE }
+                82 { RX_CRLF }
+                120 { RX_SPACE }
+                61 | 33 { return err(_error(at, "look-around is not supported")); }
+                _ { return err(_error(at, "unrecognized flag")); }
+            };
+            if seen & bit != 0 { return err(_error(at, "duplicate flag")); }
+            seen = seen | bit;
+            flags = if disable { flags & ~bit } else { flags | bit };
+            dangling = false;
+        }
+        at += 1;
+    }
+    err(_error(start, "unclosed group"))
+}
+
+fn _padding(list<int> chars, mut int at, int flags) -> int {
+    if flags & RX_SPACE != 0 { return _spacing(chars, at, flags); }
+    while at < list_len(chars) && utf8.is_whitespace(chars[at]) { at += 1; }
+    at
+}
+
+fn _decimal(list<int> chars, int start, int flags) -> result<(int, int)> {
+    let first = _padding(chars, start, flags);
+    let mut at = first;
+    let mut n = 0;
+    while at < list_len(chars) && chars[at] >= 48 && chars[at] <= 57 {
+        n = n * 10 + chars[at] - 48;
+        if n > 0xffffffff { return err(_error(first, "repetition count exceeds 32 bits")); }
+        at = _spacing(chars, at + 1, flags);
+    }
+    if first == at { return err(_error(first, "expected decimal repetition count")); }
+    ok((n, _padding(chars, at, flags)))
+}
+
+fn _quantifier(list<int> chars, int start, int flags) -> result<_Count> {
+    let c = chars[start];
+    let mut at = start + 1;
+    let mut least = if c == 43 { 1 } else { 0 };
+    let mut most = if c == 63 { 1 } else { ~0 };
+    if c == 123 {
+        let (low, next) = _decimal(chars, at, flags)?;
+        least = low;
+        at = next;
+        if _at(chars, at) == 44 {
+            at = _padding(chars, at + 1, flags);
+            if _at(chars, at) != 125 {
+                let (high, end) = _decimal(chars, at, flags)?;
+                most = high;
+                at = end;
+            }
+        } else { most = least; }
+        if _at(chars, at) != 125 { return err(_error(start, "unclosed counted repetition")); }
+        if least > most { return err(_error(start, "reversed repetition range")); }
+        at = _spacing(chars, at + 1, flags);
+    }
+    let lazy = _at(chars, at) == 63;
+    if lazy { at += 1; }
+    ok(_Count(least, most, lazy == (flags & RX_SWAP != 0), at))
+}

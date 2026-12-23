@@ -40,3 +40,108 @@ fn test_regex_template_boundaries() -> result<unit> {
         ok(())
     })
 }
+
+fn test_regex_named_captures() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let prefix = "λ" + text.repeat("日", n % 7);
+        let first = "rv-" + id;
+        let second = first + "!";
+        let input = prefix + first + " " + second;
+        let pattern = regex.compile("(?i)\\b{start}RV-(?P<β>\\d{ 1,20 })(!)?")?;
+        let matches = regex.find_all(pattern, input);
+        test.equal(list_len(matches), 1);
+        let start = text.byte_len(prefix + first + " ");
+        test.equal(matches[0].text, second);
+        test.equal(matches[0].start, start);
+        test.equal(matches[0].end, start + text.byte_len(second));
+        let some(groups) = regex.captures(pattern, first) else { return err("no named captures"); };
+        test.equal(groups, [some(first), some(id), none()]);
+        test.equal(regex.replace(pattern, input, "${β}:$2", 0, false), prefix + first + " " + id + ":!");
+        let absent = regex.captures(pattern, prefix);
+        test.expect(!is_some(absent), "invented captures");
+        let gap = regex.compile("([0-9]){0}([0-9]+)")?;
+        let some(values) = regex.captures(gap, id) else { return err("missing second group"); };
+        test.equal(values, [some(id), none(), some(id)]);
+        ok(())
+    })
+}
+
+fn test_regex_character_sets() -> result<unit> {
+    trials(|n| {
+        let k = n % 7 + 1;
+        let greek = text.repeat("β", k);
+        let class = "(?x) [ \\p{sc:Greek} && [^α] ] { " + int_text(k) + " } # count";
+        let pattern = regex.compile(class)?;
+        test.equal(regex.find(pattern, "α" + greek + "α"), some(greek));
+        test.expect(!regex.is_match(pattern, text.repeat("α", k)), "negative subset");
+        let folded = regex.compile("(?i)[[[:lower:]]--[aeiou]]+")?;
+        let term = text.repeat("Ks", k);
+        test.equal(regex.find(folded, "e" + term + "U"), some(term));
+        let diff = regex.compile("[a-d~~c-f]+")?;
+        test.equal(regex.find(diff, "cd" + text.repeat("abef", k)), some(text.repeat("abef", k)));
+        let word = regex.compile("\\b\\w+\\b")?;
+        test.equal(regex.find(word, "😀" + greek + "😀"), some(greek));
+        test.equal(regex.find(regex.compile("(?-u:\\w+)")?, greek + "W_"), some("W_"));
+        let scalar = regex.compile("\\x{3b2}+\\u0021\\U0001F600")?;
+        test.equal(regex.find(scalar, greek + "!😀"), some(greek + "!😀"));
+        ok(())
+    })
+}
+
+fn test_regex_priority_and_repetition() -> result<unit> {
+    trials(|n| {
+        let k = 2 + n % 15;
+        let word = text.repeat("a", k);
+        let both = regex.compile("aa|a|z")?;
+        test.equal(regex.find(both, "x" + word), some("aa"));
+        test.equal(regex.find(regex.compile("a|aa")?, word), some("a"));
+        let key = regex.compile("(a?)*")?;
+        let some(groups) = regex.captures(key, word) else { return err("missing repeated capture"); };
+        test.equal(groups, [some(word), some("a")]);
+        let some(empty) = regex.captures(key, "") else { return err("missing empty match"); };
+        test.equal(empty, [some(""), some("")]);
+        test.equal(regex.find(regex.compile("a{1,4}?")?, word), some("a"));
+        test.equal(regex.find(regex.compile("(?U:a{2,})")?, word), some("aa"));
+        let bounded = regex.compile("(?mR)^([a]{2,16})$")?;
+        test.equal(regex.find(bounded, "x\r\n" + word + "\r\ny"), some(word));
+        let hits = regex.find_all(regex.compile("a*")?, word + "雪");
+        test.equal(list_len(hits), 2);
+        test.equal(hits[0].end, k);
+        test.equal(hits[1].start, k + 3);
+        test.equal(hits[1].text, "");
+        ok(())
+    })
+}
+
+fn test_regex_binary_modes() -> result<unit> {
+    trials(|n| {
+        let upper = n % 2 == 0;
+        let rule = regex.compile_bytes("^(?P<id>a).(?-u:\\xff)$", upper, true, true)?;
+        let input = hex"000a410aff0aff";
+        test.equal(regex.matches_bytes(rule, input), upper);
+        let expected = if upper { hex"000a24410aff" } else { input };
+        test.equal(regex.replace_bytes(rule, input, b"$$$id", 1, false), expected);
+        let raw = regex.compile_bytes("(?-u:\\xc3)|é", false, false, false)?;
+        test.equal(regex.replace_bytes(raw, hex"c3a9ff", b"x", 0, true), hex"78a9ff");
+        let boundary = regex.compile_bytes("\\B", false, false, false)?;
+        test.expect(!regex.matches_bytes(boundary, hex"ffff"), "negative boundary at invalid byte");
+        let all = regex.compile_bytes("", false, false, false)?;
+        test.equal(regex.replace_bytes(all, hex"c3a9", b"-", 0, true), hex"2dc32da92d");
+        ok(())
+    })
+}
+
+fn test_regex_bad_patterns() -> result<unit> {
+    trials(|n| {
+        let name = "field" + int_text(n);
+        let named = "(?<" + name + ">.)";
+        for bad in ["(", "[", "\\x", "[z-a]", "\\uD800", "\\p{UnknownGroup}", "\\1", "(?=a)",
+                    "a{3,2}", "(?-u:\\xFF)", "(?-u:.)", "a{4294967295}", named + named] {
+            if let ok(pattern) = regex.compile(bad) { return err("accepted invalid pattern " + bad); }
+        }
+        let many = text.repeat("(", 251) + int_text(n) + text.repeat(")", 251);
+        if let ok(pattern) = regex.compile(many) { return err("accepted excessive nesting"); }
+        ok(())
+    })
+}

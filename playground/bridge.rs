@@ -6,6 +6,7 @@ mod json_input;
 #[path = "math_calls.rs"]
 mod math_calls;
 use crate::identifiers as uuid;
+use crate::regex_text::engine as regex;
 use crate::{cli, color, hash, qr, raster, seeded, settings, Image, RvList};
 use serde_json::{json, Value};
 use std::{
@@ -27,7 +28,7 @@ enum Object {
     Hasher(hash::Blake3),
     Document(settings::Document),
     Query(settings::Query),
-    Pattern(regex::Regex),
+    Pattern(regex::rv_Pattern),
     Json(Arc<Value>),
     Code(qr::Code),
     Picture(Image),
@@ -39,7 +40,7 @@ enum Object {
     Matches(cli::Matches),
     Options(crate::docopt::Matches),
     Series(crate::stats::Series),
-    BytePattern(regex::bytes::Regex),
+    BytePattern(regex::rv_BytePattern),
     Sound(Arc<crate::clips::Clip>),
     Stream(crate::sdl::Stream),
     AudioStream(crate::sdl::AudioStream),
@@ -893,7 +894,7 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
         _ if op.starts_with("stats.")
             || op.starts_with("docopt.")
             || op.starts_with("csv.")
-            || matches!(op, "regex.compile_bytes" | "regex.matches_bytes") =>
+            || matches!(op, "regex.compile_bytes" | "regex.matches_bytes" | "regex.replace_bytes") =>
         {
             extended::dispatch(op, v).await
         }
@@ -1240,57 +1241,34 @@ fn data(op: &str, v: &Value) -> Reply {
                     .collect::<Result<_, _>>()?,
             ))
         }
-        "regex.compile" => save(Object::Pattern(
-            regex::RegexBuilder::new(string(a)?)
-                .size_limit(2 << 20)
-                .dfa_size_limit(512 << 10)
-                .build()
-                .map_err(|e| e.to_string())?,
-        )),
-        "regex.is_match" => Ok(json!(pattern!().is_match(string(b)?))),
-        "regex.find" => Ok(json!(pattern!().find(string(b)?).map(|m| m.as_str()))),
+        "regex.compile" => save(Object::Pattern(regex::rv__pattern(text(a)?, 2 << 20)?)),
+        "regex.is_match" => Ok(json!(regex::rv_is_match(pattern!(), text(b)?))),
+        "regex.find" => Ok(json!(regex::rv_find(pattern!(), text(b)?))),
         "regex.find_all" => {
-            let mut matches = Vec::new();
-            for m in pattern!().find_iter(string(b)?) {
-                if matches.len() == 16384 {
-                    return Err("too many regex matches for the playground".into());
-                }
-                matches.push(json!([m.as_str(), m.start(), m.end()]));
+            let matches = regex::rv__collect(pattern!(), text(b)?, MAX_ITEMS as u64 + 1);
+            if matches.len() > MAX_ITEMS {
+                return Err("too many regex matches for the playground".into());
             }
-            Ok(Value::Array(matches))
+            Ok(Value::Array(
+                matches
+                    .into_vec()
+                    .into_iter()
+                    .map(|m| json!([m.p_text, m.p_start, m.p_end]))
+                    .collect(),
+            ))
         }
-        "regex.captures" => Ok(json!(pattern!().captures(string(b)?).map(|cap| {
-            cap.iter()
-                .map(|m| m.map(|m| m.as_str()))
-                .collect::<Vec<_>>()
-        }))),
-        "regex.replace" => {
-            let (input, replacement) = (string(b)?, string(c)?);
-            let count = number(&v[4])?;
-            let plan = crate::regex_text::Template::new(replacement, flag(&v[5])?);
-            let mut output = String::new();
-            let mut append = |part: &str| {
-                if part.len() > MAX_TEXT - output.len() {
-                    return Err("regex output exceeds the playground limit".to_string());
-                }
-                output.push_str(part);
-                Ok(())
-            };
-            let mut end = 0;
-            for (index, cap) in pattern!().captures_iter(input).enumerate() {
-                if count != 0 && index as u64 >= count {
-                    break;
-                }
-                let m = cap.get(0).ok_or("missing complete match")?;
-                append(&input[end..m.start()])?;
-                for part in plan.text(&cap) {
-                    append(part)?;
-                }
-                end = m.end();
-            }
-            append(&input[end..])?;
-            Ok(json!(output))
-        }
+        "regex.captures" => Ok(json!(
+            regex::rv_captures(pattern!(), text(b)?).map(|groups| groups.into_vec())
+        )),
+        "regex.replace" => Ok(json!(regex::rv__replace_text(
+            pattern!(),
+            text(b)?,
+            text(c)?,
+            number(&v[4])?,
+            flag(&v[5])?,
+            MAX_TEXT as u64,
+        )
+        .ok_or("regex output exceeds the playground limit")?)),
         _ => Err("unknown SDK call".into()),
     }
 }

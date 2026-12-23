@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build a prioritized Thompson program backwards from instruction zero
+// (accept). Every consuming instruction points to its continuation. The
+// first edge of a split always has priority over the second.
+enum _Inst {
+    Accept, Rune(int, int), Class(_Ranges, bool, int), Check(int, int, int),
+    Split(int, int), Save(int, int)
+}
+struct _Program(list<_Inst> code, int entry, int groups, map<text, int> names, bool binary, _Filter filter, option<_Run> run, option<_Lead> lead);
+
+enum _Work {
+    Visit(int), Save(int), Arms(list<int>, int, int), Join(int),
+    Copies(int, int), Options(int, int, int, bool), Optional(int, bool),
+    Close(int, int, bool, bool, bool)
+}
+
+fn _split(int yes, int no, bool greedy) -> _Inst {
+    if greedy { _Inst::Split(yes, no) } else { _Inst::Split(no, yes) }
+}
+
+fn _assemble(_Tree tree, bool binary) -> _Program {
+    let mut code = [_Inst::Accept];
+    let mut pc = 0;
+    let mut work = [_Work::Visit(tree.root)];
+    let mut groups = 1;
+    while let some(step) = list_pop(work) {
+        let here = list_len(code);
+        match step {
+            _Work::Visit(id) {
+                match tree.nodes[id].expr {
+                    _Expr::Empty { }
+                    _Expr::Rune(c) {
+                        push(code, _Inst::Rune(c, pc));
+                        pc = here;
+                    }
+                    _Expr::Class(set, unicode) {
+                        push(code, _Inst::Class(set, unicode, pc));
+                        pc = here;
+                    }
+                    _Expr::Check(kind, flags) {
+                        push(code, _Inst::Check(kind, flags, pc));
+                        pc = here;
+                    }
+                    _Expr::Chain(children) {
+                        for child in children { push(work, _Work::Visit(child)); }
+                    }
+                    _Expr::Choice(children) {
+                        let last = list_len(children) - 1;
+                        push(work, _Work::Arms(children, last, pc));
+                        push(work, _Work::Visit(children[last]));
+                    }
+                    _Expr::Capture(slot, child) {
+                        if slot >= groups { groups = slot + 1; }
+                        push(code, _Inst::Save(slot * 2 + 1, pc));
+                        pc = here;
+                        push(work, _Work::Save(slot * 2));
+                        push(work, _Work::Visit(child));
+                    }
+                    _Expr::Repeat(child, low, high, greedy) {
+                        if high == ~0 {
+                            if low > 1 { push(work, _Work::Copies(child, low - 1)); }
+                            // Reserve the loop edge. When the body can be empty,
+                            // enter a star as an optional plus so the first
+                            // iteration can record empty captures.
+                            push(work, _Work::Close(here, pc, greedy, low == 0, tree.nodes[child].nullable));
+                            push(code, _Inst::Accept);
+                            pc = here;
+                            push(work, _Work::Visit(child));
+                        } else {
+                            if low > 0 { push(work, _Work::Copies(child, low)); }
+                            if high > low { push(work, _Work::Options(child, high - low, pc, greedy)); }
+                        }
+                    }
+                }
+            }
+            _Work::Save(slot) {
+                push(code, _Inst::Save(slot, pc));
+                pc = here;
+            }
+            _Work::Arms(children, count, end) {
+                if count > 0 {
+                    if count > 1 { push(work, _Work::Arms(children, count - 1, end)); }
+                    push(work, _Work::Join(pc));
+                    push(work, _Work::Visit(children[count - 1]));
+                    pc = end;
+                }
+            }
+            _Work::Join(other) {
+                push(code, _Inst::Split(pc, other));
+                pc = here;
+            }
+            _Work::Copies(child, count) {
+                if count > 1 { push(work, _Work::Copies(child, count - 1)); }
+                push(work, _Work::Visit(child));
+            }
+            _Work::Options(child, count, end, greedy) {
+                if count > 1 { push(work, _Work::Options(child, count - 1, end, greedy)); }
+                push(work, _Work::Optional(end, greedy));
+                push(work, _Work::Visit(child));
+            }
+            _Work::Optional(end, greedy) {
+                push(code, _split(pc, end, greedy));
+                pc = here;
+            }
+            _Work::Close(back, end, greedy, star, nullable) {
+                code[back] = _split(pc, end, greedy);
+                if star {
+                    if nullable {
+                        push(code, _split(pc, end, greedy));
+                        pc = here;
+                    } else { pc = back; }
+                }
+            }
+        }
+    }
+    // A trailing capture discarded by {0} has no slot. A later live
+    // capture retains its original number, including any earlier gaps.
+    let filter = _filter(tree);
+    let run = _run_plan(tree);
+    let mut lead: option<_Lead> = none();
+    if filter.plan.width == 0 && !is_some(run) && !tree.nodes[tree.root].nullable && list_len(code) <= 128 {
+        lead = some(_leading(code, pc));
+    }
+    _Program(code, pc, groups, tree.names, binary, filter, run, lead)
+}
+
+fn _compile(text pattern, int flags, int limit) -> result<_Program> {
+    let tree = _parse(pattern, flags, limit)?;
+    ok(_assemble(tree, flags & RX_BYTES != 0))
+}

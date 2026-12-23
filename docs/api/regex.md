@@ -38,6 +38,12 @@ Replace `fix` with `雪`. Both prefixes occupy three UTF-8 bytes, so the offsets
 
 Compile a Unicode pattern for repeated searches. An invalid pattern returns an error. Use `^` and `$` to anchor an entire value.
 
+Use `(?i)` for case-insensitive matching, `(?m)` for line anchors, `(?R)` for CRLF line endings and `(?s)` to let a dot match a newline. A scoped flag such as `(?i:rv)` affects only that group. `(?U)` swaps greedy and lazy repetitions. `(?x)` ignores whitespace and line comments starting with `#`.
+
+A bracket expression can intersect sets with `&&`, subtract with `--` or take their symmetric difference with `~~`. For example, `regex.compile("[a-z&&[^aeiou]]+")?` matches runs of lowercase ASCII consonants. Unicode properties and simple case folding use Unicode 16.0. Use two backslashes in a RustV string to pass one to the pattern, as in `regex.compile("\\p{Greek}+")?`.
+
+Patterns support grouping and alternation. Backreferences and look-around are unsupported. A deeply nested pattern or a repetition that exceeds the compiled program budget returns an error. Treat the error text as a diagnostic. The wording can change between versions.
+
 ### `regex.is_match`
 
 Test whether any part of the input matches a compiled pattern. The result is a boolean, so no capture list is needed.
@@ -108,20 +114,24 @@ Replace up to `limit` non-overlapping matches in text. Zero replaces all. Set `l
 
 ## Test a binary record for a marker
 
-Look for `cat` in a byte sequence that starts with an invalid UTF-8 byte. The first flag makes the test case-insensitive, so the uppercase bytes in the buffer match.
+Look for `cat` in a byte sequence that starts with an invalid UTF-8 byte. The first flag makes the test case-insensitive, so the uppercase bytes in the buffer match. The replacement changes only those three bytes and preserves the leading `ff` and trailing `00`.
 
 ```rustv playground
 use std regex;
+use std encoding;
 
 fn main() -> result<unit> {
     let rule = regex.compile_bytes("cat", true, false, false)?;
-    if regex.matches_bytes(rule, hex"ff43415400") { print("Marker found"); }
+    let data = hex"ff43415400";
+    if regex.matches_bytes(rule, data) {
+        print(encoding.hex(regex.replace_bytes(rule, data, b"dog", 0, true)));
+    }
     return ok(());
 }
 ```
 
 ```text
-Marker found
+ff646f6700
 ```
 
 ### `regex.compile_bytes`
@@ -132,9 +142,13 @@ Compile a byte regex with flags for case-insensitive matching, line anchors and 
 
 Test whether a compiled byte pattern occurs anywhere in the buffer. Input bytes need no prior text decoding.
 
+### `regex.replace_bytes`
+
+Rewrite a byte buffer and preserve unmatched bytes verbatim. A zero limit replaces every match. Pass `true` for literal replacement or `false` for capture expansion.
+
 ## Rewrite byte records
 
-The first replacement operates on a buffer. The second reads stdin up to each LF byte (10) and writes to stdout. With input `cat CAT` on one line, only the first word on that line changes.
+Read stdin up to each LF byte (10) and write to stdout. With input `cat CAT` on one line, only the first word on that line changes.
 
 ```rustv
 use std regex;
@@ -142,10 +156,6 @@ use std io;
 
 fn main() -> result<unit> {
     let rule = regex.compile_bytes("cat", true, false, false)?;
-    let sample = b"Cat!";
-    if regex.matches_bytes(rule, sample) {
-        io.write_bytes(regex.replace_bytes(rule, sample, b"dog", 0, true))?;
-    }
     let count = regex.replace_records(
         rule, io.stdin(), io.stdout(), 10, b"dog", 1, true
     )?;
@@ -153,10 +163,6 @@ fn main() -> result<unit> {
     return ok(());
 }
 ```
-
-### `regex.replace_bytes`
-
-Rewrite a byte buffer and preserve unmatched bytes verbatim. A zero limit replaces every match. Pass `true` for literal replacement or `false` for capture expansion.
 
 ### `regex.replace_records`
 

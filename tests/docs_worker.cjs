@@ -584,6 +584,17 @@ fn main() -> result<unit> {
     const first = request(["regex.compile", "a"]).Ok;
     const tail = request(["regex.replace", first, "ax", "b".repeat(131072), "1", true]);
     assert.match(tail.Err, /regex output exceeds/);
+    const choice = request(["regex.compile", "(?i)(?<token>[a-z&&[^q]]+)|\\p{Greek}+"]).Ok;
+    assert.deepEqual(request(["regex.find_all", choice, "qKqββ"]).Ok, [["K", 1, 4], ["ββ", 5, 9]]);
+    assert.deepEqual(request(["regex.captures", choice, "ββ"]).Ok, ["ββ", null]);
+    assert.match(request(["regex.compile", "a{4294967295}"]).Err, /too large/);
+    assert.match(request(["regex.find_all", first, "a".repeat(16385)]).Err, /too many regex matches/);
+    const raw = request(["regex.compile_bytes", "(?-u)(?<id>\\xff)", false, false, false]).Ok;
+    const payload = [0, 255, 255, 36, 36, 36, 49];
+    assert.equal(request(["regex.replace_bytes", raw, [0, 3], [3, 7], "1", false], payload).Ok, "0024ffff");
+    const over = new Uint8Array(65539).fill(255);
+    assert.match(request(["regex.replace_bytes", raw, [0, 2], [2, over.length], "0", true], over).Err,
+        /regex output exceeds/);
 }
 {
     // A sprite retains exactly one copy of its source, with no persistent
