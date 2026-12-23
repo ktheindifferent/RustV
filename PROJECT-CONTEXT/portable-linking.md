@@ -158,7 +158,9 @@ the client side of `stdlib/modules/http.rs`. This keeps task and JSON type
 identity and the installed Tokio runtime. Build the kit and the component
 from the same sources. The separate rustc invocation needs `RUSTV_CORE_DIR`
 for [request checks, encoding, Link parsing and retry policy](migration.md#request-retries)
-in `http_policy.rs`. The `full` feature includes `portable-http` so both clients
+in `http_policy.rs` and the record adapters in `http_json.rs`. These use
+the kit's public JSON operations and Serde traits. Only the transport
+needs an explicit Tokio dependency. The `full` feature includes `portable-http` so both clients
 use the same locked reqwest 0.13 with Rustls. Keep `blocking` and `json` for
 Lantern hosts. Test the two builds with `python3 tests/http_client.py` and
 `python3 tests/http_component.py build/kit build/dist`, including the local

@@ -65,8 +65,7 @@ def assemble(kit, host, stage, work):
     extra = libraries(kit, host, stage)
     externs = dict(extra, rustv_std=kit / "librustv_std.rlib",
                    rustv_modules=kit / "librustv_modules.rlib")
-    for name in ("tokio", "serde", "serde_json"):
-        externs[name] = dependency(kit, name)
+    externs["tokio"] = dependency(kit, "tokio")
     args = [arg for name, library in sorted(externs.items()) for arg in ("--extern", f"{name}={library}")]
     subprocess.run(["rustc", "--edition=2021", "--crate-type=rlib", "--crate-name=rustv_http",
                     "--target", host, "-Copt-level=2", "-L", kit, "-L", kit / "stdlib-deps",

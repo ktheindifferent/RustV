@@ -182,7 +182,7 @@ fn main() -> result<unit> {
 
 ### `http.json_body`
 
-Serialize a value and replace the request body. The default media type is `application/json`.
+Replace the request body with the compact bytes from [json.encode_record](json.md#encode-typed-records). This keeps the declared field order and the short spelling of `f32` values. The default media type is `application/json`.
 
 ### `http.open`
 

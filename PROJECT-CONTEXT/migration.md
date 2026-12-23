@@ -289,6 +289,8 @@ using `--data-libs` and is a transitive dependency of Arrow in full kits.
 
 ### Request retries
 
+`core/http_json.rv` implements `http.json_body` and `http.read_json` on the full and optional clients. The host attaches completed request text to the transport and maintains the shared response cursor. Run `python3 tools/contracts.py stdlib.http --measure-stdlib` for local round trips.
+
 The full and optional clients compile `core/http_request.rv`, `core/http_link.rv`
 and the retry sources together into `http_policy.rs`. The HTTP adapter lends
 UTF-8 bytes to the form encoder and visible header bytes to the Link parser.

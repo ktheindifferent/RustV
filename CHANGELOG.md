@@ -125,6 +125,8 @@
 
 ### Changed
 
+- The [HTTP client](docs/api/http.md#httpjson_body) uses RustV to encode typed JSON requests and to decode the remaining response text with `json.decode`. Generic callers need the `json` bound. Rust hosts calling `rv_json_body` or `rv_read_json` directly need `Clone + Serialize + DeserializeOwned`.
+
 - [Structured errors](docs/api/error.md) use RustV for context chains, codes, positions, reports and result conversion. `error.Location` supports equality. Original system failures and lazy descriptions are preserved. Rust hosts calling `rv_capture`, `rv_explain`, `rv_with_context` or `rv_into_text` directly need a `Clone` payload.
 
 - [Storage](docs/api/storage.md#upgrade-a-save) uses RustV for named slots, high scores, file serialization and version checks. The reader preserves exact JSON payloads and accepts older two-element saves. [Storage tests](docs/contract-tests.md#check-saved-data) isolate disk and memory sessions and check persistence after writes, quota limits, damaged saves and rejected upgrades. Errors for malformed envelopes can have new wording. The full native SDK retains `serde_json::value::RawValue` for Rust hosts. For a custom portable kit that uses this type in Rust, enable the `raw_value` feature in its Cargo build.

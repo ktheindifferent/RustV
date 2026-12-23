@@ -5,6 +5,7 @@ use std bytes;
 use std json;
 
 json struct Item(text label, int quantity);
+json struct Parcel(text z, f32 amount, int id);
 
 fn requests(text base, http.Client pool) -> result<unit> {
     if let ok(_) = http.client(0, 1) { return err("client capacity"); }
@@ -57,6 +58,25 @@ fn requests(text base, http.Client pool) -> result<unit> {
     let odd = http.form_body(post, [("", ""), ("*~ +", "a\0b"), ("", "🦀&=")]);
     if http.send(pool, odd, 128)?.body != "=&*%7E+%2B=a%00b&=%F0%9F%A6%80%26%3D" {
         return err("form bytes");
+    }
+    // The echo server returns the original bytes, including field order,
+    // the short single-precision spelling and escapes in the label.
+    let parcel = Parcel("雪\n\"🍵", 0.1f32, 18446744073709551615);
+    let raw = http.send(pool, http.json_body(http.text_body(post, "old"), parcel)?, 256)?;
+    let expected = "{\"z\":\"雪\\n\\\"🍵\",\"amount\":0.1,\"id\":18446744073709551615}";
+    if raw.body != expected || http.header(raw, "content-type") != some("application/json") {
+        return err("JSON wire bytes " + raw.body);
+    }
+    let framed = http.text_body(post, "prefix" + expected);
+    let partial = http.open(pool, framed, 256)?;
+    let mut consumed = 0;
+    while consumed < 6 {
+        let some(block) = http.read_chunk(partial, 6 - consumed)? else { return err("short prefix"); };
+        consumed += bytes.len(block);
+    }
+    let roundtrip: Parcel = http.read_json(partial)?;
+    if roundtrip.z != parcel.z || roundtrip.amount != parcel.amount || roundtrip.id != parcel.id {
+        return err("partial JSON response");
     }
     let call_json = http.json_body(post, Item("milk", 7))?;
     let response = http.open(pool, call_json, 128)?;

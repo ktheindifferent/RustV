@@ -25,6 +25,7 @@ def main():
     assert "binary.Decoder" not in found and "encoding._hex" not in found
     assert len(functions["error"]["rustv"]) == 21
     assert set(functions["error"]["other"]) == {"error.here", "error.trace"}
+    assert {"http.json_body", "http.read_json"} <= set(functions["http"]["rustv"])
     assert {"encoding.base64", "encoding.hex", "encoding.sha1",
             "encoding.sha1_parts", "encoding.sha1_bucket", "encoding.sha256",
             "encoding.sha256_parts", "encoding.u64_le", "encoding.uint_le", "encoding.uint_be",

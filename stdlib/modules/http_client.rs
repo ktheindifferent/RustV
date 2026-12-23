@@ -113,11 +113,24 @@ pub async fn rv_text_body(mut call: Call, body: String) -> Call {
     call
 }
 
-pub async fn rv_json_body<T: serde::Serialize>(mut call: Call, value: T) -> Result<Call, String> {
-    let bytes = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
-    call.content = Some((bytes.into(), "application/json"));
-    Ok(call)
+#[allow(unused, nonstandard_style)]
+mod records {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+
+    mod host {
+        use super::super::Call;
+
+        pub(super) async fn rv_request_content(mut call: Call, data: String) -> Call {
+            call.content = Some((data.into(), "application/json"));
+            call
+        }
+    }
+
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/http_json.rs"));
 }
+
+pub use records::{rv_json_body, rv_read_json};
 
 pub async fn rv_form_body(mut call: Call, fields: RvList<(String, String)>) -> Call {
     let fields = fields.as_slice();
@@ -321,10 +334,6 @@ pub fn rv_read_bytes(stream: Stream) -> TaskFuture<Result<Arc<[u8]>, String>> {
 
 pub fn rv_read_text(stream: Stream) -> TaskFuture<Result<String, String>> {
     Box::pin(async move { String::from_utf8(remaining(stream).await?).map_err(|e| e.to_string()) })
-}
-
-pub async fn rv_read_json<T: serde::de::DeserializeOwned>(stream: Stream) -> Result<T, String> {
-    crate::json::rv_decode(rv_read_text(stream).await?).await
 }
 
 pub fn rv_close(stream: Stream) -> TaskFuture<()> {

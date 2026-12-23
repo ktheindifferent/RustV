@@ -86,6 +86,7 @@ def generate(api, worker):
 
     # These modules expose a strict subset of their native exports.
     client = exports("stdlib/modules/http.rs") | exports("stdlib/modules/http_client.rs")
+    client.update(name for name, *_ in rustv_exports(ROOT / "core/http_json.rv"))
     seeded = {name for source in ("random", "seeded")
               for name, *_ in rustv_exports(ROOT / f"core/{source}.rv")}
     encodings = {name for source in ("encoding", "encoding_sync")
