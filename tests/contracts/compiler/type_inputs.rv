@@ -1,0 +1,348 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Put every type after unrelated tokens. Successful parses must leave the
+// next token for the caller and failed parses must identify the first error.
+use std test;
+
+fn read_test_type(list<text> words, int start, bool sync, bool infer, int depth) -> ParsedType {
+    parse_type(words,start,["graph","parquet","task"],["ext"],
+               map["g" => "graph", "jobs" => "task", "api" => "ext"],sync,infer,depth)
+}
+
+fn expect_type(int at, list<text> words, text expected, bool sync) {
+    let prefix = [";";at];
+    let input = [..prefix,..words,";","_"];
+    let got = read_test_type(input,at,sync,false,0);
+    test.equal((got.code,got.next,got.error),(expected,at+list_len(words),""));
+}
+
+fn reject_type(int at, list<text> words) {
+    let prefix = [";";at];
+    let input = [..prefix,..words];
+    let got = read_test_type(input,at,false,false,0);
+    test.expect(got.error != "" && got.code == "","accepted an incomplete type");
+    test.equal(got.next,list_len(input));
+}
+
+fn test_compiler_type_paths() -> result<unit> {
+    trials(|n| {
+        let start = n%7;
+        let suffix = int_text(n);
+        let name = "Row" + suffix;
+        let field = "Field" + int_text(draw(n,0));
+        let slot = ["Group","Cache","Slot","ReadSlot"][n%4];
+        let source = ["jobs",".",slot,"<",name,">"];
+        expect_type(start,source,"rustv_modules::task::"+slot+"<rv_"+name+">",false);
+        for end in 2..list_len(source) { reject_type(start,source[..end]); }
+        reject_type(start,["jobs",".",slot,"<","_"]);
+        expect_type(start,["parquet",".",name],"rustv_parquet::"+name,true);
+        expect_type(start,["api",".",name,".",field],"::ext::"+name+"::"+field,false);
+        expect_type(start,["g",".",name,"<",field,",",name,",",">"],
+            "rustv_modules::graph::"+name+"<rv_"+field+",rv_"+name+">",true);
+        let length = "N"+suffix;
+        let digits = int_text(n & 0xffffffff);
+        expect_type(start,["lantern",".",name,"<","@#"+digits,",","@#"+length,">"],
+            "lantern::rv_"+name+"<"+digits+",rv_"+length+">",false);
+        let owner = if n%2 == 0 { "Self" } else { name };
+        let code = if owner == "Self" { owner } else { "rv_"+owner };
+        expect_type(start,[owner,":",":",field],code+"::rv_"+field,false);
+        let invalid = [suffix,"&",")"][n%3];
+        for bad in [["g",".",invalid],["lantern",".",invalid],["api",".",name,".",invalid],
+                    [owner,":",":",invalid],[owner,":",":"],[name,"<",invalid],[name,"<",field],[name,"<",field,","]] {
+            reject_type(start,bad);
+        }
+        let prefix = [";";start];
+        let unknown = read_test_type([..prefix,name,".",field],start,false,false,0);
+        test.equal((unknown.error,unknown.next),("unknown type module",start+1));
+        ok(())
+    })
+}
+
+fn test_compiler_type_containers() -> result<unit> {
+    trials(|n| {
+        let at = n%9;
+        let name = "T"+int_text(n);
+        let value = "rv_"+name;
+        let builtins = [("Self","Self"), ("unit","()"), ("text","String"), ("path","std::path::PathBuf"),
+            ("Mount","RvMount"), ("Space","RvSpace"), ("image","Image"), ("model","glb::Handle"),
+            ("bytes","std::sync::Arc<[u8]>"), ("int","u64"), ("bool","bool"), ("f32","f32"), ("i64","i64")];
+        for (word,code) in builtins {
+            test.expect(reserved_type(word) && !reserved_type(word+name), "reserved type boundary");
+            expect_type(at,["(",word,",",name,")"],"("+code+","+value+",)",false);
+        }
+        let (word,code) = builtins[draw(n,0)%list_len(builtins)];
+        expect_type(at,["(",name,")"],value,false);
+        expect_type(at,["(",name,",",")"],"("+value+",)",false);
+        expect_type(at,["(",")"],"()",false);
+        for (kind,base) in [("option","Option"),("box","RvBox"),("set","RvSet"),("list","RvList")] {
+            test.expect(reserved_type(kind) && !reserved_type(kind+name),"container boundary");
+            expect_type(at,[kind,"<",name,">"],base+"<"+value+">",false);
+        }
+        expect_type(at,["result","<",name,">"],"std::result::Result<"+value+",String>",false);
+        for (kind,base) in [("map","RvMap"),("map_key_view","RvMapKeys"),("map_value_view","RvMapValues"),
+                            ("result","std::result::Result")] {
+            expect_type(at,[kind,"<",word,",",name,">"],base+"<"+code+","+value+">",false);
+        }
+        let digits = int_text(n & 0xffffffff);
+        expect_type(at,["array","<",name,",",digits,">"],"RvArray<"+value+","+digits+">",false);
+        reject_type(at,["array","<",name,",",int_text((n & 0xffffffff)+0x100000000)]);
+        for bad in [["(",name],["(",name,","],["(",name,",","_"],["(",name,";"],
+                    ["array","<",name,","],["array","<",name,">"],["map","<",name,">"],
+                    ["list","<","_"],["result","<",name,",",">"]] {
+            reject_type(at,bad);
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_function_types() -> result<unit> {
+    trials(|n| {
+        let at = n%8;
+        let name = "Value"+int_text(n);
+        let code = "rv_"+name;
+        let mut args = [name];
+        if draw(n,1)%2 == 0 { push(args,","); }
+        let words = ["fn","(","int",",",..args,")","-",">",name];
+        expect_type(at,words,"RvFunction<(u64,"+code+",),"+code+">",false);
+        expect_type(at,words,"std::sync::Arc<dyn Fn(u64,"+code+") -> "+code+" + Send + Sync>",true);
+        for end in 1..list_len(words) { reject_type(at,words[..end]); }
+        for pos in [2,list_len(words)-1] {
+            let mut short = words[..pos];
+            push(short,"_");
+            reject_type(at,short);
+        }
+        let prefix = [";";at];
+        let slot = read_test_type([..prefix,"_",","],at,false,true,0);
+        test.equal((slot.code,slot.next,slot.error),("_",at+1,""));
+
+        // Consume the remaining recursion budget exactly, then deny one
+        // more layer whether its inner type is present or truncated.
+        let layers = 1+draw(n,2)%10;
+        let mut nested = prefix;
+        let mut expected = code;
+        for i in 0..layers {
+            push(nested,"list");
+            push(nested,"<");
+            expected = "RvList<"+expected+">";
+        }
+        let leaf = list_len(nested);
+        push(nested,name);
+        for i in 0..layers { push(nested,">"); }
+        let exact = read_test_type(nested,at,false,false,96-layers);
+        test.equal((exact.code,exact.next,exact.error),(expected,list_len(nested),""));
+        for end in [leaf,list_len(nested)] {
+            let deep = read_test_type(nested[..end],at,false,false,97-layers);
+            let cursor = if end == leaf { leaf } else { leaf+1 };
+            test.equal((deep.error,deep.next),("type nesting exceeds 96 levels",cursor));
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_generic_lists() -> result<unit> {
+    let aliases = map<text,text>();
+    trials(|n| {
+        let at = n%7;
+        let prefix = [";";at];
+        let value = "Value"+int_text(n);
+        let length = "Length"+int_text(draw(n,0));
+        let valid = [..prefix,value,",","const",length,",",">",";"];
+        let params = parse_type_parameters(valid,at,"Host",false,false,[]);
+        test.equal((params.error,params.next),("",at+6));
+        test.equal(params.names,["rv_"+value,"rv_"+length]);
+        test.equal(params.bounds,["rv_"+value+": Clone","const rv_"+length+": usize"]);
+        let instance = [..prefix,value,",","@#"+length,",","_",">",";"];
+        let args = parse_type_arguments(instance,at,[],[],aliases,false);
+        test.equal((args.types,args.next,args.error),(["rv_"+value,"rv_"+length,"_"],at+6,""));
+        let empty = [..prefix,">",";"];
+        let none_given = parse_type_arguments(empty,at,[],[],aliases,false);
+        test.equal((none_given.next,none_given.error),(at,"expected at least one type argument"));
+        let missing = parse_type_parameters(empty,at,"Host",false,false,[]);
+        test.equal((missing.next,missing.error),(at,"expected a type parameter"));
+        for end in at..at+6 {
+            let short = parse_type_arguments(instance[..end],at,[],[],aliases,false);
+            test.expect(short.error != "" && short.next == end,"cut argument list");
+            let partial = parse_type_parameters(valid[..end],at,"Host",false,false,[]);
+            test.expect(partial.error != "" && partial.next == end,"cut parameter list");
+        }
+        let comma = [..prefix,value,length,">"];
+        let separated = parse_type_arguments(comma,at,[],[],aliases,false);
+        test.equal((separated.next,separated.error),(at+2,"expected >, got "+length));
+        let bad = parse_type_arguments([..prefix,value,",","!"],at,[],[],aliases,false);
+        test.equal((bad.types,bad.next,bad.error),(["rv_"+value],at+3,"expected identifier, got !"));
+        let reserved = ["fn","array","text","struct","_"][n%5];
+        for (word,error) in [(value,"duplicate type parameter "+value),
+                             (length,"type parameter "+length+" hides the enclosing type"),
+                             (reserved,"reserved type parameter "+reserved),
+                             (int_text(n),"expected identifier, got "+int_text(n))] {
+            let row = parse_type_parameters([..prefix,value,",",word,">"],at,length,false,false,[]);
+            test.equal((row.names,row.next,row.error),(["rv_"+value],at+3,error));
+        }
+        test.expect(reserved_name("fn") && !reserved_name("fn"+value),"keyword suffix");
+        let bad_bound = parse_type_parameters([..prefix,value,":",length,">"],at,"Host",false,false,[]);
+        test.equal((bad_bound.next,bad_bound.error),(at+3,"unknown bound "+length+" for "+value));
+        let traits = [..prefix,value,":",length,"+","json",">"];
+        let invalid = parse_type_parameters(traits,at,"Host",false,false,[length]);
+        test.equal((invalid.next,invalid.error),(at+5,"the json bound requires use std json;"));
+        let json_ok = parse_type_parameters(traits,at,"Host",false,true,[length]);
+        test.equal((json_ok.next,json_ok.error),(at+6,""));
+        test.equal(json_ok.bounds,["rv_"+value+": Clone + rv_"+length+
+            " + rustv_modules::serde::Serialize + rustv_modules::serde::de::DeserializeOwned"]);
+        ok(())
+    })
+}
+
+fn test_compiler_signature_cursors() -> result<unit> {
+    let aliases = map<text,text>();
+    trials(|n| {
+        let at = n%7;
+        let prefix = [";";at];
+        let name = "arg"+int_text(n);
+        let ty = "Row"+int_text(draw(n,1));
+        let code = "rv_"+ty;
+        let mutable = n%2 == 0;
+        let mut head = [..prefix,ty,name,","];
+        if mutable { push(head,"mut"); }
+        let slot = list_len(head);
+        let inner = ["fn","(","int",",","(",ty,",","text",")",")","-",">",ty,"apply"];
+        let end = slot+list_len(inner);
+        let defaulted = ["=","|","x",",","y","|","{","x","}"];
+        let words = [..head,..inner,..defaulted,")","-",">",ty,"{"];
+        let layout = signature_layout(words,at,list_len(words));
+        test.equal((layout.count,layout.names,layout.defaults),(2,[name,"apply"],[1]));
+        test.equal(list_len(layout.slots),1);
+        let callback = layout.slots[0];
+        test.equal((callback.position,callback.arity,callback.writable),(1,2,mutable));
+        test.equal(signature_layout(words,at,MAX_INT).count,0);
+        let generic = [..prefix,"map","<",ty,",","(",ty,",","int",")",">",name,",","int","size",")"];
+        let columns = signature_layout(generic,at,list_len(generic));
+        test.equal((columns.count,columns.names),(2,[name,"size"]));
+        test.equal(signature_layout([..prefix,ty,name,";","int","bad",")"],at,at+6).count,1);
+        let exported = parse_signature(words,at,[],[],aliases,true,true);
+        test.equal((list_len(exported.params),exported.output.next,exported.output.error),
+                   (1,slot+1,"exported native functions cannot take callback parameters"));
+        for sync in [false,true] {
+            let parsed = parse_signature(words,at,[],[],aliases,sync,false);
+            test.equal(list_len(parsed.params),2);
+            let first = parsed.params[0];
+            test.equal((first.code,first.name,first.next),(code,name,at+2));
+            let second = parsed.params[1];
+            test.equal((second.name,second.writable,second.callback,second.arity,second.next),
+                       ("apply",mutable,true,2,end));
+            let args = "u64,("+code+",String,)";
+            let expected = if !sync && mutable { "impl RvAction<("+args+",),"+code+">" }
+                           else if !sync { "impl std::ops::AsyncFn("+args+") -> "+code }
+                           else if mutable { "impl FnMut("+args+") -> "+code }
+                           else { "impl Fn("+args+") -> "+code };
+            test.equal(second.code,expected);
+            let result = parsed.output;
+            test.equal((result.code,result.error,result.next),(code,"",list_len(words)-1));
+        }
+        let plain = parse_signature([..head,..inner,")","{"],at,[],[],aliases,false,false);
+        test.equal((plain.output.code,plain.output.next,plain.output.error),("()",end+1,""));
+        for tail in [["-"],["-","+"],["-",">"]] {
+            let short = [..head,..inner,")",..tail];
+            let parsed = parse_signature(short,at,[],[],aliases,false,false);
+            test.expect(parsed.output.error != "" && parsed.output.next == list_len(short),"cut return type");
+        }
+        let bad = parse_signature([..head,"fn","(","_"],at,[],[],aliases,false,false);
+        test.expect(bad.output.error != "" && bad.output.next == slot+3 && list_len(bad.params) == 1,
+                    "unfinished callback retains preceding parameter");
+        ok(())
+    })
+}
+
+fn test_compiler_default_ranges() -> result<unit> {
+    trials(|n| {
+        let at = n%9;
+        let prefix = [";";at];
+        let value = int_text(n);
+        let x = "x"+value;
+        let y = "y"+value;
+        for expression in [["|",x,",",y,"|",x,"|",y],
+                           [x,"<",y],[x,">",y],
+                           ["map","<",x,",","list","<",y,">",">","(",")"],
+                           [x,":",":","<",x,",",y,">","(",x,",",value,")"],
+                           ["(",x,",","[",value,",",value,"]",")"]] {
+            let next = at+list_len(expression);
+            let stop = [",",")","]","}"][n%4];
+            let words = [..prefix,..expression,stop,"int","another"];
+            test.equal(default_end(words,at,list_len(words)),next);
+            test.equal(scan_default(at,list_len(words),|i| {
+                test.expect(i >= at && i <= next,"default scanner read beyond delimiter");
+                words[i]
+            }),next);
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_array_boundaries() -> result<unit> {
+    trials(|n| {
+        let prefix = [";";n%7];
+        let name = "T"+int_text(n);
+        let size = int_text(n & 0xffffffff);
+        // The arrow inside the inner array and the shift inside the
+        // outer dimension are not closing angle brackets.
+        let left = [..prefix,"array","<","map","<",name,",","array","<",
+                    "fn","(","int",",",name,")","-",">",name,","];
+        let inside = list_len(left);
+        let middle = [..left,size,">",">",","];
+        let outside = list_len(middle);
+        let depth = 1+draw(n,0)%5;
+        let open = ["(";depth];
+        let close = [")";depth];
+        let dimension = [..open,size,">",">","1",..close];
+        let stop = outside+list_len(dimension);
+        let words = [..middle,..dimension,">",";"];
+        let ranges = [(inside,inside+1),(outside,stop)];
+        test.equal(array_lengths(words),ranges);
+        test.equal(length_argument_end(words,outside),stop);
+        test.equal(length_argument_end(words,inside),inside+1);
+        for end in inside..list_len(words) {
+            let expected = if end <= inside+1 { 0 } else if end <= stop { 1 } else { 2 };
+            test.equal(array_lengths(words[..end]),ranges[..expected]);
+        }
+        test.expect(decimal_length(size) && !decimal_length(size+"x"),"decimal length token");
+        let args = [name,"<","list","<",name,">",",",..dimension,">"];
+        let end = list_len(args)-1;
+        test.equal(type_spans(args,1,end),[(2,5,6),(7,end-1,end)]);
+        test.equal(length_uses(args,|key| if key == name { some(1) } else { none() }),[(7,end)]);
+        let ignored = ["type",name,"<","T",",","_",">","=",name,"<",name,",","_",">",";"];
+        test.equal(length_uses(ignored,|key| some(1)),list<(int,int)>());
+        let broken = [name,"<",size];
+        test.equal(length_uses(broken,|key| some(0)),list<(int,int)>());
+        ok(())
+    })
+}
+
+fn test_compiler_length_declarations() -> result<unit> {
+    trials(|n| {
+        let at = n%6;
+        let prefix = [";";at];
+        let name = "Row"+int_text(n);
+        let size = "N"+int_text(n);
+        let head = [..prefix,"struct",name,"<","T",",","const",size,">"];
+        let fields = ["(","array","<","T",",",size,">","data",")"];
+        let words = [..head,..fields,";"];
+        let ok(found) = length_parameters(words) else { return err("valid const parameter"); };
+        test.equal(list_len(found),1);
+        let p = found[0];
+        test.equal((p.start,p.stop,p.owner,p.name,p.slot),(at+8,list_len(words)-1,at+1,at+6,1));
+        let body = [..prefix,"impl","<","const",size,">",name,"<",size,">","{","{","}","}"];
+        let ok(items) = length_parameters(body) else { return err("impl length"); };
+        test.equal(list_len(items),1);
+        let q = items[0];
+        test.equal((q.start,q.stop,q.owner,q.name,q.slot),(at+5,at+12,0,at+3,0));
+        for (tail,pos,reason) in [
+            (["fn",name,"<","const",size,",","const","M",">","(",")",";"],6,
+             "only one const length parameter per declaration is supported"),
+            (["type",name,"<","const",size,":","int",">","=","int",";"],3,
+             "expected const N for an array length parameter"),
+            (["enum",name,"<","const",size,">","{","A","}"],3,
+             "const lengths require a function, record, alias or implementation")] {
+            let err(found_error) = length_parameters([..prefix,..tail]) else { return err("invalid length"); };
+            test.equal(found_error,(at+pos,reason));
+        }
+        ok(())
+    })
+}

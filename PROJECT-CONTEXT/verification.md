@@ -396,6 +396,13 @@ directory with the selected SDK, then includes the generated source
 in the slice build. Check the whole destination after rejected writes.
 `kernel.packed` separately tests SDL pixel conversion.
 
+Run `python3 tools/contracts.py compiler.type_inputs compiler.types compiler.headers --stage 2 --seed 413688 --cases 1024`
+for the generated type, signature and array checks. Preserve absolute
+token positions across shifted prefixes and truncated lists. In
+`tests/contracts/compiler/type_inputs.rv`, keep valid array sizes within
+the 32-bit limit in `decimal_length`. A shift in parentheses inside the
+dimension must not close the array type.
+
 The declaration fuzzer found a stage disagreement with
 `python3 tests/compiler_fuzz.py --declarations --seed 20344765 --cases 1`.
 When a closing angle is missing, the type parser can see an interpolation

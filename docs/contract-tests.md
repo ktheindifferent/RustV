@@ -445,6 +445,21 @@ Fixed assertions outside properties still run. You can also use
 to run a self-contained module directly. Add `compiler/*.rv` when testing
 compiler code.
 
+## Check type parsing
+
+```sh
+python3 tools/contracts.py compiler.type_inputs compiler.types compiler.headers --stage 2 --cases 1024 --seed 413688
+python3 tools/contracts.py compiler.type_inputs --replay 4294967296
+```
+
+The [type generators](../tests/contracts/compiler/type_inputs.rv) put
+each declaration after a variable number of tokens. They check the
+emitted type, callback arity and the exact position of the next token.
+Shortened declarations check which earlier parameters survive an error.
+Array checks distinguish the 32-bit unsigned length limit from the
+64-bit input used to generate each test. The nesting tests consume
+exactly 96 levels and check the diagnostic one level further.
+
 ## Check generated arithmetic programs
 
 ```sh
