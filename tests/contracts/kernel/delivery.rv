@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+// The signal is a hint. Only the mailbox counts messages. Run the same
+// burst before sleeping, while asleep and after the deadline has fired.
+export fn test_kernel_delivery_bursts(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let tick = if n % 2 == 0 { 0 } else { ~3 };
+    let slots = 1 + _draw(n,0) % 8;
+    let size = 48 + slots * 48;
+    let box = native.region(work,0,size);
+    let view = native.view(box);
+    let queue = native.region(out,0,120);
+    let bit = _draw(n,1) % 64;
+    let signal = 1 << bit;
+    let other = 1 << ((bit+1) % 64);
+    if !native.work_init(queue,1,11,tick) || !native.mailbox_init(box,slots,32,12) {
+        return violation(report,b"delivery init");
+    }
+    let some(id) = native.work_add(queue,n,0,255) else { return violation(report,b"receiver"); };
+    for round in 0..3 {
+        let deadline = tick + round + 1;
+        let some(first) = native.work_next(queue) else { return violation(report,b"missing receiver"); };
+        if first.id != id || first.events != 0 || first.timed_out || first.value != round ||
+            !native.work_notify(queue,id,other) { return violation(report,b"receiver state"); }
+        if round != 0 {
+            if !native.work_wait(queue,first,n,signal,some(deadline)) || native.work_next(queue) != none() {
+                return violation(report,b"unrelated signal satisfied wait");
+            }
+            if round == 2 && !native.work_advance(queue,deadline) {
+                return violation(report,b"timeout before burst");
+            }
+        }
+        let mut lengths = array[0; 8];
+        for i in 0..slots {
+            let index = round*slots+i;
+            let length = _draw(n,index+2) % 33;
+            lengths[i] = if length > native.length(data) { native.length(data) } else { length };
+            if !native.mailbox_send(box,index,native.slice(data,0,lengths[i])) ||
+                !native.work_notify(queue,id,signal) { return violation(report,b"burst send"); }
+        }
+        if native.mailbox_send(box,n,b"") || !native.work_advance(queue,deadline) {
+            return violation(report,b"full mailbox or repeated tick");
+        }
+        if round == 0 && !native.work_wait(queue,first,n,signal,some(deadline)) {
+            return violation(report,b"signal before wait");
+        }
+        let some(turn) = native.work_next(queue) else { return violation(report,b"missing handoff"); };
+        let timeout = round == 2;
+        let expected = if timeout { 0 } else { signal };
+        if turn.id != id || turn.events != expected || turn.timed_out != timeout || turn.value != n {
+            return violation(report,b"wrong wake reason");
+        }
+        // The first matching post wakes a sleeper. Further posts while
+        // ready, including posts after timeout, coalesce for the next turn.
+        let late = timeout || (round == 1 && slots > 1);
+        let pending = if late { other | signal } else { other };
+        let some(state) = native.work_info(native.view(queue),id) else { return violation(report,b"job state"); };
+        if state.pending != pending || !native.work_wait(queue,turn,round,~0,some(deadline)) {
+            return violation(report,b"pending signals");
+        }
+        let some(drain) = native.work_next(queue) else { return violation(report,b"missing drain"); };
+        if drain.events != pending || drain.timed_out || drain.value != round {
+            return violation(report,b"pending signal lost to deadline");
+        }
+        for i in 0..slots {
+            let some(item) = native.mailbox_peek(view,0) else { return violation(report,b"missing payload"); };
+            let index = round*slots+i;
+            if item.tag != index || item.sequence != index+1 || item.size != lengths[i] ||
+                !native.equal(native.mailbox_data(view,item),native.slice(data,0,lengths[i])) ||
+                !native.mailbox_release(box,item) || native.mailbox_release(box,item) {
+                return violation(report,b"payload order or repeated release");
+            }
+        }
+        let some(stats) = native.mailbox_stats(view) else { return violation(report,b"mail stats"); };
+        if stats.count != 0 || stats.taken != (round+1)*slots || stats.sent != stats.taken ||
+            !native.work_yield(queue,drain,round+1) { return violation(report,b"drain accounting"); }
+    }
+    let some(last) = native.work_next(queue) else { return violation(report,b"final receiver"); };
+    if !native.work_finish(queue,last) || native.work_notify(queue,id,signal) ||
+        !guard(out,120) || !guard(work,size) { return violation(report,b"receiver cleanup or padding"); }
+    0
+}
+
+export fn test_kernel_delivery_capacity(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    // Fill every slot, then replace a job with identical public values.
+    // An old handle must never act on the new occupant, even at tick MAX.
+    let size = 40 + 80*64;
+    if native.work_bytes(64) != some(size) || native.work_bytes(65) != none() ||
+        native.work_bytes(0) != none() || native.work_init(out,65,1,n) ||
+        native.work_init(native.region(out,0,size-1),64,1,n) || !guard(out,0) ||
+        !native.work_init(out,64,1,n) { return violation(report,b"queue extent"); }
+    let selected = n % 64;
+    let some(first) = native.work_add(out,n,n,0) else { return violation(report,b"first slot"); };
+    let mut old = first;
+    for i in 1..64 {
+        let some(id) = native.work_add(out,n,n,0) else { return violation(report,b"full too soon"); };
+        if id.slot != i { return violation(report,b"slot order"); }
+        if i == selected { old = id; }
+    }
+    if native.work_add(out,n,n,255) != none() || !native.work_priority(out,old,255) {
+        return violation(report,b"full queue or priority limit");
+    }
+    let some(past) = native.work_next(out) else { return violation(report,b"missing original job"); };
+    if past.id != old || !native.work_finish(out,past) { return violation(report,b"finish old job"); }
+    let some(fresh) = native.work_add(out,n,n,255) else { return violation(report,b"replacement job"); };
+    if fresh.slot != selected || fresh == old || native.work_cancel(out,old) ||
+        native.work_notify(out,old,1) || native.work_priority(out,old,0) ||
+        native.work_info(native.view(out),old) != none() { return violation(report,b"stale identifier"); }
+    let some(next) = native.work_next(out) else { return violation(report,b"lost replacement"); };
+    if next.id != fresh || native.work_finish(out,past) || native.work_yield(out,past,n) ||
+        native.work_wait(out,past,n,1,none()) || !native.work_wait(out,next,n,1,some(n)) {
+        return violation(report,b"stale turn or elapsed deadline");
+    }
+    let some(done) = native.work_next(out) else { return violation(report,b"missing immediate timeout"); };
+    if done.id != fresh || done.events != 0 || !done.timed_out || !native.work_finish(out,done) {
+        return violation(report,b"timeout after replacement");
+    }
+    let some(stats) = native.work_stats(native.view(out)) else { return violation(report,b"queue stats"); };
+    if stats.ready != 63 || stats.running || stats.waiting != 0 || stats.now != n ||
+        stats.deadline != none() || !guard(out,size) { return violation(report,b"surviving jobs or guard"); }
+    0
+}

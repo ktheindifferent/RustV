@@ -68,12 +68,11 @@ fn main() {
         .expect("unknown kernel test");
     let seed: u64 = env::var("RUSTV_SEED").unwrap().parse().unwrap();
     let count: u64 = env::var("RUSTV_CASES").unwrap().parse().unwrap();
-    // The EFI page builder takes exactly 1 MiB of private table storage.
-    // Only these cases get a larger output. Inputs never control its size.
-    let capacity = if name.starts_with("test_kernel_pages_") {
-        1 << 20
-    } else {
-        4096
+    // Keep the two larger workspaces independent of trial inputs.
+    let capacity = match name.as_str() {
+        "test_kernel_delivery_capacity" => 40 + 80 * 64 + 16, // full work queue and untouched tail
+        case if case.starts_with("test_kernel_pages_") => 1 << 20, // private EFI tables
+        _ => 4096,
     };
     let run = |n| {
         eprintln!("RustV trial {n}");

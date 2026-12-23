@@ -325,6 +325,11 @@ to check watcher roots and notification fixtures. The `stdlib.palette` fixture u
 deterministic proposals because the complete optimizer draws host entropy
 and runs 300,000 rounds. Keep the SDK test of the full optimizer as well.
 
+Run `python3 tools/contracts.py kernel.delivery kernel.work kernel.mailbox --seed 3574611 --cases 1024`
+for deadline and message ordering. A late signal stays pending after a
+timeout. The 64-slot test gets 5,160 bytes plus a checked 16-byte tail
+from `tests/contracts/kernel_host.rs`, even at the maximum clock tick.
+
 Keep this scan independent of Make and the public registry. The two
 functions in `core/notes.rv` have distinct music and kernel probes but
 each has only one source identity. The same applies to `core/cpio.rv`

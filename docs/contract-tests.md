@@ -255,6 +255,13 @@ the unmapped stack guard. These tests exercise the
 algorithms through checked slices. Use the platform checks for the host
 bindings, hardware interfaces and complete images.
 
+Run `python3 tools/contracts.py kernel.delivery kernel.work kernel.mailbox --cases 1024`
+to check [job and mailbox delivery](../tests/contracts/kernel/delivery.rv)
+before a wait, during it and after timeout. A repeated signal can wake a
+worker once for several messages. The test checks every message's tag,
+length, bytes and position and verifies that a stale handle cannot
+control a new occupant of a full queue.
+
 Every kernel run measures entry into public native functions and exports
 from the SDL, rendering and audio sources. The JSON `kernel` object
 reports these entries separately from helpers and from the standard
