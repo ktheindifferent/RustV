@@ -7,6 +7,49 @@
 // callbacks. Propagate this fact only through proved call trees.
 struct CallBody(int size, list<int> callees, bool scalar);
 
+// Collect each edge separately so repeated calls count against the
+// future size budget. Bound the scan even on an unfinished declaration.
+fn call_body(list<text> tokens, int first, bool scalar, fn(int) -> option<int> lookup) -> CallBody {
+    let skip = CallBody(0, [], false);
+    if first >= list_len(tokens) || tokens[first] != "{" { return skip; }
+    let mut depth = 1;
+    let mut edges = list<int>();
+    let mut at = first + 1;
+    while at < list_len(tokens) && at - first < 128 {
+        match tokens[at] {
+            "{" { depth += 1; }
+            "}" {
+                depth -= 1;
+                if depth == 0 { return CallBody(at - first + 1, edges, scalar); }
+            }
+            "spawn" | "@{" | "for" | "fn" { return skip; }
+            "(" {
+                // A method named some or ok still needs a receiver.
+                if at > first + 1 && (tokens[at - 2] == "." || tokens[at - 2] == "::") {
+                    return skip;
+                }
+                let before = at - 1;
+                match tokens[before] {
+                    "(" | "[" | "{" | "," | "=" | ";" | "!" | "~" | "&&" | "||" |
+                    "^" | "&" | "|" | "+" | "-" | "*" | "/" | "%" | "==" | "!=" |
+                    "<=" | ">=" | "<<" | "+=" | "-=" | "*=" | "/=" | "%=" |
+                    "return" | "if" | "while" | "match" | "break" {}
+                    // These are syntax. A nested call in the payload will
+                    // still be visited, including a recursive reference.
+                    "some" | "none" | "ok" | "err" {}
+                    _ {
+                        let some(index) = lookup(before) else { return skip; };
+                        push(edges, index);
+                    }
+                }
+            }
+            _ {}
+        }
+        at += 1;
+    }
+    skip
+}
+
 fn direct_calls(list<CallBody> bodies) -> list<(int, bool)> {
     let mut costs = [for body in bodies { (0, false) }];
     for level in 0..4 {

@@ -351,13 +351,21 @@ impl Declarations {
         self.signatures.contains_key(target)
     }
 
-    pub(super) fn plan_calls(&mut self, files: &[super::constants::Source]) {
+    pub(super) fn plan_calls(&mut self, files: &mut [super::constants::Source]) {
+        use std::sync::Arc;
+        // Lend the token vectors to all bodies in their file without copying
+        // the strings. Return them before the parser takes ownership.
+        let words: Vec<_> = files.iter_mut()
+            .map(|file| Arc::new(std::mem::take(&mut file.words))).collect();
         let items = self.signatures.iter_mut().collect::<Vec<_>>();
         let names = items.iter().enumerate().map(|(index, (name, _))| (name.as_str(), index as u64))
             .collect();
         let bodies = items.iter().map(|(name, item)| {
-            super::calls::body(files, item.body, &names, self.typing.scalar_signature(name))
+            super::calls::body(&words, item.body, &names, self.typing.scalar_signature(name))
         }).collect();
+        for (file, tokens) in files.iter_mut().zip(words) {
+            file.words = Arc::unwrap_or_clone(tokens);
+        }
         for ((_, item), (cost, scalar)) in items.into_iter().zip(super::calls::direct_calls(bodies)) {
             item.direct = cost != 0;
             item.scalar = scalar;

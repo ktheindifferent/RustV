@@ -353,6 +353,8 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+- `compiler/calls.rv` scans bounded function bodies and plans [native calls](architecture.md#native-call-planning). `bootstrap/declarations.rs` shares each file's token vector across its functions and supplies the name lookup. Run `python3 tests/direct_calls.py` and `python3 tools/contracts.py compiler.control --stage 2` to check both the generated calls and the scan limit.
+
 - `compiler/floats.rv` recognizes decimal tokens, checks separators and exponents, and emits the rounded spelling. It reads candidate bytes through a callback to keep integer tokens allocation-free. The Rust seed in `bootstrap/literals.rs` still uses native parsing and formatting. Run `python3 tests/literals.py` and `python3 tools/contracts.py compiler.literals`.
 
 - `compiler/nested_strings.rv` finds the ranges of nested strings for both the parser and formatter. It keeps one opening offset and brace depth per level up to the shared limit. Only complete direct children get masked. Compare the recursive Rust seed with `python3 tests/interpolation.py`.

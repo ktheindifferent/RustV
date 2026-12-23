@@ -546,7 +546,7 @@ fn compile_units<S: AsRef<str>>(
         declarations.discover_calls(&mut file.words, namespace, methods, index, &file.starts, index >= application_files);
     }
     if !libraries.synchronous && !libraries.frontend_only {
-        declarations.plan_calls(&files);
+        declarations.plan_calls(&mut files);
     }
     let parents = &mut declarations.contracts.parents;
     if let Some((site, message)) = parents.link() {
@@ -2094,6 +2094,20 @@ mod scanner {
         }).collect();
         let result = rv_solve_layout(count as u64, slots as u64, RvList::new(rules));
         (result.p_cycle.0.iter().map(|&n| n as usize).collect(), Arc::unwrap_or_clone(result.p_active.0))
+    }
+
+    pub(super) fn call_body(
+        words: &Arc<Vec<String>>,
+        start: usize,
+        scalar: bool,
+        lookup: impl Fn(usize) -> Option<u64>,
+    ) -> super::calls::Body {
+        let body = rv_call_body(RvList(words.clone()), start as u64, scalar, |i| lookup(i as usize));
+        super::calls::Body {
+            size: body.p_size,
+            callees: body.p_callees.into_vec(),
+            scalar: body.p_scalar,
+        }
     }
 
     pub(super) fn direct_calls(bodies: Vec<super::calls::Body>) -> Vec<(u64, bool)> {

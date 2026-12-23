@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Select direct awaits for small, bounded call trees across source files.
-use super::constants::Source;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Default)]
 pub(super) struct Body {
@@ -11,7 +11,7 @@ pub(super) struct Body {
 }
 
 #[cfg(rv_scanner)]
-pub(super) use super::scanner::direct_calls;
+pub(super) use super::scanner::{call_body, direct_calls};
 
 // A size of zero keeps the indirection. Charge each use separately to
 // bound branching as well as depth, even on a dense acyclic graph.
@@ -43,7 +43,7 @@ pub(super) fn direct_calls(bodies: Vec<Body>) -> Vec<(u64, bool)> {
 // declaration pass has already bound local module names. Never assume a
 // builtin is pure by spelling, since user declarations can shadow it.
 pub(super) fn body(
-    files: &[Source],
+    files: &[Arc<Vec<String>>],
     start: Option<(usize, usize)>,
     names: &HashMap<&str, u64>,
     scalar: bool,
@@ -51,7 +51,20 @@ pub(super) fn body(
     let Some((file, pos)) = start else {
         return Body::default();
     };
-    let words = &files[file].words[pos..];
+    let words = &files[file];
+    call_body(words, pos, scalar, |i| {
+        names.get(format!("rv_{}", words[i]).as_str()).copied()
+    })
+}
+
+#[cfg(not(rv_scanner))]
+fn call_body(
+    words: &Arc<Vec<String>>,
+    first: usize,
+    scalar: bool,
+    lookup: impl Fn(usize) -> Option<u64>,
+) -> Body {
+    let words = &words[first..];
     if !words.first().is_some_and(|word| word == "{") {
         return Body::default();
     }
@@ -70,6 +83,9 @@ pub(super) fn body(
             "}" => depth -= 1,
             "spawn" | "@{" | "for" | "fn" => break,
             "(" => {
+                if i > 1 && matches!(words[i - 2].as_str(), "." | "::") {
+                    break;
+                }
                 let before = words[i - 1].as_str();
                 if matches!(
                     before,
@@ -79,6 +95,7 @@ pub(super) fn body(
                         | "="
                         | ";"
                         | "!"
+                        | "~"
                         | "&&"
                         | "||"
                         | "^"
@@ -104,14 +121,14 @@ pub(super) fn body(
                         | "while"
                         | "match"
                         | "break"
+                        | "some"
+                        | "none"
+                        | "ok"
+                        | "err"
                 ) {
                     continue;
                 }
-                // Skip qualified, indirect and explicit generic calls.
-                if i < 2 || matches!(words[i - 2].as_str(), "." | "::") {
-                    break;
-                }
-                let Some(&callee) = names.get(format!("rv_{before}").as_str()) else {
+                let Some(callee) = lookup(first + i - 1) else {
                     break;
                 };
                 callees.push(callee);

@@ -1,6 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
 
+fn test_compiler_call_bodies() -> result<unit> {
+    let known = ["fn", "f", "{", "some", "(", "g", "(", ")", "+", "g", "(", ")", ")", "}"];
+    let summary = call_body(known, 2, false, |i| if known[i] == "g" { some(i) } else { none() });
+    test.equal(summary.size, 12);
+    test.equal(summary.callees, [5, 9]);
+    test.expect(!summary.scalar, "preserve the input signature");
+    let grouped = call_body(["{", "(", "~", "(", "n", ")", ")", "}"], 0, true, |i| none());
+    test.expect(grouped.size == 8 && grouped.scalar, "grouped operations");
+    for name in ["some", "none", "ok", "err"] {
+        test.equal(call_body(["{", name, "(", ")", "}"], 0, false, |i| none()).size, 5);
+        for op in [".", "::"] {
+            test.equal(call_body(["{", "v", op, name, "(", ")", "}"], 0, true, |i| some(i)).size, 0);
+        }
+    }
+    let nested = call_body(["{", "if", "x", "{", "none", "(", ")", "}", "}"], 0, true, |i| none());
+    test.equal(nested.size, 9);
+    for token in ["fn", "for", "spawn", "@{"] {
+        test.equal(call_body(["{", token, "}"], 0, true, |i| none()).size, 0);
+    }
+    test.equal(call_body(["{", "other", "(", ")", "}"], 0, false, |i| none()).size, 0);
+    test.equal(call_body([";"], 0, true, |i| none()).size, 0);
+    test.equal(call_body(["{"], 0, true, |i| none()).size, 0);
+    test.equal(call_body([], MAX_INT, true, |i| none()).size, 0);
+    trials(|n| {
+        let count = n % 142;
+        let mut tokens = ["{"];
+        for _ in 0..count { push(tokens, "x"); }
+        push(tokens, "}");
+        let body = call_body(tokens, 0, true, |i| none());
+        test.equal(body.size, if count <= 126 { count + 2 } else { 0 });
+        ok(())
+    })
+}
+
 fn test_compiler_call_graphs() -> result<unit> {
     test.equal(direct_calls([]), list<(int, bool)>());
     test.equal(direct_calls([CallBody(255, [1], true), CallBody(1, [], true)]), [(256, true), (1, true)]);

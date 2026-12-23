@@ -21,6 +21,10 @@ fn main() -> result<unit> {
     if via(3) != 5 || indirect(3, twice) != 6 { return err("callback"); }
     if defaulted() != 6 || generic(5) != 5 { return err("arguments"); }
     if loop_read([1, 2, 3]) != 6 { return err("loop"); }
+    if maybe(2) != some(2) || maybe(0) != none() || checked(2)? != 2 ||
+       is_ok(checked(0)) || nested(2) != 0 || flipped(0) != ~1 {
+        return err("constructor calls");
+    }
     if large(1) != 1 || wide(2) != 64 { return err("size"); }
     print("ok");
     ok(())
@@ -45,6 +49,14 @@ fn large(int n) -> int { LARGE n }
 
 HELPERS = """
 fn depth3(int n) -> int { total(n) }
+fn maybe(int x) -> option<int> { if x == 0 { none() } else { some(x) } }
+fn checked(int x) -> result<int> { if x == 0 { err("empty") } else { ok(x) } }
+fn nested(int x) -> int {
+    if x == 0 { return 0; }
+    if let some(value) = some(nested(x - 1)) { return value; }
+    1
+}
+fn flipped(int x) -> int { ~(x + 1) }
 fn twice(int x) -> int { (x + (x & 255)) }
 fn right(int n) -> int { if n == 0 { return 0; } 1 + left(n - 1) }
 fn self_call(int n) -> int {
@@ -94,9 +106,9 @@ with tempfile.TemporaryDirectory(prefix="direct calls ") as folder:
             for name in ("generic", "pause", "after", "mark", "left", "right", "defaulted",
                          "self_call", "indirect", "loop_read", "depth5", "wide"):
                 assert f"__scalar_rv_{name}(" not in code, name
-            for name in ("twice", "total", "depth3", "depth4", "generic"):
+            for name in ("twice", "total", "depth3", "depth4", "generic", "maybe", "checked", "flipped"):
                 assert f"rv_{name}(" in code and f"Box::pin(rv_{name}(" not in ordinary, (stage, name)
-            for name in ("left", "right", "self_call", "map_len", "depth5", "indirect", "via",
+            for name in ("left", "right", "self_call", "map_len", "nested", "depth5", "indirect", "via",
                          "loop_read", "large", "wide", "__defaults_rv_defaulted"):
                 prefix = "" if name.startswith("_") else "rv_"
                 assert f"Box::pin({prefix}{name}(" in code, (stage, name)
