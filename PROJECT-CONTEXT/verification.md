@@ -328,7 +328,10 @@ outcomes in LCOV block and arm order. Each example-only outcome must
 have a positive LCOV count and a matching source line. Its absence is
 meaningful only with the per-file trial totals. Keep those totals and
 locations optional in saved reports. The console reports the trial totals
-beside the compiler totals, before checking the case results. Run
+beside the compiler totals, before checking the case results. Full checks
+require `coverage.trial_lines == coverage.lines` and
+`coverage.trial_taken == coverage.branches`. A missing measurement fails
+even when setup and fixed examples cover all reported locations. Run
 `python3 tools/contracts.py compiler --cases 1 --measure-stdlib`
 to compare fixed and generated coverage, then `python3 tests/test_lab.py --browser`
 for both report formats.
@@ -407,7 +410,7 @@ body and exclude adapters, the random generator and test fixtures.
 Return zero on success or the byte count from `violation` on failure.
 Run `python3 tools/contracts.py kernel --stage 2 --cases 256` after ABI
 changes. `make check-contracts CONTRACT_FLAGS=--require-all` also fails on
-unobserved helpers, compiler lines or branch outcomes. Keep the native
+helpers, compiler lines or branch outcomes missed by input trials. Keep the native
 platform and emulator checks for behavior outside the slice adapter.
 
 Run `python3 tools/contracts.py stdlib.source stdlib.packed language.packed kernel.records --stage 2 --cases 4096`.
@@ -626,8 +629,10 @@ Test Lab sends `require_all` with an empty suite list for the full check.
 A coverage gap can cause exit 1 with all cases passing. Preserve that
 report and its `full_check.gaps` for history and export. Check the
 combined outcome against the exit status and the measured totals before
-showing a full pass. Keep `full_check` and the per-batch `timeout` optional
-when reading earlier reports. Run `python3 tests/contract_runner.py` and
+showing a full pass. A live full pass needs
+`full_check.require_compiler_trials` set to true. Older reports lack this
+marker and can show their original result with an explanation. Keep
+`full_check` and the per-batch `timeout` optional in the reader. Run `python3 tests/contract_runner.py` and
 `python3 tests/test_lab.py` after changing the report format.
 
 For measured SDK entries, run `make check-contracts CONTRACT_FLAGS=--measure-stdlib`.

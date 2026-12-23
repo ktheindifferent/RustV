@@ -25,7 +25,7 @@ json sparse struct Sources(int total, int executed, list<text> missing, list<tex
                            list<text> shared, option<list<text>> examples_only, option<int> trial_executed);
 json sparse struct Library(int public, int executed, int helpers, int observed, list<text> missing,
                            list<text> untouched, option<list<text>> source_only);
-json struct FullCheck(bool passed, list<text> gaps);
+json sparse struct FullCheck(bool passed, list<text> gaps, option<bool> require_compiler_trials);
 json struct TrialCalls(int total, int executed, list<text> missing);
 json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<text> missing,
                           int stage, text seed, int trials, option<text> replay,
@@ -92,8 +92,10 @@ fn valid_trial_calls(TrialCalls calls, list<Suite> suites) -> bool {
 
 // A saved full check needs evidence from all four targets and input
 // trials. A passing set of case results alone is insufficient.
-fn complete_measurement(Report report) -> bool {
+fn complete_measurement(Report report, bool compiler_trials) -> bool {
     let some(cov) = report.coverage else { return false; };
+    if compiler_trials && (cov.trial_lines != some(cov.lines) || cov.trial_taken != some(cov.branches) ||
+                           is_none(report.trial_calls)) { return false; }
     let some(lib) = report.library else { return false; };
     let some(kernel) = report.kernel else { return false; };
     let some(light) = report.lantern else { return false; };
@@ -287,7 +289,7 @@ fn read_report(path file) -> result<Report> {
     if let some(check) = report.full_check {
         let failed = list_contains([for suite in report.suites { suite.passed }],some(false));
         if check.passed != (!failed && list_len(check.gaps) == 0) ||
-            check.passed && !complete_measurement(report) {
+            check.passed && !complete_measurement(report,check.require_compiler_trials == some(true)) {
             return err("Inconsistent full check result.");
         }
     }

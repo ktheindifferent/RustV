@@ -80,10 +80,12 @@ fn metrics(Report catalog, Report shown) -> text {
             "Core graphics and motion");
     }
     if let some(cov) = shown.coverage {
-        out += metric("Compiler lines","code","purple",cov.hit,cov.lines,
-                      f"{cov.lines - cov.hit} lines unexecuted");
-        out += metric("Branch outcomes","fork","amber",cov.taken,cov.branches,
-                      f"{cov.branches - cov.taken} outcomes unobserved");
+        let lines = if let some(n) = cov.trial_lines { f"{n} of {cov.lines} in input trials" }
+                    else { f"{cov.lines - cov.hit} lines unexecuted" };
+        let outcomes = if let some(n) = cov.trial_taken { f"{n} of {cov.branches} in input trials" }
+                       else { f"{cov.branches - cov.taken} outcomes unobserved" };
+        out += metric("Compiler lines","code","purple",cov.hit,cov.lines,lines);
+        out += metric("Branch outcomes","fork","amber",cov.taken,cov.branches,outcomes);
     } else {
         out += metric("Compiler lines","code","purple",0,0,"Run a compiler suite");
         out += metric("Branch outcomes","fork","amber",0,0,"Run a compiler suite");
@@ -411,6 +413,9 @@ fn render(Report catalog, list<Report> history, int index) -> text {
     }
     push(out,"</div>" + source_notice(catalog,shown) + metrics(catalog,shown));
     if let some(check) = shown.full_check {
+        if check.passed && check.require_compiler_trials != some(true) {
+            push(out,"<p class='source-note'>This earlier full check allowed fixed examples to cover compiler lines and branch outcomes. Run a new full check to verify coverage during input trials.</p>");
+        }
         if list_len(check.gaps) > 0 {
             push(out,f"<details class='gaps requirements'><summary>Unmet requirements ({list_len(check.gaps)})</summary>");
             for gap in check.gaps { push(out,"<p>" + escape(gap) + "</p>"); }

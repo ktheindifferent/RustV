@@ -759,6 +759,13 @@ def coverage_gaps(report):
             gaps.append("Compiler branches {taken}/{branches}".format(**coverage))
         if coverage.get("missed"):
             gaps.append("No compiler hit: " + ", ".join(coverage["missed"]))
+        if coverage.get("trial_lines") is None or coverage.get("trial_taken") is None:
+            gaps.append("No compiler line or branch measurements during input trials")
+        else:
+            if coverage["trial_lines"] != coverage["lines"]:
+                gaps.append("Compiler lines during input trials {trial_lines}/{lines}".format(**coverage))
+            if coverage["trial_taken"] != coverage["branches"]:
+                gaps.append("Compiler outcomes during input trials {trial_taken}/{branches}".format(**coverage))
     for area in ("library", "kernel", "lantern"):
         entries = report.get(area)
         label = "Lantern" if area == "lantern" else area
@@ -878,7 +885,7 @@ def execute(report, args, measurement, root=ROOT):
             success = False
             if not args.json:
                 print("\n".join(gaps))
-        report["full_check"] = dict(passed=success, gaps=gaps)
+        report["full_check"] = dict(passed=success, gaps=gaps, require_compiler_trials=True)
     return success
 
 
@@ -889,8 +896,8 @@ def main():
     parser.add_argument("--strict", action="store_true", help="require all std, kernel, Lantern and compiler functions")
     parser.add_argument("--require-all", action="store_true",
                         help="include --strict --measure-stdlib and require input trials to reach "
-                             "all RustV bodies and each named entry in a suite that references it, "
-                             "plus all compiler lines and branch outcomes")
+                             "all RustV bodies, all measured compiler lines and branch outcomes, "
+                             "and each named entry in a suite that references it")
     parser.add_argument("--measure-stdlib", action="store_true",
                         help="build an isolated SDK with RustV function entry probes")
     parser.add_argument("--json", action="store_true")

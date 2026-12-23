@@ -145,7 +145,8 @@ incomplete = dict(coverage=dict(lines=5, hit=4, branches=2, taken=1), lantern=di
                   library=dict(public=2, untouched=["first"]), kernel=dict(public=1, untouched=["second"]),
                   sources=dict(total=3, executed=1, missing=["third"], unassigned=["fourth"],
                                examples_only=["fifth"]))
-assert len(contracts.coverage_gaps(incomplete)) == 8
+assert len(contracts.coverage_gaps(incomplete)) == 9
+assert "No compiler line or branch measurements during input trials" in contracts.coverage_gaps(incomplete)
 assert "No trial hit in a suite naming: bytes.len" in contracts.coverage_gaps(incomplete)
 incomplete["trial_calls"] = contracts.trial_calls(callers)
 assert "No input trial reached: fifth" in contracts.coverage_gaps(incomplete)
@@ -154,6 +155,14 @@ incomplete["coverage"].update(hit=5, taken=2)
 incomplete["sources"].update(executed=3, missing=[], unassigned=[], examples_only=[])
 for key in ("library", "kernel"):
     incomplete[key]["untouched"].clear()
+# A fixed example reaches the last line and the other branch. Neither
+# can substitute for exercising that path with a generated input.
+incomplete["coverage"].update(trial_lines=4, trial_taken=1)
+assert contracts.coverage_gaps(incomplete) == [
+    "Compiler lines during input trials 4/5", "Compiler outcomes during input trials 1/2"]
+incomplete["coverage"].update(trial_lines=5)
+assert contracts.coverage_gaps(incomplete) == ["Compiler outcomes during input trials 1/2"]
+incomplete["coverage"].update(trial_taken=2)
 assert not contracts.coverage_gaps(incomplete)
 incomplete["missing"] = ["new.export"]
 incomplete["lantern"]["missing"] = ["lantern.first"]
@@ -566,6 +575,7 @@ impl<T: Writer> Writer for Buffer<T> {
     assert not contracts.execute(adapters, native, direct, frozen)
     assert all(suite["passed"] for suite in adapters["suites"])
     assert adapters["full_check"]["passed"] is False and adapters["full_check"]["gaps"]
+    assert adapters["full_check"]["require_compiler_trials"] is True
     suite = contracts.select(contracts.catalog(frozen)["suites"], ["language.probe"])[0]
     source.write_text("fn test_replaced() -> bool { true }", encoding="utf-8")
     contracts.run_batch([suite], options, root=frozen)

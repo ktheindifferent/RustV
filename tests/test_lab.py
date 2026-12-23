@@ -249,6 +249,7 @@ def export(work):
         assert page.read_text(encoding="utf-8") == html
     if "--browser" in sys.argv:
         (work / "trials.html").write_text(html, encoding="utf-8")
+    verify_full_trial_gate(work, source, page)
     # A previous report can predate both new inventory counts.
     fixture.pop("coverage")
     fixture.pop("kernels")
@@ -261,6 +262,50 @@ def export(work):
     assert "Direct calls" in legacy and "class='metric rose'" not in legacy
     assert "predates source tracking" in legacy and "42 std" in legacy
     assert "data-version='old-version'" in legacy
+
+
+def verify_full_trial_gate(work, source, page):
+    # Every function ran during trials, but a separate example supplied
+    # the last line and outcome. Only an older full check could pass.
+    names = ["compiler.choose", "bytes.len", "kernel.native.load", "lantern.example"]
+    row = dict(passed=True, inputs=23, hits=names, trial_hits=names, detail="")
+    suite = dict(name="compiler.example", source="tests/contracts/compiler/example.rv",
+                 calls=names, cases=["test_choose"], properties=["test_choose"],
+                 results=dict(test_choose=row), passed=True)
+    entry = dict(public=1, executed=1, missing=[])
+    library = dict(entry, helpers=0, observed=0, untouched=[])
+    check = dict(passed=True, gaps=[])
+    item = dict(name="compiler.choose", source="compiler/example.rv", start=8,
+                lines=2, hit=2, branches=2, taken=2, uncovered=[], unobserved=[])
+    coverage = dict(lines=2, hit=2, branches=2, taken=2, missed=[], functions=[item])
+    report = dict(stage=1, trials=1, seed=LIMIT, seconds=1, missing=[], suites=[suite],
+                  compiler=1, kernels=1, stdlib=1, lantern_exports=1, full_check=check,
+                  coverage=coverage, kernel=library, library=library, lantern=entry,
+                  trial_calls=dict(total=4, executed=4, missing=[]),
+                  sources=dict(total=4, executed=4, trial_executed=4, missing=[],
+                               examples_only=[], shared=[], unassigned=[]))
+
+    def render(lines, outcomes, accept):
+        item.update(example_lines=[9] if lines < 2 else [],
+                    example_outcomes=[dict(line=8, block=0, arm=1)] if outcomes < 2 else [])
+        for counts in (item, coverage):
+            counts.update(trial_lines=lines, trial_taken=outcomes)
+        source.write_text(json.dumps(report), encoding="utf-8")
+        before = page.read_bytes()
+        result = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        if accept:
+            assert result.returncode == 0, result.stderr
+            return page.read_text(encoding="utf-8")
+        assert result.returncode and b"Inconsistent full check result" in result.stderr, result
+        assert page.read_bytes() == before
+
+    assert "earlier full check" in render(1, 1, True)
+    check.update(require_compiler_trials=True)
+    render(1, 2, False)
+    render(2, 1, False)
+    html = render(2, 2, True)
+    assert "Full check passed" in html and "earlier full check" not in html
+    assert html.count("2 of 2 in input trials") == 2
 
 
 def exercise(work, server):
