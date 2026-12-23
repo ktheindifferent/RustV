@@ -8,6 +8,7 @@
 
 ### Added
 
+- [Collect PCI devices](docs/kernels.md#collect-pci-devices) with `rustv-os --pci` or [uefi.with_pci](docs/api/uefi.md#include-pci-configuration-snapshots). The boot report shows device counts. [Native readers](docs/api/native.md#inspect-a-pci-inventory) decode headers, BARs, bridge windows, capability chains and MSI/MSI-X settings in borrowed snapshots.
 - [Capture ACPI tables](docs/kernels.md#capture-firmware-tables) with `rustv-os --acpi`. A RustV kernel can inspect processor IDs, interrupt routes and PCIe configuration windows after switching page tables. The [boot report](examples/os/boot_card.rv) displays the detected hardware counts.
 
 - [Pack named boot files](docs/kernels.md#pack-named-boot-files) with repeated `rustv-os --file NAME=PATH` arguments. [`std initrd`](docs/api/initrd.md) builds and checks standalone cpio archives. Kernels can [borrow names and payloads](docs/api/native.md#read-named-boot-files) without a heap.

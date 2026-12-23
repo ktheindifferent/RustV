@@ -89,7 +89,27 @@ fn report(native.Buffer video, Screen s, native.View boot, int count, int mib, i
     rectangle(video, s, 0, 25, 360, 1, 0x2d394c);
     label(video, s, 0, 39, 3, 0xf3f7fa, b"HELLO, KERNEL");
     rectangle(video, s, 235, 56, 11, 4, 0x60e2b6);
-    if let some(info) = native.apic_info(native.boot_table(boot, b"APIC", 0)) {
+    if let some(devices) = native.pci_inventory(boot) {
+        let mut storage = 0;
+        let mut tables = 0;
+        for i in 0..devices.count {
+            let config = native.pci_config(boot,i);
+            if let some(device) = native.pci_header(config) {
+                if device.class_code == 1 { storage += 1; }
+            }
+            if native.pci_msix(config) != none() { tables += 1; }
+        }
+        label(video, s, 0, 69, 1, 0x8f9cb4, b"PCI FUNCTIONS");
+        number(video, s, 84, 69, 1, 0x60e2b6, devices.count);
+        label(video, s, 121, 69, 1, 0x8f9cb4, b"STORAGE");
+        number(video, s, 169, 69, 1, 0x60e2b6, storage);
+        label(video, s, 211, 69, 1, 0x8f9cb4, b"MSI-X");
+        number(video, s, 247, 69, 1, 0x60e2b6, tables);
+        if let some(cpus) = native.apic_info(native.boot_table(boot, b"APIC", 0)) {
+            label(video, s, 290, 69, 1, 0x8f9cb4, b"CPUS");
+            number(video, s, 320, 69, 1, 0x60e2b6, cpus.enabled);
+        }
+    } else if let some(info) = native.apic_info(native.boot_table(boot, b"APIC", 0)) {
         label(video, s, 0, 69, 1, 0x8f9cb4, b"ENABLED CPUS");
         number(video, s, 78, 69, 1, 0x60e2b6, info.enabled);
         label(video, s, 120, 69, 1, 0x8f9cb4, b"IO APICS");

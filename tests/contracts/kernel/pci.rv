@@ -1,0 +1,308 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+fn pci_fixture(native.Buffer config, int device, int kind) {
+    native.fill_u8(config, 0, native.capacity(config), 0);
+    native.put_u16(config, 0, 0x1234);
+    native.put_u16(config, 2, device & 65535);
+    native.put_u32(config, 4, 0x00100007);
+    native.put_u32(config, 8, 0x0c03300f);
+    native.put_u8(config, 14, kind);
+    native.put_u16(config, 60, 0x020b);
+}
+
+export fn test_kernel_pci_registers(int n, native.View input, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.little_endian() { return 0; }
+    let cfg = native.region(work, n % 19, 256);
+    let data = native.view(cfg);
+    pci_fixture(cfg, n, 128);
+    let some(h) = native.pci_header(data) else { return violation(report, b"endpoint header"); };
+    if h.vendor != 0x1234 || h.device != (n & 65535) || h.command != 7 || h.status != 16 ||
+        h.revision != 15 || h.class_code != 12 || h.subclass != 3 || h.interface != 48 ||
+        !h.multiple || h.layout != 0 || h.slots != 6 || h.line != 11 || h.pin != 2 ||
+        native.pci_header(native.slice(data, 0, n % 64)) != none() {
+        return violation(report, b"endpoint class, ID or truncation");
+    }
+    let base = n & 0xfffffffffffff000;
+    native.put_u64(cfg, 16, base | 12);
+    native.put_u32(cfg, 24, 0xc001);
+    native.put_u32(cfg, 28, 0x60002);
+    native.put_u32(cfg, 32, 0xfedc0000);
+    let some(wide) = native.pci_bar(data,0) else { return violation(report, b"wide BAR"); };
+    let some(io) = native.pci_bar(data,2) else { return violation(report, b"I/O BAR"); };
+    let some(low) = native.pci_bar(data,3) else { return violation(report, b"legacy BAR"); };
+    let some(mem) = native.pci_bar(data,4) else { return violation(report, b"memory BAR"); };
+    if wide.slot != 0 || wide.width != 64 || wide.io || !wide.prefetch || wide.address != base ||
+        !io.io || io.prefetch || io.width != 32 || io.address != 0xc000 || low.width != 20 ||
+        low.address != 0x60000 || mem.width != 32 || mem.address != 0xfedc0000 ||
+        native.pci_bar(data,1) != none() || native.pci_bar(data,6) != none() ||
+        native.pci_bar(data,~0) != none() { return violation(report, b"BAR slot interpretation"); }
+    let offset = n % 4096;
+    let want = if base == 0 { none::<int>() } else { some(base + offset) };
+    if native.pci_resource(wide,4096,offset,4096 - offset) != want ||
+        native.pci_resource(wide,4096,offset,4097 - offset) != none() ||
+        native.pci_resource(io,4,1,1) != some(0xc001) ||
+        native.pci_resource(io,8,~0,2) != none() || native.pci_resource(mem,0,0,1) != none() ||
+        native.pci_resource(mem,24,0,4) != none() || native.pci_resource(mem,1048576,0,4) != none() ||
+        native.pci_resource(low,4096,16,0) != none() {
+        return violation(report,b"PCI resource extent");
+    }
+    for word in array[3,6,0x100002,0xffffffff] {
+        native.put_u32(cfg,32,word);
+        if native.pci_bar(data,4) != none() { return violation(report,b"reserved BAR"); }
+    }
+    native.put_u32(cfg,32,0);
+    native.put_u32(cfg,36,4);
+    if native.pci_bar(data,5) != none() { return violation(report,b"missing BAR pair"); }
+    native.put_u8(cfg,14,3);
+    if native.pci_header(data) != none() { return violation(report,b"invalid header type"); }
+    native.put_u8(cfg,14,0);
+    native.put_u16(cfg,0,if n & 1 == 0 { 0 } else { 65535 });
+    if native.pci_header(data) != none() { return violation(report,b"absent device"); }
+    0
+}
+
+export fn test_kernel_pci_windows(int n, native.View input, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.little_endian() { return 0; }
+    let cfg = native.region(work,n % 8,64);
+    pci_fixture(cfg,n,1);
+    let data = native.view(cfg);
+    native.put_u32(cfg,24,0x070201);
+    native.put_u16(cfg,28,0x7141);
+    native.put_u32(cfg,32,0x7ff07000);
+    native.put_u32(cfg,36,0x90a19001);
+    native.put_u32(cfg,40,n & 0xffffffff);
+    native.put_u32(cfg,44,n & 0xffffffff);
+    native.put_u32(cfg,48,0x00030002);
+    let some(bridge) = native.pci_bridge(data) else { return violation(report,b"PCI bridge"); };
+    let some(io) = bridge.io else { return violation(report,b"PCI I/O window"); };
+    let some(main) = bridge.memory else { return violation(report,b"PCI memory window"); };
+    let some(pref) = bridge.prefetch else { return violation(report,b"prefetch window"); };
+    let prefix = n << 32;
+    if bridge.primary != 1 || bridge.secondary != 2 || bridge.subordinate != 7 ||
+        io.width != 32 || io.first != 0x24000 || io.last != 0x37fff ||
+        main.first != 0x70000000 || main.last != 0x7fffffff || main.width != 32 ||
+        pref.width != 64 || pref.first != (prefix | 0x90000000) ||
+        pref.last != (prefix | 0x90afffff) || native.pci_bar(data,2) != none() {
+        return violation(report,b"bridge window bounds");
+    }
+    native.put_u16(cfg,28,0x00f0);
+    native.put_u32(cfg,32,0x0000fff0);
+    native.put_u32(cfg,36,0x0000fff0);
+    let some(closed) = native.pci_bridge(data) else { return violation(report,b"disabled windows"); };
+    if closed.io != none() || closed.prefetch != none() || closed.memory != none() {
+        return violation(report,b"reversed window is enabled");
+    }
+    for at in array[28,29,32,34,36,38] {
+        let byte = native.u8(data,at);
+        native.put_u8(cfg,at,byte | 1);
+        if native.pci_bridge(data) != none() { return violation(report,b"mismatched range type"); }
+        native.put_u8(cfg,at,byte);
+    }
+    native.put_u8(cfg,25,8);
+    if native.pci_bridge(data) != none() { return violation(report,b"reversed bus range"); }
+    0
+}
+
+export fn test_kernel_pci_capabilities(int n, native.View input, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.little_endian() { return 0; }
+    let data = native.view(work);
+    pci_fixture(work,n,0);
+    native.put_u8(work,52,128);
+    for pair in array[0x4809,0xfc10,0x0009] {
+        let at = if pair == 0x4809 { 128 } else if pair == 0xfc10 { 72 } else { 252 };
+        native.put_u16(work,at,pair);
+    }
+    let some(second) = native.pci_capability(data,false,1) else { return violation(report,b"back link"); };
+    let some(last) = native.pci_find(data,false,9,1) else { return violation(report,b"repeated capability"); };
+    if second.offset != 72 || second.next != 252 || second.kind != 16 || second.version != 0 ||
+        last.offset != 252 || last.next != 0 || native.pci_capability_count(data,false) != some(3) ||
+        native.pci_find(data,false,9,2) != none() || native.pci_find(data,false,~0,0) != none() ||
+        native.pci_capability(data,false,~0) != none() {
+        return violation(report,b"conventional capabilities");
+    }
+    for bad in array[128,72,252,249,60] {
+        native.put_u8(work,253,bad);
+        if native.pci_capability_count(data,false) != none() || native.pci_find(data,false,9,0) != none() {
+            return violation(report,b"tail cycle or invalid pointer after match");
+        }
+    }
+    native.put_u8(work,253,0);
+    if native.pci_capability_count(native.slice(data,0,128 + n % 128),false) != none() {
+        return violation(report,b"truncated capability chain");
+    }
+    native.put_u8(work,14,2);
+    native.put_u8(work,20,72);
+    if native.pci_capability_count(data,false) != some(2) { return violation(report,b"CardBus pointer"); }
+    native.put_u8(work,20,68);
+    if native.pci_capability_count(data,false) != none() { return violation(report,b"inside CardBus header"); }
+    native.put_u16(work,6,0);
+    if native.pci_capability_count(data,false) != some(0) { return violation(report,b"absent list"); }
+
+    pci_fixture(work,n,0);
+    let at = 260 + (n % 958) * 4;
+    let id = 1 + n % 65534;
+    let next = (at << 20) | 0x30001;
+    native.put_u32(work,256,next);
+    native.put_u32(work,at,(4092 << 20) | 0x70000 | id);
+    native.put_u32(work,4092,0x10003);
+    let some(item) = native.pci_capability(data,true,1) else { return violation(report,b"extended chain"); };
+    if item.kind != id || item.version != 7 || item.offset != at || item.next != 4092 ||
+        native.pci_capability_count(data,true) != some(3) ||
+        native.pci_find(data,true,1,0) == none() || native.pci_find(data,true,65536,0) != none() ||
+        native.pci_capability_count(native.slice(data,0,4095),true) != none() ||
+        native.pci_capability_count(native.slice(data,0,256),true) != none() {
+        return violation(report,b"extended capability address");
+    }
+    for pointer in array[at,256,64,4092,at + 1] {
+        native.put_u32(work,4092,(pointer << 20) | 0x10003);
+        if native.pci_find(data,true,1,0) != none() { return violation(report,b"malformed extended chain"); }
+    }
+    for absent in array[0,0xffffffff] {
+        native.put_u32(work,4092,absent);
+        if native.pci_capability_count(data,true) != none() { return violation(report,b"missing target"); }
+        native.put_u32(work,256,absent);
+        if native.pci_capability_count(data,true) != some(0) { return violation(report,b"no extended list"); }
+        native.put_u32(work,256,next);
+    }
+    0
+}
+
+export fn test_kernel_pci_interrupts(int n, native.View input, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.little_endian() { return 0; }
+    let cfg = native.region(work,0,256);
+    let data = native.view(cfg);
+    pci_fixture(cfg,n,0);
+    native.put_u8(cfg,52,96);
+    let wide = n & 1 != 0;
+    let masked = n & 2 != 0;
+    let ext = n & 4 != 0;
+    let mut flags = 0x27;
+    if wide { flags |= 128; }
+    if masked { flags |= 256; }
+    if ext { flags |= 1536; }
+    native.put_u32(cfg,96,(flags << 16) | 0x4005);
+    native.put_u32(cfg,100,0xfee01000);
+    if wide { native.put_u32(cfg,104,2); }
+    let payload = if wide { 108 } else { 104 };
+    native.put_u32(cfg,payload,0x12000041);
+    native.put_u32(cfg,payload + 4,7);
+    native.put_u32(cfg,payload + 8,2);
+    let some(msi) = native.pci_msi(data) else { return violation(report,b"MSI decoding"); };
+    if !msi.enabled || msi.wide != wide || msi.maskable != masked ||
+        msi.capacity != 8 || msi.vectors != 4 ||
+        msi.address != (if wide { 0x2fee01000 } else { 0xfee01000 }) ||
+        msi.data != (if ext { 0x12000041 } else { 65 }) || msi.masked != (if masked { 7 } else { 0 }) ||
+        msi.pending != (if masked { 2 } else { 0 }) { return violation(report,b"MSI address or vectors"); }
+    // The next record in physical order is earlier in linked-list order.
+    native.put_u8(cfg,52,104);
+    native.put_u16(cfg,104,0x6009);
+    if native.pci_msi(data) != none() { return violation(report,b"overlapping MSI body"); }
+    native.put_u8(cfg,52,96);
+    native.put_u16(cfg,98,0x51);
+    if native.pci_msi(data) != none() { return violation(report,b"too many MSI vectors"); }
+
+    let index = n % 192;
+    let count = index + 1;
+    native.put_u8(cfg,52,64);
+    native.put_u64(cfg,16,0x280000004);
+    native.put_u32(cfg,24,0xc001);
+    native.put_u32(cfg,64,((0xc000 | index) << 16) | 17);
+    native.put_u32(cfg,68,0x1000);
+    native.put_u32(cfg,72,0x2000);
+    let some(info) = native.pci_msix(data) else { return violation(report,b"MSI-X layout"); };
+    if info.vectors != count || !info.enabled || !info.masked || info.table_bar != 0 ||
+        info.pending_bar != 0 || info.table_bytes != count * 16 || info.table_offset != 4096 ||
+        info.pending_offset != 8192 || info.pending_bytes != ((count + 63) / 64) * 8 {
+        return violation(report,b"MSI-X sizes");
+    }
+    let slot = index * 16;
+    native.fill_u8(out,0,slot + 16,0);
+    native.put_u64(out,slot,0x1fee00000);
+    native.put_u32(out,slot + 8,n & 0xffffffff);
+    native.put_u32(out,slot + 12,n & 1);
+    let table = native.view(out);
+    let some(vector) = native.pci_vector(info,table,index) else { return violation(report,b"MSI-X entry"); };
+    let bits = native.region(work,256,info.pending_bytes);
+    native.fill_u8(bits,0,info.pending_bytes,0);
+    native.put_u8(bits,index >> 3,1 << (index & 7));
+    if vector.address != 0x1fee00000 || vector.data != (n & 0xffffffff) || vector.masked != wide ||
+        native.pci_vector(info,table,count) != none() || native.pci_pending(info,native.view(bits),index) != some(true) ||
+        native.pci_pending(info,native.view(bits),count) != none() ||
+        native.pci_pending(info,native.slice(data,0,info.pending_bytes - 1),index) != none() ||
+        native.pci_vector(info,native.slice(table,0,slot + 15),index) != none() {
+        return violation(report,b"MSI-X table or pending bits");
+    }
+    for invalid in array[0x1000,0x2001,0x2002,0x2006] {
+        native.put_u32(cfg,72,invalid);
+        if native.pci_msix(data) != none() { return violation(report,b"invalid MSI-X reference"); }
+    }
+    0
+}
+
+// Use the guarded 1 MiB page fixture to include both optional areas,
+// different amounts of resource padding and an intact EFI memory map.
+export fn test_kernel_pages_pci_inventory(int n, native.View input, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.little_endian() { return 0; }
+    let prefix = 168 + (n % 512) * 8;
+    let acpi = if n & 1 == 0 { 0 } else { 524288 };
+    let map = prefix + 77824 + acpi;
+    let buf = native.region(out,0,map + 96);
+    let data = native.view(buf);
+    boot_fixture(buf,n);
+    native.copy(buf,map,data,168,96);
+    native.put_u64(buf,48,map);
+    native.put_u64(buf,96,192 * 4096);
+    native.put_u64(buf,104,0x2a0000);
+    let some(info) = native.boot_info(data) else { return violation(report,b"inventory gap"); };
+    if info.region_count != 2 || native.pci_inventory(data) != none() {
+        return violation(report,b"missing inventory");
+    }
+    native.copy(buf,prefix,b"RVPCI001",0,8);
+    let count = 2 + (n % 255);
+    native.put_u64(buf,prefix + 8,256);
+    native.put_u64(buf,prefix + 16,count);
+    let start = prefix + 4096;
+    for i in 0..count {
+        let at = start + i * 288;
+        native.put_u64(buf,at,n & 65535);
+        native.put_u64(buf,at + 8,n & 255);
+        native.put_u64(buf,at + 16,i >> 3);
+        native.put_u64(buf,at + 24,i & 7);
+        pci_fixture(native.region(buf,at + 32,256),i,128);
+    }
+    let some(found) = native.pci_inventory(data) else { return violation(report,b"PCI inventory"); };
+    let last = count - 1;
+    let some(loc) = native.pci_location(data,last) else { return violation(report,b"PCI location"); };
+    let cfg = native.pci_config(data,last);
+    let some(h) = native.pci_header(cfg) else { return violation(report,b"PCI header"); };
+    if found.count != count || found.handles != 256 || loc.segment != (n & 65535) ||
+        loc.bus != (n & 255) || loc.device != last >> 3 || loc.function != (last & 7) ||
+        native.length(cfg) != 256 || h.device != last || native.pci_location(data,count) != none() ||
+        native.length(native.pci_config(data,~0)) > 0 || native.u64(native.boot_resource(data),0) != n ||
+        !guard(out,map + 96) { return violation(report,b"configuration or neighboring regions"); }
+    let tail = start + last * 288;
+    native.copy(buf,tail,data,start,32);
+    if native.pci_inventory(data) != none() { return violation(report,b"duplicate PCI location"); }
+    for field in 0..4 {
+        let at = tail + field * 8;
+        let previous = native.u64(data,at);
+        native.put_u64(buf,at,~0);
+        if native.pci_location(data,last) != none() || native.length(native.pci_config(data,last)) > 0 {
+            return violation(report,b"invalid PCI location");
+        }
+        native.put_u64(buf,at,previous);
+    }
+    native.put_u64(buf,prefix + 8,count - 1);
+    if native.pci_inventory(data) != none() { return violation(report,b"more entries than handles"); }
+    native.put_u64(buf,prefix + 8,257);
+    if native.pci_inventory(data) != none() || native.pci_location(data,0) != none() {
+        return violation(report,b"oversize inventory");
+    }
+    0
+}

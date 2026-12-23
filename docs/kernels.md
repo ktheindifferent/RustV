@@ -141,6 +141,36 @@ Use [`native.boot_tables`](api/native.md#inspect-a-firmware-snapshot) to check a
 
 The collector requires the RSDP, directory and each requested table to fit in individual ACPI reclaimable or ACPI NVS descriptors. It assumes the firmware identity mappings used by OVMF and accepts at most 256 directory entries. It skips duplicate physical addresses and child tables that do not fit, have bad checksums or fall outside permitted regions. The selected signatures are `APIC`, `MCFG`, `FACP` and `HPET`. A missing or unusable root leaves the snapshot unavailable. Design a fallback for a missing table. The boot report continues with the memory map.
 
+## Collect PCI devices
+
+Build with `--pci` to include PCI function addresses and configuration snapshots. For a boot report with CPU and device counts, combine this option with `--acpi`. The options work independently.
+
+```sh
+printf 'DEVICE INVENTORY AND FIRMWARE TABLES LOADED' > build/message.txt
+build/rustv-os --pci --acpi --paging --checksum --file boot/message.txt=build/message.txt examples/os/boot_card.rv -o build/devices.img
+```
+
+![Boot report for nine PCI functions, two storage controllers, four MSI-X capabilities and four processors](assets/boot-pci.png)
+
+Use the [QEMU command above](#run-in-qemu) with the new image. For the configuration in the picture, add the following options and set the virtual CPU count to four.
+
+```sh
+-smp 4 \
+-device pcie-root-port,id=branch,chassis=1,addr=0x09 \
+-device virtio-balloon-pci,bus=branch,disable-legacy=on \
+-device qemu-xhci,id=xhci,addr=0x08
+```
+
+Before the final memory map the boot adapter asks for [UEFI PCI I/O handles](https://uefi.org/specs/UEFI/2.10/14_Protocols_PCI_Bus_Support.html). For each handle, it requests the location and 256 conventional configuration bytes. It reserves 19 pages in memory before the optional ACPI area or memory map and leaves the boot header and resource unchanged. The loader issues no configuration writes.
+
+In a kernel, call [`native.pci_inventory`](api/native.md#inspect-a-pci-inventory) first. Missing firmware support, more than 256 handles or an invalid inventory can leave the result unavailable. A failed individual read reduces `count` below `handles`. Even a complete capture covers only the functions firmware exposed through that protocol.
+
+1. For each index below `count`, get the segment, bus, device and function with `native.pci_location`. Pass the bytes from `native.pci_config` to `native.pci_header`.
+2. Look up the class code and identify compatible devices by vendor and device ID. Use [`native.pci_bar`](api/native.md#read-pci-resources) to inspect resource slots. A 64-bit memory BAR occupies two slots. Obtain the size separately before calculating register addresses.
+3. Inspect [PCI capabilities](api/native.md#walk-pci-capabilities) and [interrupt tables](api/native.md#decode-interrupt-capabilities). The boot snapshot covers the conventional list. Extended capabilities require a separate view with up to 4 KiB of configuration space. MSI-X vector and pending tables live outside configuration space.
+
+The snapshot is for discovery. Device registers can change after boot. The API does not map device pages, claim resources, start DMA or enable interrupts.
+
 ## Reserve a physical range
 
 A [frame pool](api/native.md#allocate-physical-frames) uses two bits per 4 KiB page in a private part of the workspace. A pool for the first GiB needs 65,584 bytes. Firmware can list ranges in any order. The importer excludes gaps, nonconventional memory and pages already occupied by the boot image. It rejects overlapping descriptors in this window. Keep the metadata for the lifetime of the pool and never include the same page in two pools.

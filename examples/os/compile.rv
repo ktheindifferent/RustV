@@ -154,7 +154,7 @@ fn run(cli.Matches flags) -> result<unit> {
         cli.has(flags, "partition-id")) { return err("disk options require .img output"); }
     if kind == "cpio" {
         if !cli.has(flags, "file") { return err("use --file NAME=PATH to build a .cpio archive"); }
-        for name in ["compiler", "entry", "workspace", "stack", "map", "paging", "acpi", "emulator", "input"] {
+        for name in ["compiler", "entry", "workspace", "stack", "map", "paging", "acpi", "pci", "emulator", "input"] {
             if cli.has(flags, name) { return err("kernel inputs and options require .efi or .img output"); }
         }
         let data = resource(flags, output)?;
@@ -170,7 +170,8 @@ fn run(cli.Matches flags) -> result<unit> {
         size(flags, "stack", defaults.stack)?, size(flags, "map", defaults.map_capacity)?,
         cli.has(flags, "emulator"));
     let payload = resource(flags, output)?;
-    let kernel = program(flags, files)?;
+    let mut kernel = program(flags, files)?;
+    if cli.has(flags, "pci") { kernel = uefi.with_pci(kernel); }
     let app = uefi.application(kernel, options, payload)?;
     let data = if kind == "img" { image(flags, app)? } else { app };
     save(output, data)?;
@@ -199,6 +200,7 @@ fn main() -> result<int> {
         cli.range(cli.number("stack", "", "BYTES", "Kernel stack, default 262144"), 65536, 8388608),
         cli.range(cli.number("map", "", "BYTES", "Memory map capacity, default 262144"), 4096, 4194304),
         cli.flag("acpi", "", "Capture ACPI hardware tables before entering a source kernel"),
+        cli.flag("pci", "", "Read PCI functions from UEFI before leaving boot services"),
         cli.flag("paging", "", "Experimental four-level page tables for source kernels on QEMU"),
         cli.flag("emulator", "", "QEMU only. Enable debug console and exit ports"),
         cli.repeat(cli.operand("input", "INPUT", "One or more .rv files, or one .a or .o for a kernel"))

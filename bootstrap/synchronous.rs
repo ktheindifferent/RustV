@@ -148,6 +148,7 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         (Path::new("core/native_boot.rv"), include_str!("../core/native_boot.rv")),
         (Path::new("core/native_acpi.rv"), include_str!("../core/native_acpi.rv")),
         (Path::new("core/native_tables.rv"), include_str!("../core/native_tables.rv")),
+        (Path::new("core/native_pci.rv"), include_str!("../core/native_pci.rv")),
         (Path::new("core/native_frames.rv"), include_str!("../core/native_frames.rv")),
         (Path::new("core/native_heap.rv"), include_str!("../core/native_heap.rv")),
         (Path::new("core/cpio.rv"), include_str!("../core/cpio.rv")),
@@ -172,6 +173,16 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type Ecam = rv_Ecam;
         pub type TableRead = rv_TableRead;
         pub type BootTables = rv_BootTables;
+        pub type PciHeader = rv_PciHeader;
+        pub type PciBar = rv_PciBar;
+        pub type PciWindow = rv_PciWindow;
+        pub type PciBridge = rv_PciBridge;
+        pub type PciCapability = rv_PciCapability;
+        pub type PciMsi = rv_PciMsi;
+        pub type PciMsix = rv_PciMsix;
+        pub type PciVector = rv_PciVector;
+        pub type PciInventory = rv_PciInventory;
+        pub type PciLocation = rv_PciLocation;
         pub type BootInfo = rv_BootInfo;
         pub type MemoryRegion = rv_MemoryRegion;
         pub type FrameStats = rv_FrameStats;

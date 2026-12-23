@@ -31,19 +31,31 @@ fn boot_cpu(path esp, path log, bool display, text cpu, int code, text trace) ->
 }
 
 fn boot_threads(path esp, path log, bool display, text cpu, int threads, int code, text trace) -> result<unit> {
+    boot_machine(esp, log, display, cpu, threads, false, code, trace)
+}
+
+fn boot_machine(path esp, path log, bool display, text cpu, int threads,
+    bool peripherals, int code, text trace) -> result<unit> {
     let video = if display { "std" } else { "none" };
     let system = firmware("RUSTV_OVMF_CODE", "/usr/share/OVMF/OVMF_CODE_4M.fd")?;
     let variables = firmware("RUSTV_OVMF_VARS", "/usr/share/OVMF/OVMF_VARS_4M.fd")?;
     let filename = text_replace(path_text(esp)?, ",", ",,");
     let volume = if fs.extension(esp) == some(path("img")) { filename } else { "fat:" + filename };
     fs.replace_text(log, "")?;
-    let options = ["-k", "2s", "60s", "qemu-system-x86_64", "-nodefaults", "-no-reboot",
+    let mut options = ["-k", "2s", "60s", "qemu-system-x86_64", "-nodefaults", "-no-reboot",
         "-machine", "q35,accel=tcg", "-cpu", cpu, "-smp", f"{threads}", "-m", "256M", "-nic", "none",
         "-display", "none", "-vga", video, "-monitor", "none", "-serial", "none",
         "-drive", "if=pflash,format=raw,unit=0,readonly=on,file=" + system,
         "-drive", "if=pflash,format=raw,unit=1,snapshot=on,file=" + variables,
         "-drive", "if=virtio,format=raw,readonly=on,file=" + volume,
         "-device", "isa-debug-exit,iobase=0xf4,iosize=4", "-debugcon", "file:" + path_text(log)?];
+    if peripherals {
+        for device in ["pcie-root-port,id=branch,chassis=1,addr=0x09",
+            "virtio-balloon-pci,bus=branch,disable-legacy=on", "qemu-xhci,id=xhci,addr=0x08"] {
+            push(options,"-device");
+            push(options,device);
+        }
+    }
     let status = command(path("timeout"), [for arg in options { path(arg) }])?;
     let debug = fs.read_text_bounded(log, 1024)?;
     if status != code * 2 + 1 || debug != trace {
@@ -103,6 +115,17 @@ fn named_files(path sdk, path volume, path target, path log, path message) -> re
     for threads in [1, 4] {
         boot_threads(volume, log, true, "max", threads, 40 + threads, "EAPK")?;
     }
+    let pci = path("tests/native_pci.rv");
+    if command(sdk, [pci, path("--emulator"), path("--acpi"), path("--pci"), out, target])? != 0 {
+        return err("PCI inventory compilation failed");
+    }
+    boot(volume, log, false, 50, "EAK")?;
+    if command(sdk, [pci, path("--emulator"), path("--acpi"), path("--pci"), path("--paging"),
+        path("--stack"), path("65536"), path("--checksum"), add, first, out, target])? != 0 {
+        return err("paged PCI inventory compilation failed");
+    }
+    boot(volume, log, true, 51, "EAPK")?;
+    boot_machine(volume, log, true, "max", 2, true, 52, "EAPK")?;
     ok(())
 }
 

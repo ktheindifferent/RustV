@@ -91,6 +91,8 @@ Array lengths are part of the type. Use ordinary indexing for a known in-bounds 
 
 The [firmware table readers](api/native.md#inspect-a-firmware-snapshot) also work on borrowed views. You can validate a captured ACPI table from a file on the host and call the same reader in a freestanding kernel.
 
+Use the [PCI readers](api/native.md#inspect-a-pci-inventory) on borrowed configuration snapshots to decode device IDs, bridge windows, BARs and interrupt capabilities. The [kernel guide](kernels.md#collect-pci-devices) shows how to obtain them from firmware.
+
 ## Borrow a byte buffer
 
 A host can pass image rows, sample data or arrays of C points to a native library. Include `use native;` in each file that uses the memory helpers. Pass borrowed windows directly as `native.View` or `native.Buffer`. The compiler rejects them in exported record fields. A function with no borrowed parameters can also [return a static view](#return-a-read-only-table).

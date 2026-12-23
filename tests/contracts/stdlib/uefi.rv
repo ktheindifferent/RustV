@@ -184,6 +184,22 @@ fn test_uefi_generated_table_entry() -> result<unit> {
         test.equal(buf.len(file), buf.len(plain));
         test.equal(pe.offset(exe, record + map - 524288, 1), none());
         test.expect(is_some(buf.find(file, hex"fcf3a4ffcb")), "missing snapshot copy");
+        // PCI data precedes any ACPI copy and adds no file bytes.
+        let pick = if n & 4 == 0 { base } else { kernel };
+        let original = if n & 4 == 0 { plain } else { file };
+        let before = pe.parse(original)?;
+        let devices = uefi.with_pci(pick);
+        let packed = uefi.application(devices, config, resource)?;
+        let parsed = pe.parse(packed)?;
+        let offset = uefi_word(parsed, packed, record + 48, 8)?;
+        test.equal(offset, uefi_word(before, original, record + 48, 8)? + 77824);
+        test.equal(pe.header(parsed).image_size, pe.header(before).image_size + 77824);
+        test.equal(buf.len(packed), buf.len(original));
+        test.equal(pe.offset(parsed, record + offset - 77824, 1), none());
+        test.equal(uefi.with_pci(devices), devices);
+        let guid = hex"00b2f54cb868a54c9eecb23e3f50029a";
+        test.expect(is_some(buf.find(packed, guid)), "missing PCI I/O protocol");
+        test.equal(buf.find(original, guid), none());
         for invalid in ["", "main", "missing"] {
             test.expect(is_err(uefi.link_acpi(obj, "main", invalid, prepare)), "bad collector");
         }

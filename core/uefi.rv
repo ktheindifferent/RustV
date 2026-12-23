@@ -18,7 +18,7 @@ const INFO = 160;
 
 copy struct Options(int workspace, int stack, int map_capacity, bool emulator);
 eq struct Kernel(private bytes code, private bytes constants, private bytes globals,
-    private int entry, private int ro, private int rw, private list<int> pointers, private int prepare, private int collect);
+    private int entry, private int ro, private int rw, private list<int> pointers, private int prepare, private int collect, private bool pci);
 copy struct Summary(int entry, int code, int constants, int globals, int relocations);
 
 fn defaults() -> Options { Options(4194304, 262144, 262144, false) }
@@ -211,6 +211,13 @@ fn link_acpi(bytes object, text entry, text collect, text prepare) -> result<Ker
     _link(object, entry, prepare, collect)
 }
 
+// Ask the firmware's existing PCI I/O drivers for an inventory. Leave
+// all address assignment, bus ownership and device control to firmware.
+fn with_pci(mut Kernel program) -> Kernel {
+    program.pci = true;
+    program
+}
+
 fn _callback(_Input input, _Layout layout, int start, text name) -> result<int> {
     if name == "" { return ok(0); }
     let mut address = 0;
@@ -262,7 +269,7 @@ fn _link(bytes object, text entry, text prepare, text collect) -> result<Kernel>
     }
     let file = b.patch(b.build(layout.size, 0, chunks)?, patches)?;
     ok(Kernel(file[CODE..layout.ro], file[layout.ro..layout.rw], file[layout.rw..],
-        start, layout.ro, layout.rw, pointers, setup, copy))
+        start, layout.ro, layout.rw, pointers, setup, copy, false))
 }
 
 // Layout of the first code page. Relative instructions are placed from
@@ -274,6 +281,9 @@ const FAILURE = 0x1800;
 const RETURN = 0x1850;
 const GOP_GUID = 0x1900;
 const CAPTURE = 0x1a00;
+const PCI_GUID = 0x1910;
+const PCI = 0x1d40;
+const PCI_SPACE = 77824;
 
 struct _Block(int start, bytes data);
 
@@ -315,6 +325,7 @@ fn _start(Kernel program, Options options, _Addresses addresses) -> _Block {
     x = _emit(x, hex"31c931d24531c04531c941ff9500010000"); // SetWatchdogTimer(0,0,0,NULL)
     x = _relative(x, hex"e8", VIDEO);
     x = _relative(x, hex"e8", TABLES);
+    if program.pci { x = _relative(x, hex"e8", PCI); }
     x = _emit(x, hex"bb04000000"); // four map attempts
     let retry = _here(x);
     x = _emit(x, hex"49c74638");
@@ -496,6 +507,70 @@ fn _failure(bool emulator) -> _Block {
     _emit(x, hex"faf4ebfd")
 }
 
+// EFI_PCI_IO_PROTOCOL. Before taking the final memory map, use
+// LocateHandle(ByProtocol) with fixed storage for 256 handles. Reserve
+// 32 bytes of shadow space, a fifth argument and one protocol pointer.
+// RBX points into the image's zero-filled data, RSI counts handles,
+// RDI advances only after both GetLocation and Pci.Read succeed.
+fn _pci(int inventory) -> _Block {
+    let fail = PCI + 544;
+    let mut x = _Block(PCI, hex"5657554883ec30");
+    x = _relative(x, hex"488d1d", inventory);
+    x = _emit(x, hex"48c7430800080000488d43404889442420");
+    x = _emit(x, hex"b902000000");
+    x = _relative(x, hex"488d15", PCI_GUID);
+    x = _emit(x, hex"4531c04c8d4b0841ff95b00000004885c0");
+    x = _relative(x, hex"0f85", fail);
+    x = _emit(x, hex"48817b0800080000");
+    x = _relative(x, hex"0f87", fail);
+    x = _emit(x, hex"f6430807");
+    x = _relative(x, hex"0f85", fail);
+    x = _emit(x, hex"48c16b080331f6488dbb00100000");
+    let next = _here(x);
+    x = _emit(x, hex"483b7308");
+    x = _relative(x, hex"0f83", PCI + 448);
+    x = _emit(x, hex"488b4cf34048ffc6");
+    x = _relative(x, hex"488d15", PCI_GUID);
+    x = _emit(x, hex"4c8d44242841ff95980000004885c0"); // HandleProtocol
+    x = _relative(x, hex"0f85", next);
+    x = _emit(x, hex"488b6c24284885ed");
+    x = _relative(x, hex"0f84", next);
+    x = _emit(x, hex"4889e94889fa4c8d47084c8d4f10488d4718");
+    x = _emit(x, hex"4889442420ff55704885c0"); // GetLocation, four UINTNs
+    x = _relative(x, hex"0f85", next);
+    x = _emit(x, hex"48813fffff0000"); // segment
+    x = _relative(x, hex"0f87", next);
+    x = _emit(x, hex"48817f08ff000000"); // bus
+    x = _relative(x, hex"0f87", next);
+    x = _emit(x, hex"48837f101f"); // device
+    x = _relative(x, hex"0f87", next);
+    x = _emit(x, hex"48837f1807"); // function
+    x = _relative(x, hex"0f87", next);
+    x = _emit(x, hex"4889e9ba020000004531c041b940000000");
+    x = _emit(x, hex"488d47204889442420ff55304885c0"); // Pci.Read, 64 DWORDs at offset 0
+    x = _relative(x, hex"0f85", next);
+    x = _emit(x, hex"66837f20ff");
+    x = _relative(x, hex"0f84", next);
+    x = _emit(x, hex"66837f2000");
+    x = _relative(x, hex"0f84", next);
+    x = _emit(x, hex"8a472e247f3c02");
+    x = _relative(x, hex"0f87", next);
+    x = _emit(x, hex"48ff43104881c720010000");
+    _relative(x, hex"e9", next)
+}
+
+fn _pci_done() -> _Block {
+    let mut x = _Block(PCI + 448, hex"48b85256504349303031488903"); // RVPCI001
+    // Discard any partial record before returning to the loader.
+    x = _emit(x, hex"488d8b003001004829f948c1e90331c0fcf348ab");
+    _relative(x, hex"e9", PCI + 544)
+}
+
+fn _pci_return() -> _Block {
+    // Clear temporary EFI handles on both success and failure.
+    _Block(PCI + 544, hex"488d7b4031c0b900010000fcf348ab4883c4305d5f5ec3")
+}
+
 fn _boot(Kernel program, Options options, _Addresses addresses) -> result<bytes> {
     let halt = if options.emulator { hex"b021e6e9b07fe6f4faf4ebfd" } else { hex"faf4ebfd" };
     // The C memory primitives return the destination and preserve the
@@ -525,6 +600,14 @@ fn _boot(Kernel program, Options options, _Addresses addresses) -> result<bytes>
         push(parts, _part(_capture(program, addresses)));
         push(parts, _part(_Block(CAPTURE + 224, hex"5bc3")));
     }
+    if program.pci {
+        let tail = if program.collect != 0 { 524288 } else { 0 };
+        let inventory = addresses.map_at - tail - PCI_SPACE;
+        push(parts, _part(_Block(PCI_GUID, hex"00b2f54cb868a54c9eecb23e3f50029a")));
+        push(parts, _part(_pci(inventory)));
+        push(parts, _part(_pci_done()));
+        push(parts, _part(_pci_return()));
+    }
     b.build(PAGE, 0xcc, parts)
 }
 
@@ -537,7 +620,7 @@ fn _addresses(Kernel program, Options options, int length) -> result<_Addresses>
     let paged = program.prepare != 0;
     let info = b.align(program.rw + buf.len(program.globals), if paged { PAGE } else { 16 })?;
     let extra = if program.collect != 0 { 524288 } else { 0 };
-    let map_at = b.align(info + INFO + length, PAGE)? + extra;
+    let map_at = b.align(info + INFO + length, PAGE)? + extra + (if program.pci { PCI_SPACE } else { 0 });
     let work = map_at + options.map_capacity + if paged { 1048576 } else { 0 };
     let top = work + options.workspace + options.stack + if paged { PAGE } else { 0 };
     if top > 134217728 - PAGE { return err("UEFI image exceeds 128 MiB"); }

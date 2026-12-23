@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read-only PCI and PCI Express configuration snapshots. Neither a BAR
+// nor a bridge window grants memory access. Never probe by writing a BAR.
+use native;
+
+copy struct PciHeader(int vendor, int device, int command, int status, int revision,
+    int interface, int subclass, int class_code, int layout, bool multiple, int slots,
+    int line, int pin, private int raw_type);
+copy struct PciBar(int slot, int address, int width, bool io, bool prefetch, private int raw);
+copy struct PciWindow(int first, int last, int width, private int kind);
+copy struct PciBridge(int primary, int secondary, int subordinate, option<PciWindow> io,
+    option<PciWindow> memory, option<PciWindow> prefetch, private int control);
+copy struct PciCapability(int kind, int version, int offset, int next, private int limit);
+copy struct PciMsi(int capacity, int vectors, bool enabled, bool wide, bool maskable,
+    int address, int data, int masked, int pending, private int offset);
+copy struct PciMsix(int vectors, bool enabled, bool masked,
+    int table_bar, int table_offset, int table_bytes, int pending_bar, int pending_offset,
+    int pending_bytes, private int offset);
+copy struct PciVector(int address, int data, bool masked, private int index);
+
+fn pci_header(native.View data) -> option<PciHeader> {
+    if native.length(data) < 64 || !native.little_endian() { return none(); }
+    let vendor = native.u16(data, 0);
+    let raw = native.u8(data, 14);
+    let layout = raw & 127;
+    if vendor == 0 || vendor == 65535 || layout > 2 { return none(); }
+    // CardBus uses a socket base at 0x10 and a different capability
+    // pointer. Its windows do not use the type 0/1 BAR format.
+    let slots = if layout == 0 { 6 } else if layout == 1 { 2 } else { 0 };
+    some(PciHeader(vendor, native.u16(data, 2), native.u16(data, 4), native.u16(data, 6),
+        native.u8(data, 8), native.u8(data, 9), native.u8(data, 10), native.u8(data, 11),
+        layout, (raw & 128) != 0, slots, native.u8(data, 60), native.u8(data, 61), raw))
+}
+
+fn pci_bar(native.View data, int slot) -> option<PciBar> {
+    let some(h) = pci_header(data) else { return none(); };
+    if slot >= h.slots { return none(); }
+    let mut i = 0;
+    while i <= slot {
+        let at = 16 + i * 4;
+        let raw = native.u32(data, at);
+        let io = raw & 1 != 0;
+        let mut width = 32;
+        let mut base = raw & 0xfffffff0;
+        if io {
+            if raw & 2 != 0 { return none(); }
+            base = raw & 0xfffffffc;
+        } else if raw & 6 == 4 {
+            if i + 1 >= h.slots { return none(); }
+            base |= native.u32(data, at + 4) << 32;
+            width = 64;
+        } else if raw & 6 == 2 {
+            if base >= 1048576 { return none(); }
+            width = 20;
+        } else if raw & 6 == 6 { return none(); }
+        if i == slot {
+            return some(PciBar(i, base, width, io, !io && raw & 8 != 0, raw));
+        }
+        i += if width == 64 { 2 } else { 1 };
+    }
+    none()
+}
+
+// The assigned size comes from a trusted resource description, never
+// from the register value. The returned bus address can need translation.
+fn pci_resource(PciBar bar, int size, int offset, int length) -> option<int> {
+    if bar.slot >= 6 || bar.address == 0 || length == 0 ||
+        size < (if bar.io { 4 } else { 16 }) || size & (size - 1) != 0 ||
+        bar.address & (size - 1) != 0 || !contains_range(size, offset, length) ||
+        size - 1 > ~bar.address { return none(); }
+    if bar.io && (bar.prefetch || bar.width != 32) ||
+        bar.width != 32 && bar.width != 20 && bar.width != 64 { return none(); }
+    if bar.width != 64 && bar.address + (size - 1) >= 1 << bar.width { return none(); }
+    some(bar.address + offset)
+}
+
+fn _pci_window(int start, int end, int width, int kind) -> option<PciWindow> {
+    if start > end { return none(); }
+    some(PciWindow(start, end, width, kind))
+}
+
+fn pci_bridge(native.View data) -> option<PciBridge> {
+    let some(h) = pci_header(data) else { return none(); };
+    if h.layout != 1 { return none(); }
+    let secondary = native.u8(data, 25);
+    let subordinate = native.u8(data, 26);
+    let port = native.u8(data, 28);
+    let port_end = native.u8(data, 29);
+    let mem = native.u16(data, 32);
+    let mem_end = native.u16(data, 34);
+    let pref = native.u16(data, 36);
+    let pref_end = native.u16(data, 38);
+    if secondary > subordinate || port & 15 > 1 || port & 15 != port_end & 15 ||
+        pref & 15 > 1 || pref & 15 != pref_end & 15 || (mem | mem_end) & 15 != 0 { return none(); }
+    let mut low = (port & 240) << 8;
+    let mut high = ((port_end & 240) << 8) | 4095;
+    let mut io_width = 16;
+    if port & 1 != 0 {
+        low |= native.u16(data, 48) << 16;
+        high |= native.u16(data, 50) << 16;
+        io_width = 32;
+    }
+    let mut first = (pref & 65520) << 16;
+    let mut last = ((pref_end & 65520) << 16) | 1048575;
+    let mut width = 32;
+    if pref & 1 != 0 {
+        first |= native.u32(data, 40) << 32;
+        last |= native.u32(data, 44) << 32;
+        width = 64;
+    }
+    some(PciBridge(native.u8(data, 24), secondary, subordinate,
+        _pci_window(low, high, io_width, 0),
+        _pci_window(mem << 16, (mem_end << 16) | 1048575, 32, 1),
+        _pci_window(first, last, width, 2), native.u16(data, 62)))
+}
+
+// Keep one bit per possible DWORD. Scan past the requested record to
+// reject cycles and to bound its body at the nearest higher capability.
+// Linked-list order and configuration-space order need not agree.
+copy struct _PciList(int count, option<PciCapability> entry);
+
+fn _pci_walk(native.View data, bool extended, int kind, int index) -> option<_PciList> {
+    let some(h) = pci_header(data) else { return none(); };
+    let mut size = native.length(data);
+    let mut start = if h.layout == 2 { 72 } else { 64 };
+    let mut at = 0;
+    let mut seen = array[0; 16];
+    let mut count = 0;
+    let mut matches = 0;
+    let mut found = none::<PciCapability>();
+    if extended {
+        if size < 260 { return none(); }
+        if size > 4096 { size = 4096; }
+        start = 256;
+        let word = native.u32(data, start);
+        if word != 0 && word != 0xffffffff { at = start; }
+    } else {
+        if size > 256 { size = 256; }
+        if h.status & 16 != 0 {
+            at = native.u8(data, if h.layout == 2 { 20 } else { 52 });
+            if at == 0 { return none(); }
+        }
+    }
+    while at != 0 {
+        if at < start || at % 4 != 0 || !contains_range(size, at, 4) { return none(); }
+        let group = at >> 8;
+        let bit = 1 << ((at >> 2) & 63);
+        if seen[group] & bit != 0 { return none(); }
+        seen[group] |= bit;
+        let word = native.u32(data, at);
+        let mut id = word & 255;
+        let mut next = (word >> 8) & 255;
+        let mut version = 0;
+        if extended {
+            if word == 0 || word == 0xffffffff { return none(); }
+            id = word & 65535;
+            version = (word >> 16) & 15;
+            next = word >> 20;
+        }
+        if kind == ~0 || id == kind {
+            if matches == index { found = some(PciCapability(id, version, at, next, size)); }
+            matches += 1;
+        }
+        count += 1;
+        at = next;
+    }
+    if let some(record) = found {
+        let mut end = record.offset + 4;
+        while end < size {
+            if seen[end >> 8] & (1 << ((end >> 2) & 63)) != 0 { break; }
+            end += 4;
+        }
+        if end < size {
+            found = some(PciCapability(record.kind, record.version, record.offset, record.next, end));
+        }
+    }
+    some(_PciList(count, found))
+}
+
+fn pci_capability_count(native.View data, bool extended) -> option<int> {
+    let some(chain) = _pci_walk(data, extended, ~0, ~0) else { return none(); };
+    some(chain.count)
+}
+
+fn pci_capability(native.View data, bool extended, int index) -> option<PciCapability> {
+    let some(chain) = _pci_walk(data, extended, ~0, index) else { return none(); };
+    chain.entry
+}
+
+fn pci_find(native.View data, bool extended, int kind, int index) -> option<PciCapability> {
+    if kind > (if extended { 65535 } else { 255 }) { return none(); }
+    let some(chain) = _pci_walk(data, extended, kind, index) else { return none(); };
+    chain.entry
+}
+
+fn pci_msi(native.View data) -> option<PciMsi> {
+    let some(cap) = pci_find(data, false, 5, 0) else { return none(); };
+    let at = cap.offset;
+    let flags = native.u16(data, at + 2);
+    let available = (flags >> 1) & 7;
+    let used = (flags >> 4) & 7;
+    let wide = flags & 128 != 0;
+    let maskable = flags & 256 != 0;
+    let payload = at + (if wide { 12 } else { 8 });
+    let extent = if maskable { 12 } else { 4 };
+    if available > 5 || used > available || !contains_range(cap.limit, payload, extent) {
+        return none();
+    }
+    let mut address = native.u32(data, at + 4);
+    if address & 3 != 0 { return none(); }
+    if wide { address |= native.u32(data, at + 8) << 32; }
+    let mut bits = native.u16(data, payload);
+    if flags & 1024 != 0 {
+        if flags & 512 == 0 { return none(); }
+        bits = native.u32(data, payload);
+    }
+    let mut masked = 0;
+    let mut pending = 0;
+    if maskable {
+        masked = native.u32(data, payload + 4);
+        pending = native.u32(data, payload + 8);
+    }
+    some(PciMsi(1 << available, 1 << used, flags & 1 != 0, wide, maskable,
+        address, bits, masked, pending, at))
+}
+
+fn pci_msix(native.View data) -> option<PciMsix> {
+    let some(cap) = pci_find(data, false, 17, 0) else { return none(); };
+    let at = cap.offset;
+    if !contains_range(cap.limit, at, 12) { return none(); }
+    let flags = native.u16(data, at + 2);
+    let count = (flags & 2047) + 1;
+    let table = native.u32(data, at + 4);
+    let pending = native.u32(data, at + 8);
+    let some(a) = pci_bar(data, table & 7) else { return none(); };
+    let some(b) = pci_bar(data, pending & 7) else { return none(); };
+    let first = table & ~7;
+    let second = pending & ~7;
+    let bytes = count * 16;
+    let mask_bytes = ((count + 63) / 64) * 8;
+    if a.io || b.io || a.slot == b.slot && first < second + mask_bytes &&
+        second < first + bytes { return none(); }
+    some(PciMsix(count, flags & 32768 != 0, flags & 16384 != 0,
+        a.slot, first, bytes, b.slot, second, mask_bytes, at))
+}
+
+// Pass separate views starting at the first table and pending-array
+// bytes. These readers never dereference the configuration BARs.
+fn pci_vector(PciMsix info, native.View table, int index) -> option<PciVector> {
+    if !native.little_endian() || index >= info.vectors || info.vectors > 2048 ||
+        native.length(table) < info.vectors * 16 { return none(); }
+    let at = index * 16;
+    let address = native.u64(table, at);
+    if address & 3 != 0 { return none(); }
+    some(PciVector(address, native.u32(table, at + 8), native.u32(table, at + 12) & 1 != 0, index))
+}
+
+fn pci_pending(PciMsix info, native.View pending, int index) -> option<bool> {
+    if index >= info.vectors || info.vectors > 2048 ||
+        native.length(pending) < (info.vectors + 63) / 64 * 8 { return none(); }
+    some(native.u8(pending, index >> 3) & (1 << (index & 7)) != 0)
+}
+
+// The UEFI collector reserves nineteen pages before any ACPI area.
+// The first page holds the summary. Every subsequent record contains
+// four UINTNs from GetLocation followed by 256 configuration bytes.
+copy struct PciInventory(int handles, int count, private int start);
+copy struct PciLocation(int segment, int bus, int device, int function, private int offset);
+
+fn _pci_inventory(native.View boot) -> option<PciInventory> {
+    let some(info) = boot_info(boot) else { return none(); };
+    let end = info.resource_offset + info.resource_size;
+    let gap = info.map_offset - end;
+    let reserve = if gap >= 524288 { 524288 + 77824 } else { 77824 };
+    if gap < reserve || gap - reserve >= 4096 { return none(); }
+    let start = info.map_offset - reserve;
+    if !native.equal(native.slice(boot, start, 8), b"RVPCI001") { return none(); }
+    let handles = native.u64(boot, start + 8);
+    let count = native.u64(boot, start + 16);
+    if handles > 256 || count > handles { return none(); }
+    some(PciInventory(handles, count, start))
+}
+
+fn _pci_at(native.View boot, PciInventory devices, int index) -> option<PciLocation> {
+    if index >= devices.count { return none(); }
+    let at = devices.start + 4096 + index * 288;
+    let segment = native.u64(boot, at);
+    let bus = native.u64(boot, at + 8);
+    let slot = native.u64(boot, at + 16);
+    let function = native.u64(boot, at + 24);
+    if segment > 65535 || bus > 255 || slot > 31 || function > 7 ||
+        pci_header(native.slice(boot, at + 32, 256)) == none() { return none(); }
+    some(PciLocation(segment, bus, slot, function, at))
+}
+
+fn pci_inventory(native.View boot) -> option<PciInventory> {
+    let some(devices) = _pci_inventory(boot) else { return none(); };
+    let mut keys = array[0; 256];
+    for i in 0..devices.count {
+        let some(loc) = _pci_at(boot, devices, i) else { return none(); };
+        let key = (loc.segment << 16) | (loc.bus << 8) | (loc.device << 3) | loc.function;
+        for j in 0..i { if keys[j] == key { return none(); } }
+        keys[i] = key;
+    }
+    some(devices)
+}
+
+fn pci_location(native.View boot, int index) -> option<PciLocation> {
+    let some(devices) = _pci_inventory(boot) else { return none(); };
+    _pci_at(boot, devices, index)
+}
+
+fn pci_config(native.View boot, int index) -> native.View {
+    let some(loc) = pci_location(boot, index) else { return native.slice(boot, 0, 0); };
+    native.slice(boot, loc.offset + 32, 256)
+}

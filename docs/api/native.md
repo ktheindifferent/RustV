@@ -1065,3 +1065,144 @@ export fn collect(native.Buffer boot) -> int {
 ### `native.acpi_request`
 
 Advance the copying protocol once. Use the adapter's writable record with a freshly zeroed 512 KiB reservation immediately before its memory map. A request describes one physical source range and one destination inside the reservation. Complete the copy before the next call. The adapter handles the copy while firmware mappings still exist. The reader rejects a range outside a single ACPI reclaimable or ACPI NVS descriptor. It also checks for ambiguous or overlapping memory descriptors. `none()` ends collection. Check `boot_tables` for a completed snapshot.
+
+## Inspect a PCI inventory
+
+Build a kernel with [`--pci`](../kernels.md#collect-pci-devices) to inspect the configuration snapshots provided by the boot adapter. Check whether the capture is complete before assuming a device is absent.
+
+```rustv
+use native;
+
+export fn storage_count(native.View boot) -> int {
+    let some(inventory) = native.pci_inventory(boot) else { return ~0; };
+    if inventory.handles != inventory.count { return ~0; }
+    let mut count = 0;
+    for index in 0..inventory.count {
+        let some(slot) = native.pci_location(boot,index) else { return ~0; };
+        let data = native.pci_config(boot,index);
+        let some(h) = native.pci_header(data) else { return ~0; };
+        if slot.segment == 0 && h.class_code == 1 { count += 1; }
+    }
+    return count;
+}
+```
+
+### `native.pci_inventory`
+
+Validate the boot record and every captured PCI function, including unique segment, bus, device and function coordinates. The loader can store up to 256 functions. Compare `handles`, the number of PCI I/O handles reported by firmware, with `count`, the number captured. Missing or invalid inventories return `none()`.
+
+### `native.pci_location`
+
+Read the coordinates at a zero-based inventory index. This checks the summary and selected entry. Use `native.pci_inventory` once to check all entries and rule out duplicates.
+
+### `native.pci_config`
+
+Borrow the 256 conventional configuration bytes at an inventory index. An unavailable or invalid entry gives an empty view. The bytes describe boot-time state.
+
+### `native.pci_header`
+
+Decode an endpoint, PCI bridge or CardBus header from at least 64 bytes on a little-endian host. Reject vendor IDs zero and 65535 and unknown layouts. The header keeps the multifunction flag separate from the layout and reports the number of ordinary BAR slots.
+
+## Read PCI resources
+
+A device register can contain a bus address for memory or I/O space. The caller supplies an independently established resource size. The decoded bus address may require translation before it can be used by a processor.
+
+```rustv
+use native;
+
+export fn register_address(native.View config, int assigned_bytes) -> int {
+    let some(bar) = native.pci_bar(config,0) else { return 0; };
+    if bar.io { return 0; }
+    let some(reg) = native.pci_resource(bar,assigned_bytes,32,4) else { return 0; };
+    return reg;
+}
+
+export fn bus_limit(native.View config) -> int {
+    let some(bridge) = native.pci_bridge(config) else { return ~0; };
+    return bridge.subordinate;
+}
+```
+
+### `native.pci_bar`
+
+Read a zero-based base address register (BAR) slot from a [configuration header](https://github.com/torvalds/linux/blob/master/include/uapi/linux/pci_regs.h). Endpoints have six slots and bridges two. A 64-bit memory BAR consumes two consecutive slots. Asking for its upper half returns `none()`. Reserved formats and truncated pairs fail. A zero address can mean an unassigned or unused register. This read cannot determine the size or presence of an unassigned BAR.
+
+### `native.pci_resource`
+
+Check a nonempty byte range against an assigned BAR and a caller-supplied power-of-two size. The size must be at least four bytes for I/O or 16 for memory. Require a nonzero aligned base and a representable last byte. The result is a bus address. The function neither maps memory nor enables device decoding.
+
+### `native.pci_bridge`
+
+Read primary, secondary and subordinate bus numbers from a type 1 header. Decode conventional 4 KiB I/O windows and 1 MiB memory and prefetchable windows. Base and limit encodings must agree. A base above its limit disables that window. Check the command bits separately before assuming the bridge forwards traffic.
+
+## Walk PCI capabilities
+
+The linked records in configuration space can appear in a different order than their byte offsets. Every query checks the whole chain, even after finding a match. Use `false` for conventional capabilities and `true` for the extended list in a separate PCI Express snapshot.
+
+```rustv
+use native;
+
+export fn express_offset(native.View config) -> int {
+    let some(total) = native.pci_capability_count(config,false) else { return 0; };
+    for i in 0..total {
+        let some(cap) = native.pci_capability(config,false,i) else { return 0; };
+        if cap.kind == 16 { return cap.offset; }
+    }
+    return 0;
+}
+
+export fn serial_offset(native.View extended) -> int {
+    let some(serial) = native.pci_find(extended,true,3,0) else { return 0; };
+    return serial.offset;
+}
+```
+
+### `native.pci_capability_count`
+
+Return the number of linked capabilities, or `none()` on truncation, bad alignment, an out-of-range pointer or a cycle. In a conventional list the status bit enables the initial pointer. Extended input starts at configuration offset zero and needs at least 260 bytes. Its first extended record begins at byte 256. A first word of zero or all ones represents an empty extended list. The reader examines at most 4,096 bytes.
+
+### `native.pci_capability`
+
+Read a record by its zero-based position in chain order. The version field is zero for conventional capabilities. A next offset of zero ends a list.
+
+### `native.pci_find`
+
+Read the zero-based occurrence of a capability ID. The conventional ID fits in one byte and the extended ID in two. Missing matches and malformed chains return `none()`.
+
+## Decode interrupt capabilities
+
+Read message-signaled interrupt settings from snapshots. MSI-X stores the vectors and pending bits in separate memory regions. Supply a view of each region starting at its advertised byte offset. These functions never read device memory through a numeric address.
+
+```rustv
+use native;
+
+export fn interrupt_capacity(native.View config) -> int {
+    if let some(x) = native.pci_msix(config) { return x.vectors; }
+    if let some(m) = native.pci_msi(config) { return m.capacity; }
+    return 0;
+}
+
+export fn waiting(native.View config, native.View table, native.View bits, int index) -> int {
+    let some(x) = native.pci_msix(config) else { return 0; };
+    let some(row) = native.pci_vector(x,table,index) else { return 0; };
+    let some(pending) = native.pci_pending(x,bits,index) else { return 0; };
+    if pending && x.enabled && !x.masked && !row.masked { return 1; }
+    return 0;
+}
+```
+
+### `native.pci_msi`
+
+Read the first MSI capability. Decode the 32- or 64-bit message address, message data and optional per-vector mask and pending words. The configured vector count cannot exceed the advertised capacity of up to 32. Check `enabled` separately. A capability whose body crosses a neighboring header fails.
+
+### `native.pci_msix`
+
+Read the first MSI-X capability. Return the vector count, enable and function mask flags and both regions' BAR slots, byte offsets and sizes. The references must name memory BARs and the two regions cannot overlap in the same BAR. Check both extents against the actual assigned sizes with `native.pci_resource`.
+
+### `native.pci_vector`
+
+Read one 16-byte MSI-X vector entry at a zero-based index. The borrowed view must contain the whole table and the message address must be four-byte aligned.
+
+### `native.pci_pending`
+
+Read one vector's pending bit. The pending array needs one eight-byte word per group of up to 64 vectors. A short view or out-of-range index returns `none()`.

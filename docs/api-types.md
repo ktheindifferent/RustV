@@ -2456,6 +2456,66 @@ An ISA source IRQ and its global system interrupt. Zero flags inherit bus defaul
 
 `int irq` · `int interrupt` · `int polarity` · `int trigger`
 
+### `native.PciBar`
+
+A base address register uses a zero-based slot. The width is 20, 32 or 64 bits. An I/O port uses the low 32-bit format.
+
+`int slot` · `int address` · `int width` · `bool io` · `bool prefetch`
+
+### `native.PciBridge`
+
+Bus numbers and optional decoded forwarding windows from a type 1 header.
+
+`int primary` · `int secondary` · `int subordinate` · `option<native.PciWindow> io` · `option<native.PciWindow> memory` · `option<native.PciWindow> prefetch`
+
+### `native.PciCapability`
+
+A conventional or extended capability header. Both offsets are bytes from the start of configuration space.
+
+`int kind` · `int version` · `int offset` · `int next`
+
+### `native.PciHeader`
+
+PCI identification, command and status words, class codes, layout, multifunction flag, ordinary BAR count and legacy interrupt line and pin.
+
+`int vendor` · `int device` · `int command` · `int status` · `int revision` · `int interface` · `int subclass` · `int class_code` · `int layout` · `bool multiple` · `int slots` · `int line` · `int pin`
+
+### `native.PciInventory`
+
+The number of PCI I/O handles and the number of configuration snapshots that firmware supplied.
+
+`int handles` · `int count`
+
+### `native.PciLocation`
+
+A PCI function address with a 16-bit segment, 8-bit bus, 5-bit device and 3-bit function.
+
+`int segment` · `int bus` · `int device` · `int function`
+
+### `native.PciMsi`
+
+MSI capacity, configured vector count and current message fields. The mask and pending words are zero when masking is unsupported.
+
+`int capacity` · `int vectors` · `bool enabled` · `bool wide` · `bool maskable` · `int address` · `int data` · `int masked` · `int pending`
+
+### `native.PciMsix`
+
+MSI-X vector count and control flags, then the vector table and pending array locations. Both offsets are relative to the corresponding memory BAR.
+
+`int vectors` · `bool enabled` · `bool masked` · `int table_bar` · `int table_offset` · `int table_bytes` · `int pending_bar` · `int pending_offset` · `int pending_bytes`
+
+### `native.PciVector`
+
+One MSI-X message address, data word and per-entry mask.
+
+`int address` · `int data` · `bool masked`
+
+### `native.PciWindow`
+
+An active bridge address range with inclusive endpoints and a width in bits.
+
+`int first` · `int last` · `int width`
+
 ### `native.TableRead`
 
 A [firmware copy request](api/native.md#supply-a-firmware-collector) with a physical source address, a destination offset in the boot record and a byte count.

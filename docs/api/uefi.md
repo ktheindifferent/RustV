@@ -126,3 +126,34 @@ fn main() -> result<unit> {
 ### `uefi.link_acpi`
 
 Link distinct, trusted entry and [collector](native.md#supply-a-firmware-collector) functions from the same object. The last argument names an optional [page setup](#link-a-page-setup-function) function. Use an empty string to retain firmware translations. The collector receives a mutable boot record on the private stack after boot services exit. It runs before page setup and returns a validated physical address to copy or zero to finish. The adapter checks the destination and bounds the number of requests. As with page setup, the linker cannot verify the callback type or behavior.
+
+## Include PCI configuration snapshots
+
+Request a read-only inventory from the firmware before the final memory map. This example measures the extra space reserved in RAM for a program that returns zero.
+
+```rustv playground
+use std elf;
+use std pe;
+use std uefi;
+
+fn main() -> result<unit> {
+    let code = elf.Part(".text",6,16,hex"31c0c3",0);
+    let start = elf.Symbol("kernel",1,2,0,1,0,3);
+    let file = elf.relocatable64(62,true,[code],[start],list<elf.Relocation>())?;
+    let program = uefi.link(file,"kernel")?;
+    let settings = uefi.defaults();
+    let base = pe.parse(uefi.application(program,settings,b"")?)?;
+    let next = pe.parse(uefi.application(uefi.with_pci(program),settings,b"")?)?;
+    let added = pe.header(next).image_size - pe.header(base).image_size;
+    print(f"{added / 4096} additional pages");
+    ok(())
+}
+```
+
+```text
+19 additional pages
+```
+
+### `uefi.with_pci`
+
+Enable the [PCI inventory](../kernels.md#collect-pci-devices) on a linked kernel. Compatible with ordinary, paged and ACPI-enabled images. Reapplying this option is harmless. The adapter reserves 76 KiB in the boot record and copies up to 256 conventional configuration snapshots from [UEFI PCI I/O](https://uefi.org/specs/UEFI/2.10/14_Protocols_PCI_Bus_Support.html). Firmware may omit devices. Check [native.pci_inventory](native.md#inspect-a-pci-inventory) after handoff.
