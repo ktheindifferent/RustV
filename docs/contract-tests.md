@@ -158,6 +158,14 @@ RustV files, the Unicode tables, the RustV tests and `tests/contracts/kernel_hos
 includes uncommitted edits. It does not identify the compiler binary,
 generated SDK, Rust host code outside the test adapter or build flags.
 
+Run `python3 tools/contracts.py stdlib.mqtt stdlib.mqtt_session --stage 2 --seed 231772 --cases 512`
+to exercise [MQTT sessions](../tests/contracts/stdlib/mqtt_session.rv)
+without a network. The tests supply broker replies and timestamps,
+compare reconnect writes in order, and check that repeated releases do
+not deliver a message twice. They fill all 256 slots in each direction,
+test the combined 8 MiB budget, then check exactly how much space each
+acknowledgement releases.
+
 Run `python3 tools/contracts.py stdlib.docopt --stage 2 --cases 1024 --seed 673257`
 for [usage patterns](api/docopt.md). The [parser tests](../tests/contracts/stdlib/docopt.rv)
 generate command groups, aliases, repeated values and default arguments.

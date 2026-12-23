@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Act as the peer in memory. Every timestamp and broker reply belongs
+// to this input. Keep earlier clients to check snapshot independence.
+use std mqtt as m;
+use std test;
+use std text;
+use std bytes as buf;
+use std encoding;
+
+fn mqtt_code(m.Kind kind, int id) -> result<m.Packet> {
+    m.parse(m.receipt(kind,id)?)
+}
+
+fn mqtt_ready(bool clean, int keep, int at) -> result<m.Client> {
+    let options = m.Options("meter",clean,keep,none(),none(),none());
+    let opened = m.start(options,at)?;
+    let hello = m.parse(m.connack(false,0)?)?;
+    ok(m.receive(opened.client,hello,at)?.client)
+}
+
+fn test_mqtt_session_replay_order() -> result<unit> {
+    trials(|n| {
+        let clean = n & 1 != 0;
+        let present = !clean && n & 2 != 0;
+        let released = n & 4 != 0;
+        let t = draw(n,0) % 100000000;
+        let active = mqtt_ready(clean,0,t)?;
+        let first = m.Message("north/α",sample_bytes(n,n%40),1,true);
+        let second = m.Message("south",sample_bytes(n,n%9),2,false);
+        let sent = m.send(active,first,t)?;
+        let sub = m.watch(sent.client,[("north/+",1)],t)?;
+        let more = m.send(sub.client,second,t)?;
+        let cancelled = m.unwatch(more.client,["south/#"],t)?;
+        test.equal([sent.issued,sub.issued,more.issued,cancelled.issued],[1,2,3,4]);
+        let rec = mqtt_code(m.Kind::PubRec,more.issued)?;
+        let rel = m.receipt(m.Kind::PubRel,more.issued)?;
+        let mut state = cancelled.client;
+        if released {
+            let response = m.receive(state,rec,t+1)?;
+            test.equal(response.writes,[rel]);
+            test.equal(response.completed,0);
+            let duplicate = m.receive(response.client,rec,t+1)?;
+            test.equal(duplicate,response);
+            state = duplicate.client;
+        }
+        // Inbound and outbound packet identifiers occupy separate spaces.
+        let incoming = m.parse(m.publish(second,sent.issued,false)?)?;
+        let received = m.receive(state,incoming,t+2)?;
+        test.equal(m.in_flight(received.client),(4,1));
+        test.equal(list_len(received.deliveries),0);
+        let collision = m.parse(m.publish(first,sent.issued,false)?)?;
+        test.expect(is_err(m.receive(received.client,collision,t+2)),"reuse while waiting for PUBREL");
+        let connecting = m.reconnect(received.client,t+3)?;
+        test.equal(m.phase(connecting.client),m.Phase::Connecting);
+        test.equal(list_len(connecting.writes),1);
+        test.equal(m.parse(connecting.writes[0])?.kind,m.Kind::Connect);
+        test.equal(m.in_flight(connecting.client),if clean { (0,0) } else { (2,1) });
+        let resumed = m.receive(connecting.client,m.parse(m.connack(present,0)?)?,t+4)?;
+        let mut expected = list<bytes>();
+        if !clean {
+            push(expected,m.publish(first,sent.issued,true)?);
+            push(expected,if released { rel } else { m.publish(second,more.issued,true)? });
+        }
+        test.equal(resumed.writes,expected);
+        test.equal(m.phase(resumed.client),m.Phase::Online);
+        test.equal(m.in_flight(resumed.client),(if clean { 0 } else { 2 },if present { 1 } else { 0 }));
+        let missing = m.parse(m.suback(sub.issued,[0])?)?;
+        test.expect(is_err(m.receive(resumed.client,missing,t+5)),"old subscription survived");
+        let inbound = mqtt_code(m.Kind::PubRel,sent.issued)?;
+        let release = m.receive(resumed.client,inbound,t+5)?;
+        test.equal(release.deliveries,if present { [second] } else { list<m.Message>() });
+        test.equal(release.writes,[m.receipt(m.Kind::PubComp,sent.issued)?]);
+        let again = m.receive(release.client,inbound,t+5)?;
+        test.equal(list_len(again.deliveries),0);
+        test.equal(again.writes,release.writes);
+        let ack = mqtt_code(m.Kind::PubAck,sent.issued)?;
+        if clean {
+            test.expect(is_err(m.receive(again.client,ack,t+6)),"clean reconnect retained requests");
+        } else {
+            // Finish the second request first, even after replaying PUBREL.
+            let repeat = m.receive(again.client,rec,t+6)?;
+            test.equal(repeat.writes,[rel]);
+            let finish = mqtt_code(m.Kind::PubComp,more.issued)?;
+            let done = m.receive(repeat.client,finish,t+7)?;
+            test.equal(done.completed,more.issued);
+            test.equal(m.in_flight(done.client),(1,0));
+            let last = m.receive(done.client,ack,t+8)?;
+            test.equal(last.completed,sent.issued);
+            test.equal(m.in_flight(last.client),(0,0));
+        }
+        test.equal(m.in_flight(received.client),(4,1));
+        test.equal(m.in_flight(active),(0,0));
+        ok(())
+    })
+}
+
+fn test_mqtt_keepalive_deadlines() -> result<unit> {
+    trials(|n| {
+        // The last timeout can land exactly at the largest timestamp.
+        let keep = 1+n%65535;
+        let delay = keep*1000;
+        let start = MAX_INT-2*delay;
+        let client = mqtt_ready(false,keep,start)?;
+        let pong = m.parse(m.pong())?;
+        test.expect(is_err(m.receive(client,pong,start)),"unsolicited pong");
+        test.expect(is_err(m.receive(client,pong,start-1)),"past input");
+        test.expect(is_err(m.reconnect(client,start-1)),"past reconnect");
+        test.expect(is_err(m.advance(client,start-1)),"past tick");
+        let waiting = m.advance(client,start+delay-1)?;
+        test.equal(list_len(waiting.writes),0);
+        let active = m.advance(waiting.client,start+delay)?;
+        test.equal(active.writes,[m.ping()]);
+        let before = m.advance(active.client,MAX_INT-1)?;
+        test.equal(list_len(before.writes),0);
+        let err(reason) = m.advance(before.client,MAX_INT) else { return err("late pong"); };
+        test.equal(reason,"MQTT ping response timed out");
+        let live = m.receive(before.client,pong,MAX_INT-1)?;
+        test.equal(m.advance(live.client,MAX_INT)?.writes,[m.ping()]);
+        let closed = m.stop(live.client,MAX_INT)?;
+        test.equal(m.phase(closed.client),m.Phase::Closed);
+        test.equal(closed.writes,[m.disconnect()]);
+        test.expect(is_err(m.stop(closed.client,MAX_INT)) && is_err(m.receive(closed.client,pong,MAX_INT)),
+                    "events after close");
+        test.expect(is_err(m.watch(closed.client,[("#",1)],MAX_INT)) &&
+                    is_err(m.unwatch(closed.client,["#"],MAX_INT)),"subscription after close");
+        let no_ping = mqtt_ready(true,0,0)?;
+        test.equal(list_len(m.advance(no_ping,MAX_INT)?.writes),0);
+        let shifted = m.send(client,m.Message("t",b"",0,false),start+1)?;
+        test.equal(shifted.issued,0);
+        test.equal(list_len(m.advance(shifted.client,start+delay)?.writes),0);
+        test.equal(m.advance(shifted.client,start+delay+1)?.writes,[m.ping()]);
+        ok(())
+    })
+}
+
+fn test_mqtt_subscription_results() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%9;
+        let mut filters = list<(text,int)>();
+        let mut names = list<text>();
+        let mut grants = list<int>();
+        for i in 0..count {
+            let name = "area/" + int_text(i) + "/+";
+            let limit = if i == count-1 { n%2 } else { draw(n,i)%3 };
+            let code = draw(n,i+12)%(limit+2);
+            push(filters,(name,limit));
+            push(names,name);
+            push(grants,if code > limit { 128 } else { code });
+        }
+        let client = mqtt_ready(true,0,0)?;
+        let invalid = [("area/a+",1)];
+        test.expect(is_err(m.watch(client,invalid,n)) && is_err(m.unwatch(client,["#/x"],n)),
+                    "malformed subscription");
+        let start = m.watch(client,filters,n)?;
+        let pending = m.unwatch(start.client,names,n)?;
+        test.equal(m.in_flight(pending.client),(2,0));
+        test.equal(m.parse(start.writes[0])?.filters,filters);
+        test.equal(m.parse(pending.writes[0])?.id,pending.issued);
+        let ack = m.parse(m.suback(start.issued,grants)?)?;
+        test.equal(ack.codes,grants);
+        let wrong = m.parse(m.suback(pending.issued,grants)?)?;
+        let extra = m.parse(m.suback(start.issued,[..grants,0])?)?;
+        let mut over = grants;
+        over[count-1] = 2;
+        let higher = m.parse(m.suback(start.issued,over)?)?;
+        for reply in [wrong,extra,higher] {
+            test.expect(is_err(m.receive(pending.client,reply,n)),"mismatched SUBACK");
+        }
+        let done = m.receive(pending.client,ack,n)?;
+        test.equal(done.completed,start.issued);
+        test.equal(m.in_flight(done.client),(1,0));
+        let cancelled = m.receive(done.client,mqtt_code(m.Kind::UnsubAck,pending.issued)?,n)?;
+        test.equal(cancelled.completed,pending.issued);
+        test.equal(m.in_flight(cancelled.client),(0,0));
+        test.equal(m.in_flight(pending.client),(2,0));
+        ok(())
+    })
+}
+
+fn test_mqtt_pending_entries() -> result<unit> {
+    let sample = m.Message("x",b"",2,false);
+    let mut full = mqtt_ready(false,0,0)?;
+    for i in 1..257 {
+        let sent = m.send(full,sample,0)?;
+        test.equal(sent.issued,i);
+        let incoming = m.parse(m.publish(sample,i,false)?)?;
+        full = m.receive(sent.client,incoming,0)?.client;
+    }
+    trials(|n| {
+        let id = 1+n%256;
+        let extra = m.parse(m.publish(sample,257,false)?)?;
+        test.equal(m.in_flight(full),(256,256));
+        test.expect(is_err(m.receive(full,extra,n)) && is_err(m.send(full,sample,n)),
+                    "pending limit");
+        test.expect(is_err(m.watch(full,[("#",1)],n)) && is_err(m.unwatch(full,["#"],n)),
+                    "subscription needs an outgoing slot");
+        let untracked = m.Message("m",b"",0,false);
+        let fire = m.send(full,untracked,n)?;
+        test.equal(m.in_flight(fire.client),(256,256));
+        let packet = m.parse(fire.writes[0])?;
+        let delivery = m.receive(full,packet,n)?;
+        test.equal(delivery.deliveries,[untracked]);
+        test.equal(list_len(delivery.writes),0);
+        let freed = m.receive(full,mqtt_code(m.Kind::PubRel,id)?,n)?;
+        test.equal(freed.deliveries,[sample]);
+        test.equal(m.in_flight(freed.client),(256,255));
+        test.expect(is_err(m.send(freed.client,sample,n)),"inbound release opened an outgoing slot");
+        let added = m.receive(freed.client,extra,n)?;
+        let waiting = m.receive(added.client,mqtt_code(m.Kind::PubRec,id)?,n)?;
+        test.equal(m.in_flight(waiting.client),(256,256));
+        let finished = m.receive(waiting.client,mqtt_code(m.Kind::PubComp,id)?,n)?;
+        test.equal(m.in_flight(finished.client),(255,256));
+        let next = m.send(finished.client,sample,n)?;
+        test.equal(next.issued,257);
+        test.equal(m.in_flight(next.client),(256,256));
+        test.equal(m.in_flight(full),(256,256));
+        ok(())
+    })
+}
+
+fn test_mqtt_shared_byte_budget() -> result<unit> {
+    // With a two-byte topic, the two length octets and packet ID
+    // leave 1 MiB - 6 payload bytes. Eight such publications leave
+    // exactly 32 bytes across both directions of the session.
+    let data = encoding.bytes(text.repeat("x",1048576-6));
+    let bulk = m.Message("α",data,2,false);
+    let over = m.Message("α",buf.concat(data,b"!"),2,false);
+    test.expect(is_err(m.publish(over,1,false)),"remaining length exceeded one MiB");
+    let mut base = mqtt_ready(false,0,0)?;
+    for i in 1..5 {
+        let ready = m.send(base,bulk,0)?;
+        let wire = ready.writes[0];
+        test.equal(buf.len(wire),1048576+4);
+        test.equal(wire[..4],hex"34808040");
+        let packet = m.parse(wire)?;
+        test.equal(packet.id,i);
+        test.equal(packet.message,some(bulk));
+        base = m.receive(ready.client,packet,0)?.client;
+    }
+    let small = m.Message("z",b"",1,false);
+    trials(|n| {
+        let id = 5 + n%65531;
+        let topic = if n & 1 == 0 { "é" } else { "xy" };
+        let payload = sample_bytes(n,31);
+        let large = m.Message(topic,payload,2,false);
+        let exact = m.Message(topic,payload[..30],2,false);
+        let too_big = m.parse(m.publish(large,id,false)?)?;
+        test.expect(is_err(m.send(base,large,n)) && is_err(m.receive(base,too_big,n)),
+                    "one byte past combined budget");
+        let final_in = m.parse(m.publish(exact,id,false)?)?;
+        let incoming = m.receive(base,final_in,n)?;
+        test.equal(m.in_flight(incoming.client),(4,5));
+        test.expect(is_err(m.send(incoming.client,small,n)),"inbound reservation not counted");
+        let release = m.receive(incoming.client,mqtt_code(m.Kind::PubRel,id)?,n)?;
+        test.equal(release.deliveries,[exact]);
+        let outgoing = m.send(release.client,exact,n)?;
+        test.equal(m.in_flight(outgoing.client),(5,4));
+        test.expect(is_err(m.receive(outgoing.client,final_in,n)),"outbound reservation not counted");
+        let rec = m.receive(outgoing.client,mqtt_code(m.Kind::PubRec,outgoing.issued)?,n)?;
+        test.expect(is_err(m.send(rec.client,small,n)),"PUBREC freed bytes early");
+        let done = m.receive(rec.client,mqtt_code(m.Kind::PubComp,outgoing.issued)?,n)?;
+        test.expect(is_err(m.send(done.client,large,n)),"PUBCOMP freed too many bytes");
+        test.equal(m.in_flight(m.send(done.client,exact,n)?.client),(5,4));
+        test.equal(m.in_flight(base),(4,4));
+        ok(())
+    })
+}

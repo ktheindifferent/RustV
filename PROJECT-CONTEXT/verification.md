@@ -279,6 +279,12 @@ the next rejected level and a split between surrogate escapes. List extra
 module suites explicitly in `EXTRA_MODULE_SUITES` in `tools/contracts.py`
 so utilities imported for test inputs do not inflate direct-call coverage.
 
+Run `python3 tools/contracts.py stdlib.mqtt stdlib.mqtt_session --stage 2 --seed 231772 --cases 512 --sdk-coverage`.
+Map the extra suite to `mqtt` in `tools/contracts.py`. Prepare full
+queues before the trials. Reuse the immutable client in each trial,
+then check that releases change only the requested direction. The 8 MiB
+limit counts topic and payload bytes, excluding lengths and identifiers.
+
 Run `python3 tools/contracts.py stdlib.docopt --stage 2 --seed 673257 --cases 1024 --sdk-coverage`.
 Use full edit-distance rows on short Unicode names in the tests so the
 oracle is independent of the five-cell band in `core/docopt.rv`.

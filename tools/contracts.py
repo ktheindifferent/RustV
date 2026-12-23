@@ -34,6 +34,7 @@ DECLARATION = re.compile(r"^(?:(?:pub|export) )?fn (\w+)\b", re.M)
 # utilities used to construct test inputs, do not count toward that target.
 EXTRA_MODULE_SUITES = {
     "stdlib.json_limits": "json",
+    "stdlib.mqtt_session": "mqtt",
     "stdlib.stats_columns": "stats",
     "stdlib.stats_series": "stats",
     "stdlib.storage_session": "storage",
