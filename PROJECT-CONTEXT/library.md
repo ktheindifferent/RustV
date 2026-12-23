@@ -154,9 +154,14 @@ run `python3 tests/synchronous.py` to test standalone imports.
 
 ## Shared text storage
 
-`stdlib/modules/text_storage.rs` backs `text.View` and `text.Builder` with shared strings. Only make a subview after checking both UTF-8 boundaries relative to the current view. Keep the entire backing buffer alive while any view references it. Unique builders update in place. Preserve snapshots by copying on a later edit. Inline the exact same storage implementation in `bootstrap/synchronous.rs`.
+`stdlib/modules/text_types.rs` defines the shared `text.View` representation.
+`stdlib/modules/text_storage.rs` owns the builder and storage primitives. Only make a subview after checking both UTF-8 boundaries relative to the current view. Keep the entire backing buffer alive while any view references it. Unique builders update in place. Preserve snapshots by copying on a later edit. Inline the exact same storage implementation in `bootstrap/synchronous.rs`.
 
-`core/unicode.rv` converts typed UTF-16 units and rejects positions inside scalars and surrogate pairs. `core/unicode_views.rv` returns grapheme and word subviews. The SDK and synchronous implementation each compile `text_storage.rs`. Pass the same backing string and byte bounds between them with `into_parts` and `from_parts`. Run `python3 tests/text_storage.py` to check shared addresses through an embedded host, snapshot behavior, overflow and Python UTF-16 comparisons. The Unicode module targets native and compiled web. The text module also supports embedded code.
+`core/unicode.rv` converts typed UTF-16 units and rejects positions inside scalars and surrogate pairs. `core/unicode_views.rv` returns grapheme and word subviews. The SDK reexports the embedded view type so it can move whole vectors at the boundary.
+In `core/text_views.rv`, reuse the prepared byte matcher for every field
+and trim from both ends at scalar boundaries. Join views by reserving
+the total size before appending. Keep the builder unique after the
+reservation so its first append can reuse the allocation. Run `python3 tests/text_storage.py` to check shared addresses through an embedded host, snapshot behavior, overflow and Python UTF-16 comparisons. The Unicode module targets native and compiled web. The text module also supports embedded code.
 
 Synchronous hosts can import the five UTF-16 conversions from `core/unicode.rv`. Keep the allowlist in `bootstrap/parser.rs` aligned with that source. A regular program importing `unicode` still needs the native executor for segmentation, normalization and width tables. `tests/synchronous_utf16.py` checks emitted code and diagnostics without those dependencies.
 

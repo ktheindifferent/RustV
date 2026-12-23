@@ -218,6 +218,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             if name == "text" {
                 let source = Path::new("core/text_case.rv");
                 inputs.push((source, include_str!("../core/text_case.rv")));
+                inputs.push((Path::new("core/text_views.rv"), include_str!("../core/text_views.rv")));
                 dependencies.assets = super::assets::Assets::bundled(
                     source,
                     "unicode_case.bin",

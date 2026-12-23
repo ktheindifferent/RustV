@@ -4,7 +4,7 @@
 use crate::unicode::shared::{self, text_values as values};
 use rustv_std::RvList;
 use values::rv__case_one;
-pub use values::SplitPair;
+pub use values::{SplitPair, View};
 
 include!("text.rs");
 
@@ -17,6 +17,8 @@ macro_rules! forward {
 }
 
 forward! {
+    rv_view_find(value: View, needle: String) -> Option<u64>;
+    rv_view_trim(value: View) -> View;
     rv_lower(value: String) -> String;
     rv_upper(value: String) -> String;
     rv_is_alphanumeric(value: u64) -> bool;
@@ -67,6 +69,14 @@ forward! {
 
 // The standalone runtime and the SDK use separate list types.
 // Move their vectors between the wrappers without copying elements.
+pub async fn rv_view_split(value: View, separator: String) -> RvList<View> {
+    RvList::new(values::rv_view_split(value, separator).into_vec())
+}
+
+pub async fn rv_view_join(parts: RvList<View>, separator: String) -> Result<String, String> {
+    values::rv_view_join(shared::RvList::new(parts.into_vec()), separator)
+}
+
 pub async fn rv_codepoints(value: String) -> RvList<u64> {
     RvList::new(values::rv_codepoints(value).into_vec())
 }

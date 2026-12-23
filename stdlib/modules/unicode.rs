@@ -19,14 +19,6 @@ pub async fn rv_equivalent(left: String, right: String) -> bool {
 pub(crate) mod shared {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/unicode_text.rs"));
     pub(crate) use self::rustv_modules::text as text_values;
-
-    pub(super) fn input(view: super::View) -> self::rustv_modules::text::View {
-        self::rustv_modules::text::View::from_parts(view.into_parts())
-    }
-
-    pub(super) fn output(view: self::rustv_modules::text::View) -> super::View {
-        super::View::from_parts(view.into_parts())
-    }
 }
 
 pub type Graphemes = shared::rv_Graphemes;
@@ -123,22 +115,21 @@ pub async fn rv_wrap(value: String, columns: u64) -> Result<RvList<String>, Stri
 use super::text::View;
 
 pub async fn rv_grapheme_views(value: View) -> RvList<View> {
-    let parts = shared::rv_grapheme_views(shared::input(value));
-    RvList::from_vec(parts.into_vec().into_iter().map(shared::output).collect())
+    let parts = shared::rv_grapheme_views(value);
+    RvList::from_vec(parts.into_vec())
 }
 
 pub async fn rv_word_views(value: View) -> RvList<View> {
-    let parts = shared::rv_word_views(shared::input(value));
-    RvList::from_vec(parts.into_vec().into_iter().map(shared::output).collect())
+    let parts = shared::rv_word_views(value);
+    RvList::from_vec(parts.into_vec())
 }
 
 pub async fn rv_grapheme_view(value: View, start: u64, end: u64) -> Option<View> {
-    shared::rv_grapheme_view(shared::input(value), start, end).map(shared::output)
+    shared::rv_grapheme_view(value, start, end)
 }
 
 pub async fn rv_split_columns(value: View, columns: u64) -> (View, View) {
-    let (head, tail) = shared::rv_split_columns(shared::input(value), columns);
-    (shared::output(head), shared::output(tail))
+    shared::rv_split_columns(value, columns)
 }
 
 #[allow(unused_parens, unused_braces, non_camel_case_types, non_snake_case)]

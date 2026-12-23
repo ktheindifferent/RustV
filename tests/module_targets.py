@@ -30,6 +30,7 @@ def dependencies(name):
             sources.append(ROOT / "core/byte_search.rv")
         if item == "text":
             sources.append(ROOT / "core/text_case.rv")
+            sources.append(ROOT / "core/text_views.rv")
         if item == "bytes":
             sources.extend(ROOT / "core" / part for part in ("byte_runs.rv", "byte_segments.rv", "utf8_decode.rv"))
         if item == "music":

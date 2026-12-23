@@ -21,6 +21,11 @@ fn main() {
     let part = rustv::rv_part(first.clone());
     assert_eq!(part.as_str(), "ello");
     assert_eq!(part.as_str().as_ptr(), first.as_str()[1..5].as_ptr());
+    let fields = rustv::rv_fields(first.clone());
+    assert_eq!(fields.as_slice()[0].as_str(), "he");
+    assert_eq!(fields.as_slice()[0].as_str().as_ptr(), first.as_str().as_ptr());
+    assert_eq!(fields.as_slice()[2].as_str(), "o!");
+    assert_eq!(fields.as_slice()[2].as_str().as_ptr(), first.as_str()[4..].as_ptr());
     let output = rustv::rv_extend(output);
     let last = rustv::rv_snapshot(output);
     assert_ne!(last.as_str().as_ptr(), first.as_str().as_ptr());

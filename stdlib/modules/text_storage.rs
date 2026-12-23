@@ -1,73 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Shared UTF-8 ranges and copy-on-write output storage.
-use rustv_std::RvList;
+use super::View;
 use std::convert::TryFrom as _;
 use std::sync::Arc;
-
-#[derive(Clone)]
-pub struct View {
-    backing: Arc<String>,
-    start: usize,
-    end: usize,
-}
-
-impl View {
-    fn whole(backing: Arc<String>) -> Self {
-        Self { start: 0, end: backing.len(), backing }
-    }
-
-    // The synchronous Unicode module and the SDK each compile this type.
-    // Transfer the same validated UTF-8 range without copying the string.
-    pub(crate) fn into_parts(self) -> (Arc<String>, usize, usize) {
-        (self.backing, self.start, self.end)
-    }
-
-    pub(crate) fn from_parts((backing, start, end): (Arc<String>, usize, usize)) -> Self {
-        debug_assert!(backing.get(start..end).is_some());
-        Self { backing, start, end }
-    }
-
-    pub(crate) fn as_str(&self) -> &str {
-        &self.backing[self.start..self.end]
-    }
-
-    // Generated code can borrow a stable receiver for these reads.
-    #[doc(hidden)]
-    #[inline]
-    pub fn byte_len(&self) -> u64 { (self.end - self.start) as u64 }
-
-    #[doc(hidden)]
-    #[inline]
-    pub fn read_byte(&self, index: u64) -> Option<u8> {
-        self.as_str().as_bytes().get(usize::try_from(index).ok()?).copied()
-    }
-
-    #[doc(hidden)]
-    #[inline]
-    pub fn read_scalar(&self, offset: u64) -> Option<u32> {
-        self.as_str().get(usize::try_from(offset).ok()?..)?.chars().next().map(u32::from)
-    }
-
-    // Internal callers have already checked both UTF-8 boundaries.
-    pub(crate) fn part(&self, start: usize, end: usize) -> Self {
-        debug_assert!(self.as_str().get(start..end).is_some());
-        Self { backing: self.backing.clone(), start: self.start + start, end: self.start + end }
-    }
-}
-
-impl PartialEq for View {
-    fn eq(&self, other: &Self) -> bool { self.as_str() == other.as_str() }
-}
-impl Eq for View {}
 
 pub async fn rv_view(value: String) -> View { View::whole(Arc::new(value)) }
 
 pub async fn rv_view_text(value: View) -> String {
-    if value.start == 0 && value.end == value.backing.len() {
-        Arc::unwrap_or_clone(value.backing)
-    } else {
-        value.as_str().to_owned()
-    }
+    value.into_text()
 }
 
 pub async fn rv_subview(value: View, start: u64, end: u64) -> Option<View> {
@@ -85,43 +25,6 @@ pub async fn rv_view_byte(value: View, index: u64) -> Option<u8> {
 
 pub async fn rv_view_scalar(value: View, offset: u64) -> Option<u32> {
     value.read_scalar(offset)
-}
-
-pub async fn rv_view_find(value: View, needle: String) -> Option<u64> {
-    value.as_str().find(needle.as_str()).map(|i| i as u64)
-}
-
-pub async fn rv_view_trim(value: View) -> View {
-    let data = value.as_str();
-    let start = data.len() - data.trim_start().len();
-    value.part(start, start + data[start..].trim_end().len())
-}
-
-pub async fn rv_view_split(value: View, separator: String) -> RvList<View> {
-    let mut next = 0;
-    let parts = value.as_str().split(separator.as_str()).map(|part| {
-        let start = next;
-        let end = start + part.len();
-        next = end + separator.len();
-        value.part(start, end)
-    });
-    RvList::from_vec(parts.collect())
-}
-
-pub async fn rv_view_join(parts: RvList<View>, separator: String) -> Result<String, String> {
-    // Compute the exact byte length once and copy straight from the ranges.
-    let parts = parts.as_slice();
-    let too_large = || "joined views are too large".to_owned();
-    let separators = parts.len().saturating_sub(1).checked_mul(separator.len()).ok_or_else(too_large)?;
-    let bytes = parts.iter().try_fold(separators, |n, part| n.checked_add(part.as_str().len()))
-        .ok_or_else(too_large)?;
-    let mut result = String::new();
-    result.try_reserve_exact(bytes).map_err(|_| too_large())?;
-    for (i, item) in parts.iter().enumerate() {
-        if i != 0 { result.push_str(&separator); }
-        result.push_str(item.as_str());
-    }
-    Ok(result)
 }
 
 #[derive(Clone, PartialEq, Eq)]

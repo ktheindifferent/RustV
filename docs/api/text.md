@@ -853,7 +853,7 @@ Share the part left after removing leading and trailing Unicode whitespace.
 
 ### `text.view_split`
 
-Return views between literal separators, preserving empty fields. An empty separator yields one view per Unicode scalar with empty views at both ends.
+Return views between literal separators, preserving empty fields. Matches do not overlap. Each field refers to the same backing string as the input. An empty separator yields one view per Unicode scalar with empty views at both ends.
 
 ### `text.view_join`
 

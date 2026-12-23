@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Search borrowed UTF-8 ranges and keep the original backing storage.
+use std text;
+
+fn view_find(text.View value, text needle) -> option<int> {
+    _position(text.view_len(value), text.byte_len(needle), false,
+              |i| option_unwrap_or(to_int(option_unwrap_or(text.view_byte(value, i), 0u8)), 0),
+              |i| text_byte_at(needle, i))
+}
+
+fn view_trim(text.View value) -> text.View {
+    let mut first = 0;
+    let mut last = text.view_len(value);
+    while let some(point) = text.view_scalar(value, first) {
+        let c = option_unwrap_or(to_int(point), 0);
+        if !is_whitespace(c) { break; }
+        first += _width(c);
+    }
+    // A continuation byte has no scalar starting at that offset.
+    let mut i = last;
+    while i > first {
+        i -= 1;
+        if let some(point) = text.view_scalar(value, i) {
+            if !is_whitespace(option_unwrap_or(to_int(point), 0)) { break; }
+            last = i;
+        }
+    }
+    option_unwrap_or(text.subview(value, first, last), value)
+}
+
+// Reuse the plan for every field. Starting a fresh search just after
+// each separator keeps adjacent empty fields and skips overlaps.
+fn _fields(text.View value, int width, fn(int) -> int read,
+           fn(int) -> int letter) -> list<text.View> {
+    let size = text.view_len(value);
+    if width > size { return [value]; }
+    let mut out = list<text.View>();
+    let mut start = 0;
+    if width == 0 {
+        if let some(head) = text.subview(value, 0, 0) { push(out, head); }
+        while start < size {
+            let end = start + _next(read(start));
+            if let some(part) = text.subview(value, start, end) { push(out, part); }
+            start = end;
+        }
+    } else {
+        let plan = _prepare(width, letter);
+        while start < size {
+            let some(hit) = _scan(plan, size - start, |i| read(start + i),
+                                   |i| _word(start + i, |j| read(j)), letter)
+                else { break; };
+            let end = start + hit;
+            if let some(part) = text.subview(value, start, end) { push(out, part); }
+            start = end + width;
+        }
+    }
+    if let some(tail) = text.subview(value, start, size) { push(out, tail); }
+    out
+}
+
+fn view_split(text.View value, text separator) -> list<text.View> {
+    _fields(value, text.byte_len(separator),
+            |i| option_unwrap_or(to_int(option_unwrap_or(text.view_byte(value, i), 0u8)), 0),
+            |i| text_byte_at(separator, i))
+}
+
+fn view_join(list<text.View> parts, text separator) -> result<text> {
+    if list_len(parts) == 0 { return ok(""); }
+    let gap = text.view(separator);
+    let width = text.view_len(gap);
+    let count = list_len(parts) - 1;
+    if width > 0 && count > ~0 / width { return err("joined views are too large"); }
+    let mut total = count * width;
+    for part in parts {
+        let size = text.view_len(part);
+        if size > ~total { return err("joined views are too large"); }
+        total += size;
+    }
+    let mut out = match text.builder_reserve(text.builder(), total) {
+        ok(buffer) { buffer }
+        err(_) { return err("joined views are too large"); }
+    };
+    for i, part in parts {
+        if i != 0 && width != 0 { out = text.builder_append_view(out, gap); }
+        out = text.builder_append_view(out, part);
+    }
+    ok(text.builder_finish(out))
+}
