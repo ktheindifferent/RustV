@@ -190,6 +190,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("stats", StandardLibrary::Modules),
     ("storage", StandardLibrary::Modules),
     ("streams", StandardLibrary::Modules),
+    ("strokes", StandardLibrary::Modules),
     ("syntax", StandardLibrary::Modules),
     ("system", StandardLibrary::Modules),
     ("task", StandardLibrary::Modules),

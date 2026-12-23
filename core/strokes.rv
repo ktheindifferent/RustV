@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One continuous pointer or pen contact. Distances are measured in the
+// same coordinate system as the samples. The app chooses the time unit.
+use std math;
+
+copy struct Point(f64 x, f64 y, f64 pressure, int tick);
+copy struct Bounds(f64 left, f64 top, f64 right, f64 bottom);
+copy struct Hit(Point point, int segment, f64 fraction, f64 distance, f64 gap);
+eq struct Stroke(private list<Point> data, private list<f64> offsets, private Bounds box);
+
+fn _coordinate(f64 x) -> bool { math.finite64(x) && math.abs64(x) <= 1e12f64 }
+
+fn _valid(Point p) -> bool {
+    _coordinate(p.x) && _coordinate(p.y) && p.pressure >= 0f64 && p.pressure <= 1f64
+}
+
+fn _bounds(Bounds b) -> bool {
+    _coordinate(b.left) && _coordinate(b.top) && _coordinate(b.right) && _coordinate(b.bottom) &&
+        b.right > b.left && b.bottom > b.top
+}
+
+fn _grow(Bounds b, Point p) -> Bounds {
+    Bounds(math.min64(b.left,p.x),math.min64(b.top,p.y),
+        math.max64(b.right,p.x),math.max64(b.bottom,p.y))
+}
+
+fn _distance(Point a, Point b) -> f64 { math.hypot64(a.x-b.x,a.y-b.y) }
+
+fn stroke(list<Point> samples) -> result<Stroke> {
+    let some(first) = list_first(samples) else { return err("a stroke needs a sample"); };
+    if list_len(samples) > 65536 { return err("stroke exceeds 65536 points"); }
+    let mut prev = first;
+    let mut extent = Bounds(first.x,first.y,first.x,first.y);
+    let mut distance = 0f64;
+    let mut steps = list<f64>();
+    for p in samples {
+        if !_valid(p) || p.tick < prev.tick { return err("invalid or out-of-order sample"); }
+        distance += _distance(prev,p);
+        push(steps,distance);
+        extent = _grow(extent,p);
+        prev = p;
+    }
+    ok(Stroke(samples,steps,extent))
+}
+
+fn append(mut Stroke s, Point point) -> result<Stroke> {
+    let n = list_len(s.data);
+    let last = s.data[n-1];
+    if n == 65536 || !_valid(point) || point.tick < last.tick {
+        return err("stroke full or invalid sample");
+    }
+    let distance = s.offsets[n-1]+_distance(last,point);
+    push(s.offsets,distance);
+    push(s.data,point);
+    s.box = _grow(s.box,point);
+    ok(s)
+}
+
+fn points(Stroke s) -> list<Point> { s.data }
+fn count(Stroke s) -> int { list_len(s.data) }
+fn length(Stroke s) -> f64 { s.offsets[count(s)-1] }
+fn duration(Stroke s) -> int { s.data[count(s)-1].tick-s.data[0].tick }
+fn bounds(Stroke s) -> Bounds { s.box }
+
+fn _lerp(f64 a, f64 b, f64 u) -> f64 {
+    math.clamp64(a+(b-a)*u,math.min64(a,b),math.max64(a,b))
+}
+
+fn _time(int a, int b, f64 u) -> int {
+    if u <= 0f64 { return a; }
+    if u >= 1f64 { return b; }
+    let delta = math.saturating_int64(math.round64(math.real(b-a)*u));
+    if delta >= b-a { b } else { a+delta }
+}
+
+fn _between(Point a, Point b, f64 u) -> Point {
+    if u <= 0f64 { return a; }
+    if u >= 1f64 { return b; }
+    Point(_lerp(a.x,b.x,u),_lerp(a.y,b.y,u),_lerp(a.pressure,b.pressure,u),_time(a.tick,b.tick,u))
+}
+
+fn _walk(Stroke s, f64 distance) -> Point {
+    if distance <= 0f64 { return s.data[0]; }
+    let mut low = 0;
+    let mut high = count(s)-1;
+    if distance >= s.offsets[high] { return s.data[high]; }
+    while low+1 < high {
+        let mid = (low+high)/2;
+        if s.offsets[mid] <= distance { low = mid; } else { high = mid; }
+    }
+    let u = (distance-s.offsets[low])/(s.offsets[high]-s.offsets[low]);
+    _between(s.data[low],s.data[high],u)
+}
+
+fn at_distance(Stroke s, f64 distance) -> option<Point> {
+    if !math.finite64(distance) || distance < 0f64 || distance > length(s) { return none(); }
+    some(_walk(s,distance))
+}
+
+fn at_time(Stroke s, int tick) -> option<Point> {
+    let mut low = 0;
+    let mut high = count(s)-1;
+    if tick < s.data[0].tick || tick > s.data[high].tick { return none(); }
+    if tick == s.data[high].tick { return some(s.data[high]); }
+    while low+1 < high {
+        let mid = (low+high)/2;
+        if s.data[mid].tick <= tick { low = mid; } else { high = mid; }
+    }
+    let u = math.real(tick-s.data[low].tick)/math.real(s.data[high].tick-s.data[low].tick);
+    let mut value = _between(s.data[low],s.data[high],u);
+    value.tick = tick;
+    some(value)
+}
+
+fn resample(Stroke s, int size) -> result<Stroke> {
+    if size < 2 || size > 65536 { return err("expected 2 to 65536 output points"); }
+    let distance = length(s);
+    let end = s.data[count(s)-1];
+    let mut samples = [s.data[0]];
+    for i in 1..size-1 {
+        let u = math.real(i)/math.real(size-1);
+        if distance == 0f64 {
+            // A stationary press can still change pressure. Retain its
+            // evolution in time, or in sample order on a single tick.
+            if duration(s) != 0 {
+                let tick = _time(s.data[0].tick,end.tick,u);
+                push(samples,option_unwrap_or(at_time(s,tick),end));
+            } else {
+                let k = i*(count(s)-1);
+                let lo = k/(size-1);
+                let hi = if lo+1 < count(s) { lo+1 } else { lo };
+                let fraction = math.real(k%(size-1))/math.real(size-1);
+                push(samples,_between(s.data[lo],s.data[hi],fraction));
+            }
+        } else { push(samples,_walk(s,distance*u)); }
+    }
+    push(samples,end);
+    stroke(samples)
+}
+
+fn fit(Stroke s, Bounds box) -> result<Stroke> {
+    if !_bounds(box) { return err("expected a positive drawing area"); }
+    let b = s.box;
+    let w = b.right-b.left;
+    let h = b.bottom-b.top;
+    let span = math.max64(w,h);
+    let width = box.right-box.left;
+    let height = box.bottom-box.top;
+    let cx = box.left+width*0.5f64;
+    let cy = box.top+height*0.5f64;
+    if span == 0f64 {
+        return stroke([for p in s.data { Point(cx,cy,p.pressure,p.tick) }]);
+    }
+    // Normalize before scaling so even a tiny drawing has a finite
+    // scale factor. The larger input dimension always has ratio one.
+    let rx = w/span;
+    let ry = h/span;
+    let mut scale = math.max64(width,height);
+    if rx > 0f64 { scale = math.min64(scale,width/rx); }
+    if ry > 0f64 { scale = math.min64(scale,height/ry); }
+    let mut mapped = list<Point>();
+    for p in s.data {
+        let x = cx+((p.x-b.left)/span-rx*0.5f64)*scale;
+        let y = cy+((p.y-b.top)/span-ry*0.5f64)*scale;
+        push(mapped,Point(math.clamp64(x,box.left,box.right),math.clamp64(y,box.top,box.bottom),
+            p.pressure,p.tick));
+    }
+    stroke(mapped)
+}
+
+// Each pass averages the two neighbors with the current sample using
+// weights 1/4, 1/2, 1/4. Only position changes.
+fn smooth(Stroke s, int passes) -> result<Stroke> {
+    if passes > 32 { return err("expected at most 32 smoothing passes"); }
+    if count(s) <= 2 || passes == 0 { return ok(s); }
+    let mut points = s.data;
+    for _ in 0..passes {
+        let mut prev = points[0];
+        for i in 1..list_len(points)-1 {
+            let p = points[i];
+            let q = points[i+1];
+            let x = _lerp(p.x,_lerp(prev.x,q.x,0.5f64),0.5f64);
+            let y = _lerp(p.y,_lerp(prev.y,q.y,0.5f64),0.5f64);
+            points[i] = Point(x,y,p.pressure,p.tick);
+            prev = p;
+        }
+    }
+    stroke(points)
+}
+
+fn _fraction(Point a, Point b, Point query) -> f64 {
+    let dx = b.x-a.x;
+    let dy = b.y-a.y;
+    let size = math.max64(math.abs64(dx),math.abs64(dy));
+    if size == 0f64 { return 0f64; }
+    // Scale one factor in both dot products. This avoids squaring
+    // tiny components or rounding the length twice at a half tick.
+    let ux = dx/size;
+    let uy = dy/size;
+    let along = (query.x-a.x)*ux+(query.y-a.y)*uy;
+    if along <= 0f64 { return 0f64; }
+    let full = dx*ux+dy*uy;
+    if along >= full { return 1f64; }
+    along/full
+}
+
+fn nearest(Stroke s, f64 x, f64 y) -> result<Hit> {
+    if !_coordinate(x) || !_coordinate(y) { return err("invalid query coordinates"); }
+    let q = Point(x,y,0f64,0);
+    let mut best = Hit(s.data[0],0,0f64,0f64,_distance(q,s.data[0]));
+    for i in 1..count(s) {
+        let a = s.data[i-1];
+        let b = s.data[i];
+        let u = _fraction(a,b,q);
+        let point = _between(a,b,u);
+        let error = _distance(q,point);
+        if error < best.gap {
+            best = Hit(point,i-1,u,_lerp(s.offsets[i-1],s.offsets[i],u),error);
+        }
+    }
+    ok(best)
+}
+
+// Iterative Douglas-Peucker. When the work budget runs low keep every
+// remaining vertex in that interval, preserving the tolerance guarantee.
+fn simplify(Stroke s, f64 tolerance, f64 pressure_scale) -> result<Stroke> {
+    if !math.finite64(tolerance) || tolerance < 0f64 || !math.finite64(pressure_scale) ||
+        pressure_scale < 0f64 { return err("expected a nonnegative tolerance and pressure scale"); }
+    let n = count(s);
+    if n < 3 { return ok(s); }
+    let mut keep = [for i in 0..n { i == 0 || i+1 == n }];
+    let mut stack = [(0,n-1)];
+    let mut budget = 4194304;
+    while let some((lo,hi)) = list_pop(stack) {
+        if hi-lo > budget {
+            for i in lo+1..hi { keep[i] = true; }
+            continue;
+        }
+        budget -= hi-lo;
+        let a = s.data[lo];
+        let b = s.data[hi];
+        let mut worst = tolerance;
+        let mut split = lo;
+        for i in lo+1..hi {
+            let p = s.data[i];
+            let u = _fraction(a,b,p);
+            let fit = _between(a,b,u);
+            let pressure = pressure_scale*math.abs64(p.pressure-fit.pressure);
+            let error = math.max64(pressure,_distance(p,fit));
+            if error > worst { split = i; worst = error; }
+        }
+        if split != lo {
+            keep[split] = true;
+            if split-lo > 1 { push(stack,(lo,split)); }
+            if hi-split > 1 { push(stack,(split,hi)); }
+        }
+    }
+    let mut result_points = list<Point>();
+    for i,p in s.data { if keep[i] { push(result_points,p); } }
+    stroke(result_points)
+}
+
+fn _inside(Bounds box, Point p) -> bool {
+    p.x >= box.left && p.x <= box.right && p.y >= box.top && p.y <= box.bottom
+}
+
+fn _interval(f64 a, f64 b, f64 low, f64 high) -> option<(f64,f64)> {
+    if (a < low && b < low) || (a > high && b > high) { return none(); }
+    if a == b { return some((0f64,1f64)); }
+    let mut start = 0f64;
+    let mut end = 1f64;
+    if a < low { start = (low-a)/(b-a); }
+    if a > high { start = (high-a)/(b-a); }
+    if b < low { end = (low-a)/(b-a); }
+    if b > high { end = (high-a)/(b-a); }
+    some((start,end))
+}
+
+fn _clipped(Bounds box, Point p) -> Point {
+    Point(math.clamp64(p.x,box.left,box.right),math.clamp64(p.y,box.top,box.bottom),p.pressure,p.tick)
+}
+
+// End a run at every exit, even if the next segment re-enters at the
+// same coordinates. A renderer must never bridge an unseen excursion.
+fn clip(Stroke s, Bounds box) -> result<list<Stroke>> {
+    if !_bounds(box) { return err("expected a positive clip rectangle"); }
+    let mut runs = list<Stroke>();
+    let mut path_points = list<Point>();
+    if _inside(box,s.data[0]) { push(path_points,s.data[0]); }
+    for i in 1..count(s) {
+        let a = s.data[i-1];
+        let b = s.data[i];
+        let some((x0,x1)) = _interval(a.x,b.x,box.left,box.right) else { continue; };
+        let some((y0,y1)) = _interval(a.y,b.y,box.top,box.bottom) else { continue; };
+        let start = math.max64(x0,y0);
+        let end = math.min64(x1,y1);
+        if start > end { continue; }
+        if list_len(path_points) == 0 { push(path_points,_clipped(box,_between(a,b,start))); }
+        if end > start { push(path_points,_clipped(box,_between(a,b,end))); }
+        if !_inside(box,b) {
+            push(runs,stroke(path_points)?);
+            path_points = list<Point>();
+        }
+    }
+    if list_len(path_points) > 0 { push(runs,stroke(path_points)?); }
+    ok(runs)
+}

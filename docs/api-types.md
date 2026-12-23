@@ -1032,6 +1032,22 @@ The state for the next packet and the interleaved output from [PCM filtering](ap
 
 `dsp.Filter next` · `list<f32> samples`
 
+### `strokes.Point`
+
+A position `f64 x` and `f64 y`, contact force `f64 pressure` and time `int tick` in the caller's units.
+
+### `strokes.Bounds`
+
+The edges `f64 left`, `f64 top`, `f64 right` and `f64 bottom` in drawing coordinates.
+
+### `strokes.Hit`
+
+The nearest `strokes.Point point`, the zero-based `int segment` and `f64 fraction` along it. `f64 distance` measures travel along the stroke. `f64 gap` measures separation from the query.
+
+### `strokes.Stroke`
+
+An indexed series of [pen samples](api/strokes.md) for one continuous contact. Keep a new stroke for each separate contact.
+
 ### `plot.Window`
 
 A half-open [visible range](api/plot.md#inspect-and-move-a-window) with `int total` samples in the recording, `int first` and `int end` indices and `int count` visible samples.

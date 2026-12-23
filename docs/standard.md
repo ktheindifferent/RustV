@@ -40,6 +40,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`iter`](api/iter.md) | Pull values on demand. Transform a stream, stop early or collect a finite result. |
 | [`physics`](api/physics.md) | Simulate discs and rotating boxes, connect springs, cast rays and react to collisions or sensor crossings. |
 | [`plot`](api/plot.md) | Plot sampled signals in a viewport, find threshold crossings and retain peaks when zooming out. |
+| [`strokes`](api/strokes.md) | Read and edit timed pointer paths, interpolate pressure and clip lines into separate strokes. |
 | [`navigation`](api/navigation.md) | Plan paths with A*, guide crowds toward exits, budget moves and calculate visibility and clearance. |
 | [`history`](api/history.md) | [Undo and redo edits](api/history.md) to text, collections or a complete game state. Set a limit on saved versions. |
 | [`docopt`](api/docopt.md) | [Parse usage strings](data.md#parse-a-usage-string), repeatable flags and positional arguments. |

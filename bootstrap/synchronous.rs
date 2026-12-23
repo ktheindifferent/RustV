@@ -302,6 +302,7 @@ embedded_modules! {
     "http_stream" => include_str!("../stdlib/modules/http_stream_types.rs"),
     "dsp" => include_str!("../stdlib/modules/dsp_types.rs"),
     "plot" => include_str!("../stdlib/modules/plot_types.rs"),
+    "strokes" => include_str!("../stdlib/modules/strokes_types.rs"),
     "fat" => include_str!("../stdlib/modules/fat_types.rs"),
     "disk" => include_str!("../stdlib/modules/disk_types.rs"),
     "buffer" => include_str!("../stdlib/modules/buffer_types.rs"),

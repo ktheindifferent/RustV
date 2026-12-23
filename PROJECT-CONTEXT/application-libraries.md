@@ -102,6 +102,21 @@ Run `python3 tools/contracts.py stdlib.ui stdlib.layout stdlib.forms stdlib.data
 
 Run `python3 tools/contracts.py stdlib.datagrid stdlib.ui stdlib.layout`. On the [Lantern SDK](lantern.md), run `build/lantern-local/rustv1 test examples/lantern/signal_desk.rv`. Set `RUSTV_LANTERN_REPLAY=examples/lantern/signal_desk.json` and a fresh `RUSTV_LANTERN_PREVIEW_FILE`. The last frame shows six selected cells across rows 93 to 95 and Reed Cove at 04:00. Check the same recording in both web exports.
 
+## Pen and pointer input
+
+`core/strokes.rv` has no renderer dependency. Keep original ticks in
+`at_time` so rounding a large absolute timestamp through a float never
+changes it. Distance sampling resolves stationary presses by time, then
+by sample order. `clip` splits at every exit, including an excursion
+that re-enters at the exact same position. Simplification uses an
+explicit stack and keeps pending samples when the distance-test budget
+runs out. This trades compression for a bound on processing time while
+preserving the requested error bound.
+
+Run `python3 tools/contracts.py stdlib.strokes --stage 2 --cases 256`.
+`tests/contracts/stdlib/strokes.rv` checks distance and pressure interpolation,
+repeated ticks, clipping at corners, resampling, hit tests and bounds.
+
 ## Signal plots
 
 `core/plot.rv` keeps coordinates independent of the renderer. Windows
