@@ -251,7 +251,9 @@ and `python3 tests/contract_runner.py`. In `tools/contracts.py` keep both
 suites in separate processes. Their save mode depends on process-wide
 Lantern settings. Both require a private directory even during replay.
 The session tests cover the shared 16-namespace budget and avoid a disk
-flush per generated edit. Check real files with `python3 tests/storage.py`.
+flush per generated edit. Check `storage.persistent()` again after a write
+inside each trial so a session-only run measures all eight entry points.
+Check real files with `python3 tests/storage.py`.
 
 Run `python3 tools/contracts.py stdlib.datagrid stdlib.json --stage 2 --cases 2048 --seed 18446744073709551615`
 for virtual rows and table events. Keep row counts independent of
