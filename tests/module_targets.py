@@ -70,7 +70,11 @@ with TemporaryDirectory(prefix="RustV module inventories ") as tmp:
         for key, options in (("native", []), ("synchronous", ["--sync"]), ("compiledWeb", ["--web"])):
             actual = command(stage, "--modules", *options).splitlines()
             assert actual == profiles[key] == sorted(set(actual)), (stage, key)
-        assert profiles["synchronous"] == documented, profiles["synchronous"]
+        imports = Counter(profiles["synchronous"])
+        links = Counter(documented)
+        assert imports == links, (
+            stage, "docs/embedded.md", "missing", sorted((imports - links).elements()),
+            "extra", sorted((links - imports).elements()))
         assert profiles["compiledWeb"] == exports, profiles["compiledWeb"]
         assert set(exports) | set(documented) <= set(profiles["native"])
         for args in (["--web", "--sync"], ["--unknown"], ["--json", "--json"]):

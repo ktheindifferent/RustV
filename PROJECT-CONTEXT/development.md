@@ -19,7 +19,7 @@ after SDK changes. Publication remains a separate decision.
 | 3 | Shared deadlines and cancellation | `tests/task_deadlines.py`, `tests/io_scopes.py` |
 | 4 | Native failure locations, callers and spawn sites | `tests/runtime_sites.py` |
 | 5 | Shared CLI, LSP and manual target checks | `tests/capabilities.py`, `tests/portable_sdk.py`, `tests/targets.cjs` |
-| 6 | [Six hosts](https://github.com/ktheindifferent/RustV/actions/runs/51012063861) passed through `a099d4ae`, including offline upgrades, the WAV reader and color conversion. Repeat after SDK changes | `tests/language_sdk.py`, `tests/installers.py` |
+| 6 | [Six hosts](https://github.com/ktheindifferent/RustV/actions/runs/51291587025) passed through `3c7a7c60`, including the RustV regular expression engine and offline upgrades from 0.0.4 and 0.0.9. Repeat after SDK changes | `tests/language_sdk.py`, `tests/installers.py` |
 | 7 | Versioned offline library ZIPs | `tests/library_archive.py` |
 | 8 | Incremental record and trait checks | `tests/edit_sessions.py` and benchmarks below |
 | 9 | Branch and workspace coverage | `tests/test_coverage.py` |
