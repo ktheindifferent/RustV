@@ -376,3 +376,33 @@ fn test_compiler_byte_arguments() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_calculated_arguments() -> result<unit> {
+    trials(|n| {
+        let pad = [";"; n%9];
+        let name = "dst" + int_text(n);
+        let other = "size" + int_text(draw(n, 1));
+        let number = int_text(draw(n, 2));
+        let first = list_len(pad);
+        let call = [..pad,name,"=","step","("];
+        let ops = ["+","-","*","/","%","==","!=","<","<=",">",">="];
+        let op = ops[n%list_len(ops)];
+        let value = [other,op,number,"<","limit"];
+        let args = [..call,name,",",..value,")",";"];
+        test.equal(rebind_argument(args,first),first+4);
+        for end in first..list_len(args) {
+            test.equal(rebind_argument(args[..end],first),0);
+        }
+        let tail = [..call,..value,",",name,")","?",";"];
+        test.equal(rebind_argument(tail,first),first+10);
+        let method = [..pad,name,"=",name,".","step","(",other,op,number,")",";"];
+        test.equal(rebind_argument(method,first),first+2);
+        for bad in [[name,op,other],[other,op,name],[name,",",other,op,name],
+                    [name,",",other,op,"f","(","1",")"],[name,",",other,op,number,"?"],
+                    [name,",",other,"&&","x"],[name,",",other,"||","x"],[name,",",other,op],
+                    [name,",",other,op,"f","\"{x}\""],[name,",",other,".",name]] {
+            test.equal(rebind_argument([..call,..bad,")",";"],first),0);
+        }
+        ok(())
+    })
+}

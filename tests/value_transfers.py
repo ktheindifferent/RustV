@@ -28,6 +28,7 @@ with TemporaryDirectory(prefix="RustV value transfer ") as folder:
                      "rv_add_unit(p_batch,2u64,())", "rv_add_unit(p_input.p_rows,p_n,())",
                      "rv_repeat(Clone::clone(&p_input.p_rows),p_input.p_rows)", "rv_split(p_input)",
                      "rv_checked(p_rows,false)", "(p_log).rv_add(6u64)", "rv_suffix(p_line,",
+                     "rv_append(p_computed,RvAdd::rv_plus(p_i,1u64))", "rv_last((p_n / 2u64),p_computed)",
                      "Result::Ok(p_items)", "return p_items;",
                      duplicate, "rv_Message::v_Value(p_label)",
                      "(rv_Message::v_Value(p_label),RvAdd::rv_plus(p_pos,1u64),)",
@@ -37,6 +38,8 @@ with TemporaryDirectory(prefix="RustV value transfer ") as folder:
                      nested, "rv_suffix(p_back,", "rv_suffix(Clone::clone(&p_saved),",
                      "rv_repeat(Clone::clone(&p_items),"):
             assert call in code, (mode, call)
+        assert code.count("rv_checked(p_computed,") == 2, mode
+        assert "rv_suffix(Clone::clone(&p_prefix)," in code, mode
         # A complete byte literal does not read the local named b. A
         # local try block can still observe b if the call fails.
         assert code.count("rv_byte_step(p_b,") == 2, mode

@@ -130,7 +130,7 @@
 
 ### Changed
 
-- Passing a list to a RustV implementation of text, bytes, CSV, JSON and other SDK operations can reuse its storage even when the caller keeps a copy. The first write still isolates the modified list.
+- Passing a list to a RustV implementation of text, bytes, CSV, JSON and other SDK operations can reuse its storage even when the caller keeps a copy. The first write still isolates the modified list. Reassigning a local with a call such as `rows = append(rows, i + 1)` can reuse its storage when the other arguments calculate values without reading it.
 
 - RustV checks [clipboard writes and notifications](docs/api/system.md) and formats desktop messages. The helper protocols preserve the same byte limits, Unicode text and escaping.
 

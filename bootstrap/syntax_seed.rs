@@ -81,6 +81,17 @@ pub(super) fn rebind_argument(words: Arc<Vec<String>>, first: usize) -> Option<u
             if !identifier(arg) && !arg.starts_with(|c: char| c.is_ascii_digit() || c == '"') { return None; }
             if arg == target && found.replace(pos).is_some() { return None; }
             pos += 1;
+            while !matches!(word(pos), ")" | ",") {
+                if arg == target || arg.starts_with('"') { return None; }
+                if !matches!(word(pos), "+" | "-" | "*" | "/" | "%" | "==" | "!=" | "<" | "<=" | ">" | ">=") {
+                    return None;
+                }
+                let operand = word(pos + 1);
+                if operand == target || (!identifier(operand) && !operand.starts_with(|c: char| c.is_ascii_digit())) {
+                    return None;
+                }
+                pos += 2;
+            }
         }
         if word(pos) == ")" { break; }
         if word(pos) != "," { return None; }

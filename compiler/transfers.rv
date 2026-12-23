@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // In x = append(x, item), the old x has exactly one use before it is
-// replaced. Only accept a complete call of simple arguments. A second read,
-// a nested expression or another operation after the call keeps the snapshot.
+// replaced. Another argument may compute a size or a comparison from
+// independent values. A second read, a nested call or another operation
+// after the call keeps the snapshot.
 // Zero means no transfer. Every candidate follows the assignment operator.
 fn rebind_argument(list<text> tokens, int first) -> int {
     if first >= list_len(tokens) { return 0; }
@@ -32,6 +33,20 @@ fn rebind_argument(list<text> tokens, int first) -> int {
                 found = pos;
             }
             pos += 1;
+            // Only a standalone argument may transfer. Keep snapshots
+            // for both f(x + y) and f(x, y + x), and reject nested calls,
+            // short circuiting, format fields and closures.
+            while type_token(tokens, pos) != ")" && type_token(tokens, pos) != "," {
+                if word == target || head == 34 { return 0; }
+                match type_token(tokens, pos) {
+                    "+" | "-" | "*" | "/" | "%" | "==" | "!=" | "<" | "<=" | ">" | ">=" {}
+                    _ { return 0; }
+                }
+                let operand = type_token(tokens, pos + 1);
+                let c = text_byte_at(operand, 0);
+                if operand == target || (!letter(c) && !digit(c)) { return 0; }
+                pos += 2;
+            }
         }
         if type_token(tokens, pos) == ")" { break; }
         if type_token(tokens, pos) != "," { return 0; }
