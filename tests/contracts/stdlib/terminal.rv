@@ -29,7 +29,20 @@ fn test_terminal_sequences() -> result<unit> {
         test.equal(t.rgb(r,g,b)?, "\u{1b}[38;2;" + f"{r:03};{g:03};{b:03}m");
         test.equal(is_ok(t.rgb(r,n,b)), n <= 255);
         test.expect(is_err(t.rgb(256,g,b)) && is_err(t.rgb(r,g,MAX_INT)), "color overflow");
+        let channels = f"{r:02x}{g:02X}{b:02x}";
+        test.equal(t.foreground("#" + channels), some(f"\x1b[38;2;{r};{g};{b}m"));
+        // A leading plus may replace a channel's high zero nibble.
+        let x = r & 15;
+        let y = g & 15;
+        let z = b & 15;
+        test.equal(t.foreground(f"#+{x:X}+{y:x}+{z:X}"), some(f"\x1b[38;2;{x};{y};{z}m"));
         test.equal(t.foreground("#" + int_text(n) + "!"), none());
+        for i in 0..6 {
+            test.equal(t.foreground("#" + channels[..i] + "G" + channels[i+1..]), none());
+        }
+        for i in 0..5 {
+            test.equal(t.foreground("#" + channels[..i] + "é" + channels[i+2..]), none());
+        }
         ok(())
     })
 }

@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Link the production sector encoder directly. Vary the cluster counts
+// without allocating a 32 MiB image for every generated input.
+use std buffer;
+use std bytes;
+use std encoding;
+use std test;
+
+fn test_fat_info_sector() -> result<unit> {
+    let padding = buffer.fill(480, 0)?;
+    let reserved = buffer.fill(12, 0)?;
+    trials(|n| {
+        let clusters = 65525 + n % 180000;
+        let sectors = (clusters + 2 + 127) / 128;
+        let g = Geometry(32, 512, 512, 32 + 2 * sectors + clusters, clusters,
+                         32, 2, sectors, 2, 0, 0, 0, "FAT32");
+        for used in [1, 1 + draw(n, 0) % clusters, clusters - 1, clusters] {
+            let info = _fsinfo(g, used)?;
+            test.equal(bytes.len(info), 512);
+            test.equal(info[..4], hex"52526141");
+            test.equal(info[4..484], padding);
+            test.equal(info[484..488], hex"72724161");
+            test.equal(encoding.read_uint_le(info, 488, 4), some(clusters - used));
+            let next = if used < clusters { used + 2 } else { 0xffffffff };
+            test.equal(encoding.read_uint_le(info, 492, 4), some(next));
+            test.equal(info[496..508], reserved);
+            test.equal(info[508..], hex"000055aa");
+        }
+        ok(())
+    })
+}

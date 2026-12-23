@@ -247,9 +247,19 @@ removal and edits at the 127-container limit. Reads on local variables
 must agree with reads on newly parsed values. Run
 `python3 tools/contracts.py stdlib.json_limits stdlib.json --stage 2 --cases 1536`.
 
+The [command tests](../tests/contracts/stdlib/cli.rv) compare both version
+flags with the expected display name, message, stream and exit status.
+[Terminal tests](../tests/contracts/stdlib/terminal.rv) check the escape
+sequence for mixed-case hex channels, leading plus signs and invalid bytes
+at each position. Run
+`python3 tools/contracts.py stdlib.cli stdlib.terminal --from-draw 0 --cases 128`.
+
 The [disk](../tests/contracts/stdlib/disk.rv) and
 [FAT](../tests/contracts/stdlib/fat.rv) properties build small images in
 memory. They compare padded sectors and file ranges with the input bytes.
+The [FAT32 sector tests](../tests/contracts/stdlib/fat_info.rv) also check
+the free count, next available cluster, signatures and reserved bytes
+when the volume has one free cluster or none.
 The [boot archive tests](../tests/contracts/stdlib/initrd.rv) check
 ordering, name collisions and byte ranges. The
 [board tests](../tests/contracts/stdlib/arduino.rv) decode generated
@@ -259,7 +269,7 @@ distinguish a direct access that must stop on failure from an optional
 read that must return an absent value.
 
 ```sh
-python3 tools/contracts.py stdlib.disk stdlib.fat stdlib.initrd kernel.initrd --cases 256
+python3 tools/contracts.py stdlib.disk stdlib.fat stdlib.fat_info stdlib.initrd kernel.initrd --cases 256
 python3 tools/contracts.py stdlib.arduino --seed 35781 --cases 256
 ```
 

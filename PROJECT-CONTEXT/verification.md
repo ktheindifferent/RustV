@@ -342,6 +342,13 @@ settings. To reproduce the final index use
 The generated input is zero. For a generated-only coverage check run
 `python3 tools/contracts.py --require-all --from-draw 0 --cases 128 --seed 1477271 --timeout 720`.
 Use the default run as well so the boundary checks remain covered.
+The generated-only run previously missed version reporting, hex color
+parsing and FAT32 free-space hints. Keep `stdlib.cli` version messages
+bounded and verify the exact text before reporting. `stdlib.fat_info`
+links `_fsinfo` from `core/fat.rv` so each draw can test full and nearly
+full layouts in 512 bytes. `stdlib.fat` checks the full volume and backup
+on fixed inputs. Run
+`python3 tools/contracts.py stdlib.cli stdlib.terminal stdlib.fat_info --from-draw 0 --seed 1477271 --cases 128 --measure-stdlib`.
 
 The native `--coverage-by-test` option prints line ranges before each
 case status. `bootstrap/test_coverage.rs` derives them from the same
