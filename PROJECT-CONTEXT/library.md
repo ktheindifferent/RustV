@@ -481,8 +481,12 @@ Decode escapes left to right so `~01` becomes the literal key `~1`.
 The root is empty and `/` addresses an empty key. The optional untyped
 `json.pointer` retains its permissive lookup. `core/json.rv` uses `json.real`
 for the borrowed numeric view and `text.fixed` for up to 20 places.
-Run `python3 tools/contracts.py stdlib.json --stage 2` for generated
-pointer round trips, malformed escapes and numeric boundaries.
+Run `python3 tools/contracts.py stdlib.json --stage 2 --cases 2048`
+for generated pointer round trips, malformed escapes and numeric limits.
+`tests/contracts/stdlib/json.rv` also compares decoded paths with keys
+quoted by the JSON encoder, including every ASCII control. Count byte
+columns on the failing line. A value decoded through a pointer has a
+path but no input line. Replacing a field must preserve the old value.
 
 `stdlib/modules/json_events.rs` observes Serde reads of bytes and values.
 Enter a field or index when its seed starts so punctuation errors stay on

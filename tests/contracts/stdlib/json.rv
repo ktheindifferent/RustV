@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std json;
+use std text;
 use std test;
 
 fn test_json_pointers() -> result<unit> {
@@ -38,4 +39,73 @@ fn test_json_numbers() -> result<unit> {
     test.equal(json.number_between(zero, other, high), false);
     test.equal(json.number_between(zero, low, other), false);
     ok(())
+}
+
+json strict struct DiagnosticRow(int code, bool valid);
+
+fn json_row_error(text raw) -> result<text> {
+    let err(message) = json.decode::<DiagnosticRow>(raw) else { return err("accepted invalid record"); };
+    ok(message)
+}
+
+fn test_json_field_diagnostics() -> result<unit> {
+    test.equal(json_row_error("{\"code\":\"5\",\"valid\":true}")?,
+               "$.code: expected int, found text at line 1 column 11");
+    test.equal(json_row_error("{\"code\":1}")?,
+               "$.valid: missing field `valid` at line 1 column 10");
+    test.equal(json_row_error("{\"code\":1,\"code\":2,\"valid\":true}")?,
+               "$.code: duplicate field `code` at line 1 column 16");
+    test.equal(json_row_error("{\"other\":null}")?,
+               "$.other: unknown field `other`, expected `code` or `valid` at line 1 column 8");
+    test.expect(is_err(json.decode::<DiagnosticRow>("{\"code\":0,\"valid\":true}[]")), "trailing input");
+    let edge = json.decode::<DiagnosticRow>("{\"code\":18446744073709551615,\"valid\":false}")?;
+    test.equal(edge.code, MAX_INT);
+    test.expect(!edge.valid, "boolean field");
+    test.expect(is_err(json.decode::<DiagnosticRow>("{\"code\":18446744073709551616,\"valid\":false}")), "above int");
+    for code in 0..32 {
+        let mut key = "";
+        text_push_codepoint(key, code);
+        let quoted = json.encode(json.value(key)?);
+        let object = json.parse("{" + quoted + ":false}")?;
+        test.equal(json.decode_at::<int>(object, json.pointer_text([key])),
+                   err("$[" + quoted + "]: expected int, found bool"));
+    }
+    ok(())
+}
+
+fn test_json_path_bounds() -> result<unit> {
+    trials(|n| {
+        // Include plain identifiers, empty keys, JSON escapes and pointer
+        // escapes. Use the JSON encoder as an independent string oracle.
+        let plain = n % 4 == 0;
+        let key = if plain { "_entry" + int_text(n) } else if n % 4 == 1 { "" }
+            else if n % 4 == 2 { int_text(n) } else { "/~." + sample_text(n) };
+        let quoted = json.encode(json.value(key)?);
+        let member = if plain { "." + key } else { "[" + quoted + "]" };
+        let index = draw(n, 0) % 8;
+        let prefix = quoted + ":[" + text.repeat("{\"code\":2,\"valid\":true},", index) +
+                     "{\"code\":0,\"valid\":null";
+        let document = "{\n" + prefix + "}]}";
+        let location = "$" + member + "[" + int_text(index) + "].valid";
+        let reason = location + ": expected bool, found null";
+        let err(message) = json.decode::<map<text,list<DiagnosticRow>>>(document)
+            else { return err("accepted null in a required boolean field"); };
+        if message != reason + " at line 2 column " + int_text(text.byte_len(prefix)) {
+            return err("wrong key escape, array index, type or byte column " + message);
+        }
+        let value = json.parse(document)?;
+        let pointer = json.pointer_text([key, int_text(index), "valid"]);
+        test.equal(json.decode_at::<bool>(value, pointer), err(reason));
+        let fixed = json.replace_at(value, pointer, json.value(false)?)?;
+        test.equal(json.decode_at::<bool>(fixed, pointer)?, false);
+        test.equal(json.decode_at::<bool>(value, pointer), err(reason));
+        let outside = json.pointer_text([key, int_text(index + 1)]);
+        test.equal(json.decode_at::<int>(value, outside),
+                   err("$" + member + "[" + int_text(index + 1) + "]: array index out of bounds"));
+        let padded = json.pointer_text([key, "0" + int_text(index)]);
+        test.equal(json.decode_at::<int>(value, padded), err("$" + member + ": expected an array index"));
+        let too_large = json.pointer_text([key, "18446744073709551616"]);
+        test.equal(json.decode_at::<int>(value, too_large), err("$" + member + ": expected an array index"));
+        ok(())
+    })
 }
