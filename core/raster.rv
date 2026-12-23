@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+// Native words follow the host byte order. Work in 0xRRGGBBAA order.
+fn _word(int pixel) -> int {
+    if native.little_endian() { math.swap_bytes32(pixel) } else { pixel }
+}
+
+// The host lends a private RGBA buffer. A failed edit leaves the caller's
+// original image intact, including any aliases used as overlay layers.
+host fn edit(image source, fn(native.Buffer, int, int) -> result<unit> apply) -> result<image>;
+host fn inspect(image source, fn(native.View, int, int) -> result<unit> apply) -> result<unit>;
+
+fn _map(image source, fn(int) -> int transform) -> result<image> {
+    edit(source, |pixels, width, height| {
+        let input = native.view(pixels);
+        for i in 0..(width * height) {
+            let at = i * 4;
+            let pixel = _word(native.u32(input, at));
+            native.put_u32(pixels, at, _word(transform(pixel)));
+        }
+        ok(())
+    })
+}
+
+// Keep the same rounded luminance and alpha on every target.
+fn _luma(int pixel) -> int {
+    (2126 * (pixel >> 24) + 7152 * ((pixel >> 16) & 255) +
+        722 * ((pixel >> 8) & 255) + 5000) / 10000
+}
+
+fn grayscale(image source) -> result<image> {
+    _map(source, |pixel| { _luma(pixel) * 0x01010100 | (pixel & 255) })
+}
+
+fn threshold(image source, int cutoff) -> result<image> {
+    if cutoff > 255 { return err("expected a cutoff from 0 to 255"); }
+    _map(source, |pixel| {
+        let rgb = if _luma(pixel) >= cutoff { 0xffffff00 } else { 0 };
+        rgb | (pixel & 255)
+    })
+}
+
+fn invert(image source) -> result<image> {
+    _map(source, |pixel| { pixel ^ 0xffffff00 })
+}
+
+fn _scale(int pixel, int color, int shift) -> int {
+    let value = (pixel >> shift) & 255;
+    let factor = (color >> shift) & 255;
+    ((value * factor + 127) / 255) << shift
+}
+
+fn tint(image source, int color) -> result<image> {
+    if color > 0xffffffff { return err("expected an RGBA color in 0xRRGGBBAA order"); }
+    _map(source, |pixel| {
+        _scale(pixel, color, 24) | _scale(pixel, color, 16) |
+            _scale(pixel, color, 8) | _scale(pixel, color, 0)
+    })
+}
+
+// Select matching starts and a length without negating the minimum i64
+// or adding the width to a large positive offset.
+fn _span(i64 offset, int extent, int limit) -> (int, int, int) {
+    if offset >= math.i64_from_bits(limit) || offset <= 0i64 - math.i64_from_bits(extent) {
+        return (0, 0, 0);
+    }
+    if offset < 0i64 {
+        let skip = math.i64_bits(0i64 - offset);
+        return (0, skip, if extent - skip < limit { extent - skip } else { limit });
+    }
+    let start = math.i64_bits(offset);
+    (start, 0, if limit - start < extent { limit - start } else { extent })
+}
+
+fn _blend(int front, int back, int top, int bottom, int shift) -> int {
+    let a = (front >> shift) & 255;
+    let b = (back >> shift) & 255;
+    let total = top + bottom;
+    ((a * top + b * bottom + total / 2) / total) << shift
+}
+
+fn _over(int front, int back) -> int {
+    let opacity = front & 255;
+    if opacity == 0 { return back; }
+    if opacity == 255 { return front; }
+    let top = opacity * 255;
+    let bottom = (back & 255) * (255 - opacity);
+    _blend(front, back, top, bottom, 24) | _blend(front, back, top, bottom, 16) |
+        _blend(front, back, top, bottom, 8) | ((top + bottom + 127) / 255)
+}
+
+fn overlay(image base, image layer, i64 x, i64 y) -> result<image> {
+    edit(base, |out, width, height| {
+        inspect(layer, |pixels, w, h| {
+            let (dx, sx, columns) = _span(x, w, width);
+            let (dy, sy, rows) = _span(y, h, height);
+            let dst = native.view(out);
+            for row in 0..rows {
+                let from = ((sy + row) * w + sx) * 4;
+                let to = ((dy + row) * width + dx) * 4;
+                for col in 0..columns {
+                    let front = _word(native.u32(pixels, from + col * 4));
+                    let at = to + col * 4;
+                    let back = _word(native.u32(dst, at));
+                    native.put_u32(out, at, _word(_over(front, back)));
+                }
+            }
+            ok(())
+        })
+    })
+}

@@ -962,7 +962,7 @@ function and its cryptography imports under the same feature flag. In
 
 `core/pcm.rv` implements an iterative radix-2 transform. The forward FFT keeps all complex bins. `pcm.spectrum` combines the two sides except at DC and Nyquist. The spectrogram uses a periodic Hann window with gain compensation. Run `python3 tests/frequency.py` to check the inverse and compare with the direct Fourier definition on nine input sizes.
 
-The native, compiled web and playground paths share `stdlib/modules/raster_filters.rs`. Blur and pixelation sum color times alpha before dividing, so transparent pixels cannot tint a visible neighbor. The blur stores one accumulator per column. Run `python3 tests/raster_filters.py` for independent reference calculations, including narrow images and radii wider than the image.
+The native, compiled web and playground paths share `core/raster.rv`. Borrow RGBA buffers only for the duration of an edit. Convert native words to `0xRRGGBBAA` before channel arithmetic. Clip overlay offsets before negating or adding to them. Run `python3 tools/contracts.py stdlib.raster` to check transparent pixels, integer limits and aliases. Blur and pixelation sum color times alpha before dividing, so transparent pixels cannot tint a visible neighbor. The blur stores one accumulator per column. Run `python3 tests/raster_filters.py` for independent reference calculations, including narrow images and radii wider than the image.
 
 ## Cryptography
 

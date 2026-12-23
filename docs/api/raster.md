@@ -177,7 +177,7 @@ Apply a square box blur in one pass. A radius of 1 averages up to nine neighbori
 
 ### `raster.overlay`
 
-Draw `layer` over `base` with its top left at `(x, y)`. Signed coordinates can put part of the layer outside the image. The result has the dimensions of the base. Overlapping pixels use source-over alpha compositing on the stored color channels.
+Draw `layer` over `base` with its top left at `(x, y)`. Signed coordinates can put part of the layer outside the image. The result has the dimensions of the base. Overlapping pixels use source-over alpha compositing on the stored color channels. A fully transparent layer leaves the underlying bytes unchanged, including the colors of transparent pixels.
 
 ## Rasterize a vector drawing
 

@@ -225,12 +225,4 @@ pub fn rv_flip(source: Image, horizontal: bool) -> TaskFuture<Result<Image, Stri
     }))
 }
 
-pub fn rv_invert(source: Image) -> TaskFuture<Result<Image, String>> {
-    Box::pin(worker(move || {
-        let mut input = pixels(source)?;
-        imageops::invert(&mut input);
-        texture(input)
-    }))
-}
-
 include!("raster_filters.rs");

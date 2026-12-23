@@ -2,48 +2,57 @@
 // Shared by native programs, the playground and compiled web applications.
 // Use the same rounded integer operations on every target.
 
-fn map_rgba(source: Image, change: impl Fn(&mut [u8; 4])) -> Result<Image, String> {
-    let mut out = pixels(source)?;
-    for p in out.pixels_mut() {
-        change(&mut p.0);
-    }
-    texture(out)
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+mod transforms {
+    use super::Image;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/raster.rs"));
 }
 
-fn luma([r, g, b, _]: [u8; 4]) -> u8 {
-    ((2126 * u32::from(r) + 7152 * u32::from(g) + 722 * u32::from(b) + 5000) / 10000) as u8
+mod host {
+    use super::transforms::native::{Buffer, View};
+    use super::{size, Image};
+
+    pub(super) fn rv_edit(
+        source: Image,
+        apply: impl Fn(Buffer, u64, u64) -> Result<(), String>,
+    ) -> Result<Image, String> {
+        let (w, h) = source.dimensions();
+        size(w as u64, h as u64)?;
+        let (_, _, mut data) = source.rgba_pixels();
+        apply(Buffer::new(&mut data), w as u64, h as u64)?;
+        Image::from_rgba(w as u64, h as u64, &data)
+    }
+
+    pub(super) fn rv_inspect(
+        source: Image,
+        apply: impl Fn(View, u64, u64) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let (w, h) = source.dimensions();
+        size(w as u64, h as u64)?;
+        let (_, _, data) = source.rgba_pixels();
+        apply(View::Read(&data), w as u64, h as u64)
+    }
 }
 
 pub fn rv_grayscale(source: Image) -> TaskFuture<Result<Image, String>> {
-    Box::pin(worker(move || {
-        map_rgba(source, |p| {
-            let y = luma(*p);
-            p[..3].fill(y);
-        })
-    }))
+    Box::pin(worker(move || transforms::rv_grayscale(source)))
 }
 
 pub fn rv_threshold(source: Image, cutoff: u64) -> TaskFuture<Result<Image, String>> {
-    Box::pin(worker(move || {
-        let cutoff = u8::try_from(cutoff).map_err(|_| "expected a cutoff from 0 to 255")?;
-        map_rgba(source, |p| {
-            let y = if luma(*p) >= cutoff { 255 } else { 0 };
-            p[..3].fill(y);
-        })
-    }))
+    Box::pin(worker(move || transforms::rv_threshold(source, cutoff)))
 }
 
 pub fn rv_tint(source: Image, color: u64) -> TaskFuture<Result<Image, String>> {
-    Box::pin(worker(move || {
-        let tint = u32::try_from(color)
-            .map_err(|_| "expected an RGBA color in 0xRRGGBBAA order")?
-            .to_be_bytes();
-        map_rgba(source, |p| {
-            for (channel, factor) in p.iter_mut().zip(tint) {
-                *channel = ((u16::from(*channel) * u16::from(factor) + 127) / 255) as u8;
-            }
-        })
-    }))
+    Box::pin(worker(move || transforms::rv_tint(source, color)))
+}
+
+pub fn rv_invert(source: Image) -> TaskFuture<Result<Image, String>> {
+    Box::pin(worker(move || transforms::rv_invert(source)))
+}
+
+pub fn rv_overlay(base: Image, layer: Image, x: i64, y: i64) -> TaskFuture<Result<Image, String>> {
+    Box::pin(worker(move || transforms::rv_overlay(base, layer, x, y)))
 }
 
 // Sum the premultiplied channels, keeping full precision until the final
@@ -160,40 +169,5 @@ pub fn rv_blur(source: Image, radius: u64) -> TaskFuture<Result<Image, String>> 
             return texture(input);
         }
         texture(box_blur(&input, radius.min(EDGE) as u32))
-    }))
-}
-
-fn source_over(target: &mut [u8; 4], over: [u8; 4]) {
-    if over[3] == 0 {
-        return;
-    }
-    let top = u32::from(over[3]) * 255;
-    let bottom = u32::from(target[3]) * (255 - u32::from(over[3]));
-    let total = top + bottom;
-    for i in 0..3 {
-        let mixed = u32::from(over[i]) * top + u32::from(target[i]) * bottom;
-        target[i] = ((mixed + total / 2) / total) as u8;
-    }
-    target[3] = ((total + 127) / 255) as u8;
-}
-
-pub fn rv_overlay(base: Image, layer: Image, x: i64, y: i64) -> TaskFuture<Result<Image, String>> {
-    Box::pin(worker(move || {
-        let mut out = pixels(base)?;
-        let layer = pixels(layer)?;
-        // Clip before subtracting offsets, including i64::MIN.
-        let right = x
-            .saturating_add(i64::from(layer.width()))
-            .min(i64::from(out.width()));
-        let bottom = y
-            .saturating_add(i64::from(layer.height()))
-            .min(i64::from(out.height()));
-        for row in y.max(0)..bottom {
-            for col in x.max(0)..right {
-                let pixel = layer.get_pixel((col - x) as u32, (row - y) as u32);
-                source_over(&mut out.get_pixel_mut(col as u32, row as u32).0, pixel.0);
-            }
-        }
-        texture(out)
     }))
 }

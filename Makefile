@@ -322,6 +322,10 @@ CSV_SOURCES := core/csv.rv core/csv_columns.rv core/byte_integer.rv core/csv_cur
 build/csv.rs: $(CSV_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(CSV_SOURCES))
 
+RASTER_SOURCES := core/raster.rv
+build/raster.rs: $(RASTER_SOURCES) build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --inline $(RASTER_SOURCES))
+
 QR_SOURCES := core/qr.rv core/qr_data.rv core/qr_ecc.rv core/qr_grid.rv \
 	core/qr_repair.rv core/qr_decode.rv core/qr_threshold.rv core/qr_finder.rv \
 	core/qr_groups.rv core/qr_project.rv core/qr_scan.rv
@@ -364,7 +368,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-SDK_SUPPORT := build/stats_series.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
+SDK_SUPPORT := build/stats_series.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/compression.rs build/digests.rs build/native_core.rs
 SDK_SUPPORT += build/zip_writer.rs build/stats_columns.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
@@ -421,7 +425,7 @@ docs-toolchain:
 
 WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,cli.rs color.rs csv_format.rs docopt.rs hash.rs json_value.rs record_values.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_draw.rs sdl_index.rs sdl_pixels.rs sdl_stamp.rs stats.rs stats_series.rs storage.rs toml.rs uuid.rs) bootstrap/texture.rs
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs byte_storage.rs byte_segments.rs ip.rs seq.rs seq_types.rs) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
-WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/toml.rs build/color.rs build/qr.rs
+WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/toml.rs build/color.rs build/qr.rs build/raster.rs
 WEB_SDK_SOURCES += stdlib/modules/stats_types.rs build/stats_series.rs
 WEB_SDK_SOURCES += stdlib/modules/error.rs stdlib/modules/error_host.rs build/error_context.rs build/error.rs
 WEB_SDK_SOURCES += stdlib/modules/text_values.rs
@@ -859,6 +863,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/regex_template.rs build/regex_template-stage2.rs
 	build/rustv2 emit-sync --inline $(QR_SOURCES) -o build/qr-stage2.rs
 	cmp build/qr.rs build/qr-stage2.rs
+	build/rustv2 emit-sync --inline $(RASTER_SOURCES) -o build/raster-stage2.rs
+	cmp build/raster.rs build/raster-stage2.rs
 	@set -eu; for module in $(basename $(notdir $(NATIVE_CORE))); do \
 	    build/rustv2 emit-sync --use-runtime crate::native_core::rustv core/$$module.rv -o build/$$module-stage2.rs; \
 	    cmp build/$$module.rs build/$$module-stage2.rs; \
