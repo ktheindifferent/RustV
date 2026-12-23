@@ -417,6 +417,12 @@ token positions across shifted prefixes and truncated lists. In
 the 32-bit limit in `decimal_length`. A shift in parentheses inside the
 dimension must not close the array type.
 
+Run `python3 tools/contracts.py compiler.patterns compiler.control compiler.syntax --seed 4828125 --cases 1024`
+and `python3 tests/pattern_coverage.py`. The pattern parser leaves a
+single colon for a type annotation. A second colon introduces named
+fields. Check that an incomplete payload stops at the original end
+position, including after a shifted prefix.
+
 Run `python3 tools/contracts.py compiler.interpolation compiler.literals compiler.scanner --seed 531343 --cases 1024`,
 `python3 tests/interpolation.py` and `python3 tests/format_fields.py`.
 Only the outermost nested quotes need masking in

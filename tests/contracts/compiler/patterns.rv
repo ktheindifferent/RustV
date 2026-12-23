@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn pattern_tag(ParsedPattern parsed) -> (text,int) {
+    let kind = match parsed.form {
+        PatternHead::Any { "wildcard" }
+        PatternHead::List { "list" }
+        PatternHead::Tuple { "tuple" }
+        PatternHead::Constant { "constant" }
+        PatternHead::Boolean(value) { if value { "true" } else { "false" } }
+        PatternHead::Literal { "literal" }
+        PatternHead::Integer { "integer" }
+        PatternHead::Local { "local" }
+        PatternHead::Imported { "imported" }
+        PatternHead::Named { "named" }
+        PatternHead::Empty { "none" }
+        PatternHead::Wrapped(name) { "wrapped "+name }
+        PatternHead::Failure(reason) { "error "+reason }
+    };
+    (kind,parsed.next)
+}
+
+fn test_compiler_pattern_resolution() -> result<unit> {
+    trials(|n| {
+        let pad = [";";n%9];
+        let start = list_len(pad);
+        let next = start+1;
+        let name = "Value"+int_text(n);
+        let digit = int_text(draw(n,0));
+        let words = [..pad,name,","];
+        let depth = 1+n%96;
+        test.equal(pattern_tag(parse_pattern_head(words,start,0,false,false,false)),
+                   ("error unknown variant pattern "+name,next));
+        test.equal(pattern_tag(parse_pattern_head(words,start,depth,false,false,false)),("local",next));
+        test.equal(pattern_tag(parse_pattern_head(words,start,depth,true,false,false)),("constant",next));
+        test.equal(pattern_tag(parse_pattern_head(words,start,depth,false,true,false)),("imported",next));
+        test.equal(pattern_tag(parse_pattern_head(words,start,depth,false,false,true)),("named",next));
+        let qualified = [..pad,name,":",":","Item"];
+        test.equal(pattern_tag(parse_pattern_head(qualified,start,depth,true,false,false)),("named",next));
+        test.equal(pattern_tag(parse_pattern_head(qualified,start,depth,false,true,false)),("imported",next));
+        for (word,kind) in [("_","wildcard"),("[","list"),("(","tuple"),("true","true"),
+                            ("false","false"),("\""+name+"\"","literal"),(digit,"integer"),
+                            ("-","integer"),("}","error expected a pattern, got }")] {
+            let stream = [..pad,word,digit];
+            test.equal(pattern_tag(parse_pattern_head(stream,start,96,false,false,false)),(kind,next));
+            for too_deep in [97,MAX_INT] {
+                test.equal(pattern_tag(parse_pattern_head(stream,start,too_deep,false,false,false)),
+                           ("error pattern nesting exceeds 96 levels",next));
+            }
+        }
+        for at in [start,MAX_INT] {
+            test.equal(pattern_tag(parse_pattern_head(pad,at,depth,true,true,true)),
+                       ("error unexpected end of file",start));
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_pattern_payloads() -> result<unit> {
+    trials(|n| {
+        let pad = [";";n%7];
+        let pos = list_len(pad);
+        let name = "in"+int_text(n);
+        let eof = "error unexpected end of file";
+        for ctor in ["none","some","ok","err"] {
+            let head = [..pad,ctor];
+            test.equal(pattern_tag(parse_pattern_head(head,pos,0,false,false,false)),(eof,pos+1));
+            test.equal(pattern_tag(parse_pattern_head(head,pos,1,false,false,false)),("local",pos+1));
+            for bad in [name,")",":"] {
+                let wrong = parse_pattern_head([..head,bad],pos,0,false,false,false);
+                test.equal(pattern_tag(wrong),("error expected (, got "+bad,pos+2));
+            }
+            let open = [..head,"("];
+            if ctor == "none" {
+                test.equal(pattern_tag(parse_pattern_head(open,pos,0,false,false,false)),(eof,pos+2));
+                let full = parse_pattern_head([..open,")"],pos,n%97,false,false,false);
+                test.equal(pattern_tag(full),("none",pos+3));
+                let wrong = parse_pattern_head([..open,name],pos,0,true,false,false);
+                test.equal(pattern_tag(wrong),("error expected ), got "+name,pos+3));
+            } else {
+                let partial = parse_pattern_head(open,pos,n%97,false,false,false);
+                test.equal(pattern_tag(partial),("wrapped "+ctor,pos+2));
+                let full = parse_pattern_head([..open,name,")"],pos,0,true,false,false);
+                test.equal(pattern_tag(full),("wrapped "+ctor,pos+2));
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_pattern_paths() -> result<unit> {
+    trials(|n| {
+        let pad = [";";n%13];
+        let start = list_len(pad);
+        let name = "Case"+int_text(n);
+        for (words,expected,used) in [(["{"],"record",1),([name],"unit "+name,1),
+                ([name,":","int"],"unit "+name,1),([name,"("],"tuple "+name,2),
+                ([name,":",":","{"],"fields "+name,4),
+                ([name,":",":"],"error unexpected end of file",3),
+                ([name,":",":",name],"error expected {, got "+name,4),
+                (["]"],"error expected identifier, got ]",1),([],"error unexpected end of file",0)] {
+            let parsed = parse_pattern_path([..pad,..words],start);
+            let tag = match parsed.form {
+                PatternPath::Record { "record" }
+                PatternPath::Unit(id) { "unit "+id }
+                PatternPath::Tuple(id) { "tuple "+id }
+                PatternPath::Fields(id) { "fields "+id }
+                PatternPath::Failure(msg) { "error "+msg }
+            };
+            test.equal((tag,parsed.next),(expected,start+used));
+        }
+        for (fields,expected,used) in [(["..","}"],"rest",1),([".."],"error .. must be last in a field pattern",1),
+                (["..",",",name],"error .. must be last in a field pattern",1),
+                ([name,":","_"],"named "+name,2),([name,","],"short "+name,1),
+                (["?"],"error expected identifier, got ?",1),([],"error unexpected end of file",0)] {
+            let parsed = parse_pattern_field([..pad,..fields],start);
+            let tag = match parsed.form {
+                PatternField::Rest { "rest" }
+                PatternField::Named(id) { "named "+id }
+                PatternField::Short(id) { "short "+id }
+                PatternField::Failure(msg) { "error "+msg }
+            };
+            test.equal((tag,parsed.next),(expected,start+used));
+        }
+        ok(())
+    })
+}
