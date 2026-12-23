@@ -36,6 +36,18 @@ assert len(contracts.select(report["suites"], ["stdlib.bytes"])[0]["calls"]) == 
 limits, = contracts.select(report["suites"], ["stdlib.json_limits"])
 assert {"json.parse", "json.pointer", "json.replace_at", "json.remove_at"} <= set(limits["calls"])
 assert all(call.startswith("json.") for call in limits["calls"])
+numbers, = contracts.select(report["suites"], ["stdlib.json_roundtrip"])
+assert {"json.decode", "json.parse", "json.from_value", "json.read_zstd"} <= set(numbers["calls"])
+assert all(call.startswith("json.") for call in numbers["calls"])
+records, = contracts.select(report["suites"], ["stdlib.structured_text"])
+assert {"json.next", "json.decode_bytes", "csv.decode_rows", "csv.encode_rows"} <= set(records["calls"])
+assert {name.split(".")[0] for name in records["calls"]} == {"csv", "json"}
+files, = contracts.select(report["suites"], ["stdlib.fs_bounds"])
+assert {"fs.checked_join", "fs.find_stamped", "fs.replace_text_exact"} <= set(files["calls"])
+assert all(call.startswith("fs.") for call in files["calls"])
+policy, = contracts.select(report["suites"], ["stdlib.fs_policy"])
+assert {"test_stamped_callback_bounds", "test_directory_display_budget", "test_publish_order"} <= set(policy["properties"])
+assert set(contracts.COMPANIONS[policy["name"]]) == {"fs_paths", "fs_read", "fs_write"}
 packed, = contracts.select(report["suites"], ["stdlib.quantized"])
 assert {"tensor.quantized_rows", "tensor.quantized_bits", "transformer.decode_quantized",
         "transformer.quantized_cache"} <= set(packed["calls"])

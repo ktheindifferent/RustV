@@ -95,7 +95,7 @@ function recordJson(vm, root, pretty, invoke, at, asValue = false) {
     return ok(parts.join(""));
 }
 
-// Serde validates the text in the frontend. The wire format distinguishes a
+// RustV validates the text in the frontend. The wire format distinguishes a
 // JSON number from a quoted string, and keeps repeated fields until we know
 // whether the requested RustV type is a map, a record or a dynamic value.
 function decodeJson(vm, root, target, invoke, at) {
@@ -137,10 +137,11 @@ function decodeJson(vm, root, target, invoke, at) {
             return name === "text" ? item : new PathValue(item);
         }
         if (name === "bool") {
-            if (key && (item === "true" || item === "false")) return item === "true";
+            if (key === "literal" && (item === "true" || item === "false")) return item === "true";
             return typeof item === "boolean" ? item : invalid();
         }
         if (name === "int" || name === "i64" || SMALL_INTEGERS.includes(name)) {
+            if (key === "escaped" || item === "-0") invalid();
             const digits = key ? item : item?.integer;
             if (typeof digits !== "string" || digits.length > 20 || !/^-?(0|[1-9]\d*)$/.test(digits)) invalid();
             const n = BigInt(digits);
@@ -153,7 +154,19 @@ function decodeJson(vm, root, target, invoke, at) {
         if (name === "f32" || name === "f64") {
             const n = item?.integer ?? item?.real;
             if (n === undefined) invalid();
-            return name === "f32" ? Math.fround(Number(n)) : new Double(Number(n));
+            if (name === "f64") return new Double(Number(n));
+            // Read decimals and 64-bit integers directly at single precision.
+            // A real from a dynamic tree has already rounded to binary64.
+            const digits = item.integer ?? item.digits;
+            if (digits !== undefined) {
+                const parsed = invoke("text.parse_f32", [digits], at);
+                if ("Err" in parsed) fail(path, parsed.Err);
+                if (parsed.Ok === null) fail(path, "number out of range");
+                return Number(parsed.Ok);
+            }
+            const single = Math.fround(n);
+            if (!Number.isFinite(single)) fail(path, "number out of range");
+            return single;
         }
         if (name === "list" || name === "set" || name === "bytes") {
             if (!Array.isArray(item)) invalid();
@@ -177,8 +190,10 @@ function decodeJson(vm, root, target, invoke, at) {
             checkOrderedType(args[0], at);
             vm.track(pairs, at);
             const entries = pairs.map((pair, i) => {
-                if (!Array.isArray(pair) || pair.length !== 2) fail(path + "[" + i + "]", "expected a key/value pair");
-                return [child(pair[0], args[0], "[" + i + "].key", !sequence),
+                if (!Array.isArray(pair) || (sequence && pair.length !== 2))
+                    fail(path + "[" + i + "]", "expected a key/value pair");
+                const key = sequence ? false : pair[2] ? "escaped" : "literal";
+                return [child(pair[0], args[0], "[" + i + "].key", key),
                         child(pair[1], args[1], "[" + i + "].value")];
             });
             const order = (a, b) => compare(vm, a[0], b[0], at);

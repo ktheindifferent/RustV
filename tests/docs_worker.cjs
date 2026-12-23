@@ -596,6 +596,35 @@ fn main() -> result<unit> {
     assert.match(request(["json.parse_bytes", [0, 6]], [34, 92, 110, 226, 128, 34]).Err, /column 4/);
     assert.match(request(["json.parse", "1e309"]).Err, /number out of range/);
     assert.match(request(["json.parse", "[" + "0,".repeat(16384) + "0]"]).Err, /too many JSON/);
+    // A typed read keeps the source digits and repeated fields until the
+    // interpreter knows the destination. A tree stores only its f64 value.
+    const spelling = "1.000000059604644775390626";
+    const entries = request(["json.decode", '{"n":1,"\\u006e":' + spelling + '}']).Ok.fields;
+    assert.equal(entries.length, 2);
+    assert.deepEqual(entries[0], ["n", {integer: "1"}]);
+    assert.equal(entries[1][0], "n");
+    assert.equal(entries[1][1].digits, spelling);
+    assert.equal(entries[1][2], true, "escaped key spelling");
+    assert.deepEqual(request(["json.decode", '{"雪":1}']).Ok.fields, [["雪", {integer: "1"}]]);
+    const converted = request(["json.from_value", request(["json.parse", spelling]).Ok]).Ok;
+    assert.equal(converted.real, entries[1][1].real);
+    assert.equal(converted.digits, undefined);
+    for (const sample of ["1.7212272122448523e+24", "1e-23", "-1e-324"]) {
+        const parsed = request(["json.decode", sample]).Ok;
+        assert.equal(parsed.real, Number(sample));
+        const saved = request(["json.encode", request(["json.parse", sample]).Ok]).Ok;
+        assert.equal(Number(saved), Number(sample));
+    }
+    for (const invalid of ["[0,]", '{"x":}', "1 2", "1e309"]) {
+        assert.match(request(["json.decode", invalid]).Err, /line 1 column/);
+    }
+    assert.equal(request(["json.decode", " ".repeat(131071) + "1"]).Ok.integer, "1");
+    assert.match(request(["json.decode", " ".repeat(131072) + "1"]).Err, /text limit/);
+    assert.equal(request(["json.decode", "[" + "0,".repeat(16383) + "0]"]).Ok.length, 16384);
+    assert.match(request(["json.decode", "[[" + "0,".repeat(16383) + "0]]"]).Err, /too many JSON/);
+    const nested = "[".repeat(127) + "0" + "]".repeat(127);
+    assert.ok(request(["json.decode", nested]).Ok);
+    assert.match(request(["json.decode", "[" + nested + "]"]).Err, /recursion limit/);
     const bare = request(["json.parse", "{}"]).Ok;
     const firstField = request(["json.with_field", bare, "x", request(["json.parse",
         JSON.stringify("a".repeat(65536))]).Ok]).Ok;

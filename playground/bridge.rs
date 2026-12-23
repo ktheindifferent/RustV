@@ -1231,15 +1231,8 @@ fn data(op: &str, v: &Value) -> Reply {
         };
     }
     match op {
-        "json.decode" => serde_json::from_str::<json_input::Input>(string(a)?)
-            .map(|input| input.0)
-            .map_err(|e| e.to_string()),
-        "json.from_value" => {
-            use serde::Deserialize;
-            json_input::Input::deserialize(Value::from((*value!()).clone()))
-                .map(|input| input.0)
-                .map_err(|e| e.to_string())
-        }
+        "json.decode" => json_input::decode(string(a)?),
+        "json.from_value" => Ok(json_input::tree(value!().as_ref())),
         "json.raw_field" | "json.raw_array" => {
             use crate::json_scan::rustv as scan;
             if string(a)?.len() > MAX_TEXT {

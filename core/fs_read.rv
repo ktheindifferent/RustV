@@ -2,6 +2,7 @@
 // The worker retains the file, the byte vector and any original system
 // error. A successful length check lets it give the vector to the caller.
 use std error;
+use std bytes as buf;
 
 host fn limit_issue(text message) -> error.Error;
 host fn plain(error.Error issue) -> text;
@@ -50,19 +51,24 @@ fn read_text_bounded(int maximum, mut fn(int) -> result<int> receive,
 
 fn read_stamped(int size, int maximum, mut fn(int) -> result<bytes> receive) -> result<bytes> {
     _check_size(size,maximum)?;
-    receive(maximum)
+    let data = receive(maximum)?;
+    _check_size(buf.len(data),maximum)?;
+    ok(data)
 }
 
 fn read_range_stamped(int size, int offset, int length,
                       mut fn(int,int) -> result<bytes> receive) -> result<bytes> {
     if offset > size || length > size - offset { return err("range outside stamped file"); }
-    receive(offset,length)
+    let data = receive(offset,length)?;
+    _exact(buf.len(data),length)?;
+    ok(data)
 }
 
-// Check before closing the reader so a short read takes priority over
-// a subsequent change in the file stamp.
+// The worker also checks before closing the reader so a short read
+// takes priority over a subsequent change in the file stamp.
 fn _exact(int actual, int length) -> result<unit> {
-    if actual != length { return err("short read from stamped file"); }
+    if actual < length { return err("short read from stamped file"); }
+    if actual > length { return err("read exceeds stamped range"); }
     ok(())
 }
 
@@ -75,6 +81,7 @@ fn find_stamped(int size, int width,
     if width > size { return ok(none()); }
     let overlap = width - 1;
     let block = if width > 65536 { width } else { 65536 };
+    if overlap > 0xffffffffffffffff - block { return err("search window is too large"); }
     let capacity = block + overlap;
     let mut offset = 0;
     let mut carry = 0;
@@ -82,6 +89,9 @@ fn find_stamped(int size, int width,
         let amount = if block < size - offset { block } else { size - offset };
         let keep = if amount < size - offset { overlap } else { 0 };
         if let some(index) = scan(capacity,carry,amount,keep)? {
+            // The first block has at least width bytes. Later blocks
+            // have width-1 bytes of overlap and at least one new byte.
+            if index > carry + amount - width { return err("match outside search window"); }
             return ok(some(offset - carry + index));
         }
         offset += amount;

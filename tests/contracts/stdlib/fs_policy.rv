@@ -1,0 +1,347 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise the production RustV policies with deterministic host replies.
+// No operation in this file opens, modifies or enumerates a real file.
+use std error;
+use std test;
+use std text;
+
+fn limit_issue(text reason) -> error.Error { error.with_code(error.new(reason),"limit") }
+fn plain(error.Error issue) -> text { error.message(issue) }
+
+fn test_read_policy() -> result<unit> {
+    trials(|n| {
+        let limit = if n == MAX_INT { n } else { n+1 };
+        let mut calls = 0;
+        let detailed = read_bounded_detailed(n, |maximum| {
+            calls += 1;
+            test.equal(maximum,limit);
+            ok(limit)
+        });
+        test.equal(calls,1);
+        if let err(issue) = detailed {
+            test.equal(error.code(issue),some("limit"));
+            test.equal(error.message(issue),"file exceeds size limit");
+            test.expect(n < MAX_INT,"artificial overrun at maximum");
+        } else if n != MAX_INT { return err("accepted extra byte"); }
+        let missing = "read error " + int_text(n);
+        let cause = error.with_code(error.new(missing),"device");
+        let err(failure) = read_bounded_detailed(n,|maximum| err(cause)) else {
+            return err("swallowed input error");
+        };
+        test.equal(error.code(failure),some("device"));
+        test.equal(read_bounded(n,|maximum| err(cause)),err(missing));
+        test.equal(read_bounded(n,|maximum| ok(n)),ok(()));
+        test.equal(read_regular_bounded(n,|maximum| err(missing)),err(missing));
+
+        let before = n & 1 == 0;
+        let after = n & 2 == 0;
+        let mut opens = 0;
+        let regular = _regular(before, || { opens += 1; ok(after) });
+        test.equal(is_ok(regular),before && after);
+        test.equal(opens,if before { 1 } else { 0 });
+        test.equal(_regular(true,|| err(missing)),err(missing));
+
+        let mut decodes = 0;
+        let read = read_text_bounded(n,|maximum| ok(maximum),|| {
+            decodes += 1;
+            err("malformed UTF-8")
+        });
+        if n == MAX_INT {
+            test.equal(read,err("malformed UTF-8"));
+            test.equal(decodes,1);
+        } else {
+            test.equal(read,err("file exceeds size limit"));
+            test.equal(decodes,0);
+        }
+        test.equal(read_text_bounded(n,|maximum| ok(n),|| ok("done")),ok("done"));
+        ok(())
+    })
+}
+
+fn test_stamped_limits() -> result<unit> {
+    trials(|n| {
+        let mut reads = 0;
+        let budget = if n % 3 == 0 { n } else { draw(n,0) };
+        let read = read_stamped(n,budget,|maximum| {
+            reads += 1;
+            test.equal(maximum,budget);
+            err("stamp changed")
+        });
+        test.equal(reads,if n <= budget { 1 } else { 0 });
+        test.equal(read,if n <= budget { err("stamp changed") } else { err("file exceeds size limit") });
+        let offset = if n % 2 == 0 { n } else { n / 2 };
+        for (start,length) in [(offset,n-offset),(n,0),(offset,n-offset+1),(MAX_INT,1),(0,MAX_INT)] {
+            let valid = start <= n && length <= n - start;
+            let mut calls = 0;
+            let got = read_range_stamped(n,start,length,|first,count| {
+                calls += 1;
+                test.equal((first,count),(start,length));
+                err("seek error")
+            });
+            test.equal(calls,if valid { 1 } else { 0 });
+            if valid { test.equal(got,err("seek error")); }
+            else { test.equal(got,err("range outside stamped file")); }
+        }
+        test.equal(_exact(n,n),ok(()));
+        test.equal(_exact(n^1,n),if n%2 == 1 { err("short read from stamped file") }
+            else { err("read exceeds stamped range") });
+        ok(())
+    })
+}
+
+fn test_search_windows() -> result<unit> {
+    trials(|n| {
+        let width = [0,1,2,65535,65536,65537,131073,draw(n,0)%262144][n % 8];
+        let block = if width <= 65536 { 65536 } else { width };
+        let size = draw(n,1) % (5*block+1);
+        let target = if size < width { none() } else { some(draw(n,2)%(size-width+1)) };
+        let mut consumed = 0;
+        let found = find_stamped(size,width,|capacity,carry,count,keep| {
+            test.expect(width > 0 && width <= size,"unnecessary scan");
+            test.equal(capacity,block+width-1);
+            test.equal(carry,if consumed == 0 { 0 } else { width-1 });
+            test.expect(carry + count <= capacity && count > 0 && count <= size-consumed,"read extent");
+            let first = consumed - carry;
+            consumed += count;
+            test.equal(keep,if consumed == size { 0 } else { width-1 });
+            if let some(at) = target {
+                if at+width <= consumed {
+                    test.expect(at >= first && at+width <= first+carry+count,"overlap lost match");
+                    return ok(some(at-first));
+                }
+            }
+            ok(none())
+        })?;
+        test.equal(found,if width == 0 { some(0) } else { target });
+        if width == 0 || width > size { test.equal(consumed,0); }
+        let mut visited = 0;
+        let stopped = find_stamped(block*4,block,|capacity,carry,count,keep| {
+            visited += 1;
+            if visited == 2 { return err("read stopped"); }
+            ok(none())
+        });
+        test.equal(stopped,err("read stopped"));
+        test.equal(visited,2);
+        let mut total = 0;
+        let miss = find_stamped(size,width,|capacity,carry,count,keep| {
+            total += count;
+            ok(none())
+        })?;
+        test.equal(miss,if width == 0 { some(0) } else { none() });
+        test.equal(total,if width == 0 || width > size { 0 } else { size });
+        ok(())
+    })
+}
+
+// Retain only permission bits. Never publish after a failed stage, or
+// sync after a failed publish. A sync error follows a successful publish.
+fn unix_modes() -> bool { true }
+fn show(path name) -> text {
+    if let ok(value) = path_text(name) { value } else { "" }
+}
+fn parent(path name) -> option<path> {
+    if name == path("base") { return none(); }
+    if name == path("sync") { return some(path("unsynced")); }
+    some(path("dir"))
+}
+fn sync_directory(path folder) -> result<unit> {
+    if folder == path("unsynced") { return err("sync error"); }
+    ok(())
+}
+
+fn test_publish_order() -> result<unit> {
+    trials(|n| {
+        let stop = n % 7;
+        let name = if stop == 5 { path("sync") } else { path("base") };
+        let explicit = if stop == 2 { some(0o1000 | n) }
+            else if n & 8 == 0 { none() } else { some(n & 0o777) };
+        let saved = draw(n,0);
+        let present = n & 16 != 0 || stop == 1;
+        let expected = if is_some(explicit) { explicit }
+            else if present { some(saved & 0o777) } else { none() };
+        let mut inspected = 0;
+        let mut stages = 0;
+        let mut publications = 0;
+        let result = replace_text_exact(name,explicit,|| {
+            inspected += 1;
+            if stop == 0 { return err("inspect error"); }
+            if present { return ok(some(_Prior(stop == 1,saved))); }
+            ok(none())
+        },|folder,initial,permissions| {
+            stages += 1;
+            test.equal(folder,if stop == 5 { path("unsynced") } else { path(".") });
+            test.equal(initial,if is_some(expected) { 0o600 } else { 0o666 });
+            test.equal(permissions,expected);
+            if stop == 3 { return err("stage error"); }
+            ok(())
+        },|| {
+            publications += 1;
+            if stop == 4 { return err("publish error"); }
+            ok(())
+        });
+        test.equal(inspected,1);
+        test.equal(stages,if stop < 3 { 0 } else { 1 });
+        test.equal(publications,if stop < 4 { 0 } else { 1 });
+        let desired = match stop {
+            0 { err("failed to inspect permissions for base: inspect error") }
+            1 { err("refusing to atomically replace symbolic link base") }
+            2 { err("invalid Unix permission mode") }
+            3 { err("stage error") }
+            4 { err("publish error") }
+            5 { err("sync error") }
+            _ { ok(()) }
+        };
+        test.equal(result,desired);
+        ok(())
+    })
+}
+
+fn test_publish_modes() -> result<unit> {
+    trials(|n| {
+        let file = path("settings");
+        let mut attempts = 0;
+        let fresh = create_text(file, |folder,mode| {
+            test.equal((folder,mode),(path("dir"),0o600));
+            if n % 3 == 0 { return err("create failed"); }
+            ok(())
+        },|| {
+            attempts += 1;
+            ok(n % 3 == 1)
+        });
+        if n % 3 == 0 {
+            test.equal(fresh,err("create failed"));
+            test.equal(attempts,0);
+        } else {
+            test.equal(fresh,ok(n % 3 == 1));
+            test.equal(attempts,1);
+        }
+        let mode = n & 0o777;
+        let mut calls = 0;
+        let invalid = replace_text_with_mode(file,n | 0o1000,|dir,initial,bits| {
+            calls += 1;
+            ok(())
+        },|| ok(()));
+        test.equal(invalid,err("invalid file mode"));
+        test.equal(calls,0);
+        replace_text_with_mode(file,mode,|dir,initial,bits| {
+            test.equal(initial,mode);
+            test.expect(!is_some(bits),"forced permissions");
+            ok(())
+        },|| ok(()))?;
+        replace_text(file,|dir,initial,bits| {
+            test.equal(initial,0o600);
+            test.expect(!is_some(bits),"unexpected chmod");
+            ok(())
+        },|| ok(()))?;
+        replace_text_preserving_mode(file,|| ok(some(_Prior(false,n))),|dir,initial,bits| {
+            test.equal(initial,0o600);
+            test.equal(bits,some(mode));
+            ok(())
+        },|| ok(()))?;
+        ok(())
+    })
+}
+
+// Generate directory entries in memory. Exercise the two independent
+// limits without relying on a particular filesystem's component length.
+fn canonical(path folder) -> result<path> {
+    if folder == path("missing") { return err("no folder"); }
+    ok(folder)
+}
+fn subdirs(path folder, bool full, mut fn(path) -> result<unit> visit) -> result<unit> {
+    test.expect(!full,"expected basenames");
+    if folder == path("blocked") {
+        visit(path("ok"))?;
+        return err("no permission");
+    }
+    if folder == path("count") || folder == path("extra") {
+        let count = if folder == path("count") { 8192 } else { 8193 };
+        for i in 0..count { visit(path(int_text(count-i)))?; }
+        return ok(());
+    }
+    if folder == path("exact") || folder == path("overflow") {
+        let child = path(text.repeat("雪",85) + "x");
+        for i in 0..512 { visit(child)?; }
+        if folder == path("overflow") { visit(path("a"))?; }
+        return ok(());
+    }
+    visit(folder)?;
+    visit(path("a"))
+}
+
+fn test_directory_display_budget() -> result<unit> {
+    let (_,_,many) = directory(path("count"))?;
+    test.equal(list_len(many),8192);
+    let (_,_,wide) = directory(path("exact"))?;
+    test.equal(list_len(wide),512);
+    test.equal(text.byte_len(wide[0]),256);
+    let message = "directory listing exceeds the display limit; enter a subdirectory path";
+    test.equal(directory(path("extra")),err(message));
+    test.equal(directory(path("overflow")),err(message));
+    test.equal(directory(path("blocked")),err("no permission"));
+    test.equal(directory(path("missing")),err("no folder"));
+    test.equal(directory(path("base"))?,("base","",["a","base"]));
+    trials(|n| {
+        let item = "雪" + int_text(n);
+        test.equal(directory(path(item))?,(item,"dir",["a",item]));
+        if n % 16 == 1 {
+            // 131,070 bytes plus a variable suffix and a one-byte name.
+            let tail = draw(n,6)%4;
+            let large = text.repeat("雪",43690) + text.repeat("x",tail);
+            let view = directory(path(large));
+            if tail > 1 { test.equal(view,err(message)); }
+            else {
+                let (_,_,labels) = view?;
+                test.equal(labels,["a",large]);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_stamped_callback_bounds() -> result<unit> {
+    trials(|n| {
+        let size = n % 128;
+        let data = sample_bytes(n,size);
+        test.equal(read_stamped(size,size,|maximum| ok(data))?,data);
+        test.equal(read_range_stamped(MAX_INT,MAX_INT-size,size,|first,count| ok(data))?,data);
+        if size > 0 {
+            test.equal(read_stamped(size-1,size-1,|maximum| ok(data)),err("file exceeds size limit"));
+            test.equal(read_range_stamped(size,0,size-1,|first,count| ok(data)),
+                err("read exceeds stamped range"));
+        }
+        test.equal(read_range_stamped(size+1,0,size+1,|first,count| ok(data)),
+            err("short read from stamped file"));
+
+        // These windows describe lengths only. No allocation is needed
+        // to reach the largest representable sum of block and overlap.
+        let half = 1 << 63;
+        let mut calls = 0;
+        let width = half + 1 + (n % (half-1));
+        let excessive = find_stamped(MAX_INT,width,|capacity,carry,count,keep| {
+            calls += 1;
+            ok(none())
+        });
+        test.equal(excessive,err("search window is too large"));
+        test.equal(calls,0);
+        let at_limit = find_stamped(MAX_INT,half,|capacity,carry,count,keep| {
+            test.equal(capacity,MAX_INT);
+            if carry == 0 { return ok(none()); }
+            test.equal((carry,count,keep),(half-1,half-1,0));
+            return ok(some(half-2));
+        })?;
+        test.equal(at_limit,some(half-1));
+
+        let invalid = if n % 2 == 0 { 97 } else { MAX_INT };
+        test.equal(find_stamped(100,4,|capacity,carry,count,keep| ok(some(invalid))),
+            err("match outside search window"));
+        test.equal(find_stamped(100,4,|capacity,carry,count,keep| ok(some(96)))?,some(96));
+        // Only a single match position remains in the last short block.
+        let past_tail = find_stamped(65537,4,|capacity,carry,count,keep| {
+            if carry == 0 { return ok(none()); }
+            ok(some(1))
+        });
+        test.equal(past_tail,err("match outside search window"));
+        ok(())
+    })
+}

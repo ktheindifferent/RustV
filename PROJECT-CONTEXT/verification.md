@@ -277,6 +277,25 @@ flush per generated edit. Check `storage.persistent()` again after a write
 inside each trial so a session-only run measures all eight entry points.
 Check real files with `python3 tests/storage.py`.
 
+Run `python3 tools/contracts.py stdlib.structured_text --stage 2 --replay 17212244852232635858 --sdk-coverage`.
+Duplicating part of a numeric ID produced `1721227212244852232635858`.
+Previously, reading its own JSON output shifted the last bit of the
+binary64 value. Keep the independent bit patterns in `stdlib.json_roundtrip`
+as well as the byte edits and cursor checks. Run `tests/language_programs.py`
+with a native driver, with `--web` and a web driver, and with `--playground`
+after rebuilding the respective runtimes. The JSON fixture checks both
+precision and the original spelling of integer and boolean keys.
+
+Run `python3 tools/contracts.py stdlib.fs_bounds stdlib.fs --seed 81294 --cases 256 --sdk-coverage --timeout 1200`.
+Vary the limit in bytes, test stale stamps and put repeated markers across
+the 64 KiB read boundaries. Run `python3 tools/contracts.py stdlib.fs_policy --stage 2 --seed 72342 --cases 1024 --sdk-coverage`
+to exercise the same RustV code with deterministic callbacks. The previous
+window formula overflowed at a synthetic width of 2^63 + 1. Check the
+callback's returned index against the filled part of the block. Keep real
+inotify tests enabled. If watch
+registration fails with ENOSPC, check the per-user quota separately from
+disk usage and repeat the checks in an isolated guest when needed.
+
 Run `python3 tools/contracts.py stdlib.json_limits stdlib.json --stage 2 --cases 1536 --seed 18446744073709551615 --measure-stdlib`.
 Use both locals and freshly parsed arguments in the JSON limit tests.
 `compiler/reads.rv` can replace reads on locals with borrowed access, so

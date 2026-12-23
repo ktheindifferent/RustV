@@ -406,6 +406,53 @@ edits. The scanner checks source ranges and Unicode columns. The byte
 and encoding tests check replacement characters and Base64 padding
 against independent decoders.
 
+## Check JSON numbers and record boundaries
+
+```sh
+python3 tools/contracts.py stdlib.structured_text --stage 2 --replay 17212244852232635858 --sdk-coverage
+python3 tools/contracts.py stdlib.json_roundtrip stdlib.structured_text --stage 2 --seed 72334 --cases 1024 --sdk-coverage --timeout 1200
+```
+
+The replay duplicates digits inside a JSON ID. The resulting integer
+exceeds 64 bits. The [record tests](../tests/contracts/stdlib/structured_text.rv)
+require the reader to recover the same value after encoding it. They
+also split the edited bytes into chunks and check the offset, the
+remaining bytes and the result of reading a complete document. Other
+edits change a result tag, a CSV field, a quote or a record terminator.
+
+The [number tests](../tests/contracts/stdlib/json_roundtrip.rv) check
+the bits of halfway values, subnormals and negative zero, and reject
+overflow. A direct `f32` read rounds the input digits once. A real
+already in a `json.Value` rounds from the stored `f64`. We test both
+paths because they can give different answers. The same [short
+program](../tests/json_numbers.rv) runs on the native compiler, compiled
+WebAssembly and playground targets in `tests/language_programs.py`.
+
+## Check file limits and replacement
+
+```sh
+python3 tools/contracts.py stdlib.fs_bounds stdlib.fs --stage 2 --seed 81294 --cases 256 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.fs_policy --stage 2 --seed 72342 --cases 1024 --sdk-coverage
+```
+
+The [file tests](../tests/contracts/stdlib/fs_bounds.rv) create temporary
+directories, compare native paths with UTF-8 listings and read files at
+their exact size and one byte below it. A stale stamp must fail. A search
+across a 64 KiB boundary must return the first matching byte offset.
+Failed creations and invalid modes must leave the previous bytes intact.
+
+The [callback tests](../tests/contracts/stdlib/fs_policy.rv) use the RustV
+functions from the file reader, directory display and replacement code.
+The tests supply lengths and offsets without allocating huge buffers.
+They check both sides of the largest representable search window, reject
+incorrect byte counts and simulate failures at inspection, staging,
+publication and directory sync. The display tests vary UTF-8 name sizes
+independently of the number of entries.
+
+The separate `stdlib.fs` tests use real file watches. On Linux, a full
+inotify watch quota can cause a watch to fail with a space error even
+when the test directory has free disk space.
+
 ## Check image formats
 
 ```sh

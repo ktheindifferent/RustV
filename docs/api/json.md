@@ -187,9 +187,13 @@ Lake
 
 Deserialize JSON text into the type inferred from the surrounding RustV code or specify it directly with `json.decode::<Config>(raw)`. Bad syntax, missing required fields and incompatible field types return errors. The reader checks one complete input and preserves repeated field names so records can reject duplicates.
 
+A number read directly into an `f32` rounds once from the input digits. If the result would be infinite, the reader returns an error. Object keys for integer and Boolean maps must use a literal integer spelling or the words `true` and `false`. An escaped key such as `"\u0031"` is valid for a text key.
+
 ### `json.from_value`
 
 Deserialize an existing JSON value into the expected typed record or collection. Use `json.from_value::<Config>(value)` to set the type on the call. A shape mismatch yields an error. The reader borrows the existing tree and leaves the original value available for another conversion.
+
+A tree holds real numbers as `f64` values and keys as decoded text. For example, `1.000000059604644775390626` rounds to the next `f32` above 1 on a direct read. After parsing into a tree, the stored value is exactly halfway between those two numbers and rounds to 1. An escaped key that decoded to `"1"` can now be read as the integer key `1`.
 
 ## Read and change a nested value
 

@@ -195,6 +195,15 @@ impl<'de> Deserializer<'de> for &mut Reader {
         visitor.visit_unit()
     }
 
+    fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Some((end, number)) = rv::rv__json_single(self.src.clone(), self.at)? {
+            self.at = end;
+            visitor.visit_f32(number)
+        } else {
+            self.deserialize_any(visitor)
+        }
+    }
+
     fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         if self.kind() == u64::from(b'n') {
             self.at = rv::rv__typed_item(self.src.clone(), self.at)?.0;
@@ -231,7 +240,7 @@ impl<'de> Deserializer<'de> for &mut Reader {
     }
 
     serde::forward_to_deserialize_any! {
-        bool char i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64
+        bool char i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f64
         str string bytes byte_buf unit unit_struct seq tuple tuple_struct
         map struct identifier
     }

@@ -466,7 +466,7 @@ for calls whose codecs borrow callbacks. Test with
 `core/byte_integer.rv` checks signed and unsigned field ranges, with an
 optional hexadecimal prefix only for typed CSV. Statistics accepts decimal
 integers, then tries the finite binary64 reader.
-`core/decimal.rv` reads bytes from a callback for CSV, statistics and text.
+`core/decimal.rv` reads bytes from a callback for JSON, CSV, statistics and text.
 `_decimal` tracks up to 19 significant digits in a word. It validates
 the entire exponent even for zero and keeps the last nonzero position.
 Only a longer coefficient or an uncertain rounding decision needs a
@@ -570,8 +570,14 @@ playground limits.
 
 `core/json_value.rv` distinguishes nonnegative integers, negative
 integers and real numbers. Keep negative zero and signed bounds intact.
-`core/json_numbers.rv` preserves the original reader's significand and
-power-of-ten rounding, including very small exponents. `core/json_parse.rv`
+After `_number_end` checks the syntax, `core/json_numbers.rv` keeps
+representable integers exact and calls `_decimal` for the other values.
+Pass bytes from the original range to `_json_single` on a typed `f32`
+read. Going through binary64 first can round a number onto a tie.
+When a tree already holds a real, `_json_narrow` checks the stored
+value at binary32 precision. The separate Zstandard stream uses
+Serde JSON's `float_roundtrip` feature to read both widths.
+`core/json_parse.rv`
 builds containers with an explicit stack. Its 127-level limit matches
 typed reads. Last duplicate keys win on dynamic reads. Preserve all
 occurrences when decoding directly into a typed record so duplicates
@@ -948,7 +954,7 @@ The playground parses a bundled library with its own prefix in `playground/worke
 
 ## Typed JSON
 
-Native and compiled web builds share [json.rs](../stdlib/modules/json.rs) and the map visitor. The web runtime also exports Serde for derives. In the playground, [json_input.rs](../playground/json_input.rs) keeps integer spellings and duplicate keys across the JavaScript bridge. The interpreter passes the expected type from annotated bindings, function returns, arguments and branches to [json.js](../playground/json.js). An untyped decode needs a concrete destination. Run `node tests/typed_json.cjs build/lantern-local` after rebuilding the manual and engine SDK. The plain command checks the playground alone.
+Native and compiled web builds share [json.rs](../stdlib/modules/json.rs) and the map visitor. The web runtime also exports Serde for derives. In the playground, [json_input.rs](../playground/json_input.rs) calls the RustV scanner and preserves real digits and exact integers. It sends keys in order with an escape marker so a record sees repeated fields and a typed map can validate literal keys. A tree conversion has only the decoded names. The interpreter passes the expected type from annotated bindings, function returns, arguments and branches to [json.js](../playground/json.js). An untyped decode needs a concrete destination. Run `node tests/typed_json.cjs build/lantern-local` after rebuilding the manual and engine SDK. The plain command checks the playground alone.
 
 ## Saves and desktop integration
 
@@ -1090,7 +1096,10 @@ the maximum integer. A worker owns the vector through the size check, then
 converts it into a string or shared bytes. `stdlib/modules/stamped_read.rs`
 checks identity on both sides of an operation. Keep the short-read check
 inside that interval. `find_stamped` reuses a single block and a compiled
-byte search, carrying one fewer byte than the needle length.
+byte search, carrying one fewer byte than the needle length. Check the
+sum before allocating and the last possible match before adding an offset.
+The native slice length cannot represent every synthetic width supplied in
+`tests/contracts/stdlib/fs_policy.rv`. Run `python3 tools/contracts.py stdlib.fs_policy stdlib.fs_bounds` to check injected failures alongside real file operations.
 
 [`core/streams.rv`](../core/streams.rv) defines native `Reader` and `Writer` traits and the file, memory and buffered implementations. Readers return the next state with each chunk. A short read leaves the pipeline open. An empty chunk ends it. `pump` preserves prefetched bytes and queued writes across limits. `transfer` flushes to the underlying writer. The caller retains responsibility for `io.commit` or `io.discard`. File handles share state even in a memory snapshot. Run `python3 tests/stream_traits.py` for custom implementations, copies, error paths and the [reference](../docs/api/streams.md).
 

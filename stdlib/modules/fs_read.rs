@@ -15,6 +15,7 @@ use std::{
 
 mod rustv_modules {
     pub(crate) use crate::error;
+    pub(crate) use crate::native_core::rustv::rustv_modules::bytes;
 }
 
 mod host {

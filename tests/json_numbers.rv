@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Use the same exact-bit checks in the playground and compiled runtimes.
+use std json;
+use std math;
+
+fn main() -> result<unit> {
+    // The first number came from a mutation of a JSON id.
+    for (raw, bits) in [
+        ("1721227212244852232635858", 0x44f6c7bea054414a),
+        ("1.7212272122448523e+24", 0x44f6c7bea054414a),
+        ("9007199254740993.0", 0x4340000000000000),
+        ("-1e-324", 0x8000000000000000),
+        ("1e-23", 0x3b282db34012b251)
+    ] {
+        let wide: f64 = json.decode(raw)?;
+        let tree = json.parse(raw)?;
+        let copy: f64 = json.from_value(tree)?;
+        let again: f64 = json.decode(json.encode(tree))?;
+        if math.bits64(wide) != bits || math.bits64(copy) != bits || math.bits64(again) != bits {
+            return err("JSON double precision for " + raw);
+        }
+    }
+    // A binary64 intermediate would collapse adjacent integers here.
+    for (raw, bits) in [
+        ("9223372586610589696", 0x5f000000),
+        ("9223372586610589697", 0x5f000001),
+        ("-4611686293305294849", 0xde800001)
+    ] {
+        let direct: f32 = json.decode(raw)?;
+        let tree: f32 = json.from_value(json.parse(raw)?)?;
+        if math.bits(direct) != bits || math.bits(tree) != bits {
+            return err("JSON integer to single precision for " + raw);
+        }
+    }
+    // Direct input is just above a tie. The binary64 tree is at the tie.
+    let above = "1.000000059604644775390626";
+    let singles: list<f32> = json.decode("[" + above + ",-0,3.4028235e38]")?;
+    let rounded: f32 = json.from_value(json.parse(above)?)?;
+    if list_len(singles) != 3 || math.bits(singles[0]) != 0x3f800001 ||
+        math.bits(singles[1]) != 0x80000000 || math.bits(singles[2]) != 0x7f7fffff ||
+        math.bits(rounded) != 0x3f800000 {
+        return err("JSON single precision");
+    }
+    for raw in ["3.4028236e38", "-1e308"] {
+        let direct: result<f32> = json.decode(raw);
+        let tree: result<f32> = json.from_value(json.parse(raw)?);
+        if is_ok(direct) || is_ok(tree) { return err("JSON single overflow for " + raw); }
+    }
+    let escaped = "{\"\\u0031\":2}";
+    let escaped_flag = "{\"\\u0074rue\":3}";
+    let from_name: map<int,int> = json.from_value(json.parse(escaped)?)?;
+    let from_flag: map<bool,int> = json.from_value(json.parse(escaped_flag)?)?;
+    let labels: map<text,int> = json.decode(escaped)?;
+    if map_get(from_name,1) != some(2) || map_get(from_flag,true) != some(3) ||
+        map_get(labels,"1") != some(2) { return err("decoded key"); }
+    if is_ok(json.decode::<map<int,int>>(escaped)) || is_ok(json.decode::<map<bool,int>>(escaped_flag)) ||
+        is_ok(json.decode::<map<int,int>>("{\"-0\":4}")) { return err("invalid object key spelling"); }
+    let direct: map<bool,int> = json.decode("{\"false\":7,\"true\":9}")?;
+    if map_get(direct,false) != some(7) || map_get(direct,true) != some(9) {
+        return err("literal boolean keys");
+    }
+    print("JSON numbers passed");
+    ok(())
+}

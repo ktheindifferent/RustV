@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std encoding;
+use std fs;
+use std json;
+use std math;
+use std test;
+use std text;
+
+// Check all 64 bits, including the sign of zero. Agreement between
+// two readers alone would miss bugs they have in common.
+fn check_json_double(text source, int expected) -> result<unit> {
+    let raw = encoding.bytes(source);
+    let tree = json.parse_bytes(raw)?;
+    let some(number) = json.real(tree) else { return err("expected a number"); };
+    if math.bits64(number) != expected { return err("dynamic rounding for " + source); }
+    let decoded = json.decode::<f64>(source)?;
+    if math.bits64(decoded) != expected || math.bits64(json.decode_bytes::<f64>(raw)?) != expected {
+        return err("typed rounding for " + source);
+    }
+    let record = json.stream("  " + source + " false");
+    let some((first, tail)) = json.next_record::<f64>(record)? else { return err("missing number"); };
+    if math.bits64(first) != expected || json.offset(tail) != 2 + text.byte_len(source) ||
+        json.buffered(tail) != 6 { return err("typed record extent or value"); }
+    let saved = json.encode(tree);
+    let again = json.parse(saved)?;
+    let some(roundtrip) = json.real(again) else { return err("lost number"); };
+    if math.bits64(roundtrip) != expected || json.encode(again) != saved ||
+        text.byte_len(saved) > 25 { return err("unstable encoding for " + source); }
+    ok(())
+}
+
+fn test_json_rounding_boundaries() -> result<unit> {
+    // The first integer came from duplicating part of a JSON id. The
+    // original reader changed the last bit when it read its own output.
+    for (raw, bits) in [
+        ("1721227212244852232635858", 0x44f6c7bea054414a),
+        ("1.7212272122448523e+24", 0x44f6c7bea054414a),
+        ("1.7212272122448525e+24", 0x44f6c7bea054414b),
+        ("9007199254740993.0", 0x4340000000000000),
+        ("9007199254740995.0", 0x4340000000000002),
+        ("-9223372036854775809", 0xc3e0000000000000),
+        ("18446744073709551616", 0x43f0000000000000),
+        ("1e-23", 0x3b282db34012b251),
+        ("1e+23", 0x44b52d02c7e14af6),
+        ("1.7976931348623157e308", 0x7fefffffffffffff),
+        ("1.7976931348623158e308", 0x7fefffffffffffff),
+        ("2.2250738585072014e-308", 0x0010000000000000),
+        ("2.225073858507201e-308", 0x000fffffffffffff),
+        ("4.9406564584124654e-324", 1),
+        ("2.4703282292062327e-324", 0),
+        ("2.4703282292062328e-324", 1),
+        ("-0", 0x8000000000000000),
+        ("-1e-324", 0x8000000000000000)
+    ] { check_json_double(raw, bits)?; }
+
+    // Exactly 1 + 2^-53 and the first nonzero digit beyond the
+    // converter's retained prefix round in opposite directions.
+    let tie = "1.00000000000000011102230246251565404236316680908203125";
+    let zeros = text.repeat("0", 1024);
+    check_json_double(tie + zeros, 0x3ff0000000000000)?;
+    check_json_double(tie + zeros + "1", 0x3ff0000000000001)?;
+    check_json_double("1" + zeros + "e-1024", 0x3ff0000000000000)?;
+    for raw in ["1.7976931348623159e308", "-1e309", "1e21474836489999"] {
+        test.expect(is_err(json.parse(raw)), "dynamic overflow");
+        test.expect(is_err(json.decode::<f64>(raw)), "typed overflow");
+        test.expect(is_err(json.next(json.stream(raw))), "stream overflow");
+    }
+    test.equal(json.int(json.parse("9007199254740993")?), some(9007199254740993));
+    test.equal(json.int(json.parse("9007199254740993.0")?), none());
+    ok(())
+}
+
+fn test_json_real_roundtrip() -> result<unit> {
+    trials(|n| {
+        let wide = math.from_bits64(n);
+        let long = json.encode_record(wide)?;
+        if math.finite64(wide) {
+            check_json_double(long, n)?;
+            if json.encode(json.value(wide)?) != long { return err("real writers disagree"); }
+        } else if long != "null" { return err("nonfinite double"); }
+        let low = n & 0xffffffff;
+        let single = math.from_bits(low);
+        let short = json.encode_record(single)?;
+        if math.finite(single) {
+            if math.bits(json.decode::<f32>(short)?) != low || text.byte_len(short) > 18 {
+                return err("single round trip for " + short);
+            }
+        } else if short != "null" { return err("nonfinite single"); }
+        ok(())
+    })
+}
+
+// Native compressed snapshots deserialize through a separate reader.
+fn saved_reals(path file, int limit, int decoded) -> result<list<f64>> {
+    let values: list<f64> = json.read_zstd(file, limit, decoded)?;
+    ok(values)
+}
+
+fn test_json_saved_reals() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path, "values.json.zst");
+    for raw in ["3.4028236e38", "-1e308"] {
+        let wide = json.decode::<f64>(raw)?;
+        json.store_zstd(file, wide, 512, 256)?;
+        let small: result<f32> = json.read_zstd(file, 512, 256);
+        if is_ok(small) { return err("accepted snapshot single overflow for " + raw); }
+    }
+    trials(|n| {
+        let last = if math.finite64(math.from_bits64(n)) { n } else { 0x7fefffffffffffff };
+        let words = [0x44f6c7bea054414a, 0x3b282db34012b251, 0x8000000000000000, 1, last];
+        let values = [for word in words { math.from_bits64(word) }];
+        json.store_zstd(file, values, 512, 256)?;
+        let count = bytes.len(fs.read_bounded(file, 512)?);
+        if count == 0 || count > 512 { return err("snapshot length"); }
+        let copy = saved_reals(file, count, 256)?;
+        if list_len(copy) != list_len(words) { return err("snapshot count"); }
+        for i, number in copy {
+            if math.bits64(number) != words[i] { return err("snapshot rounding"); }
+        }
+        if is_ok(saved_reals(file, count-1, 256)) ||
+            is_ok(saved_reals(file, count, 1)) { return err("snapshot read budget"); }
+        ok(())
+    })
+}
+
+// Direct reads have all the original digits. A pre-parsed value can
+// only be converted from the number actually stored in the tree.
+fn test_json_single_precision() -> result<unit> {
+    // A binary64 intermediate would collapse adjacent integers here.
+    for (raw, bits) in [
+        ("9223372586610589696", 0x5f000000),
+        ("9223372586610589697", 0x5f000001),
+        ("-4611686293305294849", 0xde800001)
+    ] {
+        let direct: f32 = json.decode(raw)?;
+        let tree: f32 = json.from_value(json.parse(raw)?)?;
+        if math.bits(direct) != bits || math.bits(tree) != bits {
+            return err("JSON integer to single precision for " + raw);
+        }
+    }
+    for (raw, bits) in [
+        ("1.000000059604644775390625", 0x3f800000),
+        ("1.000000059604644775390626", 0x3f800001),
+        ("7.006492321624085e-46", 0),
+        ("7.006492321624086e-46", 1),
+        ("-1e-49", 0x80000000),
+        ("3.4028235e38", 0x7f7fffff)
+    ] {
+        test.equal(math.bits(json.decode::<f32>(raw)?), bits);
+        let items = json.decode_bytes::<list<f32>>(encoding.bytes("[0," + raw + "]"))?;
+        test.equal(list_len(items), 2);
+        test.equal(math.bits(items[1]), bits);
+    }
+    let rounded = json.parse("1.000000059604644775390626")?;
+    test.equal(math.bits(json.from_value::<f32>(rounded)?), 0x3f800000);
+    for raw in ["3.4028236e38", "-3.4028236e38", "1e308", "-1e308"] {
+        test.expect(is_err(json.decode::<f32>(raw)), "nonfinite single");
+        test.expect(is_err(json.from_value::<f32>(json.parse(raw)?)), "nonfinite tree conversion");
+        test.equal(json.decode_at::<f32>(json.parse("[" + raw + "]")?, "/0"),
+            err("$[0]: number out of range"));
+    }
+    test.equal(json.decode::<list<f32>>("[0,1e40]"),
+        err("$[1]: number out of range at line 1 column 7"));
+    trials(|n| {
+        let digits = int_text(n);
+        let exponent = draw(n, 0) % 81;
+        let scale = if n % 2 == 0 { "e-" } else { "e+" };
+        let sign = if n % 3 == 0 { "-" } else { "" };
+        let raw = sign + digits + scale + int_text(exponent);
+        let parsed = json.decode::<f32>(raw);
+        if let some(expected) = text.parse_f32(raw) {
+            if math.bits(parsed?) != math.bits(expected) { return err("direct rounding for " + raw); }
+        } else if is_ok(parsed) { return err("accepted overflow for " + raw); }
+        let tree = json.parse(raw)?;
+        let some(wide) = json.real(tree) else { return err("tree value"); };
+        let expected = math.narrow(wide);
+        let from_tree = json.from_value::<f32>(tree);
+        if math.finite(expected) {
+            if math.bits(from_tree?) != math.bits(expected) { return err("narrowing from tree"); }
+        } else if is_ok(from_tree) { return err("tree overflow"); }
+        if is_ok(json.decode::<f32>(raw + ".")) || is_ok(json.decode::<f32>("false")) ||
+            is_ok(json.from_value::<f32>(json.parse("null")?)) { return err("wrong single input type"); }
+        ok(())
+    })
+}

@@ -234,6 +234,8 @@
 
 ### Fixed
 
+- [JSON numbers](docs/api/json.md#jsondecode) round to the requested precision. A large ID stored as a real number keeps its value on a second read. Reading an overflowing `f32` now returns an error. The playground checks the original spelling of numeric and Boolean object keys. [Generated tests](docs/contract-tests.md#check-json-numbers-and-record-boundaries) cover rounding, edited JSON and CSV records, and compressed snapshots.
+- [Stamped reads](docs/api/fs.md#fsread_stamped) validate the returned byte counts. File searches reject a window size that would overflow and a match outside the bytes read. New [file tests](docs/contract-tests.md#check-file-limits-and-replacement) check those limits, directory display budgets and the order of writes and error handling.
 - `make check-os` allows slow firmware starts and waits for the serial emulator to exit after a failed handshake. Failures include the exit code and boot trace.
 - [Explicit type arguments](docs/language.md#explicit-type-arguments) now work for `json.read_zstd`, `json.store_zstd` and stored JSON decoders. Generic wrappers that read or write a snapshot need `T: json + send` to move values between threads.
 - The [FAT reader](docs/api/fat.md#fatlist_dir) preserves a final code page 437 nonbreaking space in a short name, extension or boot label. Previously it could treat two different files as an ambiguous name. Trailing control bytes in short names now produce an error.

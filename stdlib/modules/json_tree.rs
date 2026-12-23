@@ -66,6 +66,16 @@ impl<'de> Deserializer<'de> for Tree<'_> {
         }
     }
 
+    fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::v_Real(value) = &self.0.p_node {
+            let number =
+                super::model::rv__json_narrow(*value).map_err(<Error as de::Error>::custom)?;
+            visitor.visit_f32(number)
+        } else {
+            self.deserialize_any(visitor)
+        }
+    }
+
     fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         if matches!(self.0.p_node, Node::v_Null) {
             visitor.visit_none()
@@ -107,7 +117,7 @@ impl<'de> Deserializer<'de> for Tree<'_> {
     }
 
     serde::forward_to_deserialize_any! {
-        bool char i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64
+        bool char i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f64
         str string bytes byte_buf unit unit_struct seq tuple tuple_struct
         map struct identifier
     }

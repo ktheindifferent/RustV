@@ -1,90 +1,74 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Number syntax is checked by _number_end. Preserve the SDK's original
-// significand and power-of-ten rounding for dynamic and typed reads.
+// _number_end has already validated the spelling. Preserve the exact
+// integer variants and round a real once, directly from its source bytes.
 use std math;
-use std text as utf8;
 
 const _LAST = 0xffffffffffffffff;
 
-fn _factor(int n) -> f64 {
-    if n <= 19 {
-        let mut power = 1;
-        for step in 0..n { power *= 10; }
-        return math.real(power);
-    }
-    option_unwrap_or(utf8.parse_f64("1e" + int_text(n)), 0.0f64)
-}
-
-fn _scaled(int digits, int up, int down, bool negative) -> option<f64> {
-    let mut number = math.real(digits);
-    if digits != 0 && up > down {
-        if up - down > 308 { return none(); }
-        number *= _factor(up - down);
-        if !math.finite64(number) { return none(); }
-    } else if down > up {
-        let mut n = down - up;
-        if n > 308 {
-            number /= _factor(308);
-            n -= 308;
+// Keep the first overflowing exponent digit in the diagnostic, even
+// when the exponent has more digits than a machine integer can hold.
+fn _json_range_error(_Source src, int start, int end) -> text {
+    let mut exponent = 0;
+    let mut power = false;
+    for i in start..end {
+        let ch = byte_at(src.data, i);
+        if ch == 69 || ch == 101 { power = true; }
+        else if power && _digit(ch) {
+            let d = ch - 48;
+            if exponent > (2147483647 - d) / 10 { return _unexpected(src, i, "number out of range"); }
+            exponent = 10 * exponent + d;
         }
-        if n > 308 { number = 0.0f64; }
-        else { number /= _factor(n); }
     }
-    some(if negative { -number } else { number })
+    _problem(src, end, "number out of range")
 }
 
 fn _json_number(_Source src, int start, int end) -> result<Value> {
-    let negative = byte_at(src.data, start) == 45;
-    let mut pos = if negative { start + 1 } else { start };
-    let mut digits = 0;
-    let mut up = 0;
-    let mut down = 0;
-    let mut decimal = false;
-    let mut full = false;
-    while pos < end {
-        let b = byte_at(src.data, pos);
-        if b == 46 { decimal = true; }
-        else if b == 69 || b == 101 { break; }
-        else {
-            let d = b - 48;
-            if digits > (_LAST - d) / 10 { full = true; }
-            if full {
-                if !decimal { up += 1; }
-            } else {
-                digits = digits * 10 + d;
-                if decimal { down += 1; }
-            }
-        }
-        pos += 1;
-    }
-    if pos == end && !decimal && up == 0 {
-        if !negative { return ok(Value(_Node::Unsigned(digits))); }
-        if digits > 0 && digits <= 0x8000000000000000 {
-            return ok(Value(_Node::Negative(math.i64_from_bits(_LAST - (digits - 1)))));
-        }
-    }
-    if pos < end {
-        pos += 1;
-        let sign = byte_at(src.data, pos);
-        if sign == 45 || sign == 43 { pos += 1; }
-        let mut exponent = 0;
+    let data = src.data;
+    let negative = byte_at(data, start) == 45;
+    let first = if negative { start + 1 } else { start };
+    if end - first <= 20 {
+        let mut pos = first;
+        let mut digits = 0;
         while pos < end {
-            let d = byte_at(src.data, pos) - 48;
-            if exponent > (2147483647 - d) / 10 {
-                if sign != 45 && digits != 0 {
-                    return err(_unexpected(src, pos, "number out of range"));
-                }
-                exponent = 2147483647;
-                break;
-            }
-            exponent = exponent * 10 + d;
+            let ch = byte_at(data, pos);
+            if !_digit(ch) { break; }
+            let d = ch - 48;
+            if digits > (_LAST - d) / 10 { break; }
+            digits = digits * 10 + d;
             pos += 1;
         }
-        if sign == 45 { down += exponent; }
-        else { up += exponent; }
+        if pos == end {
+            if !negative { return ok(Value(_Node::Unsigned(digits))); }
+            if digits > 0 && digits <= 0x8000000000000000 {
+                return ok(Value(_Node::Negative(math.i64_from_bits(_LAST - (digits - 1)))));
+            }
+        }
     }
-    let some(number) = _scaled(digits, up, down, negative) else {
-        return err(_problem(src, end, "number out of range"));
-    };
-    ok(Value(_Node::Real(number)))
+    // This also handles -0, out-of-range integers and halfway cases.
+    // Keep the input borrowed and the decimal parser's bounded workspace.
+    if let some(bits) = _decimal(end - start, false, |i| byte_at(data, start + i)) {
+        let number = math.from_bits64(bits);
+        if math.finite64(number) { return ok(Value(_Node::Real(number))); }
+    }
+    err(_json_range_error(src, start, end))
+}
+
+// A typed f32 read can see the original digits. Going through f64
+// first would lose the distinction between a tie and its neighbors.
+fn _json_single(_Source src, int start) -> result<option<(int, f32)>> {
+    let ch = _peek(src, start);
+    if ch != 45 && !_digit(ch) { return ok(none()); }
+    let end = _number_end(src, start, true)?;
+    if let some(bits) = _decimal(end - start, true, |i| byte_at(src.data, start + i)) {
+        let number = math.from_bits(bits);
+        if math.finite(number) { return ok(some((end, number))); }
+    }
+    err(_json_range_error(src, start, end))
+}
+
+// A dynamic tree has already rounded its real values to binary64.
+fn _json_narrow(f64 value) -> result<f32> {
+    let number = math.narrow(value);
+    if !math.finite(number) { return err("number out of range"); }
+    ok(number)
 }

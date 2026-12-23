@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std csv;
+use std encoding;
+use std json;
+use std text;
+
+// A stream accepts several values. The single-value reader should
+// agree only when the first record has no trailing record or error.
+fn check_json_edit(bytes raw, int input) -> result<unit> {
+    let size = bytes.len(raw);
+    let cut = draw(input,22) % (size+1);
+    let before = json.feed(json.buffer(),raw[..cut])?;
+    let joined = json.finish(json.feed(before,raw[cut..])?);
+    if json.offset(before) != 0 || json.buffered(before) != cut ||
+        json.offset(joined) != 0 || json.buffered(joined) != size ||
+        is_ok(json.feed(joined,b"x")) { return err("stream size, snapshot or finish"); }
+    let document = json.parse_bytes(raw);
+    if let ok(spelling) = encoding.text(raw) {
+        if document != json.parse(spelling) { return err("byte and text parsers disagree"); }
+    } else if is_ok(document) { return err("malformed UTF-8 document"); }
+
+    let mut expected = none::<(json.Value,int)>();
+    for i in 0..2 {
+        let stream = if i == 0 { json.stream_bytes(raw) } else { joined };
+        let mut single = false;
+        let mut record = none::<(json.Value,int)>();
+        if let ok(next) = json.next(stream) {
+            if let some((value,tail)) = next {
+                let at = json.offset(tail);
+                if at == 0 || at > size || json.buffered(tail) != size-at ||
+                    json.parse_bytes(raw[..at])? != value { return err("record range or value"); }
+                record = some((value,at));
+                if let ok(more) = json.next(tail) { single = is_none(more); }
+                if single && document != ok(value) { return err("single record mismatch"); }
+            }
+        }
+        if single != is_ok(document) { return err("trailing input or record validity"); }
+        if i == 0 { expected = record; }
+        else if expected != record { return err("split changed first record"); }
+    }
+    if let ok(value) = document {
+        let saved = json.encode(value);
+        if json.parse(saved)? != value || json.encode(json.parse(saved)?) != saved {
+            return err("JSON encoding did not stabilize");
+        }
+    }
+    ok(())
+}
+
+fn test_mutated_json_records() -> result<unit> {
+    trials(|n| {
+        let label = json.encode(json.value(sample_text(n)+"雪")?);
+        let body = " {\"id\":"+int_text(n)+",\"data\":[true,null,"+label+",-1.25e-3]} \n";
+        let source = encoding.bytes(body);
+        check_json_edit(source,n)?;
+        fuzz_bytes(source,n,|data| check_json_edit(data,n))
+    })
+}
+
+// An edit can introduce a record terminator or an extra column.
+// Infer the strict reader's expected result from the flexible rows.
+fn check_csv_edit(bytes raw) -> result<unit> {
+    let size = bytes.len(raw);
+    let mut format = csv.dialect();
+    format.headers = false;
+    format.flexible = true;
+    let rows = csv.decode_rows(raw,format)?;
+    let mut uniform = true;
+    let mut fields = 0;
+    let mut content = 0;
+    for row in rows {
+        if list_len(row) == 0 { return err("empty CSV record"); }
+        if list_len(row) != list_len(rows[0]) { uniform = false; }
+        fields += list_len(row);
+        for cell in row { content += bytes.len(cell); }
+    }
+    if list_len(rows) > size || fields > size+1 || content > size { return err("CSV output extent"); }
+    for style in ["necessary","always"] {
+        format.quote_style = style;
+        let saved = csv.encode_rows(rows,format)?;
+        if bytes.len(saved) > content*2 + fields*3 || csv.decode_rows(saved,format)? != rows {
+            return err("escaped CSV fields or writer size");
+        }
+    }
+    format.headers = true;
+    let body = csv.decode_rows(raw,format)?;
+    if list_len(rows) == 0 {
+        if list_len(body) != 0 { return err("invented header"); }
+    } else if body != rows[1..] { return err("header removal"); }
+    format.headers = false;
+    format.flexible = false;
+    let fixed = csv.decode_rows(raw,format);
+    if is_ok(fixed) != uniform || (uniform && fixed != ok(rows)) {
+        return err("strict CSV row width");
+    }
+    if let ok(source) = encoding.text(raw) {
+        let parsed = csv.parse(source);
+        if is_ok(parsed) != uniform { return err("text CSV row width"); }
+        if let ok(records) = parsed {
+            if list_len(records) != list_len(rows) { return err("text CSV row count"); }
+            for i, record in records {
+                if list_len(record) != list_len(rows[i]) { return err("text CSV width"); }
+                for j, field in record {
+                    if encoding.bytes(field) != rows[i][j] { return err("text CSV field"); }
+                }
+            }
+        }
+    }
+    ok(())
+}
+
+fn test_mutated_csv_records() -> result<unit> {
+    trials(|n| {
+        let mut format = csv.dialect();
+        format.headers = false;
+        let row = [encoding.bytes(int_text(n)),encoding.bytes(sample_text(n)),b"end"];
+        let tail = if n%2 == 0 { hex"00ff" } else { encoding.bytes("雪") };
+        let rows = [[b"id",b"label",b"flag"],row,[b"7",b"line\r\n\"two\",",tail]];
+        let source = csv.encode_rows(rows,format)?;
+        if csv.decode_rows(source,format)? != rows { return err("CSV seed"); }
+        fuzz_bytes(source,n,|data| check_csv_edit(data))
+    })
+}
+
+// A Result has a single, case-sensitive tag and one payload. A valid
+// Err payload is a successful decode. Keep it distinct from a read error.
+fn check_json_result(bytes raw) -> result<unit> {
+    let decoded = json.decode_bytes::<result<int,text>>(raw);
+    if let ok(source) = encoding.text(raw) {
+        if json.decode::<result<int,text>>(source) != decoded {
+            return err("text and byte result decoders disagree");
+        }
+    } else if is_ok(decoded) { return err("invalid UTF-8 result"); }
+    if let ok(value) = decoded {
+        let object = json.parse_bytes(raw)?;
+        if json.from_value::<result<int,text>>(object)? != value ||
+            json.decode::<result<int,text>>(json.encode_record(value)?)? != value {
+            return err("typed result changed on a round trip");
+        }
+    }
+    ok(())
+}
+
+fn test_mutated_json_results() -> result<unit> {
+    trials(|n| {
+        let reason = "bad 雪 " + sample_text(n);
+        let number = int_text(n);
+        let left = "{\"\\u004fk\":" + number + "}";
+        let right = "{\"Err\":" + json.encode(json.value(reason)?) + "}";
+        let rows = json.decode::<list<result<int,text>>>("[" + left + "," + right + "]")?;
+        if list_len(rows) != 2 || rows[0] != ok(n) || rows[1] != err(reason) {
+            return err("result tag or payload");
+        }
+        let wire = if n % 2 == 0 { left } else { right };
+        let record = json.stream(wire + " " + left);
+        let some((item, tail)) = json.next_record::<result<int,text>>(record)? else {
+            return err("missing result record");
+        };
+        if item != rows[n % 2] || json.offset(tail) != text.byte_len(wire) ||
+            json.buffered(tail) != text.byte_len(left) + 1 { return err("result record boundary"); }
+        for bad in ["", "{", "{}", "null", "[]", "\"Ok\"", "{0:1}", "{\"Other\":1}",
+                    "{\"Ok\":", "{\"Ok\":" + number, "{\"Ok\":" + number + ",\"Err\":\"x\"}",
+                    "{\"Ok\":" + number + ",\"Ok\":0}", "{\"Err\":" + number + "}"] {
+            if is_ok(json.decode::<result<int,text>>(bad)) { return err("accepted invalid result " + bad); }
+        }
+        fuzz_bytes(encoding.bytes(wire), n, check_json_result)
+    })
+}
+
+// Text reads validate the spelling inside the quotes. A tree already
+// contains the decoded key, including any escapes from its source.
+fn test_json_typed_keys() -> result<unit> {
+    trials(|n| {
+        let other = n ^ 1;
+        let wire = "{\"false\":" + int_text(n) + ",\"true\":" + int_text(other) + "}";
+        let direct: map<bool,int> = json.decode(wire)?;
+        let tree: map<bool,int> = json.from_value(json.parse(wire)?)?;
+        for values in [direct,tree] {
+            if map_len(values) != 2 || map_get(values,false) != some(n) || map_get(values,true) != some(other) {
+                return err("boolean object keys");
+            }
+        }
+        for key in ["", "f", "true!", "false0", "True", "null", "0"] {
+            let bad = "{\"" + key + "\":" + int_text(n) + "}";
+            if is_ok(json.decode::<map<bool,int>>(bad)) ||
+                is_ok(json.from_value::<map<bool,int>>(json.parse(bad)?)) { return err("boolean key " + key); }
+        }
+
+        let index = draw(n,1);
+        let numeric = "{\"" + int_text(index) + "\":" + int_text(n) + "}";
+        let by_text: map<int,int> = json.decode(numeric)?;
+        let by_tree: map<int,int> = json.from_value(json.parse(numeric)?)?;
+        if map_get(by_text,index) != some(n) || map_get(by_tree,index) != some(n) {
+            return err("unsigned integer object key");
+        }
+        let signed = "{\"-9223372036854775808\":" + int_text(n) + "}";
+        let by_bytes: map<i64,int> = json.decode_bytes(encoding.bytes(signed))?;
+        let converted: map<i64,int> = json.from_value(json.parse(signed)?)?;
+        for values in [by_bytes,converted] {
+            if map_get(values,-9223372036854775808i64) != some(n) { return err("signed key minimum"); }
+        }
+        for key in ["-0", "-1", "+1", "01", "1x", "1.0", "18446744073709551616"] {
+            let bad = "{\"" + key + "\":" + int_text(n) + "}";
+            if is_ok(json.decode::<map<int,int>>(bad)) ||
+                is_ok(json.from_value::<map<int,int>>(json.parse(bad)?)) { return err("integer key " + key); }
+        }
+        let escaped = "{\"\\u0031\":" + int_text(n) + "}";
+        let ready: map<int,int> = json.from_value(json.parse(escaped)?)?;
+        if is_ok(json.decode::<map<int,int>>(escaped)) || map_get(ready,1) != some(n) {
+            return err("escaped numeric key");
+        }
+        ok(())
+    })
+}
