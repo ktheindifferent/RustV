@@ -26,6 +26,18 @@ fn check_paths() -> result<unit> {
     if !text.starts_with(bad, "$.items[1].quantity: expected int") { return err(bad); }
     let fewer = json.remove_at(fixed, "/items/0")?;
     if json.decode_at::<text>(fewer, "/items/0/sku")? != "milk" { return err("remove"); }
+    let special = json.parse("{\"~1\":{\"/\":2.5},\"\":false}")?;
+    let field = json.pointer_text(["~1", "/"]);
+    let replaced = json.replace_at(special, field, json.parse("-1.25")?)?;
+    let n = json.decode_at::<f64>(replaced, "/~01/~1")?;
+    let reading = json.value(n)?;
+    if json.fixed(reading, 1)? != "-1.2" || !json.number_between(reading, reading, json.parse("0")?) {
+        return err("JSON number");
+    }
+    let without = json.remove_at(replaced, field)?;
+    if !is_err(json.decode_at::<f64>(without, field)) || json.decode_at::<bool>(without, "/")? {
+        return err("escaped field");
+    }
     let key = json.pointer_text(["a/b~", "0", ""]);
     if key != "/a~1b~0/0/" || json.pointer_parts(key)? != ["a/b~", "0", ""] { return err("escape"); }
     let encoded = json.parse("{\"a/b~\":[{\"\":false}]}")?;

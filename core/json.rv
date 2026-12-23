@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Numeric views and JSON Pointer syntax shared by native and compiled web programs.
+use std json;
+use std text;
+
+fn fixed(json.Value value, int places) -> result<text> {
+    let some(number) = json.real(value) else { return err("expected a JSON number"); };
+    text.fixed(number, places)
+}
+
+fn number_between(json.Value value, json.Value minimum, json.Value maximum) -> bool {
+    let some(number) = json.real(value) else { return false; };
+    let some(low) = json.real(minimum) else { return false; };
+    let some(high) = json.real(maximum) else { return false; };
+    low <= number && number <= high
+}
+
+// Escape slash and tilde once, without reinterpreting the output.
+fn pointer_text(list<text> parts) -> text {
+    let mut pointer = "";
+    for part in parts {
+        text_push_codepoint(pointer, 47);
+        for c in text.iter_codepoints(part) {
+            if c == 47 || c == 126 {
+                text_push_codepoint(pointer, 126);
+                text_push_codepoint(pointer, if c == 47 { 49 } else { 48 });
+            } else { text_push_codepoint(pointer, c); }
+        }
+    }
+    pointer
+}
+
+fn pointer_parts(text pointer) -> result<list<text>> {
+    let mut parts = list<text>();
+    let mut key = "";
+    let mut first = true;
+    let mut escape = false;
+    for c in text.iter_codepoints(pointer) {
+        if first {
+            if c != 47 { return err("JSON pointer must be empty or start with /"); }
+            first = false;
+        } else if escape {
+            if c == 48 { text_push_codepoint(key, 126); }
+            else if c == 49 { text_push_codepoint(key, 47); }
+            else { return err("JSON pointer escape must be ~0 or ~1"); }
+            escape = false;
+        } else if c == 126 { escape = true; }
+        else if c == 47 {
+            push(parts, key);
+            text_clear(key);
+        } else { text_push_codepoint(key, c); }
+    }
+    if escape { return err("JSON pointer escape must be ~0 or ~1"); }
+    // The empty pointer denotes the root. A lone slash denotes an empty key.
+    if !first { push(parts, key); }
+    ok(parts)
+}

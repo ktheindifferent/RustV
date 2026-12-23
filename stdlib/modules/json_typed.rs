@@ -98,46 +98,6 @@ pub async fn rv_decode_bytes<T: serde::de::DeserializeOwned>(
     decode_json(&bytes, "$")
 }
 
-pub async fn rv_pointer_text(parts: super::RvList<String>) -> String {
-    let mut pointer = String::new();
-    for part in parts.as_slice() {
-        pointer.push('/');
-        pointer.push_str(&part.replace('~', "~0").replace('/', "~1"));
-    }
-    pointer
-}
-
-fn pointer_parts(pointer: &str) -> Result<Vec<String>, String> {
-    if pointer.is_empty() {
-        return Ok(vec![]);
-    }
-    let tail = pointer
-        .strip_prefix('/')
-        .ok_or("JSON pointer must be empty or start with /")?;
-    tail.split('/')
-        .map(|part| {
-            let mut key = String::new();
-            let mut chars = part.chars();
-            while let Some(c) = chars.next() {
-                key.push(if c != '~' {
-                    c
-                } else {
-                    match chars.next() {
-                        Some('0') => '~',
-                        Some('1') => '/',
-                        _ => return Err("JSON pointer escape must be ~0 or ~1".into()),
-                    }
-                });
-            }
-            Ok(key)
-        })
-        .collect()
-}
-
-pub async fn rv_pointer_parts(pointer: String) -> Result<super::RvList<String>, String> {
-    pointer_parts(&pointer).map(super::RvList::new)
-}
-
 fn array_index(key: &str) -> Option<usize> {
     if key.starts_with('+') || (key.starts_with('0') && key.len() > 1) {
         return None;
@@ -169,7 +129,8 @@ pub async fn rv_decode_at<T: serde::de::DeserializeOwned>(
     value: Value,
     pointer: String,
 ) -> Result<T, String> {
-    let (item, path) = walk_json(&value, &pointer_parts(&pointer)?)?;
+    let parts = rv_pointer_parts(pointer).await?;
+    let (item, path) = walk_json(&value, parts.as_slice())?;
     serde_path_to_error::deserialize(item).map_err(|e| typed_error(&path, e))
 }
 
@@ -178,25 +139,25 @@ pub async fn rv_replace_at(
     pointer: String,
     replacement: Value,
 ) -> Result<Value, String> {
-    let parts = pointer_parts(&pointer)?;
-    walk_json(&value, &parts)?;
+    let parts = rv_pointer_parts(pointer.clone()).await?;
+    walk_json(&value, parts.as_slice())?;
     *value.pointer_mut(&pointer).ok_or("missing JSON value")? = replacement;
     Ok(value)
 }
 
 pub async fn rv_remove_at(mut value: Value, pointer: String) -> Result<Value, String> {
-    let mut parts = pointer_parts(&pointer)?;
-    walk_json(&value, &parts)?;
-    let last = parts.pop().ok_or("cannot remove the JSON root")?;
+    let parts = rv_pointer_parts(pointer.clone()).await?;
+    walk_json(&value, parts.as_slice())?;
+    let last = parts.as_slice().last().ok_or("cannot remove the JSON root")?;
     let (parent, _) = pointer
         .rsplit_once('/')
         .ok_or("expected a nonempty pointer")?;
     match value.pointer_mut(parent) {
         Some(Value::Object(fields)) => {
-            fields.remove(&last);
+            fields.remove(last);
         }
         Some(Value::Array(items)) => {
-            items.remove(array_index(&last).ok_or("expected an array index")?);
+            items.remove(array_index(last).ok_or("expected an array index")?);
         }
         _ => return Err("expected a JSON object or array".into()),
     }

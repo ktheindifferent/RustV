@@ -88,7 +88,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino binary buffer cli collections csv_file cuid devices disk docopt editing elf encoding fat firmware forms geo glob graph grid history html http ids io iter layout math matrix mqtt music navigation neural numeric object_id option parallel pcm pe random random_native ranges regex resample result seq source stats stats_table streams task tensor terminal test time toml tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino binary buffer cli collections csv_file cuid devices disk docopt editing elf encoding fat firmware forms geo glob graph grid history html http ids io iter json layout math matrix mqtt music navigation neural numeric object_id option parallel pcm pe random random_native ranges regex resample result seq source stats stats_table streams task tensor terminal test time toml tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -510,6 +510,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/io.rs build/io-stage2.rs
 	build/rustv2 emit-module core/iter.rv -o build/iter-stage2.rs
 	cmp build/iter.rs build/iter-stage2.rs
+	build/rustv2 emit-module core/json.rv -o build/json-stage2.rs
+	cmp build/json.rs build/json-stage2.rs
 	build/rustv2 emit-module core/matrix.rv -o build/matrix-stage2.rs
 	cmp build/matrix.rs build/matrix-stage2.rs
 	build/rustv2 emit-module core/fat.rv -o build/fat-stage2.rs

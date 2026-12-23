@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json;
+use std test;
+
+fn test_json_pointers() -> result<unit> {
+    test.equal(json.pointer_text(list<text>()), "");
+    test.equal(json.pointer_parts("")?, list<text>());
+    test.equal(json.pointer_parts("/")?, [""]);
+    test.equal(json.pointer_parts("//a~01/~1~0/")?, ["", "a~1", "/~", ""]);
+    test.equal(json.pointer_text(["~1", "𝄞/~", ""]), "/~01/𝄞~1~0/");
+    for bad in ["/~", "/~2", "/~~", "/~/", "/~🍵", "/a/~1~"] {
+        test.equal(json.pointer_parts(bad), err("JSON pointer escape must be ~0 or ~1"));
+    }
+    test.equal(json.pointer_parts("key"), err("JSON pointer must be empty or start with /"));
+    trials(|n| {
+        let keys = [sample_text(n), "~0/~1", "", sample_text(draw(n, 1)), int_text(n)];
+        let encoded = json.pointer_text(keys);
+        test.equal(json.pointer_parts(encoded)?, keys);
+        test.expect(is_err(json.pointer_parts(encoded + "~")), "accepted a trailing escape");
+        ok(())
+    })
+}
+
+fn test_json_numbers() -> result<unit> {
+    let low = json.parse("-1.25")?;
+    let high = json.parse("2")?;
+    let zero = json.parse("-0.0")?;
+    let other = json.parse("\"2\"")?;
+    test.equal(json.fixed(low, 1)?, "-1.2");
+    test.equal(json.fixed(zero, 20)?, "-0.00000000000000000000");
+    test.equal(json.fixed(high, 21), err("decimal precision exceeds 20"));
+    test.equal(json.fixed(other, MAX_INT), err("expected a JSON number"));
+    test.equal(json.number_between(low, low, high), true);
+    test.equal(json.number_between(high, low, high), true);
+    test.equal(json.number_between(zero, high, low), false);
+    test.equal(json.number_between(zero, low, high), true);
+    test.equal(json.number_between(other, low, high), false);
+    test.equal(json.number_between(zero, other, high), false);
+    test.equal(json.number_between(zero, low, other), false);
+    ok(())
+}

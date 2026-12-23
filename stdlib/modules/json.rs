@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #[cfg(feature = "full")]
 pub use super::json_snapshot::{rv_read_zstd, rv_store_zstd};
+#[allow(unused_parens, unused_braces)]
+mod values {
+    use crate as rustv_modules;
+    use rustv_std::{try_push_codepoint, RvList};
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/json.rs"));
+}
+pub use values::{rv_fixed, rv_number_between, rv_pointer_parts, rv_pointer_text};
+
 include!("json_typed.rs");
 include!("json_stream.rs");
 
@@ -27,17 +35,6 @@ pub async fn rv_value<T: serde::Serialize>(value: T) -> Result<Value, String> {
 }
 pub async fn rv_real(value: Value) -> Option<f64> {
     value.as_f64()
-}
-pub async fn rv_fixed(value: Value, places: u64) -> Result<String, String> {
-    let n = value.as_f64().ok_or("expected a JSON number")?;
-    if places > 20 {
-        return Err("decimal precision exceeds 20".into());
-    }
-    Ok(format!("{n:.precision$}", precision = places as usize))
-}
-pub async fn rv_number_between(value: Value, minimum: Value, maximum: Value) -> bool {
-    matches!((value.as_f64(), minimum.as_f64(), maximum.as_f64()),
-        (Some(n), Some(min), Some(max)) if n >= min && n <= max)
 }
 pub async fn rv_raw_array(text: String) -> Result<super::RvList<String>, String> {
     let items: Vec<Box<serde_json::value::RawValue>> =

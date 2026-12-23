@@ -104,6 +104,8 @@
 
 - [Staged file writes](docs/api/fs.md#fscreate_text), archives, new SQLite databases and Parquet output now check the original file identity before publication and cleanup. If another file takes its place, publication fails and leaves that replacement alone. Keep the staging directory stable during the final check and rename. Desktop sessions, document extraction and Git LFS use private temporary handles with RustV cleanup. Rust hosts that import `tempfile` directly should declare it in Cargo.
 
+- Native and compiled web programs use RustV for [JSON Pointer escaping and validation](docs/api/json.md#read-and-change-a-nested-value), [inclusive number checks and fixed-point output](docs/api/json.md#check-a-measurement). Reading, replacing and removing typed fields share one pointer parser.
+
 - [Regular expressions](docs/api/regex.md#use-captures-in-a-replacement) now share RustV literal escaping and capture syntax across text, byte buffers and streamed records. A stream parses the replacement once and resets the limit for each record.
 
 - Later compiler stages and the formatter use RustV to find quoted strings inside interpolation fields. An explicit stack keeps the existing nesting limit and preserves byte offsets for diagnostics, including fields with escaped quotes.
