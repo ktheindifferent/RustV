@@ -27,6 +27,8 @@ fn main() -> result<unit> {
 
 ### `raster.encode`
 
+QOI stores the RGBA channels losslessly. Decoding accepts RGB or RGBA input, checks each run against the image dimensions and requires a complete end marker.
+
 Write an image to an in-memory byte buffer using a format name such as `png`, `jpeg`, `bmp` or `webp`. Use PNG, QOI or [32-bit BMP](../sdl.md#keep-a-transparent-bitmap) for lossless alpha. All three work in the browser. JPEG drops alpha. Unsupported formats and codec failures return errors.
 
 ### `raster.decode`

@@ -51,6 +51,32 @@ mod host {
         Err("unknown image format 'svg'".into())
     }
 
+    pub(super) fn rv_canvas(
+        width: u64,
+        height: u64,
+        draw: impl Fn(Buffer) -> Result<(), String>,
+    ) -> Result<Image, String> {
+        rv_dimensions(width, height)?;
+        let mut data = vec![0; (width * height * 4) as usize];
+        draw(Buffer::new(&mut data))?;
+        Image::from_rgba(width, height, &data)
+    }
+
+    pub(super) fn rv_encode_pixels(
+        source: Image,
+        capacity: u64,
+        write: impl Fn(View, Buffer) -> Result<u64, String>,
+    ) -> Result<Arc<[u8]>, String> {
+        rv_shape(source.clone())?;
+        let (_, _, data) = source.rgba_pixels();
+        let mut bytes = vec![0; capacity as usize];
+        let len = write(View::Read(&data), Buffer::new(&mut bytes))?;
+        if len > capacity {
+            return Err("image encoder exceeded the output buffer".into());
+        }
+        Ok(Arc::from(&bytes[..len as usize]))
+    }
+
     pub(super) fn rv_scratch(count: u64, apply: impl Fn(super::transforms::native::F32Buffer)) {
         let mut temp = vec![0.0; count as usize];
         apply(super::transforms::native::F32Buffer::new(&mut temp));

@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Quite OK Image (QOI). All arithmetic on color deltas wraps at 8 bits.
+use native;
+
+fn _qoi_slot(int pixel) -> int {
+    (3 * (pixel >> 24) + 5 * ((pixel >> 16) & 255) +
+        7 * ((pixel >> 8) & 255) + 11 * (pixel & 255)) & 63
+}
+
+fn _qoi_delta(int prior, int r, int g, int b) -> int {
+    let red = ((prior >> 24) + r) & 255;
+    let green = ((prior >> 16) + g) & 255;
+    let blue = ((prior >> 8) + b) & 255;
+    (red << 24) | (green << 16) | (blue << 8) | (prior & 255)
+}
+
+fn _qoi_pixels(native.View data, native.Buffer out, int count, bool opaque) -> result<unit> {
+    let size = native.length(data);
+    let mut slots = array[0; 64];
+    let mut pixel = 255;
+    let mut cursor = 14;
+    let mut used = 0;
+    while used < count {
+        if cursor >= size { return err("truncated QOI image"); }
+        let tag = native.u8(data, cursor);
+        cursor = cursor + 1;
+        let mut repeat = 1;
+        if tag == 255 {
+            if size - cursor < 4 { return err("truncated QOI RGBA sample"); }
+            pixel = _word(native.u32(data, cursor));
+            cursor = cursor + 4;
+        } else if tag == 254 {
+            if size - cursor < 3 { return err("truncated QOI RGB sample"); }
+            pixel = (native.u8(data, cursor) << 24) | (native.u8(data, cursor + 1) << 16) |
+                (native.u8(data, cursor + 2) << 8) | (pixel & 255);
+            cursor = cursor + 3;
+        } else if tag < 64 {
+            pixel = slots[tag];
+        } else if tag < 128 {
+            pixel = _qoi_delta(pixel, ((tag >> 4) & 3) + 254, ((tag >> 2) & 3) + 254, (tag & 3) + 254);
+        } else if tag < 192 {
+            if cursor >= size { return err("truncated QOI luma sample"); }
+            let extra = native.u8(data, cursor);
+            cursor = cursor + 1;
+            let green = (tag & 63) + 224;
+            pixel = _qoi_delta(pixel, green + (extra >> 4) - 8, green, green + (extra & 15) - 8);
+        } else {
+            repeat = (tag & 63) + 1;
+            if repeat > count - used { return err("QOI run exceeds image dimensions"); }
+        }
+        slots[_qoi_slot(pixel)] = pixel;
+        let rgba = if opaque { pixel | 255 } else { pixel };
+        native.fill_u32(out, 4 * used, repeat, _word(rgba));
+        used = used + repeat;
+    }
+    if size - cursor < 8 || !native.equal(native.slice(data, cursor, 8), hex"0000000000000001") {
+        return err("invalid QOI end marker");
+    }
+    ok(())
+}
+
+fn _read_qoi(native.View data) -> result<image> {
+    if native.length(data) < 14 || !native.equal(native.slice(data, 0, 4), b"qoif") {
+        return err("invalid QOI header");
+    }
+    let w = _word(native.u32(data, 4));
+    let h = _word(native.u32(data, 8));
+    let channels = native.u8(data, 12);
+    if (channels != 3 && channels != 4) || native.u8(data, 13) > 1 {
+        return err("invalid QOI channel count or color space");
+    }
+    dimensions(w, h)?;
+    let count = w * h;
+    let size = native.length(data);
+    if size < 22 + (count + 61) / 62 { return err("truncated QOI image"); }
+    canvas(w, h, |out| { _qoi_pixels(data, out, count, channels == 3) })
+}
+
+// Try the small per-channel differences first, then the wider green
+// delta with red and blue expressed relative to green.
+fn _qoi_change(native.Buffer out, int at, int pixel, int old) -> int {
+    if (pixel & 255) != (old & 255) {
+        native.put_u8(out, at, 255);
+        native.put_u32(out, at + 1, _word(pixel));
+        return 5;
+    }
+    let dr = ((pixel >> 24) + 256 - (old >> 24)) & 255;
+    let dg = ((pixel >> 16) + 65536 - (old >> 16)) & 255;
+    let db = ((pixel >> 8) + 16777216 - (old >> 8)) & 255;
+    let r = (dr + 2) & 255;
+    let g = (dg + 2) & 255;
+    let b = (db + 2) & 255;
+    if (r | g | b) < 4 {
+        native.put_u8(out, at, 64 | (r << 4) | (g << 2) | b);
+        return 1;
+    }
+    let green = (dg + 32) & 255;
+    let red = (dr + 264 - dg) & 255;
+    let blue = (db + 264 - dg) & 255;
+    if green < 64 && (red | blue) < 16 {
+        native.put_u8(out, at, 128 | green);
+        native.put_u8(out, at + 1, (red << 4) | blue);
+        return 2;
+    }
+    native.put_u8(out, at, 254);
+    native.put_u8(out, at + 1, pixel >> 24);
+    native.put_u8(out, at + 2, (pixel >> 16) & 255);
+    native.put_u8(out, at + 3, (pixel >> 8) & 255);
+    4
+}
+
+fn _write_qoi(image source) -> result<bytes> {
+    let (w, h) = shape(source)?;
+    encode_pixels(source, 22 + w * h * 5, |data, out| {
+        native.copy(out, 0, b"qoif", 0, 4);
+        native.put_u32(out, 4, _word(w));
+        native.put_u32(out, 8, _word(h));
+        native.put_u8(out, 12, 4);
+        native.put_u8(out, 13, 0);
+        let mut slots = array[0; 64];
+        let mut prior = 255;
+        let mut at = 14;
+        let mut run = 0;
+        let mut indexed = false;
+        for i in 0..(w * h) {
+            let pixel = _word(native.u32(data, i * 4));
+            if pixel == prior {
+                run = run + 1;
+                if run == 62 || i + 1 == w * h {
+                    native.put_u8(out, at, 191 + run);
+                    at = at + 1;
+                    run = 0;
+                }
+                continue;
+            }
+            if run > 0 {
+                let tag = if run == 1 && indexed { _qoi_slot(prior) } else { 191 + run };
+                native.put_u8(out, at, tag);
+                at = at + 1;
+                run = 0;
+            }
+            let slot = _qoi_slot(pixel);
+            if slots[slot] == pixel {
+                native.put_u8(out, at, slot);
+                at = at + 1;
+            } else {
+                at = at + _qoi_change(out, at, pixel, prior);
+                slots[slot] = pixel;
+            }
+            prior = pixel;
+            indexed = true;
+        }
+        native.copy(out, at, hex"0000000000000001", 0, 8);
+        ok(at + 8)
+    })
+}

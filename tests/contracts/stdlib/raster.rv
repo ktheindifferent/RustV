@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std raster;
+use std bytes;
 use std math;
 use std test;
 
@@ -122,6 +123,33 @@ fn test_raster_formats() -> result<unit> {
         test.equal(image_bytes(raster.decode_as(encoded,format)?),pixels);
         let asset = if n & 1 == 0 { b"" } else { b"<broken" };
         test.expect(is_err(raster.decode_svg(asset)), "bad SVG");
+        ok(())
+    })
+}
+
+fn test_raster_qoi() -> result<unit> {
+    // One black pixel, followed by two red pixels and the end marker.
+    let rgb = hex"716f696600000003000000010300c0feff0000c00000000000000001";
+    test.equal(image_bytes(raster.decode(rgb)?),hex"000000ffff0000ffff0000ff");
+    let black = image_from_pixels(1,1,[0x000000ff])?;
+    test.equal(raster.encode(black,"qoi")?,hex"716f696600000001000000010400c00000000000000001");
+    for bad in [hex"716f6966",hex"716f6966ffffffff000000010400c00000000000000001",
+                hex"716f696600000001000000010400c10000000000000001",
+                hex"716f696600000001000000010400c00000000000000000",
+                hex"716f696600000001000000010200c00000000000000001"] {
+        test.expect(is_err(raster.decode(bad)), "invalid QOI");
+    }
+    trials(|n| {
+        let color = draw(n,0) & 0xffffffff;
+        let count = 1 + n % 127;
+        let mut pixels = [color;count];
+        push(pixels, color ^ 0x01010100);
+        push(pixels, color ^ 0x06070900);
+        push(pixels, color);
+        let image = image_from_pixels(count+3,1,pixels)?;
+        let encoded = raster.encode(image,"qoi")?;
+        test.equal(image_bytes(raster.decode(encoded)?),image_bytes(image));
+        test.expect(is_err(raster.decode(encoded[..bytes.len(encoded)-1])), "missing QOI marker");
         ok(())
     })
 }
