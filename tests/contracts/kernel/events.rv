@@ -74,3 +74,149 @@ export fn test_kernel_event_routing(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// Numeric categories come from SDL 3.4.14's SDL_EventCategory table.
+// Each row begins at a public event code and ends before an unassigned
+// code. Route bits mark the members with the common windowID offset.
+fn check_event_group(int start, native.View categories, int windows) -> bool {
+    let count = native.length(categories);
+    for i in 0..count {
+        let kind = start+i;
+        let route = if start == 0x700 { 2 } else { (windows >> i) & 1 };
+        if sdl_event_category(kind) != native.u8(categories, i) ||
+            sdl_event_window(kind) != route { return false; }
+    }
+    return sdl_event_category(start-1) == 0 && sdl_event_window(start-1) == 4 &&
+        sdl_event_category(start+count) == 0 && sdl_event_window(start+count) == 4;
+}
+
+export fn test_kernel_event_groups(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    // Quit and lifecycle, displays, windows, keyboards and mice.
+    if !check_event_group(0x100, hex"1b0101010101010101", 0) ||
+        !check_event_group(0x151, hex"0202020202020202", 0) ||
+        !check_event_group(0x202, hex"03030303030303030303030303030303030303030303030303", 0x1ffffff) ||
+        !check_event_group(0x300, hex"0505060801040407", 0x8f) ||
+        !check_event_group(0x400, hex"0a0b0b0c0909", 0x0f) {
+        return violation(report, b"display, window, mouse or keyboard event layout");
+    }
+    // Joysticks, gamepads, fingers, clipboard and file drops.
+    if !check_event_group(0x600, hex"0e0f1011110d0d120d", 0) ||
+        !check_event_group(0x650, hex"141515131313161616171313", 0) ||
+        !check_event_group(0x700, hex"1d1d1d1d", 0) ||
+        !check_event_group(0x900, hex"24", 0) ||
+        !check_event_group(0x1000, hex"2323232323", 31) {
+        return violation(report, b"device, finger, clipboard or drop event layout");
+    }
+    // Audio, sensors, pens, cameras and renderers.
+    if !check_event_group(0x1100, hex"181818", 0) ||
+        !check_event_group(0x1200, hex"1a", 0) ||
+        !check_event_group(0x1300, hex"1e1e1f1f21212022", 255) ||
+        !check_event_group(0x1400, hex"19191919", 0) ||
+        !check_event_group(0x2000, hex"252525", 7) {
+        return violation(report, b"audio, sensor, pen, camera or renderer event layout");
+    }
+    for kind in 0x70f..0x714 {
+        let expected = if kind == 0x70f || kind == 0x713 { 4 } else { 3 };
+        if sdl_event_category(kind) != 0 || sdl_event_window(kind) != expected {
+            return violation(report, b"pinch events have a window but no category");
+        }
+    }
+    let user = 0x8000 + n % 32768;
+    let outside = 0x10000 | n;
+    if sdl_event_category(user) != 28 || sdl_event_window(user) != 1 ||
+        sdl_event_category(0x7fff) != 0 || sdl_event_category(0x8000) != 28 ||
+        sdl_event_category(0xffff) != 28 || sdl_event_category(0x10000) != 0 ||
+        sdl_event_category(outside) != 0 || sdl_event_window(outside) != 4 {
+        return violation(report, b"user event range was truncated");
+    }
+    return 0;
+}
+
+export fn test_kernel_poll_boundaries(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let pending = _draw(n, 0);
+    let skipped = n % 65536;
+    for mode in 0..8 {
+        let buffered = (mode & 1) != 0;
+        let take = (mode & 2) != 0;
+        let poll = (mode & 4) != 0;
+        let query = SdlEventQuery(0x7f00, 0x7f00, buffered, take, poll);
+        let cut = buffered && take;
+        let next = if poll && !cut && skipped != 65535 { skipped+1 } else { skipped };
+        let sample = sdl_event_read(query, 0x7f00, pending, skipped);
+        let near = sdl_event_read(query, 0x7f00, skipped+1, skipped);
+        let far = sdl_event_read(query, 0x7f00, skipped+2, skipped);
+        let outside = sdl_event_read(query, 0x7eff, pending, skipped);
+        if sample.write != buffered || sample.cut != cut || sample.skipped != next ||
+            sample.count != (poll && pending <= skipped+1) || near.count != poll || far.count ||
+            outside.count || outside.write || outside.cut || outside.skipped != skipped {
+            return violation(report, b"count, peek or take at a poll boundary");
+        }
+    }
+    for i in 0..12 {
+        let kind = 0x650+i;
+        let mask = sdl_event_bit(kind).mask;
+        let bits = n & 0xffffffff;
+        let change = sdl_event_toggle(kind, bits | mask, true);
+        let expected = match i {
+            0 { 29 } 1 { 29 } 2 { 29 } 3 { 32 } 4 { 64 } 10 { 256 } _ { 0 }
+        };
+        let again = sdl_event_toggle(kind, change.bits, true);
+        if change.sources != expected || !change.changed || change.flush || change.drag ||
+            change.bits != (bits & ~mask) || again.changed || again.sources != 0 {
+            return violation(report, b"gamepad dependency or unrelated event bit");
+        }
+    }
+    return 0;
+}
+
+fn event_state(int flags) -> SdlWindowState {
+    return SdlWindowState(flags, 1, 2, 5, 7, 10, 14, 6, false, 0, false, false);
+}
+
+fn window_pair(int enter, int leave, int flag, int base) -> bool {
+    let chosen = base | flag;
+    let first = sdl_window_change(event_state(base), enter, 0, 0);
+    let duplicate = sdl_window_change(event_state(chosen), enter, 0, 0);
+    let clear = sdl_window_change(event_state(chosen), leave, 0, 0);
+    let again = sdl_window_change(event_state(base), leave, 0, 0);
+    // Exposing an already visible window still requests a repaint.
+    return first.flags == chosen && first.dispatch &&
+        duplicate.flags == chosen && !duplicate.dispatch &&
+        clear.flags == base && clear.dispatch &&
+        again.flags == base && again.dispatch == (leave == 0x204);
+}
+
+export fn test_kernel_window_flags(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    // Keep arbitrary bits outside the flags changed by these events.
+    let base = n & ~0x6cd;
+    if !window_pair(0x203, 0x202, 8, base) || !window_pair(0x209, 0x20b, 64, base) ||
+        !window_pair(0x20a, 0x20b, 128, base) || !window_pair(0x20c, 0x20d, 1024, base) ||
+        !window_pair(0x20e, 0x20f, 512, base) || !window_pair(0x216, 0x204, 4, base) ||
+        !window_pair(0x217, 0x218, 1, base) {
+        return violation(report, b"paired flag update, preservation or duplicate dispatch");
+    }
+    let low = event_state(base | 64);
+    let high = event_state(base | 128);
+    if sdl_window_change(high, 0x209, 0, 0).flags != (base | 64) ||
+        sdl_window_change(low, 0x20a, 0, 0).flags != (base | 128) ||
+        sdl_window_change(event_state(base | 72), 0x202, 0, 0).flags != base ||
+        sdl_window_change(low, 0x202, 0, 0).flags != (base | 64) {
+        return violation(report, b"mutually exclusive sizes or visibility");
+    }
+    let pending = n % 2 == 1;
+    let flags = _draw(n, 2);
+    let tiled = n % 3 == 0;
+    let state = SdlWindowState(n, 1, 2, 5, 7, 10, 14, 6, pending, flags, tiled, false);
+    let move = sdl_window_change(state, 0x205, 1, 2);
+    let same = sdl_window_change(state, 0x207, 10, 14);
+    let next = sdl_window_change(state, 0x207, 10, 15);
+    if move.dispatch || move.windowed != (n % 2 == 0) || move.floating != (!tiled && (n & 129) == 0) ||
+        move.clear_display != (!pending && flags % 2 == 0) || !same.pixels || same.dispatch ||
+        !next.dispatch || !next.replace || !next.pixels || next.size || next.refresh {
+        return violation(report, b"saved dimensions, pending move or pixel change");
+    }
+    return 0;
+}

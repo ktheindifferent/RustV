@@ -118,3 +118,297 @@ export fn test_kernel_pad_samples(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// The index in each SDL 3.4.14 mapping table is the public numeric ID.
+// Vary ASCII case, isolate the requested slice and try a prefix sign.
+// A sign can select a direction on an axis. It is part of a button name.
+fn check_pad_names(native.View words, int group, int count, int seed, native.Buffer work) -> bool {
+    let size = native.length(words);
+    let mut index = 0;
+    let mut start = 0;
+    for end in 0..size+1 {
+        if end < size && native.u8(words, end) != 32 { continue; }
+        let length = end-start;
+        if length == 0 || length > 20 { return false; }
+        let bits = _draw(seed, index);
+        let id = math.i64_from_bits(index);
+        let expected = if group == 2 { -1i64 } else { id };
+        native.put_u8(work, 0, if (bits & 1) != 0 { 43 } else { 45 });
+        for j in 0..length {
+            let ch = native.u8(words, start+j);
+            let upper = ch >= 97 && ch <= 122 && ((bits >> (j+1)) & 1) != 0;
+            native.put_u8(work, j+1, if upper { ch-32 } else { ch });
+        }
+        native.put_u8(work, length+1, 0);
+        let v = native.view(work);
+        let word = native.slice(v, 1, length);
+        if sdl_pad_name(word, group) != id ||
+            sdl_pad_name(native.slice(v, 0, length+1), group) != expected ||
+            sdl_pad_name(native.slice(v, 1, length+1), group) != -1i64 ||
+            sdl_pad_name(word, 3) != -1i64 { return false; }
+        start = end+1;
+        index += 1;
+    }
+    return index == count;
+}
+
+export fn test_kernel_pad_names(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let devices = b"unknown standard xbox360 xboxone ps3 ps4 ps5 switchpro joyconleft joyconright joyconpair gamecube";
+    let axes = b"leftx lefty rightx righty lefttrigger righttrigger";
+    let buttons = b"a b x y back guide start leftstick rightstick leftshoulder rightshoulder dpup dpdown dpleft dpright misc1 paddle1 paddle2 paddle3 paddle4 touchpad misc2 misc3 misc4 misc5 misc6";
+    if !check_pad_names(devices, 0, 12, n, work) || !check_pad_names(axes, 1, 6, n, work) ||
+        !check_pad_names(buttons, 2, 26, n, work) || !guard(work, 22) ||
+        sdl_pad_name(b"", 0) != -1i64 || sdl_pad_name(b"-", 1) != -1i64 ||
+        sdl_pad_name(b"+-leftx", 1) != -1i64 || sdl_pad_name(data, ~0) != -1i64 {
+        return violation(report, b"gamepad names, signs or buffer boundaries");
+    }
+    let styles = hex"010101010404040303030302";
+    for i in 0..12 {
+        if sdl_pad_style(math.i64_from_bits(i)) != math.i64_from_bits(native.u8(styles, i)) {
+            return violation(report, b"gamepad face style");
+        }
+    }
+    if sdl_pad_face(b"abxy") != 1i64 || sdl_pad_face(b"axby") != 2i64 ||
+        sdl_pad_face(b"bayx") != 3i64 || sdl_pad_face(b"sony") != 4i64 ||
+        sdl_pad_face(b"SONY") != 0i64 || sdl_pad_style(-1i64) != 1i64 {
+        return violation(report, b"face style spelling or fallback");
+    }
+    let labels = hex"01020304010302040201040305060708";
+    for i in 0..16 {
+        let style = math.i64_from_bits(i/4+1);
+        let button = math.i64_from_bits(i%4);
+        let label = math.i64_from_bits(native.u8(labels, i));
+        if sdl_pad_label(style, button) != label ||
+            (style != 4i64 && sdl_pad_remap(button, style == 2i64, style == 3i64) != label-1i64) ||
+            sdl_pad_label(style, -1i64) != 0i64 || sdl_pad_label(5i64, button) != 0i64 ||
+            sdl_pad_remap(4i64, true, false) != 4i64 {
+            return violation(report, b"physical face button mapping");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_mapping_limits(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let name = native.region(out, 0, 21);
+    let source = native.region(out, 32, 129);
+    let start = n % 16;
+    let mapping = native.view(work);
+    // A leading offset, a full-width control, a full-width binding
+    // and a following entry. The parser must leave both NULs in range.
+    native.fill_u8(work, 0, start, 44);
+    native.fill_u8(work, start, 20, 109);
+    native.put_u8(work, start+20, 58);
+    native.fill_u8(work, start+21, 129, 110);
+    native.put_u8(work, start+149, 44);
+    native.copy(work, start+150, b"a:b0", 0, 4);
+    let stream = native.slice(mapping, 0, start+154);
+    let block = sdl_pad_entry(stream, start, name, source);
+    if block.issue != 0 || block.next != start+150 ||
+        !native.equal(native.slice(native.view(name), 0, 20), native.slice(mapping, start, 20)) ||
+        !native.equal(native.slice(native.view(source), 0, 128), native.slice(mapping, start+21, 128)) ||
+        native.u8(native.view(name), 20) != 0 || native.u8(native.view(source), 128) != 0 {
+        return violation(report, b"mapping input or output at the exact limits");
+    }
+    let last = sdl_pad_entry(stream, block.next, name, source);
+    if last.issue != 0 || last.next != start+154 ||
+        !native.equal(native.slice(native.view(name), 0, 2), b"a\0") ||
+        !native.equal(native.slice(native.view(source), 0, 3), b"b0\0") ||
+        native.u8(native.view(source), 127) != 0 {
+        return violation(report, b"mapping continuation or stale source bytes");
+    }
+    native.put_u8(work, start+149, 110);
+    let too_long = sdl_pad_entry(stream, start, name, source);
+    native.put_u8(work, start+20, 109);
+    let too_wide = sdl_pad_entry(stream, start, name, source);
+    if too_long.issue != 2 || too_wide.issue != 1 ||
+        too_long.next != start+154 || too_wide.next != start+154 ||
+        !guard(native.region(out, 0, 32), 21) || !guard(out, 161) || !guard(work, start+154) {
+        return violation(report, b"oversize mapping, exit offset or surrounding bytes");
+    }
+    return 0;
+}
+
+export fn test_kernel_pad_binding_limits(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let sample = math.i64_from_bits(n & 65535) - 32768i64;
+    let pressed = sdl_pad_binding(0i64, -1i64, 0, b"b2147483647");
+    let right = sdl_pad_binding(2i64, -1i64, 43, b"+a4");
+    let left = sdl_pad_binding(2i64, -1i64, 45, b"-a4");
+    let trigger = sdl_pad_binding(5i64, -1i64, 45, b"b0");
+    if pressed.kind != 1i64 || pressed.index != 2147483647i64 ||
+        sdl_pad_value(pressed, 1i64, false) != 32767i64 ||
+        sdl_pad_value(pressed, 0i64, true) != -32768i64 ||
+        sdl_pad_value(pressed, 0i64, false) != 0i64 ||
+        sdl_pad_value(trigger, 0i64, true) != 0i64 || trigger.last != 32767i64 ||
+        sdl_pad_value(right, sample, true) != (if sample > 0i64 { sample } else { 0i64 }) ||
+        sdl_pad_value(left, sample, false) != (if sample < 0i64 { sample } else { 0i64 }) {
+        return violation(report, b"button release, trigger or signed half-axis");
+    }
+    let regular = sdl_pad_binding(-1i64, 25i64, 0, b"a0");
+    let reversed = sdl_pad_binding(-1i64, 25i64, 0, b"a0~");
+    if sdl_pad_value(regular, sample, true) != (if sample >= -1i64 { 1i64 } else { 0i64 }) ||
+        sdl_pad_value(reversed, sample, true) != (if sample <= 0i64 { 1i64 } else { 0i64 }) ||
+        sdl_pad_value(regular, -2i64, false) != 0i64 || sdl_pad_value(regular, -1i64, false) != 1i64 ||
+        sdl_pad_value(reversed, 0i64, false) != 1i64 || sdl_pad_value(reversed, 1i64, false) != 0i64 {
+        return violation(report, b"axis button threshold and reversal");
+    }
+    let no_target = sdl_pad_binding(6i64, 26i64, 0, b"b0");
+    let bad_input = SdlPadBinding(2i64, 0i64, -32769i64, 2i64, 1i64, 0i64, 0i64, 0i64);
+    let bad_output = SdlPadBinding(1i64, 0i64, 0i64, 0i64, 2i64, 0i64, 0i64, 32768i64);
+    if no_target.kind != 0i64 || sdl_pad_value(no_target, 1i64, true) != 0i64 ||
+        sdl_pad_binding(-1i64, 0i64, 0, b"h2.2147483648").kind != 0i64 ||
+        sdl_pad_value(bad_input, 1i64, false) != 0i64 ||
+        sdl_pad_value(bad_output, 1i64, true) != 0i64 {
+        return violation(report, b"invalid physical or logical control range");
+    }
+    // Two complete hat rows and a partial one. Only a changed bit
+    // activates a hat when processing physical events.
+    native.fill_u8(out, 0, 95, 0);
+    for i in 0..3 {
+        native.put_i32(out, i*32, 3i64);
+        native.put_i32(out, i*32+4, 2i64);
+        native.put_i32(out, i*32+8, math.i64_from_bits(1 << i));
+        native.put_i32(out, i*32+16, 1i64);
+    }
+    let rows = native.slice(native.view(out), 0, 95);
+    let before = math.i64_from_bits(n % 16);
+    let after = math.i64_from_bits(_draw(n, 0) % 16);
+    let mask = before ^ after;
+    let expected = if (mask & 1i64) != 0i64 { 0 } else if (mask & 2i64) != 0i64 { 1 } else { 2 };
+    if sdl_pad_find(rows, 0, true, 3i64, 2i64, after, before) != expected ||
+        sdl_pad_find(rows, 0, true, 3i64, 2i64, 4i64, 0i64) != 2 ||
+        sdl_pad_find(rows, 0, true, 3i64, 0i64, after, before) != 2 ||
+        sdl_pad_find(rows, 1, false, 1i64, 0i64, after, before) != 1 ||
+        sdl_pad_sample(rows, 2, 4i64, true) != 0i64 || !guard(out, 95) {
+        return violation(report, b"hat bit transition or incomplete row");
+    }
+    return 0;
+}
+
+// SDL 3.4.14's default ANSI map. Bit i marks a scancode whose public
+// keycode carries the scancode flag. Delete and printable keys do not.
+fn check_key_layout(int code, int mods, bool apple) -> int {
+    let encoded = hex"00000000000000feffefffffefffffff630000fe1f00ffffffffff3fff000000feffffff07";
+    if code == 76 { return 127; }
+    if code >= 57 {
+        if code/8 < native.length(encoded) && ((native.u8(encoded, code/8) >> (code%8)) & 1) != 0 {
+            return 0x40000000 + code;
+        }
+        return 0;
+    }
+    if code < 4 || (mods & 0x4000) != 0 { return 0; }
+    let shift = (mods & 3) != 0;
+    if code < 30 {
+        let caps = (mods & 0x2000) != 0;
+        let upper = if apple { caps || shift } else { caps != shift };
+        return code - 4 + (if upper { 65 } else { 97 });
+    }
+    let normal = hex"313233343536373839300d1b0809202d3d5b5d5c233b27602c2e2f";
+    let shifted = hex"21402324255e262a28290d1b0809205f2b7b7d7c233a227e3c3e3f";
+    return native.u8(if shift { shifted } else { normal }, code-30);
+}
+
+export fn test_kernel_key_layout(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let mods = n & 0xffff;
+    let apple = (n & 0x10000) != 0;
+    for code in 0..512 {
+        let expected = check_key_layout(code, mods, apple);
+        let key = sdl_key_default(code, mods, apple);
+        if key != expected { return violation(report, b"ANSI symbol, reserved code or modifier"); }
+        let back = sdl_key_reverse(key);
+        // Hash can also be Shift+3, but the plain position wins.
+        let position = if key == 0 { 0 } else if key == 35 { 50 } else { code };
+        let required = if check_key_layout(position, 0, false) == key { 0 } else { 3 };
+        if back.code != position || back.modifiers != required ||
+            sdl_key_default(back.code, back.modifiers, false) != key {
+            return violation(report, b"reverse scancode or preferred modifier");
+        }
+    }
+    let special = hex"002b0065e3e7006500";
+    for i in 0..native.length(special) {
+        let back = sdl_key_reverse(0x20000000 + i);
+        if back.code != native.u8(special, i) || back.modifiers != 0 {
+            return violation(report, b"extended key or unknown mapping");
+        }
+    }
+    if sdl_key_reverse(1).code != 0 || sdl_key_reverse(0x1f642).code != 0 ||
+        sdl_key_default(512, mods, apple) != 0 || sdl_key_default(~0, mods, apple) != 0 {
+        return violation(report, b"unsupported key or scancode");
+    }
+    return 0;
+}
+
+export fn test_kernel_numpad(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    // Entries changed by SDL_ConvertNumpadKeycode, in USB position order.
+    let codes = hex"5455565758595a5b5c5d5e5f60616263678586b6b7b8b9babbbcbdbebfc0c1c4c5c6c7cbcccdcecfd7";
+    let typed = hex"2f2a2d2b0d313233343536373839302e3d2c3d28297b7d0908616263646566253c3e263a23204021b1";
+    let navigation = hex"4d514e509c4f4a524b49";
+    let mut i = 0;
+    for code in 0..512 {
+        let key = 0x40000000 + code;
+        let mut on = key;
+        let mut off = key;
+        if i < native.length(codes) && code == native.u8(codes, i) {
+            on = native.u8(typed, i);
+            off = if i >= 5 && i < 15 { 0x40000000 + native.u8(navigation, i-5) }
+                else if i == 15 { 127 } else { on };
+            i += 1;
+        }
+        if sdl_key_numpad(key, true) != on || sdl_key_numpad(key, false) != off {
+            return violation(report, b"keypad translation or unrelated key changed");
+        }
+    }
+    if i != native.length(typed) || sdl_key_numpad(~0, true) != ~0 ||
+        sdl_key_numpad(n & 0x1fffffff, false) != (n & 0x1fffffff) {
+        return violation(report, b"keypad table length or custom key");
+    }
+    return 0;
+}
+
+export fn test_kernel_key_modifiers(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let mods = n & 0xffff;
+    let mask = 0x40000000;
+    let bits = hex"0600080a0701090b";
+    for i in 0..8 {
+        let key = mask + 224 + i;
+        let bit = 1 << native.u8(bits, i);
+        let down = sdl_key_state(mods, key, true);
+        if down != (mods | bit) || sdl_key_state(down, key, true) != down ||
+            sdl_key_state(down, key, false) != (mods & ~bit) {
+            return violation(report, b"side-specific modifier press, repeat or release");
+        }
+    }
+    let locks = hex"533947";
+    for i in 0..3 {
+        let key = mask + native.u8(locks, i);
+        let bit = if i == 2 { 0x8000 } else { 0x1000 << i };
+        let down = sdl_key_state(mods, key, true);
+        if down != (mods ^ bit) || sdl_key_state(down, key, false) != down ||
+            sdl_key_state(down, key, true) != mods {
+            return violation(report, b"Num, Caps or Scroll lock toggling");
+        }
+    }
+    if sdl_key_state(mods, mask + 257, true) != (mods | 0x4000) ||
+        sdl_key_state(mods, mask + 257, false) != (mods & 0xbfff) ||
+        sdl_key_state(mods, mask + 232, true) != mods || sdl_key_state(mods, 0, false) != mods {
+        return violation(report, b"Mode key or unrelated modifiers");
+    }
+    // All levels, Caps and Alt force the maximum 11 lookup attempts.
+    let exact = native.region(out, 0, 22);
+    let order = hex"63072004600360002003200000044003400000030000";
+    if sdl_key_candidates(exact, 0xffff) != 11 || !guard(out, 22) {
+        return violation(report, b"modifier candidate capacity");
+    }
+    for i in 0..11 {
+        let expected = native.u8(order, 2*i)*256 + native.u8(order, 2*i+1);
+        if native.u16(native.view(out), 2*i) != expected {
+            return violation(report, b"modifier fallback priority");
+        }
+    }
+    return 0;
+}

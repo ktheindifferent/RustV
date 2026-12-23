@@ -585,6 +585,13 @@ Return zero on success or the byte count from `violation` on failure.
 scalar IDs. Keep the 4,120-byte capacity test on the larger slice in
 `tests/contracts/kernel_host.rs` so the over-limit region is representable.
 Run `python3 tools/contracts.py kernel.serial kernel.serial_editor --stage 2 --seed 91288 --cases 1024`.
+Run `python3 tools/contracts.py kernel.events kernel.controls --stage 2 --seed 82795 --cases 1024`.
+On SDL upgrades compare the category bytes with `SDL_GetEventCategory`
+in `src/events/SDL_categories.c`. Check the scancode bitmap and keypad
+rows against `SDL_GetDefaultKeyFromScancode` and `SDL_ConvertNumpadKeycode`
+in the pinned SDL sources. Reverse lookup prefers the plain hash key to
+Shift+3. In `stdlib/sdl/src/gamepad.rv` the fallback for a scaled value
+outside the validated endpoints remains unobserved.
 Run `python3 tools/contracts.py kernel.channels kernel.samples --stage 2 --seed 317582 --cases 1024`.
 `tests/contracts/kernel/channels.rv` records which speaker pairs should
 connect independently of the conversion code. It derives gain from

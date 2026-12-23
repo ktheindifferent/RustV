@@ -493,6 +493,15 @@ packing separately. Other cases cover byte-order aliases, float arrays,
 palette changes, invalid widths, short buffers and unaligned writes.
 Run `python3 tools/contracts.py kernel.masks kernel.formats kernel.frames --stage 2 --seed 7844581 --cases 1024`.
 
+The [event tests](../tests/contracts/kernel/events.rv) check the categories
+of all 106 standard SDL event codes, adjacent gaps, user events, polling
+and window state changes. The [control tests](../tests/contracts/kernel/controls.rv)
+cover all 512 scancode positions, keypad translation, modifier lookup
+order and all 44 gamepad names. They exercise bindings at the 20-byte and
+128-byte field limits, signed axis endpoints, button releases and
+partially written rows. Run
+`python3 tools/contracts.py kernel.events kernel.controls --stage 2 --seed 82795 --cases 1024`.
+
 The [serial editor model](../tests/contracts/kernel/serial_editor.rv)
 keeps one stack of characters on each side of the cursor. Each input
 selects 48 edits, including Unicode insertion, movement and deletion.
