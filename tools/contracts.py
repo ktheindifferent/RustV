@@ -808,15 +808,15 @@ def execute(report, args, measurement, root=ROOT):
                     success = False
                 if not args.json:
                     print("Compiler lines {hit}/{lines}, branches {taken}/{branches}".format(**coverage))
+                    if "trial_taken" in coverage:
+                        print("During input trials {trial_lines}/{lines} lines, "
+                              "{trial_taken}/{branches} outcomes".format(**coverage))
                     if coverage["missed"] and args.strict:
                         print("No compiler line hit:", ", ".join(coverage["missed"]))
             for s in batch:
                 for case in s.get("properties", ()):
                     row = s["results"].get(case)
                     if row and row["passed"] and not row.get("inputs"):
-                    if "trial_taken" in coverage:
-                        print("During input trials {trial_lines}/{lines} lines, "
-                              "{trial_taken}/{branches} outcomes".format(**coverage))
                         row.update(passed=False, trial=None, detail=f"No input trials for {case}")
                         s["passed"] = False
                 success &= s["passed"]

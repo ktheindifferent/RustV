@@ -305,7 +305,8 @@ With `RUSTV_CONTRACT_PROBES=1`, the driver also summarizes trial
 outcomes in LCOV block and arm order. Each example-only outcome must
 have a positive LCOV count and a matching source line. Its absence is
 meaningful only with the per-file trial totals. Keep those totals and
-locations optional in saved reports. Run
+locations optional in saved reports. The console reports the trial totals
+beside the compiler totals, before checking the case results. Run
 `python3 tools/contracts.py compiler --cases 1 --measure-stdlib`
 to compare fixed and generated coverage, then `python3 tests/test_lab.py --browser`
 for both report formats.
