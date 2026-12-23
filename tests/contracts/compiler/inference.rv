@@ -14,6 +14,18 @@ fn test_compiler_projection_bounds() -> result<unit> {
     test.equal(projected_type(TypeTerm(TypeKind::Map, 1, 2), parts, Projection::IterValue(7, 9)), 12);
     test.equal(projected_type(TypeTerm(TypeKind::Text, 0, 0), [], Projection::IterValue(7, 9)), 9);
     trials(|n| {
+        let start = draw(n,0) % 5;
+        let width = 1 + draw(n,1) % 12;
+        let items = [for i in 0..start + width + 1 { 1 + i + n % 1024 }];
+        let group = TypeTerm(TypeKind::Tuple, start, width);
+        for slot in [0, n % width, width - 1, width, width + 1, n, MAX_INT] {
+            // A valid item follows the tuple. It belongs to another
+            // term, so a projected index must respect the arity too.
+            let expected = if slot < width { items[start + slot] } else { 0 };
+            test.equal(projected_type(group, items, Projection::Tuple(slot)), expected);
+        }
+        let shortened = items[..start + width - 1];
+        test.equal(projected_type(group, shortened, Projection::Tuple(0)), 0);
         let tuple = TypeTerm(TypeKind::Tuple, 1, 3);
         test.equal(projected_type(tuple, parts, Projection::Tuple(n)), if n < 3 { parts[1 + n] } else { 0 });
         test.equal(projected_type(callable, parts, Projection::Input(n)), if n < 2 { parts[1 + n] } else { 0 });

@@ -577,7 +577,11 @@ against a shorter one and a default scanner that fails to advance. Keep
 complete spans and stop at a bad callback. In `compiler/formats.rv`,
 convert the digit before adding it and saturate on overflow, even for a
 limit of `~0`. The ordinary formatting limits remain 1024 and 20.
-Run `python3 tools/contracts.py compiler.cursors compiler.literals --stage 2`.
+Run `python3 tools/contracts.py compiler.cursors compiler.inference compiler.literals --stage 2 --seed 1477271 --from-draw 0 --cases 128`.
+Generate positions at both sides of the last valid operator start, tuple
+slots inside the arity and decimal tokens beginning with zero. Uniform
+64-bit draws alone missed three outcomes in `operator_end`,
+`projected_type` and `float_candidate` for this seed.
 
 The graph contracts in `tests/contracts/compiler/graphs.rv` compare
 invalidation and cycle detection against a transitive closure on small

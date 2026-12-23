@@ -20,8 +20,18 @@ fn test_scanner_stale_byte_positions() -> result<unit> {
             test.equal(interpolation_end(input, start), none());
         }
         test.equal(comment_span(b"/", 0).kind, 3);
-        test.equal(operator_end(61, 61, n), if n > MAX_INT - 2 { n } else { n + 2 });
-        test.equal(operator_end(33, 33, n), if n == MAX_INT { n } else { n + 1 });
+        // The scanner leaves >= split so > can end a generic annotation.
+        // Test the last representable end and the first overflowing one
+        // even when a draw is far from the end of the index space.
+        let pairs = [b"==", b"!=", b"<=", b"+=", b"-=", b"*=", b"/=", b"%=", b"&&", b"||"];
+        let singles = [b">=", b"<<", b">>", b"!!", b"&=", b"|=", b"<>"];
+        for (op, width) in [(pairs[n % list_len(pairs)], 2), (singles[n % list_len(singles)], 1)] {
+            let last = MAX_INT - width;
+            for pos in [n, last - 1, last, last + 1, MAX_INT] {
+                let end = operator_end(op[0], op[1], pos);
+                test.equal(end, if pos > last { pos } else { pos + width });
+            }
+        }
         ok(())
     })
 }

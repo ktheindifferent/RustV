@@ -576,7 +576,10 @@ python3 tools/contracts.py language.conditions --stage 2 --replay 767
 The [operator checks](../tests/contracts/compiler/operators.rv) predict the
 parentheses and checked operations for generated token sequences by recursively
 splitting at the weakest operator. The [literal checks](../tests/contracts/compiler/literals.rv)
-also vary interpolation fields, padding and alignment.
+also vary interpolation fields, padding and alignment. Generated cases
+include zero-padded decimals, operator cursors at the largest valid
+offset and tuple indices just past the last field, even when you skip
+the 22 fixed inputs.
 
 The [program test](../tests/contracts/language/programs.rv) builds and runs
 48 expressions with three to eight operands using the selected compiler and
