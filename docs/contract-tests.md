@@ -342,6 +342,15 @@ RustV slice function. The runner compiles the selected tests with
 storage and reports the failing input. The tests need no display, audio
 device or firmware.
 
+The [serial editor model](../tests/contracts/kernel/serial_editor.rv)
+keeps one stack of characters on each side of the cursor. Each input
+selects 48 edits, including Unicode insertion, movement and deletion.
+The model compares the exact text and byte cursor after every key.
+An unfinished key or character must leave the visible text unchanged.
+The capacity tests check both buffer limits, a multibyte character with
+one byte too little room and recovery after cancellation. Run
+`python3 tools/contracts.py kernel.serial kernel.serial_editor --stage 2 --seed 91288 --cases 1024`.
+
 The [bit-field tests](../tests/contracts/kernel/fields.rv) check each
 changed bit and both neighboring ranges. The [frame tests](../tests/contracts/kernel/frames.rv)
 compare an exact workspace with a buffer one byte too short. The

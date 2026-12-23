@@ -460,6 +460,10 @@ body and exclude adapters, the random generator and test fixtures.
 `tests/contracts/kernel_host.rs` gives each input fresh storage. Export
 `test_kernel_*` for byte slices or `test_kernel_typed_*` for typed arrays.
 Return zero on success or the byte count from `violation` on failure.
+`kernel.serial_editor` compares `core/native_input.rv` with two stacks of
+scalar IDs. Keep the 4,120-byte capacity test on the larger slice in
+`tests/contracts/kernel_host.rs` so the over-limit region is representable.
+Run `python3 tools/contracts.py kernel.serial kernel.serial_editor --stage 2 --seed 91288 --cases 1024`.
 Run `python3 tools/contracts.py kernel --stage 2 --cases 256` after ABI
 changes. `make check-contracts CONTRACT_FLAGS=--require-all` also fails on
 helpers, compiler lines or branch outcomes missed by input trials. Keep the native
