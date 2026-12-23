@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A closed grammar of byte-range matches. Only the type checker sees
+// these programs. Each input generates a complete, replayable file.
+use std env;
+use std fs;
+use std json;
+use std process;
+use std test;
+use std text;
+
+json struct MatchSpan(int start, int end, int line, int column);
+json struct MatchIssue(text severity, text message, MatchSpan location);
+json struct MatchReport(text format, bool ok, list<MatchIssue> diagnostics);
+
+struct MatchSource(text before, text token, text after, text issue);
+
+fn match_fragment(int n, int index, int kind) -> MatchSource {
+    let split = 2 + draw(n, 1) % 252;
+    let pivot = int_text(split) + "u8";
+    let low = int_text(split - 1) + "u8";
+    let high = int_text(split + 1) + "u8";
+    // Multibyte characters before the match distinguish a byte offset
+    // from a column. The following line exercises recovery after an error.
+    let head = "fn sample" + int_text(index) + "(u8 x) -> int { let label = \"雪🍐\"; match x { ";
+    let first = "0u8.." + pivot + " { 1 } ";
+    let second = pivot + "..=255u8 { 2 } ";
+    let complete = head + first + second;
+    match kind {
+        0 { MatchSource(complete, "", "} }\n", "") }
+        1 { MatchSource(head + first + high + "..=255u8 { 2 } ", "}", " }\n", "integer match has a gap") }
+        2 { MatchSource(complete + low + "..=", pivot, " { 3 } } }\n", "duplicate or unreachable match arm") }
+        3 { MatchSource(head + pivot + "..", pivot, " { 1 } _ { 2 } } }\n", "empty integer range pattern") }
+        4 {
+            // A guarded arm cannot close a gap, even if its guard is true.
+            MatchSource(head + first + pivot + "..=255u8 if true { 2 } ", "}", " }\n", "integer match has a gap")
+        }
+        _ {
+            // Overlap is valid when the second arm also covers new values.
+            MatchSource(head + first + low + "..=255u8 { 2 } ", "", "} }\n", "")
+        }
+    }
+}
+
+fn test_language_match_diagnostics() -> result<unit> {
+    let driver = option_ok_or(env.get("RUSTV_CONTRACT_DRIVER"), "use tools/contracts.py language.diagnostics")?;
+    let folder = fs.temporary()?;
+    let file = fs.join(folder.path, "patterns.rv");
+    trials(|n| {
+        let count = if n % 8 == 1 { 10 } else if n % 8 == 2 { 8 } else { 1 + draw(n, 0) % 12 };
+        let mut source = "";
+        let mut pieces = list<MatchSource>();
+        for i in 0..count {
+            let seed = draw(n, i + 1);
+            let kind = match n % 8 {
+                0 { if i % 2 == 0 { 0 } else { 5 } }
+                1 | 2 { 1 + seed % 4 }
+                _ { seed % 6 }
+            };
+            let part = match_fragment(seed, i, kind);
+            push(pieces, part);
+            source += part.before + part.token + part.after;
+        }
+        test.expect(text.byte_len(source) < 4096, "match source size");
+        fs.replace_text(file, source)?;
+        let run = process.capture_command(path(driver), ["check", "--fast", "--lib", "--json", path_text(file)?])?;
+        if run.stderr != "" || text.byte_len(run.stdout) > 65536 {
+            return err("unexpected checker output: " + run.stderr);
+        }
+        let report = json.decode::<MatchReport>(run.stdout)?;
+        test.equal(report.format, "rustv-check-v1");
+        test.equal(report.ok, run.success);
+        let mut offset = 0;
+        let mut issue = 0;
+        for i, piece in pieces {
+            offset += text.byte_len(piece.before);
+            // bootstrap/recovery.rs reparses at most seven times after
+            // the first issue. Later errors must not escape this limit.
+            if piece.issue != "" && issue < 8 {
+                let item = option_ok_or(list_get(report.diagnostics, issue), "missing match error")?;
+                issue += 1;
+                let at = item.location;
+                test.equal(item.severity, "error");
+                test.expect(text.starts_with(item.message, piece.issue), item.message);
+                test.equal(at.line, i + 1);
+                test.equal(at.column, text.char_count(piece.before) + 1);
+                test.equal(at.start, offset);
+                test.equal(at.end, offset + text.byte_len(piece.token));
+            }
+            offset += text.byte_len(piece.token) + text.byte_len(piece.after);
+        }
+        test.equal(offset, text.byte_len(source));
+        test.equal(list_len(report.diagnostics), issue);
+        test.equal(report.ok, issue == 0);
+        ok(())
+    })
+}

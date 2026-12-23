@@ -387,8 +387,8 @@ def run_batch(suites, args, measurement=None, root=ROOT):
     command.extend(root / suite["source"] for suite in suites)
     env = dict(os.environ, RUSTV_SEED=str(args.seed), RUSTV_CASES=str(args.cases),
                RUSTV_TRIAL_TRACE="1")
-    if any(suite["name"] == "language.programs" for suite in suites):
-        # Use the same compiler and SDK for the generated expression program.
+    if any(suite["name"] in ("language.programs", "language.diagnostics") for suite in suites):
+        # Use the selected compiler and SDK for every generated program.
         env["RUSTV_CONTRACT_DRIVER"] = str(driver.resolve())
     env.pop("RUSTV_REPLAY", None)
     env.pop("RUSTV_CONTRACT_PROBES", None)

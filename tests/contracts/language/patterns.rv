@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std task;
+use std test;
+
+enum PatternInput { Pair(option<int>, option<int>), Absent }
+
+fn pattern_mark(task.Slot<list<int>> trace, int code) {
+    let state = task.slot_read(trace);
+    let mut recorded = option_unwrap_or(state.value, list<int>());
+    push(recorded, code);
+    test.expect(task.slot_publish(trace, state.revision, recorded), "unexpected trace conflict");
+}
+
+fn pattern_input(task.Slot<list<int>> trace, PatternInput input) -> PatternInput {
+    pattern_mark(trace, 99);
+    input
+}
+
+fn pattern_accept(task.Slot<list<int>> trace, int value, int limit) -> bool {
+    pattern_mark(trace, value);
+    value > limit
+}
+
+fn test_language_guard_retries() -> result<unit> {
+    trials(|n| {
+        let a = n % 32;
+        let b = draw(n, 1) % 32;
+        let limit = draw(n, 2) % 32;
+        for (left, right) in [(some(a), some(b)), (some(0), some(31)), (some(a), some(a)),
+                              (none(), some(b)), (some(a), none()), (none(), none())] {
+            let input = if n % 2 == 0 && is_none(left) && is_none(right) { PatternInput::Absent }
+                else { PatternInput::Pair(left, right) };
+            // Each matching alternative gets a fresh binding and a guard
+            // attempt. Even equal values can cause two observable attempts.
+            let mut expected = none::<int>();
+            let mut history = [99];
+            for member in [left, right] {
+                if let some(value) = member {
+                    push(history, value);
+                    if value > limit {
+                        expected = some(value);
+                        break;
+                    }
+                }
+            }
+            let trace: task.Slot<list<int>> = task.slot();
+            let answer = match pattern_input(trace, input) {
+                PatternInput::Pair(some(x), _) | PatternInput::Pair(_, some(x))
+                    if pattern_accept(trace, x, limit) { some(x) }
+                _ { none() }
+            };
+            test.equal(answer, expected);
+            test.equal(task.slot_read(trace).value, some(history));
+            let mut second = none::<int>();
+            match pattern_input(trace, input) {
+                PatternInput::Pair(some(x), _) | PatternInput::Pair(_, some(x))
+                    if pattern_accept(trace, x, limit) { second = some(x); }
+                _ {}
+            }
+            test.equal(second, expected);
+            let mut both = history;
+            for step in history { push(both, step); }
+            test.equal(task.slot_read(trace).value, some(both));
+        }
+        ok(())
+    })
+}
+
+struct PatternPacket(text label, list<option<int>> data);
+
+fn test_language_nested_rest_snapshots() -> result<unit> {
+    trials(|n| {
+        let name = sample_text(n);
+        let count = n % 16;
+        let mut data = list<option<int>>();
+        for i in 0..count {
+            let item = draw(n, i);
+            if item % 4 == 0 { push(data, none()); }
+            else { push(data, some(item % 12)); }
+        }
+        let original = data;
+        let packet = some(PatternPacket(name, data));
+        let mut wanted = list<int>();
+        for element in data {
+            if let some(value) = element {
+                if value >= 2 && value < 9 { push(wanted, value); }
+            }
+        }
+        let mut captured = list<int>();
+        for let some(2..9 as value) in data { push(captured, value); }
+        test.equal(captured, wanted);
+        let expected = count >= 2 && is_some(data[0]) && is_some(data[count - 1]);
+        match packet {
+            some(PatternPacket::{data: [some(first), ..middle, some(last)] as all, ..} as saved) {
+                test.expect(expected, "matched missing endpoint");
+                data[0] = none();
+                list_truncate(data, 0);
+                test.equal((saved.label, saved.data), (name, original));
+                test.equal(all, original);
+                test.equal(middle, original[1..count - 1]);
+                test.equal((some(first), some(last)), (original[0], original[count - 1]));
+            }
+            _ { test.expect(!expected, "skipped present endpoints"); }
+        }
+        ok(())
+    })
+}
+
+fn pattern_band(i64 value) -> int {
+    match value {
+        -9223372036854775808i64..-128i64 { 0 }
+        -128i64..=127i64 { 1 }
+        128i64..=255i64 { 2 }
+        256i64..=9223372036854775807i64 { 3 }
+    }
+}
+
+fn test_language_signed_pattern_domain() -> result<unit> {
+    trials(|n| {
+        let a = option_ok_or(to_i64(n >> 1), "half width")?;
+        let near = option_ok_or(to_i64(n & 511), "low bits")?;
+        for value in [a, -1i64 - a, near, -near] {
+            let band = if is_some(to_i8(value)) { 1 }
+                else if is_some(to_u8(value)) { 2 }
+                else if value < 0i64 { 0 } else { 3 };
+            test.equal(pattern_band(value), band);
+        }
+        ok(())
+    })
+}

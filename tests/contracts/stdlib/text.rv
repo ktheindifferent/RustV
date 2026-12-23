@@ -265,6 +265,17 @@ fn test_text_decimal_input() -> result<unit> {
         test.equal(t.parse_f64(field), none());
     }
     trials(|n| {
+        // Exact midpoints above 1. A final nonzero digit changes which
+        // adjacent float is nearer, even after a long run of zeros.
+        let sign = if n % 2 == 0 { "" } else { "-" };
+        let extra = (n >> 1) & 1;
+        let tail = t.repeat("0", draw(n, 1) % 32) + if extra == 0 { "" } else { "1" };
+        let single = sign + "1.000000059604644775390625" + tail;
+        let double = sign + "1.00000000000000011102230246251565404236316680908203125" + tail;
+        let a = option_ok_or(t.parse_f32(single), "binary32 midpoint")?;
+        let b = option_ok_or(t.parse_f64(double), "binary64 midpoint")?;
+        test.equal(math.bits(a), ((n & 1) << 31) | (0x3f800000 + extra));
+        test.equal(math.bits64(b), ((n & 1) << 63) | (0x3ff0000000000000 + extra));
         let whole = n % 1000000;
         let value = int_text(whole) + "e-2";
         test.equal(t.parse_f32(value), some(math.from_int(whole) / 100.0));
@@ -295,6 +306,16 @@ fn test_text_decimal_output() -> result<unit> {
         test.equal(t.fixed(value, 2), err("expected a finite number"));
     }
     trials(|bits| {
+        // Powers through 10^22 are exact in binary64. Include the large
+        // exactly representable integers even with a single random draw.
+        let places = 22 - bits % 8;
+        let negative_sign = bits % 3 == 1;
+        let mut power = if negative_sign { -1f64 } else { 1f64 };
+        for _ in 0..places { power *= 10f64; }
+        let magnitude = "1" + t.repeat("0", places);
+        let expected = if negative_sign { "-" + magnitude } else { magnitude };
+        test.equal(t.decimal(power), expected);
+        test.equal(t.parse_f64(expected), some(power));
         let single = math.from_bits(bits & 0xffffffff);
         if math.finite(single) {
             let copy = option_ok_or(t.parse_f32(t.decimal32(single)), "missing single round trip")?;

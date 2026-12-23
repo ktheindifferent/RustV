@@ -121,7 +121,9 @@ saturating results. They include division by zero, the smallest signed
 integer divided by −1 and shifts either side of the word width. The
 [decimal checks](../tests/contracts/stdlib/text.rv) compare the full
 formatted string for known inputs and check the bit pattern after
-parsing a generated finite number. Run both with
+parsing a generated finite number. They vary the sign and the digits
+after an exact midpoint between adjacent floats. Integer powers of ten
+exercise the exact decimal conversion even with `--cases 1`. Run both with
 `python3 tools/contracts.py stdlib.math stdlib.text --seed 738126 --cases 2048`.
 
 The [disk](../tests/contracts/stdlib/disk.rv) and
@@ -338,6 +340,26 @@ one precedence level at a time. The test compares both the value and the
 sequence of operand calls, so a duplicated, skipped or reordered call fails
 even if the final number is correct. Replaying an input selects the same
 expression and operands.
+
+## Check pattern matching and diagnostics
+
+```sh
+python3 tools/contracts.py language.patterns language.diagnostics --stage 2 --cases 192
+python3 tools/contracts.py language.diagnostics --stage 2 --replay 1
+```
+
+The [pattern cases](../tests/contracts/language/patterns.rv) record guard
+calls in order and compare the selected value with a left-to-right search.
+They also check list captures after mutation and compare signed ranges
+with checked integer conversions.
+
+Each [diagnostic input](../tests/contracts/language/diagnostics.rv)
+generates one small file for `check --fast --lib --json`. The checker
+must accept complete byte ranges and distinguish gaps, empty ranges
+and unreachable arms. The test checks the message, line, Unicode column
+and UTF-8 byte span. Replay input `1` creates ten independent errors
+and expects recovery to stop at eight. The generated files stay in a
+temporary directory and are never executed.
 
 ## Compare numeric literals across compiler stages
 

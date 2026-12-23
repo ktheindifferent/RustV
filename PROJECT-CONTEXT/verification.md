@@ -336,6 +336,17 @@ cleanup observable across `defer`, `?`, loop exits and default arguments.
 captures and early termination. Run `python3 tools/contracts.py language`
 on each stage when changing evaluation order.
 
+`language.patterns` checks guard retries, signed domains and snapshots
+of nested rest captures. `language.diagnostics` and `language.programs`
+use the runner's selected driver. Keep each diagnostic file a function of
+one input so the recovery limit is reproducible. The first error and
+seven reparses in `bootstrap/recovery.rs` bound the returned spans.
+Reproduce with `python3 tools/contracts.py language.diagnostics --replay 1`.
+For the exact decimal path run
+`python3 tools/contracts.py stdlib.text --measure-stdlib --cases 1 --seed 18446744073709551615`.
+Powers through 10^22 are exact in binary64 and exercise
+`core/decimal_shortest.rv/_prefix` even with that small sample.
+
 Use `make check-contracts` for the stage 2 gate and offline report, or
 `make test-lab` for interactive selection. [Test Lab](../tools/test_lab/main.rv)
 reads the catalog at startup. Its RustV server validates an explicit
