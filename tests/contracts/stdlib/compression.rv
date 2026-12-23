@@ -132,3 +132,88 @@ fn test_zip_layout_and_names() -> result<unit> {
         ok(())
     })
 }
+
+// Walk both sets of records independently. Wrap each raw DEFLATE stream
+// in a gzip envelope so the decoder checks its recorded CRC and size.
+fn test_zip_member_offsets() -> result<unit> {
+    trials(|n| {
+        let count = 2+n%4;
+        let names = [for j in 0..count { encoding.bytes("dir/🌱"+int_text(j)) }];
+        let bodies = [for j in 0..count { sample_bytes(draw(n,j),draw(n,j+5)%129) }];
+        let files = [for j in 0..count { zip_writer.entry("dir/🌱"+int_text(j),bodies[j]) }];
+        let archive = await_rust(zip_writer.create(files,4096))?;
+        let length = bytes.len(archive);
+        test.expect(length >= 22 && length <= 4096,"archive length");
+        let end = length-22;
+        test.equal(archive[end..end+8],hex"504b050600000000");
+        test.equal(encoding.read_uint_le(archive,end+8,2),some(count));
+        test.equal(encoding.read_uint_le(archive,end+10,2),some(count));
+        let directory = option_ok_or(encoding.read_uint_le(archive,end+16,4),"directory position")?;
+        test.expect(directory < end,"directory outside archive");
+        test.equal(encoding.read_uint_le(archive,end+12,4),some(end-directory));
+        let mut index = directory;
+        let mut local = 0;
+        for j in 0..count {
+            let name = names[j];
+            let data = bodies[j];
+            let size = bytes.len(name);
+            test.expect(index <= end && 46+size <= end-index,"central record extent");
+            test.expect(local <= directory && 30+size <= directory-local,"local record extent");
+            test.equal(archive[index..index+6],hex"504b01021403");
+            test.equal(encoding.read_uint_le(archive,index+42,4),some(local));
+            test.equal(archive[local..local+4],hex"504b0304");
+            test.equal(archive[local+4..local+30],archive[index+6..index+32]);
+            test.equal(archive[local+4..local+14],hex"14000008080000002100");
+            test.equal(encoding.read_uint_le(archive,local+14,4),some(hash.crc32(data)));
+            let packed = option_ok_or(encoding.read_uint_le(archive,local+18,4),"member size")?;
+            test.equal(encoding.read_uint_le(archive,local+22,4),some(bytes.len(data)));
+            test.equal(encoding.read_uint_le(archive,local+26,2),some(size));
+            test.equal(archive[local+28..local+30],hex"0000");
+            test.equal(archive[index+46..index+46+size],name);
+            let start = local+30+size;
+            test.equal(archive[local+30..start],name);
+            test.expect(packed <= directory-start,"body overlaps directory");
+            let wrapped = bytes.join([hex"1f8b0800000000000003",archive[start..start+packed],
+                archive[local+14..local+18],archive[local+22..local+26]],b"");
+            test.equal(await_rust(gzip.decompress(wrapped,bytes.len(data)))?,data);
+            index += 46+size;
+            local = start+packed;
+        }
+        test.equal((local,index),(directory,end));
+        test.equal(await_rust(zip_writer.create(files,length))?,archive);
+        test.expect(is_err(await_rust(zip_writer.create(files,length-1))),"final record exceeds budget");
+        ok(())
+    })
+}
+
+fn test_zip_input_limits() -> result<unit> {
+    trials(|n| {
+        let leaf = int_text(n);
+        let rejected = ["", "/", "/name", "x/", "/a/b", ".", "..", "a/..", "../b",
+            "a//b", "a/./b", "a/../b", "C:x", "a\\b", "a\0b", "\u{1f}", "\u{7f}", "\u{80}", "\u{9f}"];
+        let name = rejected[n%list_len(rejected)];
+        let part = zip_writer.entry("a/"+leaf,b"x");
+        let bad = zip_writer.entry(name,b"");
+        test.expect(is_err(await_rust(zip_writer.create([part,bad],4096))),"unsafe member name");
+        test.expect(is_err(await_rust(zip_writer.create([part,part],4096))),"repeated name");
+        let tiny = zip_writer.entry("x",b"");
+        test.expect(is_err(await_rust(zip_writer.create([tiny],97))),"directory cannot fit");
+        test.expect(is_err(await_rust(zip_writer.create([],21))),"empty archive cannot fit");
+        // A compressible file fits the output budget even at the input
+        // cutoff. Count the UTF-8 bytes in its name as part of the input.
+        let path = "d/.../..tail/\u{a0}é"+leaf;
+        let data = encoding.bytes(text.repeat("A",256+n%128));
+        let file = zip_writer.entry(path,data);
+        let limit = text.byte_len(path)+bytes.len(data);
+        let zip = await_rust(zip_writer.create([file],limit))?;
+        test.expect(bytes.len(zip) < limit,"expected compression");
+        test.expect(is_err(await_rust(zip_writer.create([file],limit-1))),"input exceeds budget");
+        if n == 0 {
+            let full = text.repeat("雪",21845);
+            let exact = await_rust(zip_writer.create([zip_writer.entry(full,b"")],140000))?;
+            test.equal(encoding.read_uint_le(exact,26,2),some(65535));
+            test.expect(is_err(await_rust(zip_writer.create([zip_writer.entry(full+"x",b"")],140000))),"name exceeds 16 bits");
+        }
+        ok(())
+    })
+}

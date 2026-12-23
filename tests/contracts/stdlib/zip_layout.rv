@@ -2,6 +2,7 @@
 use std bytes;
 use std encoding;
 use std test;
+use std text;
 
 fn test_zip_record_thresholds() -> result<unit> {
     test.equal(zip_field(0x1234,2)?,hex"3412");
@@ -37,6 +38,127 @@ fn test_zip_record_thresholds() -> result<unit> {
                 test.equal(encoding.read_uint_le(data,64,8),some(offset+size));
             } else { test.equal(bytes.len(data),22); }
             test.equal(data[bytes.len(data)-22..bytes.len(data)-18],hex"504b0506");
+        }
+        ok(())
+    })
+}
+
+fn test_zip_field_widths() -> result<unit> {
+    trials(|n| {
+        for width in [0,1,2,3,4,5,6,7,8,9,MAX_INT] {
+            let field = zip_field(n,width);
+            if width == 0 || width > 8 {
+                test.expect(is_err(field),"invalid field width");
+                continue;
+            }
+            let limit = MAX_INT >> (8*(8-width));
+            test.equal(is_ok(field),n <= limit);
+            let packed = zip_field(n&limit,width)?;
+            test.equal(bytes.len(packed),width);
+            for j in 0..width { test.equal(packed[j],(n>>(8*j))&255); }
+            if width < 8 { test.expect(is_err(zip_field(limit+1,width)),"overflow by one"); }
+        }
+        ok(())
+    })
+}
+
+// Check offsets against the ZIP record layout. The local header has
+// no offset field, even for an entry far beyond the first 4 GiB.
+fn test_zip_local_and_central() -> result<unit> {
+    trials(|n| {
+        let cuts = [0,1,0xfffffffe,0xffffffff,0x100000000,MAX_INT,n,draw(n,0)];
+        let size = cuts[n%8];
+        let stored = cuts[draw(n,1)%8];
+        let offset = cuts[draw(n,2)%8];
+        let wide = size >= 0xffffffff || stored >= 0xffffffff;
+        let mode = (draw(n,3)&1) == 1;
+        let method = draw(n,4)&65535;
+        let check = draw(n,5)&0xffffffff;
+        let name = if n == 0 { encoding.bytes(text.repeat("雪",21845)) }
+            else { encoding.bytes("nested/é-"+int_text(n)) };
+        let entry = ZipEntry(name,method,check,stored,size,offset,mode);
+        test.equal(zip_large(entry),wide);
+        let length = bytes.len(name);
+        for central in [false,true] {
+            let data = zip_header(entry,central)?;
+            let start = if central { 46 } else { 30 };
+            let base = if central { 6 } else { 4 };
+            let far = central && offset >= 0xffffffff;
+            let extra = if wide { if far { 28 } else { 20 } } else if far { 12 } else { 0 };
+            let version = if extra == 0 { 20 } else { 45 };
+            let tail = start+length;
+            test.equal(bytes.len(data),tail+extra);
+            if central {
+                test.equal(data[..4],hex"504b0102");
+                test.equal(encoding.read_uint_le(data,4,2),some(0x0300+version));
+                test.equal(data[32..38],hex"000000000000");
+                test.equal(data[38..42],if mode { hex"0000ed81" } else { hex"0000a481" });
+                test.equal(encoding.read_uint_le(data,42,4),some(if far { 0xffffffff } else { offset }));
+            } else { test.equal(data[..4],hex"504b0304"); }
+            test.equal(encoding.read_uint_le(data,base,2),some(version));
+            test.equal(data[base+2..base+4],hex"0008");
+            test.equal(encoding.read_uint_le(data,base+4,2),some(method));
+            test.equal(data[base+6..base+10],hex"00002100");
+            test.equal(encoding.read_uint_le(data,base+10,4),some(check));
+            test.equal(encoding.read_uint_le(data,base+14,4),some(if wide { 0xffffffff } else { stored }));
+            test.equal(encoding.read_uint_le(data,base+18,4),some(if wide { 0xffffffff } else { size }));
+            test.equal(encoding.read_uint_le(data,base+22,2),some(length));
+            test.equal(encoding.read_uint_le(data,base+24,2),some(extra));
+            test.equal(data[start..tail],name);
+            if extra > 0 {
+                test.equal(data[tail..tail+2],hex"0100");
+                test.equal(encoding.read_uint_le(data,tail+2,2),some(extra-4));
+                if wide {
+                    test.equal(encoding.read_uint_le(data,tail+4,8),some(size));
+                    test.equal(encoding.read_uint_le(data,tail+12,8),some(stored));
+                }
+                if far { test.equal(encoding.read_uint_le(data,tail+extra-8,8),some(offset)); }
+            }
+            test.expect(is_err(zip_header(ZipEntry(name,65536+method,check,stored,size,offset,mode),central)),"method overflow");
+            test.expect(is_err(zip_header(ZipEntry(name,method,0x100000000+check,stored,size,offset,mode),central)),"checksum overflow");
+            if n == 0 {
+                let over = bytes.join([name,b"x"],b"");
+                test.expect(is_err(zip_header(ZipEntry(over,0,0,0,0,0,false),central)),"name overflow");
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_zip_end_fields() -> result<unit> {
+    trials(|n| {
+        let count = [0,65534,65535,65536,MAX_INT,n][n%6];
+        let length = [0,1,0xfffffffe,0xffffffff,0x100000000,MAX_INT,n][draw(n,1)%7];
+        let offset = if (n&1) == 0 { MAX_INT-length } else { draw(n,2)&0xffffffff };
+        for force in [false,true] {
+            let record = zip_directory(count,length,offset,force);
+            if offset > MAX_INT-length {
+                test.expect(is_err(record),"directory end wraps");
+                continue;
+            }
+            let data = record?;
+            let wide = force || count >= 65535 || length >= 0xffffffff || offset >= 0xffffffff;
+            let start = if wide { 76 } else { 0 };
+            test.equal(bytes.len(data),start+22);
+            if wide {
+                test.equal(data[..16],hex"504b06062c000000000000002d032d00");
+                test.equal(data[16..24],hex"0000000000000000");
+                test.equal(encoding.read_uint_le(data,24,8),some(count));
+                test.equal(encoding.read_uint_le(data,32,8),some(count));
+                test.equal(encoding.read_uint_le(data,40,8),some(length));
+                test.equal(encoding.read_uint_le(data,48,8),some(offset));
+                test.equal(data[56..64],hex"504b060700000000");
+                test.equal(encoding.read_uint_le(data,64,8),some(offset+length));
+                test.equal(data[72..76],hex"01000000");
+            }
+            test.equal(data[start..start+8],hex"504b050600000000");
+            let files = if count > 65535 { 65535 } else { count };
+            test.equal(encoding.read_uint_le(data,start+8,2),some(files));
+            test.equal(encoding.read_uint_le(data,start+10,2),some(files));
+            test.equal(encoding.read_uint_le(data,start+12,4),some(if length > 0xffffffff { 0xffffffff } else { length }));
+            test.equal(encoding.read_uint_le(data,start+16,4),some(if offset > 0xffffffff { 0xffffffff } else { offset }));
+            test.equal(data[start+20..],hex"0000");
+            if length > 0 { test.expect(is_err(zip_directory(count,length,MAX_INT-length+1,force)),"locator exceeds 64 bits"); }
         }
         ok(())
     })

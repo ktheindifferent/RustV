@@ -929,6 +929,13 @@ The host adapts each buffer to the borrowed-slice kernels in
 with application bundles. Keep creator system 3, the fixed date and Unix
 permissions on every host. ZIP64 offsets appear only in directory records.
 
+Run `python3 tools/contracts.py stdlib.zip_layout stdlib.compression --stage 2 --cases 512 --seed 175253 --sdk-coverage --timeout 1200`.
+The [boundary tests](../tests/contracts/stdlib/zip_layout.rv) use synthetic
+sizes and offsets to exercise the full unsigned range. The [writer tests](../tests/contracts/stdlib/compression.rv)
+walk actual records and decode the DEFLATE bodies. Keep the input and
+output budgets independent. A repetitive member can fit after compression
+even when its input already exceeds the limit.
+
 Use `make build/zip_writer.rs build/compression.rs` before a standalone
 Cargo test. Run `RUSTV_CORE_DIR="$PWD/build" cargo test --offline --locked --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p zip_writer`
 for synthetic 64-bit fields, limits and names. Run

@@ -645,6 +645,23 @@ Use `language.packed` for a hosted program and `kernel.records` for a
 native buffer. The native test checks that a bad final element cannot
 change even the first byte. Use `kernel.packed` for SDL pixel formats.
 
+## Check ZIP records
+
+```sh
+python3 tools/contracts.py stdlib.zip_layout stdlib.compression --stage 2 --cases 512 --seed 175253 --sdk-coverage --timeout 1200
+```
+
+The [record tests](../tests/contracts/stdlib/zip_layout.rv) compare each
+field with a known offset in local headers, central directory entries
+and ZIP64 end records. Synthetic sizes reach the 64-bit limit without
+allocating the corresponding files.
+
+The [writer tests](../tests/contracts/stdlib/compression.rv) follow each
+directory offset, check names and wrap each compressed body in a gzip
+envelope to verify the original bytes, checksum and size. They check
+duplicate and invalid names, the 65,535-byte UTF-8 limit, and separate
+budgets for input and output.
+
 ## Check compression kernels
 
 ```sh
