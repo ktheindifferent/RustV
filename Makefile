@@ -60,7 +60,7 @@ COMPILER_SOURCES += core/navigation.rv stdlib/modules/navigation_types.rs
 COMPILER_SOURCES += core/neural.rv stdlib/modules/neural_types.rs
 COMPILER_SOURCES += core/tensor.rv stdlib/modules/tensor_types.rs
 COMPILER_SOURCES += core/numeric.rv stdlib/modules/numeric_types.rs
-COMPILER_SOURCES += core/stats.rv stdlib/modules/stats_series.rs
+COMPILER_SOURCES += core/stats.rv core/stats_series.rv stdlib/modules/stats_types.rs
 COMPILER_SOURCES += core/grid.rv stdlib/modules/grid_types.rs
 COMPILER_SOURCES += core/collections.rv stdlib/modules/collections_types.rs
 COMPILER_SOURCES += core/history.rv stdlib/modules/history_types.rs
@@ -298,6 +298,9 @@ UNICODE_TABLES := core/unicode_graphemes.bin core/unicode_words.bin core/unicode
 build/unicode_text.rs: $(UNICODE_SOURCES) $(UNICODE_TABLES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --export-runtime $(UNICODE_SOURCES))
 
+build/stats_series.rs: core/stats_series.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $<)
+
 build/error.rs: core/error.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::error $<)
 
@@ -355,7 +358,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-SDK_SUPPORT := build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
+SDK_SUPPORT := build/stats_series.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/compression.rs build/digests.rs build/table_summary.rs
 SDK_SUPPORT += build/zip_writer.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
@@ -413,6 +416,7 @@ docs-toolchain:
 WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,cli.rs color.rs csv_format.rs docopt.rs hash.rs json_value.rs record_values.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_draw.rs sdl_index.rs sdl_pixels.rs sdl_stamp.rs stats.rs stats_series.rs storage.rs toml.rs uuid.rs) bootstrap/texture.rs
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs byte_storage.rs byte_segments.rs ip.rs seq.rs seq_types.rs) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
 WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/toml.rs build/color.rs build/qr.rs
+WEB_SDK_SOURCES += stdlib/modules/stats_types.rs build/stats_series.rs
 WEB_SDK_SOURCES += stdlib/modules/error.rs stdlib/modules/error_host.rs build/error_context.rs build/error.rs
 WEB_SDK_SOURCES += stdlib/modules/text_values.rs
 WEB_SDK_SOURCES += stdlib/modules/math_values.rs build/math.rs
@@ -652,6 +656,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/system.rs build/system-stage2.rs
 	build/rustv2 emit-module core/stats.rv -o build/stats-stage2.rs
 	cmp build/stats.rs build/stats-stage2.rs
+	build/rustv2 emit-sync --use-runtime crate::unicode::shared::rustv core/stats_series.rv -o build/stats_series-stage2.rs
+	cmp build/stats_series.rs build/stats_series-stage2.rs
 	build/rustv2 emit-module core/stats_table.rv -o build/stats_table-stage2.rs
 	cmp build/stats_table.rs build/stats_table-stage2.rs
 	build/rustv2 emit-module core/terminal.rv -o build/terminal-stage2.rs

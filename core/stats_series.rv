@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Constant-space population moments. Native, browser and synchronous
+// programs all update the same two-part sum and population variance.
+use std math;
+
+// The product and addition round just once, even without hardware FMA.
+host fn fused(f64 x, f64 y, f64 z) -> f64;
+
+copy struct Series(private int count, private f64 minimum, private f64 maximum,
+                   private f64 total, private f64 correction,
+                   private f64 variance, private bool scaled);
+copy struct Summary(int count, f64 minimum, f64 maximum,
+                    f64 mean, f64 variance, f64 stddev);
+
+fn series() -> Series {
+    Series(0, 0f64, 0f64, 0f64, 0f64, 0f64, false)
+}
+
+// Rounding a large center before subtracting it from a nearby observation
+// can erase half the spread. Retain the division remainder separately.
+fn _center(Series s) -> (f64, f64) {
+    if s.minimum == s.maximum { return (s.minimum, 0f64); }
+    let n = math.real(s.count);
+    let high = s.total / n;
+    let rest = fused(-high, n, s.total) + s.correction;
+    (high, rest / n)
+}
+
+// A partial population variance can exceed the final variance by at
+// most the total count. Reserve 64 exponent bits only after overflow.
+const _SCALE = 4294967296f64;
+
+fn _reduced(Series s) -> f64 {
+    if s.scaled { s.variance } else { s.variance / (_SCALE * _SCALE) }
+}
+
+fn _checked(mut Series s) -> result<Series> {
+    if s.scaled {
+        s.variance *= _SCALE * _SCALE;
+        s.scaled = false;
+        if !math.finite64(s.variance) { return err("statistical overflow"); }
+    }
+    ok(s)
+}
+
+fn _merge(mut Series a, Series b) -> result<Series> {
+    if a.count == 0 { return ok(b); }
+    if b.count == 0 { return ok(a); }
+    let some(count) = math.checked_add(a.count, b.count) else {
+        return err("too many observations");
+    };
+    let minimum = math.min64(a.minimum, b.minimum);
+    let maximum = math.max64(a.maximum, b.maximum);
+    if minimum == maximum && math.abs64(minimum) >= 1.7976931348623157e308f64 / math.real(0xffff_ffff_ffff_ffff) {
+        // No distinct neighbor can have a representable variance here.
+        // Store the constant center without overflowing its sum.
+        a.count = count;
+        return ok(a);
+    }
+    let (x, dx) = _center(a);
+    let (y, dy) = _center(b);
+    let delta = (y - x) + (dy - dx);
+    let left = math.real(a.count) / math.real(count);
+    let right = math.real(b.count) / math.real(count);
+    // Weight both factors before multiplying. Squaring delta first
+    // can overflow even when the variance fits.
+    let within = a.variance * left + b.variance * right;
+    let mut variance = within + (delta * left) * (delta * right);
+    let scaled = a.scaled || b.scaled || !math.finite64(variance);
+    if scaled {
+        let d = delta / _SCALE;
+        variance = _reduced(a) * left + _reduced(b) * right + (d * left) * (d * right);
+        if !math.finite64(variance) { return err("statistical overflow"); }
+    }
+    let total = a.total + b.total;
+    let loss = if math.abs64(a.total) >= math.abs64(b.total) {
+        (a.total - total) + b.total
+    } else {
+        (b.total - total) + a.total
+    };
+    let correction = (a.correction + loss) + b.correction;
+    if !math.finite64(total + correction) { return err("statistical overflow"); }
+    ok(Series(count, minimum, maximum, total, correction, variance, scaled))
+}
+
+fn _partial(Series s, f64 value) -> result<Series> {
+    if !math.finite64(value) { return err("expected a finite observation"); }
+    _merge(s, Series(1, value, value, value, 0f64, 0f64, false))
+}
+
+fn add(Series series, f64 value) -> result<Series> {
+    _checked(_partial(series, value)?)
+}
+
+fn combine(Series first, Series second) -> result<Series> {
+    _checked(_merge(first, second)?)
+}
+
+fn summary(Series series) -> option<Summary> {
+    if series.count == 0 { return none(); }
+    let (high, low) = _center(series);
+    some(Summary(series.count, series.minimum, series.maximum, high + low, series.variance, math.sqrt64(series.variance)))
+}
+
+fn summarize(list<f64> values) -> result<Summary> {
+    let mut s = series();
+    for x in values { s = _partial(s, x)?; }
+    option_ok_or(summary(_checked(s)?), "expected at least one observation")
+}
+
+// Finite values in total order, including -0 before +0. The lower
+// half of the key space holds the negative values in reverse bit order.
+fn _key(f64 value) -> int {
+    let bits = math.bits64(value);
+    if bits < 0x8000000000000000 { bits | 0x8000000000000000 }
+    else { 0xffffffffffffffff ^ bits }
+}
+
+fn _reading(int key) -> f64 {
+    if key < 0x8000000000000000 { math.from_bits64(0xffffffffffffffff ^ key) }
+    else { math.from_bits64(0x8000000000000000 ^ key) }
+}
+
+// Average the two middle observations without overflowing at either end.
+fn _midpoint(int left, int right) -> f64 {
+    let a = _reading(left);
+    let b = _reading(right);
+    let sum = a + b;
+    if math.finite64(sum) { sum / 2f64 } else { a / 2f64 + b / 2f64 }
+}
+
+fn median(list<f64> values) -> result<f64> {
+    let n = list_len(values);
+    if n == 0 { return err("expected at least one observation"); }
+    // A short list fits in a small local array. No list writes or heap
+    // allocation are needed, even when the caller shares the input.
+    if n <= 32 {
+        let mut keys = array[0; 32];
+        for i, x in values {
+            if !math.finite64(x) { return err("expected finite observations"); }
+            let key = _key(x);
+            let mut j = i;
+            while j > 0 && key < keys[j - 1] {
+                keys[j] = keys[j - 1];
+                j -= 1;
+            }
+            keys[j] = key;
+        }
+        if n % 2 == 1 { return ok(_reading(keys[n / 2])); }
+        return ok(_midpoint(keys[n / 2 - 1], keys[n / 2]));
+    }
+
+    let mut increasing = true;
+    let mut decreasing = true;
+    let mut low = 0xffffffffffffffff;
+    let mut high = 0;
+    for x in values {
+        if !math.finite64(x) { return err("expected finite observations"); }
+        let key = _key(x);
+        if key < low { low = key; }
+        if key > high { high = key; }
+        if key < high { increasing = false; }
+        if key > low { decreasing = false; }
+    }
+    if increasing || decreasing {
+        if n % 2 == 1 { return ok(values[n / 2]); }
+        return ok(_midpoint(_key(values[n / 2 - 1]), _key(values[n / 2])));
+    }
+
+    // Select by up to eight bits at a time. The active interval always
+    // contains the upper middle key. Keep the last observation below it
+    // in case the two middle values straddle a bucket boundary.
+    let mut before = low;
+    let mut rank = n / 2;
+    while low < high {
+        let common = math.leading_zeros(low ^ high);
+        let shift = if common < 56 { 56 - common } else { 0 };
+        let mut counts = array[0; 256];
+        let mut first = array[0xffffffffffffffff; 256];
+        let mut last = array[0; 256];
+        for x in values {
+            let key = _key(x);
+            if key < low || key > high { continue; }
+            let bucket = (key >> shift) & 255;
+            counts[bucket] += 1;
+            if key < first[bucket] { first[bucket] = key; }
+            if key > last[bucket] { last[bucket] = key; }
+        }
+        let mut i = 0;
+        while rank >= counts[i] {
+            if counts[i] > 0 {
+                before = last[i];
+                rank -= counts[i];
+            }
+            i += 1;
+        }
+        low = first[i];
+        high = last[i];
+    }
+    if n % 2 == 0 && rank == 0 { return ok(_midpoint(before, low)); }
+    ok(_reading(low))
+}
+
+fn moving_summary(list<f64> values, int width) -> result<list<Summary>> {
+    if width == 0 { return err("moving summary needs a positive width"); }
+    let mut out = list<Summary>();
+    let n = list_len(values);
+    if width > n {
+        for x in values { if !math.finite64(x) { return err("expected finite observations"); } }
+        return ok(out);
+    }
+
+    // Split at block boundaries. A window consists of one suffix and
+    // one prefix, so removing an outlier never subtracts two large moments.
+    let empty = series();
+    let mut suffix = [for _ in 0..width { empty }];
+    let mut start = 0;
+    while start + width <= n {
+        let mut back = empty;
+        for distance in 0..width {
+            let i = width - distance - 1;
+            back = _partial(back, values[start + i])?;
+            suffix[i] = back;
+        }
+        let mut front = empty;
+        for offset in 0..width {
+            if start + width + offset > n { break; }
+            if offset > 0 {
+                front = _partial(front, values[start + width + offset - 1])?;
+            }
+            let both = combine(suffix[offset], front)?;
+            let some(snapshot) = summary(both) else { return err("empty window"); };
+            push(out, snapshot);
+        }
+        start += width;
+    }
+    ok(out)
+}
+
+fn moving_variance(list<f64> values, int width) -> result<list<f64>> {
+    ok([for s in moving_summary(values, width)? { s.variance }])
+}
+
+fn moving_stddev(list<f64> values, int width) -> result<list<f64>> {
+    ok([for s in moving_summary(values, width)? { s.stddev }])
+}

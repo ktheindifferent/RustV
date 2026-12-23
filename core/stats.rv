@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Finite f64 samples. Running population summaries live in the host module.
+// Finite f64 samples. See stats_series.rv for running population summaries.
 use std math;
 use std matrix;
-use std stats;
-
-// An intermediate block can have more variance than f64 can represent.
-// Only the complete window must fit. Keep partial states inside the module.
-host fn add_partial(stats.Series series, f64 value) -> result<stats.Series>;
 
 copy struct Line(f64 intercept, f64 slope, option<f64> r_squared);
 
@@ -317,50 +312,6 @@ fn smooth(list<f64> values, f64 alpha) -> result<list<f64>> {
         push(out, level);
     }
     ok(out)
-}
-
-fn moving_summary(list<f64> values, int width) -> result<list<stats.Summary>> {
-    if width == 0 { return err("moving summary needs a positive width"); }
-    let mut out = list<stats.Summary>();
-    let n = list_len(values);
-    if width > n {
-        for x in values { if !math.finite64(x) { return err("expected finite observations"); } }
-        return ok(out);
-    }
-
-    // Split at block boundaries. A window consists of one suffix and
-    // one prefix, so removing an outlier never subtracts two large moments.
-    let empty = stats.series();
-    let mut suffix = [for _ in 0..width { empty }];
-    let mut start = 0;
-    while start + width <= n {
-        let mut back = empty;
-        for distance in 0..width {
-            let i = width - distance - 1;
-            back = add_partial(back, values[start + i])?;
-            suffix[i] = back;
-        }
-        let mut front = empty;
-        for offset in 0..width {
-            if start + width + offset > n { break; }
-            if offset > 0 {
-                front = add_partial(front, values[start + width + offset - 1])?;
-            }
-            let both = stats.combine(suffix[offset], front)?;
-            let some(snapshot) = stats.summary(both) else { return err("empty window"); };
-            push(out, snapshot);
-        }
-        start += width;
-    }
-    ok(out)
-}
-
-fn moving_variance(list<f64> values, int width) -> result<list<f64>> {
-    ok([for s in moving_summary(values, width)? { s.variance }])
-}
-
-fn moving_stddev(list<f64> values, int width) -> result<list<f64>> {
-    ok([for s in moving_summary(values, width)? { s.stddev }])
 }
 
 fn moving_bounds(list<f64> values, int width) -> result<list<(f64, f64)>> {

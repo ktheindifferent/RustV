@@ -32,7 +32,7 @@ Compute count, minimum, maximum, mean, population variance and standard deviatio
 
 ### `stats.median`
 
-Return the middle value or the average of the two central values for an even count. The input must be nonempty and finite.
+Return the middle value or the average of the two central values for an even count. The input must be nonempty and finite. Selection leaves the original list unchanged and orders negative zero before positive zero. Averaging two large values avoids overflow.
 
 ## Combine independent observations
 
@@ -62,7 +62,7 @@ fn main() -> result<unit> {
 
 ### `stats.series`
 
-Create an empty running series. It retains summary state without keeping every measurement.
+Create an empty running series. It retains summary state without keeping every measurement. Equality compares the stored state of the two series. Different addition orders can leave different rounding corrections even when the displayed means agree.
 
 ### `stats.add`
 
@@ -74,7 +74,7 @@ Merge counts, ranges and running moments into a new series. Combining with an em
 
 ### `stats.summary`
 
-Return a snapshot of the running population statistics. An empty series gives `none()`.
+Return a snapshot of the running population statistics. An empty series gives `none()`. Summary equality compares the count, limits, mean, variance and standard deviation.
 
 ## Merge selected columns
 

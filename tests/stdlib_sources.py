@@ -96,7 +96,9 @@ def main():
     assert len(functions["uuid"]["rustv"]) == 25 and not functions["uuid"]["other"]
     for record in ("ids.Ulid", "ids.Sequence", "ids.ObjectId", "uuid.Value", "uuid.Timestamp"):
         assert not any(item["name"] == record for item in api)
-    assert "stats.describe" in functions["stats"]["rustv"]
+    for operation in ("describe", "series", "summary", "summarize", "add", "combine", "median",
+                      "moving_summary", "moving_variance", "moving_stddev"):
+        assert "stats." + operation in functions["stats"]["rustv"]
     assert set(functions["time"]["rustv"]) == {
         "time.now_rfc3339", "time.format_utc", "time.format_rfc3339", "time.parse_rfc3339"}
     assert "task.cpu_count" in functions["task"]["rustv"]

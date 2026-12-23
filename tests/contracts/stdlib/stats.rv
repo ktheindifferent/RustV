@@ -4,6 +4,67 @@ use std encoding;
 use std math;
 use std test;
 
+fn test_stats_population() -> result<unit> {
+    let top = math.from_bits64(0x7fefffffffffffff);
+    let bad = math.from_bits64(0x7ff0000000000000);
+    let minus = math.from_bits64(0x8000000000000000);
+    let one = s.add(series: s.series(), value: 1f64)?;
+    test.expect(is_err(s.median([])) && is_err(s.summarize([])), "empty sample");
+    test.expect(is_err(s.median([bad])) && is_err(s.add(one, bad)), "nonfinite");
+    test.expect(is_err(s.combine(s.add(s.series(), top)?, one)), "variance overflow");
+    test.equal(s.median([top,top])?, top);
+    test.equal(s.median([-top,top])?, 0f64);
+    test.equal(math.bits64(s.median([minus, 0f64, minus])?), 0x8000000000000000);
+    test.equal(math.bits64(s.median([minus, minus])?), 0x8000000000000000);
+    let mut many = one;
+    for _ in 0..63 { many = s.combine(many, many)?; }
+    test.expect(is_err(s.combine(many, many)), "count overflow");
+    test.equal(option_ok_or(s.summary(many), "large series")?.count, 1 << 63);
+    trials(|n| {
+        let empty = s.series();
+        let x = math.real(draw(n, 1) % 1024) - 512f64;
+        let step = math.real(draw(n, 2) % 64 + 1);
+        let a = s.add(empty, x - step)?;
+        let b = s.add(empty, x + step)?;
+        let both = s.combine(s.combine(empty, a)?, s.combine(b, empty)?)?;
+        test.expect(both == s.combine(a,b)?, "empty merge changed a series");
+        let pair = option_ok_or(s.summary(series: both), "missing pair")?;
+        test.expect(is_none(s.summary(empty)), "empty snapshot changed");
+        test.equal(option_ok_or(s.summary(a), "missing first")?.count, 1);
+        test.expect(pair == s.summarize([x - step, x + step])?, "pair snapshot");
+        test.equal(pair.count, 2);
+        test.equal(pair.minimum, x - step);
+        test.equal(pair.maximum, x + step);
+        test.equal(pair.mean, x);
+        test.equal(pair.variance, step * step);
+        test.equal(pair.stddev, step);
+        let near = 9007199254740992f64;
+        let close = s.summarize([near, near + 2f64])?;
+        test.equal(close.variance, 1f64);
+        let constant = s.summarize([top, top])?;
+        test.equal(constant.mean, top);
+        test.equal(constant.variance, 0f64);
+        // An overflowing pair may still fit once the rest of the sample is added.
+        let large = 1.4e154f64;
+        let full = s.summarize([-large, large, 0f64, 0f64])?;
+        test.expect(math.finite64(full.variance) && full.variance > 9e307f64, "scaled variance");
+        let size = 1 + n % 97;
+        let values = [for i in 0..size { math.real(draw(n, i) % 73) - 36f64 }];
+        let original = [for v in values { v }];
+        let sorted = sorted_with(values, |p,q| math.total_less64(p,q));
+        let mid = (sorted[(size - 1) / 2] + sorted[size / 2]) / 2f64;
+        test.equal(s.median(values)?, mid);
+        test.equal(values, original);
+        let ascending = [for i in 0..66 { x + math.real(i) }];
+        test.equal(s.median(ascending)?, x + 32.5f64);
+        let saw = [for i in 0..67 { if i % 2 == 0 { minus } else { 0f64 } }];
+        test.equal(math.bits64(s.median(saw)?), 0x8000000000000000);
+        let halves = [for i in 0..66 { if i % 2 == 0 { -top } else { top } }];
+        test.equal(s.median(halves)?, 0f64);
+        ok(())
+    })
+}
+
 fn test_stats_finite_data() -> result<unit> {
     let big = 1e308f64;
     test.expect(is_err(s.sum([big,big])), "sum overflow");

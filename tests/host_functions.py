@@ -53,6 +53,7 @@ fn main() {
 """
 BAD = [
     ("host fn main();", "cannot declare main"),
+    ("use std stats; fn fused() { let y = stats.fused(2f64, 3f64, 4f64); }", "unknown stats operation"),
     ("use std stats; fn partial() { let s = stats.add_partial(stats.series(), 1f64); }", "unknown stats operation"),
     ("host fn delta() -> int { 1 }", "expected"),
     ("host fn one(int x = 1);", "parameter defaults"),
@@ -108,6 +109,7 @@ with tempfile.TemporaryDirectory(prefix="RustV typed host ") as folder:
     generated = work / "device.rs"
     for stage in STAGES:
         fast(stage, [ROOT / "core/stats.rv"])
+        fast(stage, [ROOT / "core/stats_series.rv"])
         for code, message in BAD:
             source.write_text(code, encoding="utf-8")
             errors = fast(stage, [source], False)

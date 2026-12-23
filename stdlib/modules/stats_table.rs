@@ -151,7 +151,7 @@ impl State {
         }
     }
 
-    fn summary(mut self, spec: Options) -> Result<Column, String> {
+    fn summary(self, spec: Options) -> Result<Column, String> {
         let numeric = matches!(self.kind, Kind::Float | Kind::Integer);
         if numeric
             && (!self.samples.p_mean.is_finite()
@@ -211,7 +211,7 @@ impl State {
             p_variance: numeric.then_some(self.samples.p_variance),
             p_stddev: numeric.then(|| moments::rv_deviation(self.samples)),
             p_median: if numeric && spec.median {
-                median(&mut self.values)
+                Some(median(self.values)?)
             } else {
                 None
             },

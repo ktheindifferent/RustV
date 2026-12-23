@@ -285,7 +285,7 @@ embedded_modules! {
     "resample" => include_str!("../stdlib/modules/resample_types.rs"),
     "result" => "",
     "seq" => include_str!("../stdlib/modules/seq_types.rs"),
-    "stats" => include_str!("../stdlib/modules/stats_series.rs"),
+    "stats" => include_str!("../stdlib/modules/stats_types.rs"),
     "text" => include_str!("../stdlib/modules/text_types.rs"),
     "tween" => "",
     "unicode" => "",
@@ -310,6 +310,9 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 ..Default::default()
             };
             let mut inputs = vec![(Path::new(&filename), source)];
+            if name == "stats" {
+                inputs.push((Path::new("core/stats_series.rv"), include_str!("../core/stats_series.rv")));
+            }
             if name == "error" {
                 inputs.push((Path::new("core/error_context.rv"), include_str!("../core/error_context.rv")));
             }
@@ -497,9 +500,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
             code.push_str("\n}\npub use self::host::{here, trace, Error};\n");
             code.push_str("pub type Location = rv_Location;\n");
         } else if name == "stats" {
-            code.push_str("mod host {\n");
-            code.push_str(&synchronous_values(types).replace("use super::super::RvList;", "use super::RvList;"));
-            code.push_str("\n}\npub use self::host::*;\n");
+            code.push_str(types);
             code.push_str("pub type Line = rv_Line;\n");
         } else if name == "text" {
             code.push_str(&text_module());
