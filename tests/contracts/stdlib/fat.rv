@@ -176,3 +176,48 @@ fn test_fat_active_copy() -> result<unit> {
     }
     ok(())
 }
+
+fn test_fat_generated_files_and_ranges() -> result<unit> {
+    trials(|n| {
+        // Keep the generated set small. Two fixed inputs also exercise
+        // the wider tables with their minimum cluster populations.
+        let (bits,blocks) = if n == 0 { (32,67584) }
+            else if n == 1 { (16,8192) } else { (12,40 + n % 64) };
+        let size = [0,1,511,512,513,1023,1024,1025][n % 8];
+        let prefix = sample_bytes(n,if size < 17 { size } else { 17 });
+        let data = buf.concat(prefix,b.fill(size - buf.len(prefix),draw(n,1) & 255)?);
+        let path_in = "Docs/Test 🌐 " + int_text(n) + ".bin";
+        let serial = n & 0xffffffff;
+        let hidden = draw(n,2) % 4096;
+        let raw = fat.build(bits,blocks,hidden,serial,"TEST",[fat.Source(path_in,false,data)])?;
+        let v = fat.parse(raw)?;
+        let g = fat.geometry(v);
+        let entry = fat.stat(v,path_in)?;
+        if g.bits != bits || g.sectors != blocks || g.hidden != hidden || g.serial != serial ||
+            buf.len(raw) != 512 * blocks || list_len(fat.list_dir(v,"docs")?) != 1 ||
+            entry.size != size || entry.directory || fat.read(v,"DOCS/" + entry.alias)? != data {
+            return err("file size, name or volume geometry");
+        }
+        if size == 0 {
+            if entry.cluster != 0 { return err("empty file owns a cluster"); }
+        } else {
+            let chain = fat.chain(v,entry.cluster)?;
+            if list_len(chain) != (size + g.cluster_size - 1) / g.cluster_size ||
+                chain[0] != entry.cluster { return err("incorrect cluster extent"); }
+        }
+        let start = draw(n,3) % (size + 1);
+        let take = draw(n,4) % (size - start + 1);
+        if fat.read_range(v,path_in,start,take)? != data[start..start+take] ||
+            fat.read_range(v,path_in,size,0)? != b"" ||
+            is_ok(fat.read_range(v,path_in,start,size-start+1)) ||
+            is_ok(fat.read_range(v,path_in,MAX_INT,0)) ||
+            is_ok(fat.read_range(v,path_in,start,MAX_INT)) ||
+            is_ok(fat.chain(v,g.clusters+2)) || is_ok(fat.parse(raw[..buf.len(raw)-1])) {
+            return err("cluster or file range");
+        }
+        let report = fat.check(v)?;
+        if report.files != 1 || report.bytes_used != size || report.lost != 0 ||
+            report.allocated + report.free != g.clusters { return err("allocation accounting"); }
+        ok(())
+    })
+}

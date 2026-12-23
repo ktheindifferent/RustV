@@ -65,7 +65,7 @@ Each suite lives under `tests/contracts` and uses the
 [shared test helpers](../tests/contracts/support.rv). The native
 test runner starts every `test_` function in a fresh process. The suite
 runs in a temporary directory under `build/contracts`. The runner copies
-the tests, compiler and directly linked library sources before discovering
+the tests and RustV sources in `compiler`, `core` and `stdlib` before discovering
 the cases. Edits during a run take effect on the next run. Rebuild the SDK
 after editing the library. A compile error, failed assertion, panic,
 timeout, duplicate, missing or unexpected result fails the command.
@@ -77,10 +77,25 @@ Each standard library module has its own suite. For example, the
 [graph tests](../tests/contracts/stdlib/graph.rv) compare paths against
 distances computed independently on five nodes. The
 [stream tests](../tests/contracts/stdlib/streams.rv) supply readers that
-return one byte at a time or exceed the requested size. File tests use
-temporary directories. Generated inputs are reproducible. OS-provided
-values and worker completion order can vary, so the corresponding tests
+return one byte at a time or exceed the requested size. They check
+pending bytes at a buffer threshold and file contents before and after
+a commit or discard. File tests use temporary directories. Generated
+inputs are reproducible. OS-provided values and worker completion
+order can vary, so the corresponding tests
 check the allowed range of results.
+
+The [disk](../tests/contracts/stdlib/disk.rv) and
+[FAT](../tests/contracts/stdlib/fat.rv) properties build small images in
+memory. They compare padded sectors and file ranges with the input bytes.
+The [boot archive tests](../tests/contracts/stdlib/initrd.rv) check
+ordering, name collisions and byte ranges. The
+[board tests](../tests/contracts/stdlib/arduino.rv) decode generated
+register writes to check SPI and I²C speeds and EEPROM addresses.
+
+```sh
+python3 tools/contracts.py stdlib.disk stdlib.fat stdlib.initrd kernel.initrd --cases 256
+python3 tools/contracts.py stdlib.arduino --seed 35781 --cases 256
+```
 
 The [runtime guard tests](../tests/contracts/language/guards.rv)
 start child processes to try invalid reads and writes, malformed UTF-8
@@ -172,6 +187,16 @@ counts against [LCOV](toolchain.md#measure-line-coverage). A missing or
 inconsistent count fails the batch. A function can appear in several
 cases and contributes once to the corresponding total.
 
+Expand **RustV functions reached** to review coverage by source. This
+count includes private helpers and methods, such as the default
+`Writer.flush` and the separate `Output.flush` file operation. A trait
+requirement without a body adds no entry. The runner scans RustV files
+under `core`, `stdlib` and `compiler` independently of the build lists.
+In the JSON `sources` object, `unassigned` lists bodies without probes
+and `missing` lists probed bodies no selected test reached. A function
+shared across targets counts once here. For example, both the standard
+library and the boot kernel must run the shared CPIO reader.
+
 Some test programs also link library source files directly. For instance,
 the [playback checks](../tests/contracts/stdlib/playback.rv) use a byte
 buffer in place of a device and the [platform checks](../tests/contracts/stdlib/platform.rv)
@@ -231,5 +256,5 @@ the reported source comment with `--cases 1`.
 - `--list --json` reports cases, source files, explicit function calls and missing names. The standard library denominator comes from the [migration inventory](../tools/stdlib_progress.py). It counts public `std` functions with RustV bodies, including those using host operations. Constructors, prelude built-ins, private helpers, engine bindings and SDK packages are outside that count.
 - Compiler suites link the current `compiler/*.rv` sources into the test program. The runner reads native LCOV data and reports executed compiler lines, branch outcomes and functions with no line hit. A direct call in a test file is a source reference. It does not measure the paths inside an installed library.
 - `--strict` checks the full inventory and fails on missing direct calls, compiler functions with no line hit or kernel exports with no entry hit. Adding `--measure-stdlib` also requires an execution hit on each tracked public RustV standard library and core Lantern function. Use `--list --strict` for a source-only check. With `--json`, seeds and replay inputs are decimal strings to preserve all 64 bits.
-- `make check-contracts CONTRACT_FLAGS=--require-all` enables both checks and also requires a hit on each measured helper, compiler line and reported branch outcome. Review the report for the scope of the measurement. A hit alone does not establish correctness or safety on other inputs.
+- `make check-contracts CONTRACT_FLAGS=--require-all` enables both checks and requires a probe and a hit on every RustV body in the source inventory. It also requires each measured helper, compiler line and reported branch outcome. A hit alone does not establish correctness or safety on other inputs.
 - Also run the [stage comparisons](toolchain.md#bootstrap) and the [randomized frontend checks](../tests/compiler_fuzz.py) with `python3 tests/compiler_fuzz.py --native --seed 0 --cases 5500`. Review contracts when a port changes. Passing tests cover the inputs exercised by the suite.

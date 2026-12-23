@@ -160,6 +160,26 @@ fn summary(Report report) -> text {
     f"<span class='stamp {tone}'><i></i>Stage {report.stage}</span> · {trials} · {when}{duration:.2}s"
 }
 
+fn source_group(text heading, list<text> names) -> text {
+    if list_len(names) == 0 { return ""; }
+    let entries = [for name in names { "<code>" + escape(name) + "</code>" }];
+    f"<h3>{heading} <span>{list_len(names)}</span></h3>" +
+        "<div class='chips'>" + text_join(entries,"") + "</div>"
+}
+
+fn source_summary(Sources src, list<text> direct, list<text> untouched) -> text {
+    let tone = if src.executed == src.total { "helpers" } else { "incomplete" };
+    let info = if list_len(src.unassigned) > 0 { f" · {list_len(src.unassigned)} without a probe" }
+        else if list_len(direct) > 0 { f" · {list_len(direct)} helpers reached only through direct source tests" }
+        else { "" };
+    f"<details class='gaps sources {tone}'><summary>{src.executed} of {src.total} RustV functions reached{info}</summary>" +
+        "<p>Each function in core, stdlib and compiler counts once, including methods and private helpers.</p>" +
+        source_group("Missing a probe",src.unassigned) + source_group("No test reached these functions",src.missing) +
+        source_group("Additional bodies without a hit on their target",untouched) +
+        source_group("Reached only through direct source tests",direct) +
+        source_group("Shared across targets",src.shared) + "</details>"
+}
+
 fn render(Report catalog, list<Report> history, int index) -> text {
     let shown = option_unwrap_or(list_get(history,index),catalog);
     let reports = map[for suite in shown.suites { (suite.name,suite) }];
@@ -200,18 +220,19 @@ fn render(Report catalog, list<Report> history, int index) -> text {
         for name in missing { push(out,f"<code>{escape(name)}</code>"); }
         push(out,"</div></details>");
     }
-    if list_len(untouched) > 0 {
+    if is_none(shown.sources) && list_len(untouched) > 0 {
         push(out,f"<details class='gaps helpers'><summary>{list_len(untouched)} additional bodies without a hit</summary><div class='chips'>");
         for name in untouched { push(out,f"<code>{escape(name)}</code>"); }
         push(out,"</div></details>");
     }
-    if let some(lib) = shown.library {
-        let direct = option_unwrap_or(lib.source_only,list<text>());
-        if list_len(direct) > 0 {
-            push(out,f"<details class='gaps helpers'><summary>{list_len(direct)} helpers reached only through direct source tests</summary><div class='chips'>");
-            for name in direct { push(out,f"<code>{escape(name)}</code>"); }
-            push(out,"</div></details>");
-        }
+    let direct = if let some(lib) = shown.library { option_unwrap_or(lib.source_only,list<text>()) }
+        else { list<text>() };
+    if let some(src) = shown.sources {
+        push(out,source_summary(src,direct,untouched));
+    } else if list_len(direct) > 0 {
+        push(out,f"<details class='gaps helpers'><summary>{list_len(direct)} helpers reached only through direct source tests</summary><div class='chips'>");
+        for name in direct { push(out,f"<code>{escape(name)}</code>"); }
+        push(out,"</div></details>");
     }
     let mut panels = list<text>();
     push(out,"<div class='review'><section class='table-card'><div class='scroll'><table>" +

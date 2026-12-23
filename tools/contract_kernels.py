@@ -22,6 +22,11 @@ def sources(root):
             *(root / "core" / f"{name}.rv" for name in extra)]
 
 
+def native_sources(root):
+    # native_algorithms also compiles the cpio reader used by std.initrd.
+    return [*sorted((root / "core").glob("native_*.rv")), root / "core/cpio.rv"]
+
+
 def functions(root):
     names = {}
     for file in sources(root):
@@ -31,7 +36,7 @@ def functions(root):
             names[name] = bool(exported)
     # The slice ABI embeds these RustV definitions under native. Non-private
     # names are callable from the kernel source, with no export modifier.
-    for file in sorted((root / "core").glob("native_*.rv")):
+    for file in native_sources(root):
         for _, name in DECLARATION.findall(file.read_text(encoding="utf-8")):
             if "native." + name in names:
                 raise ValueError(f"duplicate native function {name}")

@@ -33,6 +33,8 @@ def export(work):
                              untouched=["kernel._fixture"])
     fixture["lantern"] = dict(public=fixture["lantern_exports"], executed=fixture["lantern_exports"] - 1,
                               missing=["lantern.example"])
+    fixture["sources"] = dict(total=20, executed=18, missing=["core/streams.rv/Output.write"],
+                              unassigned=["core/<new>.rv/probe"], shared=["core/notes.rv/note_number"])
     suite.update(passed=False, results={
         suite["cases"][0]: dict(passed=False, trial=LIMIT, hits=["bytes.len", "core/example.rv/<tag>"],
                                 detail="</pre><script>bad()</script> & '\"")
@@ -46,6 +48,9 @@ def export(work):
     assert "core/example.rv/&lt;b&gt;hidden&lt;/b&gt;" in html
     assert "core/example.rv/source_only" in html
     assert "2 reached" in html and "core/example.rv/&lt;tag&gt;" in html
+    assert "18 of 20 RustV functions reached" in html and "1 without a probe" in html
+    assert "core/&lt;new&gt;.rv/probe" in html and "core/notes.rv/note_number" in html
+    assert "core/streams.rv/Output.write" in html and "Shared across targets" in html
     assert "class='entries'" in html and "core/example.rv/<tag>" not in html
     assert "No measured hit in stdlib.example.size" in html
     assert "No measured hit in kernel.example" in html and "kernel._fixture" in html
@@ -56,6 +61,13 @@ def export(work):
     assert "data-trial='" + LIMIT + "'" in html and "data-state='failed'" in html
     assert "data-state='ready'" in html and "<style>" in html and "<script defer>" in html
     assert "src=" not in html and 'href="/lab.css"' not in html
+    for total in (0, 17, 19, 21, 1000000001):
+        fixture["sources"]["total"] = total
+        source.write_text(json.dumps(fixture), encoding="utf-8")
+        failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        assert failed.returncode and b"Invalid RustV source coverage" in failed.stderr, failed
+        assert page.read_text(encoding="utf-8") == html
+    fixture.pop("sources")
     fixture["library"]["observed"] = 3
     source.write_text(json.dumps(fixture), encoding="utf-8")
     failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)

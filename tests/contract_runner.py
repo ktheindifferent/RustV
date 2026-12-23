@@ -4,6 +4,7 @@ from argparse import Namespace
 from io import BytesIO
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -55,6 +56,18 @@ assert probed.startswith(prelude) and probed.endswith('pub fn rv_host() -> usize
 assert probed.count('RustV measured example.identity') == 2
 assert probed.count('RustV measured example.size') == 1
 assert "async move { { static SEEN" in probed and 'RustV measured core/example.rv/defer' in probed
+stream = '''#[allow(async_fn_in_trait)] pub trait rv_Writer: Clone + Sized {
+async fn rv_write(self) -> Self;
+async fn rv_flush(self) -> Self { self }
+}
+impl<rv_T: rv_Writer> rv_Writer for rv_Buffer<rv_T> {
+async fn rv_write(self) -> Self { self }
+async fn rv_flush(self) -> Self { self }
+}'''
+methods = {name: f"core/fixture.rv/{name}" for name in ("Writer.flush", "Buffer.write", "Buffer.flush")}
+probed = contract_coverage.instrument(stream, methods)
+assert probed.count(contract_coverage.MARK) == 3 and "rv_write(self) -> Self;" in probed
+assert all(probed.count(contract_coverage.MARK + name + '"') == 1 for name in methods.values())
 try:
     contract_coverage.instrument(module, {"absent": "example.absent"})
 except ValueError as error:
@@ -78,10 +91,12 @@ measured.helpers.add("core/extra.rv/f")
 assert measured.report()["source_only"] == ["core/extra.rv/f"]
 assert measured.report()["executed"] == 1 and measured.report()["observed"] == 2
 incomplete = dict(coverage=dict(lines=5, hit=4, branches=2, taken=1), lantern=dict(public=1),
-                  library=dict(public=2, untouched=["first"]), kernel=dict(public=1, untouched=["second"]))
-assert len(contracts.coverage_gaps(incomplete)) == 4
-assert len(contracts.coverage_gaps({})) == 4
+                  library=dict(public=2, untouched=["first"]), kernel=dict(public=1, untouched=["second"]),
+                  sources=dict(total=2, executed=0, missing=["third"], unassigned=["fourth"]))
+assert len(contracts.coverage_gaps(incomplete)) == 6
+assert len(contracts.coverage_gaps({})) == 5
 incomplete["coverage"].update(hit=5, taken=2)
+incomplete["sources"].update(executed=2, missing=[], unassigned=[])
 for key in ("library", "kernel"):
     incomplete[key]["untouched"].clear()
 assert not contracts.coverage_gaps(incomplete)
@@ -195,7 +210,46 @@ fn test_third() -> bool { true }
                   "core/texture_pixel.rv", "tests/contracts/lantern/routes.rv"):
         assert (frozen / entry).read_bytes() == (ROOT / entry).read_bytes()
     assert contract_kernels.functions(frozen) == contract_kernels.functions(ROOT)
+    native = (ROOT / "bootstrap/synchronous.rs").read_text(encoding="utf-8")
+    native = native.split("fn native_algorithms(", 1)[1].split("let items =", 1)[0]
+    assert set(contract_kernels.native_sources(frozen)) == {
+        frozen / p for p in re.findall(r'Path::new\("(core/\w+\.rv)"\)', native)}
     assert contract_coverage.lantern_functions(frozen) == contract_coverage.lantern_functions(ROOT)
+    # Detect new files outside the build lists. A shared definition has
+    # two independent entry probes but contributes just one source body.
+    extra = first / "stdlib/new/module.rv"
+    extra.parent.mkdir(parents=True)
+    extra.write_text('''// fn commented() {}
+host fn outside(int n) -> int;
+fn future() -> text { "fn literal() {}" }
+trait Writer {
+    fn write(self) -> Self;
+    fn flush(self) -> Self { self }
+}
+impl<T: Writer> Writer for Buffer<T> {
+    fn write(self) -> Self { self }
+    fn flush(self) -> Self { self }
+}
+''', encoding="utf-8")
+    assert list(contract_coverage.definitions(extra)) == ["future", *methods]
+    extra_copy = work / "new"
+    contracts.snapshot(extra_copy, first)
+    relative = "stdlib/new/module.rv/"
+    note = "core/notes.rv/note_number"
+    measured.origins = {note: note}
+    sources = contracts.source_coverage(extra_copy,
+        [dict(results=dict(a=dict(hits=[note]), b=dict(hits=["kernel.note_number"])))], measured)
+    assert sources["executed"] == 1 and note in sources["shared"]
+    assert {relative + name for name in ["future", *methods]} <= set(sources["unassigned"])
+    assert sources["total"] == 1 + len(sources["missing"]) + len(sources["unassigned"])
+    assert not (frozen / "stdlib/new/module.rv").exists()
+    measured.origins["unknown"] = "core/removed.rv/body"
+    try:
+        contracts.source_coverage(frozen, [], measured)
+    except ValueError as error:
+        assert "removed.rv/body" in str(error)
+    else:
+        raise AssertionError("accepted a probe with no source body")
     (first / "core/lantern_probe.rv").write_text("fn unreached() {}", encoding="utf-8")
     assert "lantern.unreached" in contracts.catalog(first)["missing"]
     assert "unreached" not in contract_coverage.lantern_functions(frozen)
@@ -213,6 +267,7 @@ fn test_third() -> bool { true }
     assert not adapters["library"]["untouched"]
     actual = set().union(*(row["hits"] for row in adapters["suites"][0]["results"].values()))
     assert actual == set(adapters["library"]["source_only"])
+    assert adapters["sources"]["executed"] == len(actual)
     suite = contracts.select(contracts.catalog(frozen)["suites"], ["language.probe"])[0]
     source.write_text("fn test_replaced() -> bool { true }", encoding="utf-8")
     contracts.run_batch([suite], options, root=frozen)

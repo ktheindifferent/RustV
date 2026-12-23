@@ -98,7 +98,8 @@ the interpreted player and artifact uploads. The default release path
 still requires the complete version-matched manual. Both paths use
 the same native kit builder, archive writer, checksum handling and
 installed compiler checks. `tests/installers.py` runs source diagnostics,
-inference, transfers, indexed reads, stream traits, parallel iterators, integer math, library functions,
+inference, transfers, indexed reads, file streams and nested watches, JSON
+streams, interpolation, stream traits, parallel iterators, integer math, library functions,
 supertraits, runtime selection, storage, desktop and scene tests from a temporary
 working directory with the installed command. Keep those checks
 usable with a single compiler argument on Windows, Linux and macOS.
@@ -234,14 +235,28 @@ unmeasured cases and older reports. Rebuild the three drivers and run
 `python3 tests/test_coverage.py` and `python3 tests/contract_runner.py`
 when changing either output format.
 
-The runner snapshots the RustV test files, compiler and directly linked
-helpers before discovery. A port can add tests while an instrumented SDK
-is compiling. Keep discovery and execution on the same copy and reject
+The runner snapshots the RustV tests and all RustV files under `core`,
+`compiler` and `stdlib` before discovery. A port can add tests while an
+instrumented SDK is compiling. Keep discovery and execution on the same copy and reject
 any mismatch in test names. `python3 tests/contract_runner.py` simulates
 this edit. Rebuild the SDK before running against a new library revision.
 When changing the files embedded by `bootstrap/synchronous.rs`, update
 the shared input list in `tools/contract_coverage.py` for the text module
 inside `build/unicode_text.rs`. The SDK calls those definitions directly.
+
+`source_coverage` in `tools/contracts.py` checks that each body in the
+snapshot has both a probe and a recorded hit from an individual test.
+Keep this scan independent of Make and the public registry. The two
+functions in `core/notes.rv` have distinct music and kernel probes but
+each has only one source identity. The same applies to `core/cpio.rv`
+through `stdlib.initrd` and `kernel.initrd`. The kernel fixture uses a
+duplicate file to reach the exact name comparison. Keep `native_sources`
+aligned with `native_algorithms` in `bootstrap/synchronous.rs`.
+Match trait defaults and overrides
+by owner in `tools/contract_coverage.py` when changing emitted methods.
+Run `python3 tools/contracts.py stdlib.streams --measure-stdlib` to
+check the nine stream methods. The runner regression also adds a file
+outside the build lists and checks that its bodies appear as unassigned.
 
 The `kernel` area uses [checked slice tests](../tests/contracts/kernel/fields.rv).
 Keep `tools/contract_kernels.py` aligned with `SDL_KERNELS`, the rendering

@@ -131,3 +131,43 @@ fn test_initrd_limits() -> result<unit> {
     }
     ok(())
 }
+
+fn test_initrd_generated_paths_and_ranges() -> result<unit> {
+    trials(|n| {
+        let checked = n % 2 == 0;
+        let size = draw(n,1) % 97;
+        let data = sample_bytes(n,size);
+        let folder = "boot/Ω" + int_text(n);
+        // These equal-length suffixes occupy the same lookup bucket.
+        let first = folder + "/AA";
+        let second = folder + "/B ";
+        let header = initrd.Source(first,false,n & 511,draw(n,2) & 0xffffffff,data);
+        let other = initrd.file(second,b"fixed");
+        let parent = initrd.directory(folder);
+        let raw = initrd.build([header,other,parent],checked)?;
+        if buf.len(raw) % 512 != 0 || raw != initrd.build([other,parent,header],checked)? {
+            return err("archive alignment or input ordering");
+        }
+        let archive = initrd.parse(raw)?;
+        let some(item) = initrd.stat(archive,first) else { return err("missing file"); };
+        if list_len(initrd.entries(archive)) != 4 || item.name != first || item.directory ||
+            item.size != size || item.checked != checked || item.permissions != header.permissions ||
+            item.modified != header.modified || initrd.read(archive,first)? != data ||
+            initrd.read(archive,second)? != b"fixed" {
+            return err("directory, metadata or file identity");
+        }
+        let at = draw(n,3) % (size + 1);
+        let count = draw(n,4) % (size - at + 1);
+        if initrd.read_range(archive,first,at,count)? != data[at..at+count] ||
+            initrd.read_range(archive,first,size,0)? != b"" ||
+            is_ok(initrd.read_range(archive,first,at,size-at+1)) ||
+            is_ok(initrd.read_range(archive,first,MAX_INT,0)) ||
+            is_ok(initrd.read_range(archive,first,at,MAX_INT)) ||
+            is_ok(initrd.read_range(archive,folder,0,0)) ||
+            is_ok(initrd.build([header,other,header],checked)) ||
+            is_ok(initrd.build([header,initrd.file(folder,b"")],checked)) {
+            return err("file range or conflicting path");
+        }
+        ok(())
+    })
+}

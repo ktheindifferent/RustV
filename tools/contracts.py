@@ -25,7 +25,7 @@ BUILD = ROOT / "build/contracts"
 MAX_INT = (1 << 64) - 1
 # Ignore comments and strings when counting explicit calls. Conservatively
 # skip interpolations too. Only a call in a module's own suite counts.
-NON_CODE = re.compile(r'//[^\n]*|"(?:\\.|[^"\\])*"')
+NON_CODE = contract_coverage.NON_CODE
 CASE = re.compile(r"^fn (test_\w+)\(\)", re.M)
 DECLARATION = re.compile(r"^(?:pub )?fn (\w+)\b", re.M)
 # The embedded and interpreted targets replace a few native operations.
@@ -63,16 +63,17 @@ FRAGMENTS = {
 }
 
 
+def source_files(root):
+    # Independent of the module registry. A new file still needs tests
+    # even when it has not yet been added to a build or a probe list.
+    for folder in ("core", "compiler", "stdlib"):
+        yield from (root / folder).rglob("*.rv")
+
+
 def snapshot(destination, source=ROOT):
-    """Use the same test and frontend sources for discovery and execution."""
-    files = list((source / "tests/contracts").rglob("*.rv"))
-    files.extend((source / "compiler").glob("*.rv"))
-    files.extend(contract_kernels.sources(source))
-    files.extend(docs_api.lantern_sources(source))
-    files.extend((source / "core").glob("native_*.rv"))
-    files.extend([source / "core/random_draw.rv", source / "tests/contracts/kernel_host.rs"])
-    files.extend(source / "core" / f"{name}.rv"
-                 for name in set().union(*COMPANIONS.values()))
+    """Use the same RustV sources for discovery, attribution and execution."""
+    files = [*source_files(source), *(source / "tests/contracts").rglob("*.rv"),
+             source / "tests/contracts/kernel_host.rs"]
     for path in files:
         copy = destination / path.relative_to(source)
         copy.parent.mkdir(parents=True, exist_ok=True)
@@ -412,6 +413,41 @@ def batches(group, area):
         yield normal[offset:offset + 8]
 
 
+def source_coverage(root, suites, measurement):
+    """Count each RustV body once, even if several targets compile it."""
+    declared = set()
+    origins = measurement.origins.copy()
+    prefix = {path: "kernel." for path in contract_kernels.sources(root)}
+    prefix.update(dict.fromkeys(contract_kernels.native_sources(root), "kernel.native."))
+    prefix.update(dict.fromkeys(docs_api.lantern_sources(root), "lantern."))
+    prefix.update(dict.fromkeys((root / "compiler").glob("*.rv"), "compiler."))
+    direct = {root / "core" / f"{stem}.rv" for group in TARGET_SOURCES.values() for stem in group}
+    for path in source_files(root):
+        file = path.relative_to(root).as_posix()
+        for name in contract_coverage.definitions(path):
+            body = f"{file}/{name}"
+            if body in declared:
+                raise ValueError(f"Duplicate RustV body {body}")
+            declared.add(body)
+            if path in prefix:
+                key = prefix[path] + name
+                if origins.setdefault(key, body) != body:
+                    raise ValueError(f"Ambiguous source for {key}")
+            elif path in direct:
+                origins[body] = body
+    registered = Counter(origins.values())
+    if stale := registered.keys() - declared:
+        raise ValueError("Unknown probe source: " + ", ".join(sorted(stale)))
+    # Credit only the results of individual tests. A directly linked
+    # companion already uses its source name, including for public bodies.
+    hits = {origins.get(key, key) for suite in suites for row in suite["results"].values()
+            for key in row.get("hits", ())}
+    reached = registered.keys() & hits
+    return dict(total=len(declared), executed=len(reached), missing=sorted(registered.keys() - reached),
+                unassigned=sorted(declared - registered.keys()),
+                shared=sorted(name for name, count in registered.items() if count > 1))
+
+
 def coverage_gaps(report):
     """Explain why an otherwise successful measured run is incomplete."""
     gaps = []
@@ -431,6 +467,14 @@ def coverage_gaps(report):
             gaps.append(f"No {area} helper hit: " + ", ".join(entries["untouched"]))
     if not report.get("lantern", {}).get("public"):
         gaps.append("No Lantern coverage")
+    sources = report.get("sources")
+    if not sources or not sources["total"]:
+        gaps.append("No RustV source inventory")
+    else:
+        if sources["unassigned"]:
+            gaps.append("No probe for: " + ", ".join(sources["unassigned"]))
+        if sources["missing"]:
+            gaps.append("No test reached: " + ", ".join(sources["missing"]))
     return gaps
 
 
@@ -486,6 +530,7 @@ def execute(report, args, measurement, root=ROOT):
     if measurement is not None:
         library = report["library"] = measurement.report()
         lantern = report["lantern"] = measurement.lantern_report()
+        sources = report["sources"] = source_coverage(root, suites, measurement)
         if args.strict and (library["missing"] or lantern["missing"]):
             success = False
         if not args.json:
@@ -494,6 +539,8 @@ def execute(report, args, measurement, root=ROOT):
                 print("No Lantern hit:", ", ".join(lantern["missing"]))
             print("Library entries {executed}/{public}, additional bodies {observed}/{helpers}".format(**library))
             print(f'{len(library["source_only"])} additional bodies reached only through direct source tests')
+            print("Unique RustV bodies {executed}/{total}".format(**sources),
+                  f'({len(sources["unassigned"])} without probes)')
             if library["missing"] and args.strict:
                 print("No library hit:", ", ".join(library["missing"]))
     if args.require_all:
@@ -511,7 +558,7 @@ def main():
     parser.add_argument("--list", action="store_true", help="show inventory without running tests")
     parser.add_argument("--strict", action="store_true", help="require all std, kernel, Lantern and compiler functions")
     parser.add_argument("--require-all", action="store_true",
-                        help="include --strict --measure-stdlib and require all measured helpers, "
+                        help="include --strict --measure-stdlib and require all RustV bodies, "
                              "compiler lines and branch outcomes")
     parser.add_argument("--measure-stdlib", action="store_true",
                         help="build an isolated SDK with RustV function entry probes")

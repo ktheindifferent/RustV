@@ -19,8 +19,29 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 CACHE = BUILD / "contracts/probe"
 FUNCTION = re.compile(r"^(?:export )?fn (\w+)\b", re.M)
+NON_CODE = re.compile(r'//[^\n]*|"(?:\\.|[^"\\])*"')
+# Trait requirements ending in a semicolon have no executable body. A
+# default method belongs to the trait, an override to the implementing type.
+DEFINITION = re.compile(
+    r"^(?:pub )?trait (\w+)|^impl(?:<[^\n]*>)? [\w.]+ for (\w+)|^(\})|"
+    r"^[ \t]*(?:(?:export|pub)[ \t]+)?fn[ \t]+(\w+)\b[^{;]*\{", re.M)
 EMITTED = re.compile(r"\bpub(?:\(crate\))? (?:async )?fn (?:__scalar_)?rv_(\w+)\b[^{\n]*\{(?: async move \{)?")
+METHOD = re.compile(
+    r"^(?:#\[allow\(async_fn_in_trait\)\] )?pub trait rv_(\w+)|"
+    r"^impl(?:<[^\n]*>)? rv_\w+ for rv_(\w+)|"
+    r"^(?:async )?fn rv_(\w+)\b[^{;\n]*\{", re.M)
 MARK = "RustV measured "
+
+
+def definitions(path):
+    """List source bodies, including distinct read, write and flush methods."""
+    owner = ""
+    code = NON_CODE.sub('""', path.read_text(encoding="utf-8"))
+    for trait, impl, end, name in DEFINITION.findall(code):
+        if name:
+            yield f"{owner}.{name}" if owner else name
+        else:
+            owner = trait or impl
 
 
 def inputs():
@@ -51,8 +72,7 @@ def instrument(generated, names):
                 generated.rfind("mod source_0 {"))
     found = set()
 
-    def mark(match):
-        name = match[1]
+    def mark(match, name):
         if name not in names:
             return match[0]
         found.add(name)
@@ -66,7 +86,18 @@ def instrument(generated, names):
             f' ::std::eprintln!("{MARK}{names[name]}");'
             ' } }\n')
 
-    body = EMITTED.sub(mark, generated[start:])
+    body = EMITTED.sub(lambda m: mark(m, m[1]), generated[start:])
+    if any("." in name for name in names):
+        owner = ""
+
+        def method(match):
+            nonlocal owner
+            if match[3]:
+                return mark(match, f"{owner}.{match[3]}")
+            owner = match[1] or match[2]
+            return match[0]
+
+        body = METHOD.sub(method, body)
     if missing := names.keys() - found:
         raise ValueError("Missing generated body: " + ", ".join(names[name] for name in sorted(missing)))
     return generated[:start] + body
@@ -86,6 +117,8 @@ def lantern_functions(root=ROOT):
 class Measurement:
     def __init__(self, sdk, root=ROOT):
         self.sdk = sdk
+        self.root = root
+        self.origins = {}
         self.public = set().union(*(set(g["rustv"]) for g in stdlib_progress.functions().values()))
         self.lantern = lantern_functions(root)
         self.helpers = set()
@@ -100,13 +133,16 @@ class Measurement:
         def symbols(sources):
             names = {}
             for source in sources:
-                for name in FUNCTION.findall((ROOT / source).read_text(encoding="utf-8")):
+                for name in definitions(self.root / source):
                     key = public_sources.get(source, "") + "." + name
                     if key not in self.public:
                         key = source + "/" + name
                     if name in names or not re.fullmatch(r"[\w./]+", key):
                         raise ValueError(f"Ambiguous SDK function {source}/{name}")
                     names[name] = key
+                    origin = source + "/" + name
+                    if self.origins.setdefault(key, origin) != origin:
+                        raise ValueError(f"Ambiguous SDK origin for {key}")
                     entries.add(key)
             return names
 

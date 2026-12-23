@@ -2,6 +2,8 @@
 use std streams as s;
 use std test;
 use std bytes;
+use std fs;
+use std io;
 
 struct OversizeReader();
 impl s.Reader for OversizeReader {
@@ -40,12 +42,76 @@ fn test_stream_transfer() -> result<unit> {
         let output = s.buffer_writer(s.sink(),capacity+1)?;
         let first = s.pump(buffered,output,split)?;
         test.equal(first.count,split);
-        test.expect(first.output.count <= capacity + 1, "write buffer overflow");
+        test.expect(first.output.count < first.output.capacity, "write buffer threshold");
         let last = s.transfer(first.source,first.output)?;
         test.equal(last.count,size-split);
         test.equal(last.output.count,0);
         test.equal(s.contents(last.output.output),data);
         test.equal(s.read_chunk(source,capacity)?.0,data[..if size < capacity { size } else { capacity }]);
+        ok(())
+    })
+}
+
+fn test_stream_cursors_and_pending_bytes() -> result<unit> {
+    let data = b"read";
+    let memory = s.from_bytes(data);
+    let sink = s.sink();
+    for bad in [0, 16777217, MAX_INT] {
+        test.expect(is_err(memory.read(bad)), "invalid memory request");
+        test.expect(is_err(s.buffer_reader(memory,1)?.read(bad)), "invalid buffered request");
+        test.expect(is_err(s.BufferedReader(memory,bad,b"",0).read(1)), "invalid reader capacity");
+        test.expect(is_err(s.BufferedWriter(sink,bad,list<bytes>(),0).write(b"a")), "invalid writer capacity");
+    }
+    for past in [5,MAX_INT] {
+        test.expect(is_err(s.Memory(data,past).read(1)), "cursor past input");
+        test.expect(is_err(s.BufferedReader(memory,4,data,past).read(1)), "cursor past pending bytes");
+    }
+    test.expect(is_err(s.BufferedWriter(sink,4,[data],4).write(b"")), "writer at threshold");
+    test.equal(s.Memory(data,4).read(16777216)?.0,b"");
+    test.equal(s.BufferedReader(memory,4,data,4).read(1)?.0,b"r");
+    trials(|n| {
+        let capacity = 1 + n % 32;
+        let a = sample_bytes(n,draw(n,1) % capacity);
+        let b = sample_bytes(draw(n,2),draw(n,3) % (capacity+2));
+        let held = s.buffer_writer(sink,capacity)?.write(a)?.write(b"")?;
+        test.equal(held.count,bytes.len(a));
+        test.equal(s.contents(held.output),b"");
+        let next = held.write(b)?;
+        let expected = bytes.concat(a,b);
+        let drained = bytes.len(expected) >= capacity;
+        test.equal(next.count, if drained { 0 } else { bytes.len(expected) });
+        test.equal(s.contents(next.output), if drained { expected } else { b"" });
+        let end = next.flush()?.flush()?;
+        test.equal(end.count,0);
+        test.equal(s.contents(end.output),expected);
+        ok(())
+    })
+}
+
+fn test_stream_file_adapters() -> result<unit> {
+    let temp = fs.temporary()?;
+    let src = fs.join(temp.path,"source");
+    let dst = fs.join(temp.path,"staged");
+    trials(|n| {
+        let data = sample_bytes(n,n % 65);
+        let cut = draw(n,0) % (bytes.len(data)+1);
+        io.with_writer(src,|out| io.write(out,data))?;
+        io.with_writer(dst,|out| io.write(out,b"old"))?;
+        let file = io.open(src)?;
+        let reader = s.Input(file);
+        let stage = io.stage(dst)?;
+        let writer = s.Output(stage);
+        let (prefix,next) = s.read_exact(reader,cut)?;
+        test.equal(prefix,data[..cut]);
+        let saved = s.transfer(next,writer.write(prefix)?)?;
+        test.equal(saved.count,bytes.len(data)-cut);
+        test.equal(reader.read(1)?.0,b"");
+        test.equal(io.read_all(io.open(dst)?,3)?,b"old");
+        io.close(file)?;
+        test.expect(is_err(reader.read(1)), "closed input");
+        if n % 2 == 0 { io.commit(stage)?; } else { io.discard(stage)?; }
+        test.expect(is_err(writer.write(b"x")) && is_err(writer.flush()), "closed output");
+        test.equal(io.read_all(io.open(dst)?,64)?, if n % 2 == 0 { data } else { b"old" });
         ok(())
     })
 }

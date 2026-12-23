@@ -158,3 +158,55 @@ fn test_disk_legacy_mbr() -> result<unit> {
     }
     ok(())
 }
+
+fn test_disk_generated_extents() -> result<unit> {
+    trials(|n| {
+        let block = 512 << (n % 4);
+        let reserve = 2 + 16384 / block;
+        let usable = 1 + draw(n,0) % 12;
+        let total = 2 * reserve - 1 + usable;
+        let length = 1 + draw(n,1) % usable;
+        let offset = draw(n,2) % (usable - length + 1);
+        let start = reserve + offset;
+        let slot = 1 + draw(n,3) % 128;
+        let name = "Boot 🌐 " + int_text(n);
+        let part = disk.Partition(slot,disk.efi_type(),DISK_BOOT,name,start,length,n);
+        let payload = sample_bytes(n,draw(n,4) % 57);
+        let raw = disk.build(block,total,DISK_ID,[disk.Volume(part,payload)])?;
+        let img = disk.parse(raw,block)?;
+        let h = disk.header(img);
+        let entries = disk.mbr(raw,block)?;
+        if buf.len(raw) != block * total || disk.partitions(img) != [part] ||
+            h.first != reserve || h.last != reserve + usable - 1 || !h.primary || !h.backup ||
+            list_len(entries) != 1 || entries[0].kind != 238 || entries[0].slot != 1 ||
+            entries[0].active || entries[0].start != 1 || entries[0].sectors != total-1 {
+            return err("partition or header extent");
+        }
+        let expected = buf.concat(payload,b.fill(block * length - buf.len(payload),0)?);
+        if disk.content(img,slot)? != expected || disk.sectors(raw,block,start,length)? != expected ||
+            disk.sectors(raw,block,total,0)? != b"" || is_ok(disk.sectors(raw,block,total,1)) ||
+            is_ok(disk.sectors(raw,block,draw(n,5) % total,MAX_INT)) ||
+            is_ok(disk.sectors(raw,block,MAX_INT,0)) || is_ok(disk.content(img,129)) {
+            return err("sector range or partition padding");
+        }
+        let over = b.fill(length * block + 1,42)?;
+        if is_ok(disk.build(block,total,DISK_ID,[disk.Volume(part,over)])) {
+            return err("payload exceeded declared length");
+        }
+        let id = sample_bytes(n,16);
+        if disk.encode_guid(disk.decode_guid(id)?)? != id ||
+            is_ok(disk.efi_disk(id,DISK_ID,DISK_BOOT)) {
+            return err("GUID or partial EFI sector");
+        }
+        // One changed byte in the primary table must select the intact copy.
+        let mut changed = raw;
+        let at = 2 * block + draw(n,6) % 16384;
+        changed[at] = changed[at] ^ (1 << (n % 8));
+        let restored = disk.parse(changed,block)?;
+        if disk.header(restored).primary || !disk.header(restored).backup ||
+            disk.partitions(restored) != [part] || disk.content(restored,slot)? != expected {
+            return err("lost backup after primary table change");
+        }
+        ok(())
+    })
+}

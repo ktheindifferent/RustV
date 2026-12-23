@@ -11,6 +11,7 @@ json sparse struct Suite(text name, text source, list<text> cases, list<text> ca
                          option<bool> passed, option<text> error, option<map<text, Check>> results);
 json struct Coverage(int lines, int hit, int branches, int taken, list<text> missed);
 json struct Entries(int public, int executed, list<text> missing);
+json struct Sources(int total, int executed, list<text> missing, list<text> unassigned, list<text> shared);
 json sparse struct Library(int public, int executed, int helpers, int observed, list<text> missing,
                            list<text> untouched, option<list<text>> source_only);
 json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<text> missing,
@@ -18,7 +19,7 @@ json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<tex
                           option<Coverage> coverage, option<f64> seconds,
                           option<text> version, option<text> started, option<Library> library,
                           option<int> kernels, option<Library> kernel,
-                          option<int> lantern_exports, option<Entries> lantern);
+                          option<int> lantern_exports, option<Entries> lantern, option<Sources> sources);
 json strict struct Plan(list<text> suites, int stage, text seed, int trials, option<text> replay, bool measure);
 
 fn valid_entries(Library lib, int count) -> bool {
@@ -54,6 +55,13 @@ fn read_report(path file) -> result<Report> {
         if report.lantern_exports != some(light.public) || light.public > 1000000000 ||
            light.executed > light.public || light.public - light.executed != list_len(light.missing) {
             return err("Invalid Lantern coverage.");
+        }
+    }
+    if let some(src) = report.sources {
+        if src.total == 0 || src.total > 1000000000 || src.executed > src.total ||
+           src.total - src.executed != list_len(src.missing) + list_len(src.unassigned) ||
+           list_len(src.shared) > src.total - list_len(src.unassigned) {
+            return err("Invalid RustV source coverage.");
         }
     }
     if is_none(report.seconds) || list_len(report.suites) == 0 { return err("Incomplete test report."); }

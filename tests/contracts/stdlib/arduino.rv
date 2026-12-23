@@ -290,3 +290,87 @@ fn test_arduino_arithmetic_guards() -> result<unit> {
         ok(())
     })
 }
+
+// Recover the immediate from LDI r16,K followed by STS address,r16.
+// The two nibbles of K occupy separate fields in the instruction.
+fn arduino_register(bytes flash, int address) -> result<int> {
+    let size = buf.len(flash);
+    if size < 6 || size % 2 != 0 { return err("partial instruction"); }
+    for word in 0..size / 2 - 2 {
+        let at = word * 2;
+        if flash[at] < 16 && (flash[at+1] & 240) == 224 &&
+            flash[at+2] == 0 && flash[at+3] == 147 && flash[at+4] == address && flash[at+5] == 0 {
+            return ok((flash[at+1] & 15) * 16 + flash[at]);
+        }
+    }
+    err(f"missing register write at {address}")
+}
+
+fn test_arduino_generated_peripherals() -> result<unit> {
+    let header = "host fn spi_begin(int hz, int mode); host fn spi_transfer(u16 n) -> u16; " +
+        "host fn i2c_begin(int hz); host fn i2c_start(int addr, bool read) -> bool; " +
+        "host fn i2c_read(bool ack) -> u16; host fn i2c_write(u16 n) -> bool; " +
+        "host fn i2c_stop() -> bool; host fn eeprom_read(int addr) -> u16; " +
+        "host fn eeprom_update(int addr,u16 n); fn setup() {} fn cycle() { ";
+    trials(|n| {
+        let board = [a.Board::Uno,a.Board::Nano,a.Board::Duemilanove168,a.Board::Mega2560][n % 4];
+        let info = a.profile(board);
+        let spi = 125000 << (draw(n,1) % 7);
+        let mode = draw(n,2) % 4;
+        let twi = [10000,50000,100000,400000][draw(n,3) % 4];
+        let device = 8 + draw(n,4) % 112;
+        let address = draw(n,5) % info.eeprom;
+        let source = header + f"spi_begin({spi},{mode}); let data = spi_transfer({n & 255}u16); " +
+            f"i2c_begin({twi}); if i2c_start({device},false) && i2c_write(data) " +
+            "{ let value = i2c_read(false); eeprom_update(" + int_text(address) + ",value); } " +
+            "i2c_stop(); let previous = eeprom_read(" + int_text(address) + "); }";
+        let image = a.compile(board,source)?;
+        let flash = image.flash;
+        test.expect(buf.len(flash) <= info.flash && image.static_ram + image.stack <= info.ram, "board resource limits");
+        test.equal(image.static_ram,6);
+        let control = arduino_register(flash,0x4c)?;
+        let fast = arduino_register(flash,0x4d)?;
+        test.equal(control & 0xfc,0x50 | (mode << 2));
+        test.expect(fast <= 1,"SPI speed bit");
+        test.equal(info.clock_hz * (fast + 1) / [4,16,64,128][control & 3],spi);
+        let rate = arduino_register(flash,0xb8)?;
+        let scale = arduino_register(flash,0xb9)?;
+        test.expect(scale <= 3,"I2C prescaler");
+        test.equal(info.clock_hz / (16 + 2 * rate * (1 << (2 * scale))),twi);
+        test.equal(arduino_register(flash,0x42)? * 256 + arduino_register(flash,0x41)?,address);
+        test.expect(buf.contains_window(flash,4,hex"fa9af99a"),"ordered EEPROM write enable");
+        let over = header + "eeprom_read(" + int_text(info.eeprom) + "); }";
+        test.expect(is_err(a.compile(board,over)),"EEPROM upper bound");
+        ok(())
+    })
+}
+
+fn test_arduino_generated_sensors() -> result<unit> {
+    let header = "host fn digital_read(int pin) -> bool; " +
+        "host fn analog_read(int channel) -> u16; host fn analog_write(int pin,u16 duty); " +
+        "host fn delay_us(u16 n); host fn digital_write(int pin,bool state); host fn serial_text(text msg); " +
+        "host fn serial_begin(int rate); host fn serial_u16(u16 n); fn setup() { serial_begin(9600); } " +
+        "fn cycle() { let adc = analog_read(";
+    trials(|n| {
+        let board = [a.Board::Uno,a.Board::Nano,a.Board::Duemilanove168,a.Board::Mega2560][n % 4];
+        let info = a.profile(board);
+        let channel = draw(n,1) % info.analog;
+        let pin = [3,5,6,9,10,11][draw(n,2) % 6];
+        let shift = draw(n,3) % 16;
+        let prefix = header + int_text(channel) + "); analog_write(" + int_text(pin) + ",adc >> ";
+        let input = draw(n,4) % info.digital;
+        let tail = f"); digital_write(13,adc > 10u16 && digital_read({input})); serial_u16(adc); " +
+            "let mut i = 0u16; while i < 3u16 { i += 1u16; delay_us(i); } serial_text(\"";
+        let code = prefix + int_text(shift) + tail;
+        let message = "Ω" + int_text(n);
+        let sample = a.compile(board,code + message + "\"); }")?;
+        let empty = a.compile(board,code + "\"); }")?;
+        test.equal(buf.len(sample.flash),buf.len(empty.flash) + 6 * text.byte_len(message));
+        test.equal(sample.static_ram,4);
+        test.equal(sample.stack,if board == a.Board::Mega2560 { 9 } else { 6 });
+        test.expect(buf.len(sample.flash) % 2 == 0 && buf.len(sample.flash) <= info.flash,"instruction bounds");
+        test.expect(is_err(a.compile(board,header + int_text(info.analog) + "); }")),"channel upper bound");
+        test.expect(is_err(a.compile(board,prefix + "16); }")),"shift upper bound");
+        ok(())
+    })
+}

@@ -25,6 +25,23 @@ export fn test_kernel_initrd_file(int n, native.View data, native.Buffer out,
         native.initrd_entry(view, ~0) != none() || native.initrd_entry(view, 1) != none() {
         return violation(report, b"malformed cursor or incomplete archive");
     }
+    // A single entry can be valid even when the complete archive has
+    // duplicate names. Renaming the second file must restore both lookups.
+    let pair = native.slice(native.view(work), 0, 364);
+    if !native.copy(work, 0, view, 0, 120) || !native.copy(work, 120, view, 0, 244) ||
+        native.initrd_count(pair) != none() || native.initrd_find(pair, b"abc") != none() {
+        return violation(report, b"duplicate file");
+    }
+    native.put_u8(work, 230, 65 + n % 26);
+    let some(second) = native.initrd_entry(pair, 120) else {
+        return violation(report, b"second record");
+    };
+    if second.next != 240 || native.initrd_count(pair) != some(2) ||
+        native.initrd_find(pair, b"abc") != some(file) ||
+        native.initrd_find(pair, native.slice(pair, 230, 3)) != some(second) ||
+        !native.equal(native.initrd_data(pair, second), b"xyz") || !guard(work, 364) {
+        return violation(report, b"distinct names and payloads");
+    }
     let at = 116 + n % 3;
     native.put_u8(window, at, native.u8(view, at) ^ (1 << (n % 8)));
     if native.initrd_count(view) != none() || native.initrd_entry(view, 0) != none() ||
