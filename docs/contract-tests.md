@@ -970,6 +970,18 @@ to the opening bracket. Valid programs must emit identical code.
 Run `python3 tests/compiler_fuzz.py --arguments --native --seed 0 --cases 1024`
 or replay a single generated file with `--seed 24 --cases 1`.
 
+The fuzzer also constructs valid bindings for `some`, `none`, `ok` and
+`err` with nested types, function values and optional trailing commas.
+`--native` asks the final driver to type-check each distinct accepted
+program. It batches only programs with identical imports and never runs
+the generated code.
+
+Use `python3 tools/contracts.py language.diagnostics --stage 2 --seed 481553 --cases 1024`
+for the [RustV generator](../tests/contracts/language/diagnostics.rv).
+It checks direct calls and function references to `seq.map` and
+`seq.try_map`, including aliases. A Unicode string before each call
+lets the test check both byte offsets and character columns.
+
 ## Check statement and expression parsing
 
 ```sh

@@ -673,6 +673,12 @@ dimension must not close the array type.
 Run `python3 tests/compiler_fuzz.py --arguments --native --seed 0 --cases 1024`.
 Keep the expected public counts independent of `bootstrap/standard.api`.
 The UTF-8 prefix before a call distinguishes byte offsets from columns.
+Only extend the valid seeds after selecting the original sample and alias,
+so malformed inputs still reproduce. `typed_arguments` wraps function
+values in tuples because a direct `fn` parameter denotes a borrowed callback.
+Group native checks by import header to avoid combining unrelated `api`
+aliases. Run `python3 tools/contracts.py language.diagnostics --seed 481553 --cases 1024`
+for the RustV generator that checks counts against the selected driver.
 `compiler.types` also exercises `type_argument_issue` with counts too
 large to materialize as input files, including the maximum `int`.
 

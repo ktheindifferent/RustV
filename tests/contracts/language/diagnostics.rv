@@ -185,3 +185,45 @@ fn test_language_data_modifiers() -> result<unit> {
         ok(())
     })
 }
+
+// Check that only top-level commas separate explicit type arguments.
+// The callback and its input list use the same concrete types as the
+// call, so all valid arities must work for references and direct calls.
+fn test_language_map_type_counts() -> result<unit> {
+    let driver = option_ok_or(env.get("RUSTV_CONTRACT_DRIVER"), "use tools/contracts.py language.diagnostics")?;
+    let folder = fs.temporary()?;
+    let file = fs.join(folder.path, "map.rv");
+    let types = ["int","(text,int)","array<u8,4>","map<int,list<text>>",
+                 "fn(int,int) -> bool","list<list<text>>","option<(bool,text)>"];
+    trials(|n| {
+        let checked = (n&1) == 0;
+        let expected = if checked { 3 } else { 2 };
+        let name = if checked { "try_map" } else { "map" };
+        let alias = if (n&2) == 0 { "seq" } else { "items" };
+        let imports = if alias == "seq" { "use std seq;\n" } else { "use std seq as items;\n" };
+        let sizes = [0,1,2,3,4,7,8,16,31,32,63,64,65,127,128];
+        let actual = if n%3 == 0 { expected } else { sizes[draw(n,0)%list_len(sizes)] };
+        let slots = [for i in 0..128 { types[draw(n,i+1)%list_len(types)] }];
+        let output = if checked { "result<"+slots[1]+","+slots[2]+">" } else { slots[1] };
+        let header = imports + "fn f(list<"+slots[0]+"> xs, fn("+slots[0]+") -> "+output+" op) {\n";
+        let comma = if actual > 0 && (n&8) == 0 { "," } else { "" };
+        let args = text_join(slots[..actual],",")+comma;
+        let start = "    let label = \"雪🍐\"; let mapped = "+alias+"."+name+"::";
+        let call = if (n&4) == 0 { "(xs,op)" } else { "" };
+        let source = header+start+"<"+args+">"+call+";\n}\n";
+        let report = contract_check(driver,file,source)?;
+        if report.ok != (actual == expected) { return err("unexpected type count result for " + source); }
+        test.equal(list_len(report.diagnostics),if actual == expected { 0 } else { 1 });
+        if actual != expected {
+            let issue = report.diagnostics[0];
+            let message = if actual == 0 { "expected at least one type argument" }
+                else { f"seq.{name} expects {expected} type arguments, got {actual}" };
+            test.equal((issue.severity,issue.message),("error",message));
+            let left = if actual == 0 { start } else { start+"<"+args };
+            let at = text.byte_len(header)+text.byte_len(left);
+            test.equal((issue.location.start,issue.location.end),(at,at+1));
+            test.equal((issue.location.line,issue.location.column),(3,text.char_count(left)+1));
+        }
+        ok(())
+    })
+}

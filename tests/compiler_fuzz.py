@@ -111,6 +111,29 @@ ARGUMENT_CONTROLS = [
 ]
 
 
+def typed_arguments(rng):
+    """A well-typed constructor with nested commas and closing brackets."""
+    # Direct fn parameters are borrowed callbacks. Contain a function
+    # value in a tuple so both parameters are ordinary storable values.
+    types = [f"({kind}, bool)" if kind.startswith("fn(") else kind for kind in ARGUMENT_TYPES]
+    first, second = rng.choices(types, k=2)
+    for _ in range(rng.randrange(3)):
+        first = rng.choice([f"option<{first}>", f"list<{first}>", f"({first}, {second})",
+                            f"array<{first}, {rng.choice([1, 2, 4, 16])}>"])
+    constructor = rng.choice(["some", "none", "ok", "err"])
+    if constructor in ("some", "none"):
+        args = first
+        value = "primary" if constructor == "some" else ""
+        out = f"option<{first}>"
+    else:
+        args = f"{first}, {second}"
+        value = "primary" if constructor == "ok" else "secondary"
+        out = f"result<{args}>"
+    comma = rng.choice(["", ","])
+    params = f"{first} primary, {second} secondary"
+    return params, f"let typed: {out} = {constructor}::<{args}{comma}>({value});"
+
+
 def generate_arguments(seed):
     rng = random.Random(seed)
     error = None
@@ -149,6 +172,12 @@ def generate_arguments(seed):
         rename = "" if alias == module else " as api"
         header = f"use std {module}{rename};\n"
         expression = f"{alias}.{expression}"
+    # Preserve every original arity error and the valid control preceding
+    # the generated binding. Vary the argument shapes only on valid inputs.
+    if error is None:
+        params, binding = typed_arguments(rng)
+        return (f'// 🫖 seed {seed}\n{header}fn sample({params}) {{ let word = "雪"; '
+                f'let item = {expression}; {binding} }}\n'), error
     return f'// 🫖 seed {seed}\n{header}fn sample() {{ let word = "雪"; let item = {expression}; }}\n', error
 
 
@@ -289,6 +318,23 @@ def check_native(root, driver, seed, text):
         path.unlink()
 
 
+def check_argument_groups(root, driver, programs):
+    # Only identical imports can be shared. In particular, "api" can
+    # stand for different libraries in different generated programs.
+    groups = {}
+    for seed, source in programs:
+        comment, _, rest = source.partition("\n")
+        imports, marker, sample = rest.partition("fn sample(")
+        assert marker, source
+        groups.setdefault(imports, []).append((seed, comment, sample))
+    for imports, group in groups.items():
+        for index in range(0, len(group), 16):
+            batch = group[index:index + 16]
+            body = imports + "".join(f"{comment}\nfn sample_{i}({sample}"
+                                     for i, (_, comment, sample) in enumerate(batch))
+            check_native(root, driver, batch[0][0], body)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     corpus = cli.add_mutually_exclusive_group()
@@ -320,7 +366,9 @@ def main():
                 # The seed comment is the only difference between many
                 # pristine samples. Keep the first seed for reproduction.
                 distinct.setdefault(text.partition("\n")[2], (seed, text))
-        if args.floats or args.records:
+        if args.arguments:
+            check_argument_groups(root, args.drivers[-1], distinct.values())
+        elif args.floats or args.records:
             # Each case declares a single item. Use unique names within
             # a batch and retain all seed comments for replay.
             unique = list(distinct.values())
