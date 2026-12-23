@@ -333,7 +333,7 @@ pub fn rv_snapshot(sdk: PathBuf, layout: String, file: PathBuf) -> TaskFuture<Re
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
-            let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+            let mut tmp = rustv_temp::NamedFile::new_in(parent)?;
             tmp.write_all(&output.stdout)?;
             tmp.persist(file)?;
             Ok(())

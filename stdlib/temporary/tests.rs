@@ -178,3 +178,152 @@ fn parent_need_not_be_utf8() {
     file.close().unwrap();
     assert!(parent.read_dir().unwrap().next().is_none());
 }
+
+use crate::NamedFile;
+use std::io::Write;
+
+#[test]
+fn publishes_only_to_the_requested_name() {
+    let parent = scratch();
+    let target = parent.path().join("target");
+    fs::write(&target, b"old").unwrap();
+    let mut staged = NamedFile::new_in(parent.path()).unwrap();
+    let name = staged.path().to_owned();
+    staged.write_all(b"blocked").unwrap();
+    let error = staged.persist_noclobber(&target).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    assert!(!name.exists());
+    assert_eq!(fs::read(&target).unwrap(), b"old");
+
+    let mut replacement = NamedFile::new_in(parent.path()).unwrap();
+    let name = replacement.path().to_owned();
+    replacement.write_all(b"new").unwrap();
+    replacement.persist(&target).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"new");
+    assert!(!name.exists());
+    assert_eq!(parent.path().read_dir().unwrap().count(), 1);
+}
+
+#[test]
+fn swapped_staging_file_is_never_published_or_removed() {
+    let parent = scratch();
+    let target = parent.path().join("target");
+    for replace in [false, true] {
+        if replace {
+            fs::write(&target, b"keep").unwrap();
+        }
+        let mut staged = NamedFile::new_in(parent.path()).unwrap();
+        staged.write_all(b"ours").unwrap();
+        let name = staged.path().to_owned();
+        let moved = name.with_extension("moved");
+        fs::rename(&name, &moved).unwrap();
+        fs::write(&name, b"theirs").unwrap();
+        if replace {
+            assert!(staged.persist(&target).is_err());
+            assert_eq!(fs::read(&target).unwrap(), b"keep");
+        } else {
+            assert!(staged.persist_noclobber(&target).is_err());
+            assert!(!target.exists());
+        }
+        assert_eq!(fs::read(&name).unwrap(), b"theirs");
+        assert_eq!(fs::read(&moved).unwrap(), b"ours");
+    }
+}
+
+#[test]
+fn competing_publishers_have_one_winner() {
+    let parent = scratch();
+    let target = parent.path().join("published");
+    let start = Arc::new(std::sync::Barrier::new(8));
+    let mut jobs = vec![];
+    for id in 0..8 {
+        let mut stage = NamedFile::new_in(parent.path()).unwrap();
+        stage.write_all(&[id; 4096]).unwrap();
+        let target = target.clone();
+        let start = start.clone();
+        jobs.push(std::thread::spawn(move || {
+            start.wait();
+            (id, stage.persist_noclobber(target))
+        }));
+    }
+    let mut winners = vec![];
+    for task in jobs {
+        match task.join().unwrap() {
+            (id, Ok(())) => winners.push(id),
+            (_, Err(e)) => assert_eq!(e.kind(), io::ErrorKind::AlreadyExists),
+        }
+    }
+    assert_eq!(winners.len(), 1);
+    assert_eq!(fs::read(&target).unwrap(), [winners[0]; 4096]);
+    assert_eq!(parent.path().read_dir().unwrap().count(), 1);
+}
+
+#[test]
+fn fallback_links_only_after_an_unsupported_rename() {
+    use id::rv_Install::*;
+    let parent = scratch();
+    let target = parent.path().join("target");
+    let mut staged = NamedFile::new_in(parent.path()).unwrap();
+    staged.write_all(b"payload").unwrap();
+    let staged = staged.into_entry();
+    let entry = staged.entry().clone();
+    let moved = id::rv_publish(entry, target.clone(), false, |op, from, to| match op {
+        v_Exclusive => Ok(false),
+        v_Link => fs::hard_link(from, to)
+            .map(|()| true)
+            .map_err(|e| e.to_string()),
+        v_Replace => panic!("must not replace"),
+    })
+    .unwrap();
+    assert!(!moved);
+    assert!(staged.path().is_file());
+    drop(staged);
+    assert_eq!(fs::read(target).unwrap(), b"payload");
+    assert_eq!(parent.path().read_dir().unwrap().count(), 1);
+}
+
+#[test]
+fn a_collision_is_final_and_cannot_request_a_link() {
+    use id::rv_Install::*;
+    let parent = scratch();
+    let entry = Entry::file(parent.path()).unwrap();
+    let result = id::rv_publish(
+        entry.entry().clone(),
+        parent.path().join("collision"),
+        false,
+        |op, _, _| {
+            assert!(matches!(op, v_Exclusive));
+            Err("already exists".to_owned())
+        },
+    );
+    assert_eq!(result, Err("already exists".to_owned()));
+}
+
+#[test]
+fn invalid_modes_leave_no_file() {
+    let parent = scratch();
+    for mode in [0o1000, 0o7777, u64::MAX] {
+        assert_eq!(
+            NamedFile::with_mode(parent.path(), mode)
+                .err()
+                .unwrap()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+    }
+    assert!(parent.path().read_dir().unwrap().next().is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn mode_does_not_require_read_access_for_publication() {
+    use std::os::unix::fs::PermissionsExt;
+    let parent = scratch();
+    let mut staged = NamedFile::with_mode(parent.path(), 0).unwrap();
+    staged.write_all(b"content").unwrap();
+    let target = parent.path().join("target");
+    staged.persist(&target).unwrap();
+    let metadata = fs::metadata(target).unwrap();
+    assert_eq!(metadata.permissions().mode() & 0o777, 0);
+    assert_eq!(metadata.len(), 7);
+}

@@ -605,13 +605,13 @@ pub mod fs {
                 .parent()
                 .filter(|d| !d.as_os_str().is_empty())
                 .unwrap_or(std::path::Path::new("."));
-            let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+            let mut tmp = rustv_temp::NamedFile::new_in(dir).map_err(|e| e.to_string())?;
             tmp.write_all(text.as_bytes())
                 .and_then(|_| tmp.as_file().sync_all())
                 .map_err(|e| e.to_string())?;
             match tmp.persist_noclobber(path) {
                 Ok(_) => Ok(true),
-                Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
                 Err(e) => Err(e.to_string()),
             }
         }))

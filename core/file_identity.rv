@@ -9,12 +9,18 @@ struct Identity(host.Handle handle, Info info);
 host fn open_entry(path name) -> result<host.Handle>;
 host fn information(host.Handle handle) -> result<Info>;
 
-fn identify(host.Handle handle, bool directory) -> result<Identity> {
-    let info = information(handle)?;
+host fn observe(path name) -> result<Info>;
+
+fn _kind(Info info, bool directory) -> result<Info> {
     let expected = if directory { info.directory } else { info.regular };
     if info.link || !expected {
         return err("temporary entry changed");
     }
+    ok(info)
+}
+
+fn identify(host.Handle handle, bool directory) -> result<Identity> {
+    let info = _kind(information(handle)?, directory)?;
     ok(Identity(handle, info))
 }
 
@@ -24,8 +30,7 @@ fn capture(path name, bool directory) -> result<Identity> {
 
 fn matches(Identity original, path name) -> result<bool> {
     let first = original.info;
-    let now = capture(name, first.directory)?;
-    let second = now.info;
+    let second = _kind(observe(name)?, first.directory)?;
     // An older filesystem can supply a narrow index. Never compare it
     // with only the low half of a wide identifier.
     ok(first.volume == second.volume && first.wide == second.wide &&
@@ -78,4 +83,24 @@ fn verify(Temporary entry) -> result<unit> {
 fn discard(Temporary entry) -> result<unit> {
     verify(entry)?;
     remove_entry(entry.name, entry.original.info.directory)
+}
+
+// A successful rename consumes the staging name. A hard link publishes
+// the new name but leaves the original with its guard for checked cleanup.
+enum Install { Replace, Exclusive, Link }
+
+fn publish(Temporary entry, path destination, bool replace,
+           mut fn(Install, path, path) -> result<bool> install) -> result<bool> {
+    verify(entry)?;
+    if entry.original.info.directory { return err("expected a staged file"); }
+    if replace {
+        if install(Install::Replace, entry.name, destination)? { return ok(true); }
+    } else {
+        if install(Install::Exclusive, entry.name, destination)? { return ok(true); }
+        // Only an unavailable no-replace primitive requests a fallback.
+        // Check the source again before giving it another name.
+        verify(entry)?;
+        if install(Install::Link, entry.name, destination)? { return ok(false); }
+    }
+    err("file publication unavailable")
 }

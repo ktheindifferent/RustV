@@ -39,9 +39,27 @@ mod host {
 
     #[cfg(unix)]
     pub(super) fn rv_information(handle: Handle) -> Result<rv_Info, String> {
+        handle.metadata().map(info).map_err(|e| e.to_string())
+    }
+
+    // A writer can restore mode 000 before committing. Inspect the
+    // name without requiring read access or following a final symlink.
+    #[cfg(unix)]
+    pub(super) fn rv_observe(name: PathBuf) -> Result<rv_Info, String> {
+        std::fs::symlink_metadata(name)
+            .map(info)
+            .map_err(|e| e.to_string())
+    }
+
+    #[cfg(not(unix))]
+    pub(super) fn rv_observe(name: PathBuf) -> Result<rv_Info, String> {
+        rv_information(rv_open_entry(name)?)
+    }
+
+    #[cfg(unix)]
+    fn info(info: std::fs::Metadata) -> rv_Info {
         use std::os::unix::fs::MetadataExt;
-        let info = handle.metadata().map_err(|e| e.to_string())?;
-        Ok(rv_Info(
+        rv_Info(
             info.is_dir(),
             info.is_file(),
             info.is_symlink(),
@@ -49,7 +67,7 @@ mod host {
             info.ino(),
             0,
             false,
-        ))
+        )
     }
 
     #[cfg(windows)]

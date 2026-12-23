@@ -8,41 +8,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-/// Never replace an entry another publisher has just created.
-pub(super) fn publish_new(source: &Path, destination: &Path) -> io::Result<()> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        use rustix::fs::{renameat_with, RenameFlags, CWD};
-        renameat_with(CWD, source, CWD, destination, RenameFlags::NOREPLACE)?;
-        Ok(())
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
-        fn wide(path: &Path) -> io::Result<Vec<u16>> {
-            let mut name: Vec<_> = path.as_os_str().encode_wide().collect();
-            if name.contains(&0) {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "NUL in path"));
-            }
-            name.push(0);
-            Ok(name)
-        }
-        let from = wide(source)?;
-        let to = wide(destination)?;
-        // Both buffers are NUL-terminated and live through the call. Omit
-        // REPLACE_EXISTING so a concurrent publisher keeps its directory.
-        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "atomic directory publication unavailable",
-    ))
-}
+pub(super) use rustv_temp::publish_new;
 
 pub(super) fn destination(path: PathBuf) -> io::Result<PathBuf> {
     let path = std::path::absolute(path)?;

@@ -11,10 +11,10 @@ mod host {
         path::{Path, PathBuf},
         sync::{Arc, Mutex},
     };
-    use tempfile::NamedTempFile;
+    use rustv_temp::NamedFile;
 
     pub(crate) struct Output {
-        encoder: zstd::stream::write::Encoder<'static, NamedTempFile>,
+        encoder: zstd::stream::write::Encoder<'static, NamedFile>,
         destination: PathBuf,
     }
 

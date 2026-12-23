@@ -205,7 +205,11 @@ directories. Keep the `.gitbox-clone-` prefix and `.partial` suffix so
 discovery skips incomplete clones. The prune path keeps its quarantine
 before moving an existing checkout. Never enable recursive cleanup there.
 Test with `make build/gitbox` and `python3 tests/gitbox_prune.py build/gitbox`.
-Staged and anonymous files still use `tempfile`.
+`publish` in `core/file_identity.rv` selects replacement or exclusive
+rename for staged outputs. Use a hard link only when the exclusive
+rename operation is unavailable. A collision or an unrelated failure
+ends publication. Leave the source guard active after linking.
+SQLite creation and anonymous files still use `tempfile`.
 
 Run `python3 tests/file_ops.py` after building all three stages and
 [check the package guards](library.md#temporary-files-and-directories).

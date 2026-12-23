@@ -79,7 +79,7 @@ pub fn read_regular(path:&Path,max:usize)->io::Result<Vec<u8>> {
 }
 pub fn publish(path:&Path,bytes:&[u8])->io::Result<()> {
     let parent=path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let mut temporary = tempfile::Builder::new().make_in(parent, |p| private_file(p, CREATE_NEW))?;
+    let mut temporary = rustv_temp::NamedFile::with_opener(parent, |p| private_file(p, CREATE_NEW))?;
     regular(temporary.path(), temporary.as_file())?;
     temporary.write_all(bytes)?;
     temporary.as_file().sync_all()?;

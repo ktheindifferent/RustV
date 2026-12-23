@@ -28,7 +28,7 @@ fn key(create: bool) -> io::Result<[u8; 32]> {
         Err(e) if e.kind() == io::ErrorKind::NotFound && create => {
             let mut bytes = [0; 32];
             rand_bytes(&mut bytes).map_err(io::Error::other)?;
-            let mut file = tempfile::NamedTempFile::new_in(&root)?;
+            let mut file = rustv_temp::NamedFile::new_in(&root)?;
             file.write_all(&bytes)?;
             file.as_file().sync_all()?;
             match file.persist_noclobber(&path) {
@@ -36,8 +36,8 @@ fn key(create: bool) -> io::Result<[u8; 32]> {
                     File::open(root)?.sync_all()?;
                     Ok(bytes)
                 }
-                Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => key(false),
-                Err(e) => Err(e.error),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => key(false),
+                Err(e) => Err(e),
             }
         }
         Err(e) => Err(e),

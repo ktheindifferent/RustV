@@ -8,11 +8,11 @@ use std::fs::{self, Permissions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tempfile::NamedTempFile;
+use rustv_temp::NamedFile;
 
 struct Staged {
     target: PathBuf,
-    temp: NamedTempFile,
+    temp: NamedFile,
     permissions: Option<Permissions>,
 }
 
@@ -78,7 +78,7 @@ impl Staged {
         }
         self.temp
             .persist(&self.target)
-            .map_err(|e| Error::system("replace output", e.to_string(), e.error))?;
+            .map_err(|e| Error::native("replace output", e))?;
         #[cfg(unix)]
         fs::File::open(parent(&self.target))
             .and_then(|dir| dir.sync_all())

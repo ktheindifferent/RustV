@@ -76,12 +76,12 @@ fn write(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent)?;
-    let mut file = output_file::temporary(parent, mode)?;
+    let file = output_file::temporary(parent, mode)?;
     let properties = WriterProperties::builder()
         .set_compression(Compression::ZSTD(ZstdLevel::try_new(3)?))
         .set_dictionary_enabled(false)
         .build();
-    let mut writer = ArrowWriter::try_new(file.as_file_mut(), schema.clone(), Some(properties))?;
+    let mut writer = ArrowWriter::try_new(file.as_file(), schema.clone(), Some(properties))?;
     for row in rows.elements() {
         let mut reader = arrow_json::ReaderBuilder::new(schema.clone())
             .with_strict_mode(true)

@@ -22,7 +22,7 @@ pub struct CopyReport {
     pub p_bytes: u64,
 }
 
-fn copy_contents(source: &Path, input: File, output: &mut File, limit: u64) -> io::Result<u64> {
+fn copy_contents(source: &Path, input: File, mut output: &File, limit: u64) -> io::Result<u64> {
     let metadata = input.metadata()?;
     if !metadata.is_file() || link(&metadata) {
         return Err(io::Error::other("expected a regular file"));
@@ -32,7 +32,7 @@ fn copy_contents(source: &Path, input: File, output: &mut File, limit: u64) -> i
         return Err(io::Error::other("copy exceeds byte limit"));
     }
     let mut bounded = (&input).take(stamp.p_size.saturating_add(1));
-    let size = io::copy(&mut bounded, output)?;
+    let size = io::copy(&mut bounded, &mut output)?;
     let current = fs::symlink_metadata(source)?;
     if size != stamp.p_size
         || !current.is_file()
@@ -66,9 +66,9 @@ pub fn rv_copy_file(
             return Err("cannot copy a link".into());
         }
         let input = regular_reader(&source)?;
-        let mut file = output_file::temporary(target.parent().ok_or("missing parent")?, 0o600)
+        let file = output_file::temporary(target.parent().ok_or("missing parent")?, 0o600)
             .map_err(|e| e.to_string())?;
-        let size = copy_contents(&source, input, file.as_file_mut(), maximum_bytes)
+        let size = copy_contents(&source, input, file.as_file(), maximum_bytes)
             .map_err(|e| e.to_string())?;
         file.persist_noclobber(target).map_err(|e| e.to_string())?;
         Ok(size)
@@ -114,8 +114,8 @@ fn transfer(source: &Path, stage: &Workspace, path: &Path, remaining: u64) -> io
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(stage.path().join(name))?;
-    copy_contents(path, input, &mut file, remaining)
+    let file = options.open(stage.path().join(name))?;
+    copy_contents(path, input, &file, remaining)
 }
 
 fn copy_tree(

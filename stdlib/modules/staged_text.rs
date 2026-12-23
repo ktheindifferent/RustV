@@ -16,7 +16,7 @@ use std::{
 };
 
 struct Pending {
-    file: tempfile::NamedTempFile,
+    file: rustv_temp::NamedFile,
     staged: FileStamp,
     destination: PathBuf,
     expected: Option<FileStamp>,

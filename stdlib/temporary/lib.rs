@@ -5,6 +5,9 @@ mod entropy;
 #[path = "../file_identity.rs"]
 mod file_identity;
 
+mod named;
+pub use named::{publish_new, NamedFile};
+
 use file_identity::rustv as id;
 use std::{
     fs::{DirBuilder, File},
@@ -77,29 +80,24 @@ impl Entry {
     }
 
     pub fn file(parent: &Path) -> io::Result<Self> {
-        let mut options = File::options();
-        options.create_new(true).read(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        Self::create(parent, ".tmp", "", false, |name| {
-            options.open(name).map(Some)
-        })
+        NamedFile::new_in(parent).map(NamedFile::into_entry)
+    }
+
+    fn entry(&self) -> &id::rv_Temporary {
+        self.0.as_ref().unwrap()
     }
 
     pub fn path(&self) -> &Path {
-        &self.0.as_ref().unwrap().p_name
+        &self.entry().p_name
     }
 
     pub fn matches(&self, name: &Path) -> io::Result<bool> {
-        let entry = self.0.as_ref().unwrap();
+        let entry = self.entry();
         id::rv_matches(entry.p_original.clone(), name.to_owned()).map_err(io::Error::other)
     }
 
     pub fn verify(&self) -> io::Result<()> {
-        id::rv_verify(self.0.as_ref().unwrap().clone()).map_err(io::Error::other)
+        id::rv_verify(self.entry().clone()).map_err(io::Error::other)
     }
 
     pub fn keep(mut self) -> PathBuf {

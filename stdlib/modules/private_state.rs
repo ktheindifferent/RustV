@@ -42,7 +42,7 @@ pub fn lockfile(path: PathBuf) -> io::Result<File> {
 }
 pub fn publish(path: &Path, data: &[u8]) -> io::Result<()> {
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    let mut file = rustv_temp::NamedFile::new_in(parent)?;
     file.write_all(data)?;
     file.as_file().sync_all()?;
     file.persist(path)?;
