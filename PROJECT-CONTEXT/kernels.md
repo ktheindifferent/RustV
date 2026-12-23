@@ -48,3 +48,21 @@ Run `python3 tools/contracts.py kernel.acpi stdlib.uefi --stage 2 --cases 256`. 
 `core/uefi.rv` emits the optional `--pci` adapter before the final memory map. It uses UEFI LocateHandle, HandleProtocol, GetLocation and Pci.Read with the x64 firmware calling convention. Keep the 77,824-byte reservation immediately before the ACPI area or map so existing ACPI offsets remain valid. The first page holds `RVPCI001`, two 64-bit counts and cleared scratch space. Up to 256 records follow with four 64-bit coordinates and 256 configuration bytes each. A missed read never advances the write pointer. Check `handles` against `count`. This is a boot snapshot without a live access mechanism.
 
 Run `python3 tools/contracts.py kernel.pci stdlib.uefi --stage 2 --cases 256` and `make check-os`. The boot checks in `tests/native_pci.rv` and `tests/uefi_qemu.rv` cover q35 without display, with VGA and with a PCIe root port, xHCI and a downstream virtio function. The [kernel guide](../docs/kernels.md#collect-pci-devices) reproduces the expanded configuration.
+
+## Early text output
+
+`core/native_console.rv` stores cursor and UTF-8 state in a copy record.
+It borrows the caller's framebuffer only while drawing. Keep the last
+column pending until the next printable scalar so a following newline
+advances once. The embedded native prelude in `bootstrap/synchronous.rs`
+imports `RvNumber` for compound arithmetic in the console. The boot report
+uses the same `native.glyph5x7` table as `examples/os/inventory.rv`.
+
+Run `python3 tools/contracts.py kernel.console kernel.screen --stage 2 --cases 256`
+for split UTF-8, scaled glyphs, numeric conversion and padding guards.
+`make check-os` boots `tests/native_console.rv` and the paged device report.
+With VGA the report returns 32. Headless it returns 33. Compare the
+segment, bus, slot, function, vendor, product and class with QMP
+`query-pci` on q35. The display caps the list at eight or nine functions.
+QEMU with OVMF covered 640×480, 800×600 and 1280×800. Physical displays
+remain unverified.

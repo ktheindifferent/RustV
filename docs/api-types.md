@@ -2582,6 +2582,12 @@ A checked 32-bit pixel layout, independent of the backing buffer. Pitch counts p
 
 `int width` · `int height` · `int pitch` · `int format` · `int size`
 
+### `native.Console`
+
+Cursor, colors and UTF-8 state for a region of a `native.Surface`. Keep the value returned by each operation. A column equal to the column count signals a full line awaiting wrap. The console retains no buffer reference.
+
+`int columns` · `int rows` · `int scale` · `int column` · `int row` · `int foreground` · `int background` · `bool failed`
+
 ### `native.View`
 
 A borrowed read-only span of initialized bytes. The host owns the memory. Use `native.length` before reading and `native.slice` to narrow the range. With `use native;`, byte literals are also views.

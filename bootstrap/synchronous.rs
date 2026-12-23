@@ -155,9 +155,10 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         (Path::new("core/native_initrd.rv"), include_str!("../core/native_initrd.rv")),
         (Path::new("core/native_paging.rv"), include_str!("../core/native_paging.rv")),
         (Path::new("core/native_surface.rv"), include_str!("../core/native_surface.rv")),
+        (Path::new("core/native_console.rv"), include_str!("../core/native_console.rv")),
     ];
     let items = compile_sources(&sources, &mut libraries)?;
-    Ok(format!("\nuse super::super::{{rustv_modules, RvAdd, RvInteger, RvArray, RvWriteIndex}};\n{items}
+    Ok(format!("\nuse super::super::{{rustv_modules, RvAdd, RvInteger, RvNumber, RvArray, RvWriteIndex}};\n{items}
         pub type Allocation = rv_Allocation;
         pub type HeapStats = rv_HeapStats;
         pub type PageFlags = rv_PageFlags;
@@ -183,6 +184,7 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type PciVector = rv_PciVector;
         pub type PciInventory = rv_PciInventory;
         pub type PciLocation = rv_PciLocation;
+        pub type Console = rv_Console;
         pub type BootInfo = rv_BootInfo;
         pub type MemoryRegion = rv_MemoryRegion;
         pub type FrameStats = rv_FrameStats;

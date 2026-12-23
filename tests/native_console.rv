@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+fn reference(native.Buffer storage, int format) -> bool {
+    let some(screen) = native.surface(96, 27, 97, format) else { return false; };
+    let left = native.region(storage, 1, screen.size);
+    let right = native.region(storage, 1 + screen.size, screen.size);
+    if native.capacity(right) != screen.size { return false; }
+    native.fill_u8(left, 0, screen.size, 0xa5);
+    native.fill_u8(right, 0, screen.size, 0xa5);
+    let some(start) = native.console(screen, 0, 0, 96, 27, 1) else { return false; };
+    let mut a = native.console_clear(left, start);
+    let mut b = native.console_clear(right, start);
+    // One complete 16-digit line, then a CR/LF split across writes.
+    a = native.console_number(left, a, ~0, 16, 16);
+    a = native.console_write(left, a, b"\r");
+    a = native.console_write(left, a, b"\n");
+    a = native.console_number(left, a, 0, 10, 4);
+    a = native.console_write(left, a, b" ");
+    a = native.console_number(left, a, 35, 36, 2);
+    b = native.console_write(right, b, b"FFFFFFFFFFFFFFFF\n0000 0Z");
+    if a.failed || b.failed || a.row != 1 || a.column != 7 ||
+        !native.equal(native.view(left), native.view(right)) { return false; }
+
+    // Unsupported scalar, overlong, broken continuation and incomplete
+    // sequence. Compare against the precise number of replacement cells.
+    a = native.console_write(left, a, hex"0af09f");
+    a = native.console_write(left, a, hex"9a80c0afe28241c2");
+    a = native.console_flush(left, a);
+    b = native.console_write(right, b, b"\n????A?");
+    if a.failed || b.failed || a.row != 2 || a.column != 6 ||
+        !native.equal(native.view(left), native.view(right)) { return false; }
+
+    a = native.console_scroll(left, a, 2);
+    b = native.console_clear(right, b);
+    b = native.console_write(right, b, b"????A?");
+    a = native.console_write(left, a, hex"e2");
+    a = native.console_write(left, a, hex"8692c2");
+    a = native.console_write(left, a, hex"b0");
+    b = native.console_write(right, b, hex"e28692c2b0");
+    return !a.failed && !b.failed && a.row == 0 && a.column == 8 &&
+        native.equal(native.view(left), native.view(right)) &&
+        native.u32(native.view(left), 96 * 4) == 0xa5a5a5a5;
+}
+
+export fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    if !reference(work, 0) { return 1; }
+    if !reference(work, 1) { return 2; }
+    let some(screen) = native.boot_surface(boot) else { return 3; };
+    let some(c) = native.console(screen, 2, 2, 360, 54, 3) else { return 4; };
+    let mut status = native.console_colors(c, 0xfed670, 0x102536);
+    status = native.console_clear(video, status);
+    status = native.console_move(status, 1, 1);
+    status = native.console_write(video, status, b"All checks passed");
+    if status.failed || status.column != 18 || status.row != 1 { return 5; }
+    if native.surface_read(native.view(video), screen, 23, 32) != some(0xfed670) { return 6; }
+    return 31;
+}

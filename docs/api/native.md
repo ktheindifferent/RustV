@@ -748,6 +748,69 @@ Move a rectangle within one surface. Overlaps in either direction preserve the o
 
 Composite straight-alpha RGBA bytes from a separate view over an opaque destination. Source stride counts bytes. A zero alpha leaves the entire pixel alone. Other values mix each channel with nearest-integer rounding and clear the reserved byte. Invalid strides, short rows and out-of-bounds rectangles fail without a partial update.
 
+## Write to a framebuffer console
+
+A console holds cursor and decoder state. Each operation returns the next state. The program owns the pixels and supplies them with every drawing call. This example prints a hexadecimal value and a line of UTF-8 into a 640 by 480 offscreen image. It requires no allocator.
+
+```rustv
+use native;
+
+export fn display(native.Buffer pixels, native.View label, int address) -> bool {
+    let some(screen) = native.surface(640, 480, 640, 1) else { return false; };
+    let some(area) = native.console(screen, 8, 8, 624, 450, 2) else { return false; };
+    let mut c = native.console_colors(area, 0xddeeff, 0x101820);
+    c = native.console_clear(pixels, c);
+    c = native.console_write(pixels, c, b"Address  0x");
+    c = native.console_number(pixels, c, address, 16, 16);
+    c = native.console_move(c, 0, 1);
+    c = native.console_write(pixels, c, label);
+    c = native.console_flush(pixels, c);
+    if c.row + 1 == c.rows { c = native.console_scroll(pixels, c, 1); }
+    return !c.failed;
+}
+
+export fn scanline(int scalar, int row) -> int {
+    if row >= 7 { return 0; }
+    return (native.glyph5x7(scalar) >> (8 * (6 - row))) & 31;
+}
+```
+
+### `native.console`
+
+Create a console over a pixel rectangle at `x` and `y` with the given width, height and positive integer scale. A cell is six pixels wide and nine pixels tall before scaling. Only whole cells are used. Extra pixels and row padding remain untouched. Creation returns `none` for an out-of-bounds rectangle or an area smaller than one cell.
+
+### `native.console_colors`
+
+Set the foreground and background for future drawing. Supply 24-bit `0xRRGGBB` colors. Invalid colors, cursor positions, scroll distances, numeric formats and short buffers set `failed` and leave the pixels unchanged. A failed state ignores later operations. Keep the prior value to recover or create a new console.
+
+### `native.console_clear`
+
+Paint the cell area with the current background, return to the top left and discard any unfinished UTF-8 sequence.
+
+### `native.console_move`
+
+Move to a zero-based column and row. This cancels pending wrapping and discards any unfinished sequence. Call `console_flush` first to show a replacement glyph instead.
+
+### `native.console_write`
+
+Write UTF-8 from a separate byte view. Retain the returned state when splitting input across buffers. Printable characters replace the whole cell. An unsupported scalar or malformed sequence produces a question mark. The next printable character wraps if the previous line is full. A newline advances to the start of the next row, scrolling at the bottom. A carriage return goes to column zero. A tab fills spaces to the next four-column stop or line end. Backspace moves left within the row. The remaining ASCII controls are ignored.
+
+### `native.console_flush`
+
+End a UTF-8 stream and replace a truncated final sequence with a single question mark. Completed characters are visible immediately.
+
+### `native.console_number`
+
+Print an unsigned integer in base 2 through 36 with uppercase digits. The minimum width, 0 through 64, pads on the left with zeroes. Longer results keep every digit. This finishes any pending UTF-8 sequence first.
+
+### `native.console_scroll`
+
+Move the cell area up by a given number of rows. Fill exposed cells with the current background. The cursor follows its contents or returns to the top left if its line has scrolled out. A count of zero leaves the display unchanged.
+
+### `native.glyph5x7`
+
+Get the bitmap for one Unicode scalar. The low seven bytes hold the seven scanlines from bottom to top. Bit 4 of each byte is the leftmost pixel. The font includes printable ASCII, degree and micro signs, arrows and a few common symbols. Other scalars use the question mark.
+
 ## Allocate temporary buffers in a workspace
 
 A native library can manage a heap inside one exclusive byte buffer. All metadata stays in the buffer. An allocation is a checked handle. Get a fresh window after every resize, and stop using all previous windows before resizing or freeing. This example grows a copy and verifies that the new tail starts at zero.

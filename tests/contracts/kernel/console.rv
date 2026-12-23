@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+export fn test_kernel_console_cells(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    for scalar in 33..127 {
+        let glyph = native.glyph5x7(scalar);
+        if glyph == 0 || (glyph & 0xffe0e0e0e0e0e0e0) != 0 {
+            return violation(report, b"glyph outside five by seven");
+        }
+    }
+    if native.glyph5x7(32) != 0 || native.glyph5x7(0x1f680) != native.glyph5x7(63) ||
+        native.glyph5x7(65) != 0x0e11111f111111 || native.glyph5x7(0xb0) == native.glyph5x7(63) {
+        return violation(report, b"font coverage");
+    }
+    let u = 1 + n % 2;
+    let format = _draw(n, 0) % 2;
+    let pitch = 28;
+    let some(s) = native.surface(26, 21, pitch, format) else { return violation(report, b"screen"); };
+    let frame = native.region(out, 1, s.size);
+    let some(start) = native.console(s, 1, 1, 25, 19, u) else { return violation(report, b"console"); };
+    let ink = _draw(n, 1) & 0xffffff;
+    let paper = 0xffffff ^ ink;
+    let c = native.console_colors(start, ink, paper);
+    if c.failed || c.columns != 4 / u || c.rows != 2 / u ||
+        native.console(s, 2, 1, 25, 19, u) != none() ||
+        native.console(s, 1, 1, 5, 9, 1) != none() ||
+        native.console(s, 1, 1, 6, 8, 1) != none() ||
+        native.console(s, 0, 0, 26, 21, 0) != none() ||
+        native.console(s, 0, 0, 26, 21, ~0) != none() {
+        return violation(report, b"viewport limits");
+    }
+    let short = native.region(frame, 0, s.size - 1);
+    let bad = native.console_move(c, c.columns, 0);
+    if !bad.failed || !native.console_move(c, 0, c.rows).failed ||
+        !native.console_colors(c, ~0, 0).failed || !native.console_colors(c, 0, 0x1000000).failed ||
+        !native.console_clear(short, c).failed || !native.console_write(short, c, b"x").failed ||
+        !native.console_flush(short, c).failed || !native.console_write(frame, bad, b"bad").failed ||
+        !native.console_number(frame, c, n, 1, 0).failed || !native.console_number(frame, c, n, 37, 0).failed ||
+        !native.console_number(frame, c, n, 10, 65).failed ||
+        !native.console_scroll(frame, c, ~0).failed || !guard(out, 0) {
+        return violation(report, b"failed console operation touched memory");
+    }
+    let x = _draw(n, 2) % c.columns;
+    let y = _draw(n, 3) % c.rows;
+    let empty = native.console_clear(frame, c);
+    let cursor = native.console_move(empty, x, y);
+    let end = native.console_write(frame, cursor, b"A");
+    if end.failed || end.column != x + 1 || end.row != y ||
+        native.u8(native.view(out), 0) != 0xa5 || !guard(out, 1 + s.size) {
+        return violation(report, b"cursor or trailing guard");
+    }
+    let view = native.view(frame);
+    for row in 0..s.height {
+        for column in 0..pitch {
+            if row < 1 || row > 18 || column < 1 || column > 24 {
+                if native.u32(view, (row * pitch + column) * 4) != 0xa5a5a5a5 {
+                    return violation(report, b"console margin or pitch");
+                }
+                continue;
+            }
+            let cx = (column - 1) / u;
+            let cy = (row - 1) / u;
+            let line = array[0, 14, 17, 17, 31, 17, 17, 17, 0][cy % 9];
+            let on = cx / 6 == x && cy / 9 == y && (line & (16 >> (cx % 6))) != 0;
+            if native.surface_read(view, s, column, row) != some(if on { ink } else { paper }) {
+                return violation(report, b"scaled console cell");
+            }
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_console_streams(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let some(s) = native.surface(24, 27, 24, n % 2) else { return violation(report, b"screen"); };
+    let some(c) = native.console(s, 0, 0, 24, 27, 1) else { return violation(report, b"console"); };
+    let one = native.region(out, 0, s.size);
+    let two = native.region(work, 0, s.size);
+    let length = native.length(data);
+    let split = _draw(n, 2) % (length + 1);
+    let full = native.console_write(one, c, data);
+    let prefix = native.console_write(two, c, native.slice(data, 0, split));
+    let parts = native.console_write(two, prefix, native.slice(data, split, length - split));
+    let a = native.console_flush(one, full);
+    let b = native.console_flush(two, parts);
+    if a.failed || b.failed || a.column != b.column || a.row != b.row ||
+        !native.equal(native.view(one), native.view(two)) {
+        return violation(report, b"UTF-8 split changed output");
+    }
+
+    // A full line defers wrapping. CR, LF, tab and backspace can arrive
+    // in separate calls. Scrolling never copies the line just cleared.
+    let mut cursor = native.console_clear(one, a);
+    cursor = native.console_write(one, cursor, b"ABCD\r\nE\tF\x08G");
+    if cursor.failed || cursor.column != 1 || cursor.row != 2 {
+        return violation(report, b"deferred line wrap or tab");
+    }
+    cursor = native.console_write(one, cursor, b"\nH");
+    let mut expected = native.console_clear(two, b);
+    expected = native.console_write(two, expected, b"E   G\nH");
+    if cursor.failed || expected.failed || cursor.row != 2 || cursor.column != 1 ||
+        !native.equal(native.view(one), native.view(two)) {
+        return violation(report, b"line scroll");
+    }
+    cursor = native.console_scroll(one, cursor, 2);
+    expected = native.console_clear(two, expected);
+    expected = native.console_write(two, expected, b"H");
+    if cursor.failed || cursor.row != 0 || cursor.column != 1 ||
+        !native.equal(native.view(one), native.view(two)) {
+        return violation(report, b"explicit scroll");
+    }
+    cursor = native.console_scroll(one, cursor, 3);
+    expected = native.console_clear(two, expected);
+    if cursor.failed || cursor.row != 0 || cursor.column != 0 ||
+        !native.equal(native.view(one), native.view(two)) ||
+        !guard(out, s.size) || !guard(work, s.size) {
+        return violation(report, b"full scroll");
+    }
+    return 0;
+}
+
+export fn test_kernel_console_numbers(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let some(s) = native.surface(24, 27, 24, n % 2) else { return violation(report, b"screen"); };
+    let some(c) = native.console(s, 0, 0, 24, 27, 1) else { return violation(report, b"console"); };
+    let digits = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let base = 2 + _draw(n, 6) % 35;
+    let padding = _draw(n, 5) % 65;
+    let mut value = n;
+    let mut at = 64;
+    let text = native.region(work, s.size, 64);
+    loop {
+        at -= 1;
+        native.put_u8(text, at, native.u8(digits, value % base));
+        value /= base;
+        if value == 0 && at <= 64 - padding { break; }
+    }
+    let got = native.console_number(out, c, n, base, padding);
+    let want = native.console_write(work, c, native.slice(native.view(text), at, 64 - at));
+    if got.failed || want.failed || got.column != want.column || got.row != want.row ||
+        !native.equal(native.slice(native.view(out), 0, s.size), native.slice(native.view(work), 0, s.size)) ||
+        !guard(out, s.size) || !guard(work, s.size + 64) {
+        return violation(report, b"padded number conversion");
+    }
+    return 0;
+}

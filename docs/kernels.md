@@ -171,6 +171,34 @@ In a kernel, call [`native.pci_inventory`](api/native.md#inspect-a-pci-inventory
 
 The snapshot is for discovery. Device registers can change after boot. The API does not map device pages, claim resources, start DMA or enable interrupts.
 
+## Print a boot log
+
+The [framebuffer console](api/native.md#write-to-a-framebuffer-console) works before a heap or a filesystem is available. Keep its returned state across calls. The state holds no framebuffer pointer, so each write takes the buffer explicitly.
+
+```rustv
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    let some(screen) = native.boot_surface(boot) else { return 1; };
+    let some(start) = native.console(screen, 0, 0, screen.width, screen.height, 2) else { return 2; };
+    let mut c = native.console_clear(video, start);
+    c = native.console_write(video, c, b"Workspace bytes  ");
+    c = native.console_number(video, c, native.capacity(work), 10, 0);
+    c = native.console_write(video, c, b"\n");
+    if c.failed { return 3; }
+    return 0;
+}
+```
+
+The [inventory kernel](../examples/os/inventory.rv) adds device addresses, processor counts and interrupt capabilities from the firmware snapshot. Build the disk and follow [Run in QEMU](#run-in-qemu) with `build/inventory.img`.
+
+```sh
+make compiler-os
+build/rustv-os --pci --acpi --paging --stack 65536 examples/os/inventory.rv -o build/inventory.img
+```
+
+At 800×600 or larger the example shows up to nine PCI functions. Its compact layout fits eight at 640×480. The footer compares the displayed count with the number of firmware handles. The vector column reports MSI-X table size or MSI capacity. It makes no claim about which interrupts are enabled. A missing display returns 33 to the emulator. A drawn inventory returns 32.
+
 ## Reserve a physical range
 
 A [frame pool](api/native.md#allocate-physical-frames) uses two bits per 4 KiB page in a private part of the workspace. A pool for the first GiB needs 65,584 bytes. Firmware can list ranges in any order. The importer excludes gaps, nonconventional memory and pages already occupied by the boot image. It rejects overlapping descriptors in this window. Keep the metadata for the lifetime of the pool and never include the same page in two pools.

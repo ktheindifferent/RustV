@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build with --pci --acpi --paging. All addresses on this screen come
+// from the loader's read-only snapshot. Nothing here programs a device.
+use native;
+
+const BACK = 0x0c151f;
+const PANEL = 0x182936;
+const EDGE = 0x345263;
+const MUTE = 0x9ab5c4;
+const LIGHT = 0xecf4f4;
+const MINT = 0x66e4b5;
+const GOLD = 0xffd486;
+
+fn kind(native.PciHeader device) -> native.View {
+    let major = device.class_code;
+    let minor = device.subclass;
+    if major == 1 {
+        if minor == 6 { return b"SATA storage"; }
+        if minor == 8 { return b"NVM storage"; }
+        return b"Storage";
+    }
+    if major == 2 { return b"Network"; }
+    if major == 3 { return b"Display"; }
+    if major == 4 { return b"Multimedia"; }
+    if major == 5 { return b"Memory"; }
+    if major == 6 {
+        if minor == 0 { return b"Host bridge"; }
+        if minor == 1 { return b"ISA bridge"; }
+        if minor == 4 { return b"PCI bridge"; }
+        return b"Bridge";
+    }
+    if major == 12 {
+        if minor == 3 { return b"USB"; }
+        if minor == 5 { return b"SMBus"; }
+        return b"Serial bus";
+    }
+    return b"Other";
+}
+
+fn row(native.Buffer video, mut native.Console c, int index, native.PciLocation addr,
+    native.PciHeader device, native.View config) -> bool {
+    let compact = c.columns == 52;
+    let line = 8 + index * 2;
+    c = native.console_move(c, 1, line);
+    c = native.console_colors(c, MINT, BACK);
+    c = native.console_number(video, c, addr.segment, 16, 4);
+    c = native.console_write(video, c, b":");
+    c = native.console_number(video, c, addr.bus, 16, 2);
+    c = native.console_write(video, c, b":");
+    c = native.console_number(video, c, addr.device, 16, 2);
+    c = native.console_write(video, c, b".");
+    c = native.console_number(video, c, addr.function, 16, 1);
+
+    c = native.console_move(c, if compact { 15 } else { 17 }, line);
+    c = native.console_colors(c, LIGHT, BACK);
+    c = native.console_number(video, c, device.vendor, 16, 4);
+    c = native.console_write(video, c, b":");
+    c = native.console_number(video, c, device.device, 16, 4);
+    c = native.console_move(c, if compact { 26 } else { 30 }, line);
+    c = native.console_write(video, c, kind(device));
+
+    c = native.console_move(c, if compact { 40 } else { 48 }, line);
+    c = native.console_colors(c, GOLD, BACK);
+    if let some(msix) = native.pci_msix(config) {
+        c = native.console_write(video, c, b"MSI-X  ");
+        c = native.console_number(video, c, msix.vectors, 10, 1);
+    } else if let some(msi) = native.pci_msi(config) {
+        c = native.console_write(video, c, b"MSI    ");
+        c = native.console_number(video, c, msi.capacity, 10, 1);
+    } else {
+        c = native.console_colors(c, MUTE, BACK);
+        c = native.console_write(video, c, b"-");
+    }
+    return !c.failed;
+}
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    let some(info) = native.boot_info(boot) else { return 1; };
+    let some(devices) = native.pci_inventory(boot) else { return 2; };
+    let some(pages) = native.boot_free_pages(boot) else { return 3; };
+    let some(screen) = native.boot_surface(boot) else { return 33; };
+    // Keep two-pixel strokes at 640x480. The compact grid displays up to
+    // eight devices. Larger screens have room for a ninth row and wider gaps.
+    let compact = screen.width < 800 || screen.height < 510;
+    let columns = if compact { 52 } else { 64 };
+    let limit = if compact { 8 } else { 9 };
+    let rows = 9 + 2 * limit;
+    let mut u = screen.width / (6 * columns + if compact { 8 } else { 16 });
+    if screen.height / (9 * rows + 12) < u { u = screen.height / (9 * rows + 12); }
+    if u == 0 { return 4; }
+    let x = (screen.width - 6 * columns * u) / 2;
+    let y = (screen.height - 9 * rows * u) / 2;
+    let some(grid) = native.console(screen, x, y, 6 * columns * u, 9 * rows * u, u) else { return 5; };
+    let some(heading) = native.console(screen, x, y + 18 * u, 192 * u, 18 * u, 2 * u) else { return 6; };
+    if !native.surface_fill(video, screen, 0, 0, screen.width, screen.height, BACK) { return 7; }
+
+    // Header and memory figures.
+    let side = if compact { 34 } else { 38 };
+    let value = if compact { 40 } else { 45 };
+    let mut c = native.console_colors(grid, MINT, BACK);
+    c = native.console_write(video, c, b"RustV");
+    c = native.console_colors(c, MUTE, BACK);
+    c = native.console_write(video, c, b"   /   KERNEL CONSOLE");
+    c = native.console_move(c, columns - 11, 0);
+    c = native.console_write(video, c, b"UEFI  / X64");
+    let title = native.console_write(video, native.console_colors(heading, LIGHT, BACK), b"System inventory");
+    if title.failed { return 8; }
+    c = native.console_move(c, side, 2);
+    c = native.console_write(video, c, b"CPUs");
+    c = native.console_move(c, value, 2);
+    c = native.console_colors(c, LIGHT, BACK);
+    if let some(apic) = native.apic_info(native.boot_table(boot, b"APIC", 0)) {
+        c = native.console_number(video, c, apic.enabled, 10, 1);
+    } else {
+        c = native.console_write(video, c, b"Unknown");
+    }
+    c = native.console_move(c, side, 3);
+    c = native.console_colors(c, MUTE, BACK);
+    c = native.console_write(video, c, b"Free");
+    c = native.console_move(c, value, 3);
+    c = native.console_colors(c, LIGHT, BACK);
+    if pages / 256 < 100000000 {
+        c = native.console_number(video, c, pages / 256, 10, 1);
+        c = native.console_write(video, c, b" MiB");
+    } else {
+        c = native.console_number(video, c, pages / 268435456, 10, 1);
+        c = native.console_write(video, c, b" TiB");
+    }
+
+    native.surface_fill(video, screen, x, y + 50 * u, 6 * columns * u, 17 * u, PANEL);
+    native.surface_fill(video, screen, x, y + 50 * u, u, 17 * u, MINT);
+    c = native.console_colors(c, MUTE, PANEL);
+    c = native.console_move(c, 1, 6);
+    c = native.console_write(video, c, b"PCI ADDRESS");
+    c = native.console_move(c, if compact { 15 } else { 17 }, 6);
+    c = native.console_write(video, c, b"VENDOR:ID");
+    c = native.console_move(c, if compact { 26 } else { 30 }, 6);
+    c = native.console_write(video, c, b"DEVICE CLASS");
+    c = native.console_move(c, if compact { 40 } else { 48 }, 6);
+    c = native.console_write(video, c, if compact { b"VECTORS" } else { b"VECTOR CAPACITY" });
+
+    let mut shown = devices.count;
+    if shown > limit { shown = limit; }
+    for i in 0..shown {
+        let some(addr) = native.pci_location(boot, i) else { return 9; };
+        let config = native.pci_config(boot, i);
+        let some(device) = native.pci_header(config) else { return 10; };
+        if !row(video, c, i, addr, device, config) { return 11; }
+    }
+    if shown == 0 {
+        c = native.console_colors(c, GOLD, BACK);
+        c = native.console_move(c, 1, 8);
+        c = native.console_write(video, c, b"No PCI functions in this snapshot.");
+    }
+
+    native.surface_fill(video, screen, x, y + (9 * rows - 14) * u, 6 * columns * u, u, EDGE);
+    c = native.console_move(c, 0, rows - 1);
+    c = native.console_colors(c, MINT, BACK);
+    c = native.console_number(video, c, shown, 10, 1);
+    c = native.console_write(video, c, b" of ");
+    c = native.console_number(video, c, devices.handles, 10, 1);
+    c = native.console_write(video, c, b" PCI handles shown");
+    c = native.console_colors(c, MUTE, BACK);
+    c = native.console_move(c, columns - 26, rows - 1);
+    c = native.console_number(video, c, info.region_count, 10, 1);
+    c = native.console_write(video, c, b" memory regions");
+    if c.failed { return 12; }
+    return 32;
+}

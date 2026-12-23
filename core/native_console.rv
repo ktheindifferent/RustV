@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Built-in five by seven face. Each byte is one scanline, with
+// the last row in the least significant byte and its left pixel in bit 4.
+use native;
+
+fn glyph5x7(int ch) -> int {
+    let digits = native.table_u64(
+        0x0e11131519110e, 0x040c040404040e, 0x0e11010204081f, 0x1e01010601110e,
+        0x02060a121f0202, 0x1f101e0101110e, 0x0608101e11110e, 0x1f010204080808,
+        0x0e11110e11110e, 0x0e11110f01020c);
+    let letters = native.table_u64(
+        0x0e11111f111111, 0x1e11111e11111e, 0x0f10101010100f, 0x1e11111111111e,
+        0x1f10101e10101f, 0x1f10101e101010, 0x0f10101711110f, 0x1111111f111111,
+        0x0e04040404040e, 0x0702020202120c, 0x11121418141211, 0x1010101010101f,
+        0x111b1515111111, 0x11191115111311, 0x0e11111111110e, 0x1e11111e101010,
+        0x0e11111115120d, 0x1e11111e141211, 0x0f10100e01011e, 0x1f040404040404,
+        0x1111111111110e, 0x111111110a0a04, 0x1111111515150a, 0x11110a040a1111,
+        0x11110a04040404, 0x1f01020408101f);
+    if ch >= 48 && ch <= 57 { return native.u64(digits, (ch - 48) * 8); }
+    if ch >= 65 && ch <= 90 { return native.u64(letters, (ch - 65) * 8); }
+    let lower = native.table_u64(
+        0x00000e010f110f, 0x10101e1111111e, 0x00000e1110110e, 0x01010f1111110f,
+        0x00000e111f100e, 0x0609081e080808, 0x00000f110f010e, 0x10101e11111111,
+        0x04000c0404040e, 0x0200060202120c, 0x101011121c1211, 0x0c04040404040e,
+        0x00001a15151515, 0x00001e11111111, 0x00000e1111110e, 0x00001e111e1010,
+        0x00000f110f0101, 0x00001619101010, 0x00000f100e011e, 0x08081e08080906,
+        0x0000111111130d, 0x00001111110a04, 0x0000111515150a, 0x0000110a040a11,
+        0x000011110f010e, 0x00001f0204081f);
+    if ch >= 97 && ch <= 122 { return native.u64(lower, (ch - 97) * 8); }
+    // ASCII punctuation and a few common symbols in system reports.
+    match ch {
+        32 | 160 { 0 }
+        33 { 0x04040404040004 }
+        34 { 0x0a0a0a00000000 }
+        35 { 0x0a0a1f0a1f0a0a }
+        36 { 0x040f140e051e04 }
+        37 { 0x18190204081303 }
+        38 { 0x0c12140c15120d }
+        39 { 0x04040800000000 }
+        40 { 0x02040808080402 }
+        41 { 0x08040202020408 }
+        42 { 0x00040a1f0a0400 }
+        43 { 0x0004041f040400 }
+        44 { 0x00000000040608 }
+        45 | 0x2212 { 0x0000000e000000 }
+        46 { 0x00000000000606 }
+        47 { 0x01010204081010 }
+        58 { 0x00060600060600 }
+        59 { 0x00060600040608 }
+        60 { 0x02040810080402 }
+        61 { 0x00001f001f0000 }
+        62 { 0x08040201020408 }
+        64 { 0x0e11171715100e }
+        91 { 0x0e08080808080e }
+        92 { 0x10100804020101 }
+        93 { 0x0e02020202020e }
+        94 { 0x040a1100000000 }
+        95 { 0x0000000000001f }
+        96 { 0x08040200000000 }
+        123 { 0x02040408040402 }
+        124 { 0x04040404040404 }
+        125 { 0x08040402040408 }
+        126 { 0x00000815020000 }
+        0xb0 { 0x0c120c00000000 }
+        0xb1 { 0x0004041f04041f }
+        0xb5 | 0x03bc { 0x00001111131d10 }
+        0xd7 { 0x00110a040a1100 }
+        0x2013 | 0x2014 { 0x0000001f000000 }
+        0x2022 { 0x00040e1f0e0400 }
+        0x2190 { 0x0004081f080400 }
+        0x2191 { 0x040e1504040404 }
+        0x2192 { 0x0004021f020400 }
+        0x2193 { 0x04040404150e04 }
+        _ { 0x0e110102040004 }
+    }
+}
+
+// Column == columns means that the last cell was filled. Only the next
+// printable character starts another line, so exactly full lines followed
+// by CR/LF do not leave a blank row. No buffer address lives in this state.
+copy struct Console(private Surface screen, private int left, private int top,
+    int columns, int rows, int scale, int column, int row, int foreground,
+    int background, bool failed, private int remaining, private int scalar,
+    private int low, private int high);
+
+fn console(Surface screen, int x, int y, int width, int height, int scale) -> option<Console> {
+    if scale == 0 || scale > width / 6 || scale > height / 9 ||
+        !_surface_bounds(screen, screen.size, x, y, width, height) {
+        return none();
+    }
+    some(Console(screen, x, y, width / (6 * scale), height / (9 * scale),
+        scale, 0, 0, 0xe0e8f0, 0x101820, false, 0, 0, 0, 0))
+}
+
+fn console_colors(mut Console c, int foreground, int background) -> Console {
+    if foreground > 0xffffff || background > 0xffffff { c.failed = true; }
+    if !c.failed {
+        c.foreground = foreground;
+        c.background = background;
+    }
+    c
+}
+
+fn console_move(mut Console c, int column, int row) -> Console {
+    if column >= c.columns || row >= c.rows { c.failed = true; }
+    if !c.failed {
+        c.column = column;
+        c.row = row;
+        c.remaining = 0;
+    }
+    c
+}
+
+fn _console_ready(native.Buffer pixels, Console c) -> bool {
+    if c.failed || native.capacity(pixels) < c.screen.size ||
+        c.foreground > 0xffffff || c.background > 0xffffff ||
+        c.columns == 0 || c.column > c.columns || c.row >= c.rows ||
+        c.scale == 0 || c.left > c.screen.width || c.top > c.screen.height {
+        return false;
+    }
+    c.columns <= (c.screen.width - c.left) / 6 / c.scale &&
+        c.rows <= (c.screen.height - c.top) / 9 / c.scale
+}
+
+fn console_clear(native.Buffer pixels, mut Console c) -> Console {
+    if !_console_ready(pixels, c) { c.failed = true; return c; }
+    surface_fill(pixels, c.screen, c.left, c.top, c.columns * 6 * c.scale,
+        c.rows * 9 * c.scale, c.background);
+    console_move(c, 0, 0)
+}
+
+fn _console_scroll(native.Buffer pixels, Console c, int count) {
+    if count == 0 { return; }
+    let width = c.columns * 6 * c.scale;
+    let height = c.rows * 9 * c.scale;
+    let delta = count * 9 * c.scale;
+    if count < c.rows {
+        surface_move(pixels, c.screen, c.left, c.top + delta, width, height - delta, c.left, c.top);
+    }
+    surface_fill(pixels, c.screen, c.left, c.top + height - delta, width, delta, c.background);
+}
+
+fn console_scroll(native.Buffer pixels, mut Console c, int count) -> Console {
+    if !_console_ready(pixels, c) || count > c.rows { c.failed = true; return c; }
+    _console_scroll(pixels, c, count);
+    if count > c.row {
+        c.column = 0;
+        c.row = 0;
+    } else { c.row -= count; }
+    c
+}
+
+fn _console_next(native.Buffer pixels, mut Console c) -> Console {
+    c.column = 0;
+    if c.row + 1 < c.rows {
+        c.row += 1;
+    } else {
+        _console_scroll(pixels, c, 1);
+    }
+    c
+}
+
+fn _console_print(native.Buffer pixels, mut Console c, int scalar) -> Console {
+    if c.column == c.columns { c = _console_next(pixels, c); }
+    let u = c.scale;
+    let x = c.left + c.column * 6 * u;
+    let y = c.top + c.row * 9 * u;
+    surface_fill(pixels, c.screen, x, y, 6 * u, 9 * u, c.background);
+    let shape = glyph5x7(scalar);
+    for row in 0..7 {
+        let line = (shape >> ((6 - row) * 8)) & 31;
+        // Combine each horizontal run into one fill, including at large scales.
+        let mut i = 0;
+        while i < 5 {
+            if line & (16 >> i) == 0 { i += 1; continue; }
+            let start = i;
+            while i < 5 && line & (16 >> i) != 0 { i += 1; }
+            surface_fill(pixels, c.screen, x + start * u, y + (row + 1) * u,
+                (i - start) * u, u, c.foreground);
+        }
+    }
+    c.column += 1;
+    c
+}
+
+fn _console_control(native.Buffer pixels, mut Console c, int code) -> Console {
+    if code == 10 { return _console_next(pixels, c); }
+    if code == 13 { c.column = 0; return c; }
+    if code == 8 {
+        if c.column != 0 { c.column -= 1; }
+        return c;
+    }
+    if code == 9 {
+        if c.column == c.columns { c = _console_next(pixels, c); }
+        let stop = c.column + 4 - c.column % 4;
+        while c.column < stop && c.column < c.columns { c = _console_print(pixels, c, 32); }
+        return c;
+    }
+    if code < 32 || code == 127 { return c; }
+    _console_print(pixels, c, code)
+}
+
+// Keep the valid interval for the next continuation byte. Reject overlong
+// encodings, surrogates and values past U+10FFFF before accumulating them.
+fn _console_byte(native.Buffer pixels, mut Console c, int b) -> Console {
+    if c.remaining > 0 {
+        if b >= c.low && b <= c.high {
+            c.scalar = (c.scalar << 6) | (b & 63);
+            c.remaining -= 1;
+            c.low = 128;
+            c.high = 191;
+            if c.remaining == 0 { return _console_print(pixels, c, c.scalar); }
+            return c;
+        }
+        // A broken sequence must not swallow the next lead or control.
+        c.remaining = 0;
+        c = _console_print(pixels, c, 63);
+    }
+    if b < 128 { return _console_control(pixels, c, b); }
+    if b < 194 || b > 244 { return _console_print(pixels, c, 63); }
+    c.low = 128;
+    c.high = 191;
+    if b < 224 {
+        c.scalar = b & 31;
+        c.remaining = 1;
+    } else if b < 240 {
+        c.scalar = b & 15;
+        c.remaining = 2;
+        if b == 224 { c.low = 160; }
+        if b == 237 { c.high = 159; }
+    } else {
+        c.scalar = b & 7;
+        c.remaining = 3;
+        if b == 240 { c.low = 144; }
+        if b == 244 { c.high = 143; }
+    }
+    c
+}
+
+fn console_write(native.Buffer pixels, mut Console c, native.View data) -> Console {
+    if !_console_ready(pixels, c) { c.failed = true; return c; }
+    for i in 0..native.length(data) {
+        c = _console_byte(pixels, c, native.u8(data, i));
+    }
+    c
+}
+
+fn console_flush(native.Buffer pixels, mut Console c) -> Console {
+    if !_console_ready(pixels, c) { c.failed = true; return c; }
+    if c.remaining > 0 {
+        c.remaining = 0;
+        c = _console_print(pixels, c, 63);
+    }
+    c
+}
+
+fn console_number(native.Buffer pixels, mut Console c, int value, int base, int width) -> Console {
+    if base < 2 || base > 36 || width > 64 { c.failed = true; return c; }
+    c = console_flush(pixels, c);
+    if c.failed { return c; }
+    let mut factor = 1;
+    let mut digits = 1;
+    while factor <= value / base {
+        factor *= base;
+        digits += 1;
+    }
+    while digits < width {
+        c = _console_print(pixels, c, 48);
+        digits += 1;
+    }
+    while factor != 0 {
+        let digit = (value / factor) % base;
+        c = _console_print(pixels, c, if digit < 10 { 48 + digit } else { 55 + digit });
+        factor /= base;
+    }
+    c
+}
