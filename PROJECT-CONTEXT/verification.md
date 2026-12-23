@@ -227,6 +227,11 @@ the shape test distinguish the 16,777,216-element limit from one row
 over it without materializing either shape. The attention test places
 a nonfinite product above the diagonal to check masking before evaluation.
 
+Run `python3 tools/contracts.py stdlib.regex --stage 1 --cases 1024 --seed 678124 --measure-stdlib`
+to compare anchored expressions with reachable prefix lengths in a small
+alphabet. Keep its class tables independent of the engine. The offset
+tests distinguish one Unicode scalar from one byte on empty matches.
+
 Run `python3 tools/contracts.py stdlib.layout --seed 3011534 --cases 16384`
 for track allocation, pixel clipping and the exact grid and visible row
 limits. Replay `0` includes an 11 by 12 image in a 10 by 10 box. A

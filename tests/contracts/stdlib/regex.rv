@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std regex;
+use std bytes;
 use std text;
 use std test;
 
@@ -142,6 +143,190 @@ fn test_regex_bad_patterns() -> result<unit> {
         }
         let many = text.repeat("(", 251) + int_text(n) + text.repeat(")", 251);
         if let ok(pattern) = regex.compile(many) { return err("accepted excessive nesting"); }
+        ok(())
+    })
+}
+
+// A small independent language model. Each token consumes one scalar
+// from a known alphabet. Track all possible prefix lengths after each
+// quantified token instead of choosing a greedy or lazy search path.
+struct RegexAtom(list<int> allowed, int low, int high);
+
+fn regex_arm(int n, int first) -> (text,list<RegexAtom>,list<int>) {
+    let forms = ["a","(?i:a)","[a-c]","\\p{Greek}","\\d","[^b]","(?s:.)"];
+    // Indices into the alphabet in test_regex_generated_language.
+    let classes = [[0],[0,1],[0,2,3],[4],[5,6],[0,1,3,4,5,6,7,8],[0,1,2,3,4,5,6,7,8]];
+    let counts = [("",1,1),("?",0,1),("*",0,~0),("+?",1,~0),("{2,4}",2,4),("{1,3}?",1,3)];
+    let length = 1 + draw(n,first) % 4;
+    let mut source = "";
+    let mut atoms = list<RegexAtom>();
+    let mut witness = list<int>();
+    for i in 0..length {
+        let pos = first + 1 + 8 * i;
+        let which = draw(n,pos) % list_len(forms);
+        let (suffix,low,high) = counts[draw(n,pos+1) % list_len(counts)];
+        let allowed = classes[which];
+        let spell = forms[which] + suffix;
+        text_append(source,spell);
+        push(atoms,RegexAtom(allowed,low,high));
+        let cap = if high == ~0 { 4 } else { high };
+        let k = low + draw(n,pos+2) % (cap - low + 1);
+        for j in 0..k { push(witness,allowed[draw(n,pos+3+j) % list_len(allowed)]); }
+    }
+    (source,atoms,witness)
+}
+
+fn regex_accepts(list<RegexAtom> atoms, list<int> word) -> bool {
+    let size = list_len(word);
+    let mut reached = [false;size+1];
+    reached[0] = true;
+    for atom in atoms {
+        let mut next = [false;size+1];
+        for start in 0..(size+1) {
+            if !reached[start] { continue; }
+            let mut end = start;
+            if atom.low == 0 { next[start] = true; }
+            while end < size && end - start < atom.high && list_contains(atom.allowed,word[end]) {
+                end += 1;
+                if end - start >= atom.low { next[end] = true; }
+            }
+        }
+        reached = next;
+    }
+    reached[size]
+}
+
+fn test_regex_generated_language() -> result<unit> {
+    let alphabet = ["a","A","b","c","β","7","٣","🌱","\n"];
+    trials(|n| {
+        let (left,a,first) = regex_arm(n,0);
+        let (right,b,second) = regex_arm(n,40);
+        let source = "\\A(?:" + left + "|" + right + ")\\z";
+        let rule = regex.compile(source)?;
+        let other = [for i in 0..n%13 { draw(n,80+i) % list_len(alphabet) }];
+        let mut edited = first;
+        push(edited,draw(n,99) % list_len(alphabet));
+        test.expect(regex_accepts(a,first) && regex_accepts(b,second),"invalid regex witness");
+        for word in [first,second,other,edited,list<int>()] {
+            let input = text_join([for i in word { alphabet[i] }],"");
+            let expected = regex_accepts(a,word) || regex_accepts(b,word);
+            if regex.is_match(rule,input) != expected {
+                return err(f"pattern {source} on {input} expected {expected}");
+            }
+            let hit = if expected { some(input) } else { none() };
+            test.equal(regex.find(rule,input),hit);
+            let all = regex.find_all(rule,input);
+            test.equal(list_len(all),if expected { 1 } else { 0 });
+            if expected {
+                test.equal((all[0].start,all[0].end,all[0].text),(0,text.byte_len(input),input));
+            }
+        }
+        ok(())
+    })
+}
+
+// Empty text matches advance by one complete scalar. The byte engine
+// also accepts arbitrary octets and may match inside a UTF-8 sequence.
+fn test_regex_empty_and_pair_offsets() -> result<unit> {
+    let empty = regex.compile("")?;
+    let pair = regex.compile("(?s)(.)(.?)")?;
+    let raw = regex.compile_bytes("",false,false,false)?;
+    let raw_dot = regex.compile_bytes("(?-u:.)",false,false,true)?;
+    let alphabet = ["a","$","é","\u{301}","雪","🌱","\n","\r","\0","\u{10ffff}"];
+    trials(|n| {
+        let length = n % 19;
+        let parts = [for i in 0..length { alphabet[draw(n,i) % list_len(alphabet)] }];
+        let input = text_join(parts,"");
+        let mut offsets = [0];
+        let mut pos = 0;
+        for part in parts {
+            pos += text.byte_len(part);
+            push(offsets,pos);
+        }
+        let zeros = regex.find_all(empty,input);
+        test.equal(list_len(zeros),length + 1);
+        for i, hit in zeros {
+            test.equal((hit.start,hit.end,hit.text),(offsets[i],offsets[i],""));
+        }
+        let pairs = regex.find_all(pair,input);
+        test.equal(list_len(pairs),(length + 1) / 2);
+        let limit = [0,1,2,length,length+1,~0][draw(n,24) % 6];
+        let mut marked = "";
+        let mut swapped = "";
+        for i in 0..(length+1) {
+            if limit == 0 || i < limit { text_append(marked,"!"); }
+            if i < length { text_append(marked,parts[i]); }
+        }
+        for i, hit in pairs {
+            let first = 2 * i;
+            let last = if first + 2 > length { length } else { first + 2 };
+            let second = option_unwrap_or(list_get(parts,first+1),"");
+            let both = parts[first] + second;
+            test.equal((hit.start,hit.end,hit.text),(offsets[first],offsets[last],both));
+            if limit == 0 || i < limit {
+                text_append(swapped,second + "$" + parts[first]);
+            } else { text_append(swapped,both); }
+        }
+        test.equal(regex.replace(empty,input,"!",limit,true),marked);
+        test.equal(regex.replace(pair,input,"$2$$$1",limit,false),swapped);
+        if length > 0 {
+            let tail = parts[length-1];
+            test.equal(regex.captures(pair,tail),some([some(tail),some(tail),some("")]));
+        }
+
+        let data = sample_bytes(n,length);
+        let mut octets = list<int>();
+        for i in 0..(length+1) {
+            if limit == 0 || i < limit { push(octets,255); }
+            if i < length { push(octets,byte_at(data,i)); }
+        }
+        let expected = option_ok_or(bytes.from_octets(octets),"expected octets")?;
+        test.equal(regex.replace_bytes(raw,data,hex"ff",limit,true),expected);
+        test.equal(regex.replace_bytes(raw_dot,data,b"$0",limit,false),data);
+        test.equal(regex.matches_bytes(raw_dot,data),length != 0);
+        ok(())
+    })
+}
+
+fn test_regex_counted_runs() -> result<unit> {
+    trials(|n| {
+        let low = 1 + draw(n,0) % 5;
+        let high = low + draw(n,1) % 6;
+        let bounds = "{" + int_text(low) + "," + int_text(high) + "}";
+        let lazy = n % 2 == 1;
+        let repeat = if lazy { bounds + "?" } else { bounds };
+        let limit = draw(n,2) % 7;
+        let rule = regex.compile("(?P<item>λ" + repeat + ")")?;
+        let mut input = "";
+        let mut output = "";
+        let mut expected = list<(int,text)>();
+        for i in 0..5 {
+            let length = draw(n,3+i) % 24;
+            text_append(input,"🌱");
+            text_append(output,"🌱");
+            let mut left = length;
+            while left >= low {
+                let take = if lazy { low } else if left > high { high } else { left };
+                let part = text.repeat("λ",take);
+                let offset = text.byte_len(input);
+                if limit == 0 || list_len(expected) < limit {
+                    text_append(output,"[" + part + "]$");
+                } else { text_append(output,part); }
+                text_append(input,part);
+                push(expected,(offset,part));
+                left -= take;
+            }
+            let rest = text.repeat("λ",left);
+            text_append(input,rest);
+            text_append(output,rest);
+        }
+        let hits = regex.find_all(rule,input);
+        test.equal(list_len(hits),list_len(expected));
+        for i, hit in hits {
+            let (at,word) = expected[i];
+            test.equal((hit.start,hit.end,hit.text),(at,at+text.byte_len(word),word));
+        }
+        test.equal(regex.replace(rule,input,"[${item}]$$",limit,false),output);
         ok(())
     })
 }
