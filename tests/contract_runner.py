@@ -110,6 +110,12 @@ incomplete["sources"].update(executed=3, missing=[], unassigned=[], examples_onl
 for key in ("library", "kernel"):
     incomplete[key]["untouched"].clear()
 assert not contracts.coverage_gaps(incomplete)
+incomplete["missing"] = ["new.export"]
+incomplete["lantern"]["missing"] = ["lantern.first"]
+incomplete["kernel"]["missing"] = ["kernel.native.load"]
+incomplete["library"]["missing"] = ["example.size"]
+incomplete["coverage"]["missed"] = ["body"]
+assert len(contracts.coverage_gaps(incomplete)) == 5
 contracts.BUILD.mkdir(exist_ok=True, parents=True)
 with tempfile.TemporaryDirectory(dir=contracts.BUILD) as directory:
     work = Path(directory)
@@ -219,8 +225,17 @@ fn main() {
     saved = subprocess.run(command, capture_output=True, timeout=30, check=True)
     data = json.loads(dest.read_text(encoding="utf-8"))
     assert data["version"] == (ROOT / "VERSION").read_text().strip()
-    assert data["started"].endswith("+00:00") and data["suites"] == report["suites"]
-    assert b"compiler functions" in saved.stdout
+    # The checkout may gain tests during this script. Compare the two
+    # outputs of each invocation against the same source inventory.
+    assert data["started"].endswith("+00:00") and data["suites"]
+    header, *lines = saved.stdout.decode().splitlines()
+    assert "compiler functions" in header
+    assert [line.split() for line in lines] == [
+        [s["name"], str(len(s["cases"])), "tests,", str(len(s["calls"])), "direct", "calls"]
+        for s in data["suites"]]
+    second = work / "catalog.json"
+    exported = subprocess.run([*command[:-1], second, "--json"], capture_output=True, timeout=30, check=True)
+    assert json.loads(second.read_bytes()) == json.loads(exported.stdout)
     for existing in (dest, work / "link"):
         if existing != dest:
             existing.symlink_to(dest)
@@ -337,6 +352,7 @@ impl<T: Writer> Writer for Buffer<T> {
     native = Namespace(stage=1, seed=42, cases=8, replay=None, timeout=90,
                        strict=False, require_all=False, json=True)
     assert contracts.execute(adapters, native, direct, frozen)
+    assert adapters["timeout"] == native.timeout
     assert adapters["library"]["executed"] == 0
     assert adapters["library"]["source_only"] == [
         "core/disk_playground.rv/_crc", "core/encoding_sync.rv/bytes",
@@ -345,6 +361,12 @@ impl<T: Writer> Writer for Buffer<T> {
     actual = set().union(*(row["hits"] for row in adapters["suites"][0]["results"].values()))
     assert actual == set(adapters["library"]["source_only"])
     assert adapters["sources"]["executed"] == len(actual)
+    # Force the full gate on an intentionally partial inventory. Passing
+    # tests alone must not make the report show a successful full check.
+    native.require_all = True
+    assert not contracts.execute(adapters, native, direct, frozen)
+    assert all(suite["passed"] for suite in adapters["suites"])
+    assert adapters["full_check"]["passed"] is False and adapters["full_check"]["gaps"]
     suite = contracts.select(contracts.catalog(frozen)["suites"], ["language.probe"])[0]
     source.write_text("fn test_replaced() -> bool { true }", encoding="utf-8")
     contracts.run_batch([suite], options, root=frozen)

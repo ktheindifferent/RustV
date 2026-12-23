@@ -346,6 +346,14 @@ after building `build/contracts/test-lab` to check private session access,
 concurrent submissions, export escaping, history and replay. The check
 uses a temporary workspace to preserve the developer's last report.
 
+Test Lab sends `require_all` with an empty suite list for the full check.
+A coverage gap can cause exit 1 with all cases passing. Preserve that
+report and its `full_check.gaps` for history and export. Check the
+combined outcome against the exit status and the measured totals before
+showing a full pass. Keep `full_check` and the per-batch `timeout` optional
+when reading earlier reports. Run `python3 tests/contract_runner.py` and
+`python3 tests/test_lab.py` after changing the report format.
+
 For measured SDK entries, run `make check-contracts CONTRACT_FLAGS=--measure-stdlib`.
 `tools/contract_coverage.py` maps Make's native module prerequisites to
 RustV functions and instruments copies of the generated code. Check the

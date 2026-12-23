@@ -55,6 +55,7 @@ def export(work):
     assert "18 of 20 RustV functions reached" in html and "1 without a probe" in html
     assert "core/&lt;new&gt;.rv/probe" in html and "core/notes.rv/note_number" in html
     assert "core/streams.rv/Output.write" in html and "Shared across targets" in html
+    assert "87 property inputs" in html
     assert "86 property inputs" in html and "1 property input" in html and "Fixed example" in html
     assert "Reached only by fixed examples" in html and "core/fixture.rv/&lt;only&gt;" in html
     assert "class='entries'" in html and "core/example.rv/<tag>" not in html
@@ -64,9 +65,37 @@ def export(work):
     assert 'data-group="kernel"' in html
     assert "Lantern entries" in html and "No measured hit in lantern.example" in html
     assert 'data-group="lantern"' in html and "data-area='lantern'" in html
+    assert "data-timeout='180'" in html
     assert "data-trial='" + LIMIT + "'" in html and "data-state='failed'" in html
     assert "data-state='ready'" in html and "<style>" in html and "<script defer>" in html
     assert "src=" not in html and 'href="/lab.css"' not in html
+    fixture["full_check"] = dict(passed=True, gaps=[])
+    source.write_text(json.dumps(fixture), encoding="utf-8")
+    failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+    assert failed.returncode and b"Inconsistent full check result" in failed.stderr
+    assert page.read_text(encoding="utf-8") == html
+    # Even if every case succeeds, the source counters must substantiate
+    # a full pass. Keep the previous export on validation failure.
+    original = suite["results"]
+    suite.update(passed=True, results={case: dict(passed=True, inputs=1, trial=None, detail="")
+                                        for case in suite["cases"]})
+    source.write_text(json.dumps(fixture), encoding="utf-8")
+    failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+    assert failed.returncode and b"Inconsistent full check result" in failed.stderr
+    assert page.read_text(encoding="utf-8") == html
+    suite.update(passed=False, results=original)
+    fixture.pop("full_check")
+    for seconds in (0, 3601):
+        source.write_text(json.dumps({**fixture, "timeout": seconds}), encoding="utf-8")
+        failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        assert failed.returncode and b"Invalid run timeout" in failed.stderr
+    for change, message in [
+        (dict(cases=suite["cases"] * 2), b"Inconsistent suite results"),
+        (dict(results={**original, "extra": next(iter(original.values()))}), b"Unexpected test case"),
+    ]:
+        source.write_text(json.dumps({**fixture, "suites": [{**suite, **change}]}), encoding="utf-8")
+        failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        assert failed.returncode and message in failed.stderr
     # Updated reports distinguish setup from entries during the input loop.
     sample = suite["results"][suite["cases"][0]]
     sample["trial_hits"] = ["bytes.len"]
@@ -81,6 +110,7 @@ def export(work):
     assert "bytes.len" in inside and "example.rv" not in inside
     assert "bytes.len" not in outside and "core/example.rv/&lt;tag&gt;" in outside
     for count, inputs, names, error in [
+        (17, (1 << 64) - 1, ["bytes.len"], b"Invalid trial hits"),
         (16, 86, ["bytes.len"], b"Invalid RustV trial coverage"),
         (19, 86, ["bytes.len"], b"Invalid RustV trial coverage"),
         (17, 86, ["bytes.len", "bytes.len"], b"Invalid trial hits"),
@@ -177,7 +207,8 @@ def exercise(work, server):
     for invalid in (dict(stage=3), dict(stage=-1), dict(trials=0), dict(trials=10001),
                     dict(seed="1e9"), dict(seed=str(1 << 64)), dict(replay="-1"),
                     dict(replay=""), dict(seed=42), dict(measure="yes"), dict(suites=["../bytes"]),
-                    dict(suites=["--help"]), dict(suites=["stdlib.bytes"] * 2), dict(extra=True)):
+                    dict(suites=["--help"]), dict(suites=["stdlib.bytes"] * 2), dict(extra=True),
+                    dict(require_all=True), dict(require_all="true", suites=[])):
         request("POST", "/run", 400, {**plan, **invalid})
     assert not json.loads(request("GET", "/state", 200))["running"]
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -201,12 +232,45 @@ def exercise(work, server):
     suite, = saved["suites"]
     assert suite["name"] == "stdlib.bytes" and suite["passed"] and saved["replay"] == LIMIT
     offline = (work / "build/contracts/index.html").read_text(encoding="utf-8")
+    assert "data-timeout='420'" in offline
     assert key not in offline and "data-state='passed'" in offline and "id='history'" not in offline
+
+    # An otherwise passing run can still fail the full coverage check.
+    request("POST", "/run", 202, {**plan, "suites": [], "measure": True, "require_all": True})
+    deadline = time.monotonic() + 30
+    while True:
+        state = json.loads(request("GET", "/state", 200))
+        if not state["running"]:
+            break
+        assert time.monotonic() < deadline
+        time.sleep(0.1)
+    assert state["generation"] == 2 and not state["error"], state
+    offline = (work / "build/contracts/index.html").read_text(encoding="utf-8")
+    for view in (request("GET", "/view?0", 200), offline):
+        assert "Full check failed" in view and "Unmet requirements (1)" in view
+        assert "No input trial reached" in view and "core/test.rv/&lt;missing&gt;" in view
+        assert "id='copy-check'" in view and "data-state='failed'" not in view
+    assert "Full check failed" not in request("GET", "/view?1", 200).split("<select id='history'")[0]
 
 
 with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
     work = Path(tmp)
-    (work / "tools").symlink_to(ROOT / "tools", target_is_directory=True)
+    (work / "tools").mkdir()
+    (work / "tools/test_lab").symlink_to(ROOT / "tools/test_lab", target_is_directory=True)
+    # Forward ordinary runs to the source checkout. Simulate only the full
+    # check so this regression never launches another full build inside it.
+    (work / "tools/contracts.py").write_text(f"""
+import json, os, sys
+from pathlib import Path
+if "--require-all" not in sys.argv:
+    os.execv(sys.executable, [sys.executable, {str(ROOT / "tools/contracts.py")!r}, *sys.argv[1:]])
+assert "--measure-stdlib" not in sys.argv and "stdlib.bytes" not in sys.argv
+report = json.loads(Path("build/contracts/last.json").read_text(encoding="utf-8"))
+assert all(s["passed"] for s in report["suites"])
+report["full_check"] = dict(passed=False, gaps=["No input trial reached: core/test.rv/<missing>"])
+Path(sys.argv[sys.argv.index("--report") + 1]).write_text(json.dumps(report), encoding="utf-8")
+sys.exit(1)
+""", encoding="utf-8")
     export(work)
     with subprocess.Popen([LAB], cwd=work, stdout=subprocess.PIPE, text=True) as server:
         try:

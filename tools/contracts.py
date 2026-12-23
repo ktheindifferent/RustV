@@ -508,6 +508,8 @@ def source_coverage(root, suites, measurement):
 def coverage_gaps(report):
     """Explain why an otherwise successful measured run is incomplete."""
     gaps = []
+    if report.get("missing"):
+        gaps.append("No direct call: " + ", ".join(report["missing"]))
     coverage = report.get("coverage")
     if not coverage or not coverage["lines"] or not coverage["branches"]:
         gaps.append("No compiler coverage")
@@ -516,14 +518,18 @@ def coverage_gaps(report):
             gaps.append("Compiler lines {hit}/{lines}".format(**coverage))
         if coverage["taken"] != coverage["branches"]:
             gaps.append("Compiler branches {taken}/{branches}".format(**coverage))
-    for area in ("library", "kernel"):
+        if coverage.get("missed"):
+            gaps.append("No compiler hit: " + ", ".join(coverage["missed"]))
+    for area in ("library", "kernel", "lantern"):
         entries = report.get(area)
+        label = "Lantern" if area == "lantern" else area
         if not entries or not entries["public"]:
-            gaps.append(f"No {area} coverage")
-        elif entries["untouched"]:
-            gaps.append(f"No {area} helper hit: " + ", ".join(entries["untouched"]))
-    if not report.get("lantern", {}).get("public"):
-        gaps.append("No Lantern coverage")
+            gaps.append(f"No {label} coverage")
+            continue
+        if entries.get("missing"):
+            gaps.append(f"No {label} hit: " + ", ".join(entries["missing"]))
+        if entries.get("untouched"):
+            gaps.append(f"No {label} helper hit: " + ", ".join(entries["untouched"]))
     sources = report.get("sources")
     if not sources or not sources["total"]:
         gaps.append("No RustV source inventory")
@@ -580,6 +586,7 @@ def execute(report, args, measurement, root=ROOT):
                         if result["trial"] is not None:
                             print(f'Replay: python3 tools/contracts.py {s["name"]} --stage {args.stage} '
                                   f'--replay {result["trial"]}')
+    report["timeout"] = args.timeout
     report["seconds"] = round(time.monotonic() - start, 3)
     passed = sum(r["passed"] for s in suites for r in s["results"].values())
     total = sum(len(s["cases"]) for s in suites)
@@ -614,6 +621,7 @@ def execute(report, args, measurement, root=ROOT):
             success = False
             if not args.json:
                 print("\n".join(gaps))
+        report["full_check"] = dict(passed=success, gaps=gaps)
     return success
 
 

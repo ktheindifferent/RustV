@@ -16,13 +16,16 @@ json sparse struct Sources(int total, int executed, list<text> missing, list<tex
                            list<text> shared, option<list<text>> examples_only, option<int> trial_executed);
 json sparse struct Library(int public, int executed, int helpers, int observed, list<text> missing,
                            list<text> untouched, option<list<text>> source_only);
+json struct FullCheck(bool passed, list<text> gaps);
 json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<text> missing,
                           int stage, text seed, int trials, option<text> replay,
                           option<Coverage> coverage, option<f64> seconds,
                           option<text> version, option<text> started, option<Library> library,
                           option<int> kernels, option<Library> kernel,
-                          option<int> lantern_exports, option<Entries> lantern, option<Sources> sources);
-json strict struct Plan(list<text> suites, int stage, text seed, int trials, option<text> replay, bool measure);
+                          option<int> lantern_exports, option<Entries> lantern, option<Sources> sources,
+                          option<FullCheck> full_check, option<int> timeout);
+json strict struct Plan(list<text> suites, int stage, text seed, int trials, option<text> replay, bool measure,
+                        option<bool> require_all);
 
 fn valid_entries(Library lib, int count) -> bool {
     lib.public == count && lib.public <= 1000000000 && lib.executed <= lib.public &&
@@ -34,6 +37,8 @@ fn valid_entries(Library lib, int count) -> bool {
 // Older reports have no separate trial evidence. If present, each
 // sampled name must appear once in this case's complete hit list.
 fn valid_trials(Check check) -> bool {
+    // Bound per-case counts before the view totals them across the report.
+    if option_unwrap_or(check.inputs,0) > 1000000000 { return false; }
     let some(sampled) = check.trial_hits else { return true; };
     let some(hits) = check.hits else { return false; };
     let some(count) = check.inputs else { return false; };
@@ -44,10 +49,38 @@ fn valid_trials(Check check) -> bool {
     true
 }
 
+// A saved full check needs evidence from all four targets and input
+// trials. A passing set of case results alone is insufficient.
+fn complete_measurement(Report report) -> bool {
+    let some(cov) = report.coverage else { return false; };
+    let some(lib) = report.library else { return false; };
+    let some(kernel) = report.kernel else { return false; };
+    let some(light) = report.lantern else { return false; };
+    let some(src) = report.sources else { return false; };
+    // Shared bodies may have multiple names. The distinct names in
+    // the case traces must at least account for every unique body.
+    let mut entries = set<text>();
+    for suite in report.suites {
+        let some(results) = suite.results else { return false; };
+        for _, row in results {
+            let some(hits) = row.trial_hits else { return false; };
+            for name in hits { set_insert(entries,name); }
+        }
+    }
+    set_len(entries) >= src.total && list_len(report.missing) == 0 && list_len(cov.missed) == 0 &&
+        cov.lines > 0 && cov.hit == cov.lines && cov.branches > 0 && cov.taken == cov.branches &&
+        lib.public > 0 && lib.executed == lib.public && lib.observed == lib.helpers &&
+        kernel.public > 0 && kernel.executed == kernel.public && kernel.observed == kernel.helpers &&
+        light.public > 0 && light.executed == light.public && src.trial_executed == some(src.total)
+}
+
 fn read_report(path file) -> result<Report> {
     let report = json.decode::<Report>(fs.read_text_bounded(file, 8388608)?)?;
     if report.stage > 2 || report.trials == 0 || report.trials > 100000 || !decimal(report.seed) {
         return err("Invalid run settings.");
+    }
+    if let some(seconds) = report.timeout {
+        if seconds < 1 || seconds > 3600 { return err("Invalid run timeout."); }
     }
     if let some(value) = report.replay {
         if !decimal(value) { return err("Invalid replay input."); }
@@ -88,14 +121,23 @@ fn read_report(path file) -> result<Report> {
     if is_none(report.seconds) || list_len(report.suites) == 0 { return err("Incomplete test report."); }
     let mut seen = set<text>();
     for suite in report.suites {
-        if !set_insert(seen,suite.name) || is_none(suite.passed) ||
+        let names = set_from(suite.cases);
+        if !set_insert(seen,suite.name) || is_none(suite.passed) || set_len(names) != list_len(suite.cases) ||
            list_len(suite.cases) == 0 || (suite.passed == some(true) && passed_cases(suite) != list_len(suite.cases)) {
             return err("Inconsistent suite results.");
         }
         if let some(results) = suite.results {
-            for _, check in results {
+            for name, check in results {
+                if !set_contains(names,name) { return err("Unexpected test case."); }
                 if !valid_trials(check) { return err("Invalid trial hits."); }
             }
+        }
+    }
+    if let some(check) = report.full_check {
+        let failed = list_contains([for suite in report.suites { suite.passed }],some(false));
+        if check.passed != (!failed && list_len(check.gaps) == 0) ||
+            check.passed && !complete_measurement(report) {
+            return err("Inconsistent full check result.");
         }
     }
     ok(report)
@@ -121,6 +163,9 @@ fn validate(Plan plan, Report catalog) -> result<unit> {
     if let some(input) = plan.replay {
         if !decimal(input) { return err("Use an unsigned 64-bit replay input."); }
     }
+    if plan.require_all == some(true) && list_len(plan.suites) != 0 {
+        return err("A full check must include every suite.");
+    }
     if list_len(plan.suites) > list_len(catalog.suites) { return err("Too many suites."); }
     let names = set[for s in catalog.suites { s.name }];
     let mut seen = set<text>();
@@ -137,7 +182,8 @@ fn command(Plan plan, path file) -> list<path> {
                     path("--seed"), path(plan.seed), path("--cases"), path(int_text(plan.trials)),
                     path("--timeout"), path("420")];
     if let some(input) = plan.replay { push(argv,path("--replay")); push(argv,path(input)); }
-    if plan.measure { push(argv,path("--measure-stdlib")); }
+    if plan.require_all == some(true) { push(argv,path("--require-all")); }
+    else if plan.measure { push(argv,path("--measure-stdlib")); }
     for name in plan.suites { push(argv,path(name)); }
     argv
 }

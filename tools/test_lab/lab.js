@@ -45,6 +45,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const disabled = busy || submitting || !rows.length;
     $('#failed').disabled = disabled || !failures().length;
     $('#start').disabled = disabled;
+    $('#verify').disabled = disabled;
     $('#start span').textContent = selected.size ? 'Run selected (' + selected.size + ')' : 'Run all';
     for (const button of all('#detail .launch, #detail .replay')) button.disabled = disabled;
   }
@@ -161,14 +162,17 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     return check(plan);
   }
-  function recorded(trial) {
+  function recorded(trial, full = false) {
     const data = $('#snapshot').dataset;
-    return check({suites: [active], seed: data.seed, stage: Number(data.stage),
+    return check({suites: full ? [] : [active], require_all: full, seed: data.seed, stage: Number(data.stage),
       trials: Number(data.trials), replay: trial ?? (data.replay || null), measure: data.measure === 'true'});
   }
   function reproduce(plan) {
+    const timeout = Number($('#snapshot').dataset.timeout);
+    if (!Number.isInteger(timeout) || timeout < 1 || timeout > 3600) throw new Error('Invalid run timeout.');
     return copy(['python3 tools/contracts.py', ...plan.suites, '--stage', plan.stage, '--seed', plan.seed,
-      ...(plan.measure ? ['--measure-stdlib'] : []),
+      '--timeout', timeout,
+      ...(plan.require_all ? ['--require-all'] : plan.measure ? ['--measure-stdlib'] : []),
       ...(plan.replay === null ? ['--cases', plan.trials] : ['--replay', plan.replay])].join(' '));
   }
 
@@ -217,13 +221,17 @@ document.addEventListener('DOMContentLoaded', () => {
     controls();
     timer = setTimeout(poll, busy && generation !== undefined ? 800 : 4000);
   }
-  async function run(suites, replay) {
+  async function run(suites, replay, full = false) {
     if (busy || submitting || !live) return;
     try {
       submitting = true;
       controls();
       const plan = replay === undefined ? configuration(suites) : recorded(replay);
       if (replay !== undefined) plan.trials = 1;
+      if (full) {
+        plan.measure = true;
+        plan.require_all = true;
+      }
       warn('');
       await request('/run', plan);
       busy = true;
@@ -244,6 +252,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#open-live').onclick = () => copy('make test-lab');
   $('#start').onclick = () => run(Array.from(selected));
   $('#failed').onclick = () => run(failures());
+  $('#verify').onclick = () => run([], undefined, true);
   $('#search-box').oninput = () => filter();
   $('#status').onchange = () => filter();
   for (const button of all('[data-group]')) button.onclick = () => filter(button.dataset.group);
@@ -278,6 +287,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (target.closest('.launch')) run([active]);
     const replay = target.closest('.replay');
     try {
+      if (target.closest('#copy-check')) reproduce(recorded(undefined, true));
       if (target.closest('.copy')) reproduce(recorded());
       if (replay && live) run([active], replay.dataset.trial);
       if (replay && !live) reproduce(recorded(replay.dataset.trial));

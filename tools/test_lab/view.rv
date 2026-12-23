@@ -35,17 +35,23 @@ fn metric(text label, text glyph, text tone, int value, int total, text hint) ->
 fn metrics(Report catalog, Report shown) -> text {
     let mut passed = 0;
     let mut failed = 0;
+    let mut inputs = 0;
     for suite in shown.suites {
+        if let some(results) = suite.results {
+            for _, row in results { inputs += option_unwrap_or(row.inputs,0); }
+        }
         passed += passed_cases(suite);
         if suite.passed == some(false) { failed += 1; }
     }
     let tested = is_some(shown.seconds);
     let cases = if tested { case_total(shown) } else { 0 };
     let tone = if failed > 0 { "red" } else { "green" };
-    let detail = if !tested { f"{case_total(catalog)} cases available" }
+    let mut detail = if !tested { f"{case_total(catalog)} cases available" }
         else if failed == 1 { "1 suite needs review" }
         else if failed > 0 { f"{failed} suites need review" }
         else { f"{list_len(shown.suites)} of {list_len(catalog.suites)} suites run" };
+    if inputs == 1 { detail += "<br>1 property input"; }
+    else if inputs > 1 { detail += f"<br>{inputs} property inputs"; }
     let kernels = option_unwrap_or(catalog.kernels,0);
     let lantern = option_unwrap_or(catalog.lantern_exports,0);
     let count = catalog.stdlib + catalog.compiler + kernels + lantern;
@@ -110,7 +116,7 @@ fn case_entries(Check check, list<text> entries) -> text {
 }
 
 fn case_row(text name, option<Check> item) -> text {
-    let title = escape(name);
+    let title = text_replace(escape(name),"_","_<wbr>");
     let some(check) = item else {
         return f"<li>{icon("dot")}<code>{title}</code></li>";
     };
@@ -168,12 +174,18 @@ fn summary(Report report) -> text {
     let some(duration) = report.seconds else { return "No recorded run"; };
     let mut failed = 0;
     for suite in report.suites { if suite.passed == some(false) { failed += 1; } }
-    let tone = if failed > 0 { "failed" } else { "passed" };
+    let mut title = f"Stage {report.stage}";
+    let mut tone = if failed > 0 { "failed" } else { "passed" };
+    if let some(check) = report.full_check {
+        tone = if check.passed { "passed" } else { "failed" };
+        title = if check.passed { "Full check passed" } else { "Full check failed" };
+        title += f" · Stage {report.stage}";
+    }
     let stamp = option_unwrap_or(report.started,"");
     let when = if stamp == "" { "" } else { f"<time datetime='{escape(stamp)}'>{escape(stamp)}</time> · " };
     let trials = if let some(input) = report.replay { "Replay "+escape(input) }
-        else { f"Seed {escape(report.seed)} · {report.trials} trials" };
-    f"<span class='stamp {tone}'><i></i>Stage {report.stage}</span> · {trials} · {when}{duration:.2}s"
+        else { f"Seed {escape(report.seed)} · {report.trials} generated trials" };
+    f"<span class='stamp {tone}'><i></i>{title}</span> · {trials} · {when}{duration:.2}s"
 }
 
 fn source_group(text heading, list<text> names) -> text {
@@ -209,19 +221,33 @@ fn render(Report catalog, list<Report> history, int index) -> text {
     let replay = escape(option_unwrap_or(shown.replay,""));
     let measured = if is_some(shown.library) { "true" } else { "false" };
     push(out,f"<div id='snapshot' data-measure='{measured}' data-stage='{shown.stage}' data-seed='{escape(shown.seed)}' " +
-        f"data-trials='{shown.trials}' data-replay='{replay}' data-version='{escape(option_unwrap_or(catalog.version,""))}'>");
+        f"data-timeout='{option_unwrap_or(shown.timeout,180)}' data-trials='{shown.trials}' data-replay='{replay}' " +
+        f"data-version='{escape(option_unwrap_or(catalog.version,""))}'>");
     push(out,"<div class='run-info'><div class='summary'>"+summary(shown)+"</div>");
+    if is_some(shown.full_check) {
+        push(out,"<button class='small' id='copy-check'>" + icon("copy") + "Copy full check</button>");
+    }
     if list_len(history) > 1 {
         push(out,"<label class='history'>"+icon("recent")+"<select id='history' aria-label='Recent runs'>");
         for i, report in history {
             let selected = if i == index { " selected" } else { "" };
             let title = if i == 0 { "Latest run" } else { f"Run −{i}" };
-            push(out,f"<option value='{i}'{selected}>{title} · Stage {report.stage} · {case_total(report)} tests</option>");
+            let outcome = if let some(check) = report.full_check {
+                if check.passed { " · Full check passed" } else { " · Full check failed" }
+            } else { "" };
+            push(out,f"<option value='{i}'{selected}>{title} · Stage {report.stage} · {case_total(report)} tests{outcome}</option>");
         }
         push(out,"</select></label>");
     }
     push(out,"</div>" + metrics(catalog,shown));
-    let mut missing = catalog.missing;
+    if let some(check) = shown.full_check {
+        if list_len(check.gaps) > 0 {
+            push(out,f"<details class='gaps requirements'><summary>Unmet requirements ({list_len(check.gaps)})</summary>");
+            for gap in check.gaps { push(out,"<p>" + escape(gap) + "</p>"); }
+            push(out,"</details>");
+        }
+    }
+    let mut missing = shown.missing;
     let mut untouched = list<text>();
     if let some(cov) = shown.coverage {
         for name in cov.missed { push(missing,"No measured hit in compiler."+name); }

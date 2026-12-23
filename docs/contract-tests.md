@@ -35,6 +35,16 @@ The dashboard accepts up to 10,000 generated trials per property.
 Select **Measure standard library and Lantern execution** to build a
 separate SDK with runtime probes. Allow time for the first Cargo build.
 
+Choose **Configure** and **Run full check** to run every suite with
+measurement and the requirements of `--require-all`. This uses your stage,
+seed and trial settings and leaves the current selection intact. Clear
+**Replay input** to include the boundary cases and random draws. A single
+replay input can leave required functions or branches untested.
+If all cases pass but coverage falls short, expand **Unmet requirements**.
+**Copy full check** copies the command for the displayed run, including its
+timeout. The **Tests passed** card counts the property inputs actually
+tried across all cases.
+
 Expand the **reached** count beside a case to see the measured functions
 it entered. Search for a name such as `compiler.direct_calls` or
 `core/json_path.rv/_diagnostic` to highlight matching cases. Compiler
@@ -351,4 +361,5 @@ the reported source comment with `--cases 1`.
 - Compiler suites link the current `compiler/*.rv` sources into the test program. The runner reads native LCOV data and reports executed compiler lines, branch outcomes and functions with no line hit. A direct call in a test file is a source reference. It does not measure the paths inside an installed library.
 - `--strict` checks the full inventory and fails on missing direct calls, compiler functions with no line hit or kernel exports with no entry hit. Adding `--measure-stdlib` also requires an execution hit on each tracked public RustV standard library and core Lantern function. Use `--list --strict` for a source-only check. With `--json`, seeds and replay inputs are decimal strings to preserve all 64 bits.
 - `make check-contracts CONTRACT_FLAGS=--require-all` enables both checks and requires at least one input trial to reach every RustV body in the source inventory. It also requires each measured helper, compiler line and reported branch outcome. A hit alone does not establish correctness or safety on other inputs.
+- Reports from `--require-all` include `full_check.passed` for the combined outcome and `full_check.gaps` for unmet coverage requirements. Check individual suite results for failed cases. The `timeout` field records the per-batch budget in seconds.
 - Also run the [stage comparisons](toolchain.md#bootstrap) and the [randomized frontend checks](../tests/compiler_fuzz.py) with `python3 tests/compiler_fuzz.py --native --seed 0 --cases 5500`. Review contracts when a port changes. Passing tests cover the inputs exercised by the suite.
