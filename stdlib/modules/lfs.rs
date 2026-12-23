@@ -147,7 +147,7 @@ pub(super) fn engine_sandbox(root: &Path) -> Command {
 #[cfg(unix)]
 struct SshBridge {
     server: std::process::Child,
-    directory: tempfile::TempDir,
+    directory: rustv_temp::Entry,
 }
 
 #[cfg(unix)]
@@ -179,7 +179,7 @@ fn ssh_bridge(root: &Path, expected: &str) -> Result<SshBridge, String> {
         return Err("expected a regular SSH known_hosts file".into());
     }
 
-    let directory = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let directory = rustv_temp::Entry::scratch().map_err(|e| e.to_string())?;
     let helper = directory.path().join("ssh");
     std::fs::write(&helper, include_str!("lfs_ssh.py")).map_err(|e| e.to_string())?;
     std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o555))

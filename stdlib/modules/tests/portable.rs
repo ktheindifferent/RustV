@@ -5,7 +5,7 @@ use std::sync::Arc;
 fn private_local_resources() {
     let runtime=tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     runtime.block_on(async {
-        let temp=tempfile::tempdir().unwrap();
+        let temp=rustv_temp::Entry::scratch().unwrap();
         std::env::set_var("XDG_DATA_HOME",temp.path().join("data"));
         let endpoint=temp.path().join("mcp/daemon.sock");
         let listener=io::rv_local_bind(endpoint.clone()).await.unwrap().unwrap();

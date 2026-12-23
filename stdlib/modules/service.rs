@@ -208,7 +208,7 @@ fn login_program(root: &Path, executable: &Path) -> io::Result<PathBuf> {
         return Ok(executable.to_owned());
     }
     let link = root.join("login-program");
-    let temp = tempfile::tempdir_in(root)?;
+    let temp = rustv_temp::Entry::directory(root, ".tmp")?;
     let new = temp.path().join("link");
     std::os::unix::fs::symlink(executable, &new)?;
     fs::rename(new, &link)?;

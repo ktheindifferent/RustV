@@ -15,6 +15,7 @@ fn collision_retries_with_fresh_bytes_and_preserves_the_first_file() {
     let temp = id::rv_temporary(
         parent.path().to_owned(),
         "item-".into(),
+        "".into(),
         false,
         || {
             draws += 1;
@@ -43,6 +44,7 @@ fn retries_only_collisions_and_stops_when_full() {
     let result = id::rv_temporary(
         parent.path().to_owned(),
         "".into(),
+        "".into(),
         true,
         || Ok((u64::MAX, 0)),
         |name| {
@@ -56,13 +58,14 @@ fn retries_only_collisions_and_stops_when_full() {
     let result = id::rv_temporary(
         parent.path().to_owned(),
         "".into(),
+        "".into(),
         false,
         || Err("entropy unavailable".into()),
         |_| panic!("must stop before creation"),
     );
     assert_eq!(result.err().unwrap(), "entropy unavailable");
     let mut calls = 0;
-    let error = Entry::create(parent.path(), "", false, |_| {
+    let error = Entry::create(parent.path(), "", "", false, |_| {
         calls += 1;
         Err(io::ErrorKind::PermissionDenied.into())
     });
@@ -72,19 +75,36 @@ fn retries_only_collisions_and_stops_when_full() {
 }
 
 #[test]
-fn prefix_must_remain_one_component() {
+fn name_must_remain_one_component() {
     let parent = scratch();
     for prefix in ["../", "..\\", "x:y", "x\0y"] {
-        let result = Entry::create(parent.path(), prefix, false, |_| panic!("bad prefix"));
+        let result = Entry::create(parent.path(), prefix, "", false, |_| panic!("bad prefix"));
+        assert!(result.is_err());
+        let result = Entry::create(parent.path(), "", prefix, true, |_| panic!("bad suffix"));
         assert!(result.is_err());
     }
+}
+
+#[test]
+fn staging_suffix_survives_publication_or_cleanup() {
+    let parent = scratch();
+    let stage = Entry::directory_with_suffix(parent.path(), ".gitbox-clone-", ".partial").unwrap();
+    let path = stage.path().to_owned();
+    let name = path.file_name().unwrap().to_str().unwrap();
+    assert!(name.starts_with(".gitbox-clone-") && name.ends_with(".partial"));
+    let target = parent.path().join("checkout");
+    fs::rename(&path, &target).unwrap();
+    fs::create_dir(&path).unwrap();
+    drop(stage);
+    assert!(target.is_dir());
+    assert!(path.is_dir());
 }
 
 #[test]
 fn failure_to_capture_identity_never_enables_cleanup() {
     let parent = scratch();
     let mut path = PathBuf::new();
-    let result = Entry::create(parent.path(), "", true, |name| {
+    let result = Entry::create(parent.path(), "", "", true, |name| {
         path = name.to_owned();
         File::create_new(name).map(Some)
     });

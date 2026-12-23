@@ -100,9 +100,7 @@ fn remove(checkout: &Checkout, exported: Option<&ExportedCheckout>) -> Result<()
         if !matches(&candidate)? {
             return Err("checkout changed after discovery".into());
         }
-        let quarantine = tempfile::Builder::new()
-            .prefix(".gitbox-prune-")
-            .tempdir_in(&stable_parent)
+        let quarantine = rustv_temp::Entry::directory(&stable_parent, ".gitbox-prune-")
             .map_err(|e| e.to_string())?;
         // Disable automatic cleanup before moving anything into quarantine.
         let quarantine = quarantine.keep();

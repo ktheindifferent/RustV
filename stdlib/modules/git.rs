@@ -332,16 +332,13 @@ fn clone_repository(
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(std::path::Path::new("."));
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        let stage = tempfile::Builder::new()
-            .prefix(".gitbox-clone-")
-            .suffix(".partial")
-            .tempdir_in(parent)
+        let stage = rustv_temp::Entry::directory_with_suffix(parent, ".gitbox-clone-", ".partial")
             .map_err(|e| e.to_string())?;
         let checkout = stage.path().join("checkout");
         let builtin = || {
             // Each attempt owns a fresh directory. A failed libgit2 operation can
             // leave refs or partially checked out files behind.
-            let attempt = tempfile::Builder::new().prefix("attempt-").tempdir_in(stage.path())
+            let attempt = rustv_temp::Entry::directory(stage.path(), "attempt-")
                 .map_err(|e| git2::Error::from_str(&e.to_string()))?;
             let mut options = git2::build::CheckoutBuilder::new();
             let public_https = matches!(auth, TransportAuth::Anonymous)

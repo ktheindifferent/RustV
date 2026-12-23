@@ -29,6 +29,7 @@ impl Entry {
     fn create(
         parent: &Path,
         prefix: &str,
+        suffix: &str,
         directory: bool,
         mut exclusive: impl FnMut(&Path) -> io::Result<Option<File>>,
     ) -> io::Result<Self> {
@@ -36,6 +37,7 @@ impl Entry {
         let result = id::rv_temporary(
             std::path::absolute(parent)?,
             prefix.to_owned(),
+            suffix.to_owned(),
             directory,
             random,
             |name| match exclusive(&name) {
@@ -54,14 +56,22 @@ impl Entry {
             .map_err(|message| cause.unwrap_or_else(|| io::Error::other(message)))
     }
 
+    pub fn scratch() -> io::Result<Self> {
+        Self::directory(&std::env::temp_dir(), ".tmp")
+    }
+
     pub fn directory(parent: &Path, prefix: &str) -> io::Result<Self> {
+        Self::directory_with_suffix(parent, prefix, "")
+    }
+
+    pub fn directory_with_suffix(parent: &Path, prefix: &str, suffix: &str) -> io::Result<Self> {
         let builder = &mut DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
             builder.mode(0o700);
         }
-        Self::create(parent, prefix, true, |name| {
+        Self::create(parent, prefix, suffix, true, |name| {
             builder.create(name).map(|()| None)
         })
     }
@@ -74,7 +84,9 @@ impl Entry {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        Self::create(parent, ".tmp", false, |name| options.open(name).map(Some))
+        Self::create(parent, ".tmp", "", false, |name| {
+            options.open(name).map(Some)
+        })
     }
 
     pub fn path(&self) -> &Path {

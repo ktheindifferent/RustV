@@ -200,7 +200,12 @@ fail. Stop before creation in that case. `verify` and `discard` check
 the open handle against the current entry. The internal `rustv_temp`
 crate in `stdlib/temporary` supplies operating system entropy, exclusive
 creation and guard lifetimes for `temp_space` and `fs.temporary_in`.
-Other staged writers still use `tempfile`.
+The same guard covers the Git clone, LFS, document and service scratch
+directories. Keep the `.gitbox-clone-` prefix and `.partial` suffix so
+discovery skips incomplete clones. The prune path keeps its quarantine
+before moving an existing checkout. Never enable recursive cleanup there.
+Test with `make build/gitbox` and `python3 tests/gitbox_prune.py build/gitbox`.
+Staged and anonymous files still use `tempfile`.
 
 Run `python3 tests/file_ops.py` after building all three stages and
 [check the package guards](library.md#temporary-files-and-directories).

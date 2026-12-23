@@ -83,7 +83,7 @@ fn extract(
         .canonicalize()
         .map_err(|e| format!("cannot find SDK document engines: {e}"))?;
     let libs = root.join("usr/lib/x86_64-linux-gnu");
-    let temp = tempfile::tempdir()?;
+    let temp = rustv_temp::Entry::scratch()?;
     let source = temp.path().join("source");
     fs::write(&source, input)?;
     let mut output = tempfile::tempfile()?;

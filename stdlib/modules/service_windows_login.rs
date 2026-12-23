@@ -48,7 +48,7 @@ fn quoted(arg:&OsStr)->Vec<u16> {
     out.extend(std::iter::repeat_n(92,slashes*2));out.push(34);out
 }
 pub(super) fn login_contents(root:&Path,exe:&Path,name:&str,args:RvList<PathBuf>)->io::Result<Vec<u8>> {
-    let temp=tempfile::tempdir_in(root)?;
+    let temp=rustv_temp::Entry::directory(root, ".tmp")?;
     let file=temp.path().join("startup.lnk");let dest=wide(file.as_os_str());let target=wide(exe.as_os_str());
     let desc=wide(OsStr::new(&format!("RustV SDK timer {name}")));
     let mut argv=Vec::new();

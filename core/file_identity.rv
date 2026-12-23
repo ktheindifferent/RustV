@@ -43,18 +43,22 @@ struct Temporary(path name, Identity original);
 host fn child(path parent, text leaf) -> path;
 host fn remove_entry(path name, bool directory) -> result<unit>;
 
+fn _name_piece(text piece) -> bool {
+    !text_contains(piece, "/") && !text_contains(piece, "\\") &&
+        !text_contains(piece, ":") && !text_contains(piece, "\0")
+}
+
 // Each attempt draws a fresh 128-bit suffix. Only an exclusive create
 // can claim a name. Neither a probe nor deleting a collision is safe.
-fn temporary(path parent, text prefix, bool directory,
+fn temporary(path parent, text prefix, text suffix, bool directory,
              mut fn() -> result<(int, int)> random,
              mut fn(path) -> result<option<host.Handle>> create) -> result<Temporary> {
-    if text_contains(prefix, "/") || text_contains(prefix, "\\") ||
-       text_contains(prefix, ":") || text_contains(prefix, "\0") {
-        return err("expected a temporary name prefix");
+    if !_name_piece(prefix) || !_name_piece(suffix) {
+        return err("expected a temporary name component");
     }
     for attempt in 0..128 {
         let (hi, lo) = random()?;
-        let name = child(parent, f"{prefix}{hi:016x}{lo:016x}");
+        let name = child(parent, f"{prefix}{hi:016x}{lo:016x}{suffix}");
         if let some(handle) = create(name)? {
             // If we cannot identify the entry, leave the path alone.
             let original = identify(handle, directory)?;

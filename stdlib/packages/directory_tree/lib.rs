@@ -78,7 +78,7 @@ mod tests {
 
     #[test]
     fn walks_nested_entries_in_bounded_batches() {
-        let root = tempfile::tempdir().unwrap();
+        let root = rustv_temp::Entry::scratch().unwrap();
         let nested = root.path().join("nested");
         fs::create_dir(&nested).unwrap();
         fs::write(nested.join("leaf.txt"), b"leaf").unwrap();
@@ -116,7 +116,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_roots_and_batch_limits() {
-        let root = tempfile::tempdir().unwrap();
+        let root = rustv_temp::Entry::scratch().unwrap();
         assert!(open_reader(root.path().join("missing")).is_err());
         let file = root.path().join("file");
         fs::write(&file, b"x").unwrap();
@@ -130,7 +130,7 @@ mod tests {
 
     #[test]
     fn deep_batches_resume_buffered_siblings_and_observe_the_end() {
-        let root = tempfile::tempdir().unwrap();
+        let root = rustv_temp::Entry::scratch().unwrap();
         let mut parent = root.path().to_owned();
         let mut expected = HashMap::from([(parent.clone(), (0, "directory"))]);
         for depth in 1..=23 {
@@ -170,7 +170,7 @@ mod tests {
 
     #[test]
     fn missing_root_uses_one_observation_and_then_finishes() {
-        let root = tempfile::tempdir().unwrap();
+        let root = rustv_temp::Entry::scratch().unwrap();
         let reader = open_reader(root.path().to_owned()).unwrap();
         root.close().unwrap();
         let first = read_batch(reader.clone(), 1).unwrap();
@@ -186,12 +186,12 @@ mod tests {
     #[test]
     fn reports_nested_links_without_following_them() {
         use std::os::unix::fs::symlink;
-        let root = tempfile::tempdir().unwrap();
+        let root = rustv_temp::Entry::scratch().unwrap();
         let nested = root.path().join("nested");
         fs::create_dir(&nested).unwrap();
         fs::write(nested.join("leaf.txt"), b"leaf").unwrap();
         symlink(&nested, root.path().join("linked")).unwrap();
-        let link_parent = tempfile::tempdir().unwrap();
+        let link_parent = rustv_temp::Entry::scratch().unwrap();
         let root_link = link_parent.path().join("root-link");
         symlink(root.path(), &root_link).unwrap();
         assert!(open_reader(root_link.clone()).is_err());

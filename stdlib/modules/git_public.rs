@@ -150,7 +150,7 @@ impl ExternalTransport {
         };
 
         #[cfg(not(target_os = "linux"))]
-        let private=tempfile::tempdir().map_err(|e|e.to_string())?;
+        let private=rustv_temp::Entry::scratch().map_err(|e|e.to_string())?;
         #[cfg(not(target_os = "linux"))]
         let mut cmd={
             let bin=self.sdk.join("backend/native/bin").canonicalize().map_err(|e|format!("SDK Git location: {e}"))?;
