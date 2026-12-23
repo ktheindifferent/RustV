@@ -33,16 +33,19 @@ DECLARATION = re.compile(r"^(?:(?:pub|export) )?fn (\w+)\b", re.M)
 # Extra suites name their target explicitly. Incidental imports, including
 # utilities used to construct test inputs, do not count toward that target.
 EXTRA_MODULE_SUITES = {
-    "stdlib.csv_records": "csv",
-    "stdlib.json_limits": "json",
-    "stdlib.mqtt_session": "mqtt",
-    "stdlib.regex_budget": "regex",
-    "stdlib.stats_columns": "stats",
-    "stdlib.stats_series": "stats",
-    "stdlib.storage_session": "storage",
-    "stdlib.tensor_quantized": "tensor",
-    "stdlib.text_decimal": "text",
-    "stdlib.ui_view": "ui",
+    "stdlib.csv_records": ("csv",),
+    "stdlib.json_limits": ("json",),
+    "stdlib.mqtt_session": ("mqtt",),
+    "stdlib.quantized": ("tensor", "transformer"),
+    "stdlib.raster_png": ("raster",),
+    "stdlib.raster_qoi": ("raster",),
+    "stdlib.regex_budget": ("regex",),
+    "stdlib.stats_columns": ("stats",),
+    "stdlib.stats_series": ("stats",),
+    "stdlib.storage_session": ("storage",),
+    "stdlib.tensor_quantized": ("tensor",),
+    "stdlib.text_decimal": ("text",),
+    "stdlib.ui_view": ("ui",),
 }
 # On-disk saves and temporary preview sessions exercise the same public
 # module in separate programs. Preview settings are process-wide.
@@ -302,11 +305,11 @@ def catalog(root=ROOT):
                 pattern = rf"\b{alias or 'lantern'}\.(\w+)\s*(?:::<|\()"
                 patterns.append((pattern, lantern))
         elif area == "stdlib":
-            mod = EXTRA_MODULE_SUITES.get(name, path.stem)
+            targets = EXTRA_MODULE_SUITES.get(name, (path.stem,))
             for module, alias in re.findall(r"\buse std (\w+)(?: as (\w+))?;", source):
-                if module == mod:
-                    pattern = rf"\b{alias or mod}\.(\w+)\s*(?:::<|\()"
-                    patterns.append((pattern, {fn.split(".", 1)[1]: fn for fn in public.get(mod, ())}))
+                if module in targets:
+                    pattern = rf"\b{alias or module}\.(\w+)\s*(?:::<|\()"
+                    patterns.append((pattern, {fn.split(".", 1)[1]: fn for fn in public.get(module, ())}))
         calls, references = case_references(source, cases, patterns)
         covered.update(calls)
         suites.append(dict(name=name, source=path.relative_to(root).as_posix(),

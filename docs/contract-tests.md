@@ -364,6 +364,13 @@ the exact limit and check that one more context position is rejected.
 
 Run `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors --cases 1024`.
 
+The [quantization trials](../tests/contracts/stdlib/quantized.rv) read
+four-bit and eight-bit weights from individual samples and reject
+reserved codes, invalid padding and extra bytes. They check the shape
+and size of archived projections, compare packed and dense output scores
+and fill the token cache to its limit. Run
+`python3 tools/contracts.py stdlib.quantized stdlib.tensor_quantized stdlib.transformer --stage 2 --seed 72334 --cases 256`.
+
 The [physics checks](../tests/contracts/stdlib/physics.rv) compare elapsed
 ticks with an integer clock, check adjacent floating-point values at input
 limits and verify cast order when two objects are hit at the same time.
@@ -398,6 +405,25 @@ order. The report counts the trial once, even when it runs all eight
 edits. The scanner checks source ranges and Unicode columns. The byte
 and encoding tests check replacement characters and Base64 padding
 against independent decoders.
+
+## Check image formats
+
+```sh
+python3 tools/contracts.py stdlib.raster stdlib.raster_png stdlib.raster_qoi --stage 2 --seed 44756 --cases 256 --sdk-coverage --timeout 1200
+```
+
+The [PNG trials](../tests/contracts/stdlib/raster_png.rv) assemble
+scanlines, palettes and chunks without using the encoder under test.
+They check all seven interlace passes, row padding, split image data
+and the exact inflated byte count. A transparent color has to match
+before a 16-bit sample is reduced to eight bits. Invalid cases include
+corrupt checksums and malformed chunks with valid checksums.
+
+The [QOI trials](../tests/contracts/stdlib/raster_qoi.rv) predict
+individual samples from the opcodes, including color differences
+that wrap, indexed pixels and repeated runs. Only the payload goes
+through the byte mutator. Every accepted edit must produce the declared
+dimensions and survive a second encode and decode with identical pixels.
 
 ## Check CSV records
 

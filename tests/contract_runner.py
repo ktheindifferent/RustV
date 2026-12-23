@@ -36,6 +36,13 @@ assert len(contracts.select(report["suites"], ["stdlib.bytes"])[0]["calls"]) == 
 limits, = contracts.select(report["suites"], ["stdlib.json_limits"])
 assert {"json.parse", "json.pointer", "json.replace_at", "json.remove_at"} <= set(limits["calls"])
 assert all(call.startswith("json.") for call in limits["calls"])
+packed, = contracts.select(report["suites"], ["stdlib.quantized"])
+assert {"tensor.quantized_rows", "tensor.quantized_bits", "transformer.decode_quantized",
+        "transformer.quantized_cache"} <= set(packed["calls"])
+assert {name.split(".")[0] for name in packed["calls"]} == {"tensor", "transformer"}
+png, = contracts.select(report["suites"], ["stdlib.raster_png"])
+assert {"raster.decode", "raster.decode_as"} <= set(png["calls"])
+assert all(call.startswith("raster.") for call in png["calls"])
 assert len(contracts.select(report["suites"], ["compiler.inference", "compiler.inference"])) == 1
 for suite in report["suites"]:
     assert set(suite["references"]) == set(suite["cases"])

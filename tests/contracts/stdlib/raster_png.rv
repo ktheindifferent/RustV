@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std encoding;
+use std hash;
+use std raster;
+use std test;
+
+// Build chunks and one uncompressed DEFLATE block independently of
+// the raster writer. Every fixture fits in the 16-bit length field.
+fn png_chunk(bytes tag, bytes body) -> result<bytes> {
+    let length = encoding.uint_be(bytes.len(body), 4)?;
+    let data = bytes.concat(tag, body);
+    let check = encoding.uint_be(hash.crc32(data), 4)?;
+    ok(bytes.join([length, data, check], b""))
+}
+
+fn png_header(int w, int h, int depth, int kind, int passes) -> result<bytes> {
+    let flags = option_ok_or(bytes.from_octets([depth, kind, 0, 0, passes]), "PNG flags")?;
+    let data = bytes.join([encoding.uint_be(w, 4)?, encoding.uint_be(h, 4)?, flags], b"");
+    ok(bytes.concat(hex"89504e470d0a1a0a", png_chunk(b"IHDR", data)?))
+}
+
+fn png_stored(bytes rows) -> result<bytes> {
+    let size = bytes.len(rows);
+    let count = encoding.uint_le(size, 2)?;
+    let inverse = encoding.uint_le(65535 - size, 2)?;
+    let sum = encoding.uint_be(hash.adler32(rows), 4)?;
+    ok(bytes.join([hex"780101", count, inverse, rows, sum], b""))
+}
+
+fn png_finish(bytes prefix, bytes stream) -> result<bytes> {
+    ok(bytes.join([prefix, png_chunk(b"IDAT", stream)?, png_chunk(b"IEND", b"")?], b""))
+}
+
+// Assign each point by its parity, without using the reader's origins
+// or stride calculation. Empty rows have no filter byte or payload.
+fn png_pass(int x, int y) -> int {
+    if y % 2 == 1 { return 6; }
+    if x % 2 == 1 { return 5; }
+    if y % 4 != 0 { return 4; }
+    if x % 4 != 0 { return 3; }
+    if y % 8 != 0 { return 2; }
+    if x % 8 != 0 { return 1; }
+    0
+}
+
+fn test_indexed_png_passes() -> result<unit> {
+    trials(|n| {
+        let depth = 1 << (n % 4);
+        let w = 1 + draw(n, 0) % 11;
+        let h = 1 + draw(n, 1) % 10;
+        let header = png_header(w, h, depth, 3, 1)?;
+        let palette = png_chunk(b"PLTE", hex"14283cff8000")?;
+        let alpha = png_chunk(b"tRNS", hex"40")?;
+        let prefix = bytes.join([header, palette, alpha], b"");
+        let mut indices = list<int>();
+        let mut expected = list<int>();
+        for i in 0..w*h {
+            let index = draw(n, i+2) % 2;
+            push(indices, index);
+            push(expected, if index == 0 { 0x14283c40 } else { 0xff8000ff });
+        }
+        let mut rows = list<int>();
+        for pass in 0..7 {
+            for y in 0..h {
+                let mut row = list<int>();
+                for x in 0..w {
+                    if png_pass(x, y) == pass { push(row, indices[y*w+x]); }
+                }
+                if list_len(row) == 0 { continue; }
+                push(rows, 0);
+                // Unused bits are set so consuming row padding would
+                // invent palette entries or even run off the table.
+                let per = 8 / depth;
+                let mut packed = 0;
+                for i, value in row {
+                    packed = (packed << depth) | value;
+                    if (i+1) % per == 0 { push(rows, packed); packed = 0; }
+                }
+                let tail = list_len(row) % per;
+                if tail != 0 {
+                    let shift = (per-tail)*depth;
+                    push(rows, (packed << shift) | ((1 << shift)-1));
+                }
+            }
+        }
+        let raw = option_ok_or(bytes.from_octets(rows), "packed rows")?;
+        let z = png_stored(raw)?;
+        let cut = 1 + n % (bytes.len(z)-1);
+        let first = png_chunk(b"IDAT", z[..cut])?;
+        let empty = png_chunk(b"IDAT", b"")?;
+        let chunks = bytes.join([prefix, first, empty], b"");
+        let data = png_finish(chunks, z[cut..])?;
+        let image = raster.decode(data)?;
+        if image_width(image) != w || image_height(image) != h ||
+            image_bytes(image) != image_bytes(image_from_pixels(w, h, expected)?) {
+            return err("palette, pass order or image dimensions");
+        }
+        let gap = bytes.concat(chunks, png_chunk(b"tEXt", b"key\0value")?);
+        test.expect(is_err(raster.decode(png_finish(gap, z[cut..])?)), "nonconsecutive image data");
+        let mut bad = raw;
+        bad[0] = 5 + n % 251;
+        test.expect(is_err(raster.decode(png_finish(prefix, png_stored(bad)?)?)), "interlaced filter");
+        ok(())
+    })
+}
+
+// The transparent key must match at the original precision. Use two
+// samples that sometimes collapse to the same eight-bit color.
+fn test_png_sample_precision() -> result<unit> {
+    trials(|n| {
+        let depth = if n % 2 == 0 { 8 } else { 16 };
+        let kind = [0, 2, 4, 6][n/2 % 4];
+        let colors = if kind == 0 || kind == 4 { 1 } else { 3 };
+        let has_alpha = kind >= 4;
+        let channels = if has_alpha { colors+1 } else { colors };
+        let maximum = (1 << depth) - 1;
+        let mut raw = list<int>();
+        let mut key = list<int>();
+        let mut pixels = list<int>();
+        let change = n % colors;
+        push(raw, 0);
+        for x in 0..2 {
+            let mut rgba = 0;
+            for channel in 0..channels {
+                let seed = draw(n, channel) % (maximum+1);
+                let v = if x == 1 && channel == change { seed ^ 1 } else { seed };
+                if x == 0 && channel < colors {
+                    push(key, v/256);
+                    push(key, v%256);
+                }
+                if depth == 16 { push(raw, v/256); }
+                push(raw, v%256);
+                let scaled = (255*v + maximum/2)/maximum;
+                if colors == 1 && channel == 0 { rgba = scaled * 0x010101; }
+                else { rgba = (rgba << 8) | scaled; }
+            }
+            if !has_alpha { rgba = (rgba << 8) | (255*x); }
+            push(pixels, rgba);
+        }
+        let header = png_header(2, 1, depth, kind, 0)?;
+        let trns = png_chunk(b"tRNS", option_ok_or(bytes.from_octets(key), "key")?)?;
+        let base = if has_alpha { header } else { bytes.concat(header, trns) };
+        let rows = option_ok_or(bytes.from_octets(raw), "sample")?;
+        let packed = png_stored(rows)?;
+        let decoded = raster.decode_as(png_finish(base, packed)?, "PNG")?;
+        if image_width(decoded) != 2 || image_height(decoded) != 1 ||
+            image_pixel(decoded, 0, 0) != pixels[0] || image_pixel(decoded, 1, 0) != pixels[1] {
+            return err("sample scaling or transparent color reduced too soon");
+        }
+        let extra = bytes.concat(base, trns);
+        test.expect(is_err(raster.decode(png_finish(extra, packed)?)), "duplicate or forbidden transparency");
+        let mut bad = packed;
+        bad[bytes.len(packed)-1] ^= 1;
+        test.expect(is_err(raster.decode(png_finish(base, bad)?)), "invalid data checksum");
+        let size = bytes.len(rows);
+        for invalid in [rows[..size-1], bytes.concat(rows, b"\0")] {
+            let data = png_finish(base, png_stored(invalid)?)?;
+            test.expect(is_err(raster.decode(data)), "wrong inflated byte count");
+        }
+        ok(())
+    })
+}
+
+fn test_png_structure_and_bounds() -> result<unit> {
+    trials(|n| {
+        let index = n % 2;
+        let rows = option_ok_or(bytes.from_octets([0, index]), "palette row")?;
+        let block = png_stored(rows)?;
+        let header = png_header(1, 1, 8, 3, 0)?;
+        let table = png_chunk(b"PLTE", hex"010203aabbcc")?;
+        let palette = bytes.concat(header, table);
+        let note = png_chunk(b"tEXt", b"key\0value")?;
+        let valid = png_finish(bytes.concat(palette, note), block)?;
+        let color = if index == 0 { 0x010203ff } else { 0xaabbccff };
+        test.equal(image_pixel(raster.decode(valid)?, 0, 0), color);
+
+        // Truncate or change one covered byte, without recomputing a CRC.
+        let cut = draw(n, 1) % bytes.len(valid);
+        test.expect(is_err(raster.decode_as(valid[..cut], "png")), "partial PNG");
+        let mut changed = valid;
+        changed[cut] ^= 1 << (draw(n, 2) % 8);
+        test.expect(is_err(raster.decode_as(changed, "png")), "unchecked byte");
+
+        // Valid CRCs force the reader to check fields, lengths, ordering
+        // and the exact extent of both the palette and the zlib stream.
+        let mut invalid = block;
+        invalid[0] = 0;
+        let bad = match n % 16 {
+            0 { png_finish(header, block)? }
+            1 { png_finish(bytes.concat(palette, table), block)? }
+            2 { png_finish(bytes.concat(palette, png_chunk(b"tRNS", hex"000102")?), block)? }
+            3 { png_finish(bytes.concat(palette, png_chunk(b"BADX", b"")?), block)? }
+            4 { png_finish(palette, invalid)? }
+            5 { png_finish(palette, png_stored(hex"0002")?)? }
+            6 { png_finish(palette, png_stored(hex"0500")?)? }
+            7 { png_finish(palette, block[..5])? }
+            8 { png_finish(png_header(1, 1, 8, 1, 0)?, block)? }
+            9 { png_finish(png_header(1, 1, 16, 3, 0)?, block)? }
+            10 { png_finish(png_header(1, 1, 8, 0, 2)?, block)? }
+            11 { png_finish(png_header(0, 1, 8, 0, 0)?, block)? }
+            12 { png_finish(png_header(16385, 1, 8, 0, 0)?, block)? }
+            // A 16-bit RGBA image can exceed the raw sample budget
+            // even when its pixel count is allowed. Omit IDAT here.
+            13 { png_header(8192, 8192, 16, 6, 0)? }
+            14 { bytes.concat(palette, hex"800000004944415400000000") }
+            _ { png_finish(palette, bytes.concat(block, b"\0"))? }
+        };
+        test.expect(is_err(raster.decode(bad)), "invalid PNG structure");
+        ok(())
+    })
+}

@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std encoding;
+use std raster;
+use std test;
+
+fn qoi_header(int count, int channels, int space) -> result<bytes> {
+    let flags = option_ok_or(bytes.from_octets([channels, space]), "QOI flags")?;
+    ok(bytes.join([b"qoif", encoding.uint_be(count, 4)?, hex"00000001", flags], b""))
+}
+
+fn qoi_file(bytes header, bytes body) -> bytes {
+    bytes.join([header, body, hex"0000000000000001"], b"")
+}
+
+// Begin with an explicit RGBA value. Predict every following opcode
+// without calling the writer, including wrapping delta components.
+fn test_qoi_samples() -> result<unit> {
+    trials(|n| {
+        let word = draw(n, 0) & 0xffffffff;
+        let rgba = encoding.uint_be(word, 4)?;
+        let start = bytes.concat(hex"ff", rgba);
+        let r = rgba[0];
+        let g = rgba[1];
+        let b = rgba[2];
+        let a = rgba[3];
+        let slot = (3*r + 5*g + 7*b + 11*a) % 64;
+        let mask = if n % 2 == 0 { 255 } else { 0 };
+        let channels = if mask == 255 { 3 } else { 4 };
+        let extra = draw(n, 1) % 256;
+        let color = draw(n, 2) & 0xffffffff;
+        let m = n % 64;
+        for tag in [slot, (slot+1)%64, 64+m, 128+m, 192+n%62, 254, 255] {
+            let mut codes = list<int>();
+            push(codes, tag);
+            let mut expected = word;
+            let mut count = 1;
+            if tag < 64 {
+                if tag != slot { expected = 0; }
+            } else if tag < 192 {
+                let mut dr = m/16 + 256-2;
+                let mut dg = m/4%4 + 256-2;
+                let mut db = m%4 + 256-2;
+                if tag >= 128 {
+                    push(codes, extra);
+                    dg = m + 256-32;
+                    dr = dg + extra/16-8;
+                    db = dg + extra%16-8;
+                }
+                expected = ((r+dr)%256 << 24) | ((g+dg)%256 << 16) | ((b+db)%256 << 8) | a;
+            } else if tag < 254 {
+                count = tag-191;
+            } else {
+                for shift in [24, 16, 8] { push(codes, (color >> shift) & 255); }
+                if tag == 255 { push(codes, color & 255); expected = color; }
+                else { expected = (color & 0xffffff00) | a; }
+            }
+            let suffix = option_ok_or(bytes.from_octets(codes), "opcode")?;
+            let body = bytes.concat(start, suffix);
+            let head = qoi_header(count+1, channels, n/2%2)?;
+            let file = qoi_file(head, body);
+            let image = raster.decode(file)?;
+            if image_width(image) != count+1 || image_height(image) != 1 ||
+                bytes.len(image_bytes(image)) != 4*(count+1) ||
+                image_pixel(image, 0, 0) != (word | mask) { return err("QOI extent or first pixel"); }
+            for i in 1..count+1 {
+                if image_pixel(image, i, 0) != (expected | mask) { return err(f"QOI opcode {tag}"); }
+            }
+            let end = bytes.len(file) - 1;
+            test.expect(is_err(raster.decode(file[..end])), "partial QOI marker");
+        }
+        ok(())
+    })
+}
+
+fn test_qoi_mutated_payload() -> result<unit> {
+    trials(|n| {
+        let size = 3 + n % 16;
+        let pixels = sample_bytes(n, 4*size);
+        let input = image_rgba(size, 1, pixels)?;
+        let file = raster.encode(input, "qoi")?;
+        let head = qoi_header(size, 4, 0)?;
+        let length = bytes.len(file);
+        if length < 23 || length > 22+size*5 || file[..14] != head ||
+            file[length-8..] != hex"0000000000000001" ||
+            image_bytes(raster.decode(file)?) != pixels { return err("QOI encoding or bounds"); }
+        // Keep dimensions fixed while mutating the encoded payload.
+        // If a modified stream is legal, require a complete second round trip.
+        let payload = file[14..length-8];
+        fuzz_bytes(payload, n, |edit| {
+            if let ok(value) = raster.decode_as(qoi_file(head, edit), "qoi") {
+                if image_width(value) != size || image_height(value) != 1 ||
+                    bytes.len(image_bytes(value)) != 4*size { return err("edited image extent"); }
+                let saved = raster.encode(value, "qoi")?;
+                if bytes.len(saved) > size*5+22 || image_bytes(raster.decode(saved)?) != image_bytes(value) {
+                    return err("edited image output");
+                }
+            }
+            ok(())
+        })?;
+        let prefix = bytes.concat(qoi_header(3, 4, 0)?, hex"ff00112233ff44556677");
+        for bad in [b"", hex"ff010203", hex"fe0102", hex"80", hex"c1"] {
+            test.expect(is_err(raster.decode(bytes.concat(prefix, bad))), "short sample or excess run");
+        }
+        for bad in [b"qoif", qoi_header(1, 4, 0)?, qoi_header(0, 4, 0)?,
+            qoi_header(size, 4, 2)?, qoi_header(size, 2, 0)?] {
+            test.expect(is_err(raster.decode_as(bad, "qoi")), "short file or wrong dimensions");
+        }
+        ok(())
+    })
+}

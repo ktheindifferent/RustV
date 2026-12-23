@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std math;
+use std tensor as t;
+use std transformer as tf;
+use std safetensors as st;
+
+// A packed row ends on a byte boundary. Validate the individual
+// samples and the unused high nibble before comparing dense values.
+fn check_code_row(bytes codes, int bits, int width, int group) -> result<unit> {
+    let scales = t.filled([1, (width+group-1)/group], 0.5f64)?;
+    let matrix = t.from_quantized(codes, scales, width, bits, group);
+    let stride = (width*bits+7)/8;
+    if buf.len(codes) != stride {
+        if is_ok(matrix) { return err("wrong code length"); }
+        return ok(());
+    }
+    let mut row = list<f64>();
+    let radix = 1 << bits;
+    for i in 0..stride {
+        let mut word = codes[i];
+        for j in 0..8/bits {
+            let digit = word % radix;
+            if digit == radix/2 || (list_len(row) == width && digit != 0) {
+                if is_ok(matrix) { return err("reserved sample or padding"); }
+                return ok(());
+            }
+            if list_len(row) < width {
+                let level = if digit < radix/2 { math.real(digit) } else { -math.real(radix-digit) };
+                push(row, level/2f64);
+            }
+            word /= radix;
+        }
+    }
+    let packed = matrix?;
+    let dense = t.from_rows([row])?;
+    if t.quantized_bits(packed) != bits || t.quantized_group(packed) != group ||
+        t.quantized_shape(packed) != [1, width] || t.quantized_codes(packed) != codes ||
+        t.quantized_scales(packed) != scales || t.dequantize(packed) != dense ||
+        t.quantized_rows(packed, [0, 0])? != t.gather(dense, 0, [0, 0])? {
+        return err("row layout, scale or duplicate selection");
+    }
+    if is_ok(t.quantized_rows(packed, [])) || is_ok(t.quantized_rows(packed, [0, 1])) ||
+        is_ok(t.quantized_rows(packed, [MAX_INT])) { return err("outside row range"); }
+    ok(())
+}
+
+fn test_mutated_quantized_rows() -> result<unit> {
+    trials(|n| {
+        let bits = if n % 2 == 0 { 4 } else { 8 };
+        let width = 1 + draw(n, 1) % 15;
+        let group = if n % 5 == 0 { 16777216 } else { 1 + draw(n, 2) % 16 };
+        let stride = (width*bits+7)/8;
+        let mut codes = sample_bytes(n, stride);
+        for i in 0..stride {
+            // Exclude the most-negative value from the unedited seed.
+            if bits == 4 {
+                if codes[i] % 16 == 8 { codes[i] += 1; }
+                if codes[i] / 16 == 8 { codes[i] += 16; }
+            } else if codes[i] == 128 { codes[i] = 129; }
+        }
+        if bits == 4 && width % 2 != 0 { codes[stride-1] %= 16; }
+        check_code_row(codes, bits, width, group)?;
+        let mut invalid = codes;
+        invalid[n % stride] = if bits == 4 { 8 } else { 128 };
+        check_code_row(invalid, bits, width, group)?;
+        fuzz_bytes(codes, n, |data| check_code_row(data, bits, width, group))
+    })
+}
+
+fn test_packed_transformer() -> result<unit> {
+    trials(|n| {
+        let bits = if n % 2 == 0 { 4 } else { 8 };
+        let group = 1 + draw(n, 0) % 7;
+        let width = 2 + draw(n, 1) % 3;
+        let vocab = 3 + draw(n, 2) % 5;
+        let hidden = 1 + draw(n, 3) % 7;
+        let heads = if n % 3 == 0 { width } else { 1 };
+        let shape = tf.Config(vocab, 3, width, heads, 1, hidden, 0f64);
+        let original = tf.create(shape, n)?;
+        let packed = tf.quantize(original, bits, group)?;
+        if tf.quantized_config(packed) != shape || is_ok(tf.quantize(original, bits+1, group)) ||
+            is_ok(tf.quantize(original, bits, 0)) { return err("quantization settings"); }
+        let file = tf.encode_quantized(packed)?;
+        let archive = st.parse(file)?;
+        let matrices = tf.quantized_weights(packed);
+        if tf.inspect_quantized(archive)? != (shape, bits, group) ||
+            map_len(matrices) != 9 || list_len(st.entries(archive)) != 18 ||
+            tf.decode_quantized(file)? != packed || is_ok(tf.decode_quantized(file[..buf.len(file)-1])) {
+            return err("quantized archive metadata or extent");
+        }
+        for (name, dims) in [("embedding", [vocab, width]), ("position", [3, width]),
+            ("projection", [vocab, width]), ("block.0.up", [hidden, width]),
+            ("block.0.down", [width, hidden])] {
+            let some(m) = map_get(matrices, name) else { return err("missing " + name); };
+            let raw = st.raw(archive, name+".codes")?;
+            if t.quantized_shape(m) != dims || t.quantized_bits(m) != bits ||
+                t.quantized_group(m) != group || raw != t.quantized_codes(m) ||
+                buf.len(raw) != dims[0]*((dims[1]*bits+7)/8) ||
+                st.read(archive, name+".scales")? != t.quantized_scales(m) {
+                return err("matrix orientation or packed bytes for " + name);
+            }
+        }
+        let prompt = [n % vocab, draw(n, 4) % vocab];
+        let left = tf.quantized_cache(packed, prompt)?;
+        let right = tf.cache(tf.dequantize(packed)?, prompt)?;
+        let last = tf.push_token(left, vocab-1)?;
+        if tf.length(left) != 2 || tf.length(last) != 3 || tf.logits(left) != tf.logits(right) ||
+            tf.logits(last) != tf.logits(tf.push_token(right, vocab-1)?) ||
+            is_ok(tf.push_token(last, 0)) || is_ok(tf.quantized_cache(packed, [vocab])) {
+            return err("packed logits, vocabulary or context limit");
+        }
+        ok(())
+    })
+}

@@ -282,8 +282,19 @@ Use both locals and freshly parsed arguments in the JSON limit tests.
 `compiler/reads.rv` can replace reads on locals with borrowed access, so
 those calls alone can miss the owned RustV entry. Check 127 open containers,
 the next rejected level and a split between surrogate escapes. List extra
-module suites explicitly in `EXTRA_MODULE_SUITES` in `tools/contracts.py`
-so utilities imported for test inputs do not inflate direct-call coverage.
+module suites as tuples of target modules in `EXTRA_MODULE_SUITES` in
+`tools/contracts.py`. For example, `stdlib.quantized` exercises both tensor
+and transformer entries. Exclude incidental imports like the math and
+byte helpers from its direct-call count. Check discovery with
+`python3 tests/contract_runner.py`.
+
+Run `python3 tools/contracts.py stdlib.quantized stdlib.tensor_quantized stdlib.transformer stdlib.raster stdlib.raster_png stdlib.raster_qoi --stage 2 --cases 256 --seed 44756 --sdk-coverage --timeout 1200`.
+The quantized trials cover row selection, code padding, projection order,
+archive ranges and cache limits. The PNG writer always emits 8-bit RGBA.
+Build the indexed, interlaced and 16-bit inputs independently to reach
+`_channel`, `_octet` and `_png_pixel` in `core/raster_png.rv`.
+Keep dimensions fixed during QOI payload mutation so the oracle can
+require exactly four output bytes for each declared pixel.
 
 Run `python3 tools/contracts.py stdlib.sensors --stage 2 --replay 8082603314235940354`
 for a pressure pair starting at 0x7ffff and replay 91591 for 0x80000.
