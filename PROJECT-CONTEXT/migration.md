@@ -246,7 +246,8 @@ opens a walk and returns both its next outcome and remaining work. Drop the
 pattern when the stack empties. `stdlib/modules/glob.rs` obtains the platform
 prefix and moves the walk under the cursor lock, avoiding copies of pending
 paths. All four public operations use RustV. `clang-sys` still needs the
-`glob` archive. Run `python3 tools/contracts.py stdlib.glob stdlib.platform`.
+`glob` archive. Generated tests alternate reads across aliases and compare
+with `glob.paths`. Run `python3 tools/contracts.py stdlib.glob stdlib.platform`.
 The root length is a Unicode scalar count. If it exceeds the pattern
 length, leave the stack empty. An invalid starting position previously
 queued the root as a match with no components. Check the internal boundary
