@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Small causal transformer decoders. A training plan fixes the sequence
+// length and scored positions. The batch dimension is inferred each run.
+use std autodiff;
+use std tensor;
+use std safetensors;
+use std random;
+use std math;
+
+eq struct Config(int vocabulary, int context, int width, int heads, int layers, int hidden, f64 dropout);
+eq struct Model(private Config setup, private map<text,tensor.Tensor> values);
+eq struct Plan(private Config setup, private int steps, private int count, private autodiff.Graph graph);
+eq struct Cache(private Model model, private int used, private list<tensor.Tensor> keys,
+    private list<tensor.Tensor> values, private option<tensor.Tensor> scores);
+
+fn _validate(Config c) -> result<unit> {
+    if c.vocabulary < 2 || c.vocabulary > 65536 || c.context == 0 || c.context > 4096 ||
+        c.width < 2 || c.width > 4096 || c.hidden == 0 || c.hidden > 16384 ||
+        c.heads == 0 || c.width % c.heads != 0 || c.layers == 0 || c.layers > 64 {
+        return err("invalid decoder dimensions");
+    }
+    if !math.finite64(c.dropout) || c.dropout < 0f64 || c.dropout >= 1f64 {
+        return err("expected 0 <= dropout < 1");
+    }
+    let matrices = 4 * c.width + 2 * c.hidden;
+    let count = c.width * (c.vocabulary * 2 + c.context + c.layers * matrices);
+    if count > 16777216 { return err("decoder exceeds 16777216 parameters"); }
+    ok(())
+}
+
+fn shapes(Config c) -> result<map<text,list<int>>> {
+    _validate(c)?;
+    let mut dims = map["embedding" => [c.vocabulary,c.width], "position" => [c.context,c.width],
+        "projection" => [c.width,c.vocabulary]];
+    for i in 0..c.layers {
+        let prefix = f"block.{i}.";
+        for name in ["q","k","v","o"] { put(dims,prefix+name,[c.width,c.width]); }
+        put(dims,prefix+"up",[c.width,c.hidden]);
+        put(dims,prefix+"down",[c.hidden,c.width]);
+    }
+    ok(dims)
+}
+
+fn from_weights(Config c, map<text,tensor.Tensor> values) -> result<Model> {
+    let expected = shapes(c)?;
+    if map_len(values) != map_len(expected) { return err("wrong number of decoder parameters"); }
+    for name, value in values {
+        if map_get(expected,name) != some(tensor.shape(value)) { return err(f"invalid parameter {name}"); }
+    }
+    ok(Model(c, values))
+}
+
+fn config(Model model) -> Config { model.setup }
+fn weights(Model model) -> map<text,tensor.Tensor> { model.values }
+
+fn create(Config c, int seed) -> result<Model> {
+    let dims = shapes(c)?;
+    let mut names = map_keys(dims);
+    list_sort(names);
+    let mut values = map<text,tensor.Tensor>();
+    let mut offset = 0;
+    for name in names {
+        let shape = option_ok_or(map_get(dims,name), "missing decoder parameter")?;
+        let count = shape[0] * shape[1];
+        let scale = if name == "embedding" || name == "position" { 0.2f64 }
+            else { math.sqrt64(6f64 / math.real(shape[0]+shape[1])) };
+        let data = [for i in 0..count {
+            (2f64 * math.widen(random.unit_at(seed,offset+i)) - 1f64) * scale
+        }];
+        put(values,name,tensor.create(shape,data)?);
+        offset += count;
+    }
+    ok(Model(c, values))
+}
+
+fn _block(mut autodiff.Graph g, Config c, int steps, int i, text input) -> result<autodiff.Graph> {
+    let b = f"block.{i}.";
+    g = autodiff.layer_norm(g,b+"norm",input,1e-5f64)?;
+    for part in ["q","k","v"] {
+        let name = b + part;
+        g = autodiff.matmul(g,name+".input",b+"norm",name)?;
+        g = autodiff.reshape(g,name+".split",name+".input",[0,steps,c.heads,c.width/c.heads])?;
+        g = autodiff.permute(g,name+".heads",name+".split",[0,2,1,3])?;
+    }
+    g = autodiff.attention(g,b+"mix",b+"q.heads",b+"k.heads",b+"v.heads",true)?;
+    g = autodiff.permute(g,b+"join",b+"mix",[0,2,1,3])?;
+    g = autodiff.reshape(g,b+"context",b+"join",[0,steps,c.width])?;
+    g = autodiff.matmul(g,b+"attention",b+"context",b+"o")?;
+    g = autodiff.dropout(g,b+"branch",b+"attention",c.dropout)?;
+    g = autodiff.add(g,b+"sum",input,b+"branch")?;
+    g = autodiff.layer_norm(g,b+"features",b+"sum",1e-5f64)?;
+    g = autodiff.matmul(g,b+"expand",b+"features",b+"up")?;
+    g = autodiff.relu(g,b+"hidden",b+"expand")?;
+    g = autodiff.matmul(g,b+"reduce",b+"hidden",b+"down")?;
+    g = autodiff.dropout(g,b+"change",b+"reduce",c.dropout)?;
+    autodiff.add(g,b+"output",b+"sum",b+"change")
+}
+
+// Project only requested positions. A last-position classifier can use
+// the same parameters as a next-token model without scoring every prefix.
+fn plan(Config c, int steps, list<int> positions) -> result<Plan> {
+    let dims = shapes(c)?;
+    if steps == 0 || steps > c.context || list_len(positions) == 0 || list_len(positions) > steps {
+        return err("invalid decoder length or output count");
+    }
+    for i, pos in positions {
+        if pos >= steps || (i > 0 && pos <= positions[i-1]) {
+            return err("expected increasing positions inside the sequence");
+        }
+    }
+    let mut names = map_keys(dims);
+    list_sort(names);
+    list_extend(names,["ids","offsets","labels"]);
+    let mut g = autodiff.graph(names)?;
+    g = autodiff.embedding(g,"tokens","embedding","ids")?;
+    g = autodiff.embedding(g,"steps","position","offsets")?;
+    g = autodiff.add(g,"input","tokens","steps")?;
+    let mut prev = "input";
+    for i in 0..c.layers {
+        g = _block(g,c,steps,i,prev)?;
+        prev = f"block.{i}.output";
+    }
+    g = autodiff.gather(g,"selected",prev,1,positions)?;
+    g = autodiff.layer_norm(g,"final","selected",1e-5f64)?;
+    g = autodiff.matmul(g,"logits","final","projection")?;
+    g = autodiff.sparse_cross_entropy(g,"loss","logits","labels")?;
+    ok(Plan(c,steps,list_len(positions),g))
+}
+
+fn _inputs(Plan p, Model m, tensor.Tensor ids) -> result<map<text,tensor.Tensor>> {
+    let dims = tensor.shape(ids);
+    if m.setup != p.setup { return err("model and plan use different configurations"); }
+    if list_len(dims) != 2 || dims[1] != p.steps { return err("expected [batch, steps] token IDs"); }
+    let mut inputs = m.values;
+    put(inputs,"ids",ids);
+    put(inputs,"offsets",tensor.indices([p.steps],[for i in 0..p.steps { i }])?);
+    ok(inputs)
+}
+
+fn predict(Plan p, Model m, tensor.Tensor ids) -> result<tensor.Tensor> {
+    ok(autodiff.output(autodiff.run(p.graph,_inputs(p,m,ids)?,"logits")?))
+}
+
+fn objective(Plan p, Model m, tensor.Tensor ids, tensor.Tensor labels, option<int> seed) -> result<autodiff.Trace> {
+    let mut inputs = _inputs(p,m,ids)?;
+    if tensor.shape(labels) != [tensor.shape(ids)[0],p.count] { return err("expected [batch, outputs] labels"); }
+    put(inputs,"labels",labels);
+    if let some(n) = seed { return autodiff.train(p.graph,inputs,"loss",n); }
+    autodiff.run(p.graph,inputs,"loss")
+}
+
+fn train(Plan p, autodiff.Adam state, tensor.Tensor ids, tensor.Tensor labels,
+    int seed, f64 rate, f64 clip) -> result<(autodiff.Adam,f64)> {
+    let m = from_weights(p.setup,autodiff.parameters(state))?;
+    let trace = objective(p,m,ids,labels,some(seed))?;
+    let next = autodiff.step(state,autodiff.gradients(trace)?,rate,clip)?;
+    ok((next,tensor.data(autodiff.output(trace))[0]))
+}
+
+// Each cached head has shape [heads, used, head width]. One append only
+// computes the new query, key, value and residual path at each layer.
+fn _param(Model m, text name) -> result<tensor.Tensor> {
+    option_ok_or(map_get(m.values,name), f"missing decoder parameter {name}")
+}
+
+fn _heads(Model m, tensor.Tensor x, text name) -> result<tensor.Tensor> {
+    let c = m.setup;
+    tensor.reshape(tensor.matmul(x,_param(m,name)?)?,[c.heads,1,c.width/c.heads])
+}
+
+fn cache(Model model, list<int> prompt) -> result<Cache> {
+    if list_len(prompt) > model.setup.context { return err("prompt exceeds decoder context"); }
+    let mut state = Cache(model,0,list<tensor.Tensor>(),list<tensor.Tensor>(),none());
+    for id in prompt { state = push_token(state,id)?; }
+    ok(state)
+}
+
+fn length(Cache state) -> int { state.used }
+fn logits(Cache state) -> option<tensor.Tensor> { state.scores }
+
+fn push_token(Cache state, int id) -> result<Cache> {
+    let m = state.model;
+    let c = m.setup;
+    if state.used >= c.context { return err("decoder context is full"); }
+    if id >= c.vocabulary { return err("token outside vocabulary"); }
+    if (state.used+1) * c.layers * c.width * 2 > 16777216 { return err("decoder cache is too large"); }
+    let tokens = tensor.gather(_param(m,"embedding")?,0,[id])?;
+    let positions = tensor.gather(_param(m,"position")?,0,[state.used])?;
+    let mut x = tensor.add(tokens,positions)?;
+    let mut keys = list<tensor.Tensor>();
+    let mut values = list<tensor.Tensor>();
+    for i in 0..c.layers {
+        let prefix = f"block.{i}.";
+        let y = tensor.layer_norm(x,1e-5f64)?;
+        let q = _heads(m,y,prefix+"q")?;
+        let mut k = _heads(m,y,prefix+"k")?;
+        let mut v = _heads(m,y,prefix+"v")?;
+        if state.used != 0 {
+            k = tensor.concat([state.keys[i],k],1)?;
+            v = tensor.concat([state.values[i],v],1)?;
+        }
+        push(keys,k);
+        push(values,v);
+        // There are no future positions in the cache.
+        let z = tensor.reshape(tensor.attention(q,k,v,false)?,[1,c.width])?;
+        let sum = tensor.add(x,tensor.matmul(z,_param(m,prefix+"o")?)?)?;
+        let up = tensor.matmul(tensor.layer_norm(sum,1e-5f64)?,_param(m,prefix+"up")?)?;
+        let hidden = tensor.map_values(up,|a| math.max64(0f64,a))?;
+        x = tensor.add(sum,tensor.matmul(hidden,_param(m,prefix+"down")?)?)?;
+    }
+    let scores = tensor.matmul(tensor.layer_norm(x,1e-5f64)?,_param(m,"projection")?)?;
+    ok(Cache(m,state.used+1,keys,values,some(tensor.reshape(scores,[c.vocabulary])?)))
+}
+
+fn generate(mut Cache state, int count, int k, f64 p, f64 temperature, int seed,
+    option<int> stop) -> result<(Cache,list<int>)> {
+    let c = state.model.setup;
+    if count > c.context - state.used { return err("generation exceeds decoder context"); }
+    if let some(id) = stop {
+        if id >= c.vocabulary { return err("stop token outside vocabulary"); }
+    }
+    let mut ids = list<int>();
+    for _ in 0..count {
+        let scores = option_ok_or(state.scores,"generation needs a prompt")?;
+        let draw = math.widen(random.unit_at(seed,state.used));
+        let next = tensor.sample(scores,k,p,temperature,[draw])?[0];
+        state = push_token(state,next)?;
+        push(ids,next);
+        if stop == some(next) { break; }
+    }
+    ok((state,ids))
+}
+
+fn _float(text dtype) -> bool {
+    dtype == "F64" || dtype == "F32" || dtype == "F16" || dtype == "BF16"
+}
+
+fn encode(Model m, text dtype) -> result<bytes> {
+    if !_float(dtype) { return err("expected floating point decoder weights"); }
+    let c = m.setup;
+    let info = map["format" => "rustv-decoder-v1",
+        "vocabulary" => int_text(c.vocabulary), "context" => int_text(c.context),
+        "width" => int_text(c.width), "heads" => int_text(c.heads),
+        "layers" => int_text(c.layers), "hidden" => int_text(c.hidden),
+        "dropout_bits" => int_text(math.bits64(c.dropout))];
+    safetensors.encode(m.values,dtype,info)
+}
+
+fn _number(map<text,text> info, text name) -> result<int> {
+    parse_int(option_ok_or(map_get(info,name),f"missing decoder metadata {name}")?)
+}
+
+fn inspect(safetensors.Archive archive) -> result<Config> {
+    let info = safetensors.metadata(archive);
+    if map_get(info,"format") != some("rustv-decoder-v1") { return err("unknown decoder format"); }
+    let c = Config(_number(info,"vocabulary")?,_number(info,"context")?,_number(info,"width")?,
+        _number(info,"heads")?,_number(info,"layers")?,_number(info,"hidden")?,
+        math.from_bits64(_number(info,"dropout_bits")?));
+    // Check the whole directory before converting any weights.
+    let expected = shapes(c)?;
+    let items = safetensors.entries(archive);
+    if list_len(items) != map_len(expected) { return err("wrong number of decoder weights"); }
+    for item in items {
+        if !_float(item.dtype) || map_get(expected,item.name) != some(item.shape) {
+            return err("unexpected decoder weight");
+        }
+    }
+    ok(c)
+}
+
+fn decode(bytes data) -> result<Model> {
+    let archive = safetensors.parse(data)?;
+    let c = inspect(archive)?;
+    ok(Model(c,safetensors.tensors(archive)?))
+}

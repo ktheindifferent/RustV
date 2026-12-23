@@ -36,6 +36,7 @@ COMPILER_SOURCES += core/packed.rv stdlib/modules/packed_types.rs
 COMPILER_SOURCES += core/sensors.rv stdlib/modules/sensors_types.rs
 COMPILER_SOURCES += core/datagrid.rv stdlib/modules/datagrid_types.rs
 COMPILER_SOURCES += core/tokenizer.rv stdlib/modules/tokenizer_types.rs
+COMPILER_SOURCES += core/transformer.rv stdlib/modules/transformer_types.rs
 COMPILER_SOURCES += core/fat.rv core/fat_tables.rv stdlib/modules/fat_types.rs
 COMPILER_SOURCES += core/disk.rv stdlib/modules/disk_types.rs
 COMPILER_SOURCES += core/buffer.rv stdlib/modules/buffer_types.rs
@@ -98,7 +99,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt editing elf encoding fat firmware forms fs geo glob graph grid history html http ids initrd io iter json layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel pcm pe physics random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams task tensor terminal test time tokenizer toml tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt editing elf encoding fat firmware forms fs geo glob graph grid history html http ids initrd io iter json layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel pcm pe physics random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams task tensor terminal test time tokenizer toml transformer tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -549,6 +550,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/matrix.rs build/matrix-stage2.rs
 	build/rustv2 emit-module core/fat.rv core/fat_tables.rv -o build/fat-stage2.rs
 	cmp build/fat.rs build/fat-stage2.rs
+	build/rustv2 emit-module core/transformer.rv -o build/transformer-stage2.rs
+	cmp build/transformer.rs build/transformer-stage2.rs
 	build/rustv2 emit-module core/tokenizer.rv -o build/tokenizer-stage2.rs
 	cmp build/tokenizer.rs build/tokenizer-stage2.rs
 	build/rustv2 emit-module core/packed.rv -o build/packed-stage2.rs
@@ -1004,9 +1007,13 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/matrix.py
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/tensor.rv tests/contracts/stdlib/neural.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/autodiff.rv tests/contracts/stdlib/safetensors.rv tests/contracts/stdlib/tokenizer.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/transformer.rv
 	build/rustv1 check --fast examples/ai/ink.rv examples/ai/learn_ink.rv
 	build/rustv1 test examples/ai/ink.rv examples/ai/ink_test.rv
 	build/rustv1 test examples/ai/tokens.rv
+	build/rustv1 check --fast examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/learn_flags.rv
+	build/rustv1 check --fast examples/ai/flags.rv examples/ai/ask_flags.rv
+	build/rustv1 test examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/flags_test.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/navigation.rv tests/contracts/stdlib/layout.rv tests/contracts/stdlib/forms.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/ui.rv tests/contracts/stdlib/datagrid.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/devices.rv tests/contracts/stdlib/wire.rv tests/contracts/stdlib/mqtt.rv tests/contracts/stdlib/sensors.rv
@@ -1263,6 +1270,7 @@ check-lantern: compiler-lantern
 	python3 tests/sdl_sources.py
 	python3 tests/launch.py build/lantern-local
 	python3 tests/lantern.py build/lantern-local
+	build/lantern-local/rustv1 test examples/ai/flags.rv examples/ai/flag_lab.rv
 
 sdk-linux-lantern: $(LINUX_SDK_INPUTS) check-lantern
 	python3 tools/package_backend.py --lantern

@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Change the signals, ask about either station and inspect the probabilities.
+// The displayed ground truth is computed separately from the model's input.
+use local flags;
+use std transformer as tf;
+use std tensor as t;
+use std safetensors as st;
+use std math;
+use std text;
+use lantern as art;
+
+const PAPER = 0xfff9ec;
+const INK = 0x122938;
+const MUTED = 0x536875;
+const SEA = 0x14776f;
+
+eq struct Question(list<int> places, list<int> colors, int chosen);
+struct Answer(text word, list<f64> scores);
+struct State(Question input, map<text,t.Tensor> weights, list<tf.Cache> prefix, option<Answer> answer);
+
+fn start() -> Question { Question([0,1],[6,9],0) }
+
+fn tokens(Question q) -> list<int> {
+    [q.places[0],q.colors[0],q.places[1],q.colors[1],10,q.places[q.chosen]]
+}
+
+// Decode three small matrices or extend a single prefix on each frame.
+// A changed input discards only the caches after the first changed token.
+fn advance(mut State state, Question q, st.Archive weights) -> result<State> {
+    let old = tokens(state.input);
+    state.input = q;
+    if list_len(state.prefix) == 0 {
+        let entries = st.entries(weights);
+        let first = map_len(state.weights);
+        for i in first..first+3 {
+            if i >= list_len(entries) { break; }
+            let name = entries[i].name;
+            put(state.weights,name,st.read(weights,name)?);
+        }
+        if map_len(state.weights) == list_len(entries) {
+            let model = tf.from_weights(flags.config(),state.weights)?;
+            state.weights = map<text,t.Tensor>();
+            push(state.prefix,tf.cache(model,list<int>())?);
+        }
+        return ok(state);
+    }
+    let ids = tokens(q);
+    if ids != old {
+        state.answer = none();
+        for i in 0..list_len(state.prefix)-1 {
+            if ids[i] != old[i] {
+                list_truncate(state.prefix,i+1);
+                break;
+            }
+        }
+    }
+    let pos = list_len(state.prefix)-1;
+    if pos < list_len(ids) {
+        let next = tf.push_token(state.prefix[pos],ids[pos])?;
+        push(state.prefix,next);
+        if pos+1 == list_len(ids) {
+            let (word,scores) = flags.rank(next)?;
+            state.answer = some(Answer(word,scores));
+        }
+    }
+    ok(state)
+}
+
+fn over(f32 x, f32 y, f32 left, f32 top, f32 width, f32 height) -> bool {
+    x >= left && x < left+width && y >= top && y < top+height
+}
+
+fn next(int value, int other, int base, int count) -> int {
+    let mut n = base+(value-base+1)%count;
+    if n == other { n = base+(n-base+1)%count; }
+    n
+}
+
+fn update(art.Input e, Question old) -> Question {
+    let x = if e.clicked { e.click_x } else { e.mouse_x };
+    let y = if e.clicked { e.click_y } else { e.mouse_y };
+    let click = e.clicked || e.left_pressed;
+    if art.pressed(e,"R") || click && over(x,y,770.0,23.0,118.0,40.0) { return start(); }
+    if art.pressed(e,"M") || click && over(x,y,586.0,23.0,170.0,40.0) {
+        let first = if old == Question([3,5],[8,7],1) { 9 } else { 8 };
+        return Question([3,5],[first,7],1);
+    }
+    let mut q = old;
+    if art.pressed(e,"Space") { q.chosen = 1-q.chosen; }
+    for i in 0..2 {
+        let left = 44.0+268.0*math.from_int(i);
+        if art.pressed(e,["A","D"][i]) || click && over(x,y,left,289.0,240.0,40.0) {
+            q.places[i] = next(q.places[i],q.places[1-i],0,6);
+        }
+        if art.pressed(e,["S","F"][i]) || click &&
+            (over(x,y,left,337.0,240.0,40.0) || over(x,y,left,94.0,240.0,178.0)) {
+            q.colors[i] = next(q.colors[i],q.colors[1-i],6,4);
+        }
+        if click && over(x,y,left,423.0,240.0,44.0) { q.chosen = i; }
+    }
+    q
+}
+
+fn label(art.Frame p, f32 x, f32 y, text value, int ink) -> result<unit> {
+    art.label(p,x,y,value,ink,art.typeface("comfortable",1))
+}
+
+fn v(f32 x, f32 y) -> art.Vec2 { art.Vec2(x,y) }
+
+fn color(int id) -> int { [0xee5741,0xfbbc36,0x07ad8b,0x3b89ed][id-6] }
+
+fn flag(art.Frame p, f32 x, int id) -> result<unit> {
+    // Two folds and a stitched emblem. Shape also distinguishes the colors.
+    let shade = [0xb23237,0xc07822,0x067b73,0x2559af][id-6];
+    art.rect(p,x,117.0,4,106,INK)?;
+    art.circle(p,x+2.0,116.0,4.0,INK)?;
+    art.rect(p,x+32.0,131.0,52,38,shade)?;
+    art.triangle(p,v(x+84.0,131.0),v(x+84.0,169.0),v(x+100.0,169.0),shade)?;
+    art.triangle(p,v(x+84.0,131.0),v(x+84.0,148.0),v(x+100.0,131.0),shade)?;
+    art.triangle(p,v(x+35.0,169.0),v(x+61.0,160.0),v(x+35.0,151.0),INK)?;
+    art.rect(p,x+3.0,122.0,58,38,color(id))?;
+    if id == 6 {
+        art.circle(p,x+32.0,141.0,10.0,PAPER)?;
+    } else if id == 7 {
+        art.triangle(p,v(x+32.0,129.0),v(x+20.0,151.0),v(x+44.0,151.0),PAPER)?;
+    } else if id == 8 {
+        art.rect(p,x+22.0,131.0,20,20,PAPER)?;
+    } else {
+        art.rect(p,x+28.0,129.0,8,24,PAPER)?;
+        art.rect(p,x+20.0,137.0,24,8,PAPER)?;
+    }
+    ok(())
+}
+
+fn signal_house(art.Frame p, f32 x, int id) -> result<unit> {
+    flag(p,x-22.0,id)?;
+    art.triangle(p,v(x-104.0,243.0),v(x-16.0,199.0),v(x+93.0,243.0),0x2e6d71)?;
+    art.rect(p,x-46.0,193.0,86,42,PAPER)?;
+    art.rect(p,x+11.0,193.0,34,42,0xeaa378)?;
+    art.triangle(p,v(x+4.0,195.0),v(x+28.0,174.0),v(x+52.0,195.0),0xeaa378)?;
+    art.triangle(p,v(x-55.0,195.0),v(x-31.0,174.0),v(x+29.0,174.0),INK)?;
+    art.triangle(p,v(x-55.0,195.0),v(x+5.0,195.0),v(x+29.0,173.0),INK)?;
+    art.rect(p,x+20.0,206.0,14,29,INK)?;
+    for i in 0..3 { art.rect(p,x-39.0+math.from_int(i)*16.0,203.0,10,13,INK)?; }
+    art.rounded_rect(p,x-88.0,232.0,162,13,6,INK)?;
+    for i in 0..3 {
+        let a = x-53.0+math.from_int(i)*49.0;
+        art.rect(p,a,242.0,6,14-i%2*4,INK)?;
+    }
+    ok(())
+}
+
+fn view(art.Frame p, Question q) -> result<unit> {
+    art.rounded_rect(p,24.0,86.0,548,182,16,0xffbf87)?;
+    art.rect(p,24.0,162.0,548,58,0xffd79f)?;
+    art.circle(p,298.0,173.0,45.0,0xfff1be)?;
+    for i, w in [75,38,52,28] {
+        let x = [39.0,238.0,348.0,498.0][i];
+        art.rounded_rect(p,x,math.from_int(113+i*17),w,5,2,0xffecc1)?;
+    }
+    for i in 0..9 {
+        let x = 24.0+math.from_int(i*59);
+        art.triangle(p,v(x,221.0),v(x+39.0,math.from_int(178+i*17%32)),v(x+75.0,221.0),0x819b94)?;
+    }
+    art.rect(p,24.0,219.0,548,53,0x28848c)?;
+    for i in 0..8 {
+        let w = 84-i*7;
+        let x = 298.0-math.from_int(w)*0.5+math.from_int(i*19%23)-11.0;
+        art.rect(p,x,math.from_int(219+i*6),w,3,0xffcb89)?;
+    }
+    for i in 0..25 {
+        let x = 30.0+math.from_int(i*113%516);
+        art.rect(p,x,math.from_int(226+i*89%42),19,2,0x7ac6bd)?;
+    }
+    signal_house(p,164.0,q.colors[0])?;
+    signal_house(p,432.0,q.colors[1])?;
+    ok(())
+}
+
+fn control(art.Frame p, art.Input e, f32 x, f32 y, int w, int h,
+    text caption, int bg, int fg) -> result<unit> {
+    let hover = over(e.mouse_x,e.mouse_y,x,y,math.from_int(w),math.from_int(h));
+    art.rounded_rect(p,x,y,w,h,9,if hover { 0xfcd687 } else { bg })?;
+    let size = art.measure_label(caption,art.typeface("comfortable",1))?;
+    label(p,x+(math.from_int(w)-size.x)*0.5,y+(math.from_int(h)-size.y)*0.5,caption,
+        if hover { INK } else { fg })
+}
+
+fn pending(art.Frame p, State state) -> result<unit> {
+    let loaded = list_len(state.prefix) != 0;
+    let done = if loaded { list_len(state.prefix)-1 } else { map_len(state.weights) };
+    let total = if loaded { 6 } else { map_len(tf.shapes(flags.config())?) };
+    let title = if loaded { "Reading the prompt" } else { "Loading the model" };
+    let unit_name = if loaded { "tokens" } else { "matrices" };
+    label(p,614.0,168.0,title,PAPER)?;
+    art.rounded_rect(p,614.0,208.0,250,9,4,0x304b59)?;
+    if done != 0 { art.rounded_rect(p,614.0,208.0,250*done/total,9,4,0x90e5be)?; }
+    label(p,614.0,236.0,f"{done} of {total} {unit_name}",0xa4cdd1)?;
+    label(p,614.0,462.0,"3 layers   /   2 heads",0xa4cdd1)?;
+    label(p,614.0,491.0,"6,608 parameters",PAPER)
+}
+
+fn predictions(art.Frame p, State state) -> result<unit> {
+    let words = flags.words();
+    let q = state.input;
+    art.rounded_rect(p,590.0,86.0,298,452,16,INK)?;
+    label(p,614.0,110.0,"MODEL PREDICTION",0xa4cdd1)?;
+    let some(reading) = state.answer else { return pending(p,state); };
+    let target = words[q.colors[q.chosen]];
+    let hit = target == reading.word;
+    let accent = if hit { 0x90e5be } else { 0xffab80 };
+    art.text(p,614.0,145.0,4,text.upper(reading.word),PAPER)?;
+    let status = if hit { "Correct" } else { "Miss" };
+    label(p,614.0,190.0,f"{status}   /   True flag is {target}",accent)?;
+    art.rect(p,614.0,226.0,250,1,0x395564)?;
+    for i in 6..10 {
+        let y = 248.0+math.from_int(i-6)*54.0;
+        let score = reading.scores[i];
+        label(p,614.0,y,text.upper(words[i]),PAPER)?;
+        let percent = f"{score*100f64:.2}%";
+        let width = art.measure_label(percent,art.typeface("comfortable",1))?.x;
+        label(p,864.0-width,y,percent,0xd2e5e4)?;
+        art.rounded_rect(p,614.0,y+24.0,250,9,4,0x304b59)?;
+        let bar = option_unwrap_or(math.floor_int(250f64*score+0.5f64),0);
+        if bar > 0 { art.rounded_rect(p,614.0,y+24.0,bar,9,if bar < 9 { 0 } else { 4 },color(i))?; }
+    }
+    art.rect(p,614.0,467.0,250,1,0x395564)?;
+    label(p,614.0,483.0,"HELD-OUT QUESTIONS",0xa4cdd1)?;
+    label(p,614.0,506.0,"142 of 144 correct",PAPER)
+}
+
+fn draw(art.Frame p, art.Input e, State state) -> result<unit> {
+    let q = state.input;
+    let words = flags.words();
+    art.clear(p,0xefe7d4);
+    art.rect(p,26.0,22.0,4,41,INK)?;
+    art.triangle(p,v(30.0,22.0),v(30.0,49.0),v(68.0,36.0),0xe65339)?;
+    art.text(p,77.0,30.0,3,"FLAGWATCH",INK)?;
+    label(p,263.0,34.0,"An eleven-word transformer",MUTED)?;
+    control(p,e,586.0,23.0,170,40,"Try a miss  [M]",INK,PAPER)?;
+    control(p,e,770.0,23.0,118,40,"Reset  [R]",PAPER,INK)?;
+    art.rounded_rect(p,24.0,87.0,548,451,16,PAPER)?;
+    view(p,q)?;
+    label(p,44.0,393.0,"Which station should the model report on?  [Space]",MUTED)?;
+    for i in 0..2 {
+        let x = 44.0+268.0*math.from_int(i);
+        let station = text.upper(words[q.places[i]]);
+        let flag_name = text.upper(words[q.colors[i]]);
+        let key = ["A","D"][i];
+        let alt = ["S","F"][i];
+        control(p,e,x,289.0,240,40,f"Station   {station}     [{key}]",0xe8e7dc,INK)?;
+        control(p,e,x,337.0,240,40,f"Flag   {flag_name}     [{alt}]",0xe8e7dc,INK)?;
+        art.circle(p,x+23.0,357.0,7.0,color(q.colors[i]))?;
+        let chosen = i == q.chosen;
+        control(p,e,x,423.0,240,44,f"Ask about {station}",
+            if chosen { SEA } else { 0xe8e7dc },if chosen { PAPER } else { INK })?;
+    }
+    art.rect(p,44.0,486.0,508,1,0xddd8c9)?;
+    label(p,44.0,502.0,"INPUT",SEA)?;
+    let prompt = text_join([for id in tokens(q) { words[id] }]," ");
+    art.text(p,122.0,504.0,2,prompt,INK)?;
+    predictions(p,state)
+}
+
+fn test_flag_updates() -> result<unit> {
+    let file = embed_bytes("flags.safetensors");
+    let archive = st.parse(file)?;
+    let model = flags.load(file)?;
+    let mut state = State(start(),map<text,t.Tensor>(),list<tf.Cache>(),none());
+    let second = Question([0,1],[6,9],1);
+    let miss = Question([3,5],[8,7],1);
+    for i in 0..7 {
+        state = advance(state,if i < 3 { second } else { start() },archive)?;
+        if is_some(state.answer) { return err("answer before loading all weights"); }
+    }
+    if list_len(state.prefix) != 1 || map_len(state.weights) != 0 {
+        return err("did not finish loading");
+    }
+    // Switching stations should reuse all five preceding tokens. Then
+    // interrupt a different question after two tokens and change token 1.
+    for i, q in [start(),second,miss,Question([3,5],[9,7],1),start()] {
+        let count = if i == 1 { 1 } else if i == 2 { 2 } else if i == 3 { 5 } else { 6 };
+        for j in 0..count {
+            state = advance(state,q,archive)?;
+            if (j+1 < count || i == 2) && is_some(state.answer) { return err("stale prediction"); }
+        }
+        if i != 2 {
+            let guess = option_ok_or(state.answer,"missing prediction")?;
+            let (answer,scores) = flags.answer(model,tokens(q))?;
+            if guess.word != answer || guess.scores != scores { return err("wrong prefix"); }
+        }
+    }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let weights = st.parse(embed_bytes("flags.safetensors"))?;
+    if tf.inspect(weights)? != flags.config() { return err("incompatible flag model"); }
+    let initial = State(start(),map<text,t.Tensor>(),list<tf.Cache>(),none());
+    let mut window = art.window("Flagwatch",912,560);
+    window.fps = 30;
+    window.scale = 1;
+    art.run(window,initial,|p,e,old| {
+        if art.pressed(e,"Escape") { return ok(none()); }
+        let state = advance(old,update(e,old.input),weights)?;
+        draw(p,e,state)?;
+        ok(some(state))
+    })
+}

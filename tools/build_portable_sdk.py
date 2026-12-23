@@ -59,7 +59,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     for name in ("file_identity", "tree_walk"):
         translate(name, [ROOT / "core" / (name + ".rv")], "emit-sync")
     for name in ("algorithms", "arduino", "autodiff", "binary", "buffer", "cli", "collections", "csv_file", "cuid", "datagrid", "devices", "disk", "docopt", "editing", "elf", "encoding", "fat", "firmware", "forms", "fs", "geo", "glob", "graph", "grid", "history", "html", "ids", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "object_id", "option", "packed", "parallel", "pcm", "pe", "physics", "random", "random_native", "ranges",
-                 "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "stats_table", "streams", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "tween", "uefi", "ui", "unicode", "url", "url_scope", "uuid", "uuid_native", "webapp", "wire"):
+                 "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "stats_table", "streams", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "transformer", "tween", "uefi", "ui", "unicode", "url", "url_scope", "uuid", "uuid_native", "webapp", "wire"):
         sources = [ROOT / "core" / (name + ".rv")]
         if name == "cli":
             sources.extend(sorted((ROOT / "core").glob("cli_*.rv")))
@@ -434,7 +434,7 @@ def main():
                 shutil.copy2(source, destination)
         for schema in (ROOT / "examples/os").glob("*.rvp"):
             shutil.copy2(schema, sdk / "examples/os")
-        for asset in ("ink.safetensors", "ink_pad.json"):
+        for asset in ("ink.safetensors", "ink_pad.json", "flags.safetensors", "flag_lab.json"):
             shutil.copy2(ROOT / "examples/ai" / asset, sdk / "examples/ai")
         shutil.copy2(ROOT / "examples/shape_classifier.rv", sdk / "examples")
         shutil.copy2(ROOT / "LICENSE", sdk)

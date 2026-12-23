@@ -838,6 +838,22 @@ A span returned by `tokenizer.spans`. Read the token number `int id`, inclusive 
 
 The incomplete UTF-8 prefix from `tokenizer.feed`. Keep this state until all IDs arrive, then check `tokenizer.finish`.
 
+### `transformer.Config`
+
+A [decoder configuration](api/transformer.md). The constructor takes `int vocabulary`, `int context`, `int width`, `int heads`, `int layers`, `int hidden` and `f64 dropout` in that order.
+
+### `transformer.Model`
+
+A checked configuration and named weights. Use `transformer.config` and `transformer.weights` to inspect them.
+
+### `transformer.Plan`
+
+A reusable computation graph for a configuration, sequence length and selected output positions. The model, batch and labels are inputs to each run.
+
+### `transformer.Cache`
+
+A decoder’s saved keys and values for a single prompt. Read the token count with `transformer.length` and the latest scores with `transformer.logits`.
+
 ### `tensor.Tensor`
 
 A [dense array](api/tensor.md) with a private shape and finite double-precision values. Use `tensor.shape` and `tensor.data` for snapshots. Index it with one unsigned integer per axis.

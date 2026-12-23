@@ -26,6 +26,12 @@ Run `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors` for central 
 
 Run `python3 tests/docs.py` after `make compiler-lantern docs` to compare the `token-batch` example in `docs/text-models.md` with the playground and the native driver. Its two rows of three token IDs each produce four features per input position.
 
+## Causal decoder
+
+`core/transformer.rv` has two paths. The graph scores selected positions for prediction and backpropagation. A cache computes only the new query, appending immutable key and value tensors along the time axis. Appending copies prior rows. Keep attention scaling, normalization epsilon and head ordering identical. `python3 tools/contracts.py stdlib.transformer --stage 2 --cases 256` compares prefixes, derivatives, chunked sampling and archive validation.
+
+[Flagwatch](../docs/text-models.md#train-and-check-flagwatch) uses a fixed split by assignment before generating prompt variants. Rebuild the fixture with the documented trainer. The bundled F32 file has two known held-out misses. If intentionally retraining, check `examples/ai/flags_test.rv`, the M shortcut and score in `examples/ai/flag_lab.rv`, the guide and the screenshot together. Re-run `examples/ai/flag_lab.json` in Lantern after changes.
+
 ## Weighted navigation
 
 `core/navigation.rv` indexes a heap by cell so a better route can move an existing entry up. A* and multi-goal fields search backwards. Charge the cost of the cell the actor enters on the forward journey. The forward budget search charges its neighbor instead. Sight lines compare rational crossing times and test both side cells at a corner. Clearance is a horizontal and vertical pass over the wall mask, including the exterior.

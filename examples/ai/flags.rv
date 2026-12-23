@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Six fictional stations each fly one of four flags. Read two assignments,
+// then predict the flag at the station named after the question mark.
+module flags;
+use std tokenizer as tok;
+use std transformer as tf;
+use std tensor as t;
+use std text;
+use std encoding;
+
+pub struct Dictionary(private tok.Vocabulary vocab, private map<int,int> compact);
+
+pub fn config() -> tf.Config { tf.Config(11,7,16,2,3,32,0f64) }
+
+pub fn words() -> list<text> {
+    ["pine","reed","oak","ash","lake","dune","red","gold","jade","blue","?"]
+}
+
+// Only eleven pieces occur in this task. Keep a dense index for them
+// instead of learning projections for the complete byte vocabulary.
+pub fn dictionary() -> result<Dictionary> {
+    let samples = [for word in words() { encoding.bytes(" "+word) }];
+    let v = tok.train(samples,512,1)?;
+    let mut compact = map<int,int>();
+    for i, word in samples {
+        let ids = tok.encode(v,word)?;
+        if list_len(ids) != 1 { return err("expected one token per word"); }
+        put(compact,ids[0],i);
+    }
+    ok(Dictionary(v,compact))
+}
+
+pub fn parse(Dictionary dict, text prompt) -> result<list<int>> {
+    let raw = " " + text.lower(text.trim(prompt));
+    let mut ids = list<int>();
+    for piece in tok.encode_text(dict.vocab,raw)? {
+        let id = option_ok_or(map_get(dict.compact,piece),"unknown word or extra space")?;
+        push(ids,id);
+    }
+    if list_len(ids) != 6 || ids[0] >= 6 || ids[2] >= 6 ||
+        ids[1] < 6 || ids[1] > 9 || ids[3] < 6 || ids[3] > 9 ||
+        ids[4] != 10 || (ids[5] != ids[0] && ids[5] != ids[2]) {
+        return err("try pine red reed blue ? pine");
+    }
+    if ids[0] == ids[2] || ids[1] == ids[3] { return err("choose two different stations and flags"); }
+    ok(ids)
+}
+
+pub fn load(bytes data) -> result<tf.Model> {
+    let m = tf.decode(data)?;
+    if tf.config(m) != config() { return err("incompatible flag model"); }
+    ok(m)
+}
+
+pub fn answer(tf.Model m, list<int> ids) -> result<(text,list<f64>)> {
+    if tf.config(m) != config() || list_len(ids) != 6 { return err("expected a six-token question"); }
+    rank(tf.cache(m,ids)?)
+}
+
+pub fn rank(tf.Cache state) -> result<(text,list<f64>)> {
+    let logits = option_ok_or(tf.logits(state),"missing prediction")?;
+    if t.shape(logits) != [list_len(words())] { return err("incompatible vocabulary"); }
+    let best = t.top_k(logits,1)?[0];
+    ok((words()[best],t.data(t.softmax(logits,0)?)))
+}

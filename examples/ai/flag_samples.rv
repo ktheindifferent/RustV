@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Split assignments before generating order and query variants. Both
+// questions in either order always stay in the same partition.
+module flag_samples;
+use std tensor as t;
+use std random;
+
+pub struct Case(list<int> tokens, int answer);
+
+pub fn rows(int part) -> list<Case> {
+    let mut out = list<Case>();
+    let order = random.shuffled([for i in 0..180 { i }],7819);
+    let mut index = 0;
+    for a in 0..6 {
+        for b in a+1..6 {
+            for i in 6..10 {
+                for j in 6..10 {
+                    if i == j { continue; }
+                    let group = order[index] % 5;
+                    index += 1;
+                    if (part == 0 && group > 2) || (part != 0 && group != part+2) { continue; }
+                    for q in [a,b] {
+                        let answer = if q == a { i } else { j };
+                        push(out, Case([a,i,b,j,10,q],answer));
+                        push(out, Case([b,j,a,i,10,q],answer));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn batch(list<Case> cases) -> result<(t.Tensor,t.Tensor)> {
+    let mut ids = list<int>();
+    let mut answers = list<int>();
+    for row in cases {
+        list_extend(ids,row.tokens);
+        push(answers,row.answer);
+    }
+    ok((t.indices([list_len(cases),6],ids)?,t.indices([list_len(cases),1],answers)?))
+}

@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use local flags;
+use local flag_samples;
+use std transformer as tf;
+use std tensor as t;
+
+fn test_questions() -> result<unit> {
+    let d = flags.dictionary()?;
+    if flags.parse(d,"  Pine RED reed Blue ? pine ")? != [0,6,1,9,10,0] {
+        return err("question token IDs changed");
+    }
+    for broken in ["","pine","red pine reed blue ? pine","pine gold oak blue ? ash",
+        "pine red oak red ? pine","pine red pine gold ? pine","pine red oak gold ! pine",
+        "pine red oak gold ? pine ?","pine  red oak gold ? oak","pine red ivy gold ? pine"] {
+        if is_ok(flags.parse(d,broken)) { return err(f"accepted {broken}"); }
+    }
+    if is_ok(flags.load(b"")) || is_ok(flags.load(embed_bytes("ink.safetensors"))) {
+        return err("expected a flag model");
+    }
+    ok(())
+}
+
+fn test_partitions() -> result<unit> {
+    let mut owner = map<int,int>();
+    let mut seen = set<int>();
+    let dictionary = flags.dictionary()?;
+    let words = flags.words();
+    for part, count in [432,144,144] {
+        let cases = flag_samples.rows(part);
+        if list_len(cases) != count { return err("wrong partition size"); }
+        for row in cases {
+            let ids = row.tokens;
+            let prompt = text_join([for id in ids { words[id] }]," ");
+            if flags.parse(dictionary,prompt)? != ids { return err(f"cannot read {prompt}"); }
+            let a = 11*ids[0]+ids[1];
+            let b = 11*ids[2]+ids[3];
+            let key = if a < b { 121*a+b } else { 121*b+a };
+            if option_unwrap_or(map_get(owner,key),part) != part { return err("shared assignment"); }
+            put(owner,key,part);
+            let code = (a*121+b)*11+ids[5];
+            if set_contains(seen,code) { return err("repeated question"); }
+            set_insert(seen,code);
+            let target = if ids[5] == ids[0] { ids[1] } else { ids[3] };
+            if row.answer != target { return err("incorrect target"); }
+        }
+    }
+    ok(())
+}
+
+fn test_flag_model() -> result<unit> {
+    let model = flags.load(embed_bytes("flags.safetensors"))?;
+    let plan = tf.plan(flags.config(),6,[5])?;
+    let held = flag_samples.rows(2);
+    let (ids,_) = flag_samples.batch(held)?;
+    let results = tf.predict(plan,model,ids)?;
+    let mut missed = list<list<int>>();
+    let words = flags.words();
+    for i, id in t.argmax(results,2)? {
+        let row = held[i];
+        if id != row.answer { push(missed,row.tokens); }
+        if i%12 == 0 || id != row.answer {
+            let (answer,scores) = flags.answer(model,row.tokens)?;
+            if answer != words[id] || scores[id] <= 0.5f64 { return err("cache disagrees"); }
+        }
+    }
+    print(f"{list_len(held)-list_len(missed)}/{list_len(held)} held-out questions");
+    if missed != [[3,8,5,7,10,5],[3,9,5,7,10,5]] { return err("unexpected errors"); }
+    ok(())
+}

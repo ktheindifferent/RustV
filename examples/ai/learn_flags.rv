@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use local flag_samples;
+use local flags;
+use std transformer as tf;
+use std tensor as t;
+use std autodiff as ad;
+use std random;
+use std safetensors as st;
+use std io;
+
+fn hits(tf.Plan plan, tf.Model model, list<flag_samples.Case> cases) -> result<int> {
+    let (ids,_) = flag_samples.batch(cases)?;
+    let scores = tf.predict(plan,model,ids)?;
+    let mut right = 0;
+    for i, id in t.argmax(scores,2)? {
+        if id == cases[i].answer { right += 1; }
+    }
+    ok(right)
+}
+
+fn main() -> result<unit> {
+    if list_len(args()) > 1 { return err("usage: learn_flags [OUTPUT.safetensors]"); }
+    let c = flags.config();
+    let plan = tf.plan(c,6,[5])?;
+    let train = flag_samples.rows(0);
+    let validation = flag_samples.rows(1);
+    let mut state = ad.adam(tf.weights(tf.create(c,404)?))?;
+    for step in 0..300 {
+        let (ids,labels) = flag_samples.batch(random.sample(train,32,321+step))?;
+        let (next,loss) = tf.train(plan,state,ids,labels,step,0.004f64,1f64)?;
+        state = next;
+        if (step+1)%50 == 0 {
+            let m = tf.from_weights(c,ad.parameters(state))?;
+            let correct = hits(plan,m,validation)?;
+            io.write_line(f"Step {step+1}   loss {loss:.5}   validation {correct}/{list_len(validation)}")?;
+        }
+        if step == 149 {
+            let checkpoint = st.encode(ad.checkpoint(state)?,"F64",map["model" => "flags-adam-v1"])?;
+            let restored = ad.resume(st.tensors(st.parse(checkpoint)?)?)?;
+            if restored != state { return err("changed optimizer checkpoint"); }
+            state = restored;
+        }
+    }
+    let model = tf.from_weights(c,ad.parameters(state))?;
+    let raw = tf.encode(model,"F32")?;
+    let tested = flags.load(raw)?;
+    let held = flag_samples.rows(2);
+    let correct = hits(plan,tested,held)?;
+    io.write_line(f"Held-out prompts after reload   {correct}/{list_len(held)}")?;
+    if let some(file) = list_first(args()) {
+        let writer = io.stage(file)?;
+        io.write(writer,raw)?;
+        io.commit(writer)?;
+    }
+    ok(())
+}

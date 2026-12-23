@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std transformer as tf;
+use std tensor as t;
+use std autodiff as ad;
+use std safetensors as st;
+use std math;
+
+fn tf_scores(tf.Cache c) -> result<t.Tensor> {
+    option_ok_or(tf.logits(c),"expected scores")
+}
+
+fn test_transformer_causal_cache() -> result<unit> {
+    let ids = [2,1,5,6,6,4];
+    for heads in [1,2,3,6] {
+        let c = tf.Config(7,9,6,heads,2,13,0.25f64);
+        let m = tf.create(c,90)?;
+        let p = tf.plan(c,6,[0,1,2,3,4,5])?;
+        let logits = tf.predict(p,m,t.indices([1,6],ids)?)?;
+        if t.shape(logits) != [1,6,7] { return err("prediction dimensions"); }
+        let mut state = tf.cache(m,list<int>())?;
+        if tf.logits(state) != none() { return err("empty cache"); }
+        for i, id in ids {
+            state = tf.push_token(state,id)?;
+            let single = tf_scores(state)?;
+            let row = t.reshape(t.slice(logits,1,i,i+1)?,[7])?;
+            if row != single || tf.length(state) != i+1 { return err(f"cached row {i} with {heads} heads"); }
+        }
+        let shorter = tf.plan(c,6,[0,2])?;
+        let a = tf.predict(shorter,m,t.indices([1,6],ids)?)?;
+        let b = tf.predict(shorter,m,t.indices([1,6],[2,1,5,0,0,0])?)?;
+        if a != b || a != t.gather(logits,1,[0,2])? { return err("looked at a future position"); }
+    }
+    ok(())
+}
+
+fn test_transformer_resume_generation() -> result<unit> {
+    let c = tf.Config(9,12,8,2,2,10,0f64);
+    let m = tf.create(c,1)?;
+    let start = tf.cache(m,[5,6])?;
+    let (end,ids) = tf.generate(start,10,8,0.95f64,1.3f64,22,none())?;
+    let (mid,first) = tf.generate(start,4,8,0.95f64,1.3f64,22,none())?;
+    let (again,rest) = tf.generate(mid,6,8,0.95f64,1.3f64,22,none())?;
+    if tf.length(start) != 2 || end != again || first != ids[..4] || rest != ids[4..] {
+        return err("split generation");
+    }
+    let (stopped,one) = tf.generate(start,5,8,0.95f64,1.3f64,22,some(ids[0]))?;
+    if one != [ids[0]] || tf.length(stopped) != 3 || tf_scores(stopped)? != tf_scores(tf.push_token(start,ids[0])?)? {
+        return err("stop token");
+    }
+    if is_ok(tf.push_token(end,0)) || is_ok(tf.generate(start,11,1,1f64,0f64,0,none())) ||
+        is_ok(tf.generate(start,2,1,1f64,1f64,0,some(9))) ||
+        is_ok(tf.generate(tf.cache(m,[])?,1,1,1f64,1f64,0,none())) {
+        return err("context limit or missing prefix");
+    }
+    ok(())
+}
+
+fn test_transformer_parameters() -> result<unit> {
+    let c = tf.Config(11,8,6,3,2,14,0.2f64);
+    let model = tf.create(c,55)?;
+    let w = tf.weights(model);
+    let expected = tf.shapes(c)?;
+    if tf.config(model) != c || model != tf.create(c,55)? || model == tf.create(c,56)? ||
+        model != tf.from_weights(c,w)? || map_len(w) != 15 || map_get(expected,"block.1.up") != some([6,14]) {
+        return err("model initialization");
+    }
+    let mut bad = w;
+    let _ = map_take(bad,"position");
+    if is_ok(tf.from_weights(c,bad)) { return err("missing position"); }
+    put(bad,"position",t.filled([6,8],0f64)?);
+    if is_ok(tf.from_weights(c,bad)) { return err("transposed position"); }
+    let raw = tf.encode(model,"F64")?;
+    if tf.inspect(st.parse(raw)?)? != c { return err("decoder directory"); }
+    if tf.decode(raw)? != model || is_ok(tf.decode(raw[..32])) || is_ok(tf.encode(model,"I32")) {
+        return err("decoder archive");
+    }
+    for dtype in ["F32","F16","BF16"] {
+        let compact = tf.decode(tf.encode(model,dtype)?)?;
+        if tf.config(compact) != c || map_keys(tf.weights(compact)) != map_keys(w) {
+            return err("reduced precision");
+        }
+    }
+    let mut meta = st.metadata(st.parse(raw)?);
+    let wrong = st.encode(bad,"F64",meta)?;
+    if is_ok(tf.inspect(st.parse(wrong)?)) || is_ok(tf.decode(wrong)) {
+        return err("wrong weight dimensions");
+    }
+    put(meta,"heads","5");
+    if is_ok(tf.decode(st.encode(w,"F64",meta)?)) { return err("wrong head count"); }
+    put(meta,"heads","3");
+    put(meta,"format","other");
+    if is_ok(tf.decode(st.encode(w,"F64",meta)?)) { return err("wrong model format"); }
+    ok(())
+}
+
+fn test_transformer_limits() -> result<unit> {
+    let v = math.from_bits64(0x7ff8000000000000);
+    for bad in [tf.Config(1,8,4,1,1,5,0f64),tf.Config(2,0,4,1,1,5,0f64),
+        tf.Config(8,8,0,1,1,5,0f64),tf.Config(8,8,4,3,1,5,0f64),tf.Config(8,8,4,0,1,5,0f64),
+        tf.Config(MAX_INT,8,4,1,1,5,0f64),tf.Config(8,8,4,1,0,5,0f64),
+        tf.Config(8,8,4,1,1,0,0f64),tf.Config(8,8,4,1,1,5,1f64),tf.Config(8,8,4,1,1,5,v),
+        tf.Config(8,8,4,1,MAX_INT,5,0f64),tf.Config(65536,4096,4096,1,1,1,0f64)] {
+        if is_ok(tf.shapes(bad)) || is_ok(tf.plan(bad,1,[0])) { return err("invalid model dimensions"); }
+    }
+    let c = tf.Config(9,5,4,2,1,7,0f64);
+    for bad in [list<int>(),[1,1],[2,0],[3],[MAX_INT],[0,1,2,3]] {
+        if is_ok(tf.plan(c,3,bad)) { return err("invalid position"); }
+    }
+    let p = tf.plan(c,3,[2])?;
+    let m = tf.create(c,22)?;
+    let other = tf.create(tf.Config(9,5,4,1,1,7,0f64),22)?;
+    let ids = t.indices([1,3],[0,1,2])?;
+    if is_ok(tf.plan(c,6,[0])) || is_ok(tf.plan(c,0,[0])) || is_ok(tf.cache(m,[0,1,2,3,4,5])) ||
+        is_ok(tf.cache(m,[MAX_INT])) || is_ok(tf.predict(p,other,ids)) ||
+        is_ok(tf.predict(p,m,t.filled([3],0f64)?)) || is_ok(tf.predict(p,m,t.filled([1,3],9f64)?)) ||
+        is_ok(tf.objective(p,m,ids,ids,none())) { return err("invalid batch"); }
+    ok(())
+}
+
+fn test_transformer_gradients() -> result<unit> {
+    let c = tf.Config(7,4,4,2,2,5,0.25f64);
+    let m = tf.create(c,6)?;
+    let p = tf.plan(c,3,[1,2])?;
+    let ids = t.indices([2,3],[1,2,3,4,3,1])?;
+    let labels = t.indices([2,2],[3,6,1,4])?;
+    let train = tf.objective(p,m,ids,labels,some(11))?;
+    let g = ad.gradients(train)?;
+    if train != tf.objective(p,m,ids,labels,some(11))? ||
+        ad.output(train) == ad.output(tf.objective(p,m,ids,labels,none())?) {
+        return err("dropout mode");
+    }
+    let state = ad.adam(tf.weights(m))?;
+    let (step,loss) = tf.train(p,state,ids,labels,11,0.001f64,0.5f64)?;
+    if loss != t.data(ad.output(train))[0] || step != ad.step(state,g,0.001f64,0.5f64)? {
+        return err("training step");
+    }
+    let h = 1e-5f64;
+    for name in map_keys(tf.weights(m)) {
+        let param = option_ok_or(map_get(tf.weights(m),name),"parameter")?;
+        let shape = t.shape(param);
+        let i = if name == "embedding" { 6 } else { 2 };
+        let mut slopes = list<f64>();
+        for delta in [-h,h] {
+            let mut values = t.data(param);
+            values[i] += delta;
+            let mut current = tf.weights(m);
+            put(current,name,t.create(shape,values)?);
+            let model = tf.from_weights(c,current)?;
+            let trace = tf.objective(p,model,ids,labels,some(11))?;
+            push(slopes,t.data(ad.output(trace))[0]);
+        }
+        let expected = (slopes[1]-slopes[0]) / (2f64*h);
+        let actual = t.data(ad.gradient(g,name)?)[i];
+        if math.abs64(expected-actual) > 1e-5f64 * (1f64 + math.abs64(expected)) {
+            return err(f"derivative of {name}");
+        }
+    }
+    ok(())
+}
+
+fn test_transformer_prefixes() -> result<unit> {
+    trials(|n| {
+        let heads = 1 + n%3;
+        let width = heads * (2 + draw(n,1)%3);
+        let size = 2 + draw(n,2)%15;
+        let steps = 1 + draw(n,3)%6;
+        let c = tf.Config(size,steps+1,width,heads,1+draw(n,4)%2,width+2,0.15f64);
+        let m = tf.create(c,n)?;
+        let seq = [for i in 0..steps*2 { draw(n,10+i)%size }];
+        let p = tf.plan(c,steps,[for i in 0..steps { i }])?;
+        let scores = tf.predict(p,m,t.indices([2,steps],seq)?)?;
+        let mut state = tf.cache(m,[])?;
+        for i in 0..steps {
+            state = tf.push_token(state,seq[i])?;
+            let row = t.data(tf_scores(state)?);
+            if row != t.data(scores)[i*size..(i+1)*size] { return err("cached prefix"); }
+        }
+        let next = tf.push_token(state,seq[steps])?;
+        if next != tf.cache(m,seq[..steps+1])? || tf.length(state) != steps {
+            return err("cache fork");
+        }
+        ok(())
+    })
+}
+
+fn test_transformer_seeds() -> result<unit> {
+    let c = tf.Config(9,8,4,2,2,6,0.1f64);
+    let m = tf.create(c,800)?;
+    trials(|n| {
+        let start = tf.cache(m,[n%9])?;
+        let draws = 1 + draw(n,1)%7;
+        let split = draw(n,2)%(draws+1);
+        let k = 1 + draw(n,3)%9;
+        let (last,ids) = tf.generate(start,draws,k,0.82f64,0.97f64,n,none())?;
+        let (part,a) = tf.generate(start,split,k,0.82f64,0.97f64,n,none())?;
+        let (whole,b) = tf.generate(part,draws-split,k,0.82f64,0.97f64,n,none())?;
+        if whole != last || a != ids[..split] || b != ids[split..] || tf.length(start) != 1 {
+            return err("replay after continuation");
+        }
+        ok(())
+    })
+}
