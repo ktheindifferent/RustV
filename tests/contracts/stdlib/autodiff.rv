@@ -420,3 +420,76 @@ fn test_autodiff_gather_bounds() -> result<unit> {
         ok(())
     })
 }
+
+fn test_autodiff_embedding() -> result<unit> {
+    let mut g = ad.graph(["table","ids","labels"])?;
+    g = ad.embedding(g,"logits","table","ids")?;
+    g = ad.sparse_cross_entropy(g,"loss","logits","labels")?;
+    let table = ad_values([4,3],5)?;
+    let ids = t.indices([2,3],[2,0,2,2,0,1])?;
+    let labels = t.indices([2,3],[1,1,2,2,1,0])?;
+    let mut inputs = map["table" => table, "ids" => ids, "labels" => labels];
+    ad_check(g,inputs,"logits",["table"])?;
+    ad_check(g,inputs,"loss",["table"])?;
+    let pass = ad.run(g,inputs,"loss")?;
+    let grad = ad.gradients(pass)?;
+    let zero = t.filled([2,3],0f64)?;
+    if ad.gradient(grad,"ids")? != zero || ad.gradient(grad,"labels")? != zero ||
+        t.data(ad.gradient(grad,"table")?)[9..] != [0f64,0f64,0f64] {
+        return err("discrete IDs or unused table row received a gradient");
+    }
+    // Reuse the graph with scalar IDs, then remove labels for inference.
+    put(inputs,"ids",t.indices([],[1])?);
+    put(inputs,"labels",t.indices([],[0])?);
+    ad_check(g,inputs,"loss",["table"])?;
+    let _ = map_take(inputs,"labels");
+    if t.shape(ad.output(ad.run(g,inputs,"logits")?)) != [3] || is_ok(ad.run(g,inputs,"loss")) {
+        return err("target pruning");
+    }
+    put(inputs,"ids",t.filled([1],0.5f64)?);
+    if is_ok(ad.run(g,inputs,"logits")) { return err("fractional input"); }
+    ok(())
+}
+
+fn test_autodiff_discrete_edges() -> result<unit> {
+    let mut g = ad.graph(["x","table"])?;
+    g = ad.square_root(g,"ids","x")?;
+    g = ad.embedding(g,"logits","table","ids")?;
+    g = ad.sparse_cross_entropy(g,"loss","logits","ids")?;
+    let x = t.filled([2],0f64)?;
+    let table = t.filled([2,2],0f64)?;
+    let pass = ad.run(g,map["x" => x,"table" => table],"loss")?;
+    let grad = ad.gradients(pass)?;
+    if ad.gradient(grad,"x")? != x || ad.gradient(grad,"ids")? != x ||
+        t.data(ad.gradient(grad,"table")?) != [-0.5f64,0.5f64,0f64,0f64] {
+        return err("unexpected derivative through a class label");
+    }
+    ok(())
+}
+
+fn test_autodiff_index_objective() -> result<unit> {
+    let mut g = ad.graph(["logits","labels","dense"])?;
+    g = ad.sparse_cross_entropy(g,"by_index","logits","labels")?;
+    g = ad.cross_entropy(g,"by_value","logits","dense")?;
+    trial_group(trial_inputs()?, |n| {
+        let rows = 1 + n % 7;
+        let classes = 2 + draw(n,0) % 10;
+        let logits = ad_values([rows,classes],n % 113)?;
+        let ids = [for i in 0..rows { draw(n,i+1) % classes }];
+        let mut hot = [for _ in 0..rows*classes { 0f64 }];
+        for i, id in ids { hot[i*classes + id] = 1f64; }
+        let inputs = map["logits" => logits,"labels" => t.indices([rows],ids)?,
+            "dense" => t.create([rows,classes],hot)?];
+        let sparse = ad.run(g,inputs,"by_index")?;
+        let dense = ad.run(g,inputs,"by_value")?;
+        let a = t.data(ad.gradient(ad.gradients(sparse)?,"logits")?);
+        let b = t.data(ad.gradient(ad.gradients(dense)?,"logits")?);
+        if math.abs64(t.data(ad.output(sparse))[0] - t.data(ad.output(dense))[0]) > 1e-12f64 {
+            return err("indexed loss");
+        }
+        for i, v in a {
+            if math.abs64(v-b[i]) > 1e-12f64 { return err("indexed gradient"); }
+        }
+        ok(())
+    })
+}

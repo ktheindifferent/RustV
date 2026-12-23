@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Byte pair encoding with no unknown token. Byte IDs are fixed and each
+// subsequent ID names a pair of earlier IDs in priority order.
+use std bytes as buf;
+use std encoding;
+use std text;
+
+const MAX_IDS = 65536;
+const MAX_INPUT = 1048576;
+const MAX_BYTES = 16777216;
+const MAX_PIECE = 4096;
+
+eq struct Vocabulary(private list<bytes> pieces, private list<(int,int)> pairs,
+    private map<int,int> ranks);
+eq struct Token(int id, int start, int end);
+eq struct Decoder(private bytes pending);
+
+fn size(Vocabulary vocab) -> int { list_len(vocab.pieces) }
+fn merges(Vocabulary vocab) -> list<(int,int)> { vocab.pairs }
+fn piece(Vocabulary vocab, int id) -> option<bytes> { list_get(vocab.pieces, id) }
+
+fn _pair(int a, int b) -> int { (a << 16) | b }
+
+fn vocabulary(list<(int,int)> pairs) -> result<Vocabulary> {
+    if list_len(pairs) > MAX_IDS - 256 { return err("too many merge rules"); }
+    let mut pieces = list<bytes>();
+    let mut ranks = map<int,int>();
+    let mut seen = set<bytes>();
+    for id in 0..256 { push(pieces, encoding.uint_le(id,1)?); }
+    let mut total = 256;
+    for (a, b) in pairs {
+        let id = list_len(pieces);
+        if a >= id || b >= id { return err("merge must reference two earlier IDs"); }
+        let width = buf.len(pieces[a]) + buf.len(pieces[b]);
+        total += width;
+        if width > MAX_PIECE || total > MAX_BYTES { return err("byte vocabulary is too large"); }
+        let part = buf.concat(pieces[a], pieces[b]);
+        if !set_insert(seen, part) { return err("duplicate byte sequence"); }
+        put(ranks, _pair(a,b), id);
+        push(pieces, part);
+    }
+    ok(Vocabulary(pieces, pairs, ranks))
+}
+
+fn write(Vocabulary vocab) -> bytes {
+    let mut parts = [b"RVBPE1\r\n", encoding.u64_le(list_len(vocab.pairs))];
+    for (a,b) in vocab.pairs {
+        push(parts, encoding.u64_le(_pair(a,b))[..4]);
+    }
+    buf.join(parts, b"")
+}
+
+fn read(bytes data) -> result<Vocabulary> {
+    if !buf.starts_with(data, b"RVBPE1\r\n") { return err("invalid byte vocabulary header"); }
+    let n = option_ok_or(encoding.read_uint_le(data,8,8), "missing merge count")?;
+    if n > MAX_IDS - 256 || buf.len(data) != 16 + n * 4 { return err("invalid merge count"); }
+    let mut pairs = list<(int,int)>();
+    for i in 0..n {
+        let key = option_ok_or(encoding.read_uint_le(data,16 + i * 4,4), "truncated merge rule")?;
+        push(pairs, (key >> 16, key & 65535));
+    }
+    vocabulary(pairs)
+}
+
+// Link the surviving pieces by their original byte offsets. The heap
+// orders adjacent matches by merge rank, then by the leftmost offset.
+// A merge can only change the two pairs touching the new piece.
+fn _ids(Vocabulary vocab, bytes data) -> result<list<int>> {
+    let n = buf.len(data);
+    if n > MAX_INPUT { return err("byte input exceeds one MiB"); }
+    let mut ids = [for i in 0..n { data[i] }];
+    if n < 2 || map_len(vocab.ranks) == 0 { return ok(ids); }
+    let mut prior = [for i in 0..n { if i == 0 { n } else { i-1 } }];
+    let mut next = [for i in 0..n { i+1 }];
+    let mut heap = list<int>();
+    for i in 0..n-1 {
+        if let some(rank) = map_get(vocab.ranks, _pair(ids[i],ids[i+1])) {
+            push(heap, (rank << 32) | i);
+        }
+    }
+    list_sort_unstable(heap);
+    while list_len(heap) != 0 {
+        let key = list_swap_remove(heap,0);
+        let mut pos = 0;
+        while pos * 2 + 1 < list_len(heap) {
+            let mut child = pos * 2 + 1;
+            if child+1 < list_len(heap) && heap[child+1] < heap[child] { child += 1; }
+            if heap[pos] <= heap[child] { break; }
+            list_swap(heap, pos, child);
+            pos = child;
+        }
+        let at = key & 0xffffffff;
+        let rank = key >> 32;
+        let b = next[at];
+        // Forget candidates consumed by another merge.
+        if b == n || vocab.pairs[rank-256] != (ids[at], ids[b]) { continue; }
+        let end = next[b];
+        ids[at] = rank;
+        ids[b] = MAX_IDS;
+        next[b] = n;
+        next[at] = end;
+        if end < n { prior[end] = at; }
+        for i in [prior[at], at] {
+            if i == n || next[i] == n { continue; }
+            let pair = _pair(ids[i], ids[next[i]]);
+            let some(value) = map_get(vocab.ranks, pair) else { continue; };
+            let mut j = list_len(heap);
+            push(heap, (value << 32) | i);
+            while j != 0 {
+                let parent = (j-1)/2;
+                if heap[parent] <= heap[j] { break; }
+                list_swap(heap, j, parent);
+                j = parent;
+            }
+        }
+    }
+    let mut result_ids = list<int>();
+    let mut i = 0;
+    while i < n {
+        push(result_ids, ids[i]);
+        i = next[i];
+    }
+    ok(result_ids)
+}
+
+fn encode(Vocabulary vocab, bytes data) -> result<list<int>> { _ids(vocab,data) }
+
+fn encode_text(Vocabulary vocab, text value) -> result<list<int>> {
+    if text.byte_len(value) > MAX_INPUT { return err("byte input exceeds one MiB"); }
+    _ids(vocab, encoding.bytes(value))
+}
+
+fn spans(Vocabulary vocab, bytes data) -> result<list<Token>> {
+    let ids = _ids(vocab,data)?;
+    let mut out = list<Token>();
+    let mut start = 0;
+    for id in ids {
+        let end = start + buf.len(vocab.pieces[id]);
+        push(out, Token(id,start,end));
+        start = end;
+    }
+    ok(out)
+}
+
+fn decode(Vocabulary vocab, list<int> ids) -> result<bytes> {
+    if list_len(ids) > MAX_INPUT { return err("more than 1048576 token IDs"); }
+    let mut parts = list<bytes>();
+    let mut total = 0;
+    for id in ids {
+        let part = option_ok_or(piece(vocab, id), "unknown token ID")?;
+        total += buf.len(part);
+        if total > MAX_BYTES { return err("decoded bytes exceed 16 MiB"); }
+        push(parts, part);
+    }
+    ok(buf.join(parts, b""))
+}
+
+fn decode_text(Vocabulary vocab, list<int> ids) -> result<text> {
+    encoding.text(decode(vocab,ids)?)
+}
+
+fn decoder() -> Decoder { Decoder(b"") }
+
+// Only the last scalar can be incomplete. Validate the preceding bytes
+// normally and reject an impossible prefix immediately, including surrogate
+// halves, overlong encodings and values beyond U+10FFFF.
+fn _boundary(bytes data) -> result<int> {
+    let n = buf.len(data);
+    if n == 0 { return ok(n); }
+    let mut at = n - 1;
+    while at > 0 && n - at < 4 && (data[at] & 192) == 128 { at -= 1; }
+    let first = data[at];
+    if first < 128 { return ok(n); }
+    if first < 194 || first > 244 { return err("invalid UTF-8 byte"); }
+    let width = if first < 224 { 2 } else if first < 240 { 3 } else { 4 };
+    if n - at >= width { return ok(n); }
+    if n - at > 1 {
+        let b = data[at+1];
+        if (first == 224 && b < 160) || (first == 237 && b >= 160) ||
+            (first == 240 && b < 144) || (first == 244 && b >= 144) {
+            return err("invalid UTF-8 prefix");
+        }
+    }
+    ok(at)
+}
+
+fn feed(Vocabulary vocab, Decoder state, list<int> ids) -> result<(Decoder, text)> {
+    let chunk = decode(vocab, ids)?;
+    let data = buf.concat(state.pending, chunk);
+    let end = _boundary(data)?;
+    ok((Decoder(data[end..]), encoding.text(data[..end])?))
+}
+
+fn finish(Decoder state) -> result<unit> {
+    if state.pending != b"" { return err("incomplete UTF-8 at end of tokens"); }
+    ok(())
+}
+
+// Count every adjacent pair inside each sample, including overlaps. A tie
+// goes to the lower pair of IDs regardless of sample or map iteration order.
+// Each replacement pass consumes nonoverlapping matches from the left.
+fn train(list<bytes> samples, int limit, int min_count) -> result<Vocabulary> {
+    if limit < 256 || limit > MAX_IDS || min_count == 0 { return err("invalid tokenizer limits"); }
+    if list_len(samples) > MAX_IDS { return err("too many training samples"); }
+    let mut data = list<list<int>>();
+    let mut count = 0;
+    for sample in samples {
+        let n = buf.len(sample);
+        if n > MAX_INPUT - count { return err("training data exceeds one MiB"); }
+        count += n;
+        if n > 1 { push(data, [for i in 0..n { sample[i] }]); }
+    }
+    let mut rules = list<(int,int)>();
+    let mut lengths = [for _ in 0..256 { 1 }];
+    let mut budget = 67108864;
+    while list_len(lengths) < limit && list_len(data) > 0 {
+        let mut counts = map<int,int>();
+        let mut best = 0;
+        let mut peak = 0;
+        for row in data {
+            if list_len(row) > budget { return err("training work limit exceeded"); }
+            budget -= list_len(row);
+            for i in 1..list_len(row) {
+                let a = row[i-1];
+                let b = row[i];
+                if lengths[a] + lengths[b] > MAX_PIECE { continue; }
+                let key = _pair(a,b);
+                let n = option_unwrap_or(map_get(counts,key),0) + 1;
+                put(counts,key,n);
+                if n > peak || (n == peak && key < best) {
+                    peak = n;
+                    best = key;
+                }
+            }
+        }
+        if peak < min_count { break; }
+        let id = list_len(lengths);
+        let left = best >> 16;
+        let right = best & 65535;
+        push(rules, (left,right));
+        push(lengths, lengths[left] + lengths[right]);
+        let mut next = list<list<int>>();
+        for row in data {
+            let mut out = list<int>();
+            let mut i = 0;
+            while i < list_len(row) {
+                if i+1 < list_len(row) && row[i] == left && row[i+1] == right {
+                    push(out, id);
+                    i += 2;
+                } else {
+                    push(out, row[i]);
+                    i += 1;
+                }
+            }
+            if list_len(out) > 1 { push(next,out); }
+        }
+        data = next;
+    }
+    vocabulary(rules)
+}

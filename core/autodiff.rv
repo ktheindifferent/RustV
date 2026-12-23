@@ -9,7 +9,7 @@ use std text;
 copy enum _Op {
     Input, Add, Subtract, Multiply, Divide, Matmul, Relu, Sigmoid, Tanh, Exp, Log, Sqrt,
     Detach, Reshape, Permute, Gather, Concat, Sum, Mean, Softmax, LogSoftmax, LayerNorm,
-    Convolution, Pool, Attention, Dropout, CrossEntropy, Squared
+    Convolution, Pool, Attention, Dropout, CrossEntropy, Squared, Embedding, Sparse
 }
 
 eq struct _Node(text name, _Op op, list<text> sources, list<int> args, f64 scalar, int index);
@@ -173,6 +173,14 @@ fn dropout(Graph plan, text name, text input, f64 probability) -> result<Graph> 
     _add(plan, name, _Op::Dropout, [input], list<int>(), probability)
 }
 
+fn embedding(Graph plan, text name, text table, text ids) -> result<Graph> {
+    _add(plan, name, _Op::Embedding, [table, ids], list<int>(), 0f64)
+}
+
+fn sparse_cross_entropy(Graph plan, text name, text logits, text labels) -> result<Graph> {
+    _add(plan, name, _Op::Sparse, [logits, labels], list<int>(), 0f64)
+}
+
 fn cross_entropy(Graph plan, text name, text logits, text targets) -> result<Graph> {
     _add(plan, name, _Op::CrossEntropy, [logits, targets], list<int>(), 0f64)
 }
@@ -269,6 +277,8 @@ fn _apply(_Node step, list<tensor.Tensor> args, option<int> seed) -> result<tens
             tensor.reshape(x, dims)
         }
         _Op::Permute { tensor.permute(x, opts) }
+        _Op::Embedding { tensor.embedding(x, args[1]) }
+        _Op::Sparse { tensor.sparse_cross_entropy(x, args[1]) }
         _Op::Gather { tensor.gather(x, opts[0], opts[1..]) }
         _Op::Concat { tensor.concat(args, opts[0]) }
         _Op::Sum { tensor.sum(x, opts[0]) }
@@ -358,6 +368,9 @@ fn backward(Trace trace, tensor.Tensor upstream) -> result<Gradients> {
         let parts = _pull(node, inputs, value(trace, node.name)?, grad, trace.seed)?;
         // A source can occur on multiple edges, including both operands.
         for j, name in node.sources {
+            // The second operand is discrete. Do not traverse it even if
+            // its producer has a singular derivative at this exact value.
+            if j == 1 && (node.op == _Op::Embedding || node.op == _Op::Sparse) { continue; }
             if let some(prior) = map_get(slopes, name) {
                 put(slopes, name, tensor.add(prior, parts[j])?);
             } else {

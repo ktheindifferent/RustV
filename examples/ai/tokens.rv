@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build a reusable byte-pair vocabulary and write a flat sequence of
+// little-endian 16-bit token IDs. Keep the vocabulary with each dataset.
+use std tokenizer as tok;
+use std bytes as buf;
+use std fs;
+use std io;
+
+fn separate(path file, path output) -> result<unit> {
+    if fs.exists(output)? && fs.os_equal(fs.canonical(file)?,fs.canonical(output)?) {
+        return err("input and output must be different files");
+    }
+    ok(())
+}
+
+fn save(path output, bytes data) -> result<unit> {
+    let writer = io.stage(output)?;
+    io.write(writer,data)?;
+    io.commit(writer)
+}
+
+fn pack(tok.Vocabulary vocab, bytes raw) -> result<bytes> {
+    let mut octets = list<int>();
+    for id in tok.encode(vocab,raw)? {
+        push(octets,id & 255);
+        push(octets,id >> 8);
+    }
+    option_ok_or(buf.from_octets(octets),"invalid byte sequence")
+}
+
+fn unpack(tok.Vocabulary vocab, bytes raw) -> result<bytes> {
+    if buf.len(raw)%2 != 0 { return err("incomplete 16-bit token ID"); }
+    let ids = [for i in 0..buf.len(raw)/2 { raw[i*2] | (raw[i*2+1] << 8) }];
+    tok.decode(vocab,ids)
+}
+
+fn main() -> result<unit> {
+    let argv = args();
+    let usage = "tokens train LIMIT INPUT VOCAB | tokens encode VOCAB INPUT IDS | tokens decode VOCAB IDS OUTPUT";
+    if list_len(argv) != 4 { return err(usage); }
+    let action = path_text(argv[0])?;
+    let input = argv[2];
+    let output = argv[3];
+    if action == "train" {
+        let limit = parse_int(path_text(argv[1])?)?;
+        let source = fs.read_regular_bounded(input,1048576)?;
+        separate(input,output)?;
+        let vocab = tok.train([source],limit,2)?;
+        save(output,tok.write(vocab))?;
+        return io.write_line(f"{tok.size(vocab)} tokens");
+    }
+    if action != "encode" && action != "decode" { return err(usage); }
+    let vocab = tok.read(fs.read_regular_bounded(argv[1],262144)?)?;
+    let raw = fs.read_regular_bounded(input,if action == "encode" { 1048576 } else { 2097152 })?;
+    separate(argv[1],output)?;
+    separate(input,output)?;
+    let data = if action == "encode" { pack(vocab,raw)? } else { unpack(vocab,raw)? };
+    save(output,data)
+}
+
+fn test_token_files() -> result<unit> {
+    let v = tok.vocabulary([(255,0),(256,3)])?;
+    let raw = option_ok_or(buf.from_octets([255,0,3,255,0,255]),"raw")?;
+    let encoded = pack(v,raw)?;
+    let expected = option_ok_or(buf.from_octets([1,1,0,1,255,0]),"ids")?;
+    if encoded != expected || unpack(v,encoded)? != raw || unpack(v,b"")? != b"" {
+        return err("token file round trip");
+    }
+    if is_ok(unpack(v,b"x")) || is_ok(unpack(v,b"xx")) { return err("invalid token file"); }
+    ok(())
+}

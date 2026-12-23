@@ -6,6 +6,8 @@ Read the [getting started guide](getting-started.md), [design principles](princi
 
 [Build a local CSV dashboard](web-forms.md) with file uploads, charts and a resumable event feed.
 
+[Build text models](text-models.md) with byte pair tokenization, trainable embeddings and ranked sampling.
+
 [Train an image classifier](learning.md) and draw on a pad that runs the model in Lantern.
 
 The [kernel guide](kernels.md) builds a freestanding x86-64 UEFI program and boots it in QEMU.

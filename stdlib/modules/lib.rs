@@ -53,6 +53,7 @@ pub mod uuid;
 pub mod math;
 pub mod matrix;
 pub mod fat;
+pub mod tokenizer;
 pub mod packed;
 pub mod sensors;
 pub mod datagrid;

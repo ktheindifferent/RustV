@@ -258,6 +258,40 @@ Compute log probabilities directly on an axis. This avoids taking the logarithm 
 
 Take **raw scores** and target probabilities of the same shape with at least two classes on the last axis. Each target row must sum to one within `1e-8`. Return the average negative log likelihood over rows as a scalar. A one-hot vector selects one class. Soft targets can distribute the label across classes.
 
+## Train on token IDs
+
+A learned table maps each input ID to a row of class scores. A [tokenizer](tokenizer.md) can supply the IDs. The same graph accepts different sequences.
+
+```rustv playground
+use std tensor as t;
+use std autodiff as ad;
+
+fn main() -> result<unit> {
+    let mut g = ad.graph(["table","ids","labels"])?;
+    g = ad.embedding(g,"scores","table","ids")?;
+    g = ad.sparse_cross_entropy(g,"loss","scores","labels")?;
+    let pass = ad.run(g,map["table" => t.filled([3,2],0f64)?,
+        "ids" => t.indices([2],[1,1])?,
+        "labels" => t.indices([2],[0,0])?],"loss")?;
+    let gradients = ad.gradients(pass)?;
+    let change = t.data(ad.gradient(gradients,"table")?);
+    print(f"row 1   {change[2]:.1} {change[3]:.1}");
+    ok(())
+}
+```
+
+```text
+row 1   -0.5 0.5
+```
+
+### `autodiff.embedding`
+
+Add a [row lookup](tensor.md#use-class-ids) with the table and ID tensor as named inputs. Backpropagation adds every occurrence to the corresponding table row. An unused row receives zeros. The ID edge carries no derivative.
+
+### `autodiff.sparse_cross_entropy`
+
+Add a scalar mean loss from raw class scores and a tensor of class indices. The scores receive the softmax probabilities minus one at the selected class, scaled by the incoming derivative and divided by the row count. The label edge carries no derivative. Use `autodiff.cross_entropy` for distributions.
+
 ## Attend to earlier tokens
 
 Equal keys give equal attention weights to all visible tokens. With a causal mask the first result only sees the first token. The second averages both. A training pass can randomly omit features and reproduce that choice with the same seed.

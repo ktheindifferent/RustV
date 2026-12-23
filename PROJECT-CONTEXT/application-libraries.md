@@ -18,6 +18,12 @@ Run `make compiler build/rustv2`, `python3 tools/contracts.py stdlib.tensor stdl
 
 Run `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors` for central differences, masked attention, deterministic replay, optimizer restart, malformed files and conversion edges. [Ink Lab](../docs/learning.md) uses the same RustV graph for training and interactive inference. Regenerate the original `examples/ai/ink.safetensors` with the guide’s trainer and verify the two `ink_test.rv` cases. Its JSON replay exercises the sample buttons, drawing and undo.
 
+## Tokenization and indexed losses
+
+`core/tokenizer.rv` orders candidate pairs by rule ID and byte offset. Existing entries in the heap can become stale after another merge. Check both current neighbors before applying a candidate. Raw ID files from [the converter](../examples/ai/tokens.rv) carry no vocabulary ID, so keep them with the exact vocabulary. The stream decoder validates incomplete UTF-8 prefixes before saving them.
+
+`core/tensor.rv` stores exact indices in ordinary dense tensors. The top-k heap keeps the weakest selected class at its root and resolves equal scores by lower index. In `core/autodiff.rv` and `core/autodiff_ops.rv`, embedding and sparse loss skip their discrete input edge during backpropagation. Passing a zero into a singular derivative would still allow a spurious failure. Run `python3 tools/contracts.py stdlib.tokenizer stdlib.tensor stdlib.autodiff --stage 2 --cases 256` to compare with sequential rule application, independent rankings, a dense loss and numerical derivatives.
+
 ## Weighted navigation
 
 `core/navigation.rv` indexes a heap by cell so a better route can move an existing entry up. A* and multi-goal fields search backwards. Charge the cost of the cell the actor enters on the forward journey. The forward budget search charges its neighbor instead. Sight lines compare rational crossing times and test both side cells at a corner. Clearance is a horizontal and vertical pass over the wall mask, including the exterior.

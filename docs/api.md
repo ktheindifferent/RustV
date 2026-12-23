@@ -120,6 +120,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`seq` · Transform lists in order](api/seq.md)
 - [`task` · Coordinate concurrent work](api/task.md)
 - [`tensor` · Compute with tensors](api/tensor.md)
+- [`tokenizer` · Tokenize bytes and text](api/tokenizer.md)
 - [`test` · Check a RustV program](api/test.md)
 - [`time` · Measure intervals and format timestamps](api/time.md)
 - [`tween` · Animate a value or sample a curve](api/tween.md)

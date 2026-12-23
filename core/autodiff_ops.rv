@@ -359,6 +359,33 @@ fn _objective(_Op op, tensor.Tensor x, tensor.Tensor y, tensor.Tensor upstream) 
     ok([tensor.create(dims, dx)?, tensor.create(dims, dy)?])
 }
 
+// The forward pass checked the shape and bounds of every index. Duplicate
+// IDs route independent contributions back to the same row of the table.
+fn _embedding(tensor.Tensor table, tensor.Tensor ids, tensor.Tensor upstream) -> result<tensor.Tensor> {
+    let dims = tensor.shape(table);
+    let width = dims[1];
+    let grad = tensor.data(upstream);
+    let mut out = _zeros(tensor.size(table));
+    for row, value in tensor.data(ids) {
+        let index = option_ok_or(math.integer(value), "invalid embedding index")?;
+        for j in 0..width { out[index * width + j] += grad[row * width + j]; }
+    }
+    tensor.create(dims, out)
+}
+
+fn _sparse(tensor.Tensor logits, tensor.Tensor labels, tensor.Tensor upstream) -> result<tensor.Tensor> {
+    let dims = tensor.shape(logits);
+    let last = list_len(dims) - 1;
+    let factor = tensor.data(upstream)[0] / math.real(tensor.size(labels));
+    let mut dx = tensor.data(tensor.softmax(logits, last)?);
+    for row, value in tensor.data(labels) {
+        let index = option_ok_or(math.integer(value), "invalid class index")?;
+        dx[row * dims[last] + index] -= 1f64;
+    }
+    for i in 0..list_len(dx) { dx[i] *= factor; }
+    tensor.create(dims, dx)
+}
+
 fn _pull(_Node node, list<tensor.Tensor> args, tensor.Tensor out,
     tensor.Tensor upstream, option<int> seed) -> result<list<tensor.Tensor>> {
     let x = args[0];
@@ -374,6 +401,8 @@ fn _pull(_Node node, list<tensor.Tensor> args, tensor.Tensor out,
         for i, axis in opts { order[axis] = i; }
         return ok([tensor.permute(upstream, order)?]);
     }
+    if op == _Op::Embedding { return ok([_embedding(x, args[1], upstream)?]); }
+    if op == _Op::Sparse { return ok([_sparse(x, args[1], upstream)?]); }
     if op == _Op::Gather { return ok([_gather(tensor.shape(x), opts, upstream)?]); }
     if op == _Op::Concat {
         let mut start = 0;

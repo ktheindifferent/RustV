@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std tokenizer as tok;
+use std encoding;
+use std bytes as buf;
+
+fn test_tokenizer_training() -> result<unit> {
+    // The overlapping aa pair counts four times, then consumes two pairs.
+    let a = tok.train([b"aaaaa",b"ab",b"ab"],258,2)?;
+    if tok.merges(a) != [(97,97),(97,98)] || tok.encode(a,b"aaaaab")? != [256,256,257] {
+        return err("overlapping pairs");
+    }
+    let b = tok.train([b"ab",b"ab",b"aaaaa"],258,2)?;
+    if b != a { return err("sample order"); }
+    let ties = tok.train([b"bc",b"ab",b"bc",b"ab"],257,2)?;
+    if tok.merges(ties) != [(97,98)] { return err("pair tie order"); }
+    let separate = tok.train([b"a",b"b",b"a",b"b"],1024,1)?;
+    if tok.size(separate) != 256 { return err("joined training examples"); }
+    let empty = tok.train(list<bytes>(),256,1)?;
+    if empty != separate || tok.decode_text(empty,list<int>())? != "" ||
+        tok.encode(empty,b"")? != list<int>() || tok.spans(empty,b"")? != list<tok.Token>() {
+        return err("empty byte vocabulary");
+    }
+    if is_ok(tok.train([b"a"],MAX_INT,1)) || is_ok(tok.train([b"a"],255,1)) ||
+        is_ok(tok.train([b"aa"],258,0)) { return err("training limits"); }
+    let ab = tok.vocabulary([(97,98),(98,99),(256,99),(258,258)])?;
+    let s = tok.spans(ab,b"abcabcab")?;
+    if list_len(s) != 2 || s[0].start != 0 || s[0].end != 6 || s[0].id != 259 ||
+        s[1].id != 256 || s[1].start != 6 || s[1].end != 8 || tok.piece(ab,259) != some(b"abcabc") {
+        return err("rank priority or offset");
+    }
+    ok(())
+}
+
+fn test_tokenizer_dictionary() -> result<unit> {
+    let v = tok.vocabulary([(0,255),(256,0)])?;
+    let saved = tok.write(v);
+    if buf.len(saved) != 24 || encoding.read_uint_le(saved,16,4) != some(255) ||
+        encoding.read_uint_le(saved,20,4) != some(0x01000000) || tok.read(saved)? != v {
+        return err("vocabulary byte order");
+    }
+    for end in 0..buf.len(saved) {
+        if is_ok(tok.read(saved[..end])) { return err("truncated merge file"); }
+    }
+    let mut bad = saved;
+    bad[7] = 0;
+    if is_ok(tok.read(bad)) || is_ok(tok.read(buf.concat(saved,b"x"))) ||
+        is_ok(tok.read(buf.concat(saved[..8],encoding.u64_le(MAX_INT)))) {
+        return err("invalid vocabulary header");
+    }
+    bad = saved;
+    bad[17] = 1;
+    if is_ok(tok.read(bad)) || is_ok(tok.vocabulary([(0,0),(0,0)])) ||
+        is_ok(tok.vocabulary([(0,1),(1,2),(256,2),(0,257)])) ||
+        is_ok(tok.vocabulary([(0,MAX_INT)])) || is_ok(tok.vocabulary([(256,0)])) {
+        return err("cycle, forward reference or duplicate piece");
+    }
+    if tok.piece(v,MAX_INT) != none() || is_ok(tok.decode(v,[258])) ||
+        is_ok(tok.decode(v,[MAX_INT])) || is_ok(tok.decode_text(v,[255])) {
+        return err("invalid ID or encoding");
+    }
+    let mut pairs = [(0,0)];
+    for i in 0..11 { push(pairs,(256+i,256+i)); }
+    let full = tok.vocabulary(pairs)?;
+    let part = option_ok_or(tok.piece(full,267),"missing long piece")?;
+    if buf.len(part) != 4096 || tok.encode(full,part)? != [267] { return err("largest piece"); }
+    push(pairs,(267,0));
+    if is_ok(tok.vocabulary(pairs)) || is_ok(tok.decode(full,[for _ in 0..4097 { 267 }])) {
+        return err("oversized piece or decode");
+    }
+    ok(())
+}
+
+fn test_tokenizer_streams() -> result<unit> {
+    let vocab = tok.vocabulary([(0xf0,0x9f),(0x8c,0xb1),(0xc3,0xa9)])?;
+    let (first,a) = tok.feed(vocab,tok.decoder(),[65,256])?;
+    let (second,b) = tok.feed(vocab,first,list<int>())?;
+    let (third,c) = tok.feed(vocab,second,[257,258,0xe9])?;
+    let (last,d) = tok.feed(vocab,third,[0x9b,0xaa])?;
+    tok.finish(last)?;
+    if a != "A" || b != "" || c != "🌱é" || d != "雪" || is_ok(tok.finish(first)) ||
+        is_ok(tok.finish(third)) || is_ok(tok.feed(vocab,first,[32])) {
+        return err("split multibyte character");
+    }
+    for invalid in [[128],[192],[193],[224,159],[237,160],[240,143],[244,144],
+        [245],[255],[65,128,194],[237,160,128],[224,160,0],[0xc2,0x80,128]] {
+        if is_ok(tok.feed(vocab,tok.decoder(),invalid)) { return err("impossible UTF-8 prefix"); }
+    }
+    // A failed feed leaves the supplied prefix usable.
+    let (end,tail) = tok.feed(vocab,first,[257])?;
+    if tail != "🌱" { return err("recovering a decoder"); }
+    tok.finish(end)
+}
+
+// Deliberately slow encoder. Replay every learned rule over the entire
+// sequence, independently of the production heap and source links.
+fn tok_reference(tok.Vocabulary model, bytes sample) -> list<int> {
+    let mut ids = [for i in 0..buf.len(sample) { sample[i] }];
+    for rank, pair in tok.merges(model) {
+        let mut out = list<int>();
+        let mut i = 0;
+        while i < list_len(ids) {
+            if i+1 < list_len(ids) && (ids[i],ids[i+1]) == pair {
+                push(out, 256+rank);
+                i += 2;
+            } else {
+                push(out, ids[i]);
+                i += 1;
+            }
+        }
+        ids = out;
+    }
+    ids
+}
+
+fn test_tokenizer_ranked_merges() -> result<unit> {
+    trials(|value| {
+        let width = 1 + value%9;
+        let raw = option_ok_or(buf.from_octets([for i in 0..value%81 {
+            draw(value,i) % width
+        }]),"raw")?;
+        let noise = sample_bytes(value, value%51);
+        let model = tok.train([raw,noise,raw],256 + draw(value,90)%41,2)?;
+        let bytes_in = buf.join([raw,noise,raw,noise],b"");
+        let reference = tok_reference(model,bytes_in);
+        let saved = tok.read(tok.write(model))?;
+        let ids = tok.encode(saved,bytes_in)?;
+        if ids != reference || tok.decode(model,ids)? != bytes_in { return err("wrong ranked encoding"); }
+        let mut start = 0;
+        for i, span in tok.spans(model,bytes_in)? {
+            if span.start != start || span.end <= start || span.end > buf.len(bytes_in) ||
+                ids[i] != span.id || tok.piece(model,span.id) != some(bytes_in[start..span.end]) {
+                return err("token offsets");
+            }
+            start = span.end;
+        }
+        if start != buf.len(bytes_in) { return err("short byte extent"); }
+        ok(())
+    })
+}
+
+fn test_tokenizer_utf8_splits() -> result<unit> {
+    trials(|value| {
+        let s = sample_text(value);
+        let raw = encoding.bytes(s);
+        let model = tok.train([raw],256 + value % 12,1)?;
+        let ids = tok.encode_text(model,s)?;
+        if tok.decode_text(model,ids)? != s { return err("token round trip"); }
+        let mut decoder = tok.decoder();
+        let mut combined = "";
+        for id in ids {
+            let (next,chunk) = tok.feed(model,decoder,[id])?;
+            decoder = next;
+            text_append(combined,chunk);
+        }
+        tok.finish(decoder)?;
+        if combined != s { return err("UTF-8 split"); }
+        ok(())
+    })
+}

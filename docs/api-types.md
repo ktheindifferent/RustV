@@ -826,6 +826,18 @@ A directory entry. Offset and size count payload bytes. Count measures elements.
 
 A checked directory, text metadata and the original file bytes. Use `safetensors.parse` and then `safetensors.read` or `safetensors.read_slice`.
 
+### `tokenizer.Vocabulary`
+
+A [byte pair vocabulary](api/tokenizer.md) with 256 single-byte pieces and ordered merge rules. Use `tokenizer.size` for the number of token IDs and `tokenizer.piece` for one token’s bytes.
+
+### `tokenizer.Token`
+
+A span returned by `tokenizer.spans`. Read the token number `int id`, inclusive byte offset `int start` and exclusive byte offset `int end`. A token boundary can be inside a UTF-8 character.
+
+### `tokenizer.Decoder`
+
+The incomplete UTF-8 prefix from `tokenizer.feed`. Keep this state until all IDs arrive, then check `tokenizer.finish`.
+
 ### `tensor.Tensor`
 
 A [dense array](api/tensor.md) with a private shape and finite double-precision values. Use `tensor.shape` and `tensor.data` for snapshots. Index it with one unsigned integer per axis.

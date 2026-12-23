@@ -699,3 +699,157 @@ fn attention(Tensor query, Tensor key, Tensor value, bool causal) -> result<Tens
     }
     _checked(dims, out)
 }
+
+// Integer class labels and token identifiers live in ordinary tensors so
+// callers can change a batch without rebuilding the graph.
+fn indices(list<int> dims, list<int> ids) -> result<Tensor> {
+    if _size(dims)? != list_len(ids) { return err("index shape does not match data"); }
+    let mut values = list<f64>();
+    for id in ids {
+        let value = math.real(id);
+        if math.integer(value) != some(id) { return err("index would lose precision"); }
+        push(values, value);
+    }
+    ok(Tensor(dims, values))
+}
+
+fn _class(f64 value, int width) -> result<int> {
+    let some(index) = math.integer(value) else { return err("expected a nonnegative integer class"); };
+    if index >= width { return err("class outside vocabulary"); }
+    ok(index)
+}
+
+fn embedding(Tensor table, Tensor ids) -> result<Tensor> {
+    if rank(table) != 2 { return err("embedding table must have two axes"); }
+    let mut dims = ids.dims;
+    let columns = table.dims[1];
+    push(dims, columns);
+    let _ = _size(dims)?;
+    let mut values = list<f64>();
+    for value in ids.values {
+        let start = _class(value, table.dims[0])? * columns;
+        list_extend(values, table.values[start..start + columns]);
+    }
+    ok(Tensor(dims, values))
+}
+
+// Only the target log probability is needed. Avoid materializing a dense
+// target or an equally large matrix of log probabilities.
+fn sparse_cross_entropy(Tensor logits, Tensor labels) -> result<Tensor> {
+    let some(width) = list_last(logits.dims) else { return err("missing classes"); };
+    if width < 2 { return err("at least two classes are required"); }
+    if logits.dims[..rank(logits) - 1] != labels.dims { return err("class label shape mismatch"); }
+    let rows = math.real(size(labels));
+    let mut total = 0f64;
+    for row, value in labels.values {
+        let start = row * width;
+        let id = _class(value, width)?;
+        let mut high = logits.values[start];
+        for j in 1..width { high = math.max64(high, logits.values[start + j]); }
+        let mut sum = 0f64;
+        for j in 0..width { sum += math.exp64(logits.values[start + j] - high); }
+        let target = logits.values[start + id];
+        let gap = high - target;
+        let contribution = if math.finite64(gap) { gap / rows } else { high / rows - target / rows };
+        total += contribution + math.ln64(sum) / rows;
+    }
+    filled(list<int>(), total)
+}
+
+// Keep the worst selected class at the root. A lower class number breaks
+// ties, including +0.0 and -0.0. Drain the heap back to front for a stable
+// descending order without sorting every class of a large vocabulary.
+fn _worse(f64 a, int i, f64 b, int j) -> bool {
+    a < b || (a == b && i > j)
+}
+
+fn _top(list<f64> values, int start, int width, int k) -> list<int> {
+    let mut heap = list<int>();
+    for i in 0..k {
+        push(heap, i);
+        let mut pos = i;
+        while pos != 0 {
+            let parent = (pos - 1) / 2;
+            let j = heap[parent];
+            if !_worse(values[start+i], i, values[start+j], j) { break; }
+            list_swap(heap, pos, parent);
+            pos = parent;
+        }
+    }
+    let mut length = k;
+    for i in k..width + k - 1 {
+        if i < width {
+            let root = heap[0];
+            if !_worse(values[start+root], root, values[start+i], i) { continue; }
+            heap[0] = i;
+        } else {
+            length -= 1;
+            list_swap(heap, 0, length);
+        }
+        let mut pos = 0;
+        while pos * 2 + 1 < length {
+            let mut child = pos * 2 + 1;
+            if child + 1 < length {
+                let a = heap[child + 1];
+                let b = heap[child];
+                if _worse(values[start+a], a, values[start+b], b) { child += 1; }
+            }
+            let a = heap[child];
+            let b = heap[pos];
+            if !_worse(values[start+a], a, values[start+b], b) { break; }
+            list_swap(heap, pos, child);
+            pos = child;
+        }
+    }
+    heap
+}
+
+fn top_k(Tensor x, int k) -> result<list<int>> {
+    let some(width) = list_last(x.dims) else { return err("missing classes"); };
+    if k == 0 || k > width { return err("invalid class count"); }
+    let mut out = list<int>();
+    for row in 0..size(x) / width {
+        list_extend(out, _top(x.values, row * width, width, k));
+    }
+    ok(out)
+}
+
+// Draw one class per row from a temperature-scaled top-k distribution.
+// Apply nucleus truncation after the top-k cut. Supplying the uniforms
+// explicitly lets callers replay generation without a hidden RNG state.
+fn sample(Tensor logits, int k, f64 p, f64 temperature, list<f64> draws) -> result<list<int>> {
+    let some(width) = list_last(logits.dims) else { return err("missing classes"); };
+    if k == 0 || k > width { return err("invalid class count"); }
+    if !math.finite64(p) || p <= 0f64 || p > 1f64 { return err("expected 0 < p <= 1"); }
+    if !math.finite64(temperature) || temperature < 0f64 { return err("invalid temperature"); }
+    if list_len(draws) != size(logits) / width { return err("expected one draw per row"); }
+    let mut out = list<int>();
+    for row, draw in draws {
+        if !math.finite64(draw) || draw < 0f64 || draw >= 1f64 { return err("expected 0 <= draw < 1"); }
+        let start = row * width;
+        let n = if temperature == 0f64 { 1 } else { k };
+        let ids = _top(logits.values, start, width, n);
+        if n == 1 {
+            push(out, ids[0]);
+            continue;
+        }
+        let high = logits.values[start + ids[0]];
+        let mut sum = 0f64;
+        let mut cdf = list<f64>();
+        for id in ids {
+            let v = logits.values[start + id];
+            let delta = v - high;
+            let exponent = if math.finite64(delta) { delta / temperature }
+                else { v / temperature - high / temperature };
+            sum += math.exp64(exponent);
+            push(cdf, sum);
+        }
+        let mut last = 0;
+        while last + 1 < n && cdf[last] < p * sum { last += 1; }
+        let point = draw * cdf[last];
+        let mut pos = 0;
+        while pos < last && cdf[pos] <= point { pos += 1; }
+        push(out, ids[pos]);
+    }
+    ok(out)
+}

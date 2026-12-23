@@ -220,6 +220,72 @@ Take the largest value along the chosen axis and remove that axis.
 
 Return the first index of the largest value along the chosen axis. The integer list follows row-major order of the remaining axes.
 
+## Use class IDs
+
+Make a tensor of [token IDs](tokenizer.md) or class labels. Carrying IDs in the input lets one trained graph work on different sentences and different batch sizes.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let table = t.from_rows([[2f64,0f64],[0f64,2f64]])?;
+    let ids = t.indices([2,2],[0,1,1,0])?;
+    let scores = t.embedding(table,ids)?;
+    let shape = t.shape(scores);
+    let loss = t.sparse_cross_entropy(scores,ids)?;
+    print(f"{shape[0]} by {shape[1]} by {shape[2]}");
+    print(f"mean loss {t.data(loss)[0]:.4}");
+    ok(())
+}
+```
+
+```text
+2 by 2 by 2
+mean loss 0.1269
+```
+
+### `tensor.indices`
+
+Convert unsigned IDs to an ordinary tensor with the given shape. Fail if an integer would change when stored as `f64`.
+
+### `tensor.embedding`
+
+Look up rows in a `[vocabulary, width]` table. Append the width to the ID shape. A scalar ID selects one vector and a `[batch, steps]` input produces `[batch, steps, width]`. Every ID must be a nonnegative whole number below the vocabulary size.
+
+### `tensor.sparse_cross_entropy`
+
+Given scores ending in a class dimension of at least two, supply one class ID per row. The label shape equals the score shape without its last dimension. The result is the scalar mean negative log probability, in natural logarithms. Pass raw scores. An invalid class, shape mismatch or nonfinite result fails.
+
+## Rank and sample classes
+
+The same set of scores can give a greedy prediction or a reproducible draw from the most likely classes.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let scores = t.from_rows([[1f64,1f64,0f64],[0f64,2f64,4f64]])?;
+    let best = t.top_k(scores,2)?;
+    let draw = t.sample(scores,2,1f64,1f64,[0.6f64,0.1f64])?;
+    print(f"first two {best[0]} {best[1]}");
+    print(f"draws {draw[0]} {draw[1]}");
+    ok(())
+}
+```
+
+```text
+first two 0 1
+draws 1 2
+```
+
+### `tensor.top_k`
+
+Return the top `k` class indices of each final-axis row in descending score order. Lower indices win ties. Results are flat in row order. Use a count between one and the final dimension, inclusive. Selection keeps at most `k` candidates per row.
+
+### `tensor.sample`
+
+Return one index per row. Supply `k`, a cumulative probability `0 < p <= 1`, a nonnegative temperature and one uniform draw in `[0,1)` per row. All numbers must be finite. Zero temperature selects the best class. At positive temperature the function keeps the top `k` scores, divides by temperature and normalizes. It retains the shortest ranked prefix whose probability reaches `p`, then samples that prefix in rank order. Pass the full class count and `p = 1` to sample the whole distribution. Use [seeded draws](random.md) to replay a run.
+
 ## Attend to previous tokens
 
 With equal scores the causal mask produces a running mean. Set `causal` to `false` for access to every key, including when the query and key lengths differ.
