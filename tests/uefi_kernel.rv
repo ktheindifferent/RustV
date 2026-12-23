@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise the raw boot record independently of any accessor helpers.
+use native;
+
+fn check_map(native.View boot) -> int {
+    let base = native.u64(boot, 48);
+    let length = native.u64(boot, 56);
+    let stride = native.u64(boot, 64);
+    if base + length != native.length(boot) || stride < 40 || length % stride != 0 {
+        return 4;
+    }
+    let mut available = 0;
+    for i in 0..length / stride {
+        let at = base + i * stride;
+        if native.u32(boot, at) == 7 { available += native.u64(boot, at + 24); }
+    }
+    if available < 128 { return 5; }
+    return 0;
+}
+
+export fn kernel(native.Buffer fb, native.View boot, native.Buffer work) -> int {
+    if native.u64(boot, 0) != native.u64(b"RUSTVOS1", 0) || native.u32(boot, 8) != 1 { return 1; }
+    if native.u64(boot, 88) == 0 || native.u64(boot, 96) < native.capacity(work) { return 2; }
+    if native.u64(boot, 104) % 4096 != 0 || native.u64(boot, 112) != native.capacity(work) { return 3; }
+    let error = check_map(boot);
+    if error != 0 { return error; }
+    if native.u64(boot, 120) == 0 || native.u64(boot, 152) == 0 { return 6; }
+    if native.u64(boot, 144) != 9 || native.u64(boot, native.u64(boot, 136)) != native.u64(b"boot test", 0) { return 7; }
+    if native.u8(native.view(work), native.capacity(work) - 1) != 0 { return 14; }
+    if !native.fill_u8(work, 0, native.capacity(work), 0xa4) { return 8; }
+    if !native.copy(work, 1, boot, 0, 9) || !native.copy(work, 2, native.view(work), 1, 9) ||
+        native.u64(native.view(work), 2) != native.u64(boot, 0) { return 9; }
+    if native.capacity(fb) != native.u64(boot, 24) { return 10; }
+    if native.capacity(fb) == 0 {
+        if native.u32(boot, 44) != 255 { return 11; }
+        return 24;
+    }
+    let width = native.u32(boot, 32);
+    let height = native.u32(boot, 36);
+    let stride = native.u32(boot, 40);
+    if stride < width || height * stride * 4 != native.capacity(fb) || native.u32(boot, 44) > 1 { return 12; }
+    for y in 0..height {
+        if !native.fill_u32(fb, y * stride * 4, width, 0x044028 + y * 4100) { return 13; }
+    }
+    return 23;
+}

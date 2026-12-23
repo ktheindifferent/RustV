@@ -1,0 +1,550 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Structural ELF and ar readers. All file offsets are byte offsets. Decode
+// a table only after checking its entire extent and entry stride.
+use std buffer as b;
+use std bytes as buf;
+use std encoding;
+use std math;
+use std text;
+
+const FILE_LIMIT = 134217728;
+const ENTRY_LIMIT = 262144;
+const NAME_LIMIT = 4096;
+
+eq struct Member(text name, bytes data);
+eq struct Part(text name, int flags, int alignment, bytes data, int zero_fill);
+copy struct Header(int bits, bool little, int abi, int kind, int machine, int entry, int flags);
+copy struct Segment(int kind, int flags, int offset, int address, int physical, int file_size,
+    int memory_size, int alignment);
+eq struct Section(text name, int kind, int flags, int address, int offset, int size,
+    int link, int info, int alignment, int stride);
+eq struct Object(private bytes data, private Header header, private list<Section> sections,
+    private list<Segment> segments);
+eq struct Symbol(text name, int binding, int kind, int visibility, int section, int value, int size);
+copy struct Relocation(int target, int offset, int symbol, int kind, option<i64> addend);
+eq struct Mapping(int address, int flags, bytes initialized, int zero_fill);
+eq struct Plan(int entry, int size, list<Mapping> mappings);
+
+fn _fits(int start, int count, int length) -> bool {
+    start <= length && count <= length - start
+}
+
+fn _valid_address(int start, int size, int bits) -> bool {
+    if bits == 32 { return _fits(start, size, 0x100000000); }
+    size == 0 || size - 1 <= ~start
+}
+
+fn _power(int alignment) -> bool {
+    alignment == 0 || (alignment & (alignment - 1)) == 0
+}
+
+fn _decimal(text word) -> result<int> {
+    if text.byte_len(word) == 0 || text.byte_len(word) > 10 { return err("invalid archive number"); }
+    let mut value = 0;
+    for c in text.codepoints(word) {
+        if c < 48 || c > 57 { return err("invalid decimal archive field"); }
+        value = value * 10 + (c - 48);
+    }
+    ok(value)
+}
+
+fn _name(bytes table, int at) -> result<text> {
+    if at >= buf.len(table) { return err("string offset outside table"); }
+    let mut end = at;
+    while end < buf.len(table) && end - at <= NAME_LIMIT {
+        if table[end] == 0 { return encoding.text(table[at..end]); }
+        end += 1;
+    }
+    err("unterminated or oversized ELF name")
+}
+
+fn _gnu_name(bytes names, int offset) -> result<text> {
+    if offset >= buf.len(names) || offset != 0 && names[offset - 1] != 10 {
+        return err("invalid long member name offset");
+    }
+    let mut end = offset;
+    while end < buf.len(names) && end - offset <= NAME_LIMIT {
+        if names[end] == 10 {
+            if end <= offset + 1 || names[end - 1] != 47 { break; }
+            return encoding.text(names[offset..end - 1]);
+        }
+        end += 1;
+    }
+    err("invalid long member name")
+}
+
+fn archive(bytes data) -> result<list<Member>> {
+    let length = buf.len(data);
+    if length > FILE_LIMIT || !buf.starts_with(data, b"!<arch>\n") {
+        return err("expected an ar archive up to 128 MiB");
+    }
+    let mut names = b"";
+    let mut items = list<Member>();
+    let mut at = 8;
+    let mut count = 0;
+    let mut strings = 0;
+    while at < length {
+        count += 1;
+        if count > 65536 || length - at < 60 ||
+            data[at + 58] != 96 || data[at + 59] != 10 {
+            return err("invalid archive member header or too many members");
+        }
+        let mut name = text.trim(encoding.text(data[at..at + 16])?);
+        let size = _decimal(text.trim(encoding.text(data[at + 48..at + 58])?))?;
+        let mut first = at + 60;
+        if size > length - first { return err("truncated archive member"); }
+        let end = first + size;
+        at = end;
+        if size % 2 == 1 {
+            if byte_at(data, at) != 10 { return err("missing archive alignment byte"); }
+            at += 1;
+        }
+        if name == "/" || name == "/SYM64/" { continue; }
+        if name == "//" {
+            if names != b"" { return err("duplicate archive name table"); }
+            names = data[first..end];
+            continue;
+        }
+        if let some(number) = text.strip_prefix(name, "#1/") {
+            let n = _decimal(number)?;
+            if n == 0 || n > NAME_LIMIT || n > size { return err("invalid inline member name"); }
+            let mut stop = first + n;
+            while stop > first && data[stop - 1] == 0 { stop -= 1; }
+            name = encoding.text(data[first..stop])?;
+            first += n;
+        } else if let some(number) = text.strip_prefix(name, "/") {
+            name = _gnu_name(names, _decimal(number)?)?;
+        } else {
+            name = option_unwrap_or(text.strip_suffix(name, "/"), name);
+        }
+        if name == "__.SYMDEF" || name == "__.SYMDEF SORTED" { continue; }
+        strings += text.byte_len(name);
+        if strings > 8388608 || name == "" || text_contains(name, "\0") {
+            return err("invalid or oversized archive names");
+        }
+        push(items, Member(name, data[first..end]));
+    }
+    ok(items)
+}
+
+struct _Reader(bytes data, bool little, int w);
+
+fn _read(_Reader source, int at, int n) -> int {
+    if source.little { option_unwrap_or(encoding.read_uint_le(source.data, at, n), 0) }
+    else { option_unwrap_or(encoding.read_uint_be(source.data, at, n), 0) }
+}
+
+fn _word(_Reader source, int at) -> int { _read(source, at, source.w) }
+
+fn _table(int length, int offset, int count, int stride, int expected) -> result<unit> {
+    if count == 0 { return ok(()); }
+    if count > 65535 || stride != expected || offset == 0 || !_fits(offset, count * stride, length) {
+        return err("invalid ELF table extent or entry size");
+    }
+    ok(())
+}
+
+fn _section(_Reader r, int at) -> Section {
+    let w = r.w;
+    Section("", _read(r, at + 4, 4), _word(r, at + 8), _word(r, at + 8 + w),
+        _word(r, at + 8 + 2*w), _word(r, at + 8 + 3*w),
+        _read(r, at + 8 + 4*w, 4), _read(r, at + 12 + 4*w, 4),
+        _word(r, at + 16 + 4*w), _word(r, at + 16 + 5*w))
+}
+
+fn _segment(_Reader r, int at) -> Segment {
+    let w = r.w;
+    let flags = _read(r, at + if w == 8 { 4 } else { 24 }, 4);
+    Segment(_read(r, at, 4), flags, _word(r, at + w), _word(r, at + 2*w),
+        _word(r, at + 3*w), _word(r, at + 4*w), _word(r, at + 5*w),
+        _word(r, at + 8 + 5*w))
+}
+
+fn parse(bytes data) -> result<Object> {
+    let n = buf.len(data);
+    if n < 52 || n > FILE_LIMIT || data[..4] != hex"7f454c46" || data[6] != 1 {
+        return err("invalid or oversized ELF file");
+    }
+    if (data[4] != 1 && data[4] != 2) || (data[5] != 1 && data[5] != 2) {
+        return err("unknown ELF class or byte order");
+    }
+    let w = 4 * data[4];
+    let r = _Reader(data, data[5] == 1, w);
+    let start = 28 + 3 * w;
+    if n < start + 12 || _read(r, 20, 4) != 1 || _read(r, start, 2) != start + 12 {
+        return err("invalid ELF header length or version");
+    }
+    let header = Header(w * 8, r.little, data[7], _read(r, 16, 2), _read(r, 18, 2),
+        _word(r, 24), _read(r, start - 4, 4));
+    let ph = _word(r, 24 + w);
+    let sh = _word(r, 24 + 2 * w);
+    let ps = _read(r, start + 2, 2);
+    let mut pn = _read(r, start + 4, 2);
+    let ss = _read(r, start + 6, 2);
+    let mut sn = _read(r, start + 8, 2);
+    let mut strings = _read(r, start + 10, 2);
+    if sh != 0 {
+        _table(n, sh, 1, ss, 16 + 6*w)?;
+        let zero = _section(r, sh);
+        if zero.kind != 0 { return err("missing null section"); }
+        if sn == 0 { sn = zero.size; }
+        if sn == 0 { return err("empty section table with a file offset"); }
+        if pn == 65535 { pn = zero.info; }
+        if strings == 65535 { strings = zero.link; }
+    } else if sn != 0 || strings != 0 || pn == 65535 {
+        return err("missing section table");
+    }
+    _table(n, sh, sn, ss, 16 + 6*w)?;
+    _table(n, ph, pn, ps, 8 + 6*w)?;
+    let mut names = b"";
+    if strings != 0 {
+        if strings >= sn { return err("invalid section name table index"); }
+        let table = _section(r, sh + strings * ss);
+        if table.kind != 3 || !_fits(table.offset, table.size, n) {
+            return err("invalid section name table");
+        }
+        names = data[table.offset..table.offset + table.size];
+    }
+    let mut sections = list<Section>();
+    let mut total = 0;
+    for i in 0..sn {
+        let at = sh + i * ss;
+        let mut s = _section(r, at);
+        let key = _read(r, at, 4);
+        if key != 0 { s.name = _name(names, key)?; }
+        total += text.byte_len(s.name);
+        if total > 8388608 { return err("section names exceed eight MiB"); }
+        if s.kind != 0 {
+            if !_power(s.alignment) || s.kind != 8 && !_fits(s.offset, s.size, n) ||
+                !_valid_address(s.address, s.size, header.bits) {
+                return err(f"invalid ELF section {i}");
+            }
+            if (s.kind == 2 || s.kind == 11 || s.kind == 4 || s.kind == 9) && s.link >= sn {
+                return err(f"invalid section link {i}");
+            }
+        }
+        push(sections, s);
+    }
+    let mut segments = list<Segment>();
+    for i in 0..pn {
+        let s = _segment(r, ph + i * ps);
+        if s.kind != 0 && (!_fits(s.offset, s.file_size, n) || !_power(s.alignment) ||
+            !_valid_address(s.address, s.memory_size, header.bits)) {
+            return err(f"invalid ELF segment {i}");
+        }
+        if s.kind == 1 && (s.file_size > s.memory_size ||
+            s.alignment > 1 && s.offset % s.alignment != s.address % s.alignment) {
+            return err(f"invalid load segment {i}");
+        }
+        push(segments, s);
+    }
+    ok(Object(data, header, sections, segments))
+}
+
+fn header(Object obj) -> Header { obj.header }
+fn sections(Object obj) -> list<Section> { obj.sections }
+fn segments(Object obj) -> list<Segment> { obj.segments }
+
+fn find(Object obj, text name) -> option<int> {
+    for i, s in obj.sections {
+        if s.name == name { return some(i); }
+    }
+    none()
+}
+
+fn contents(Object obj, int index) -> result<bytes> {
+    if index >= list_len(obj.sections) { return err("section index out of range"); }
+    let s = obj.sections[index];
+    if s.kind == 0 || s.kind == 8 { return ok(b""); }
+    ok(obj.data[s.offset..s.offset + s.size])
+}
+
+fn _count(Section table, int stride) -> result<int> {
+    if table.stride != stride || table.size % stride != 0 || table.size / stride > ENTRY_LIMIT {
+        return err("invalid or oversized ELF entry table");
+    }
+    ok(table.size / stride)
+}
+
+fn symbols(Object obj, int index) -> result<list<Symbol>> {
+    if index >= list_len(obj.sections) { return err("symbol table index out of range"); }
+    let table = obj.sections[index];
+    if table.kind != 2 && table.kind != 11 { return err("expected a symbol table"); }
+    let w = obj.header.bits / 8;
+    let n = _count(table, 8 + 2*w)?;
+    let names = contents(obj, table.link)?;
+    if obj.sections[table.link].kind != 3 || table.info > n {
+        return err("invalid symbol string table or local count");
+    }
+    let r = _Reader(obj.data, obj.header.little, w);
+    let mut out = list<Symbol>();
+    let mut total = 0;
+    for i in 0..n {
+        let at = table.offset + i * table.stride;
+        let label = _read(r, at, 4);
+        let name = if label == 0 { "" } else { _name(names, label)? };
+        total += text.byte_len(name);
+        if total > 16777216 { return err("symbol names exceed sixteen MiB"); }
+        let info = at + if w == 4 { 12 } else { 4 };
+        let section = _read(r, info + 2, 2);
+        if section == 65535 || section < 0xff00 && section >= list_len(obj.sections) {
+            return err(f"invalid or extended section index for symbol {i}");
+        }
+        push(out, Symbol(name, r.data[info] >> 4, r.data[info] & 15, r.data[info + 1] & 3,
+            section, _word(r, at + w), _word(r, at + 2*w)));
+    }
+    ok(out)
+}
+
+fn relocations(Object obj, int index) -> result<list<Relocation>> {
+    if index >= list_len(obj.sections) { return err("relocation table index out of range"); }
+    let table = obj.sections[index];
+    if table.kind != 4 && table.kind != 9 { return err("expected a REL or RELA table"); }
+    let w = obj.header.bits / 8;
+    let explicit = table.kind == 4;
+    let n = _count(table, if explicit { 3*w } else { 2*w })?;
+    let symtab = obj.sections[table.link];
+    if symtab.kind != 2 && symtab.kind != 11 || table.info >= list_len(obj.sections) {
+        return err("invalid relocation target or symbol table");
+    }
+    let count = _count(symtab, 8 + 2*w)?;
+    let r = _Reader(obj.data, obj.header.little, w);
+    let mut out = list<Relocation>();
+    for i in 0..n {
+        let at = table.offset + i * table.stride;
+        let location = _word(r, at);
+        let info = _word(r, at + w);
+        let symbol = if w == 4 { info >> 8 } else { info >> 32 };
+        let kind = if w == 4 { info & 255 } else { info & 0xffffffff };
+        if symbol >= count || obj.header.kind == 1 && kind != 0 &&
+            location >= obj.sections[table.info].size {
+            return err(f"invalid relocation index or offset at {i}");
+        }
+        let mut addend: option<i64> = none();
+        if explicit {
+            let raw = _word(r, at + 2*w);
+            let bits = if w == 4 && raw >= 0x80000000 { raw | 0xffffffff00000000 } else { raw };
+            addend = some(math.i64_from_bits(bits));
+        }
+        push(out, Relocation(table.info, location, symbol, kind, addend));
+    }
+    ok(out)
+}
+
+// Plan only static loads. Require disjoint ranges and an entry in an
+// executable, file-backed segment. Large zero-fill tails stay symbolic.
+fn plan(Object obj, int bias, int budget) -> result<Plan> {
+    let h = obj.header;
+    if h.kind != 2 && h.kind != 3 || h.kind == 2 && bias != 0 {
+        return err("expected an executable at its linked address or a position-independent image");
+    }
+    if bias > ~h.entry { return err("entry address overflow"); }
+    let start = bias + h.entry;
+    let mut maps = list<Mapping>();
+    let mut size = 0;
+    let mut entry = false;
+    let mut last = 0;
+    for s in sorted_by(obj.segments, |p| p.address) {
+        if s.kind == 2 || s.kind == 3 || s.kind == 7 {
+            return err("dynamic linking, interpreters and thread-local storage require a host loader");
+        }
+        if s.kind != 1 || s.memory_size == 0 { continue; }
+        if bias > ~s.address || s.memory_size > budget - size ||
+            s.alignment > 1 && bias % s.alignment != 0 {
+            return err("misaligned load bias, address overflow or load budget exceeded");
+        }
+        let address = bias + s.address;
+        if !_valid_address(address, s.memory_size, h.bits) || size > 0 && address <= last {
+            return err("overlapping or overflowing load segments");
+        }
+        if s.flags & 3 == 3 { return err("writable executable load segment"); }
+        if s.flags & 1 != 0 && address <= start && start - address < s.file_size {
+            entry = true;
+        }
+        last = address + (s.memory_size - 1);
+        size += s.memory_size;
+        let initialized = obj.data[s.offset..s.offset + s.file_size];
+        push(maps, Mapping(address, s.flags, initialized, s.memory_size - s.file_size));
+    }
+    if !entry { return err("entry outside executable file data"); }
+    ok(Plan(start, size, maps))
+}
+
+// A small ELF64 producer for assemblers and static images. Symbol and
+// section numbers start at 1. Reserve zero for the mandatory null records.
+fn _header64(int kind, int machine, bool little, int entry, int ph, int sh, int count,
+    int names) -> result<bytes> {
+    if machine == 0 || machine > 65535 { return err("invalid ELF machine"); }
+    let magic = if little { hex"7f454c46020101" } else { hex"7f454c46020201" };
+    b.build(64, 0, [
+        b.Patch(0, magic), b.uint(16, kind, 2, little)?, b.uint(18, machine, 2, little)?,
+        b.uint(20, 1, 4, little)?, b.uint(24, entry, 8, little)?,
+        b.uint(32, if ph == 0 { 0 } else { 64 }, 8, little)?, b.uint(40, sh, 8, little)?,
+        b.uint(52, 64, 2, little)?, b.uint(54, if ph == 0 { 0 } else { 56 }, 2, little)?,
+        b.uint(56, ph, 2, little)?, b.uint(58, if count == 0 { 0 } else { 64 }, 2, little)?,
+        b.uint(60, count, 2, little)?, b.uint(62, names, 2, little)?
+    ])
+}
+
+fn executable64(int machine, bool little, int entry, list<Mapping> mappings) -> result<bytes> {
+    let n = list_len(mappings);
+    if n == 0 || n > 4096 { return err("expected 1 to 4096 ELF load mappings"); }
+    let mut chunks = [b.Patch(0, _header64(2, machine, little, entry, n, 0, 0, 0)?)];
+    let mut end = 64 + 56 * n;
+    let mut last = 0;
+    for i, m in sorted_by(mappings, |item| item.address) {
+        let size = buf.len(m.initialized);
+        if m.address % 4096 != 0 || m.flags > 7 || m.flags & 3 == 3 ||
+            m.zero_fill > ~size || size + m.zero_fill == 0 ||
+            !_valid_address(m.address, size + m.zero_fill, 64) ||
+            i > 0 && m.address <= last {
+            return err(f"invalid or overlapping load segment {i}");
+        }
+        last = m.address + (size + m.zero_fill - 1);
+        let offset = b.align(end, 4096)?;
+        if offset > FILE_LIMIT || size > FILE_LIMIT - offset {
+            return err("ELF file exceeds 128 MiB");
+        }
+        let program = b.build(56, 0, [
+            b.uint(0, 1, 4, little)?, b.uint(4, m.flags, 4, little)?,
+            b.uint(8, offset, 8, little)?, b.uint(16, m.address, 8, little)?,
+            b.uint(24, m.address, 8, little)?, b.uint(32, size, 8, little)?,
+            b.uint(40, size + m.zero_fill, 8, little)?, b.uint(48, 4096, 8, little)?
+        ])?;
+        push(chunks, b.Patch(64 + i * 56, program));
+        push(chunks, b.Patch(offset, m.initialized));
+        end = offset + size;
+    }
+    let file = b.build(end, 0, chunks)?;
+    plan(parse(file)?, 0, ~0)?;
+    ok(file)
+}
+
+struct _Names(int size, list<bytes> pieces);
+
+fn _named(mut _Names names, text name) -> result<_Names> {
+    let data = encoding.bytes(name);
+    let length = buf.len(data);
+    if length > NAME_LIMIT || buf.contains(data, 0) || names.size + length + 1 > 8388608 {
+        return err("invalid or oversized ELF string table");
+    }
+    names.size += length + 1;
+    push(names.pieces, buf.concat(data, hex"00"));
+    ok(names)
+}
+
+fn _describe(int name, int kind, int flags, int offset, int size, int link, int info,
+    int alignment, int stride, bool little) -> result<bytes> {
+    b.build(64, 0, [
+        b.uint(0, name, 4, little)?, b.uint(4, kind, 4, little)?, b.uint(8, flags, 8, little)?,
+        b.uint(24, offset, 8, little)?, b.uint(32, size, 8, little)?, b.uint(40, link, 4, little)?,
+        b.uint(44, info, 4, little)?, b.uint(48, alignment, 8, little)?, b.uint(56, stride, 8, little)?
+    ])
+}
+
+fn _part_size(Part part) -> int { buf.len(part.data) + part.zero_fill }
+
+fn _symtab(list<Part> parts, list<Symbol> symbols, _Names initial, bool little) -> result<(_Names, bytes, int)> {
+    let mut names = initial;
+    let mut chunks = [b.fill(24, 0)?];
+    let mut locals = 1;
+    for i, symbol in symbols {
+        if symbol.binding > 15 || symbol.kind > 15 || symbol.visibility > 3 ||
+            symbol.section > list_len(parts) || symbol.binding == 0 && i + 1 != locals ||
+            symbol.section == 0 && symbol.value != 0 {
+            return err(f"invalid ELF symbol or local after external at {i}");
+        }
+        if symbol.section != 0 {
+            let size = _part_size(parts[symbol.section - 1]);
+            if !_fits(symbol.value, symbol.size, size) { return err(f"symbol {i} exceeds section"); }
+        }
+        if symbol.binding == 0 { locals += 1; }
+        let name = if symbol.name == "" { 0 } else { names.size };
+        if name != 0 { names = _named(names, symbol.name)?; }
+        let info = symbol.binding * 16 + symbol.kind;
+        push(chunks, buf.join([
+            b.uint(0, name, 4, little)?.data, encoding.u64_le(info)[..1],
+            encoding.u64_le(symbol.visibility)[..1], b.uint(0, symbol.section, 2, little)?.data,
+            b.uint(0, symbol.value, 8, little)?.data, b.uint(0, symbol.size, 8, little)?.data
+        ], b""));
+    }
+    ok((names, buf.join(chunks, b""), locals))
+}
+
+fn relocatable64(int machine, bool little, list<Part> parts, list<Symbol> symbols,
+    list<Relocation> relocations) -> result<bytes> {
+    let count = list_len(parts);
+    if count == 0 || count > 4096 || list_len(symbols) >= ENTRY_LIMIT ||
+        list_len(relocations) > ENTRY_LIMIT {
+        return err("invalid object part, symbol or relocation count");
+    }
+    // Share the string table between section names and symbols.
+    let strings = count + 1;
+    let table = count + 2;
+    let mut names = _Names(1, [hex"00"]);
+    let mut chunks = list<b.Patch>();
+    let mut descriptions = [b.fill(64, 0)?];
+    let mut end = 64;
+    let mut used = set<text>();
+    for i, part in parts {
+        if part.name == "" || part.name == ".symtab" || part.name == ".strtab" ||
+            set_contains(used, part.name) || !_power(part.alignment) || part.alignment > 4096 ||
+            part.flags > 7 || part.flags & 5 == 5 || part.zero_fill != 0 && part.data != b"" {
+            return err(f"invalid ELF object part {i}");
+        }
+        set_insert(used, part.name);
+        let kind = if part.zero_fill != 0 { 8 } else { 1 };
+        let at = if part.alignment > 1 { b.align(end, part.alignment)? } else { end };
+        if at > FILE_LIMIT || buf.len(part.data) > FILE_LIMIT - at { return err("oversized ELF part"); }
+        push(descriptions, _describe(names.size, kind, part.flags, at, _part_size(part), 0, 0,
+            part.alignment, 0, little)?);
+        names = _named(names, part.name)?;
+        push(chunks, b.Patch(at, part.data));
+        end = at + buf.len(part.data);
+    }
+    let (with_symbols, records, locals) = _symtab(parts, symbols, names, little)?;
+    names = with_symbols;
+    let str_name = names.size;
+    names = _named(names, ".strtab")?;
+    let sym_name = names.size;
+    names = _named(names, ".symtab")?;
+    push(descriptions, b"");
+    push(descriptions, b"");
+    let sorted = sorted_by(relocations, |r| (r.target, r.offset));
+    let mut index = 0;
+    while index < list_len(sorted) {
+        let target = sorted[index].target;
+        if target == 0 || target > count { return err("relocation target out of range"); }
+        let section = parts[target - 1];
+        let mut group = list<bytes>();
+        while index < list_len(sorted) && sorted[index].target == target {
+            let r = sorted[index];
+            if r.offset >= _part_size(section) || r.symbol > list_len(symbols) || r.kind > 0xffffffff {
+                return err("invalid ELF relocation");
+            }
+            let extra = option_ok_or(r.addend, "RELA needs an explicit addend")?;
+            let info = (r.symbol << 32) | r.kind;
+            push(group, buf.join([b.uint(0, r.offset, 8, little)?.data, b.uint(0, info, 8, little)?.data,
+                b.signed(0, extra, 8, little)?.data], b""));
+            index += 1;
+        }
+        end = b.align(end, 8)?;
+        let data = buf.join(group, b"");
+        push(descriptions, _describe(names.size, 4, 0x40, end, buf.len(data), table, target, 8, 24, little)?);
+        let label = ".rela" + section.name;
+        if set_contains(used, label) { return err("relocation section name collision"); }
+        names = _named(names, label)?;
+        push(chunks, b.Patch(end, data));
+        end += buf.len(data);
+    }
+    descriptions[strings] = _describe(str_name, 3, 0, end, names.size, 0, 0, 1, 0, little)?;
+    push(chunks, b.Patch(end, buf.join(names.pieces, b"")));
+    end = b.align(end + names.size, 8)?;
+    descriptions[table] = _describe(sym_name, 2, 0, end, buf.len(records), strings, locals, 8, 24, little)?;
+    push(chunks, b.Patch(end, records));
+    end += buf.len(records);
+    let n = list_len(descriptions);
+    push(chunks, b.Patch(0, _header64(1, machine, little, 0, 0, end, n, strings)?));
+    push(chunks, b.Patch(end, buf.join(descriptions, b"")));
+    b.build(end + n * 64, 0, chunks)
+}

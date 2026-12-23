@@ -52,6 +52,10 @@ pub mod uuid;
 #[path = "math_values.rs"]
 pub mod math;
 pub mod matrix;
+pub mod buffer;
+pub mod elf;
+pub mod pe;
+pub mod uefi;
 pub mod arduino;
 pub mod firmware;
 pub mod source;

@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compose raw buffers in one pass. Offsets refer to the original input
+// and edits never shift an unrelated address.
+use std bytes as buf;
+use std encoding;
+use std math;
+
+const LIMIT = 134217728;
+const CHUNKS = 262144;
+
+eq struct Patch(int offset, bytes data);
+eq struct Writer(private int limit, private int size, private list<bytes> parts);
+
+fn align(int value, int boundary) -> result<int> {
+    if boundary == 0 || (boundary & (boundary - 1)) != 0 {
+        return err("alignment must be a power of two");
+    }
+    let mask = boundary - 1;
+    if value > ~mask { return err("alignment overflow"); }
+    ok((value + mask) & ~mask)
+}
+
+fn _filled(int size, int byte) -> bytes {
+    if size == 0 { return b""; }
+    let prefix = option_unwrap_or(buf.from_octets([byte]), b"");
+    let mut block = prefix;
+    while buf.len(block) < size && buf.len(block) < 4096 {
+        block = buf.concat(block, block);
+    }
+    let width = buf.len(block);
+    let mut pages = [for _ in 0..size / width { block }];
+    if size % width != 0 { push(pages, block[..size % width]); }
+    buf.join(pages, b"")
+}
+
+fn fill(int size, int byte) -> result<bytes> {
+    if size > LIMIT || byte > 255 { return err("invalid buffer size or fill byte"); }
+    ok(_filled(size, byte))
+}
+
+fn uint(int offset, int value, int width, bool little) -> result<Patch> {
+    let data = if little { encoding.uint_le(value, width)? } else { encoding.uint_be(value, width)? };
+    ok(Patch(offset, data))
+}
+
+fn signed(int offset, i64 value, int width, bool little) -> result<Patch> {
+    if width == 0 || width > 8 { return err("signed field needs one to eight bytes"); }
+    let bits = math.i64_bits(value);
+    if width == 8 { return uint(offset, bits, width, little); }
+    let sign = 1 << (width * 8 - 1);
+    if value < 0i64 && math.magnitude(value) > sign || value >= 0i64 && bits >= sign {
+        return err("signed value does not fit field");
+    }
+    uint(offset, bits & (sign * 2 - 1), width, little)
+}
+
+fn _check(int size, list<Patch> patches) -> result<list<Patch>> {
+    if size > LIMIT || list_len(patches) > CHUNKS {
+        return err("buffer exceeds 128 MiB or 262144 patches");
+    }
+    let ordered = sorted_by(patches, |p| p.offset);
+    let mut cursor = 0;
+    for p in ordered {
+        if p.offset > size || buf.len(p.data) > size - p.offset {
+            return err("patch outside buffer");
+        }
+        if p.data == b"" { continue; }
+        if p.offset < cursor { return err("overlapping byte patches"); }
+        cursor = p.offset + buf.len(p.data);
+    }
+    ok(ordered)
+}
+
+fn build(int size, int byte, list<Patch> patches) -> result<bytes> {
+    if byte > 255 { return err("invalid fill byte"); }
+    let ordered = _check(size, patches)?;
+    let mut parts = list<bytes>();
+    let mut cursor = 0;
+    for p in ordered {
+        if p.data == b"" { continue; }
+        if cursor < p.offset { push(parts, _filled(p.offset - cursor, byte)); }
+        push(parts, p.data);
+        cursor = p.offset + buf.len(p.data);
+    }
+    if cursor < size { push(parts, _filled(size - cursor, byte)); }
+    ok(buf.join(parts, b""))
+}
+
+fn patch(mut bytes data, list<Patch> patches) -> result<bytes> {
+    let ordered = _check(buf.len(data), patches)?;
+    for p in ordered {
+        for i in 0..buf.len(p.data) { data[p.offset + i] = p.data[i]; }
+    }
+    ok(data)
+}
+
+fn splice(bytes data, int offset, int remove, bytes replacement) -> result<bytes> {
+    let n = buf.len(data);
+    if offset > n || remove > n - offset ||
+        n - remove > LIMIT || buf.len(replacement) > LIMIT - (n - remove) {
+        return err("invalid splice range or output size");
+    }
+    ok(buf.join([data[..offset], replacement, data[offset + remove..]], b""))
+}
+
+fn copy_within(mut bytes data, int destination, int source, int size) -> result<bytes> {
+    let n = buf.len(data);
+    if n > LIMIT || source > n || destination > n || size > n - source || size > n - destination {
+        return err("copy outside buffer");
+    }
+    if destination == source || size == 0 { return ok(data); }
+    if destination < source {
+        for i in 0..size { data[destination + i] = data[source + i]; }
+    } else {
+        let mut i = size;
+        while i > 0 {
+            i -= 1;
+            data[destination + i] = data[source + i];
+        }
+    }
+    ok(data)
+}
+
+fn writer(int limit) -> result<Writer> {
+    if limit > LIMIT { return err("writer limit exceeds 128 MiB"); }
+    ok(Writer(limit, 0, list<bytes>()))
+}
+
+fn position(Writer state) -> int { state.size }
+
+fn append(mut Writer state, bytes data) -> result<Writer> {
+    if buf.len(data) == 0 { return ok(state); }
+    if buf.len(data) > state.limit - state.size || list_len(state.parts) >= CHUNKS {
+        return err("writer capacity exhausted");
+    }
+    state.size += buf.len(data);
+    push(state.parts, data);
+    ok(state)
+}
+
+fn write_uint(Writer state, int value, int width, bool little) -> result<Writer> {
+    append(state, uint(0, value, width, little)?.data)
+}
+
+fn pad(Writer state, int boundary, int byte) -> result<Writer> {
+    let target = align(state.size, boundary)?;
+    if target > state.limit { return err("alignment exceeds writer capacity"); }
+    append(state, fill(target - state.size, byte)?)
+}
+
+fn finish(Writer state) -> bytes { buf.join(state.parts, b"") }

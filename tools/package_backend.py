@@ -48,7 +48,7 @@ for folder in (root / "docs", root / "docs/api"):
 for asset in (root / "docs/assets").glob("*.png"):
     files[str(asset.relative_to(root))] = asset
 for folder in (root / "docs/tutorials", root / "examples", root / "examples/arduino",
-               root / "examples/iot", root / "examples/web"):
+               root / "examples/iot", root / "examples/os", root / "examples/web"):
     for example in folder.glob("*.rv"):
         files[str(example.relative_to(root))] = example
 for example in (root / "examples/embedded").glob("*"):
@@ -72,7 +72,7 @@ for lesson in json.loads(files["docs/tutorials/lessons.json"].read_text()):
         if not directory.is_relative_to(root / "docs/tutorials") or not item.is_relative_to(directory):
             raise ValueError(f"unexpected lesson asset {item}")
         files[item.relative_to(root).as_posix()] = item
-for name in ("rustv1", "rustv-import", "rustv-arduino", "sdk.version", "cargo_build.py", "native_pack.py", "native_pack.rv",
+for name in ("rustv1", "rustv-import", "rustv-arduino", "rustv-os", "sdk.version", "cargo_build.py", "native_pack.py", "native_pack.rv",
              "native_libraries.py",
              "librustv_std.rlib",
              "native_test.rv",

@@ -31,12 +31,13 @@ Run `rustv --modules` for your native SDK. Compare [target support](cli.md#list-
 | --- | --- |
 | Command lines, processes and host information | [cli](api/cli.md), [docopt](api/docopt.md), [env](api/env.md), [log](api/log.md), [process](api/process.md), [system](api/system.md), [terminal](api/terminal.md), [time](api/time.md) |
 | Files, streams, archives and paths | [archive](api/archive.md), [fs](api/fs.md), [glob](api/glob.md), [hash](api/hash.md), [io](api/io.md), [streams](api/streams.md) |
-| Text, bytes, encoding and source analysis | [binary](api/binary.md), [bytes](api/bytes.md), [editing](api/editing.md), [source](api/source.md), [encoding](api/encoding.md), [regex](api/regex.md), [syntax](api/syntax.md), [text](api/text.md), [unicode](api/unicode.md) |
+| Text, bytes, encoding and source analysis | [buffer](api/buffer.md), [binary](api/binary.md), [bytes](api/bytes.md), [editing](api/editing.md), [source](api/source.md), [encoding](api/encoding.md), [regex](api/regex.md), [syntax](api/syntax.md), [text](api/text.md), [unicode](api/unicode.md) |
 | Structured data, documents and settings | [csv](api/csv.md), [document](api/document.md), [json](api/json.md), [parquet](api/parquet.md), [toml](api/toml.md), [xml](api/xml.md) |
 | Collections, lazy iteration and algorithms | [algorithms](api/algorithms.md), [collections](api/collections.md), [graph](api/graph.md), [grid](api/grid.md), [navigation](api/navigation.md), [history](api/history.md), [iter](api/iter.md), [ranges](api/ranges.md), [seq](api/seq.md) |
 | Failure, optional values, background work and tests | [error](api/error.md), [option](api/option.md), [result](api/result.md), [parallel](api/parallel.md), [task](api/task.md), [test](api/test.md) |
 | Numbers, vectors, samples and statistics | [geo](api/geo.md), [math](api/math.md), [matrix](api/matrix.md), [neural](api/neural.md), [numeric](api/numeric.md), [tensor](api/tensor.md), [random](api/random.md), [stats](api/stats.md) |
 | Boards, firmware, sensors and MQTT | [arduino](api/arduino.md), [firmware](api/firmware.md), [devices](api/devices.md), [wire](api/wire.md), [mqtt](api/mqtt.md) |
+| Build binary images and boot a kernel | [elf](api/elf.md), [pe](api/pe.md), [uefi](api/uefi.md) |
 | Forms, panels and web pages | [forms](api/forms.md), [layout](api/layout.md), [ui](api/ui.md), [html](api/html.md), [webapp](api/webapp.md) |
 | Networking, repository tools and identifiers | [git](api/git.md), [http](api/http.md), [ids](api/ids.md), [lfs](api/lfs.md), [net](api/net.md), [url](api/url.md), [uuid](api/uuid.md) |
 | Images, sound, animation and input | [audio](api/audio.md), [color](api/color.md), [music](api/music.md), [pcm](api/pcm.md), [qr](api/qr.md), [raster](api/raster.md), [resample](api/resample.md), [sdl](api/sdl.md), [tween](api/tween.md), [wav](api/wav.md) |

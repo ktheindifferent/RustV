@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std elf;
+use std buffer as b;
+use std bytes as buf;
+
+fn elf_fixture(bool little) -> result<bytes> {
+    let program = elf.Part(".text", 6, 16, hex"488d0500000000c3", 0);
+    let data = elf.Part(".data", 3, 8, b"Hi there", 0);
+    let zeroed = elf.Part(".bss", 3, 4096, b"", 4096);
+    let entry = elf.Symbol("go", 1, 2, 0, 1, 0, 8);
+    let message = elf.Symbol("message", 1, 1, 0, 2, 0, 8);
+    let fix = elf.Relocation(1, 3, 2, 2, some(-4i64));
+    elf.relocatable64(62, little, [program, data, zeroed], [entry, message], [fix])
+}
+
+fn test_elf_round_trip_both_byte_orders() -> result<unit> {
+    for little in [true, false] {
+        let obj = elf.parse(elf_fixture(little)?)?;
+        let h = elf.header(obj);
+        let sections = elf.sections(obj);
+        if h.bits != 64 || h.little != little || h.abi != 0 || h.machine != 62 ||
+            h.kind != 1 || list_len(sections) != 7 || list_len(elf.segments(obj)) != 0 ||
+            elf.find(obj, ".text") != some(1) || is_some(elf.find(obj, ".missing")) ||
+            sections[1].alignment != 16 || sections[3].alignment != 4096 ||
+            sections[3].size != 4096 || sections[3].kind != 8 || elf.contents(obj, 3)? != b"" ||
+            elf.contents(obj, 2)? != b"Hi there" || is_ok(elf.plan(obj, 0, 8192)) {
+            return err("object header, contents or section table");
+        }
+        let symbols = elf.symbols(obj, 5)?;
+        let relocations = elf.relocations(obj, 6)?;
+        if symbols[0].section != 0 || symbols[1].name != "go" || symbols[2].name != "message" ||
+            symbols[1].kind != 2 || symbols[1].value != 0 ||
+            relocations != [elf.Relocation(1, 3, 2, 2, some(-4i64))] ||
+            is_ok(elf.symbols(obj, 1)) || is_ok(elf.symbols(obj, ~0)) ||
+            is_ok(elf.relocations(obj, 2)) || is_ok(elf.relocations(obj, 7)) ||
+            is_ok(elf.contents(obj, 7)) {
+            return err("ELF symbol and relocation bounds");
+        }
+    }
+    ok(())
+}
+
+fn test_elf32_sections_and_rel() -> result<unit> {
+    // A fixed i386 file exercises the 32-bit reader independently of the
+    // 64-bit writer. Four bytes of text, two symbols and a REL record.
+    let file = b.build(304, 0, [
+        b.Patch(0, hex"7f454c46010101"), b.Patch(16, hex"0100030001000000"),
+        b.uint(32, 104, 4, true)?, b.Patch(40, hex"340000000000280005000000"),
+        b.Patch(56, hex"00666e00"), b.Patch(76, hex"01000000000000000400000012000100"),
+        b.Patch(92, hex"0100000002010000"),
+        b.Patch(148, hex"0100000006000000000000003400000004000000"),
+        b.Patch(188, hex"0300000000000000000000003800000004000000"),
+        b.Patch(228, hex"0200000000000000000000003c0000002000000002000000010000000400000010000000"),
+        b.Patch(268, hex"0900000000000000000000005c0000000800000003000000010000000400000008000000")
+    ])?;
+    let obj = elf.parse(file)?;
+    if elf.header(obj).bits != 32 || elf.symbols(obj, 3)?[1] != elf.Symbol("fn", 1, 2, 0, 1, 0, 4) ||
+        elf.relocations(obj, 4)? != [elf.Relocation(1, 1, 1, 2, none())] {
+        return err("ELF32 symbol packing and implicit addends");
+    }
+    let broken = b.patch(file, [b.uint(96, 0x202, 4, true)?])?;
+    if is_ok(elf.relocations(elf.parse(broken)?, 4)) { return err("REL symbol index"); }
+    ok(())
+}
+
+fn test_elf_static_load_plan() -> result<unit> {
+    let code = elf.Mapping(4096, 5, hex"c3", 0);
+    let data = elf.Mapping(8192, 6, b"ok", 4094);
+    for little in [true, false] {
+        let file = elf.executable64(62, little, 4096, [data, code])?;
+        let obj = elf.parse(file)?;
+        let plan = elf.plan(obj, 0, 4097)?;
+        if plan.entry != 4096 || plan.size != 4097 || plan.mappings != [code, data] ||
+            elf.segments(obj)[1].file_size != 2 || is_ok(elf.plan(obj, 0, 4096)) ||
+            is_ok(elf.plan(obj, 4096, 4097)) { return err("static load extents"); }
+        let pie = elf.parse(b.patch(file, [b.uint(16, 3, 2, little)?])?)?;
+        let shifted = elf.plan(pie, 0x200000, 4097)?;
+        if shifted.entry != 0x201000 || shifted.mappings[1].address != 0x202000 ||
+            is_ok(elf.plan(pie, 1, 4097)) || is_ok(elf.plan(pie, ~0, 4097)) {
+            return err("position-independent base");
+        }
+        for kind in [2, 3, 7] {
+            let changed = b.patch(file, [b.uint(120, kind, 4, little)?])?;
+            if is_ok(elf.plan(elf.parse(changed)?, 0, ~0)) { return err("host load required"); }
+        }
+    }
+    let overflow = elf.Mapping(0xfffffffffffff000, 6, b"", 4097);
+    if is_ok(elf.executable64(62, true, 4096, [code, code])) ||
+        is_ok(elf.executable64(62, true, 4096, [code, overflow])) ||
+        is_ok(elf.executable64(62, true, 4096, [elf.Mapping(4096, 7, b"x", 0)])) ||
+        is_ok(elf.executable64(62, true, 4097, [elf.Mapping(4096, 5, b"x", 1024)])) {
+        return err("invalid executable layout");
+    }
+    ok(())
+}
+
+fn elf_header(bytes name, bytes length) -> result<bytes> {
+    b.build(60, 32, [b.Patch(0, name), b.Patch(48, length), b.Patch(58, hex"600a")])
+}
+
+fn test_elf_archive_names() -> result<unit> {
+    let prefix = b"!<arch>\n";
+    let input = buf.join([prefix, elf_header(b"/", b"0")?, elf_header(b"short/", b"3")?, b"abc\n",
+        elf_header(b"//", b"13")?, b"hello world/\n\n", elf_header(b"/0", b"2")?, b"ok",
+        elf_header(b"#1/6", b"8")?, hex"6e616d6500007879"], b"");
+    let entries = elf.archive(input)?;
+    if list_len(entries) != 3 || entries[0].name != "short" || entries[0].data != b"abc" ||
+        entries[1].name != "hello world" || entries[1].data != b"ok" ||
+        entries[2].name != "name" || entries[2].data != b"xy" {
+        return err("archive directory or name table");
+    }
+    for header in [elf_header(b"/1", b"0")?, elf_header(b"#1/3", b"2")?,
+        elf_header(b"foo", b"1")?, elf_header(b"x", b"a")?, elf_header(b"huge", b"9999999999")?] {
+        if is_ok(elf.archive(buf.concat(prefix, header))) { return err("malformed archive"); }
+    }
+    ok(())
+}
+
+fn test_elf_reject_corrupt_headers() -> result<unit> {
+    let good = elf_fixture(true)?;
+    for size in [0, 1, 51, 52, 63, 64, 73, buf.len(good) - 1] {
+        if is_ok(elf.parse(good[..size])) { return err("truncated ELF accepted"); }
+    }
+    for change in [b.uint(4, 3, 1, true)?, b.uint(5, 0, 1, true)?, b.uint(40, ~0, 8, true)?,
+        b.uint(62, 300, 2, true)?, b.uint(58, 0, 2, true)?, b.uint(52, 32, 2, true)?] {
+        if is_ok(elf.parse(b.patch(good, [change])?)) { return err("corrupt ELF accepted"); }
+    }
+    let part = elf.Part(".text", 6, 8, b"0", 0);
+    let sym = elf.Symbol("entry", 1, 2, 0, 1, 0, 2);
+    if is_ok(elf.relocatable64(62, true, [part], [sym], list<elf.Relocation>())) ||
+        is_ok(elf.relocatable64(62, true, [part], list<elf.Symbol>(), [elf.Relocation(1, 0, 0, 1, none())])) ||
+        is_ok(elf.relocatable64(62, true, [part, part], list<elf.Symbol>(), list<elf.Relocation>())) {
+        return err("bad ELF definitions");
+    }
+    ok(())
+}

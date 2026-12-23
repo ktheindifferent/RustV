@@ -1,0 +1,456 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A small static linker and UEFI application builder for x86-64.
+// Input is the position-independent ET_REL produced by RustV build-lib.
+// All addresses between the ELF reader and PE writer are image RVAs.
+use std buffer as b;
+use std bytes as buf;
+use std elf;
+use std encoding;
+use std math;
+use std pe;
+
+const BASE = 0x1000000;
+const PAGE = 4096;
+const CODE = 8192;
+const MAX_LINK = 33554432;
+const MAX_TABLE = 131072;
+const INFO = 160;
+
+copy struct Options(int workspace, int stack, int map_capacity, bool emulator);
+eq struct Kernel(private bytes code, private bytes constants, private bytes globals,
+    private int entry, private int ro, private int rw, private list<int> pointers);
+copy struct Summary(int entry, int code, int constants, int globals, int relocations);
+
+fn defaults() -> Options { Options(4194304, 262144, 262144, false) }
+
+fn summary(Kernel program) -> Summary {
+    Summary(program.entry, buf.len(program.code), buf.len(program.constants),
+        buf.len(program.globals), list_len(program.pointers))
+}
+
+struct _Input(elf.Object obj, list<elf.Section> sections, int table,
+    list<elf.Symbol> symbols, int entry);
+
+fn _inspect(bytes data, text entry) -> result<option<_Input>> {
+    let obj = elf.parse(data)?;
+    let h = elf.header(obj);
+    if h.kind != 1 || h.bits != 64 || !h.little || h.machine != 62 {
+        return err("expected a little-endian x86-64 relocatable ELF object");
+    }
+    let sections = elf.sections(obj);
+    let mut table = 0;
+    for i, s in sections {
+        if s.kind == 2 {
+            if table != 0 { return err("multiple static symbol tables"); }
+            table = i;
+        }
+    }
+    if table == 0 { return ok(none()); }
+    let symbols = elf.symbols(obj, table)?;
+    let mut found = 0;
+    for i, symbol in symbols {
+        if symbol.name != entry || symbol.section == 0 { continue; }
+        if symbol.kind != 2 || symbol.binding != 1 { continue; }
+        if found != 0 || i == 0 { return err("ambiguous entry symbol"); }
+        found = i;
+    }
+    if found == 0 { return ok(none()); }
+    ok(some(_Input(obj, sections, table, symbols, found)))
+}
+
+fn _select(bytes data, text name) -> result<_Input> {
+    let label = encoding.bytes(name);
+    if buf.len(label) == 0 || buf.len(label) > 255 || buf.contains(label, 0) {
+        return err("invalid entry name");
+    }
+    if buf.starts_with(data, b"!<arch>\n") {
+        // A staticlib also includes compiler-builtins. Do not pull those
+        // objects into the firmware or resolve a host runtime implicitly.
+        let needle = buf.concat(label, hex"00");
+        for member in elf.archive(data)? {
+            if !buf.starts_with(member.data, hex"7f454c46") ||
+                !is_some(buf.find(member.data, needle)) { continue; }
+            if let some(found) = _inspect(member.data, name)? { return ok(found); }
+        }
+    } else if let some(found) = _inspect(data, name)? {
+        return ok(found);
+    }
+    err(f"missing global function {name}")
+}
+
+// One protection class per output section. Drop debugging information and
+// unwind metadata. A freestanding RustV panic aborts and never unwinds.
+fn _class(elf.Section s) -> result<int> {
+    if s.flags & 2 == 0 || s.name == ".eh_frame" || s.kind == 0x70000001 { return ok(0); }
+    if (s.kind != 1 && s.kind != 8) || s.flags & 0xc00 != 0 || s.alignment > PAGE ||
+        s.flags & 5 == 5 || s.kind == 8 && s.flags & 4 != 0 {
+        return err(f"unsupported allocatable section {s.name}");
+    }
+    if s.flags & 4 != 0 { return ok(1); }
+    if s.flags & 1 != 0 { return ok(3); }
+    ok(2)
+}
+
+fn _got(int kind) -> bool { kind == 9 || kind == 41 || kind == 42 }
+
+struct _Layout(list<int> bases, list<int> slots, int ro, int rw, int size,
+    list<elf.Relocation> relocations);
+
+fn _layout(_Input input) -> result<_Layout> {
+    let mut classes = list<int>();
+    let mut bases = list<int>();
+    for section in input.sections {
+        push(classes, _class(section)?);
+        push(bases, 0);
+    }
+    let mut slots = [for _ in input.symbols { 0 }];
+    let mut count = 0;
+    let mut relocations = list<elf.Relocation>();
+    for i, s in input.sections {
+        if s.kind != 4 && s.kind != 9 { continue; }
+        if s.info >= list_len(classes) { return err("relocation target out of range"); }
+        if classes[s.info] == 0 { continue; }
+        if s.kind != 4 || s.link != input.table {
+            return err("expected RELA with the static symbol table");
+        }
+        for r in elf.relocations(input.obj, i)? {
+            if r.kind == 0 { continue; }
+            if list_len(relocations) >= MAX_TABLE { return err("too many relocations"); }
+            if _got(r.kind) && slots[r.symbol] == 0 {
+                count += 1;
+                slots[r.symbol] = count;
+            }
+            push(relocations, r);
+        }
+    }
+    let mut cursor = CODE;
+    let mut ro = 0;
+    let mut rw = 0;
+    for class in 1..4 {
+        cursor = b.align(cursor, PAGE)?;
+        if class == 2 {
+            ro = cursor;
+            // One image-base pointer and an eight-byte slot per GOT symbol.
+            cursor += 8 * (1 + count);
+        }
+        if class == 3 { rw = cursor; }
+        for i, section in input.sections {
+            if classes[i] != class { continue; }
+            if section.alignment > 1 { cursor = b.align(cursor, section.alignment)?; }
+            if cursor > MAX_LINK || section.size > MAX_LINK - cursor {
+                return err("linked image exceeds 32 MiB");
+            }
+            bases[i] = cursor;
+            cursor += section.size;
+        }
+    }
+    if cursor > MAX_LINK { return err("linked image exceeds 32 MiB"); }
+    ok(_Layout(bases, slots, ro, rw, cursor, relocations))
+}
+
+// The SysV runtime stubs live at fixed offsets in the boot code page.
+fn _external(text name) -> result<int> {
+    if name == "abort" { return ok(0x1c00); }
+    if name == "memset" { return ok(0x1c40); }
+    if name == "memcpy" { return ok(0x1c80); }
+    if name == "memmove" { return ok(0x1cc0); }
+    if name == "memcmp" || name == "bcmp" { return ok(0x1d00); }
+    err(f"unresolved freestanding symbol {name}")
+}
+
+fn _resolve(_Input input, _Layout layout, int index) -> result<int> {
+    let symbol = input.symbols[index];
+    let i = symbol.section;
+    if i == 0 { return _external(symbol.name); }
+    if i >= list_len(layout.bases) || layout.bases[i] == 0 ||
+        symbol.value > input.sections[i].size ||
+        symbol.size > input.sections[i].size - symbol.value {
+        return err(f"unmapped symbol {symbol.name}");
+    }
+    ok(layout.bases[i] + symbol.value)
+}
+
+fn _relocate(_Input input, _Layout layout, elf.Relocation r, int symbol) -> result<b.Patch> {
+    let address = layout.bases[r.target] + r.offset;
+    let width = if r.kind == 1 || r.kind == 24 { 8 } else { 4 };
+    if width > input.sections[r.target].size - r.offset {
+        return err("relocation exceeds section");
+    }
+    let addend = option_ok_or(r.addend, "missing relocation addend")?;
+    if r.kind == 1 {
+        let absolute = option_ok_or(math.add_i64(math.i64_from_bits(symbol), addend),
+            "absolute relocation overflow")?;
+        if absolute < 0i64 || math.i64_bits(absolute) > layout.size {
+            return err("absolute relocation points outside image");
+        }
+        return b.uint(address, BASE + math.i64_bits(absolute), 8, true);
+    }
+    if r.kind != 2 && r.kind != 4 && r.kind != 24 && !_got(r.kind) {
+        return err(f"unsupported x86-64 relocation {r.kind}");
+    }
+    let target = if _got(r.kind) { layout.ro + 8 * layout.slots[r.symbol] } else { symbol };
+    // Target and place are small RVAs. Apply the untrusted addend last.
+    let delta = math.i64_from_bits(target) - math.i64_from_bits(address);
+    let value = option_ok_or(math.add_i64(delta, addend), "relative relocation overflow")?;
+    b.signed(address, value, width, true)
+}
+
+fn link(bytes object, text entry) -> result<Kernel> {
+    let input = _select(object, entry)?;
+    let layout = _layout(input)?;
+    let start = _resolve(input, layout, input.entry)?;
+    let function = input.symbols[input.entry];
+    if start < CODE || start >= layout.ro || function.value >= input.sections[function.section].size {
+        return err("entry outside executable bytes");
+    }
+    let mut chunks = [b.uint(layout.ro, BASE, 8, true)?];
+    let mut pointers = [layout.ro];
+    for i, address in layout.bases {
+        if address == 0 { continue; }
+        let data = elf.contents(input.obj, i)?;
+        if data != b"" { push(chunks, b.Patch(address, data)); }
+    }
+    for i, slot in layout.slots {
+        if slot != 0 {
+            let location = layout.ro + 8 * slot;
+            let value = _resolve(input, layout, i)?;
+            push(chunks, b.uint(location, BASE + value, 8, true)?);
+            push(pointers, location);
+        }
+    }
+    let mut patches = list<b.Patch>();
+    for r in layout.relocations {
+        let patch = _relocate(input, layout, r, _resolve(input, layout, r.symbol)?)?;
+        if r.kind == 1 { push(pointers, patch.offset); }
+        push(patches, patch);
+    }
+    let file = b.patch(b.build(layout.size, 0, chunks)?, patches)?;
+    ok(Kernel(file[CODE..layout.ro], file[layout.ro..layout.rw], file[layout.rw..],
+        start, layout.ro, layout.rw, pointers))
+}
+
+// Layout of the first code page. Relative instructions are placed from
+// their actual length, so changing code cannot shift a branch silently.
+const VIDEO = 0x1200;
+const TABLES = 0x1400;
+const ENTER = 0x1600;
+const FAILURE = 0x1800;
+const RETURN = 0x1850;
+const GOP_GUID = 0x1900;
+
+struct _Block(int start, bytes data);
+
+fn _emit(_Block block, bytes data) -> _Block {
+    _Block(block.start, buf.concat(block.data, data))
+}
+
+fn _here(_Block block) -> int { block.start + buf.len(block.data) }
+
+fn _relative(_Block block, bytes opcode, int target) -> _Block {
+    let next = _here(block) + buf.len(opcode) + 4;
+    // All targets are within this image, whose size is below 128 MiB.
+    let delta = math.i64_from_bits(target) - math.i64_from_bits(next);
+    _emit(_emit(block, opcode), encoding.u64_le(math.i64_bits(delta))[..4])
+}
+
+fn _part(_Block block) -> b.Patch { b.Patch(block.start - PAGE, block.data) }
+
+fn _signal(_Block block, bool emulator, int marker) -> _Block {
+    if !emulator { return block; }
+    // QEMU debug console only. Physical builds contain no port access.
+    _emit(block, buf.concat(hex"b0", buf.concat(encoding.u64_le(marker)[..1], hex"e6e9")))
+}
+
+struct _Addresses(int info, int map_at, int work, int top);
+
+fn _start(Kernel program, Options options, _Addresses addresses) -> _Block {
+    // EFIAPI: RCX image handle, RDX system table. Save nonvolatile
+    // registers. Reserve shadow space, a fifth argument and alignment.
+    let mut x = _Block(PAGE, hex"5341544155415641574883ec30");
+    x = _emit(x, hex"4989cc4c8b6a604989d7"); // R12 image, R13 services, R15 table
+    x = _relative(x, hex"4c8d35", addresses.info); // R14 = &boot record
+    x = _emit(x, hex"49899698000000"); // system table
+    x = _relative(x, hex"488b05", program.ro); // relocated image base
+    x = _emit(x, hex"498946588b80d000000049894660"); // save base and SizeOfImage
+    x = _relative(x, hex"488d05", addresses.work);
+    x = _emit(x, hex"49894668"); // workspace address
+    x = _signal(x, options.emulator, 69); // E
+    x = _emit(x, hex"31c931d24531c04531c941ff9500010000"); // SetWatchdogTimer(0,0,0,NULL)
+    x = _relative(x, hex"e8", VIDEO);
+    x = _relative(x, hex"e8", TABLES);
+    x = _emit(x, hex"bb04000000"); // four map attempts
+    let retry = _here(x);
+    x = _emit(x, hex"49c74638");
+    x = _emit(x, encoding.u64_le(options.map_capacity)[..4]); // reset incoming capacity
+    x = _emit(x, hex"498d4e38");
+    x = _relative(x, hex"488d15", addresses.map_at);
+    x = _emit(x, hex"4d8d46504d8d4e40498d46484889442420"); // key, stride, version
+    x = _emit(x, hex"41ff55384885c0"); // GetMemoryMap
+    x = _relative(x, hex"0f85", FAILURE);
+    x = _emit(x, hex"ffcb4c89e1498b565041ff95e80000004885c0"); // ExitBootServices(image,key)
+    x = _relative(x, hex"0f84", ENTER);
+    x = _emit(x, hex"48ba02000000000000804839d0"); // EFI_INVALID_PARAMETER
+    x = _relative(x, hex"0f85", FAILURE);
+    x = _emit(x, hex"85db");
+    x = _relative(x, hex"0f85", retry);
+    _relative(x, hex"e9", FAILURE)
+}
+
+// Accept only direct 32-bit RGBX/BGRX framebuffers. Validate dimensions
+// against the firmware byte count before exposing any bytes to the kernel.
+// Missing, BLT-only and bitmask consoles leave the initial empty buffer.
+fn _video() -> _Block {
+    let done = VIDEO + 496;
+    let mut x = _Block(VIDEO, hex"4883ec2831d24c8d442420");
+    x = _relative(x, hex"488d0d", GOP_GUID);
+    x = _emit(x, hex"41ff9540010000488b4c24204883c4284885c0"); // LocateProtocol
+    x = _relative(x, hex"0f85", done);
+    x = _emit(x, hex"4885c9");
+    x = _relative(x, hex"0f84", done);
+    x = _emit(x, hex"488b41184885c0"); // mode
+    x = _relative(x, hex"0f84", done);
+    x = _emit(x, hex"4883781024"); // SizeOfInfo >= 36
+    x = _relative(x, hex"0f82", done);
+    x = _emit(x, hex"488b48084885c9"); // mode info
+    x = _relative(x, hex"0f84", done);
+    x = _emit(x, hex"83790c01"); // format
+    x = _relative(x, hex"0f87", done);
+    x = _emit(x, hex"8b512081fa00001000"); // pitch <= 2^20 pixels
+    x = _relative(x, hex"0f87", done);
+    x = _emit(x, hex"83790400");
+    x = _relative(x, hex"0f84", done);
+    x = _emit(x, hex"3b5104"); // pitch >= width
+    x = _relative(x, hex"0f82", done);
+    x = _emit(x, hex"448b41084585c0"); // nonzero height
+    x = _relative(x, hex"0f84", done);
+    x = _emit(x, hex"490fafd048c1e202483b5020"); // pitch * height * 4 <= framebuffer size
+    x = _relative(x, hex"0f87", done);
+    x = _emit(x, hex"4c8b48184d85c9"); // framebuffer base
+    x = _relative(x, hex"0f84", done);
+    x = _emit(x, hex"4c89c84801d0"); // base + size must not wrap
+    x = _relative(x, hex"0f82", done);
+    x = _emit(x, hex"4d894e1049895618"); // buffer
+    x = _emit(x, hex"488b410449894620"); // width and height
+    x = _emit(x, hex"8b4120418946288b410c4189462cc3"); // pitch and format
+    x
+}
+
+// Look for the ACPI 2.0 configuration table and retain ACPI 1.0 as a
+// fallback. Each configuration table entry is a GUID and one pointer.
+fn _tables_loop_start() -> _Block {
+    let done = TABLES + 496;
+    let mut x = _Block(TABLES, hex"498b4f684d8b47704885c9"); // count, first entry
+    x = _relative(x, hex"0f84", done);
+    x = _emit(x, hex"4881f900100000");
+    x = _relative(x, hex"0f87", done);
+    x = _emit(x, hex"4d85c0");
+    x = _relative(x, hex"0f84", done);
+    x
+}
+
+fn _tables() -> _Block {
+    let mut x = _tables_loop_start();
+    x = _emit(x, hex"48b871e86888f1e4d311493900"); // ACPI 2 low
+    x = _relative(x, hex"0f85", TABLES + 160);
+    x = _emit(x, hex"48b8bc220080c73c888149394008"); // ACPI 2 high
+    x = _relative(x, hex"0f85", TABLES + 160);
+    x = _emit(x, hex"498b401049894678c3");
+    x
+}
+
+fn _legacy_table() -> _Block {
+    let next = TABLES + 256;
+    let mut x = _Block(TABLES + 160, hex"48b8302d9deb882dd311493900");
+    x = _relative(x, hex"0f85", next);
+    x = _emit(x, hex"48b89a160090273fc14d49394008");
+    x = _relative(x, hex"0f85", next);
+    x = _emit(x, hex"498b401049894678");
+    _relative(x, hex"e9", next)
+}
+
+fn _next_table() -> _Block {
+    let mut x = _Block(TABLES + 256, hex"4983c01848ffc9");
+    x = _relative(x, hex"0f85", _here(_tables_loop_start()));
+    _emit(x, hex"c3")
+}
+
+// No firmware calls below this point. Establish a 16-byte aligned stack
+// and pass three two-word spans using the AMD64 System V convention.
+fn _enter(Kernel program, Options options, _Addresses addresses) -> _Block {
+    let mut x = _Block(ENTER, hex"fafc"); // CLI, CLD
+    x = _relative(x, hex"488d25", addresses.top);
+    x = _signal(x, options.emulator, 75); // K
+    x = _emit(x, hex"498b7e10498b7618"); // RDI,RSI framebuffer
+    x = _emit(x, hex"4c89f2498b4e3049034e38"); // RDX,RCX header through map end
+    x = _emit(x, hex"4d8b46684d8b4e70"); // R8,R9 workspace
+    x = _relative(x, hex"e8", program.entry);
+    if options.emulator { x = _emit(x, hex"e7f4"); } // QEMU exit with kernel result
+    _emit(x, hex"faf4ebfd") // stop if the kernel ever returns
+}
+
+fn _failure(bool emulator) -> _Block {
+    let mut x = _Block(FAILURE, b"");
+    if emulator { return _emit(x, hex"b046e6e9b07ee6f4faf4ebfd"); }
+    // Only return an EFI error before the first ExitBootServices attempt.
+    // Firmware may have partially shut down after any subsequent failure.
+    x = _emit(x, hex"83fb04");
+    x = _relative(x, hex"0f84", RETURN);
+    _emit(x, hex"faf4ebfd")
+}
+
+fn _boot(Kernel program, Options options, _Addresses addresses) -> result<bytes> {
+    let halt = if options.emulator { hex"b021e6e9b07fe6f4faf4ebfd" } else { hex"faf4ebfd" };
+    // The C memory primitives return the destination and preserve the
+    // caller's forward string direction. memmove copies backwards when
+    // dst > src. memcmp compares unsigned bytes and accepts zero length.
+    let set = hex"4989f889f04889d1f3aa4c89c0c3";
+    let copy = hex"4889f84889d1f3a4c3";
+    let move = hex"4889f84889d14839f7760b488d7c17ff488d7416fffdf3a4fcc3";
+    let compare = hex"31c04889d14885c9740ef3a6740a0fb647ff0fb656ff29d0c3";
+    b.build(PAGE, 0xcc, [
+        _part(_start(program, options, addresses)),
+        _part(_video()), _part(_Block(VIDEO + 496, hex"c3")),
+        _part(_tables()), _part(_legacy_table()), _part(_next_table()),
+        _part(_Block(TABLES + 496, hex"c3")),
+        _part(_enter(program, options, addresses)),
+        _part(_failure(options.emulator)),
+        _part(_Block(RETURN, hex"4883c430415f415e415d415c5bc3")),
+        _part(_Block(GOP_GUID, hex"dea94290dc23384a96fb7aded080516a")),
+        b.Patch(0xc00, halt), b.Patch(0xc40, set), b.Patch(0xc80, copy),
+        b.Patch(0xcc0, move), b.Patch(0xd00, compare)
+    ])
+}
+
+fn _addresses(Kernel program, Options options, int length) -> result<_Addresses> {
+    if options.workspace > 67108864 || options.stack < 65536 || options.stack > 8388608 ||
+        options.map_capacity < PAGE || options.map_capacity > 4194304 || length > 33554432 ||
+        options.workspace % PAGE != 0 || options.stack % PAGE != 0 || options.map_capacity % PAGE != 0 {
+        return err("invalid workspace, stack, memory map or resource size");
+    }
+    let info = b.align(program.rw + buf.len(program.globals), 16)?;
+    let map_at = b.align(info + INFO + length, PAGE)?;
+    let work = map_at + options.map_capacity;
+    let top = work + options.workspace + options.stack;
+    if top > 134217728 - PAGE { return err("UEFI image exceeds 128 MiB"); }
+    ok(_Addresses(info, map_at, work, top))
+}
+
+fn application(Kernel program, Options options, bytes resource) -> result<bytes> {
+    let a = _addresses(program, options, buf.len(resource))?;
+    let header = b.build(INFO, 0, [
+        b.Patch(0, b"RUSTVOS1"), b.uint(8, 1, 4, true)?, b.uint(12, INFO, 4, true)?,
+        b.uint(44, 255, 4, true)?, b.uint(48, a.map_at - a.info, 8, true)?,
+        b.uint(112, options.workspace, 8, true)?, b.uint(128, options.stack, 8, true)?,
+        b.uint(136, INFO, 8, true)?, b.uint(144, buf.len(resource), 8, true)?
+    ])?;
+    let data = b.build(a.info - program.rw + INFO + buf.len(resource), 0, [
+        b.Patch(0, program.globals), b.Patch(a.info - program.rw, header),
+        b.Patch(a.info - program.rw + INFO, resource)
+    ])?;
+    let code = buf.concat(_boot(program, options, a)?, program.code);
+    pe.efi_x64(BASE, PAGE, [
+        pe.Section(".text", PAGE, buf.len(code), true, false, code),
+        pe.Section(".rdata", program.ro, buf.len(program.constants), false, false, program.constants),
+        pe.Section(".data", program.rw, a.top - program.rw, false, true, data)
+    ], program.pointers)
+}

@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std buffer as b;
+use std bytes as buf;
+use std elf;
+use std pe;
+use std encoding;
+use std uefi;
+
+fn uefi_object(list<elf.Relocation> fixes, text external) -> result<bytes> {
+    let code = elf.Part(".text", 6, 16, b.fill(48, 0)?, 0);
+    let constant = elf.Part(".rodata", 2, 32, b"abcd", 0);
+    let global = elf.Part(".bss", 3, 8, b"", 8);
+    let symbols = [elf.Symbol("rv_kernel", 1, 2, 0, 1, 0, 48),
+        elf.Symbol("value", 1, 1, 0, 2, 0, 4), elf.Symbol(external, 1, 2, 0, 0, 0, 0)];
+    elf.relocatable64(62, true, [code, constant, global], symbols, fixes)
+}
+
+fn uefi_word(pe.Executable exe, bytes file, int at, int width) -> result<int> {
+    let offset = option_ok_or(pe.offset(exe, at, width), "unmapped relocation")?;
+    option_ok_or(encoding.read_uint_le(file, offset, width), "field past end")
+}
+
+fn test_uefi_symbol_addresses() -> result<unit> {
+    let file = uefi_object([
+        elf.Relocation(1, 0, 2, 2, some(-4i64)), // PC32
+        elf.Relocation(1, 4, 3, 4, some(-4i64)), // PLT32
+        elf.Relocation(1, 8, 2, 1, some(1i64)), // absolute
+        elf.Relocation(1, 16, 2, 24, some(0i64)), // PC64
+        elf.Relocation(1, 24, 3, 9, some(-4i64)), // GOTPCREL
+        elf.Relocation(1, 28, 3, 41, some(-4i64)),
+        elf.Relocation(1, 32, 3, 42, some(-4i64)),
+        elf.Relocation(3, 0, 1, 1, some(0i64))
+    ], "memset")?;
+    let kernel = uefi.link(file, "rv_kernel")?;
+    let info = uefi.summary(kernel);
+    let options = uefi.defaults();
+    if info.entry != 8192 || info.code != 4096 || info.constants != 4096 || info.globals != 8 ||
+        info.relocations != 4 || options.emulator { return err("linked image layout"); }
+    let body = uefi.application(kernel, options, b"test resource")?;
+    let exe = pe.parse(body)?;
+    let base = pe.header(exe).base;
+    if uefi_word(exe, body, 8192, 4)? != 0x101c ||
+        uefi_word(exe, body, 8196, 4)? != 0xfffffc38 ||
+        uefi_word(exe, body, 8200, 8)? != base + 0x3021 ||
+        uefi_word(exe, body, 8208, 8)? != 0x1010 ||
+        uefi_word(exe, body, 8216, 4)? != 0xfec ||
+        uefi_word(exe, body, 8220, 4)? != 0xfe8 ||
+        uefi_word(exe, body, 8224, 4)? != 0xfe4 ||
+        uefi_word(exe, body, 12288, 8)? != base ||
+        uefi_word(exe, body, 12296, 8)? != base + 0x1c40 ||
+        uefi_word(exe, body, 16384, 8)? != base + 0x2000 ||
+        pe.relocations(exe)? != [8200, 12288, 12296, 16384] {
+        return err("ELF relative, absolute or shared GOT relocation");
+    }
+    let header = 0x4010;
+    if uefi_word(exe, body, header + 8, 4)? != 1 ||
+        uefi_word(exe, body, header + 136, 8)? != 160 ||
+        uefi_word(exe, body, header + 144, 8)? != 13 ||
+        uefi_word(exe, body, header + 112, 8)? != options.workspace ||
+        uefi_word(exe, body, header + 128, 8)? != options.stack ||
+        uefi_word(exe, body, header + 160, 4)? != 0x74736574 {
+        return err("firmware record and resource");
+    }
+    ok(())
+}
+
+fn test_uefi_link_rejects_unsupported_input() -> result<unit> {
+    let good = uefi_object(list<elf.Relocation>(), "other")?;
+    if is_ok(uefi.link(good, "missing")) || is_ok(uefi.link(good, "value")) ||
+        is_ok(uefi.link(good, "")) || is_ok(uefi.link(b"bad", "rv_kernel")) ||
+        is_ok(uefi.link(b.patch(good, [b.uint(18, 183, 2, true)?])?, "rv_kernel")) {
+        return err("wrong entry, format or ISA");
+    }
+    let ok = elf.Relocation(1, 0, 1, 2, some(0i64));
+    for bad in [
+        [elf.Relocation(1, 46, 1, 2, some(0i64))],
+        [elf.Relocation(1, 0, 1, 10, some(0i64))],
+        [elf.Relocation(1, 0, 2, 1, some(-999999i64))],
+        [elf.Relocation(1, 0, 2, 2, some(9223372036854775807i64))],
+        [elf.Relocation(1, 0, 2, 2, some(2147483647i64))],
+        [elf.Relocation(1, 0, 3, 4, some(0i64))],
+        [ok, ok]
+    ] {
+        if is_ok(uefi.link(uefi_object(bad, "external")?, "rv_kernel")) {
+            return err("unsupported, overlapping or overflowing relocation");
+        }
+    }
+    return ok(());
+}
+
+fn test_uefi_compatible_runtime_and_archive() -> result<unit> {
+    for name in ["abort", "memcpy", "memset", "memmove", "memcmp", "bcmp"] {
+        let obj = uefi_object([elf.Relocation(1, 1, 3, 4, some(-4i64))], name)?;
+        let header = b.build(60, 32, [b.Patch(0, b"kernel.o/"),
+            b.Patch(48, encoding.bytes(int_text(buf.len(obj)))), b.Patch(58, hex"600a")])?;
+        let archive = buf.join([b"!<arch>\n", header, obj], b"");
+        if uefi.link(obj, "rv_kernel")? != uefi.link(archive, "rv_kernel")? {
+            return err("static library and relocatable differ");
+        }
+    }
+    ok(())
+}
+
+fn test_uefi_memory_settings() -> result<unit> {
+    let kernel = uefi.link(uefi_object(list<elf.Relocation>(), "x")?, "rv_kernel")?;
+    let a = uefi.application(kernel, uefi.Options(0, 65536, 4096, true), b"")?;
+    let b = uefi.application(kernel, uefi.Options(4096, 65536, 4096, false), b"")?;
+    if pe.header(pe.parse(a)?).image_size + 4096 != pe.header(pe.parse(b)?).image_size ||
+        buf.len(a) != buf.len(b) || a == b { return err("separate zero-filled workspace"); }
+    for bad in [uefi.Options(1, 65536, 4096, false), uefi.Options(0, 4096, 4096, false),
+        uefi.Options(0, 65536, ~0, false), uefi.Options(~0, 65536, 4096, false)] {
+        if is_ok(uefi.application(kernel, bad, b"")) { return err("invalid boot memory options"); }
+    }
+    ok(())
+}

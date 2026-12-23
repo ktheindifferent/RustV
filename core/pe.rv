@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Portable Executable images. Keep file offsets, image-relative virtual
+// addresses (RVAs) and absolute addresses in separate fields.
+use std buffer as b;
+use std bytes as buf;
+use std encoding;
+use std text;
+
+const LIMIT = 134217728;
+const PAGE = 4096;
+const FILE = 512;
+const OPTIONAL = 152;
+const TABLE = 392;
+
+eq struct Section(text name, int address, int size, bool executable, bool writable, bytes data);
+eq struct Region(text name, int address, int size, int offset, int stored, int flags);
+eq struct Header(int machine, int bits, int subsystem, int base, int entry,
+    int image_size, int header_size, int alignment, int file_alignment);
+eq struct Executable(private bytes file, private Header header, private list<Region> sections,
+    private int fixups, private int length);
+
+fn _field(int offset, int value, int width) -> b.Patch {
+    // Callers check every size and address before assembling the header.
+    b.Patch(offset, encoding.u64_le(value)[..width])
+}
+
+fn _read(bytes data, int at, int width) -> int {
+    option_unwrap_or(encoding.read_uint_le(data, at, width), 0)
+}
+
+fn _within(int offset, int size, int capacity) -> bool {
+    offset <= capacity && size <= capacity - offset
+}
+
+fn _power(int n) -> bool { n > 0 && (n & (n - 1)) == 0 }
+
+fn _bounds(int rva, int count, list<Region> regions) -> option<int> {
+    for s in regions {
+        if rva >= s.address && _within(rva - s.address, count, s.stored) &&
+            _within(rva - s.address, count, s.size) {
+            return some(s.offset + (rva - s.address));
+        }
+    }
+    none()
+}
+
+fn parse(bytes data) -> result<Executable> {
+    let n = buf.len(data);
+    if n < 64 || n > LIMIT || data[..2] != b"MZ" { return err("invalid PE DOS header or file length"); }
+    let at = _read(data, 60, 4);
+    if at < 64 || !_within(at, 24, n) || data[at..at + 4] != hex"50450000" {
+        return err("invalid PE signature");
+    }
+    let count = _read(data, at + 6, 2);
+    let width = _read(data, at + 20, 2);
+    let opt = at + 24;
+    if count == 0 || count > 96 || width < 96 || !_within(opt, width + 40 * count, n) {
+        return err("invalid PE header extent");
+    }
+    let magic = _read(data, opt, 2);
+    if magic != 0x10b && magic != 0x20b { return err("expected PE32 or PE32+"); }
+    let word = if magic == 0x20b { 8 } else { 4 };
+    let directory = if word == 8 { 112 } else { 96 };
+    let base = _read(data, opt + 32 - word, word);
+    let alignment = _read(data, opt + 32, 4);
+    let file_align = _read(data, opt + 36, 4);
+    let size = _read(data, opt + 56, 4);
+    let header = _read(data, opt + 60, 4);
+    let entry = _read(data, opt + 16, 4);
+    if width < directory || !_power(alignment) || !_power(file_align) ||
+        alignment < file_align || size == 0 || entry >= size || size % alignment != 0 ||
+        header < opt + width + 40 * count || header > n || header > size || header % file_align != 0 ||
+        size - 1 > ~base {
+        return err("invalid PE alignment, size or entry");
+    }
+    let dirs = _read(data, opt + directory - 4, 4);
+    if dirs > (width - directory) / 8 { return err("PE directory exceeds optional header"); }
+    let mut fixups = 0;
+    let mut length = 0;
+    if dirs > 5 {
+        fixups = _read(data, opt + directory + 40, 4);
+        length = _read(data, opt + directory + 44, 4);
+    }
+    let mut sections = list<Region>();
+    let mut last = header;
+    let mut found = entry == 0;
+    for i in 0..count {
+        let start = opt + width + i * 40;
+        let mut end = start;
+        while end < start + 8 && data[end] != 0 { end += 1; }
+        let name = encoding.text(data[start..end])?;
+        let memory = _read(data, start + 8, 4);
+        let address = _read(data, start + 12, 4);
+        let stored = _read(data, start + 16, 4);
+        let offset = _read(data, start + 20, 4);
+        let flags = _read(data, start + 36, 4);
+        let span = if memory == 0 { stored } else { memory };
+        if address < last || address % alignment != 0 || !_within(address, span, size) ||
+            stored > 0 && (offset < header || offset % file_align != 0 || !_within(offset, stored, n)) {
+            return err(f"invalid PE section {i}");
+        }
+        for earlier in sections {
+            if stored > 0 && earlier.stored > 0 && offset < earlier.offset + earlier.stored &&
+                earlier.offset < offset + stored { return err("overlapping PE file regions"); }
+        }
+        if entry >= address && entry - address < span && entry - address < stored &&
+            flags & 0x20000000 != 0 { found = true; }
+        last = address + span;
+        push(sections, Region(name, address, span, offset, stored, flags));
+    }
+    if !found { return err("entry outside executable PE data"); }
+    if (fixups == 0) != (length == 0) ||
+        length != 0 && !is_some(_bounds(fixups, length, sections)) {
+        return err("invalid PE relocation directory");
+    }
+    let info = Header(_read(data, at + 4, 2), word * 8, _read(data, opt + 68, 2),
+        base, entry, size, header, alignment, file_align);
+    ok(Executable(data, info, sections, fixups, length))
+}
+
+fn header(Executable exe) -> Header { exe.header }
+fn sections(Executable exe) -> list<Region> { exe.sections }
+
+fn offset(Executable exe, int address, int count) -> option<int> {
+    if _within(address, count, exe.header.header_size) { return some(address); }
+    _bounds(address, count, exe.sections)
+}
+
+fn relocations(Executable exe) -> result<list<int>> {
+    let mut locations = list<int>();
+    if exe.length == 0 { return ok(locations); }
+    let mut at = option_ok_or(_bounds(exe.fixups, exe.length, exe.sections), "unmapped relocation directory")?;
+    let end = at + exe.length;
+    let width = exe.header.bits / 8;
+    let expected = if width == 8 { 10 } else { 3 };
+    let mut seen = set<int>();
+    while at < end {
+        if end - at < 8 { return err("truncated relocation block"); }
+        let page = _read(exe.file, at, 4);
+        let size = _read(exe.file, at + 4, 4);
+        if page % PAGE != 0 || size < 8 || size % 4 != 0 || size > end - at {
+            return err("invalid relocation block extent");
+        }
+        let stop = at + size;
+        at += 8;
+        while at < stop {
+            let item = _read(exe.file, at, 2);
+            at += 2;
+            let kind = item >> 12;
+            if kind == 0 { continue; }
+            let address = page + (item & 4095);
+            if list_len(locations) >= 262144 || kind != expected ||
+                !is_some(_bounds(address, width, exe.sections)) || set_contains(seen, address) {
+                return err("unsupported, duplicate or unmapped PE relocation");
+            }
+            set_insert(seen, address);
+            push(locations, address);
+        }
+    }
+    let ordered = sorted_by(locations, |value| value);
+    for i in 1..list_len(ordered) {
+        if ordered[i] < ordered[i - 1] + width { return err("overlapping PE relocations"); }
+    }
+    ok(ordered)
+}
+
+fn _reloc_data(list<int> locations) -> result<bytes> {
+    if list_len(locations) > 262144 { return err("too many base relocations"); }
+    let ordered = sorted_by(locations, |value| value);
+    let mut at = 0;
+    let mut out = list<bytes>();
+    while at < list_len(ordered) {
+        let page = ordered[at] & ~4095;
+        let mut fields = list<int>();
+        while at < list_len(ordered) && (ordered[at] & ~4095) == page {
+            let address = ordered[at];
+            if address > LIMIT || at > 0 && address < ordered[at - 1] + 8 {
+                return err("overlapping or out-of-range relocation");
+            }
+            push(fields, address & 255);
+            push(fields, 0xa0 | ((address >> 8) & 15));
+            at += 1;
+        }
+        if list_len(fields) % 4 != 0 {
+            push(fields, 0);
+            push(fields, 0);
+        }
+        let body = option_ok_or(buf.from_octets(fields), "invalid relocation bytes")?;
+        push(out, encoding.uint_le(page, 4)?);
+        push(out, encoding.uint_le(buf.len(body) + 8, 4)?);
+        push(out, body);
+    }
+    ok(buf.join(out, b""))
+}
+
+fn _section(Section section, int stored, int offset, bool directory) -> result<bytes> {
+    let name = encoding.bytes(section.name);
+    if name == b"" || buf.len(name) > 8 || buf.contains(name, 0) {
+        return err("PE section names must have one to eight nonzero bytes");
+    }
+    let mut flags = if section.executable { 0x60000020 } else { 0x40000040 };
+    if section.writable { flags |= 0x80000000; }
+    if directory { flags |= 0x02000000; }
+    b.build(40, 0, [b.Patch(0, name), _field(8, section.size, 4), _field(12, section.address, 4),
+        _field(16, stored, 4), _field(20, offset, 4), _field(36, flags, 4)])
+}
+
+// PE32+ / EFI_APPLICATION, with 512-byte file alignment and 4 KiB pages.
+// The caller supplies initialized data, virtual sizes and RVAs. A single
+// relocation directory is derived from the absolute pointer locations.
+fn efi_x64(int base, int entry, list<Section> sections, list<int> pointers) -> result<bytes> {
+    if base % 65536 != 0 || base > ~0 - LIMIT || list_len(sections) == 0 ||
+        list_len(sections) > 64 || entry == 0 || entry >= LIMIT {
+        return err("invalid image base, entry or number of sections");
+    }
+    let reloc = _reloc_data(pointers)?;
+    let count = list_len(sections) + if reloc == b"" { 0 } else { 1 };
+    let headers = b.align(TABLE + 40 * count, FILE)?;
+    let mut next = b.align(headers, PAGE)?;
+    let mut position = headers;
+    let mut code = 0;
+    let mut first_code = 0;
+    let mut initialized = 0;
+    let mut empty = 0;
+    let mut relocation_rva = 0;
+    let mut names = set<text>();
+    let mut descriptions = list<bytes>();
+    let mut pieces = list<bytes>();
+    let mut found = false;
+    for i in 0..count {
+        let directory = i == list_len(sections);
+        let s = if directory {
+            relocation_rva = next;
+            Section(".reloc", next, buf.len(reloc), false, false, reloc)
+        } else {
+            sections[i]
+        };
+        if s.address != next || s.size == 0 || s.size > LIMIT - next || s.size < buf.len(s.data) ||
+            s.executable && s.writable || set_contains(names, s.name) || !directory && s.name == ".reloc" {
+            return err(f"invalid PE section {i}, expected RVA {next}");
+        }
+        set_insert(names, s.name);
+        next = b.align(next + s.size, PAGE)?;
+        let stored = b.align(buf.len(s.data), FILE)?;
+        if stored > LIMIT - position { return err("PE file exceeds 128 MiB"); }
+        let record = _section(s, stored, if stored == 0 { 0 } else { position }, directory)?;
+        push(descriptions, record);
+        if stored > 0 {
+            push(pieces, s.data);
+            push(pieces, b.fill(stored - buf.len(s.data), 0)?);
+        }
+        if s.executable {
+            code += stored;
+            if first_code == 0 { first_code = s.address; }
+            if entry >= s.address && entry - s.address < buf.len(s.data) { found = true; }
+        } else {
+            initialized += stored;
+        }
+        if s.size > stored { empty += s.size - stored; }
+        position += stored;
+    }
+    if !found { return err("EFI entry is outside initialized code"); }
+    let opt = OPTIONAL;
+    let prefix = b.build(headers, 0, [
+        b.Patch(0, b"MZ"), _field(60, 128, 4), b.Patch(128, hex"50450000"),
+        _field(132, 0x8664, 2), _field(134, count, 2), _field(148, 240, 2),
+        _field(150, if reloc == b"" { 0x23 } else { 0x22 }, 2),
+        _field(opt, 0x20b, 2), _field(opt + 4, code, 4), _field(opt + 8, initialized, 4),
+        _field(opt + 12, empty, 4), _field(opt + 16, entry, 4), _field(opt + 20, first_code, 4),
+        _field(opt + 24, base, 8), _field(opt + 32, PAGE, 4), _field(opt + 36, FILE, 4),
+        _field(opt + 48, 2, 2), _field(opt + 56, next, 4), _field(opt + 60, headers, 4),
+        _field(opt + 68, 10, 2), _field(opt + 70, if reloc == b"" { 0x100 } else { 0x160 }, 2),
+        _field(opt + 72, 1048576, 8), _field(opt + 80, PAGE, 8), _field(opt + 88, 1048576, 8),
+        _field(opt + 96, PAGE, 8), _field(opt + 108, 16, 4), _field(opt + 152, relocation_rva, 4),
+        _field(opt + 156, buf.len(reloc), 4), b.Patch(TABLE, buf.join(descriptions, b""))
+    ])?;
+    let file = buf.concat(prefix, buf.join(pieces, b""));
+    let checked = parse(file)?;
+    relocations(checked)?;
+    ok(file)
+}

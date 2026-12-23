@@ -478,6 +478,82 @@ Read `int divider` for the UART baud register, `bool double_speed` for the U2X b
 
 Read `arduino.Board target`, `bytes flash`, `int static_ram` and `int stack`. The stack estimate includes return addresses and saved expression values.
 
+### `buffer.Patch`
+
+An `int offset` and `bytes data` to store beginning at that byte. An empty patch needs a valid offset.
+
+### `buffer.Writer`
+
+A sequence of immutable byte chunks and a total size limit. Obtain one with `buffer.writer`. Each successful append returns the updated writer.
+
+### `elf.Member`
+
+An archive entry has a `text name` and its `bytes data`, without name prefixes or alignment bytes.
+
+### `elf.Part`
+
+An object section with `text name`, `int flags`, `int alignment`, `bytes data` and `int zero_fill`. Use either stored bytes or a zero-filled reservation.
+
+### `elf.Object`
+
+An ELF file with checked header and table extents. Inspect section contents and decode symbols and relocations on demand.
+
+### `elf.Header`
+
+Identification fields `int bits`, `bool little` and `int abi`, followed by `int kind`, `int machine`, `int entry` and `int flags`.
+
+### `elf.Segment`
+
+A program header supplies `int kind`, `int flags`, `int offset`, virtual `int address`, `int physical`, `int file_size`, `int memory_size` and `int alignment`.
+
+### `elf.Section`
+
+A `text name` and the section header fields `int kind`, `int flags`, `int address`, `int offset`, `int size`, `int link`, `int info`, `int alignment` and `int stride`. The stride is the entry size for tables.
+
+### `elf.Symbol`
+
+A `text name` with `int binding`, `int kind`, `int visibility`, `int section`, `int value` and `int size`. A zero section index denotes an undefined symbol.
+
+### `elf.Relocation`
+
+A section index `int target`, `int offset`, symbol index `int symbol`, machine-specific `int kind` and `option<i64> addend`. REL stores the addend in the target bytes. RELA supplies it explicitly.
+
+### `elf.Mapping`
+
+A virtual `int address`, program `int flags`, `bytes initialized` and trailing `int zero_fill`. Count the tail in bytes.
+
+### `elf.Plan`
+
+An `int entry` address, total mapped `int size` and `list<elf.Mapping> mappings` in ascending virtual address order. Gaps do not count towards size.
+
+### `pe.Section`
+
+An input section with `text name`, relative `int address`, virtual `int size`, `bool executable`, `bool writable` and initial `bytes data`.
+
+### `pe.Region`
+
+An output section gives the `text name`, relative `int address`, in-memory `int size`, file `int offset`, `int stored` bytes and `int flags`.
+
+### `pe.Header`
+
+The `int machine`, `int bits`, `int subsystem`, preferred `int base`, relative `int entry`, `int image_size`, `int header_size`, section `int alignment` and `int file_alignment`.
+
+### `pe.Executable`
+
+A checked PE32 or PE32+ image. Resolve initialized ranges with `pe.offset`.
+
+### `uefi.Options`
+
+Sizes in bytes for `int workspace`, `int stack` and `int map_capacity`, plus `bool emulator` to enable the QEMU debug and exit ports. Start with `uefi.defaults`.
+
+### `uefi.Kernel`
+
+A linked freestanding program, ready to embed in an EFI application. Reuse it with different resources and memory settings.
+
+### `uefi.Summary`
+
+The relative `int entry` address, byte sizes for `int code`, `int constants` and `int globals`, and the number of absolute pointer `int relocations`. Code and constant sizes include page padding.
+
 ### `neural.Network`
 
 A [dense predictor](api/neural.md) with validated widths, activation and finite parameters. Use `neural.initialize`, `neural.from_parameters` or `neural.decode`.

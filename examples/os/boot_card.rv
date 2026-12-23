@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A freestanding x64 boot report. No heap, files, OS calls or font assets.
+use native;
+
+copy struct Screen(int width, int height, int pitch, int format, int unit_px, int x, int y);
+
+fn rectangle(native.Buffer video, Screen s, int x, int y, int w, int h, int rgb) {
+    let mut c = rgb;
+    if s.format == 0 { c = ((rgb & 255) << 16) | (rgb & 0xff00) | (rgb >> 16); }
+    let left = s.x + x * s.unit_px;
+    let top = s.y + y * s.unit_px;
+    for row in 0..h * s.unit_px {
+        native.fill_u32(video, ((top + row) * s.pitch + left) * 4, w * s.unit_px, c);
+    }
+}
+
+// Five by seven capitals and decimal figures. Each byte is a scanline.
+fn glyph(int ch) -> int {
+    let digits = native.table_u64(
+        0x0e11131519110e, 0x040c040404040e, 0x0e11010204081f, 0x1e01010601110e,
+        0x02060a121f0202, 0x1f101e0101110e, 0x0608101e11110e, 0x1f010204080808,
+        0x0e11110e11110e, 0x0e11110f01020c);
+    let letters = native.table_u64(
+        0x0e11111f111111, 0x1e11111e11111e, 0x0f10101010100f, 0x1e11111111111e,
+        0x1f10101e10101f, 0x1f10101e101010, 0x0f10101711110f, 0x1111111f111111,
+        0x0e04040404040e, 0x0702020202120c, 0x11121418141211, 0x1010101010101f,
+        0x111b1515111111, 0x11191115111311, 0x0e11111111110e, 0x1e11111e101010,
+        0x0e11111115120d, 0x1e11111e141211, 0x0f10100e01011e, 0x1f040404040404,
+        0x1111111111110e, 0x111111110a0a04, 0x1111111515150a, 0x11110a040a1111,
+        0x11110a04040404, 0x1f01020408101f);
+    if ch >= 48 && ch <= 57 { return native.u64(digits, (ch - 48) * 8); }
+    if ch >= 65 && ch <= 90 { return native.u64(letters, (ch - 65) * 8); }
+    if ch >= 97 && ch <= 122 { return native.u64(letters, (ch - 97) * 8); }
+    if ch == 47 { return 0x01010204081010; }
+    if ch == 45 { return 0x0000000e000000; }
+    if ch == 46 { return 0x00000000000606; }
+    if ch == 44 { return 0x00000000000604; }
+    return 0;
+}
+
+fn letter(native.Buffer video, Screen s, int x, int y, int scale, int color, int ch) {
+    let bits = glyph(ch);
+    for row in 0..7 {
+        let line = bits >> ((6 - row) * 8);
+        for col in 0..5 {
+            if line & (16 >> col) != 0 {
+                rectangle(video, s, x + col * scale, y + row * scale, scale, scale, color);
+            }
+        }
+    }
+}
+
+fn label(native.Buffer video, Screen s, int x, int y, int scale, int color, native.View word) {
+    for i in 0..native.length(word) {
+        letter(video, s, x + i * 6 * scale, y, scale, color, native.u8(word, i));
+    }
+}
+
+fn number(native.Buffer video, Screen s, int x, int y, int scale, int color, int value) -> int {
+    let mut divisor = 1;
+    while divisor <= value / 10 { divisor *= 10; }
+    let mut at = x;
+    while divisor > 0 {
+        letter(video, s, at, y, scale, color, 48 + value / divisor % 10);
+        divisor = divisor / 10;
+        at += 6 * scale;
+    }
+    return at;
+}
+
+fn tint(int kind) -> int {
+    if kind == 7 { return 0x60e2b6; }
+    if kind == 1 || kind == 2 { return 0xffbd73; }
+    if kind == 3 || kind == 4 { return 0x8286ef; }
+    return 0x485569;
+}
+
+fn key(native.Buffer video, Screen s, int x, int kind, native.View name) {
+    rectangle(video, s, x, 192, 5, 5, tint(kind));
+    label(video, s, x + 9, 191, 1, 0xc2cad9, name);
+}
+
+fn report(native.Buffer video, Screen s, native.View boot, native.View map,
+    int stride, int mib, int workspace) {
+    let count = native.length(map) / stride;
+    native.fill_u32(video, 0, s.pitch * s.height, if s.format == 0 { 0x21150f } else { 0x0f1521 });
+    // Logo and target
+    for i in 0..14 {
+        rectangle(video, s, i / 2, i, 5, 1, 0x60e2b6);
+        rectangle(video, s, 14 - i / 2, i, 5, 1, 0x60e2b6);
+    }
+    label(video, s, 27, 0, 2, 0xf3f7fa, b"RustV");
+    label(video, s, 98, 4, 1, 0x8f9cb4, b"/  SYSTEMS LAB");
+    rectangle(video, s, 287, 4, 6, 6, 0x60e2b6);
+    label(video, s, 301, 4, 1, 0x60e2b6, b"UEFI / X64");
+    rectangle(video, s, 0, 25, 360, 1, 0x2d394c);
+    label(video, s, 0, 39, 3, 0xf3f7fa, b"HELLO, KERNEL");
+    rectangle(video, s, 235, 56, 11, 4, 0x60e2b6);
+    label(video, s, 0, 69, 1, 0x8f9cb4, b"BOOT SERVICES EXITED / RUNNING ON A PRIVATE STACK");
+    // Three cards, calculated from this particular boot
+    for i in 0..3 { rectangle(video, s, i * 122, 89, 116, 43, 0x1d2839); }
+    label(video, s, 9, 97, 1, 0x8f9cb4, b"FREE MEMORY");
+    label(video, s, 131, 97, 1, 0x8f9cb4, b"WORKSPACE");
+    label(video, s, 253, 97, 1, 0x8f9cb4, b"FRAMEBUFFER");
+    let unit = number(video, s, 9, 111, 2, 0x60e2b6, mib);
+    label(video, s, unit + 2, 118, 1, 0x60e2b6, b"MIB");
+    let mem = number(video, s, 131, 111, 2, 0xf3f7fa, workspace / 1024);
+    label(video, s, mem + 2, 118, 1, 0xf3f7fa, b"KIB");
+    let height = number(video, s, 253, 114, 1, 0xf3f7fa, s.width);
+    label(video, s, height, 114, 1, 0x8f9cb4, b" X ");
+    number(video, s, height + 18, 114, 1, 0xf3f7fa, s.height);
+    label(video, s, 0, 146, 1, 0xf3f7fa, b"MEMORY MAP");
+    let end = number(video, s, 249, 146, 1, 0x8f9cb4, count);
+    label(video, s, end, 146, 1, 0x8f9cb4, b" DESCRIPTORS");
+    // Adjacent cells follow the firmware order. Downsample long maps.
+    for i in 0..180 {
+        let at = (i * count / 180) * stride;
+        let color = tint(native.u32(map, at));
+        rectangle(video, s, (i % 60) * 6, 161 + (i / 60) * 7, 5, 5, color);
+    }
+    key(video, s, 0, 7, b"FREE");
+    key(video, s, 77, 1, b"LOADER");
+    key(video, s, 165, 3, b"BOOT SERVICES");
+    key(video, s, 292, 0, b"OTHER");
+    rectangle(video, s, 0, 211, 360, 1, 0x2d394c);
+    label(video, s, 0, 221, 1, 0x60e2b6, b"READY /");
+    let resource = native.slice(boot, native.u64(boot, 136), native.u64(boot, 144));
+    if native.length(resource) > 0 && native.length(resource) <= 49 {
+        label(video, s, 54, 221, 1, 0xc2cad9, resource);
+    } else {
+        label(video, s, 54, 221, 1, 0xc2cad9, b"RUSTV FREESTANDING DEMO");
+    }
+}
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    if native.length(boot) < 160 || !native.equal(native.slice(boot, 0, 8), b"RUSTVOS1") ||
+        native.u32(boot, 8) != 1 || native.u32(boot, 12) != 160 { return 1; }
+    let map = native.slice(boot, native.u64(boot, 48), native.u64(boot, 56));
+    let stride = native.u64(boot, 64);
+    if stride < 40 || native.length(map) == 0 || native.length(map) % stride != 0 { return 2; }
+    let mut pages = 0;
+    for i in 0..native.length(map) / stride {
+        let at = i * stride;
+        if native.u32(map, at) == 7 {
+            let free = native.u64(map, at + 24);
+            if free > ~pages { return 3; }
+            pages += free;
+        }
+    }
+    if native.capacity(work) != native.u64(boot, 112) { return 4; }
+    if native.capacity(video) == 0 { return 24; }
+    let width = native.u32(boot, 32);
+    let height = native.u32(boot, 36);
+    let pitch = native.u32(boot, 40);
+    let format = native.u32(boot, 44);
+    if pitch < width || pitch > 1048576 || format > 1 ||
+        native.capacity(video) != pitch * height * 4 { return 5; }
+    let mut scale = width / 392;
+    if height / 260 < scale { scale = height / 260; }
+    if scale == 0 { return 6; }
+    let s = Screen(width, height, pitch, format, scale, (width - scale * 360) / 2,
+        (height - scale * 228) / 2);
+    report(video, s, boot, map, stride, pages / 256, native.capacity(work));
+    return 23;
+}

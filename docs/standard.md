@@ -15,6 +15,9 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`html`](api/html.md) | Combine escaped text, structured elements, local links and forms into an HTML page. |
 | [`arduino`](api/arduino.md) | Create AVR firmware, check pin capabilities and choose UART settings. |
 | [`firmware`](api/firmware.md) | Sparse byte images, differential flash pages, Intel HEX and UF2 files. |
+| [`elf`](api/elf.md) | Inspect objects and archives, produce ELF64 and check static load plans. |
+| [`pe`](api/pe.md) | Map PE addresses and build relocatable x64 EFI applications. |
+| [`uefi`](api/uefi.md) | Link x86-64 objects and prepare a framebuffer, memory map and workspace for a RustV kernel. |
 | [`devices`](api/devices.md) | Debounce switches, decode quadrature, keep timers in phase and turn raw readings into calibrated values. |
 | [`wire`](api/wire.md) | Encode COBS and SLIP frames, check CRC-16 and recover after damaged packets. |
 | [`mqtt`](api/mqtt.md) | Encode MQTT 3.1.1 packets and drive a transport-independent client with QoS 0, 1 and 2. |
@@ -72,6 +75,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`text`](api/text.md) | [Share UTF-8 slices](api/text.md#share-a-slice-of-text) and [reuse a builder](api/text.md#reuse-a-text-builder). `trim` removes surrounding whitespace, `lower` applies Unicode lowercasing and `alphanumeric` keeps Unicode letters and numbers. `char_count(value)` counts Unicode scalar values. For example, `"雪"` has one scalar and three UTF-8 bytes. `repeat(value, count)` concatenates the complete value `count` times. Empty input or zero repetitions yield empty text. A result exceeding platform string capacity panics. |
 | [`regex`](api/regex.md) | `compile(pattern)` returns `result<regex.Pattern>`. Reuse the compiled pattern with `is_match(pattern, text)`, `find(pattern, text)` or `captures(pattern, text)`. Matching searches anywhere unless the pattern has anchors. `find` returns the first matching substring as optional text. `captures` returns an optional list of optional strings for the first match. Index zero holds the whole match. An unmatched group yields `none()` and a group that matched zero characters yields `some("")`. |
 | [`encoding`](api/encoding.md) | `bytes(text)` encodes UTF-8. `text(bytes)` decodes it fallibly. `base64`, `decode64`, `sha1`, `sha256` and their parts variants operate on bytes; the parts variants hash sequentially without joining the input buffers. `hex(bytes)` emits lowercase hexadecimal, and `unhex(text)` decodes it. `hex_int(value)` writes an unsigned integer in lowercase hexadecimal without padding or a prefix. `open_aes256_gcm(key, nonce, sealed, associated_data)` authenticates and decrypts a message with a 32-byte key, a 12-byte nonce and a 16-byte tag appended to the ciphertext. |
+| [`buffer`](api/buffer.md) | Build bounded binary records and patch fields at fixed offsets. |
 | [`binary`](api/binary.md) | Read and write [typed binary records](api/binary.md#describe-a-fixed-record), variable-length integers and [streamed frames](api/binary.md#feed-chunks-to-a-decoder). Errors include a byte offset. |
 | [`bytes`](api/bytes.md) | Byte buffers support indexed reads and writes, slicing, UTF-8 validation and searches by literal or byte set. Updates preserve earlier copies. |
 | [`music`](api/music.md) | [Transpose a tune](api/music.md), look up a pitch or follow a melody one beat at a time. Pass the same score to [Lantern](lantern-music.md). |

@@ -70,6 +70,14 @@ pub mod json;
 pub mod math;
 #[path = "../stdlib/modules/matrix.rs"]
 pub mod matrix;
+#[path = "../stdlib/modules/buffer.rs"]
+pub mod buffer;
+#[path = "../stdlib/modules/elf.rs"]
+pub mod elf;
+#[path = "../stdlib/modules/pe.rs"]
+pub mod pe;
+#[path = "../stdlib/modules/uefi.rs"]
+pub mod uefi;
 #[path = "../stdlib/modules/arduino.rs"]
 pub mod arduino;
 #[path = "../stdlib/modules/firmware.rs"]

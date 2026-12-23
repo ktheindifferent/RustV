@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std buffer as b;
+use std bytes as buf;
+use std encoding;
+
+fn test_buffer_alignment_extremes() -> result<unit> {
+    if b.align(0, 4096)? != 0 || b.align(85, 8)? != 88 || b.align(9, 1)? != 9 ||
+        b.align(0xfffffffffffff000, 4096)? != 0xfffffffffffff000 ||
+        b.align(1, 0x8000000000000000)? != 0x8000000000000000 ||
+        is_ok(b.align(1, 0)) || is_ok(b.align(7, 3)) || is_ok(b.align(~0, 2)) {
+        return err("alignment masks or overflow");
+    }
+    ok(())
+}
+
+fn test_buffer_field_limits() -> result<unit> {
+    if b.signed(1, -128i64, 1, true)? != b.Patch(1, hex"80") ||
+        b.signed(0, -2147483648i64, 4, true)?.data != hex"00000080" ||
+        b.signed(0, -9223372036854775808i64, 8, false)?.data != hex"8000000000000000" ||
+        is_ok(b.signed(1, -129i64, 1, true)) || is_ok(b.signed(0, 128i64, 1, true)) ||
+        is_ok(b.signed(0, 0i64, 9, true)) || is_ok(b.signed(0, 0i64, 0, true)) ||
+        is_ok(b.uint(0, 256, 1, false)) || is_ok(b.uint(0, 0, 0, false)) {
+        return err("narrow binary field bounds");
+    }
+    for width in 1..9 {
+        let max = if width == 8 { ~0 } else { (1 << (width * 8)) - 1 };
+        for little in [true, false] {
+            let value = max & 0x9876543210010203;
+            let field = b.uint(0, value, width, little)?;
+            let back = if little { encoding.read_uint_le(field.data, 0, width) }
+                else { encoding.read_uint_be(field.data, 0, width) };
+            if back != some(value) { return err("byte order"); }
+        }
+    }
+    ok(())
+}
+
+fn test_buffer_disjoint_edits() -> result<unit> {
+    let changes = [b.Patch(4, b"ef"), b.Patch(3, b"d"), b.Patch(1, b""),
+        b.uint(0, 0x6162, 2, false)?, b.Patch(6, b"")];
+    let original = b"ABCDEF";
+    if b.patch(original, changes)? != b"abCdef" || original != b"ABCDEF" ||
+        b.build(6, 46, changes)? != b"ab.def" || b.fill(0, 0)? != b"" ||
+        b.splice(original, 1, 3, b"b")? != b"AbEF" ||
+        b.splice(original, 6, 0, b"!")? != b"ABCDEF!" ||
+        buf.len(b.fill(8195, 255)?) != 8195 || b.fill(8195, 156)?[8194] != 156 {
+        return err("assemble, overwrite or resize");
+    }
+    let overlap = [b.Patch(2, b"xy"), b.Patch(1, b"ab")];
+    if is_ok(b.build(6, 0, overlap)) || is_ok(b.patch(original, overlap)) ||
+        is_ok(b.build(6, 256, changes)) || is_ok(b.patch(original, [b.Patch(~0, b"")])) ||
+        is_ok(b.patch(original, [b.Patch(5, b"!!")])) ||
+        is_ok(b.splice(original, ~0, 1, b"")) || is_ok(b.splice(original, 1, ~0, b"")) ||
+        is_ok(b.fill(134217729, 0)) || is_ok(b.fill(0, 256)) { return err("invalid edit accepted"); }
+    ok(())
+}
+
+fn test_buffer_move_model() -> result<unit> {
+    let data = b"0123456789";
+    for source in 0..11 {
+        for destination in 0..11 {
+            for size in 0..11 {
+                let actual = b.copy_within(data, destination, source, size);
+                if size > 10 - destination || size > 10 - source {
+                    if is_ok(actual) { return err("copied partial range"); }
+                } else {
+                    let expected = buf.join([data[..destination], data[source..source + size],
+                        data[destination + size..]], b"");
+                    if actual? != expected { return err("overlap differs from snapshot"); }
+                }
+            }
+        }
+    }
+    if is_ok(b.copy_within(data, 0, ~0, 0)) || is_ok(b.copy_within(data, 11, 0, 0)) {
+        return err("out-of-range empty move");
+    }
+    ok(())
+}
+
+fn test_buffer_writer_is_persistent() -> result<unit> {
+    let header = b.append(b.writer(8)?, b"RV")?;
+    let first = b.pad(b.write_uint(header, 0x010203, 3, true)?, 8, 46)?;
+    let second = b.pad(b.write_uint(header, 2, 2, false)?, 4, 46)?;
+    if b.finish(header) != b"RV" || b.finish(first) != hex"52560302012e2e2e" ||
+        b.position(first) != 8 || b.position(second) != 4 || b.finish(second) != hex"52560002" ||
+        is_ok(b.append(first, b"!")) || is_ok(b.pad(second, 16, 0)) ||
+        is_ok(b.writer(134217729)) || is_ok(b.pad(header, 3, 0)) {
+        return err("writer capacity or snapshot");
+    }
+    ok(())
+}

@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std pe;
+use std buffer as b;
+use std bytes as buf;
+use std encoding;
+
+fn pe_fixture() -> result<bytes> {
+    let code = pe.Section(".text", 4096, 3, true, false, hex"31c0c3");
+    let data = b.build(4104, 0, [b.uint(0, 0x401000, 8, true)?, b.uint(8, 0x402000, 8, true)?,
+        b.uint(4096, 0x402100, 8, true)?])?;
+    let globals = pe.Section(".data", 8192, 12288, false, true, data);
+    pe.efi_x64(0x400000, 4096, [code, globals], [12288, 8192, 8200])
+}
+
+fn test_pe_sections_and_relocations() -> result<unit> {
+    let file = pe_fixture()?;
+    let exe = pe.parse(file)?;
+    let h = pe.header(exe);
+    let parts = pe.sections(exe);
+    if h.machine != 0x8664 || h.bits != 64 || h.subsystem != 10 || h.base != 0x400000 ||
+        h.entry != 4096 || h.alignment != 4096 || h.file_alignment != 512 ||
+        h.header_size != 512 || h.image_size != 24576 || list_len(parts) != 3 ||
+        parts[0].name != ".text" || parts[0].stored != 512 || parts[0].size != 3 ||
+        parts[1].flags & 0x80000000 == 0 || parts[1].address != 8192 ||
+        parts[2].name != ".reloc" || parts[2].address != 20480 ||
+        pe.relocations(exe)? != [8192, 8200, 12288] {
+        return err("PE32+ image extent or relocation group");
+    }
+    if pe.offset(exe, 0, 2) != some(0) || pe.offset(exe, 4096, 3) != some(512) ||
+        is_some(pe.offset(exe, 4096, 4)) || is_some(pe.offset(exe, 16384, 1)) ||
+        is_some(pe.offset(exe, ~0, 1)) || is_some(pe.offset(exe, 512, ~0)) ||
+        encoding.read_uint_le(file, option_ok_or(pe.offset(exe, 12288, 8), "unmapped pointer")?, 8) != some(0x402100) {
+        return err("address conversion into padding or zero fill");
+    }
+    ok(())
+}
+
+fn test_pe32_highlow() -> result<unit> {
+    let file = b.build(1024, 0, [
+        b.Patch(0, b"MZ"), b.uint(60, 128, 4, true)?, b.Patch(128, hex"504500004c010100"),
+        b.uint(148, 224, 2, true)?, b.uint(152, 0x10b, 2, true)?, b.uint(168, 4096, 4, true)?,
+        b.uint(180, 0x400000, 4, true)?, b.uint(184, 4096, 4, true)?, b.uint(188, 512, 4, true)?,
+        b.uint(208, 8192, 4, true)?, b.uint(212, 512, 4, true)?, b.uint(244, 16, 4, true)?,
+        b.uint(288, 4160, 4, true)?, b.uint(292, 12, 4, true)?,
+        b.Patch(376, b".text"), b.uint(384, 512, 4, true)?, b.uint(388, 4096, 4, true)?,
+        b.uint(392, 512, 4, true)?, b.uint(396, 512, 4, true)?, b.uint(412, 0x60000020, 4, true)?,
+        b.Patch(576, hex"001000000c00000004300000")
+    ])?;
+    let parsed = pe.parse(file)?;
+    if pe.header(parsed).bits != 32 || pe.header(parsed).machine != 0x14c ||
+        pe.header(parsed).base != 0x400000 || pe.relocations(parsed)? != [4100] {
+        return err("PE32 directory offset or relocation width");
+    }
+    ok(())
+}
+
+fn test_pe_reject_invalid_layout() -> result<unit> {
+    let code = pe.Section(".text", 4096, 8, true, false, b"abcdefgh");
+    let none = list<int>();
+    for section in [
+        pe.Section("duplicate", 4096, 8, true, false, b"ab"),
+        pe.Section(".reloc", 4096, 8, true, false, b"ab"),
+        pe.Section("text", 4096, 1, true, false, b"ab"),
+        pe.Section("text", 4096, 2, true, true, b"ab"),
+        pe.Section("text", 4096, 2, false, false, b"ab"),
+        pe.Section("text", 8192, 2, true, false, b"ab"),
+        pe.Section("x\0y", 4096, 1, true, false, b"a")
+    ] {
+        if is_ok(pe.efi_x64(65536, 4096, [section], none)) { return err("invalid image accepted"); }
+    }
+    for pointers in [[4096, 4096], [4096, 4100], [4097], [~0], [0]] {
+        if is_ok(pe.efi_x64(65536, 4096, [code], pointers)) { return err("invalid pointer accepted"); }
+    }
+    let fixed = pe.parse(pe.efi_x64(65536, 4096, [code], none)?)?;
+    if pe.relocations(fixed)? != none || is_ok(pe.efi_x64(1, 4096, [code], none)) ||
+        is_ok(pe.efi_x64(65536, 4104, [code], none)) { return err("fixed image or entry"); }
+    ok(())
+}
+
+fn test_pe_reject_truncated_directories() -> result<unit> {
+    let file = pe_fixture()?;
+    for length in [0, 63, 64, 172, 511, buf.len(file) - 1] {
+        if is_ok(pe.parse(file[..length])) { return err("truncated image"); }
+    }
+    let table = pe.sections(pe.parse(file)?)[2].offset;
+    for bad in [b.uint(table, 1, 4, true)?, b.uint(table + 4, 9, 4, true)?,
+        b.uint(table + 4, 0, 4, true)?, b.uint(table + 8, 0x3000, 2, true)?,
+        b.uint(table + 10, 0xa000, 2, true)?, b.uint(table + 10, 0xa004, 2, true)?] {
+        let changed = pe.parse(b.patch(file, [bad])?)?;
+        if is_ok(pe.relocations(changed)) { return err("bad relocation block"); }
+    }
+    for bad in [b.uint(60, 0xffffffff, 4, true)?, b.uint(184, 0, 4, true)?,
+        b.uint(260, 17, 4, true)?, b.uint(452, 512, 4, true)?, b.uint(304, 0, 4, true)?] {
+        if is_ok(pe.parse(b.patch(file, [bad])?)) { return err("bad PE header"); }
+    }
+    ok(())
+}

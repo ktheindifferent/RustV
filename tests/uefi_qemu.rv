@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// End-to-end check for x86-64 Linux with OVMF and QEMU. Only files in
+// the temporary directory are writable. The guest has no network device.
+use std process;
+use std fs;
+use std env;
+use std pe;
+
+fn command(path tool, list<path> arguments) -> result<int> {
+    let child = process.start_program(tool, arguments)?;
+    while let some(line) = process.next_line(child)? { stderr(line); }
+    process.finish(child)
+}
+
+fn firmware(text variable, text fallback) -> result<text> {
+    let location = option_unwrap_or(env.get(variable), fallback);
+    if !fs.exists(path(location))? { return err(f"set {variable} to an OVMF image"); }
+    ok(text_replace(location, ",", ",,"))
+}
+
+fn boot(path esp, path log, bool display, int code, text trace) -> result<unit> {
+    let video = if display { "std" } else { "none" };
+    let system = firmware("RUSTV_OVMF_CODE", "/usr/share/OVMF/OVMF_CODE_4M.fd")?;
+    let variables = firmware("RUSTV_OVMF_VARS", "/usr/share/OVMF/OVMF_VARS_4M.fd")?;
+    let volume = text_replace(path_text(esp)?, ",", ",,");
+    fs.replace_text(log, "")?;
+    let options = ["-k", "2s", "60s", "qemu-system-x86_64", "-nodefaults", "-no-reboot",
+        "-machine", "q35,accel=tcg", "-cpu", "max", "-m", "256M", "-nic", "none",
+        "-display", "none", "-vga", video, "-monitor", "none", "-serial", "none",
+        "-drive", "if=pflash,format=raw,unit=0,readonly=on,file=" + system,
+        "-drive", "if=pflash,format=raw,unit=1,snapshot=on,file=" + variables,
+        "-drive", "if=virtio,format=raw,readonly=on,file=fat:" + volume,
+        "-device", "isa-debug-exit,iobase=0xf4,iosize=4", "-debugcon", "file:" + path_text(log)?];
+    let status = command(path("timeout"), [for arg in options { path(arg) }])?;
+    let debug = fs.read_text_bounded(log, 1024)?;
+    if status != code * 2 + 1 || debug != trace {
+        return err(f"QEMU video {video}, exit {status}, trace {debug}");
+    }
+    print(f"QEMU {video}   kernel status {code}   trace {debug}");
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let root = fs.temporary_in(path("build"))?;
+    let esp = fs.join(root.path, "volume");
+    let folder = fs.join(esp, "EFI/BOOT");
+    fs.create_dirs(folder)?;
+    let target = fs.join(folder, "BOOTX64.EFI");
+    let log = fs.join(root.path, "trace");
+    let resource = fs.join(root.path, "boot resource");
+    fs.replace_text(resource, "boot test")?;
+    let sdk = path("build/rustv-os");
+    let verify = path("tests/uefi_kernel.rv");
+    let emulator = path("--emulator");
+    let output = path("-o");
+    let embed = path("--resource");
+    if command(sdk, [verify, emulator, embed, resource, output, target])? != 0 {
+        return err("source compilation failed");
+    }
+    let app = fs.read_regular_bounded(target, 1048576)?;
+    let image = pe.parse(app)?;
+    if pe.header(image).subsystem != 10 || list_len(pe.relocations(image)?) == 0 {
+        return err("expected a relocatable EFI application");
+    }
+    boot(esp, log, true, 23, "EK")?;
+    boot(esp, log, false, 24, "EK")?;
+    let driver = path("build/rustv1");
+    let archive = fs.join(root.path, "test archive.a");
+    if command(driver, [path("build-lib"), verify, output, archive])? != 0 ||
+        command(sdk, [archive, emulator, embed, resource, output, target])? != 0 {
+        return err("archive linking failed");
+    }
+    boot(esp, log, true, 23, "EK")?;
+    if command(sdk, [path("examples/os/boot_card.rv"), emulator, output, target])? != 0 {
+        return err("boot report compilation failed");
+    }
+    boot(esp, log, true, 23, "EK")?;
+    fs.discard_dir(root)?;
+    ok(())
+}
