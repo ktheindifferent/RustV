@@ -434,6 +434,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
     libraries = {"lantern": api, "editing": [(ROOT / "core/editing.rv").read_text()],
                  "geo": [(ROOT / "core/geo.rv").read_text()],
                  "fat": [(ROOT / "core/fat.rv").read_text()],
+                 "initrd": [(ROOT / "core/initrd.rv").read_text(), (ROOT / "core/cpio.rv").read_text()],
                  "disk": [disk, (ROOT / "core/disk_playground.rv").read_text()],
                  "unicode": [(ROOT / "core/unicode.rv").read_text()],
                  "buffer": [(ROOT / "core/buffer.rv").read_text()],

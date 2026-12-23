@@ -23,6 +23,29 @@ printf 'HELLO FROM THE RESOURCE FILE' > build/message.txt
 build/rustv-os -r build/message.txt examples/os/boot_card.rv -o build/esp/EFI/BOOT/BOOTX64.EFI
 ```
 
+## Pack named boot files
+
+Repeat `--file NAME=PATH` to package several files. The name to the left of the first equals sign is the relative path inside the kernel's archive. The right side names a regular file on the build host. Quote the whole argument if it contains spaces. The example kernel displays the contents of `boot/message.txt` on the status line.
+
+```sh
+printf 'TWO FILES LOADED' > build/message.txt
+printf 'scale=2\n' > build/display.conf
+build/rustv-os --checksum --file boot/message.txt=build/message.txt \
+    --file etc/display=build/display.conf examples/os/boot_card.rv -o build/boot.img
+```
+
+The [archive writer](api/initrd.md) builds an uncompressed `newc` archive by default. `--checksum` selects the `crc` variant with a 32-bit additive sum per file. The 32 MiB budget includes headers and padding. Missing parents count toward the 1,024-entry limit. You can also build just the archive, inspect its contents, then attach the unchanged bytes with `--resource`.
+
+```sh
+build/rustv-os --checksum -f boot/message.txt=build/message.txt \
+    -f etc/display=build/display.conf -o build/files.cpio
+build/rustv1 build examples/os/inspect.rv -o build/inspect
+build/inspect --initrd build/files.cpio
+build/rustv-os -r build/files.cpio examples/os/boot_card.rv -o build/boot.img
+```
+
+In a kernel, pass `native.boot_resource(boot)` to [`native.initrd_find`](api/native.md#read-named-boot-files) and read the matching entry with `native.initrd_data`. Both names and contents borrow the existing memory. To enumerate files, validate once with `native.initrd_count`, start at offset zero and follow each entry's `next` field. The reader uses a 16 KiB name table on the stack during validation.
+
 ## Build a boot disk
 
 Choose an `.img` output to get a complete GPT disk with an EFI System Partition and two matching allocation tables. The host command uses [`std disk`](api/disk.md) and [`std fat`](api/fat.md), then reads the application back before committing the output file.

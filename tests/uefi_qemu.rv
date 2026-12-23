@@ -7,6 +7,8 @@ use std env;
 use std pe;
 use std disk;
 use std fat;
+use std initrd;
+use std io;
 
 fn command(path tool, list<path> arguments) -> result<int> {
     let child = process.start_program(tool, arguments)?;
@@ -45,6 +47,47 @@ fn boot_cpu(path esp, path log, bool display, text cpu, int code, text trace) ->
     }
     print(f"QEMU {video}   kernel status {code}   trace {debug}");
     ok(())
+}
+
+fn named_files(path sdk, path volume, path target, path log, path message) -> result<unit> {
+    let fixture = fs.join(volume, "data=1");
+    let body = hex"74776f006279746573fe";
+    let writer = io.stage(fixture)?;
+    io.write(writer, body)?;
+    io.commit(writer)?;
+    let first = path("boot/message.txt=" + path_text(message)?);
+    let other = path("bin/test data=" + path_text(fixture)?);
+    let add = path("--file");
+    let out = path("-o");
+    let kernel = path("tests/native_initrd.rv");
+    let archive = fs.join(volume, "boot.cpio");
+    if command(sdk, [out, archive, add, first, add, other])? != 0 {
+        return err("standalone archive failed");
+    }
+    let bytes = fs.read_regular_bounded(archive, 4096)?;
+    if bytes != initrd.build([initrd.file("bin/test data", body),
+        initrd.file("boot/message.txt", b"boot test")], false)? {
+        return err("boot files differ from the SDK archive");
+    }
+    for bad in [[add, first, add, first], [add, path("invalid")], [path("--checksum")],
+        [add, path("../parent=" + path_text(message)?)], [add, first, path("-r"), fixture],
+        [add, path("old=" + path_text(archive)?)], [kernel, add, first]] {
+        let mut args = bad;
+        push(args, out);
+        push(args, archive);
+        if command(sdk, args)? == 0 || fs.read_regular_bounded(archive, 4096)? != bytes {
+            return err("bad archive request replaced output");
+        }
+    }
+    if command(sdk, [kernel, path("--emulator"), path("-r"), archive, out, target])? != 0 {
+        return err("boot archive compilation failed");
+    }
+    boot(volume, log, false, 33, "EK")?;
+    if command(sdk, [kernel, path("--emulator"), path("--paging"), path("--stack"), path("65536"),
+        path("--checksum"), add, other, path("-f"), first, out, target])? != 0 {
+        return err("named files compilation failed");
+    }
+    boot(volume, log, true, 32, "EPK")
 }
 
 fn main() -> result<unit> {
@@ -121,6 +164,7 @@ fn main() -> result<unit> {
         return err("paged resource compilation failed");
     }
     boot(esp, log, true, 23, "EPK")?;
+    named_files(sdk, esp, target, log, resource)?;
     fs.discard_dir(root)?;
     ok(())
 }

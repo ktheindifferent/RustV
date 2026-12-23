@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Borrow names and payloads from an uncompressed boot archive.
+use native;
+
+copy struct BootFile(int next, int size, int permissions, int modified, int uid, int gid,
+    bool directory, bool checked, private int start, private int name, private int width,
+    private int offset);
+
+fn initrd_count(native.View data) -> option<int> {
+    _cpio_count(native.length(data), |i| native.u8(data, i),
+        |at, size| native.utf8_count(native.slice(data, at, size)) != none())
+}
+
+fn initrd_entry(native.View data, int cursor) -> option<BootFile> {
+    let some(item) = _cpio_header(native.length(data), cursor, |i| native.u8(data, i))
+        else { return none(); };
+    if item.trailer || native.utf8_count(native.slice(data, item.name, item.width)) == none() ||
+        item.checked && item.check != _cpio_sum(item.data, item.size, |i| native.u8(data, i)) {
+        return none();
+    }
+    some(BootFile(item.next, item.size, item.mode & 4095, item.modified, item.uid, item.gid,
+        item.mode >> 12 == 4, item.checked, cursor, item.name, item.width, item.data))
+}
+
+fn initrd_name(native.View data, BootFile item) -> native.View {
+    if initrd_entry(data, item.start) != some(item) { return native.slice(data, 0, 0); }
+    native.slice(data, item.name, item.width)
+}
+
+fn initrd_data(native.View data, BootFile item) -> native.View {
+    if item.directory || initrd_entry(data, item.start) != some(item) { return native.slice(data, 0, 0); }
+    native.slice(data, item.offset, item.size)
+}
+
+fn initrd_find(native.View data, native.View name) -> option<BootFile> {
+    let some(count) = initrd_count(data) else { return none(); };
+    let mut cursor = 0;
+    for _ in 0..count {
+        let some(item) = initrd_entry(data, cursor) else { return none(); };
+        if native.equal(native.slice(data, item.name, item.width), name) { return some(item); }
+        cursor = item.next;
+    }
+    none()
+}

@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Deterministic uncompressed cpio for named kernel resources.
+use std buffer as b;
+use std bytes as buf;
+use std encoding;
+
+eq struct Source(text name, bool directory, int permissions, int modified, bytes data);
+eq struct Entry(text name, bool directory, int permissions, int modified, int size, int inode,
+    int uid, int gid, bool checked, private int offset);
+eq struct Archive(private bytes data, private list<Entry> items, private map<text, int> index);
+
+fn file(text name, bytes data) -> Source { Source(name, false, 420, 0, data) }
+
+fn directory(text name) -> Source { Source(name, true, 493, 0, b"") }
+
+fn _sources(list<Source> inputs) -> result<list<Source>> {
+    if list_len(inputs) > 1024 { return err("at most 1024 boot entries"); }
+    let mut index = map<text, bool>();
+    let mut out = list<Source>();
+    let mut payload = 0;
+    for item in inputs {
+        let name = item.name;
+        let raw = encoding.bytes(name);
+        if name == "TRAILER!!!" || !_cpio_path(0, buf.len(raw), |i| raw[i]) {
+            return err("invalid relative boot path");
+        }
+        if item.permissions > 511 || item.modified > 0xffffffff ||
+            item.directory && buf.len(item.data) != 0 { return err("invalid boot file metadata"); }
+        if is_some(map_get(index, name)) { return err("duplicate boot path"); }
+        if buf.len(item.data) > 33554432 - payload { return err("boot payload exceeds 32 MiB"); }
+        payload += buf.len(item.data);
+        put(index, name, item.directory);
+        push(out, item);
+    }
+    // Reserve explicit directories before filling in missing parents.
+    for item in inputs {
+        let parts = text_split(item.name, "/");
+        let mut prefix = "";
+        for i in 0..list_len(parts) - 1 {
+            if i != 0 { prefix = prefix + "/"; }
+            prefix = prefix + parts[i];
+            if let some(dir) = map_get(index, prefix) {
+                if !dir { return err("file used as a directory"); }
+            } else {
+                if prefix == "TRAILER!!!" || list_len(out) >= 1024 {
+                    return err("reserved boot path or too many parent directories");
+                }
+                put(index, prefix, true);
+                push(out, directory(prefix));
+            }
+        }
+    }
+    ok(sorted_by(out, |item| item.name))
+}
+
+fn _entry(b.Writer output, Source source, int inode, bool checksum) -> result<b.Writer> {
+    let name = encoding.bytes(source.name);
+    let size = buf.len(source.data);
+    let check = if checksum { _cpio_sum(0, size, |i| source.data[i]) } else { 0 };
+    let mode = if inode == 0 { 0 }
+        else if source.directory { 0x4000 | source.permissions }
+        else { 0x8000 | source.permissions };
+    let links = if source.directory { 2 } else { 1 };
+    let fields = [inode, mode, 0, 0, links, source.modified, size, 0, 0, 0, 0, buf.len(name) + 1, check];
+    let mut header = if checksum { "070702" } else { "070701" };
+    for value in fields {
+        header = header + encoding.hex(encoding.uint_be(value, 4)?);
+    }
+    let mut writer = b.append(output, encoding.bytes(header))?;
+    writer = b.append(writer, name)?;
+    writer = b.append(writer, hex"00")?;
+    writer = b.pad(writer, 4, 0)?;
+    writer = b.append(writer, source.data)?;
+    b.pad(writer, 4, 0)
+}
+
+fn build(list<Source> inputs, bool checksum) -> result<bytes> {
+    let ordered = _sources(inputs)?;
+    let mut output = b.writer(33554432)?;
+    for i, item in ordered {
+        output = _entry(output, item, i + 1, checksum)?;
+    }
+    output = _entry(output, file("TRAILER!!!", b""), 0, checksum)?;
+    ok(b.finish(b.pad(output, 512, 0)?))
+}
+
+fn parse(bytes data) -> result<Archive> {
+    let size = buf.len(data);
+    let count = option_ok_or(_cpio_count(size, |i| data[i],
+        |at, len| is_ok(encoding.text(data[at..at + len]))), "invalid boot archive")?;
+    let mut items = list<Entry>();
+    let mut index = map<text, int>();
+    let mut start = 0;
+    for i in 0..count {
+        let record = option_ok_or(_cpio_header(size, start, |j| data[j]), "invalid boot header")?;
+        let name = encoding.text(data[record.name..record.name + record.width])?;
+        put(index, name, i);
+        push(items, Entry(name, record.mode >> 12 == 4, record.mode & 4095,
+            record.modified, record.size, record.inode, record.uid, record.gid,
+            record.checked, record.data));
+        start = record.next;
+    }
+    ok(Archive(data, items, index))
+}
+
+fn entries(Archive archive) -> list<Entry> { archive.items }
+
+fn stat(Archive archive, text name) -> option<Entry> {
+    let some(i) = map_get(archive.index, name) else { return none(); };
+    some(archive.items[i])
+}
+
+fn read_range(Archive archive, text name, int offset, int count) -> result<bytes> {
+    let item = option_ok_or(stat(archive, name), "boot file not found")?;
+    if item.directory { return err("cannot read a directory"); }
+    if offset > item.size || count > item.size - offset { return err("boot file range out of bounds"); }
+    let at = item.offset + offset;
+    ok(archive.data[at..at + count])
+}
+
+fn read(Archive archive, text name) -> result<bytes> {
+    let item = option_ok_or(stat(archive, name), "boot file not found")?;
+    read_range(archive, name, 0, item.size)
+}

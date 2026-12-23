@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+// A crc record for the file abc containing xyz, then a trailer.
+export fn test_kernel_initrd_file(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let base = n % 16;
+    let window = native.region(out, base, 244);
+    let view = native.view(window);
+    if !native.copy(window, 0, b"07070200000001000081a4000000000000000000000001000000000000000300000000000000000000000000000000000000040000016babc\0\0\0xyz\0", 0, 120) ||
+        !native.copy(window, 120, b"07070200000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000b00000000TRAILER!!!\0\0\0\0", 0, 124) {
+        return violation(report, b"boot file setup");
+    }
+    let some(file) = native.initrd_entry(view, 0) else { return violation(report, b"first entry"); };
+    if file.next != 120 || file.size != 3 || file.permissions != 420 || file.modified != 0 ||
+        file.uid != 0 || file.gid != 0 || file.directory || !file.checked ||
+        native.initrd_count(view) != some(1) || native.initrd_find(view, b"abc") != some(file) ||
+        native.initrd_find(view, b"ABC") != none() || native.initrd_entry(view, file.next) != none() ||
+        !native.equal(native.initrd_name(view, file), b"abc") ||
+        !native.equal(native.initrd_data(view, file), b"xyz") {
+        return violation(report, b"boot file metadata");
+    }
+    let truncated = native.slice(view, 0, n % 244);
+    if native.initrd_count(truncated) != none() || native.initrd_find(truncated, b"abc") != none() ||
+        native.initrd_entry(view, ~0) != none() || native.initrd_entry(view, 1) != none() {
+        return violation(report, b"malformed cursor or incomplete archive");
+    }
+    let at = 116 + n % 3;
+    native.put_u8(window, at, native.u8(view, at) ^ (1 << (n % 8)));
+    if native.initrd_count(view) != none() || native.initrd_entry(view, 0) != none() ||
+        native.length(native.initrd_name(view, file)) != 0 ||
+        native.length(native.initrd_data(view, file)) != 0 || !guard(out, base + 244) {
+        return violation(report, b"stale view after payload corruption");
+    }
+    return 0;
+}

@@ -148,16 +148,19 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         (Path::new("core/native_boot.rv"), include_str!("../core/native_boot.rv")),
         (Path::new("core/native_frames.rv"), include_str!("../core/native_frames.rv")),
         (Path::new("core/native_heap.rv"), include_str!("../core/native_heap.rv")),
+        (Path::new("core/cpio.rv"), include_str!("../core/cpio.rv")),
+        (Path::new("core/native_initrd.rv"), include_str!("../core/native_initrd.rv")),
         (Path::new("core/native_paging.rv"), include_str!("../core/native_paging.rv")),
         (Path::new("core/native_surface.rv"), include_str!("../core/native_surface.rv")),
     ];
     let items = compile_sources(&sources, &mut libraries)?;
-    Ok(format!("\nuse super::super::{{rustv_modules, RvAdd, RvInteger}};\n{items}
+    Ok(format!("\nuse super::super::{{rustv_modules, RvAdd, RvInteger, RvArray, RvWriteIndex}};\n{items}
         pub type Allocation = rv_Allocation;
         pub type HeapStats = rv_HeapStats;
         pub type PageFlags = rv_PageFlags;
         pub type Mapping = rv_Mapping;
         pub type PageStats = rv_PageStats;
+        pub type BootFile = rv_BootFile;
         pub type BootInfo = rv_BootInfo;
         pub type MemoryRegion = rv_MemoryRegion;
         pub type FrameStats = rv_FrameStats;
@@ -198,6 +201,7 @@ embedded_modules! {
     "history" => include_str!("../stdlib/modules/history_types.rs"),
     "iter" => include_str!("../stdlib/modules/iter_types.rs"),
     "matrix" => include_str!("../stdlib/modules/matrix_types.rs"),
+    "initrd" => include_str!("../stdlib/modules/initrd_types.rs"),
     "fat" => include_str!("../stdlib/modules/fat_types.rs"),
     "disk" => include_str!("../stdlib/modules/disk_types.rs"),
     "buffer" => include_str!("../stdlib/modules/buffer_types.rs"),
@@ -272,6 +276,9 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 inputs.push((Path::new("core/byte_runs.rv"), include_str!("../core/byte_runs.rv")));
                 inputs.push((Path::new("core/byte_segments.rv"), include_str!("../core/byte_segments.rv")));
                 inputs.push((Path::new("core/utf8_decode.rv"), include_str!("../core/utf8_decode.rv")));
+            }
+            if name == "initrd" {
+                inputs.push((Path::new("core/cpio.rv"), include_str!("../core/cpio.rv")));
             }
             if name == "encoding" {
                 inputs.push((Path::new("core/encoding_sync.rv"), include_str!("../core/encoding_sync.rv")));

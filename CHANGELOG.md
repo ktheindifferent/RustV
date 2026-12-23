@@ -8,6 +8,7 @@
 
 ### Added
 
+- [Pack named boot files](docs/kernels.md#pack-named-boot-files) with repeated `rustv-os --file NAME=PATH` arguments. [`std initrd`](docs/api/initrd.md) builds and checks standalone cpio archives. Kernels can [borrow names and payloads](docs/api/native.md#read-named-boot-files) without a heap.
 - [Boot a RustV kernel](docs/kernels.md) with `make compiler-os` and `build/rustv-os` on x86-64 Linux. The [UEFI linker](docs/api/uefi.md) supplies the memory map, framebuffer, resource bytes, workspace and stack. The [boot report](examples/os/boot_card.rv) runs after firmware boot services exit. Choose [`.img` output](docs/kernels.md#build-a-boot-disk) for a GPT disk with a FAT32 EFI System Partition or `.efi` for the application alone.
 - Experimental [`rustv-os --paging`](docs/kernels.md#use-four-level-paging) runs a source kernel with its own four-level x86-64 page tables and a stack guard in QEMU. [Native table operations](docs/api/native.md#prepare-x86-64-page-tables) map, translate, protect, split, merge and release ranges in caller-owned storage.
 - [Disk tools](docs/api/disk.md) read primary MBR slots, validate both GPT copies and build partitioned images. [FAT tools](docs/api/fat.md) create and inspect FAT12, FAT16 and FAT32 volumes with long names and file-range reads. The [inspector](examples/os/inspect.rv) checks an image without mounting it.

@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std initrd;
+use std buffer as b;
+use std bytes as buf;
+
+fn test_initrd_roundtrip() -> result<unit> {
+    let script = initrd.Source("bin/start", false, 493, 0xffffffff, hex"00aaff");
+    let note = initrd.file("etc/Log Ω.txt", b"12345");
+    let empty = initrd.file("etc/empty", b"");
+    let bin = initrd.Source("bin", true, 448, 17, b"");
+    let spare = initrd.directory("spare");
+    for check in [false, true] {
+        let data = initrd.build([script, note, bin, empty, spare], check)?;
+        let copy = initrd.build([empty, note, spare, bin, script], check)?;
+        let parsed = initrd.parse(data)?;
+        let items = initrd.entries(parsed);
+        let some(info) = initrd.stat(parsed, "bin/start") else { return err("missing executable"); };
+        if data != copy || buf.len(data) % 512 != 0 || list_len(items) != 6 ||
+            items[0].name != "bin" || !items[0].directory || items[0].permissions != 448 ||
+            items[0].modified != 17 || items[1] != info || info.permissions != 493 ||
+            info.inode != 2 || info.uid != 0 || info.gid != 0 || info.checked != check ||
+            info.modified != 0xffffffff || info.directory || info.size != 3 ||
+            items[2].name != "etc" || items[2].permissions != 493 ||
+            initrd.read(parsed, "bin/start")? != script.data ||
+            initrd.read(parsed, "etc/empty")? != b"" ||
+            initrd.read_range(parsed, note.name, 1, 3)? != b"234" ||
+            initrd.read_range(parsed, note.name, 5, 0)? != b"" ||
+            initrd.stat(parsed, "ETC") != none() || is_ok(initrd.read(parsed, "missing")) ||
+            is_ok(initrd.read_range(parsed, "spare", 0, 0)) ||
+            is_ok(initrd.read_range(parsed, note.name, 0, ~0)) ||
+            is_ok(initrd.read_range(parsed, note.name, ~0, 1)) ||
+            is_ok(initrd.read_range(parsed, note.name, 3, 3)) {
+            return err("archive metadata or content mismatch");
+        }
+    }
+    let blank = initrd.parse(initrd.build(list<initrd.Source>(), false)?)?;
+    if list_len(initrd.entries(blank)) != 0 { return err("unexpected root entry"); }
+    ok(())
+}
+
+fn test_initrd_invalid_inputs() -> result<unit> {
+    for name in ["", ".", "..", "/boot", "boot/", "a//b", "a/./b", "a/../b", "./etc",
+        "a\\b", "drive:c", "a\0b", "a\nb", "TRAILER!!!", "TRAILER!!!/boot"] {
+        if is_ok(initrd.build([initrd.file(name, b"")], true)) { return err("invalid path accepted"); }
+    }
+    let a = initrd.file("a", b"x");
+    let b = initrd.file("a/b", b"y");
+    let dir = initrd.directory("a");
+    for items in [[a, a], [a, b], [b, a], [a, dir], [dir, dir],
+        [initrd.Source("x", false, 512, 0, b"")],
+        [initrd.Source("y", true, 493, 0, b"x")],
+        [initrd.Source("z", false, 0, 0x100000000, b"")]] {
+        if is_ok(initrd.build(items, false)) { return err("invalid source accepted"); }
+    }
+    let mut parts = list<text>();
+    for _ in 0..65 { push(parts, "path"); }
+    let deep = text_join(parts, "/");
+    let long = text_join(parts, "");
+    if is_ok(initrd.build([initrd.directory(deep)], false)) ||
+        is_ok(initrd.build([initrd.file(long, b"")], false)) { return err("path limits"); }
+    ok(())
+}
+
+fn test_initrd_reject_corruption() -> result<unit> {
+    let raw = initrd.build([initrd.file("abc", b"xyz")], true)?;
+    // Name, two bytes of alignment, body, one byte of alignment, trailer.
+    if raw[..6] != b"070702" || raw[102..110] != b"0000016b" || raw[110..114] != b"abc\0" ||
+        raw[116..119] != b"xyz" || raw[120..126] != b"070702" { return err("newc offsets"); }
+    for n in 0..244 {
+        if is_ok(initrd.parse(raw[..n])) { return err(f"truncated archive at {n}"); }
+    }
+    if !is_ok(initrd.parse(raw[..244])) { return err("exact trailer"); }
+    for bad in [b.Patch(0, b"1"), b.Patch(5, b"1"), b.Patch(6, b"g"),
+        b.Patch(14, b"0000a1ff"), b.Patch(14, b"000041ff"), b.Patch(38, b"00000002"),
+        b.Patch(54, b"ffffffff"), b.Patch(94, b"00000001"), b.Patch(94, b"ffffffff"),
+        b.Patch(110, b"../"), b.Patch(110, b"/"), b.Patch(111, hex"ff"),
+        b.Patch(111, hex"00"), b.Patch(113, b"-"), b.Patch(114, b"!"), b.Patch(117, b"q"),
+        b.Patch(119, b"1"), b.Patch(120, b"0a"), b.Patch(174, b"00000001"),
+        b.Patch(230, b"x"), b.Patch(243, hex"01"), b.Patch(511, hex"01")] {
+        if is_ok(initrd.parse(b.patch(raw, [bad])?)) { return err(f"bad field at {bad.offset}"); }
+    }
+    ok(())
+}
+
+fn test_initrd_conflicts() -> result<unit> {
+    let raw = initrd.build([initrd.file("a", b""), initrd.file("b", b"")], false)?;
+    if is_ok(initrd.parse(b.patch(raw, [b.Patch(222, b"a")])?)) {
+        return err("duplicate normalized name");
+    }
+    // Construct an unsorted archive with a missing explicit parent. A
+    // later declaration of that parent as a file would make it invalid.
+    let nested = initrd.build([initrd.file("a/b", b"")], false)?;
+    let end = raw[224..];
+    let child = nested[112..228];
+    let file = raw[..112];
+    let implicit = initrd.parse(buf.concat(child, end))?;
+    if initrd.read(implicit, "a/b")? != b"" ||
+        is_ok(initrd.parse(buf.join([child, file, end], b""))) ||
+        is_ok(initrd.parse(buf.join([file, child, end], b""))) { return err("file parent"); }
+    // Collisions in the bounded lookup table still use exact names.
+    let similar = initrd.parse(initrd.build([initrd.file("AA", b"first"),
+        initrd.file("B ", b"second"), initrd.file("C", b"last")], true)?)?;
+    if initrd.read(similar, "AA")? != b"first" || initrd.read(similar, "B ")? != b"second" {
+        return err("path identity");
+    }
+    ok(())
+}
+
+fn test_initrd_limits() -> result<unit> {
+    let mut files = list<initrd.Source>();
+    for i in 0..1024 { push(files, initrd.file(f"n{i}", b"x")); }
+    let raw = initrd.build(files, false)?;
+    let archive = initrd.parse(raw)?;
+    if list_len(initrd.entries(archive)) != 1024 || initrd.read(archive, "n1023")? != b"x" {
+        return err("full archive");
+    }
+    let extra = initrd.build([initrd.file("z", b"")], false)?;
+    push(files, initrd.file("z", b""));
+    if is_ok(initrd.build(files, false)) || is_ok(initrd.parse(buf.concat(extra[..112], raw))) {
+        return err("archive count limit");
+    }
+    let mut name = "a";
+    for _ in 0..254 { name = name + "x"; }
+    let mut path = name;
+    for _ in 0..15 { path = path + "/" + name; }
+    let wide = initrd.build([initrd.file(path, b"last")], true)?;
+    if initrd.read(initrd.parse(wide)?, path)? != b"last" ||
+        is_ok(initrd.build([initrd.file(path + "/x", b"")], false)) ||
+        is_ok(initrd.build([initrd.file(name + "x", b"")], false)) {
+        return err("archive path limits");
+    }
+    ok(())
+}

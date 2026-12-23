@@ -98,7 +98,7 @@ pub(super) fn lookup(target: &str) -> Result<Option<Operation<'_>>> {
     let kind = match module {
         "collections" => "collection",
         "seq" => "sequence",
-        "algorithms" | "binary" | "error" | "graph" | "grid" | "history" | "iter" | "matrix" | "fat" | "disk" | "buffer" | "elf" | "pe" | "uefi" | "arduino" | "firmware" | "source" | "mqtt" | "wire" | "devices" | "html" | "webapp" | "ui" | "layout" | "forms" | "navigation" | "neural" | "tensor" | "music" | "numeric" |
+        "algorithms" | "binary" | "error" | "graph" | "grid" | "history" | "iter" | "matrix" | "initrd" | "fat" | "disk" | "buffer" | "elf" | "pe" | "uefi" | "arduino" | "firmware" | "source" | "mqtt" | "wire" | "devices" | "html" | "webapp" | "ui" | "layout" | "forms" | "navigation" | "neural" | "tensor" | "music" | "numeric" |
         "option" | "parallel" | "ranges" | "result" | "stats" | "task" | "test" | "unicode" => module,
         "fs" | "io" => "file",
         _ => return Ok(None),

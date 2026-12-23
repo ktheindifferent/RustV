@@ -28,3 +28,9 @@ The [boot disk guide](../docs/kernels.md#build-a-boot-disk) covers `.img` output
 Run `make check-os` for the contracts and an OVMF boot from a raw disk. To check interoperability, build `build/boot.img` as in the guide. Run `sgdisk -v build/boot.img` and `mdir -i build/boot.img@@1048576 ::/EFI/BOOT`. For the default size, use `dd if=build/boot.img of=build/esp.fat bs=1M skip=1 count=64 status=none` followed by `fsck.fat -n build/esp.fat`. These checks require no mounted filesystems.
 
 The reference targets are QEMU q35 with standard VGA and no video. The linker has one object’s symbol scope and no runtime loader. Calls to external math libraries are unsupported. Real firmware, device timing, multiprocessor startup and interrupt handling are unverified.
+
+## Boot archives
+
+`core/cpio.rv` supplies one bounded header, path and archive validator to `core/initrd.rv` and `core/native_initrd.rv`. Register the same source in the synchronous module, native generation, SDK source lists and playground. Keep the fixed array types in the native algorithm imports in `bootstrap/synchronous.rs`. The native reader indexes at most 1,024 paths with 2,048 stack words, compares exact names on collision and checks ancestor conflicts in a second pass. A single entry read cannot validate the rest of the archive. See [the CLI guide](../docs/kernels.md#pack-named-boot-files).
+
+Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/initrd.rv` and `python3 tools/contracts.py kernel.initrd --stage 2 --cases 256`. `make check-os` boots `tests/native_initrd.rv` with a standalone archive and again with checksums, paging and the minimum stack. For interoperability run `cpio -it < build/files.cpio` after the guide commands. To check the other direction, create an uncompressed GNU cpio archive with `-o -H newc` or `-o -H crc` and run `build/inspect --initrd FILE`.

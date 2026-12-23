@@ -494,7 +494,7 @@ Synchronous code supports value operations, records, enums, lists, sets, maps, s
 | Compute and analyze | [geo](api/geo.md), [math](api/math.md), [matrix](api/matrix.md), [neural](api/neural.md), [numeric](api/numeric.md), [tensor](api/tensor.md), [seeded random draws and noise](api/random.md#replay-any-turn), [numerical statistics](api/stats.md#measure-variation-in-a-moving-window) |
 | Convert UTF-8, UTF-16, integers, hex and Base64 | [encoding](api/encoding.md) (conversions only) |
 | Compile firmware and process sensor readings | [arduino](api/arduino.md), [firmware](api/firmware.md), [devices](api/devices.md), [wire](api/wire.md), [mqtt](api/mqtt.md) |
-| Inspect ELF, build UEFI images and read disks | [disk](api/disk.md), [fat](api/fat.md), [elf](api/elf.md), [pe](api/pe.md), [uefi](api/uefi.md) |
+| Inspect ELF, build UEFI images and read disks | [disk](api/disk.md), [fat](api/fat.md), [initrd](api/initrd.md), [elf](api/elf.md), [pe](api/pe.md), [uefi](api/uefi.md) |
 | Build forms, panels and web pages | [forms](api/forms.md), [layout](api/layout.md), [ui](api/ui.md), [html](api/html.md), [webapp](api/webapp.md) |
 | Generate sound and motion | [music](api/music.md), [pcm](api/pcm.md), [resample](api/resample.md), [tween](api/tween.md) and the portable Lantern vector library |
 

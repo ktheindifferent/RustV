@@ -582,6 +582,22 @@ Disk identifier, logical sector size in bytes, total sector count and inclusive 
 
 An in-memory disk with at least one valid GPT copy. Inspect it through `disk.header`, `disk.partitions` and `disk.content`.
 
+### `initrd.Source`
+
+One file or directory for `initrd.build`. Permissions use the low nine bits. The modification time counts seconds since the Unix epoch.
+
+`text name` · `bool directory` · `int permissions` · `int modified` · `bytes data`
+
+### `initrd.Entry`
+
+One normalized archive name and its metadata. Size counts bytes. The final flag indicates an additive checksum.
+
+`text name` · `bool directory` · `int permissions` · `int modified` · `int size` · `int inode` · `int uid` · `int gid` · `bool checked`
+
+### `initrd.Archive`
+
+A validated cpio archive and its name index. Use `initrd.entries`, `initrd.stat` and `initrd.read` to inspect it.
+
 ### `fat.Source`
 
 One relative name and its contents for `fat.build`. A directory must have empty data. Missing parent directories are created automatically.
@@ -2271,6 +2287,12 @@ Movement state associated with a camera. Initialize with `engine.controller` and
 [`engine.Camera camera`](#enginecamera) · [`lantern.Vec3 velocity`](#lanternvec3) · `f32 walk_speed` · `f32 sprint_speed` · `f32 jump_speed` · `f32 gravity` · `f32 eye_height` · `f32 ground_acceleration` · `f32 air_acceleration` · `bool grounded`
 
 ## Native byte buffers
+
+### `native.BootFile`
+
+One borrowed archive entry. The offset of the next record and the payload size count bytes. Keep the original view unchanged while using this entry.
+
+`int next` · `int size` · `int permissions` · `int modified` · `int uid` · `int gid` · `bool directory` · `bool checked`
 
 ### `native.BootInfo`
 

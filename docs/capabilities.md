@@ -37,7 +37,7 @@ Run `rustv --modules` for your native SDK. Compare [target support](cli.md#list-
 | Failure, optional values, background work and tests | [error](api/error.md), [option](api/option.md), [result](api/result.md), [parallel](api/parallel.md), [task](api/task.md), [test](api/test.md) |
 | Numbers, vectors, samples and statistics | [geo](api/geo.md), [math](api/math.md), [matrix](api/matrix.md), [neural](api/neural.md), [numeric](api/numeric.md), [tensor](api/tensor.md), [random](api/random.md), [stats](api/stats.md) |
 | Boards, firmware, sensors and MQTT | [arduino](api/arduino.md), [firmware](api/firmware.md), [devices](api/devices.md), [wire](api/wire.md), [mqtt](api/mqtt.md) |
-| Build images, inspect filesystems and boot a kernel | [disk](api/disk.md), [fat](api/fat.md), [elf](api/elf.md), [pe](api/pe.md), [uefi](api/uefi.md) |
+| Build images, inspect filesystems and boot a kernel | [disk](api/disk.md), [fat](api/fat.md), [initrd](api/initrd.md), [elf](api/elf.md), [pe](api/pe.md), [uefi](api/uefi.md) |
 | Forms, panels and web pages | [forms](api/forms.md), [layout](api/layout.md), [ui](api/ui.md), [html](api/html.md), [webapp](api/webapp.md) |
 | Networking, repository tools and identifiers | [git](api/git.md), [http](api/http.md), [ids](api/ids.md), [lfs](api/lfs.md), [net](api/net.md), [url](api/url.md), [uuid](api/uuid.md) |
 | Images, sound, animation and input | [audio](api/audio.md), [color](api/color.md), [music](api/music.md), [pcm](api/pcm.md), [qr](api/qr.md), [raster](api/raster.md), [resample](api/resample.md), [sdl](api/sdl.md), [tween](api/tween.md), [wav](api/wav.md) |

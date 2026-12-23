@@ -898,3 +898,42 @@ export fn prepare(native.View boot, native.Buffer arena, int layout, int bits) -
 ### `native.x64_boot_map`
 
 Prepare an identity mapping for the current EFI image and its optional framebuffer. Supply the 1 MiB arena immediately below the workspace, the boot record, three page-aligned image-relative byte offsets for constants, writable globals and the boot record, and the CPU physical width. The stack begins one guard page above the workspace. Returns the root address on success. Discard the entire arena on failure. The EFI adapter installs the tables after this call returns.
+
+## Read named boot files
+
+Pass the bytes from `native.boot_resource` or any other borrowed archive to this function. It checks the first entry, then looks up a file by its exact UTF-8 name. See [Pack files for a kernel](initrd.md) for the host writer and the archive limits.
+
+```rustv
+use native;
+
+export fn load_message(native.View archive, native.Buffer out) -> bool {
+    let some(count) = native.initrd_count(archive) else { return false; };
+    if count == 0 { return false; }
+    let some(first) = native.initrd_entry(archive, 0) else { return false; };
+    if native.length(native.initrd_name(archive, first)) == 0 { return false; }
+    let some(file) = native.initrd_find(archive, b"boot/message.txt") else { return false; };
+    if file.directory || file.size > native.capacity(out) { return false; }
+    let data = native.initrd_data(archive, file);
+    return native.copy(out, 0, data, 0, file.size);
+}
+```
+
+### `native.initrd_count`
+
+Check the whole uncompressed archive and return the number of entries before the trailer. The reader uses a fixed 2,048-word table of name offsets on the stack. Budget for that table plus call frames. A valid empty archive yields `some(0)`.
+
+### `native.initrd_entry`
+
+Read one entry starting at a byte offset. Start at zero and advance to `next` for each entry. The trailer, a bad record or an out-of-bounds offset returns `none()`. Validate the entire archive with `initrd_count` before iterating to check duplicates, parent paths, trailer and final padding.
+
+### `native.initrd_name`
+
+Borrow the normalized name without its terminating zero. Use the original, unchanged archive for all entry operations. A failed metadata or checksum check yields an empty view.
+
+### `native.initrd_data`
+
+Borrow the payload of a regular file. Directories, empty files and failed entry checks yield empty views. Use the directory flag and expected size to distinguish them.
+
+### `native.initrd_find`
+
+Validate the whole archive, then return a matching entry. Invalid input and missing names both yield `none()`. For many lookups, walk the validated archive once with `initrd_entry` instead.

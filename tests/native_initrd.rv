@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Boot next to two data files and read them from the original resource.
+use native;
+
+export fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    let data = native.boot_resource(boot);
+    let some(count) = native.initrd_count(data) else { return 1; };
+    if count != 4 { return 2; }
+    let mut at = 0;
+    let mut files = 0;
+    for _ in 0..count {
+        let some(item) = native.initrd_entry(data, at) else { return 3; };
+        if native.length(native.initrd_name(data, item)) == 0 || item.next <= at { return 4; }
+        if !item.directory { files += 1; }
+        else if native.length(native.initrd_data(data, item)) != 0 { return 5; }
+        at = item.next;
+    }
+    if files != 2 || native.initrd_entry(data, at) != none() ||
+        native.initrd_find(data, b"missing") != none() { return 6; }
+    let some(message) = native.initrd_find(data, b"boot/message.txt") else { return 7; };
+    let some(binary) = native.initrd_find(data, b"bin/test data") else { return 8; };
+    if !native.equal(native.initrd_data(data, message), b"boot test") || message.directory ||
+        !native.equal(native.initrd_data(data, binary), hex"74776f006279746573fe") ||
+        message.checked != binary.checked { return 9; }
+    return if message.checked { 32 } else { 33 };
+}

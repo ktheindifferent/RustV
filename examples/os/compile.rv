@@ -6,6 +6,7 @@ use std cli;
 use std disk;
 use std fat;
 use std fs;
+use std initrd;
 use std io;
 use std process;
 use std text;
@@ -97,56 +98,98 @@ fn image(cli.Matches flags, bytes app) -> result<bytes> {
     ok(data)
 }
 
+fn distinct(path file, path output) -> result<unit> {
+    if fs.exists(output)? && fs.os_equal(fs.canonical(file)?, fs.canonical(output)?) {
+        return err("input and output must be different files");
+    }
+    ok(())
+}
+
+fn resource(cli.Matches flags, path output) -> result<bytes> {
+    if let some(file) = cli.get_path(flags, "resource") {
+        distinct(file, output)?;
+        return fs.read_regular_bounded(file, 33554432);
+    }
+    let items = cli.values(flags, "file");
+    if list_len(items) == 0 { return ok(b""); }
+    if list_len(items) > 1024 { return err("at most 1024 boot files"); }
+    let mut entries = list<initrd.Source>();
+    let mut left = 33554432;
+    for item in items {
+        let ok(parts) = text.split_once(item, "=") else { return err("expected --file NAME=PATH"); };
+        if parts[0] == "" || parts[1] == "" { return err("expected --file NAME=PATH"); }
+        let local = path(parts[1]);
+        distinct(local, output)?;
+        let body = fs.read_regular_bounded(local, left)?;
+        left = left - buf.len(body);
+        push(entries, initrd.file(parts[0], body));
+    }
+    initrd.build(entries, cli.has(flags, "checksum"))
+}
+
+fn save(path output, bytes data) -> result<unit> {
+    let staged = io.stage(output)?;
+    io.write(staged, data)?;
+    io.commit(staged)
+}
+
 fn run(cli.Matches flags) -> result<unit> {
     let files = cli.paths(flags, "input");
     let output = option_ok_or(cli.get_path(flags, "output"), "missing output")?;
-    let ext = option_ok_or(fs.extension(output), "use .efi or .img output")?;
+    let ext = option_ok_or(fs.extension(output), "use .efi, .img or .cpio output")?;
     let kind = text.lower(path_text(ext)?);
-    if kind != "efi" && kind != "img" { return err("use .efi or .img output"); }
+    if kind != "efi" && kind != "img" && kind != "cpio" { return err("use .efi, .img or .cpio output"); }
     if kind != "img" && (cli.has(flags, "volume-mib") || cli.has(flags, "disk-id") ||
         cli.has(flags, "partition-id")) { return err("disk options require .img output"); }
+    if kind == "cpio" {
+        if !cli.has(flags, "file") { return err("use --file NAME=PATH to build a .cpio archive"); }
+        for name in ["compiler", "entry", "workspace", "stack", "map", "paging", "emulator", "input"] {
+            if cli.has(flags, name) { return err("kernel inputs and options require .efi or .img output"); }
+        }
+        let data = resource(flags, output)?;
+        save(output, data)?;
+        let count = list_len(cli.values(flags, "file"));
+        io.write_line(f"CPIO      {buf.len(data)} bytes   {count} files")?;
+        return ok(());
+    }
+    if list_len(files) == 0 { return err("missing kernel input"); }
+    for file in files { distinct(file, output)?; }
     let defaults = uefi.defaults();
     let options = uefi.Options(size(flags, "workspace", defaults.workspace)?,
         size(flags, "stack", defaults.stack)?, size(flags, "map", defaults.map_capacity)?,
         cli.has(flags, "emulator"));
-    let mut payload = b"";
-    if let some(file) = cli.get_path(flags, "resource") {
-        if fs.exists(output)? && fs.os_equal(fs.canonical(file)?, fs.canonical(output)?) {
-            return err("resource and output must be different files");
-        }
-        payload = fs.read_regular_bounded(file, 33554432)?;
-    }
+    let payload = resource(flags, output)?;
     let kernel = program(flags, files)?;
     let app = uefi.application(kernel, options, payload)?;
     let data = if kind == "img" { image(flags, app)? } else { app };
-    let staged = io.stage(output)?;
-    io.write(staged, data)?;
-    io.commit(staged)?;
+    save(output, data)?;
     if kind == "img" {
-        print(f"GPT disk  {buf.len(data)} bytes   FAT32   /EFI/BOOT/BOOTX64.EFI");
+        io.write_line(f"GPT disk  {buf.len(data)} bytes   FAT32   /EFI/BOOT/BOOTX64.EFI")?;
     }
     let info = uefi.summary(kernel);
-    print(f"EFI x64   {buf.len(app)} bytes   {info.relocations} base relocations");
-    print(f"Kernel    {info.code} code   {info.constants} read-only   {info.globals} writable");
-    print(f"Boot      {options.workspace} work   {options.stack} stack   {buf.len(payload)} resource");
+    io.write_line(f"EFI x64   {buf.len(app)} bytes   {info.relocations} base relocations")?;
+    io.write_line(f"Kernel    {info.code} code   {info.constants} read-only   {info.globals} writable")?;
+    io.write_line(f"Boot      {options.workspace} work   {options.stack} stack   {buf.len(payload)} resource")?;
     ok(())
 }
 
 fn main() -> result<int> {
-    let spec = cli.command("rustv-os", "", "Build an x86-64 UEFI application or boot disk from RustV sources", [
-        cli.required(cli.file("output", "o", "FILE", "Destination .efi application or .img disk")),
+    let spec = cli.command("rustv-os", "", "Build an x86-64 UEFI application, boot disk or boot archive", [
+        cli.required(cli.file("output", "o", "FILE", "Destination .efi application, .img disk or .cpio archive")),
         cli.range(cli.number("volume-mib", "", "MIB", "FAT32 partition size in MiB, default 64"), 33, 126),
         cli.value("disk-id", "", "GUID", "GPT disk identifier, default random"),
         cli.value("partition-id", "", "GUID", "EFI partition identifier, default random"),
         cli.file("compiler", "", "PATH", "RustV compiler executable, defaults to the adjacent rustv1"),
-        cli.file("resource", "r", "FILE", "Embed a resource up to 32 MiB"),
+        cli.conflicts(cli.file("resource", "r", "FILE", "Embed a raw resource up to 32 MiB"), ["file"]),
+        cli.repeat(cli.value("file", "f", "NAME=PATH", "Add a named boot file, repeat for more files")),
+        cli.requires(cli.flag("checksum", "", "Include additive cpio payload checksums"), "file"),
         cli.value("entry", "", "NAME", "Object symbol for .a or .o input, defaults to rv_kernel"),
         cli.range(cli.number("workspace", "", "BYTES", "Zeroed work buffer, default 4194304"), 0, 67108864),
         cli.range(cli.number("stack", "", "BYTES", "Kernel stack, default 262144"), 65536, 8388608),
         cli.range(cli.number("map", "", "BYTES", "Memory map capacity, default 262144"), 4096, 4194304),
         cli.flag("paging", "", "Experimental four-level page tables for source kernels on QEMU"),
         cli.flag("emulator", "", "QEMU only. Enable debug console and exit ports"),
-        cli.required(cli.repeat(cli.operand("input", "INPUT", "One or more .rv files, or one .a or .o")))
+        cli.repeat(cli.operand("input", "INPUT", "One or more .rv files, or one .a or .o for a kernel"))
     ]);
     match cli.parse_args(spec) {
         err(issue) { return ok(cli.report(issue)); }

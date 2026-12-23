@@ -5,6 +5,8 @@ use std cli;
 use std disk;
 use std fat;
 use std fs;
+use std initrd;
+use std io;
 use std pe;
 use std source;
 
@@ -15,7 +17,7 @@ fn inspect_app(bytes file) -> result<unit> {
         return err("expected a 64-bit x86 EFI application");
     }
     let relocations = list_len(pe.relocations(app)?);
-    print(f"EFI x64   {buf.len(file)} bytes   {relocations} relocations");
+    io.write_line(f"EFI x64   {buf.len(file)} bytes   {relocations} relocations")?;
     ok(())
 }
 
@@ -23,12 +25,12 @@ fn inspect_volume(bytes raw, bool verify_boot) -> result<unit> {
     let v = fat.parse(raw)?;
     let g = fat.geometry(v);
     let report = fat.check(v)?;
-    print(f"FAT{g.bits}   {g.sectors} sectors   {g.cluster_size} bytes per cluster");
-    print(f"Contents  {report.files} files   {report.directories} directories");
-    print(f"Clusters  {report.allocated} used   {report.free} free   {report.bad} bad   {report.lost} lost");
+    io.write_line(f"FAT{g.bits}   {g.sectors} sectors   {g.cluster_size} bytes per cluster")?;
+    io.write_line(f"Contents  {report.files} files   {report.directories} directories")?;
+    io.write_line(f"Clusters  {report.allocated} used   {report.free} free   {report.bad} bad   {report.lost} lost")?;
     for item in fat.list_dir(v, "/")? {
         let kind = if item.directory { "dir " } else { "file" };
-        print(f"  {kind}  {source.quote(item.name)}");
+        io.write_line(f"  {kind}  {source.quote(item.name)}")?;
     }
     if report.lost > 0 { return err("unreachable clusters in FAT volume"); }
     if verify_boot { return inspect_app(fat.read(v, "EFI/BOOT/BOOTX64.EFI")?); }
@@ -39,11 +41,11 @@ fn inspect_disk(bytes raw, cli.Matches flags) -> result<unit> {
     let sector = option_unwrap_or(cli.get_int(flags, "sector"), 512);
     let image = disk.parse(raw, sector)?;
     let h = disk.header(image);
-    print(f"GPT       {h.sectors} sectors   {h.sector_size} bytes per sector   {h.id}");
-    print(f"Tables    primary {h.primary}   backup {h.backup}   protective MBR {h.protective}");
+    io.write_line(f"GPT       {h.sectors} sectors   {h.sector_size} bytes per sector   {h.id}")?;
+    io.write_line(f"Tables    primary {h.primary}   backup {h.backup}   protective MBR {h.protective}")?;
     let mut esp: option<int> = none();
     for part in disk.partitions(image) {
-        print(f"  {part.slot}  start {part.start}   count {part.sectors}   {source.quote(part.name)}");
+        io.write_line(f"  {part.slot}  start {part.start}   count {part.sectors}   {source.quote(part.name)}")?;
         if part.kind == disk.efi_type() && esp == none() { esp = some(part.slot); }
     }
     if !h.primary || !h.backup || !h.protective { return err("incomplete GPT metadata"); }
@@ -58,9 +60,23 @@ fn inspect_disk(bytes raw, cli.Matches flags) -> result<unit> {
     ok(())
 }
 
+fn inspect_archive(bytes raw) -> result<unit> {
+    let archive = initrd.parse(raw)?;
+    let items = initrd.entries(archive);
+    io.write_line(f"CPIO      {buf.len(raw)} bytes   {list_len(items)} entries")?;
+    for item in items {
+        let kind = if item.directory { "dir " } else { "file" };
+        let format = if item.checked { "crc " } else { "newc" };
+        io.write_line(f"  {format}  {kind}  {item.size} bytes  {source.quote(item.name)}")?;
+    }
+    ok(())
+}
+
 fn main() -> result<int> {
-    let spec = cli.command("inspect", "", "Check a RustV boot disk, FAT volume or x64 EFI application", [
+    let spec = cli.command("inspect", "", "Check a boot disk, FAT volume, x64 EFI application or cpio archive", [
         cli.required(cli.operand("input", "FILE", "Image file up to 128 MiB")),
+        cli.conflicts(cli.flag("initrd", "", "Inspect a newc or crc boot archive"),
+            ["volume", "table-only", "files-only", "sector", "partition"]),
         cli.flag("volume", "", "Inspect a bare FAT volume"),
         cli.flag("table-only", "", "Check GPT metadata without opening a partition"),
         cli.flag("files-only", "", "Skip the x64 EFI application check"),
@@ -76,6 +92,10 @@ fn main() -> result<int> {
         return err("--table-only checks the GPT without selecting a volume or files");
     }
     let input = option_ok_or(cli.get_path(flags, "input"), "missing input path")?;
+    if cli.has(flags, "initrd") {
+        inspect_archive(fs.read_regular_bounded(input, 33554432)?)?;
+        return ok(0);
+    }
     let raw = fs.read_regular_bounded(input, 134217728)?;
     if cli.has(flags, "volume") {
         inspect_volume(raw, !cli.has(flags, "files-only"))?;
