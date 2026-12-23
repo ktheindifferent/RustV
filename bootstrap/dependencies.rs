@@ -12,6 +12,9 @@ use super::super::scanner::{definition_ranges, dependent_bodies};
 fn dependent_bodies(callers: Vec<Vec<usize>>, mut changes: Vec<usize>) -> Vec<bool> {
     let mut affected = vec![false; callers.len()];
     while let Some(id) = changes.pop() {
+        if id >= affected.len() {
+            return vec![true; callers.len()];
+        }
         if !affected[id] {
             affected[id] = true;
             changes.extend_from_slice(&callers[id]);

@@ -180,7 +180,7 @@
 
 ### Fixed
 
-- Compiler helpers reject stale byte and token ranges during scanning, signature parsing, recovery and borrowed reads. Parameter scanning stops if a default expression cursor moves backwards. Format digit parsing consumes long numbers without overflowing even at the maximum integer limit.
+- Compiler helpers reject stale byte and token ranges during scanning, signature parsing, recovery and borrowed reads. Missing declaration IDs trigger a full recheck, and unresolved or over-budget calls stay indirect. Parameter scanning stops if a default expression cursor moves backwards. Format digit parsing consumes long numbers without overflowing even at the maximum integer limit.
 
 - The [AVR serial rate selector](docs/api/arduino.md#choose-a-board-and-pin) now checks the full divider range and applies the three percent error limit before rounding. At 16 MHz, rates from 238 through 244 baud now use divider 4095 at normal speed.
 

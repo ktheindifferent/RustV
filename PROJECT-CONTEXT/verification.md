@@ -248,6 +248,15 @@ convert the digit before adding it and saturate on overflow, even for a
 limit of `~0`. The ordinary formatting limits remain 1024 and 20.
 Run `python3 tools/contracts.py compiler.cursors compiler.literals --stage 2`.
 
+The graph contracts in `tests/contracts/compiler/graphs.rv` compare
+invalidation and cycle detection against a transitive closure on small
+random graphs. A missing declaration ID invalidates the current snapshot.
+A missing callee or a cost outside 1 to 256 keeps a call indirect. Missing
+layout slots cannot satisfy a condition. Keep the Rust seed and RustV
+implementations of `calls`, `dependencies` and `layout` aligned.
+Run `python3 tools/contracts.py compiler.graphs --cases 4096`, then
+`python3 tests/incremental.py` and `python3 tests/layouts.py`.
+
 In `tests/contracts/language/control.rv`, slot snapshots make order and
 cleanup observable across `defer`, `?`, loop exits and default arguments.
 `language/generics.rv` checks associated types, empty arrays, callback

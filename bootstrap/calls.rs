@@ -22,12 +22,18 @@ pub(super) fn direct_calls(bodies: Vec<Body>) -> Vec<(u64, bool)> {
         costs = bodies
             .iter()
             .map(|body| {
+                if body.size == 0 || body.size > 256 {
+                    return (0, false);
+                }
                 let mut cost = body.size;
                 let mut scalar = body.scalar;
                 for &callee in &body.callees {
+                    if callee >= costs.len() as u64 {
+                        return (0, false);
+                    }
                     let (child, immediate) = costs[callee as usize];
                     scalar &= immediate;
-                    if child == 0 || cost + child > 256 {
+                    if child == 0 || child > 256 - cost {
                         return (0, false);
                     }
                     cost += child;

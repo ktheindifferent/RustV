@@ -30,9 +30,15 @@ fn solve_layout(count: usize, slots: usize, rules: Vec<Rule>) -> (Vec<usize>, Ve
     let mut pending = vec![vec![]; slots];
     let mut remaining = Vec::with_capacity(rules.len());
     for (index, rule) in rules.iter().enumerate() {
+        if rule.owner >= count || (rule.target >= count && rule.target - count >= slots) {
+            remaining.push(1);
+            continue;
+        }
         remaining.push(rule.needs.len());
         for &slot in &rule.needs {
-            pending[slot].push(index);
+            if let Some(queue) = pending.get_mut(slot) {
+                queue.push(index);
+            }
         }
         if rule.target >= count && rule.needs.is_empty() {
             ready.push(rule.target - count);

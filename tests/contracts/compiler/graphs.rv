@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_stale_call_edges() -> result<unit> {
+    trials(|n| {
+        let stale = if n < 3 { 3 } else { n };
+        let body = call_body(["{", "invoke", "(", ")", "}"], 0, true, |pos| some(stale));
+        test.equal(body.callees, [stale]);
+        // An unresolved child keeps its own callers indirect. Unrelated
+        // leaves can still take the synchronous path.
+        test.equal(direct_calls([body, CallBody(3, [0], true), CallBody(9, [], true)]),
+            [(0, false), (0, false), (9, true)]);
+        ok(())
+    })
+}
+
+fn test_compiler_call_budget() -> result<unit> {
+    trials(|n| {
+        let leaf = CallBody(1, [], true);
+        let parent = CallBody(n, [0, 0], true);
+        let combined = if n > 0 && n <= 254 { (n + 2, true) } else { (0, false) };
+        test.equal(direct_calls([leaf, parent]), [(1, true), combined]);
+        let cost = if n > 0 && n <= 256 { (n, true) } else { (0, false) };
+        test.equal(direct_calls([CallBody(n, [], true)]), [cost]);
+        ok(())
+    })
+}
+
+fn test_compiler_stale_dependencies() -> result<unit> {
+    trials(|n| {
+        let stale = if n < 3 { 3 } else { n };
+        // When a changed ID is missing we cannot prove any previous
+        // body is reusable. Recheck the whole snapshot.
+        test.equal(dependent_bodies([[], [], []], [stale]), [true, true, true]);
+        test.equal(dependent_bodies([[1], [stale], []], [0]), [true, true, true]);
+        test.equal(dependent_bodies([], [stale]), list<bool>());
+        ok(())
+    })
+}
+
+fn test_compiler_layout_ranges() -> result<unit> {
+    trials(|n| {
+        let stale = if n < 4 { 4 } else { n };
+        let cycle = LayoutRule(1, 1, []);
+        test.equal(layout_cycle(2, [cycle], []), list<int>());
+        test.equal(layout_cycle(2, [LayoutRule(stale, 1, []), cycle], [0, 0]), [1, 1]);
+        // Missing slots cannot satisfy conditions or enable other slots.
+        let plan = solve_layout(2, 2, [LayoutRule(0, 2, []), LayoutRule(0, 3, [0, stale]),
+            LayoutRule(1, stale, []), LayoutRule(1, stale, [0]), LayoutRule(stale, 3, []),
+            LayoutRule(0, 0, [1]), cycle]);
+        test.equal(plan.active, [true, false]);
+        test.equal(plan.cycle, [1, 1]);
+        ok(())
+    })
+}
+
+fn test_compiler_graph_reachability() -> result<unit> {
+    trials(|n| {
+        let size = 1 + n % 9;
+        let mut graph = list<list<int>>();
+        let mut rules = list<LayoutRule>();
+        let mut reach = [for k in 0..size * size { false }];
+        for i in 0..size {
+            let mut row = list<int>();
+            for j in 0..size {
+                if draw(n, i * size + j) % 5 == 0 {
+                    push(row, j);
+                    push(rules, LayoutRule(i, j, []));
+                    reach[i * size + j] = true;
+                }
+            }
+            push(graph, row);
+        }
+        // A small transitive closure supplies a separate oracle for
+        // the work queue and the iterative cycle finder.
+        for k in 0..size {
+            for i in 0..size {
+                for j in 0..size {
+                    if reach[i * size + k] && reach[k * size + j] {
+                        reach[i * size + j] = true;
+                    }
+                }
+            }
+        }
+        let mut cyclic = false;
+        for i in 0..size {
+            if reach[i * size + i] { cyclic = true; }
+            test.equal(dependent_bodies(graph, [i]), [for j in 0..size { i == j || reach[i * size + j] }]);
+        }
+        let path = solve_layout(size, 0, rules).cycle;
+        test.equal(list_len(path) > 0, cyclic);
+        if cyclic {
+            test.expect(list_len(path) >= 2 && list_len(path) <= size + 1, "cycle extent");
+            test.equal(path[0], path[list_len(path) - 1]);
+            for i in 1..list_len(path) {
+                let mut edge = false;
+                for target in graph[path[i - 1]] {
+                    if target == path[i] { edge = true; }
+                }
+                test.expect(edge, "cycle includes a nonexistent edge");
+            }
+        }
+        ok(())
+    })
+}
