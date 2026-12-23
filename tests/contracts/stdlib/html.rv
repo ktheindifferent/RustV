@@ -253,3 +253,51 @@ fn test_html_streaming_and_gauges() -> result<unit> {
     }
     ok(())
 }
+
+fn test_html_generated_gauges() -> result<unit> {
+    trials(|n| {
+        let label = "Reading <&>\"'\0" + sample_text(n);
+        let safe = html_escaped(label);
+        let limit = 9007199254740991;
+        let maximum = if n % 2 == 0 { limit } else { 1 + n % limit };
+        let done = [0,maximum,draw(n,0) % (maximum+1)][n % 3];
+        let known = h.progress(label,some(done),maximum)?;
+        let open = h.progress(label,none(),maximum)?;
+        let base = f"<progress aria-label=\"{safe}\" max=\"{maximum}\"";
+        test.equal(h.render(known),base+f" value=\"{done}\">{done} / {maximum}</progress>");
+        test.equal(h.render(open),base+">"+safe+"</progress>");
+        if is_ok(h.progress(label,some(maximum+1),maximum)) || is_ok(h.progress(label,none(),limit+1)) ||
+            is_ok(h.progress(" \t\n",some(done),maximum)) { return err("progress boundary"); }
+
+        let low = -math.real(n % 128);
+        let high = 1f64 + math.real(draw(n,1) % 128);
+        let value = [low,high,(low+high)/2f64][draw(n,2) % 3];
+        let gauge = h.meter(label,value,low,high)?;
+        let attr = f" min=\"{low}\" max=\"{high}\" value=\"{value}\"";
+        test.equal(h.render(gauge),f"<meter aria-label=\"{safe}\""+attr+f">{value}</meter>");
+        let bits = [0x7ff0000000000000,0xfff0000000000000,0x7ff8000000000001][n % 3];
+        let bad = math.from_bits64(bits);
+        if is_ok(h.meter(label,low-1f64,low,high)) || is_ok(h.meter(label,high+1f64,low,high)) ||
+            is_ok(h.meter(label,value,high,low)) || is_ok(h.meter(label,value,low,bad)) ||
+            is_ok(h.meter(label,value,bad,high)) || is_ok(h.meter(label,bad,low,high)) {
+            return err("non-finite or out-of-range reading");
+        }
+
+        let lang = "x-" + text.repeat("a",n % 127);
+        let href = f"/theme.css?a={n}&b=2";
+        let css = if n % 2 == 0 { some(href) } else { none() };
+        let link = if is_some(css) { "<link rel=\"stylesheet\" href=\""+html_escaped(href)+"\">" } else { "" };
+        let (start,end) = h.page_parts(lang,label,css)?;
+        let head = f"<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\">" +
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
+        test.equal(start,head+"<title>"+safe+"</title>"+link+"</head><body>");
+        test.equal(end,"</body></html>");
+        test.equal(h.render(h.page(lang,label,[known,open,gauge],css)?),
+                   start+h.render(known)+h.render(open)+h.render(gauge)+end);
+        if is_ok(h.page_parts(text.repeat("a",129),label,css)) ||
+            is_ok(h.page_parts(lang,label,some("/bad "+int_text(n)))) {
+            return err("invalid language or stylesheet");
+        }
+        ok(())
+    })
+}

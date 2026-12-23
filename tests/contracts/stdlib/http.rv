@@ -637,3 +637,68 @@ fn test_http_stream_reuse_listener() -> result<unit> {
     net.listener_close(room);
     ok(())
 }
+
+// Reuse one local listener while each run owns exactly one connection.
+// Check both the bytes seen by the client and the final worker counts.
+fn test_stream_generated_exchange() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(room);
+    let service = protocol.Service(|req| {
+        if req.path == "/fail" { return err("private handler message"); }
+        if req.path == "/fixed" { return protocol.reply(201,"application/octet-stream",req.body); }
+        protocol.stream(200,"application/octet-stream")
+    },|req,i| {
+        if req.method == "HEAD" { return err("unexpected HEAD producer"); }
+        if i == 0 { return ok(some(req.body)); }
+        if req.path == "/cut" { return err("private producer message"); }
+        ok(none())
+    });
+    trials(|n| {
+        let size = 1+draw(n,0)%127;
+        let limits = protocol.Limits(1+n%128,size,5000,5000,15000);
+        let stopped = task.cancellation();
+        task.cancel(stopped);
+        let workers = [0,1,128,129,n][n%5];
+        let timeout = [0,1,86400000,86400001,n][draw(n,1)%5];
+        let max = [0,16777216,16777217,n][draw(n,2)%4];
+        let bounds = protocol.Limits(workers,max,timeout,timeout,timeout);
+        let valid = workers > 0 && workers <= 128 && timeout > 0 && timeout <= 86400000 && max <= 16777216;
+        if is_ok(http.serve_streams(room,0,bounds,stopped,service)) != valid {
+            return err("worker, body or deadline bounds");
+        }
+
+        let mode = n%6;
+        let target = ["/fixed","/stream","/stream","/fail","/cut","/fixed"][mode];
+        let method = if mode == 2 { "HEAD" } else { "POST" };
+        let length = if mode == 5 { size+1 } else { size };
+        let headers = encoding.bytes(f"{method} {target} HTTP/1.1\r\nHost: sample\r\nContent-Length: {length}\r\n\r\n");
+        let body = sample_bytes(n,size);
+        // An oversize length must fail without waiting for the body.
+        let request = if mode == 5 { headers } else { wire.concat(headers,body) };
+        let jobs = stream_server(room,1,limits,task.cancellation(),service);
+        let reply = stream_raw(room,request)?;
+        let some(item) = task.next_timeout(jobs,12000)? else { return err("server stalled"); };
+        let counts = option_ok_or(item,"no server summary")??;
+        let expect = if mode == 5 { protocol.Summary(1,0,1,0,0) }
+                     else if mode == 3 || mode == 4 { protocol.Summary(1,0,0,1,0) }
+                     else { protocol.Summary(1,1,0,0,0) };
+        if counts != expect { return err(f"worker counts for {mode}"); }
+
+        let status = [201,200,200,500,200,413][mode];
+        let mut suffix = b"Content-Length: 0\r\n\r\n";
+        if mode == 0 {
+            suffix = wire.concat(encoding.bytes(f"Content-Length: {size}\r\n\r\n"),body);
+        } else if mode == 1 || mode == 2 || mode == 4 {
+            suffix = b"Transfer-Encoding: chunked\r\n\r\n";
+            if mode != 2 {
+                suffix = wire.join([suffix,encoding.bytes(f"{size:x}\r\n"),body,b"\r\n"],b"");
+                if mode == 1 { suffix = wire.concat(suffix,b"0\r\n\r\n"); }
+            }
+        }
+        if !wire.starts_with(reply,encoding.bytes(f"HTTP/1.1 {status} ")) || !wire.ends_with(reply,suffix) ||
+            wire.len(reply) > size+512 || is_some(wire.find(reply,b"private ")) {
+            return err(f"response framing for {mode}");
+        }
+        ok(())
+    })
+}

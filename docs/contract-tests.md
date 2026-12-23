@@ -161,9 +161,18 @@ upload independently of the encoder. They compare each fragment with the
 original bytes and account for framing, the preamble and the epilogue in
 the total size. The [event stream tests](../tests/contracts/stdlib/sse.rv)
 vary UTF-8 splits and line endings, check when an ID becomes visible and
-count inherited IDs against the 16 MiB output limit. The HTTP cases use
-local loopback. The HTML cases check chart coordinates with integer
-arithmetic. Run `python3 tools/contracts.py stdlib.multipart stdlib.sse stdlib.http stdlib.html --cases 256`.
+count inherited IDs against the 16 MiB output limit.
+
+The [HTTP codec tests](../tests/contracts/stdlib/http_stream.rv) split
+requests inside fields, chunks and trailers. They compare responses with
+the expected wire bytes and check the field, header, date and body limits.
+The [server tests](../tests/contracts/stdlib/http.rv) use local loopback.
+They compare the bytes received with the counts of completed, rejected and
+failed connections. A producer that returns an error must leave the final
+chunk absent. The [HTML cases](../tests/contracts/stdlib/html.rv) check
+escaped page fragments, exact progress values, finite meter ranges and
+chart coordinates. Run
+`python3 tools/contracts.py stdlib.multipart stdlib.sse stdlib.http stdlib.http_stream stdlib.html --cases 256`.
 
 The [archive](../tests/contracts/stdlib/archive.rv) and
 [filesystem](../tests/contracts/stdlib/filesystem.rv) cases check what

@@ -2,6 +2,7 @@
 use std http_stream as wire;
 use std bytes as buf;
 use std encoding;
+use std text;
 use std webapp;
 
 fn wire_parts(wire.Decoder state, bytes data) -> result<wire.Decoder> {
@@ -221,4 +222,101 @@ fn test_http_stream_arbitrary_bytes() -> result<unit> {
         }
         ok(())
     })
+}
+
+fn test_http_stream_field_order() -> result<unit> {
+    trials(|n| {
+        let tag = f"{n:x}";
+        let host = if n % 2 == 0 { f"unit:{n % 65536}" } else { f"[::1]:{n % 65536}" };
+        let sender = f"POST /%41?key={tag} HTTP/1.1\r\nHost: {host}\r\n";
+        let fields = f"X-Id:\t \r\nx-ID: {tag} \t\r\nTransfer-Encoding: chunked\r\n\r\n";
+        let data = encoding.bytes(sender + fields + f"1 ; key = \"a;{tag}\"\r\n!\r\n0\r\nX-Id:\t{n} \r\n\r\n");
+        let offset = draw(n,0) % (buf.len(data)+1);
+        let state = wire_parts(wire.decoder(1)?,data[..offset])?;
+        let req = option_ok_or(wire.request(wire_parts(state,data[offset..])?),"incomplete fields")?;
+        if wire.parse(data,1)? != req || req.path != "/%41" || req.query != "key="+tag ||
+            req.body != b"!" || wire.header(req,"HOST") != some(host) ||
+            wire.header(req,"x-ID") != some("") || wire.headers(req,"X-id") != ["",tag] ||
+            wire.trailers(req) != [("x-id",int_text(n))] {
+            return err("split request changed a field, its order or the trailer");
+        }
+        if wire.feed(wire.decoder(0)?,data) != err(413) ||
+            is_ok(wire.parse(data[..buf.len(data)-1],1)) { return err("body or trailer limit"); }
+        ok(())
+    })
+}
+
+fn test_http_stream_generated_replies() -> result<unit> {
+    trials(|n| {
+        let size = n % 513;
+        let data = sample_bytes(n,size);
+        let tag = int_text(n);
+        let response = wire.with_header(wire.reply(200,"text/plain",data)?,"X-Item",tag)?;
+        let dates = [(0,"Thu, 01 Jan 1970 00:00:00 GMT"), (951782400,"Tue, 29 Feb 2000 00:00:00 GMT"),
+                     (253402300799,"Fri, 31 Dec 9999 23:59:59 GMT")];
+        let (stamp,date) = dates[n % list_len(dates)];
+        let prefix = f"HTTP/1.1 200 OK\r\nDate: {date}\r\nConnection: close\r\nContent-Type: ";
+        let expected = encoding.bytes(prefix+f"text/plain\r\nX-Item: {tag}\r\nContent-Length: {size}\r\n\r\n");
+        if wire.streaming(response) || wire.start(response,true,stamp)? != expected ||
+            wire.start(response,false,stamp)? != buf.concat(expected,data) ||
+            is_ok(wire.start(response,false,253402300800)) { return err("fixed response bytes"); }
+
+        let events = n % 2 == 0;
+        let opened = if events { wire.events()? } else { wire.stream(200,"application/octet-stream")? };
+        let media = if events { "text/event-stream; charset=utf-8\r\nCache-Control: no-cache" }
+                    else { "application/octet-stream" };
+        let head = encoding.bytes(prefix + media + "\r\nTransfer-Encoding: chunked\r\n\r\n");
+        if !wire.streaming(opened) || wire.start(opened,false,stamp)? != head ||
+            wire.start(opened,true,stamp)? != head || wire.finish() != b"0\r\n\r\n" {
+            return err("stream framing");
+        }
+        if size == 0 {
+            if is_ok(wire.chunk(data)) { return err("empty chunk"); }
+        } else if wire.chunk(data)? != buf.join([encoding.bytes(f"{size:x}"),data,b""],b"\r\n") {
+            return err("chunk size, payload or delimiter");
+        }
+
+        let code = [199,200,204,205,304,599,600,n % 800,n][n % 9];
+        let final_status = code >= 200 && code <= 599;
+        let content = final_status && code != 204 && code != 205 && code != 304;
+        if is_ok(wire.reply(code,"text/plain",b"")) != final_status ||
+            is_ok(wire.reply(code,"text/plain",b"x")) != content ||
+            is_ok(wire.stream(code,"text/plain")) != content { return err(f"status {code}"); }
+        let c = n % 128;
+        let value = tag + option_ok_or(text.from_codepoint(c),"ASCII")?;
+        if is_ok(wire.with_header(response,"X-Code",value)) != (c == 9 || c >= 32 && c < 127) {
+            return err(f"header byte {c}");
+        }
+        ok(())
+    })
+}
+
+fn test_http_stream_reply_budgets() -> result<unit> {
+    let base = wire.reply(200,"text/plain",b"")?;
+    let name = text.repeat("x",128);
+    let mut fields = wire.with_header(base,name,"")?;
+    for i in 1..96 { fields = wire.with_header(fields,"Y",int_text(i))?; }
+    if is_ok(wire.with_header(base,name+"x","")) || is_ok(wire.with_header(fields,"Y","96")) ||
+        !buf.ends_with(wire.start(fields,false,0)?,b"Y: 95\r\nContent-Length: 0\r\n\r\n") {
+        return err("name length or custom header count");
+    }
+
+    // Each X field costs its value plus five bytes. The codec reserves
+    // 256 bytes plus the media type for the fields it writes itself.
+    let full = text.repeat("a",8192-5);
+    let last = text.repeat("b",32768-256-10-3*8192-5);
+    let mut large = base;
+    for _ in 0..3 { large = wire.with_header(large,"X",full)?; }
+    let limit = wire.with_header(large,"X",last)?;
+    let expected = buf.len(wire.start(base,true,0)?) + 32768-256-10;
+    if is_ok(wire.with_header(base,"X",full+"x")) || is_ok(wire.with_header(large,"X",last+"x")) ||
+        is_ok(wire.with_header(limit,"X","")) || buf.len(wire.start(limit,true,0)?) != expected ||
+        expected > 32768 { return err("individual or combined header bytes"); }
+
+    let block = encoding.bytes(text.repeat("z",65536));
+    let body = buf.join([for _ in 0..256 { block }],b"");
+    let max_reply = wire.reply(200,"text/plain",body)?;
+    if !buf.ends_with(wire.start(max_reply,true,0)?,b"Content-Length: 16777216\r\n\r\n") ||
+        is_ok(wire.reply(200,"text/plain",buf.concat(body,b"!"))) { return err("fixed body cap"); }
+    ok(())
 }

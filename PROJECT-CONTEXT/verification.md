@@ -746,7 +746,13 @@ Form lengths apply to decoded scalars. Multipart limits count wire and
 payload bytes separately. SSE charges inherited IDs on every delivery.
 Keep the large line, event and byte limits in fixed cases so generated
 trials can vary fragment offsets without allocating megabytes per input.
-Run `python3 tools/contracts.py stdlib.http stdlib.html stdlib.multipart stdlib.sse --cases 256`.
+In `test_stream_generated_exchange`, reuse the listener across trials,
+wait for the worker summary and check whether the client saw a final
+chunk. Compare `http_stream.start` with independent wire bytes including
+HEAD and the last supported GMT second. The 32 KiB response header
+allowance reserves 256 bytes plus the media type. Test HTML fragments
+against escaped values and the assembled page.
+Run `python3 tools/contracts.py stdlib.http stdlib.http_stream stdlib.html stdlib.multipart stdlib.sse --cases 256`.
 
 For callback input projections the final type slot holds the output.
 Check the arity before subtracting one. Incrementing an unchecked index
