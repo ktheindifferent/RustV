@@ -240,6 +240,70 @@ def catalog(root=ROOT):
                 missing=sorted((std | frontend | exports | set(lantern.values())) - covered))
 
 
+class CoverageTrace(list):
+    """Case rows and optional source labels from the driver's branch summary."""
+
+    def __init__(self):
+        super().__init__()
+        self.misses = {}
+
+    def locations(self, log):
+        # The driver writes LCOV and its summary in the same block and
+        # outcome order. Only attach labels for an unambiguous source.
+        current = None
+        for raw in log:
+            row = raw.decode("utf-8", "replace").rstrip("\r\n")
+            header = re.fullmatch(r"  (.+)  \d+/\d+(?:  missed .*)?", row)
+            if header:
+                name = Path(header[1]).name
+                current = self.misses[name] = [] if name not in self.misses else None
+            match = re.fullmatch(r"    (\d+):(\d+)  missed (if true|if false|\? continue|\? propagate|match arm \d+)", row)
+            if match and current is not None:
+                current.append((int(match[1]), int(match[2]), match[3]))
+
+
+def compiler_coverage(functions, owners, sampled, traces, contents):
+    """Attribute LCOV lines and decisions to their declaring RustV function."""
+    rows = {}
+    for name, (path, start, _) in functions.items():
+        key = "compiler." + name
+        rows[key] = dict(name=key, source="compiler/" + path.name, start=start, lines=0, hit=0,
+                         branches=0, taken=0, uncovered=[], unobserved=[])
+        if sampled is not None:
+            rows[key]["trial_lines"] = 0
+    for path, (line_counts, decisions) in contents.items():
+        def owner(number):
+            key = owners[path].get(number)
+            if key is None:
+                raise ValueError(f"Compiler coverage outside a function at {path.name}:{number}")
+            return rows[key]
+
+        for line, count in line_counts.items():
+            item = owner(line)
+            item["lines"] += 1
+            if count:
+                item["hit"] += 1
+                if sampled is not None and (path, line) in sampled:
+                    item["trial_lines"] += 1
+            else:
+                item["uncovered"].append(line)
+        missing = []
+        for (block, arm), (line, taken) in decisions.items():
+            item = owner(line)
+            item["branches"] += 1
+            if taken:
+                item["taken"] += 1
+            else:
+                site = dict(line=line, block=block, arm=arm)
+                item["unobserved"].append(site)
+                missing.append(site)
+        labels = getattr(traces, "misses", {}).get(path.name)
+        if labels and [m[0] for m in labels] == [m["line"] for m in missing]:
+            for site, (_, column, label) in zip(missing, labels):
+                site.update(column=column, label=label)
+    return list(rows.values())
+
+
 def case_coverage(traces, functions, results, compiler):
     """Map each covered source line to the test that reached it and its function."""
     owners = {}
@@ -249,6 +313,7 @@ def case_coverage(traces, functions, results, compiler):
     counts = Counter()
     cases = {case: set() for case in results}
     sampled = {case: set() for case in results}
+    trial_lines = set() if any("trial_hits" in result for result in results.values()) else None
     seen = set()
     prior, covered = None, set()
     for trace in traces:
@@ -287,14 +352,17 @@ def case_coverage(traces, functions, results, compiler):
                 raise ValueError(f"Unexpected sampled coverage for {case} in {path.name}")
             prior = None
             entries = sampled[case]
+            if trial_lines is not None:
+                trial_lines.update((path, line) for line in lines)
         entries.update(owners[path][line] for line in lines if line in owners[path])
-    return counts, cases, sampled
+    return counts, cases, sampled, owners, trial_lines
 
 
 def read_coverage(report, functions, traces, results, compiler):
     """Only count lines in the requested files, never the harness."""
     files = {path: set() for path, _, _ in functions.values()}
-    counts, cases, sampled = case_coverage(traces, functions, results, compiler)
+    counts, cases, sampled, owners, trial_lines = case_coverage(traces, functions, results, compiler)
+    contents = {path: ({}, {}) for path in files}
     lines = branches = hits = taken = 0
     current = None
     for row in report.read_text(encoding="utf-8").splitlines():
@@ -304,6 +372,10 @@ def read_coverage(report, functions, traces, results, compiler):
         elif current is not None:
             if row.startswith("DA:"):
                 number, count = map(int, row[3:].split(","))
+                line_counts = contents[path][0]
+                if number in line_counts:
+                    raise ValueError(f"Duplicate LCOV line at {path.name}:{number}")
+                line_counts[number] = count
                 if counts.pop((path, number), 0) != count:
                     raise ValueError(f"Case coverage disagrees with LCOV at {path.name}:{number}")
                 lines += 1
@@ -311,8 +383,19 @@ def read_coverage(report, functions, traces, results, compiler):
                     hits += 1
                     current.add(number)
             elif row.startswith("BRDA:"):
+                branch = re.fullmatch(r"BRDA:(\d+),(\d+),(\d+),(-|\d+)", row)
+                if not branch:
+                    raise ValueError(f"Invalid LCOV branch in {path.name}")
+                number, block, arm = map(int, branch.groups()[:3])
+                decisions = contents[path][1]
+                if (block, arm) in decisions:
+                    raise ValueError(f"Duplicate LCOV branch at {path.name}:{number}")
+                observed = branch[4] != "-" and int(branch[4]) > 0
+                decisions[block, arm] = number, observed
                 branches += 1
-                taken += row.rsplit(",", 1)[-1] not in ("-", "0")
+                taken += observed
+        if row == "end_of_record":
+            current = None
     if counts:
         raise ValueError("Case coverage contains lines absent from LCOV")
     for case, entries in cases.items():
@@ -322,7 +405,10 @@ def read_coverage(report, functions, traces, results, compiler):
             row["trial_hits"] = sorted(sampled[case].union(row["trial_hits"]))
     missed = [name for name, (path, start, end) in functions.items()
               if not any(start <= n < end for n in files.get(path, ()))]
-    return dict(lines=lines, hit=hits, branches=branches, taken=taken, missed=sorted(missed))
+    coverage = dict(lines=lines, hit=hits, branches=branches, taken=taken, missed=sorted(missed))
+    if compiler:
+        coverage["functions"] = compiler_coverage(functions, owners, trial_lines, traces, contents)
+    return coverage
 
 
 def invoke(command, work, env, timeout, measurement=None, traces=None):
@@ -365,6 +451,8 @@ def read_results(log, measurement=None, traces=None, expected=None):
     for raw in log:
         line = raw.decode("utf-8", "replace").rstrip("\r\n")
         if line.startswith("RustV line coverage"):
+            if isinstance(traces, CoverageTrace):
+                traces.locations(log)
             break
         if traces is not None and line.startswith(("covered  ", "sampled  ")):
             traces.append(line)
@@ -483,7 +571,7 @@ def run_batch(suites, args, measurement=None, root=ROOT):
         command.extend(tests / HOST_MODULES[p.stem] for p in companions if p.stem in HOST_MODULES)
         measure = compiler or (measurement is not None and bool(companions))
         lcov = work / "contracts.info"
-        traces = [] if measure else None
+        traces = CoverageTrace() if measure else None
         if measure:
             command.extend(["--coverage-by-test", "--lcov", lcov])
             if measurement is not None and measurement.trial_probes:

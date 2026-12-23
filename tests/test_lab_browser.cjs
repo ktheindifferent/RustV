@@ -23,6 +23,7 @@ async function test(browser) {
     await page.goto(pathToFileURL("legacy.html").href);
     await inspect(page, "bytes.len");
     assert.equal(await page.textContent("#function-suites .recorded"), "Failed · Phase unknown");
+    assert.match(await page.textContent("#function-summary"), /1 with unknown phase/);
     assert.equal(await page.isVisible("#select-related"), false);
     await page.keyboard.press("Escape");
 
@@ -43,6 +44,30 @@ async function test(browser) {
     }
     await page.click("#function-suites .visit");
     assert.equal(await page.getAttribute("tr.current", "data-name"), "stdlib.bytes");
+    await page.setViewportSize({width: 1280, height: 800});
+
+    await page.goto(pathToFileURL("paths.html").href);
+    await page.click(".by-function > summary");
+    await page.fill("#path-search", "unused");
+    assert.equal(await page.textContent("#path-count"), "0 of 1");
+    await page.fill("#path-search", "EXAMPLE.RV");
+    await page.selectOption("#path-status", "complete");
+    assert.equal(await page.locator(".path-row:visible").count(), 0);
+    await page.selectOption("#path-status", "partial");
+    assert.equal(await page.textContent("#path-count"), "1 of 1");
+    await page.click(".path-row .lookup");
+    assert.equal(await page.textContent("#function-name"), "compiler.choose");
+    assert.match(await page.textContent("#function-suites .path-info"), /compiler\/example.rv:8/);
+    await page.click("#function-suites .path-info summary");
+    assert.equal(await page.textContent("#function-suites .outcomes code"), "9:17 if false");
+    assert.ok(await page.isDisabled("#copy-related"));
+    for (const width of [1440, 840, 390, 320]) {
+        await page.setViewportSize({width, height: 640});
+        assert.ok(await page.evaluate(() => Array.from(document.querySelectorAll(
+            ".path-info, .path-row, .outcomes, #function-tests"
+        )).every(node => node.scrollWidth <= node.clientWidth + 1)), width);
+    }
+    await page.keyboard.press("Escape");
     await page.setViewportSize({width: 1280, height: 800});
 
     // The live runner has since renamed the suite. An old report may

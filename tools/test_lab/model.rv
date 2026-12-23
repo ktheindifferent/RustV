@@ -11,7 +11,12 @@ json sparse struct Check(bool passed, option<text> trial, text detail, option<li
 json sparse struct Suite(text name, text source, list<text> cases, list<text> calls,
                          option<bool> passed, option<text> error, option<map<text, Check>> results,
                          option<list<text>> properties);
-json struct Coverage(int lines, int hit, int branches, int taken, list<text> missed);
+json sparse struct Outcome(int line, int block, int arm, option<int> column, option<text> label);
+json sparse struct FunctionCoverage(text name, text source, int start, int lines, int hit,
+                                    int branches, int taken, list<int> uncovered,
+                                    list<Outcome> unobserved, option<int> trial_lines);
+json sparse struct Coverage(int lines, int hit, int branches, int taken, list<text> missed,
+                            option<list<FunctionCoverage>> functions);
 json struct Entries(int public, int executed, list<text> missing);
 json sparse struct Sources(int total, int executed, list<text> missing, list<text> unassigned,
                            list<text> shared, option<list<text>> examples_only, option<int> trial_executed);
@@ -128,6 +133,50 @@ fn entry_count(Report report) -> int {
     report.stdlib + report.compiler + option_unwrap_or(report.kernels,0) + option_unwrap_or(report.lantern_exports,0)
 }
 
+// Only newer drivers record source locations. If available they must
+// account for the same lines and outcomes as the report totals.
+fn valid_functions(Coverage cov, int count) -> bool {
+    let some(items) = cov.functions else { return true; };
+    if list_len(items) != count { return false; }
+    let mut names = set<text>();
+    let mut missed = set<text>();
+    let mut lines = 0;
+    let mut hits = 0;
+    let mut branches = 0;
+    let mut taken = 0;
+    for item in items {
+        if !text.starts_with(item.name,"compiler.") || set_contains(names,item.name) ||
+           !text.starts_with(item.source,"compiler/") || !text.ends_with(item.source,".rv") ||
+           item.start == 0 || item.lines > cov.lines || item.hit > item.lines ||
+           item.branches > cov.branches || item.taken > item.branches ||
+           option_unwrap_or(item.trial_lines,0) > item.hit ||
+           list_len(item.uncovered) != item.lines - item.hit ||
+           list_len(item.unobserved) != item.branches - item.taken { return false; }
+        set_insert(names,item.name);
+        if item.hit == 0 { set_insert(missed,item.name); }
+        let mut last = 0;
+        for line in item.uncovered {
+            if line < item.start || line <= last { return false; }
+            last = line;
+        }
+        let mut seen = set<(int,int)>();
+        for outcome in item.unobserved {
+            let key = (outcome.block,outcome.arm);
+            if outcome.line < item.start || set_contains(seen,key) ||
+               is_some(outcome.label) != is_some(outcome.column) ||
+               option_unwrap_or(outcome.column,1) == 0 { return false; }
+            set_insert(seen,key);
+        }
+        lines += item.lines;
+        hits += item.hit;
+        branches += item.branches;
+        taken += item.taken;
+    }
+    if set_len(missed) != list_len(cov.missed) ||
+       missed != set_from([for name in cov.missed { "compiler."+name }]) { return false; }
+    lines == cov.lines && hits == cov.hit && branches == cov.branches && taken == cov.taken
+}
+
 fn read_report(path file) -> result<Report> {
     let report = json.decode::<Report>(fs.read_text_bounded(file, 8388608)?)?;
     if let some(id) = report.source_id {
@@ -151,7 +200,7 @@ fn read_report(path file) -> result<Report> {
         // A saved report can come from another checkout. Validate before
         // subtracting unexecuted lines or computing integer percentages.
         if cov.hit > cov.lines || cov.taken > cov.branches ||
-           cov.lines > 1000000000 || cov.branches > 1000000000 {
+           cov.lines > 1000000000 || cov.branches > 1000000000 || !valid_functions(cov,report.compiler) {
             return err("Invalid compiler coverage.");
         }
     }

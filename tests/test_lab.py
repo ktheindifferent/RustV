@@ -207,6 +207,28 @@ def export(work):
     failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
     assert failed.returncode and b"Invalid compiler coverage" in failed.stderr, failed
     assert page.read_text(encoding="utf-8") == html
+    # A focused compiler run can reach just one arm on a shared line.
+    site = dict(line=9, column=17, label="if false", block=0, arm=1)
+    sample = dict(name="compiler.choose", source="compiler/example.rv", start=8, lines=3, hit=2,
+                  trial_lines=1, branches=2, taken=1, uncovered=[11], unobserved=[site])
+    coverage = dict(lines=3, hit=2, branches=2, taken=1, missed=[], functions=[sample])
+    focused = dict(fixture, compiler=1, coverage=coverage)
+    source.write_text(json.dumps(focused), encoding="utf-8")
+    subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
+    html = page.read_text(encoding="utf-8")
+    assert "1 partial" in html and "compiler/example.rv:8" in html
+    assert "9:17 if false" in html and "2/3 lines" in html and "1/2 outcomes" in html
+    assert "<b>Missed lines</b> 11" in html and "1 line in input trials" in html
+    if "--browser" in sys.argv:
+        (work / "paths.html").write_text(html, encoding="utf-8")
+    for bad in (dict(hit=3), dict(trial_lines=3), dict(uncovered=[7]), dict(unobserved=[]),
+                dict(unobserved=[dict(site, column=0)]), dict(taken=0, unobserved=[site, site]),
+                dict(lines=4, uncovered=[11, 12]), dict(name="other.choose")):
+        changed = dict(focused, coverage=dict(coverage, functions=[dict(sample, **bad)]))
+        source.write_text(json.dumps(changed), encoding="utf-8")
+        failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        assert failed.returncode and b"Invalid compiler coverage" in failed.stderr, failed
+        assert page.read_text(encoding="utf-8") == html
     # A previous report can predate both new inventory counts.
     fixture.pop("coverage")
     fixture.pop("kernels")

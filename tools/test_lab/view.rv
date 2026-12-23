@@ -273,6 +273,64 @@ fn source_summary(Sources src, list<text> direct, list<text> untouched, option<T
         source_group("Shared across targets",src.shared) + "</details>"
 }
 
+fn compiler_locations(FunctionCoverage item) -> text {
+    let mut summary = f"<code>{escape(item.source)}:{item.start}</code>";
+    summary += f"<span>{item.hit}/{item.lines} lines</span>";
+    if item.branches > 0 { summary += f"<span>{item.taken}/{item.branches} outcomes</span>"; }
+    if let some(count) = item.trial_lines {
+        let label = if count == 1 { "line" } else { "lines" };
+        summary += f"<span>{count} {label} in input trials</span>";
+    }
+    let mut detail = "";
+    if list_len(item.uncovered) > 0 {
+        let numbers = text_join([for line in item.uncovered { int_text(line) }],", ");
+        detail += f"<p><b>Missed lines</b> {numbers}</p>";
+    }
+    if list_len(item.unobserved) > 0 {
+        let mut arms = list<text>();
+        for site in item.unobserved {
+            if let some(label) = site.label {
+                let column = option_unwrap_or(site.column,0);
+                push(arms,f"<code>{site.line}:{column} {escape(label)}</code>");
+            } else {
+                push(arms,f"<code>Line {site.line} · block {site.block}, arm {site.arm}</code>");
+            }
+        }
+        detail += "<p><b>Missed outcomes</b></p><div class='outcomes'>" + text_join(arms,"") + "</div>";
+    }
+    if detail != "" { detail = "<details><summary>Show missed locations</summary>" + detail + "</details>"; }
+    "<div class='path-info'><div class='path-counts'>" + summary + "</div>" + detail + "</div>"
+}
+
+fn compiler_summary(Coverage cov) -> text {
+    let some(items) = cov.functions else { return ""; };
+    if list_len(items) == 0 { return ""; }
+    let mut partial = list<text>();
+    let mut absent = list<text>();
+    let mut complete = list<text>();
+    for item in items {
+        let state = if item.hit == 0 { "untouched" }
+            else if item.hit < item.lines || item.taken < item.branches { "partial" }
+            else { "complete" };
+        let row = f"<div class='path-row' data-state='{state}' data-key='{escape(item.name)}'><div class='chips'>" +
+            function_chip(item.name,false) + "</div>" + compiler_locations(item) + "</div>";
+        if state == "untouched" { push(absent,row); }
+        else if state == "partial" { push(partial,row); }
+        else { push(complete,row); }
+    }
+    let tone = if list_len(complete) == list_len(items) { "helpers" } else { "incomplete" };
+    let summary = f"Compiler coverage by function · {list_len(complete)} complete";
+    let gaps = if tone == "helpers" { "" } else { f" · {list_len(partial)} partial · {list_len(absent)} untouched" };
+    f"<details class='gaps by-function {tone}'><summary>{summary}{gaps}</summary>" +
+        "<p>Line and outcome counts include all tests in this run. Locations use the recorded source version.</p>" +
+        "<div class='path-filters'><input id='path-search' type='search' placeholder='Find a function or file' aria-label='Find compiler function or file'>" +
+        "<select id='path-status' aria-label='Compiler coverage status'><option value='all'>All functions</option>" +
+        "<option value='partial'>Partial</option><option value='untouched'>Untouched</option><option value='complete'>Complete</option></select>" +
+        f"<output id='path-count'>{list_len(items)} of {list_len(items)}</output></div>" +
+        "<div class='paths' tabindex='0' role='region' aria-label='Compiler functions'>" +
+        text_join(partial,"") + text_join(absent,"") + text_join(complete,"") + "</div></details>"
+}
+
 fn source_label(text id) -> text {
     f"<code class='source-id' title='{escape(id)}'>{escape(text.take_chars(id,12))}</code>"
 }
@@ -328,7 +386,10 @@ fn render(Report catalog, list<Report> history, int index) -> text {
     let mut missing = shown.missing;
     let mut untouched = list<text>();
     if let some(cov) = shown.coverage {
-        for name in cov.missed { push(missing,"No measured hit in compiler."+name); }
+        push(out,compiler_summary(cov));
+        if is_none(cov.functions) {
+            for name in cov.missed { push(missing,"No measured hit in compiler."+name); }
+        }
     }
     if let some(lib) = shown.library {
         for name in lib.missing { push(missing,"No measured hit in stdlib."+name); }

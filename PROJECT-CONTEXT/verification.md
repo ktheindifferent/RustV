@@ -461,6 +461,14 @@ after building `build/contracts/test-lab` to check private session access,
 concurrent submissions, export escaping, history and replay. The check
 uses a temporary workspace to preserve the developer's last report.
 
+Run `python3 tools/contracts.py compiler.syntax --stage 2 --cases 1 --report build/contracts/syntax.json`
+with a fresh report path to see partial compiler coverage. The
+`coverage.functions` rows in `tools/contracts.py` use LCOV for counts, block
+and arm numbers. `bootstrap/test_coverage.rs` prints missed labels in LCOV
+order. Attach them only for an unambiguous file with the same missed line
+sequence. The RustV report reader checks the rows against the aggregate
+counts. Older reports omit these rows or the optional trial line counts.
+
 The function view indexes the RustV-rendered names in `tools/test_lab/view.rv`
 by exact spelling. Search stays case-insensitive. Keep trial hits separate
 from other hits and from unmeasured source references. After changing the

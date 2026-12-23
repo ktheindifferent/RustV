@@ -183,9 +183,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     $('#function-name').textContent = name;
     const count = suites.childElementCount;
+    const item = all('.path-row').find(node => node.dataset.key === name);
+    if (item) suites.prepend(item.querySelector('.path-info').cloneNode(true));
     $('#function-summary').textContent = count + (count === 1 ? ' suite' : ' suites') + ' · ' +
       (total ? total + (total === 1 ? ' test reached it' : ' tests reached it') : 'No recorded test hits') +
-      (total > unknown ? ' · ' + trials + ' during input trials' : '');
+      (total > unknown ? ' · ' + trials + ' during input trials' : '') +
+      (unknown ? ' · ' + unknown + ' with unknown phase' : '');
     $('#function-count').textContent = related.length + (related.length === 1 ? ' runnable suite' : ' runnable suites');
     $('#copy-related').disabled = $('#select-related').disabled = !related.length;
     $('#select-related').onclick = () => {
@@ -223,6 +226,23 @@ document.addEventListener('DOMContentLoaded', () => {
       return {...row.dataset, row, panel, box: row.querySelector('input'),
               calls, gaps: !!panel.querySelector('.call-gap'), search: [row.dataset.name, ...terms].join(' ').toLowerCase()};
     });
+    const query = $('#path-search'), status = $('#path-status');
+    if (query && status) {
+      const entries = all('.path-row').map(row => ({
+        row, search: (row.dataset.key + ' ' + row.querySelector('.path-counts code').textContent).toLowerCase()
+      }));
+      const apply = () => {
+        const term = query.value.trim().toLowerCase();
+        let count = 0;
+        for (const {row, search} of entries) {
+          row.hidden = !search.includes(term) || (status.value !== 'all' && row.dataset.state !== status.value);
+          if (!row.hidden) count++;
+        }
+        $('#path-count').textContent = count + ' of ' + entries.length;
+        $('.paths').scrollTop = 0;
+      };
+      query.oninput = status.onchange = apply;
+    }
     const available = new Set(rows.filter(r => r.box).map(r => r.name));
     for (const name of selected) if (!available.has(name)) selected.delete(name);
     if (!live) {

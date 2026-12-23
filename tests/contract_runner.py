@@ -234,6 +234,35 @@ fn main() {
             pass
         else:
             raise AssertionError(f"accepted inconsistent case coverage {bad}")
+    # LCOV is authoritative. The driver supplies locations in the order
+    # of the missed arms. Retain the block and arm if labels are absent.
+    notes = contracts.CoverageTrace()
+    notes.extend(trace)
+    contracts.read_results(BytesIO((
+        f"RustV line coverage\n  {example}  2/3  missed 3\n    2:4  missed if false\n"
+        "    4:12  missed match arm 1\n    4:12  missed match arm 2\n").encode()), traces=notes)
+    lcov_text = (f"SF:{example}\nDA:2,1\nDA:3,0\nDA:4,2\nBRDA:2,0,0,1\nBRDA:2,0,1,0\n"
+              "BRDA:4,1,0,-\nBRDA:4,1,1,-\nend_of_record\n")
+    lcov.write_text(lcov_text, encoding="utf-8")
+    stats = contracts.read_coverage(lcov, functions, notes, rows, True)
+    assert (stats["lines"], stats["hit"], stats["branches"], stats["taken"]) == (3, 2, 4, 1)
+    a, b = stats["functions"]
+    assert a == dict(name="compiler.first", source="compiler/two  words.rv", start=1,
+                     lines=2, hit=1, trial_lines=0, branches=2, taken=1, uncovered=[3],
+                     unobserved=[dict(line=2, block=0, arm=1, column=4, label="if false")])
+    assert b["name"] == "compiler.last" and b["trial_lines"] == b["lines"] == b["hit"] == 1
+    assert [site["label"] for site in b["unobserved"]] == ["match arm 1", "match arm 2"]
+    notes.misses[example.name].pop()
+    stale = contracts.read_coverage(lcov, functions, notes, rows, True)
+    assert stale["functions"][0]["unobserved"] == [dict(line=2, block=0, arm=1)]
+    for extra in ["DA:3,0", "BRDA:4,1,0,1", "BRDA:2,0,bad,-", "BRDA:50,7,0,0", "DA:5,0"]:
+        lcov.write_text(lcov_text.replace("end_of_record", extra + "\nend_of_record"), encoding="utf-8")
+        try:
+            contracts.read_coverage(lcov, functions, notes, rows, True)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"accepted inconsistent LCOV data {extra}")
     # Simulate two measured runs sharing a Cargo target directory. An
     # in-place rewrite and a replacement must both leave the first SDK usable.
     lib, plugin = work / "libdependency.rlib", work / "libplugin.so"
