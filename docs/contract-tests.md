@@ -558,14 +558,18 @@ generated declaration on all three stages with
 ## Compare numeric literals across compiler stages
 
 ```sh
-python3 tools/contracts.py compiler.floats --stage 2 --cases 1024
+python3 tools/contracts.py compiler.floats compiler.literals compiler.tables --stage 2 --cases 1024
 python3 tests/compiler_fuzz.py --floats --native --seed 0 --cases 10000
 ```
 
 The [RustV tests](../tests/contracts/compiler/floats.rv) check that
 the numeric reader stays within the supplied bytes. They also compare
-emitted literals with exact multiples of one eighth. The second command
-mutates digits, separators, precision suffixes and exponents. It compares
+emitted literals with exact multiples of one eighth. The
+[table checks](../tests/contracts/compiler/tables.rv) compare signed
+and unsigned bounds with bit masks, test the final representable
+cursor position and reject misplaced exponent separators even when a
+caller supplies the token directly. The second command mutates digits,
+separators, precision suffixes and exponents. It compares
 diagnostics and the code emitted for each accepted program across stages.
 The native checker type-checks batches of accepted functions. The mutation
 fuzzer never runs the mutated source. To reproduce a difference use the seed in

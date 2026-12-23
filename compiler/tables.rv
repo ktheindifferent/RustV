@@ -5,14 +5,27 @@ use std text as utf8;
 
 struct ParsedTable(text code, int consumed, text error);
 
+// Derive the width from the destination. A caller cannot pair a narrow
+// suffix with a wider bound. Zero denotes a non-integer table.
+fn table_width(text kind) -> int {
+    match kind {
+        "u8" | "i8" { 8 }
+        "u16" | "i16" { 16 }
+        "u32" | "i32" { 32 }
+        "u64" | "i64" { 64 }
+        _ { 0 }
+    }
+}
+
 // The token's own suffix is checked before the element type. An
 // unsuffixed signed element takes its first bound from i64 so that
 // -9223372036854775808 can be expressed without negating a signed value.
-fn table_integer(text word, bool negative, text kind, int bits) -> result<text> {
+fn table_integer(text word, bool negative, text kind) -> result<text> {
+    let bits = table_width(kind);
     let signed = signed_integer_type(kind);
     let size = utf8.byte_len(word);
     let suffix = integer_suffix(word);
-    if text_contains(word, ".") || (!signed && (negative || signed_integer_type(suffix))) ||
+    if bits == 0 || text_contains(word, ".") || (!signed && (negative || signed_integer_type(suffix))) ||
         (suffix != "" && suffix != "i64" && suffix != kind) {
         return err("expected a " + kind + " integer literal");
     }
@@ -38,14 +51,12 @@ fn table_integer(text word, bool negative, text kind, int bits) -> result<text> 
 fn table_decimal(text word, bool negative, text kind) -> result<text> {
     let wide = utf8.ends_with(word, "f64");
     let explicit = wide || utf8.ends_with(word, "f32");
-    if (!text_contains(word, ".") && !explicit) || (kind == "f32" && wide) {
+    if (kind != "f32" && kind != "f64") || !digit(text_byte_at(word, 0)) ||
+        (!text_contains(word, ".") && !explicit) || (kind == "f32" && wide) {
         return err("expected a " + kind + " decimal literal");
     }
     let raw = if explicit { word[..utf8.byte_len(word) - 3] } else { word };
-    if text_contains(raw, "__") || text_contains(raw, "_.") || text_contains(raw, "._") ||
-        utf8.ends_with(raw, "_") {
-        return err("invalid separator in floating-point literal");
-    }
+    if !float_separators(raw) { return err("invalid separator in floating-point literal"); }
     let digits = text_replace(raw, "_", "");
     let valid = if kind == "f32" { is_some(utf8.parse_f32(digits)) }
         else { is_some(utf8.parse_f64(digits)) };
@@ -58,6 +69,7 @@ fn table_decimal(text word, bool negative, text kind) -> result<text> {
 // token marks the end of the source and never advances the cursor.
 fn table_expected(int pos, text word, text expected) -> ParsedTable {
     if word == "" { return ParsedTable("", pos, "unexpected end of file"); }
+    if pos == ~0 { return ParsedTable("", pos, "native table position out of range"); }
     let message = if word == "@}" {
         "expected " + expected + " before the end of the interpolation field"
     } else { "expected " + expected + ", got " + word };
@@ -65,16 +77,12 @@ fn table_expected(int pos, text word, text expected) -> ParsedTable {
 }
 
 fn native_table(text kind, fn(int) -> text read) -> ParsedTable {
-    let bits = match kind {
-        "u8" | "i8" { 8 }
-        "u16" | "i16" { 16 }
-        "u32" | "i32" | "f32" { 32 }
-        "u64" | "i64" | "f64" { 64 }
-        _ { return ParsedTable("", 0, "unknown native table type " + kind); }
-    };
+    let decimal = kind == "f32" || kind == "f64";
+    if !decimal && table_width(kind) == 0 {
+        return ParsedTable("", 0, "unknown native table type " + kind);
+    }
     let open = read(0);
     if open != "(" { return table_expected(0, open, "("); }
-    let decimal = kind == "f32" || kind == "f64";
     let mut pos = 1;
     let mut code = "self::rustv_modules::native::numeric_table!(" + kind + "; ";
     let mut word = read(pos);
@@ -94,7 +102,7 @@ fn native_table(text kind, fn(int) -> text read) -> ParsedTable {
             return ParsedTable("", pos, "native.table_" + kind + " expects numeric literals");
         }
         let item = if decimal { table_decimal(word, negative, kind) }
-            else { table_integer(word, negative, kind, bits) };
+            else { table_integer(word, negative, kind) };
         match item {
             ok(value) { text_append(code, value); }
             err(message) { return ParsedTable("", pos, message); }

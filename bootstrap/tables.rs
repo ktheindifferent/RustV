@@ -76,11 +76,7 @@ fn float(token: &str, negative: bool, kind: &str) -> Result<String> {
         .strip_suffix("f32")
         .or_else(|| token.strip_suffix("f64"))
         .unwrap_or(token);
-    if digits.contains("__")
-        || digits.contains("_.")
-        || digits.contains("._")
-        || digits.ends_with('_')
-    {
+    if !super::super::literals::float_separators(digits) {
         return Err("invalid separator in floating-point literal".into());
     }
     let digits = digits.replace('_', "");

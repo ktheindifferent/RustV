@@ -119,7 +119,7 @@ fn key_table(bool caps) -> native.View {
 }
 export fn filter(bool identity) -> native.View {
     if identity { return native.table_f32(0.0, 1.0, 0.0); }
-    return native.table_f32(-0.0, -1.25, 0.0625,);
+    return native.table_f32(-0.0, -1_2.5e-0_1, 0.06_25,);
 }
 export fn words(int row) -> native.View {
     if row == 0 { return key_table(true); }
@@ -646,6 +646,8 @@ ERRORS = [
     ("use native; export fn bad() -> native.View { return native.table_f32(9.0e+40); }", "f32 exceeds native range"),
     ("use native; export fn bad() -> native.View { return native.table_f64(7.0e+999f64); }", "f64 exceeds native range"),
     ("use native; export fn bad() -> native.View { return native.table_f32(0.0, 1__2.0); }", "invalid separator"),
+    ("use native; export fn bad() -> native.View { return native.table_f32(0.0, 1.0e_2); }", "invalid separator"),
+    ("use native; export fn bad() -> native.View { return native.table_f64(-1.0E+_2f64); }", "invalid separator"),
     ("use native; export fn bad() -> native.View { return native.table_f32(0.5f64); }", "f32 decimal"),
     ("use native; export fn bad() -> native.View { return native.table_f32(); }", "at least one"),
     ("use native; export fn bad() -> native.View { return native.table_int(0); }", "unknown native table"),

@@ -105,17 +105,21 @@ pub(super) fn is_float(token: &str) -> bool {
         && (token.contains(['.', 'e', 'E']) || token.ends_with("f32") || token.ends_with("f64"))
 }
 
+#[cfg(not(rv_scanner))]
+pub(super) fn float_separators(token: &str) -> bool {
+    !token.starts_with('_')
+        && !token.ends_with('_')
+        && token.as_bytes().windows(3).all(|w| {
+            w[1] != b'_' || w[0].is_ascii_digit() && w[2].is_ascii_digit()
+        })
+}
+
 // Keep integer magnitudes as written until the parser has seen their sign.
 // Round decimal floats to their declared precision once, before either the
 // native backend or the browser sees the value.
 #[cfg(not(rv_scanner))]
 pub(super) fn float(token: &str) -> Result<String> {
-    if token.ends_with('_')
-        || token
-            .as_bytes()
-            .windows(3)
-            .any(|w| w[1] == b'_' && !(w[0].is_ascii_digit() && w[2].is_ascii_digit()))
-    {
+    if !float_separators(token) {
         return Err("invalid separator in floating-point literal".into());
     }
     let digits = token

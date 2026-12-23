@@ -9,14 +9,14 @@ fn parse_test_table(text kind, list<text> words) -> (text, int, text) {
 }
 
 fn test_compiler_table_numbers() -> result<unit> {
-    test.equal(table_integer("0x8000000000000000", true, "i64", 64)?, "-9223372036854775808i64");
-    test.equal(table_integer("0xFFFF_FFFF_FFFF_FFFF", false, "u64", 64)?, "18446744073709551615u64");
-    test.equal(table_integer("0i8", true, "i8", 8)?, "0i8");
-    test.equal(table_integer("128i8", false, "i8", 8), err("i8 exceeds native range"));
-    test.equal(table_integer("128", false, "i8", 8), err("native.table_i8 element out of range"));
-    test.equal(table_integer("8u8", false, "i8", 8), err("expected a i8 integer literal"));
-    test.equal(table_integer("0", true, "u64", 64), err("expected a u64 integer literal"));
-    test.equal(table_integer("1__1", false, "u32", 32), err("invalid digits in integer literal"));
+    test.equal(table_integer("0x8000000000000000", true, "i64")?, "-9223372036854775808i64");
+    test.equal(table_integer("0xFFFF_FFFF_FFFF_FFFF", false, "u64")?, "18446744073709551615u64");
+    test.equal(table_integer("0i8", true, "i8")?, "0i8");
+    test.equal(table_integer("128i8", false, "i8"), err("i8 exceeds native range"));
+    test.equal(table_integer("128", false, "i8"), err("native.table_i8 element out of range"));
+    test.equal(table_integer("8u8", false, "i8"), err("expected a i8 integer literal"));
+    test.equal(table_integer("0", true, "u64"), err("expected a u64 integer literal"));
+    test.equal(table_integer("1__1", false, "u32"), err("invalid digits in integer literal"));
     test.equal(table_decimal("0.0", true, "f32")?, "-0.0f32");
     test.equal(table_decimal("2_0.1_7f32", false, "f64")?, "20.17f64");
     test.equal(table_decimal("3.4e39", false, "f32"), err("expected a finite f32 literal"));
@@ -28,21 +28,27 @@ fn test_compiler_table_numbers() -> result<unit> {
         let bits = width[n % 4];
         let signed = "i" + int_text(bits);
         let unsigned = "u" + int_text(bits);
+        test.equal(table_width(signed), bits);
+        test.equal(table_width(unsigned), bits);
+        for bad in ["f32", "f64", "int", "u8λ", "X" + int_text(n)] {
+            test.equal(table_width(bad), 0);
+            test.equal(table_integer("0", false, bad), err("expected a " + bad + " integer literal"));
+        }
         let half = 1 << (bits - 1);
         let first = int_text(half);
         let last = int_text(half - 1);
-        test.equal(table_integer(first, true, signed, bits)?, "-" + first + signed);
-        test.equal(table_integer(last + signed, false, signed, bits)?, last + signed);
-        test.expect(is_err(table_integer(first, false, signed, bits)), "above signed range");
+        test.equal(table_integer(first, true, signed)?, "-" + first + signed);
+        test.equal(table_integer(last + signed, false, signed)?, last + signed);
+        test.expect(is_err(table_integer(first, false, signed)), "above signed range");
         let max = if bits == 64 { MAX_INT } else { half + (half - 1) };
-        test.equal(table_integer(int_text(max), false, unsigned, bits)?, int_text(max) + unsigned);
+        test.equal(table_integer(int_text(max), false, unsigned)?, int_text(max) + unsigned);
         let num = int_text(n % 1000000) + ".1_25";
         test.equal(table_decimal(num, true, "f32")?, "-" + int_text(n % 1000000) + ".125f32");
         let sized = int_text(n % 128);
-        test.equal(table_integer(sized + "u7", false, unsigned, bits), err("invalid digits in integer literal"));
-        test.equal(table_integer(sized + "int", false, signed, bits), err("invalid digits in integer literal"));
-        test.equal(table_integer(sized + "i64", true, unsigned, bits), err("expected a " + unsigned + " integer literal"));
-        test.equal(table_integer(first + signed, false, signed, bits), err(signed + " exceeds native range"));
+        test.equal(table_integer(sized + "u7", false, unsigned), err("invalid digits in integer literal"));
+        test.equal(table_integer(sized + "int", false, signed), err("invalid digits in integer literal"));
+        test.equal(table_integer(sized + "i64", true, unsigned), err("expected a " + unsigned + " integer literal"));
+        test.equal(table_integer(first + signed, false, signed), err(signed + " exceeds native range"));
         test.equal(table_decimal(num + "f32", false, "f64")?, int_text(n % 1000000) + ".125f64");
         test.expect(is_err(table_decimal(num + "_", false, "f32")), "trailing separator");
         test.expect(is_err(table_decimal(num + "f64", false, "f32")), "wide suffix");
@@ -91,6 +97,54 @@ fn test_compiler_table_cursor() -> result<unit> {
         let stray = table_expected(end, "]", ")");
         test.equal((stray.consumed, stray.error), (end + 1, "expected ), got ]"));
         test.equal(parse_test_table("u8", words), ("", end + 1, stray.error));
+        ok(())
+    })
+}
+
+fn test_compiler_table_width_limits() -> result<unit> {
+    trials(|n| {
+        // Derive the reference mask by discarding unused high bits.
+        let width = 1 + n % 64;
+        let mask = MAX_INT >> (64 - width);
+        test.equal(integer_bound(width,false,false),mask);
+        test.equal(integer_bound(width,true,false),mask >> 1);
+        test.equal(integer_bound(width,true,true),(mask >> 1) + 1);
+        test.equal(integer_bound(width,false,true),0);
+        for invalid in [0,65,MAX_INT,65 + n % 65536] {
+            test.equal(integer_bound(invalid,true,true),0);
+            test.equal(integer_bound(invalid,false,false),0);
+        }
+        let end = table_expected(MAX_INT,"x",")");
+        test.equal((end.code,end.consumed,end.error),("",MAX_INT,"native table position out of range"));
+        test.equal(table_expected(MAX_INT - 1,"@}",")").consumed,MAX_INT);
+        test.equal(table_expected(MAX_INT,"",")").error,"unexpected end of file");
+        ok(())
+    })
+}
+
+fn test_compiler_table_decimal_separators() -> result<unit> {
+    trials(|n| {
+        let head = int_text(n % 100000);
+        let exp = int_text(n % 8);
+        let kind = if n & 1 == 0 { "f32" } else { "f64" };
+        let message = "invalid separator in floating-point literal";
+        let good = head + "_0.1_2E-0_" + exp;
+        test.expect(float_separators(good), "between digits");
+        test.expect(!float_separators("_" + good), "before first digit");
+        test.expect(!float_separators(good + "_λ"), "before a multibyte character");
+        let digits = head + "0.12E-0" + exp + kind;
+        test.equal(table_decimal(good + kind,true,kind)?,"-" + digits);
+        for joiner in ["_e2","e_2","E+_2","e-_1","E-_1_2","__3","_"] {
+            let token = head + ".25" + joiner + kind;
+            test.equal(table_decimal(token,false,kind),err(message));
+            test.equal(float_literal(token),err(message));
+            test.equal(parse_test_table(kind,["(",good,",","-",token,",",good,")"]),("",5,message));
+        }
+        for prefix in ["+","-","_",".","λ"] {
+            test.equal(table_decimal(prefix + head + ".25",false,kind),err("expected a " + kind + " decimal literal"));
+        }
+        let wrong = "i" + int_text(n);
+        test.equal(table_decimal(good,false,wrong),err("expected a " + wrong + " decimal literal"));
         ok(())
     })
 }

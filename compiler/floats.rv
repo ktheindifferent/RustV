@@ -46,6 +46,18 @@ fn float_spelling(text plain) -> text {
     first + "." + plain[start + 1..end] + exponent
 }
 
+// A separator must have a decimal digit on each side, including in
+// the exponent. The suffix has already been removed.
+fn float_separators(text raw) -> bool {
+    let size = utf8.byte_len(raw);
+    for i in 0..size {
+        if text_byte_at(raw, i) != 95 { continue; }
+        if i == 0 || i + 1 == size || !digit(text_byte_at(raw, i - 1)) ||
+            !digit(text_byte_at(raw, i + 1)) { return false; }
+    }
+    true
+}
+
 // number_span has already separated the digits, optional fraction,
 // exponent and precision suffix. Reject separators before removing them.
 fn float_literal(text word) -> result<text> {
@@ -53,21 +65,13 @@ fn float_literal(text word) -> result<text> {
     let wide = utf8.ends_with(word, "f64");
     let stop = if wide || utf8.ends_with(word, "f32") { n - 3 } else { n };
     if stop == 0 { return err("invalid floating-point literal"); }
-    for i in 0..stop {
-        if text_byte_at(word, i) == 95 {
-            if i == 0 || i + 1 == stop { return err("invalid separator in floating-point literal"); }
-            let a = text_byte_at(word, i - 1);
-            let b = text_byte_at(word, i + 1);
-            if a < 48 || a > 57 || b < 48 || b > 57 {
-                return err("invalid separator in floating-point literal");
-            }
-        }
-    }
+    let raw = word[..stop];
+    if !float_separators(raw) { return err("invalid separator in floating-point literal"); }
     let last = text_byte_at(word, stop - 1);
     if last == 101 || last == 69 || last == 43 || last == 45 {
         return err("missing exponent digits");
     }
-    let digits = text_replace(word[..stop], "_", "");
+    let digits = text_replace(raw, "_", "");
     if wide {
         let some(value) = utf8.parse_f64(digits) else { return err("f64 exceeds native range"); };
         return ok(float_spelling(utf8.decimal(value)) + "f64");

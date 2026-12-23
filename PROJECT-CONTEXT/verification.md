@@ -449,7 +449,12 @@ empty text for invalid postorder plans. Reject forward references and
 repeated operands before rendering. Folding can leave unused leaves,
 but every remaining operation except the root must have one parent.
 Run `python3 tools/contracts.py compiler.literals compiler.interpolation compiler.tables --seed 522128 --cases 1024`
-for digit separators, suffix boundaries and decimal overflow.
+for digit separators, suffix boundaries and decimal overflow. The table
+reader derives the integer width from its destination. The RustV readers
+share `float_separators` and the seed has the same rule. Exercise these
+helpers directly because normal scanning can reject malformed tokens
+first. Rebuild the three stages and run `python3 tests/literals.py`,
+`python3 tests/integer_math.py` and `python3 tests/native_library.py`.
 
 Run `python3 tools/contracts.py compiler.parameters compiler.callbacks compiler.calls --seed 6136177 --cases 1024`
 and the `named_arguments`, `default_arguments`, `closure_types` and
