@@ -27,6 +27,8 @@ def export(work):
     fixture = json.loads(catalog)
     fixture["suites"] = [s for s in fixture["suites"] if s["name"] == "stdlib.bytes"]
     suite, = fixture["suites"]
+    # Give this synthetic run one fixed example and some unrun properties.
+    suite["properties"] = [suite["cases"][0], *suite["cases"][2:]]
     fixture["seconds"] = 0.01
     fixture["library"] = dict(public=fixture["stdlib"], executed=fixture["stdlib"] - 1,
                               helpers=2, observed=1, missing=["example.size"],
@@ -73,6 +75,8 @@ def export(work):
     assert "core/&lt;new&gt;.rv/probe" in html and "core/notes.rv/note_number" in html
     assert "core/streams.rv/Output.write" in html and "Shared across targets" in html
     assert "87 property inputs" in html
+    assert "data-kind='examples'" in html and "data-kind='properties'" in html
+    assert "<small>Property</small>" in html and 'value="gaps">Trial gaps' in html
     assert "86 property inputs" in html and "1 property input" in html and "Fixed example" in html
     assert "Reached only by fixed examples" in html and "core/fixture.rv/&lt;only&gt;" in html
     assert "class='entries'" in html and "core/example.rv/<tag>" not in html
@@ -109,6 +113,9 @@ def export(work):
     for change, message in [
         (dict(cases=suite["cases"] * 2), b"Inconsistent suite results"),
         (dict(name="removed"), b"Inconsistent suite results"),
+        (dict(properties=["test_missing"]), b"Invalid property list"),
+        (dict(properties=suite["properties"] * 2), b"Invalid property list"),
+        (dict(properties=suite["cases"]), b"Missing property inputs"),
         (dict(name="stdlib.9invalid"), b"Inconsistent suite results"),
         (dict(name="stdlib.<old>"), b"Inconsistent suite results"),
         (dict(results={**original, "extra": next(iter(original.values()))}), b"Unexpected test case"),
@@ -117,6 +124,10 @@ def export(work):
         failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
         assert failed.returncode and message in failed.stderr
     # Updated reports distinguish setup from entries during the input loop.
+    old = {k: v for k, v in suite.items() if k != "properties"}
+    source.write_text(json.dumps({**fixture, "suites": [old]}), encoding="utf-8")
+    subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
+    assert "data-kind='unknown'" in page.read_text(encoding="utf-8")
     sample = suite["results"][suite["cases"][0]]
     sample["trial_hits"] = ["bytes.len"]
     fixture["sources"].update(unassigned=[], total=19, trial_executed=17)

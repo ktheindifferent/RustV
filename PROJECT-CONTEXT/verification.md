@@ -241,7 +241,15 @@ and SDK. Pass only decimal inputs to that child. `trial_inputs` supplies the
 same input sequence as `trials`. Finish each batch with `trial_group` so
 the runner clears stale replay markers. Keep the literal `let edges = [...]`
 declaration in `tests/contracts/support.rv`. The kernel adapter extracts
-those values too. Run `python3 tests/contract_runner.py` after changing it.
+those values too. `trial_sequence` in `tools/contracts.py` independently
+checks all 22 values and the indexed draws from `core/random_draw.rv`.
+A change to the input contract needs both implementations updated.
+`RustV trials done` closes a batch. The CSV reader test repeats a full
+sequence per reader. The kernel host also closes its final batch.
+`properties` in a suite lists direct uses of `trials` and `trial_group`
+or every kernel case. Test Lab accepts older reports without that list.
+Run `python3 tests/contract_runner.py` and `python3 tests/test_lab.py`
+after changing the trial protocol.
 
 The native `--coverage-by-test` option prints line ranges before each
 case status. `bootstrap/test_coverage.rs` derives them from the same

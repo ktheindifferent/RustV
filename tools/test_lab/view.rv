@@ -36,7 +36,9 @@ fn metrics(Report catalog, Report shown) -> text {
     let mut passed = 0;
     let mut failed = 0;
     let mut inputs = 0;
+    let mut properties = 0;
     for suite in shown.suites {
+        if let some(names) = suite.properties { properties += list_len(names); }
         if let some(results) = suite.results {
             for _, row in results { inputs += option_unwrap_or(row.inputs,0); }
         }
@@ -53,7 +55,9 @@ fn metrics(Report catalog, Report shown) -> text {
             if list_len(shown.suites) == 1 { "1 suite run" } else { f"{list_len(shown.suites)} suites run" }
         }
         else { f"{list_len(shown.suites)} of {list_len(catalog.suites)} suites run" };
-    if inputs == 1 { detail += "<br>1 property input"; }
+    if !tested && properties == 1 { detail += "<br>1 property"; }
+    else if !tested && properties > 1 { detail += f"<br>{properties} properties"; }
+    else if inputs == 1 { detail += "<br>1 property input"; }
     else if inputs > 1 { detail += f"<br>{inputs} property inputs"; }
     let mut out = metric("Tests passed","check",tone,passed,cases,detail);
     if let some(lib) = shown.library {
@@ -99,9 +103,12 @@ fn suite_row(Suite suite, int i, bool archived) -> text {
     let total = list_len(suite.cases);
     let hits = if state == "ready" { "—" } else { int_text(passed_cases(suite)) };
     let calls = if area == "language" { "—" } else { int_text(list_len(suite.calls)) };
+    let kind = if let some(names) = suite.properties {
+        if list_len(names) == total { "properties" } else { "examples" }
+    } else { "unknown" };
     let control = if archived { "<span class='archived' title='Archived suite'>" + icon("recent") + "</span>" }
         else { f"<input type='checkbox' aria-label='Select {name}' value='{name}'>" };
-    f"<tr data-i='{i}' data-name='{name}' data-area='{area}' data-state='{state}'>" +
+    f"<tr data-i='{i}' data-name='{name}' data-area='{area}' data-state='{state}' data-kind='{kind}'>" +
         f"<td>{control}</td>" +
         f"<td><button class='name'><span class='suite-kind {area}'>{icon(area)}</span>{label}</button></td>" +
         f"<td class='area'>{group_name(area)}</td><td class='nums'>{hits} / {total}</td>" +
@@ -120,14 +127,19 @@ fn case_entries(Check check, list<text> entries) -> text {
     "<div class='chips'>" + text_join(chips,"") + "</div>"
 }
 
-fn case_row(text name, option<Check> item, bool archived) -> text {
+fn case_row(text name, option<Check> item, bool archived, option<bool> property) -> text {
     let title = text_replace(escape(name),"_","_<wbr>");
-    let some(check) = item else {
-        return f"<li>{icon("dot")}<code>{title}</code></li>";
-    };
     let mut heading = f"<code>{title}</code>";
+    let some(check) = item else {
+        if let some(planned) = property {
+            let label = if planned { "Property" } else { "Fixed example" };
+            heading = f"<span class='test-name'>{heading}<small>{label}</small></span>";
+        }
+        return f"<li>{icon("dot")}{heading}</li>";
+    };
     if let some(n) = check.inputs {
-        let label = if n == 0 { "Fixed example" }
+        let label = if n == 0 && property == some(true) { "No property inputs" }
+            else if n == 0 { "Fixed example" }
             else if n == 1 { "1 property input" } else { f"{n} property inputs" };
         heading = f"<span class='test-name'>{heading}<small>{label}</small></span>";
     }
@@ -169,7 +181,11 @@ fn inspector(Suite suite, int i, bool measured, bool archived) -> text {
         if problem != "" { push(details,f"<pre class='error'>{escape(problem)}</pre>"); }
     }
     push(details,f"<h3>Test cases <span>{list_len(suite.cases)}</span></h3><ul>");
-    for name in suite.cases { push(details,case_row(name,map_get(results,name),archived)); }
+    let planned = set_from(option_unwrap_or(suite.properties,list<text>()));
+    for name in suite.cases {
+        let property = if is_some(suite.properties) { some(set_contains(planned,name)) } else { none() };
+        push(details,case_row(name,map_get(results,name),archived,property));
+    }
     push(details,"</ul>");
     if list_len(suite.calls) > 0 {
         let total = list_len(suite.calls);

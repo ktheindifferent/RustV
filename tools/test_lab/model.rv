@@ -9,7 +9,8 @@ use std text;
 json sparse struct Check(bool passed, option<text> trial, text detail, option<list<text>> hits,
                          option<int> inputs, option<list<text>> trial_hits);
 json sparse struct Suite(text name, text source, list<text> cases, list<text> calls,
-                         option<bool> passed, option<text> error, option<map<text, Check>> results);
+                         option<bool> passed, option<text> error, option<map<text, Check>> results,
+                         option<list<text>> properties);
 json struct Coverage(int lines, int hit, int branches, int taken, list<text> missed);
 json struct Entries(int public, int executed, list<text> missing);
 json sparse struct Sources(int total, int executed, list<text> missing, list<text> unassigned,
@@ -188,10 +189,18 @@ fn read_report(path file) -> result<Report> {
            list_len(suite.cases) == 0 || (suite.passed == some(true) && passed_cases(suite) != list_len(suite.cases)) {
             return err("Inconsistent suite results.");
         }
+        let planned = option_unwrap_or(suite.properties,list<text>());
+        let properties = set_from(planned);
+        if set_len(properties) != list_len(planned) || set_len(set_difference(properties,names)) > 0 {
+            return err("Invalid property list.");
+        }
         if let some(results) = suite.results {
             for name, check in results {
                 if !set_contains(names,name) { return err("Unexpected test case."); }
                 if !valid_trials(check) { return err("Invalid trial hits."); }
+                if check.passed && set_contains(properties,name) && option_unwrap_or(check.inputs,0) == 0 {
+                    return err("Missing property inputs.");
+                }
             }
         }
     }

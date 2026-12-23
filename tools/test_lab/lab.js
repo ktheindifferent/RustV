@@ -104,8 +104,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const term = $('#search-box').value.trim().toLowerCase();
     const status = $('#status').value;
     for (const r of rows) {
-      r.row.hidden = (group !== 'all' && group !== r.area) || (status !== 'all' && status !== r.state) ||
-        !r.search.includes(term);
+      const match = status === 'all' || status === r.state || status === r.kind ||
+        (status === 'gaps' && r.gaps);
+      r.row.hidden = (group !== 'all' && group !== r.area) || !match || !r.search.includes(term);
     }
     const shown = rows.filter(r => !r.row.hidden);
     $('#suite-count').textContent = shown.length;
@@ -130,7 +131,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const calls = new Set(Array.from(panel.querySelectorAll(':scope > .chips code'),
                                        code => code.textContent.toLowerCase()));
       return {...row.dataset, row, panel, box: row.querySelector('input'),
-              calls, search: [row.dataset.name, ...terms].join(' ').toLowerCase()};
+              calls, gaps: !!panel.querySelector('.call-gap'), search: [row.dataset.name, ...terms].join(' ').toLowerCase()};
     });
     const available = new Set(rows.filter(r => r.box).map(r => r.name));
     for (const name of selected) if (!available.has(name)) selected.delete(name);
@@ -255,6 +256,13 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#start').onclick = () => run(Array.from(selected));
   $('#failed').onclick = () => run(failures());
   $('#verify').onclick = () => run([], undefined, true);
+  const compactSearch = window.matchMedia('(max-width: 480px)');
+  const searchHint = $('#search-box').placeholder;
+  function sizeSearchHint() {
+    $('#search-box').placeholder = compactSearch.matches ? 'Search' : searchHint;
+  }
+  compactSearch.addEventListener('change', sizeSearchHint);
+  sizeSearchHint();
   $('#search-box').oninput = () => filter();
   $('#status').onchange = () => filter();
   for (const button of all('[data-group]')) button.onclick = () => filter(button.dataset.group);

@@ -26,6 +26,12 @@ The [RustV server](../tools/test_lab/main.rv) listens on the local
 loopback interface. Keep the session link private. Anyone with access
 to the local service and its key can run tests. Stop it with Ctrl+C.
 
+Before a run, Test Lab labels cases as **Property** or **Fixed example**.
+Use **All properties** to find suites where every test takes generated
+inputs. **Has examples** finds suites with at least one fixed example.
+**Trial gaps** shows measured suites where an input trial has yet to reach
+a named function. Older reports can lack the case classifications.
+
 Search for a module, function or test name. Select a row to inspect its
 test cases and direct calls. Check the boxes for the suites to run.
 Selections survive filtering. **Run all** runs the entire catalog when
@@ -171,7 +177,10 @@ memory. They compare padded sectors and file ranges with the input bytes.
 The [boot archive tests](../tests/contracts/stdlib/initrd.rv) check
 ordering, name collisions and byte ranges. The
 [board tests](../tests/contracts/stdlib/arduino.rv) decode generated
-register writes to check SPI and I²C speeds and EEPROM addresses.
+register writes to check SPI and I²C speeds and EEPROM addresses. They also
+decode the upper limit of each array and EEPROM comparison. The tests
+distinguish a direct access that must stop on failure from an optional
+read that must return an absent value.
 
 ```sh
 python3 tools/contracts.py stdlib.disk stdlib.fat stdlib.initrd kernel.initrd --cases 256
@@ -348,6 +357,12 @@ by default. Choose 1 through 100,000 with `--cases`. Trial *i* receives
 the full unsigned 64-bit range. Data generators keep allocations small
 even when testing large declared sizes and offsets.
 
+The runner checks the exact order of the boundary values and calculates
+the expected seeded values independently. A passing property must finish
+the sequence. It may split that sequence into batches or repeat it in full
+for different implementations. For example, the CSV tests exercise both
+file and memory indexes. A replay checks the requested input each time.
+
 The `inputs` field of each case result counts attempts, including repeated
 values, boundary inputs and the input that failed. A single replay
 contributes one attempt per property. If a later assertion fails after the
@@ -448,7 +463,7 @@ records. To replay a declaration, use its seed with `--cases 1`.
 
 ## Read the evidence
 
-- `--list --json` reports cases, source files, explicit function calls and missing names. Discovery uses the same module registry and export rules as the [migration inventory](../tools/stdlib_progress.py). It counts public `std` functions with RustV bodies, including those using host operations. Constructors, prelude built-ins, private helpers, engine bindings and SDK packages are outside that count.
+- `--list --json` reports cases, source files, explicit function calls and missing names. Each suite’s `properties` list identifies test cases that request input trials. Discovery uses the same module registry and export rules as the [migration inventory](../tools/stdlib_progress.py). It counts public `std` functions with RustV bodies, including those using host operations. Constructors, prelude built-ins, private helpers, engine bindings and SDK packages are outside that count.
 - Compiler suites link the current `compiler/*.rv` sources into the test program. The runner reads native LCOV data and reports executed compiler lines, branch outcomes and functions with no line hit. A direct call in a test file is a source reference. It does not measure the paths inside an installed library.
 - `--strict` checks the full inventory and fails on missing direct calls, compiler functions with no line hit or kernel exports with no entry hit. Adding `--measure-stdlib` also requires an execution hit on each tracked public RustV standard library and core Lantern function. Use `--list --strict` for a source-only check. With `--json`, seeds and replay inputs are decimal strings to preserve all 64 bits.
 - `make check-contracts CONTRACT_FLAGS=--require-all` enables both checks and requires at least one input trial to reach every RustV body in the source inventory. It also requires trial evidence for every named entry in a suite that references it, plus each measured helper, compiler line and reported branch outcome. A hit alone does not establish correctness or safety on other inputs.

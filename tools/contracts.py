@@ -4,6 +4,7 @@ import argparse
 from collections import Counter
 from contextlib import nullcontext
 from datetime import datetime, timezone
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -164,6 +165,33 @@ def compiler_functions(root=ROOT):
     return function_spans(sorted((root / "compiler").glob("*.rv")))
 
 
+@lru_cache(maxsize=1)
+def trial_sequence(seed, count, replay):
+    """Independent reference for support.rv and the slice kernel adapter."""
+    if replay is not None:
+        return (str(replay),)
+    # Keep the boundary contract independent of the harness so dropping
+    # or reordering an edge cannot change both the test and its oracle.
+    values = [0, 1, 2, 7, 8, 15, 16, 31, 32, 63, 64, 127, 128, 255, 256,
+              65535, 65536, 0xffffffff, 1 << 32, 1 << 63, MAX_INT - 1, MAX_INT]
+    # Indexed SplitMix64, using Python integers and explicit truncation.
+    for _ in range(count):
+        seed = (seed + 0x9e3779b97f4a7c15) & MAX_INT
+        a = ((seed ^ (seed >> 30)) * 0xbf58476d1ce4e5b9) & MAX_INT
+        b = ((a ^ (a >> 27)) * 0x94d049bb133111eb) & MAX_INT
+        values.append(b ^ (b >> 31))
+    return tuple(map(str, values))
+
+
+def property_cases(source):
+    """Cases directly requesting trials must produce at least one trace."""
+    for case in CASE.finditer(source):
+        after = DECLARATION.search(source, case.end())
+        body = source[case.end():after.start() if after else len(source)]
+        if re.search(r"(?<![\w.])(?:trials|trial_group)\s*\(", body):
+            yield case[1]
+
+
 def catalog(root=ROOT):
     public = contract_coverage.standard_functions(root)
     compiler = compiler_functions(root)
@@ -202,7 +230,8 @@ def catalog(root=ROOT):
                     calls |= {f"{mod}.{fn}" for fn in re.findall(pattern, source)} & public.get(mod, set())
         covered.update(calls)
         suites.append(dict(name=name, source=path.relative_to(root).as_posix(),
-                           cases=cases, calls=sorted(calls)))
+                           cases=cases, calls=sorted(calls),
+                           properties=cases if area == "kernel" else list(property_cases(source))))
     std = set().union(*public.values())
     frontend = {"compiler." + name for name in compiler}
     exports = {"kernel." + name for name in kernels}
@@ -317,16 +346,20 @@ def invoke(command, work, env, timeout, measurement=None, traces=None):
                 raise
             log.write(f"\nTimed out after {timeout}s\n".encode())
         log.seek(0)
-        return proc.returncode, read_results(log, measurement, traces)
+        expected = None
+        if env.get("RUSTV_TRIAL_TRACE") == "1" and "RUSTV_SEED" in env and "RUSTV_CASES" in env:
+            expected = trial_sequence(int(env["RUSTV_SEED"]), int(env["RUSTV_CASES"]), env.get("RUSTV_REPLAY"))
+        return proc.returncode, read_results(log, measurement, traces, expected)
 
 
-def read_results(log, measurement=None, traces=None):
+def read_results(log, measurement=None, traces=None, expected=None):
     # Keep a single trial number per process, even on a long run. A compiler
     # error or interrupted test has no status line, so retain its output too.
     results = {}
     details = ""
     trial = None
     inputs = 0
+    problem = ""
     entries = set()
     sampled = set()
     for raw in log:
@@ -345,17 +378,40 @@ def read_results(log, measurement=None, traces=None):
         marker = re.fullmatch(r"RustV trial (\d+)", line)
         status = re.fullmatch(r"(ok|FAILED)  (test_\w+)(?: \(defined at .*)?", line)
         if marker:
+            if expected and not problem:
+                # A case may run the whole corpus for multiple adapters,
+                # or split a single sequence into smaller argument batches.
+                index = inputs % len(expected)
+                if inputs and index == 0 and trial is not None:
+                    problem = f"Extra input at position {inputs + 1}"
+                elif marker[1] != expected[index]:
+                    problem = f"Input {inputs + 1}: expected {expected[index]}, got {marker[1][:40]}"
             trial = marker[1]
             inputs += 1
         elif line == "RustV trials done":
+            if expected and not problem and trial is None:
+                problem = "Empty input group"
             # A separate check after the property can still fail. The last
             # successful input would be a misleading replay in that case.
             trial = None
+        elif expected and line.startswith("RustV trial "):
+            problem = problem or "Invalid input marker"
         elif status:
             duplicate = status[2] in results
             ok = status[1] == "ok" and not duplicate
             if duplicate:
                 details = "Duplicate result for " + status[2] + "\n"
+            # A real test failure may stop at any input. Preserve its
+            # original message and replay value instead of requiring a suffix.
+            if ok and expected:
+                if inputs % len(expected):
+                    problem = problem or f"Incomplete input sequence: {inputs % len(expected)}/{len(expected)}"
+                if trial is not None:
+                    problem = problem or "Missing end of input group"
+                if problem:
+                    ok = False
+                    trial = None
+                    details = problem + "\n"
             results[status[2]] = dict(passed=ok, trial=None if ok else trial, inputs=inputs,
                                       detail="" if ok else (details + line)[-4096:])
             if measurement is not None:
@@ -366,6 +422,7 @@ def read_results(log, measurement=None, traces=None):
                 sampled.clear()
             trial = None
             inputs = 0
+            problem = ""
             details = ""
         elif not re.fullmatch(r"Running \d+ tests?", line):
             details = (details + line + "\n")[-4096:]
@@ -617,6 +674,11 @@ def execute(report, args, measurement, root=ROOT):
                     if coverage["missed"] and args.strict:
                         print("No compiler line hit:", ", ".join(coverage["missed"]))
             for s in batch:
+                for case in s.get("properties", ()):
+                    row = s["results"].get(case)
+                    if row and row["passed"] and not row.get("inputs"):
+                        row.update(passed=False, trial=None, detail=f"No input trials for {case}")
+                        s["passed"] = False
                 success &= s["passed"]
                 if args.json:
                     continue

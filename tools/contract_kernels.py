@@ -108,7 +108,8 @@ def run(suites, args, invoke, root):
         except (OSError, ValueError) as error:
             problem = f"Kernel adapter build failed: {error}"
         hits = set()
-        env = dict(os.environ, TMPDIR=tmp, RUSTV_SEED=str(args.seed), RUSTV_CASES=str(args.cases))
+        env = dict(os.environ, TMPDIR=tmp, RUSTV_SEED=str(args.seed), RUSTV_CASES=str(args.cases),
+                   RUSTV_TRIAL_TRACE="1")
         env.pop("RUSTV_REPLAY", None)
         if args.replay is not None:
             env["RUSTV_REPLAY"] = str(args.replay)

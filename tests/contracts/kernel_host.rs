@@ -97,5 +97,6 @@ fn main() {
         eprintln!("FAILED  {name}");
         process::exit(1);
     }
+    eprintln!("RustV trials done");
     eprintln!("ok  {name}");
 }

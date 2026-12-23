@@ -52,6 +52,32 @@ incomplete = dict(cases=["test_a"])
 contracts.record_results([incomplete], 0, {"test_a": dict(passed=True)}, "", "Missing coverage report")
 assert not incomplete["passed"] and "Missing coverage" in incomplete["error"]
 
+# A complete pass through the input generator may be batched, or
+# repeated for multiple adapters. A truncated pass is a failed test
+# even when the program returned success.
+assert contracts.trial_sequence(0, 2, None)[-2:] == ("16294208416658607535", "7960286522194355700")
+assert contracts.trial_sequence(42, 1, "18446744073709551615") == (str(contracts.MAX_INT),)
+assert fields["properties"] == fields["cases"]
+assert "test_csv_indexed_limits" in contracts.select(report["suites"], ["stdlib.csv"])[0]["properties"]
+
+
+def traced(markers):
+    lines = ["RustV trials done" if value is None else f"RustV trial {value}" for value in markers]
+    log = "\n".join([*lines, "ok  test_sample", "ok  test_fixed", ""])
+    rows, detail = contracts.read_results(BytesIO(log.encode()), expected=("1", "2", "7"))
+    assert rows["test_fixed"]["passed"] and not detail
+    return rows["test_sample"]
+
+
+for markers in ([1, 2, 7, None], [1, None, 2, 7, None], [1, 2, 7, None] * 2):
+    row = traced(markers)
+    assert row["passed"] and row["inputs"] == markers.count(1) * 3
+for markers in ([2, 1, 7, None], [1, 1, 7, None], [1, 2, None], [1, 2, 7], [None],
+                [1, 2, 7, 1, 2, 7, None], [1, 2, 7, None, 1, None],
+                [1, 2, 1 << 64, None], ["bad"], ["01", 2, 7, None]):
+    row = traced(markers)
+    assert not row["passed"] and row["trial"] is None and "input" in row["detail"].lower(), row
+
 # Only probe the current output, including specialized scalar code. For
 # boxed async functions the body runs when polled, after construction.
 prelude = 'pub fn rv_identity(x: i32) -> i32 { x }\npub use self::__rustv_prelude::*;\n'
@@ -307,6 +333,37 @@ fn test_third() -> bool { true }
         later = suite["results"]["test_later"]
         assert not later["passed"] and later["trial"] is None
         assert "after inputs" in later["detail"] and later["inputs"] == (23 if replay is None else 1)
+    # Check the runner against actual passing programs with incomplete
+    # input traces. A property behind a false condition cannot silently
+    # become a fixed example.
+    source.write_text('''fn test_missing() -> result<unit> {
+    if false { return trials(|n| ok(())); }
+    ok(())
+}
+fn test_early() -> result<unit> { trial_group([0], |n| ok(())) }
+fn test_wrong() -> result<unit> {
+    let mut values = trial_inputs()?;
+    values[0] = 8;
+    trial_group(values, |n| ok(()))
+}
+fn test_full() -> result<unit> { trials(|n| ok(())) }
+fn test_fixed() -> bool { "trials(" != "" }
+''', encoding="utf-8")
+    src = contracts.NON_CODE.sub('""', source.read_text(encoding="utf-8"))
+    suite["cases"] = contracts.CASE.findall(src)
+    suite["properties"] = list(contracts.property_cases(src))
+    assert suite["properties"] == suite["cases"][:-1]
+    for replay in (None, 0, contracts.MAX_INT):
+        args = Namespace(stage=1, seed=contracts.MAX_INT, cases=2, replay=replay, timeout=90,
+                         json=True, strict=False, require_all=False)
+        assert not contracts.execute(dict(suites=[suite]), args, None)
+        rows = suite["results"]
+        assert "No input trials" in rows["test_missing"]["detail"]
+        assert rows["test_early"]["passed"] == (replay == 0)
+        assert "Input 1" in rows["test_wrong"]["detail"]
+        assert rows["test_full"]["passed"] and rows["test_full"]["inputs"] == (24 if replay is None else 1)
+        assert rows["test_fixed"]["passed"] and not rows["test_fixed"]["inputs"]
+
     # New cases arriving between discovery and execution only affect
     # the next snapshot. Exercise the drift diagnostics separately.
     first = work / "first"
