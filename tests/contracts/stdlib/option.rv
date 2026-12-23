@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std option as o;
+use std task;
 use std test;
 
 fn forbidden_option() -> int {
@@ -66,6 +67,66 @@ fn test_option_positions() -> result<unit> {
         test.equal(o.compact(values), items);
         test.equal(o.collect(values), if list_len(gaps) == 0 { some(items) } else { none() });
         test.equal(list_len(indices) + list_len(gaps), list_len(values));
+        ok(())
+    })
+}
+
+fn option_step(task.Slot<int> trace, int step) {
+    let previous = task.slot_read(trace);
+    test.equal(option_unwrap_or(previous.value,0),step);
+    test.expect(task.slot_publish(trace,previous.revision,step+1),"unexpected option callback");
+}
+
+fn test_option_lazy_branches() -> result<unit> {
+    trials(|n| {
+        let missing = none::<int>();
+        let replacement = n ^ MAX_INT;
+        let problem = sample_text(n);
+        for present in [false,true] {
+            let value = if present { some(n) } else { missing };
+            let log: task.Slot<int> = task.slot();
+            let result = o.fold(value,
+                || { option_step(log,0); replacement },
+                |x| { option_step(log,0); x });
+            test.equal(result, if present { n } else { replacement });
+            test.equal(o.unwrap_or_else(value,|| { option_step(log,1); replacement }),result);
+            test.equal(o.ok_or_else(value,|| { option_step(log,2); problem }),
+                if present { ok(n) } else { err(problem) });
+            test.equal(o.or_else(value,|| { option_step(log,3); some(replacement) }),some(result));
+            test.equal(o.inspect(value,|x| { option_step(log,1); test.equal(x,n); }),value);
+            let mapped = o.try_map(value,|x| { option_step(log,2); test.equal(x,n); err::<int>(problem) });
+            let filtered = o.try_filter(value,|x| { option_step(log,3); test.equal(x,n); err::<bool>(problem) });
+            let expected = if present { err(problem) } else { ok(missing) };
+            test.equal(mapped,expected);
+            test.equal(filtered,expected);
+            test.equal(task.slot_read(log).value,some(4));
+        }
+        ok(())
+    })
+}
+
+fn test_option_zip_branches() -> result<unit> {
+    trials(|n| {
+        let x = sample_text(n);
+        let y = x + "\0雪";
+        let absent = none::<text>();
+        for mask in 0..4 {
+            let left = if mask & 1 == 1 { some(x) } else { absent };
+            let right = if mask & 2 == 2 { some(y) } else { absent };
+            let log: task.Slot<int> = task.slot();
+            let merged = o.merge_with(left,right,|a,b| { option_step(log,0); a+b });
+            test.equal(merged,[absent,some(x),some(y),some(x+y)][mask]);
+            test.equal(o.xor(left,right),[absent,some(x),some(y),absent][mask]);
+            let zipped = o.zip_with(left,right,|a,b| { option_step(log,1); b+a });
+            test.equal(zipped,if mask==3 { some(y+x) } else { absent });
+            let checked = o.try_zip_with(left,right,|a,b| {
+                option_step(log,2);
+                test.equal((a,b),(x,y));
+                if n%2 == 0 { err(x) } else { ok(a+b) }
+            });
+            test.equal(checked,if mask != 3 { ok(absent) } else if n%2 == 0 { err(x) } else { ok(some(x+y)) });
+            test.equal(task.slot_read(log).value, if mask==3 { some(3) } else { none() });
+        }
         ok(())
     })
 }

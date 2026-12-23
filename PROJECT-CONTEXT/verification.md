@@ -406,6 +406,10 @@ For changes to lazy iterators and ordered list transforms, run
 `python3 tools/contracts.py stdlib.iter stdlib.seq --cases 1024`. Distinct
 payloads expose swapped operands. Slots count key evaluations, extra
 lookahead and repeated requests after the end of an iterator.
+Run `python3 tools/contracts.py stdlib.option stdlib.result --seed 1223605 --cases 4096`
+to check which callbacks run and in what order. Include all five outcomes
+of `result.using` when changing cleanup. Acquisition failure skips both
+callbacks. If both the body and cleanup fail, the body error comes first.
 
 `language.patterns` checks guard retries, signed domains and snapshots
 of nested rest captures. `language.diagnostics` and `language.programs`
