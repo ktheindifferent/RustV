@@ -107,6 +107,12 @@ python3 tools/contracts.py stdlib.disk stdlib.fat stdlib.initrd kernel.initrd --
 python3 tools/contracts.py stdlib.arduino --seed 35781 --cases 256
 ```
 
+The [physics checks](../tests/contracts/stdlib/physics.rv) compare elapsed
+ticks with an integer clock, check adjacent floating-point values at input
+limits and verify cast order when two objects are hit at the same time.
+They fill a world to 4,096 bodies and 4,096 joints, remove entries and
+refill both slots. Run `python3 tools/contracts.py stdlib.physics --cases 512`.
+
 The [runtime guard tests](../tests/contracts/language/guards.rv)
 start child processes to try invalid reads and writes, malformed UTF-8
 boundaries and arithmetic errors. Generated checks also vary which byte

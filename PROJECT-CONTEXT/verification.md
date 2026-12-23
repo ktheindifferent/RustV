@@ -219,7 +219,11 @@ and output extents. Use `trials` in `tests/contracts/support.rv` for bounded
 generated inputs. Include the support file when running the application
 library tests directly, for example
 `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/tensor.rv`.
-Keep test names unique across files. The compiler suites
+Keep test names unique across files. Run
+`python3 tools/contracts.py stdlib.physics --seed 30981 --cases 512`
+for the world capacity, contact, clock and query checks. The clock oracle
+uses exact multiples of 1/1024 second so the expected ticks and remainder
+come from integer arithmetic. The compiler suites
 pass all frontend files to `rustv test --lcov`. Only lines inside
 `compiler/` count toward the reported execution totals. Test the driver
 separately with the randomized frontend checks above.
