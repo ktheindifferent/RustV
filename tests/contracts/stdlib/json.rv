@@ -2,6 +2,7 @@
 use std bytes;
 use std encoding;
 use std json;
+use std math;
 use std text;
 use std test;
 
@@ -200,6 +201,61 @@ fn test_json_incremental_numbers() -> result<unit> {
         test.expect(is_some(json.next(replay)?), "replay");
         test.expect(is_err(json.next(json.stream("[false,]"))), "trailing comma");
         test.expect(is_err(json.next(json.stream_bytes(hex"22ff22"))), "invalid UTF-8");
+        ok(())
+    })
+}
+
+json struct JsonEntry(text title, int id, option<text> note);
+json struct JsonGroup(list<JsonEntry> rows, bool active);
+
+fn test_json_output() -> result<unit> {
+    test.equal(json.encode_record(MAX_INT)?, "18446744073709551615");
+    test.equal(json.encode_record(-9223372036854775808i64)?, "-9223372036854775808");
+    test.equal(json.encode_record(math.from_bits64(0x8000000000000000))?, "-0.0");
+    test.equal(json.encode_record(math.from_bits(0x7f800000))?, "null");
+    test.equal(json.encode_record(math.from_bits64(0x7ff8000000000000))?, "null");
+    test.equal(json.encode_record(math.from_bits(1))?, "1e-45");
+    test.equal(json.encode_record(math.from_bits64(1))?, "5e-324");
+    test.equal(json.encode_record(10000000000000.0)?, "1e+13");
+    test.equal(json.encode_record(10000000000000.0f64)?, "10000000000000.0");
+    test.equal(json.encode_record(0.000001)?, "0.000001");
+    test.equal(json.encode_record(0.000001f64)?, "1e-6");
+    test.equal(json.encode_record_pretty(0.1)?, "0.1");
+    test.equal(json.encode_pretty(0.1)?, "0.10000000149011612");
+    test.equal(json.encode_lines(list<JsonEntry>())?, "");
+    test.equal(json.encode_record_pretty(JsonGroup([], true))?, "{\n  \"rows\": [],\n  \"active\": true\n}");
+    test.equal(json.encode_pretty(json.parse("[{},[],null]")?)?, "[\n  {},\n  [],\n  null\n]");
+    trials(|n| {
+        let single = math.from_bits(n & 0xffffffff);
+        let wide = math.from_bits64(n);
+        let short = json.encode_record(single)?;
+        let long = json.encode_record(wide)?;
+        if math.finite(single) {
+            let some(value) = text.parse_f32(short) else { return err("bad single " + short); };
+            test.equal(math.bits(value), math.bits(single));
+        } else { test.equal(short, "null"); }
+        if math.finite64(wide) {
+            let some(value) = text.parse_f64(long) else { return err("bad double " + long); };
+            test.equal(math.bits64(value), n);
+        } else { test.equal(long, "null"); }
+        let title = sample_text(n) + "\n\\\"🍵";
+        let quoted = json.encode(json.value(title)?);
+        let row = JsonEntry(title, n, none());
+        let key = int_text(n);
+        let line = "{\"title\":" + quoted + ",\"id\":" + key + ",\"note\":null}";
+        test.equal(json.encode_record(row)?, line);
+        test.equal(json.encode_lines([row, row])?, line + "\n" + line + "\n");
+        let data = JsonGroup([row], false);
+        let direct = "{\n  \"rows\": [\n    {\n      \"title\": " + quoted +
+                     ",\n      \"id\": " + key + ",\n      \"note\": null\n    }\n  ],\n  \"active\": false\n}";
+        let sorted = "{\n  \"active\": false,\n  \"rows\": [\n    {\n      \"id\": " +
+                     key + ",\n      \"note\": null,\n      \"title\": " + quoted + "\n    }\n  ]\n}";
+        test.equal(json.encode_record_pretty(data)?, direct);
+        test.equal(json.encode_pretty(data)?, sorted);
+        test.equal(json.encode_pretty(json.value(data)?)?, sorted);
+        let decoded: JsonGroup = json.decode(direct)?;
+        test.equal(decoded.rows[0].title, title);
+        test.equal(decoded.rows[0].id, n);
         ok(())
     })
 }

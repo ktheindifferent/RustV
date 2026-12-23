@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep record fields in declaration order. Dynamic pretty printing
+// sorts keys at every level and widens singles to JSON numbers.
+use std json;
+use std math;
+use std text as utf8;
+
+host fn dynamic_record(json.Value value) -> _Record;
+host fn quoted_json(text value) -> text;
+host fn float_digits(int bits, bool single) -> text;
+
+fn _number(int bits, bool single) -> text {
+    let mask = if single { 0x7f800000 } else { 0x7ff0000000000000 };
+    if (bits & mask) == mask { return "null"; }
+    let digits = float_digits(bits, single);
+    if let some(at) = utf8.find(digits, "e") {
+        if text_byte_at(digits, at + 1) != 45 {
+            return utf8.take_chars(digits, at + 1) + "+" + utf8.drop_chars(digits, at + 1);
+        }
+    }
+    digits
+}
+
+fn _ordered(list<(text, _Record)> fields) -> list<(text, _Record)> {
+    let mut ordered = map<text, _Record>();
+    for pair in fields {
+        let (key, value) = pair;
+        put(ordered, key, value);
+    }
+    let mut items = list<(text, _Record)>();
+    for key, value in ordered { push(items, (key, value)); }
+    items
+}
+
+// Keep only one pending position per open container. An empty container
+// has no internal whitespace, even in indented output.
+enum _Frame {
+    Item(_Record),
+    Array(list<_Record>, int),
+    Object(list<(text, _Record)>, int)
+}
+
+fn _json_output(_Record value, bool pretty, bool sorted) -> text {
+    let mut out = "";
+    let mut stack = [_Frame::Item(value)];
+    while let some(frame) = list_pop(stack) {
+        let data = match frame {
+            _Frame::Item(item) { item }
+            _Frame::Array(items, index) {
+                if index == list_len(items) {
+                    if pretty && index != 0 {
+                        text_append(out, "\n");
+                        text_append(out, utf8.repeat("  ", list_len(stack)));
+                    }
+                    text_append(out, "]");
+                } else {
+                    if index != 0 { text_append(out, ","); }
+                    push(stack, _Frame::Array(items, index + 1));
+                    if pretty {
+                        text_append(out, "\n");
+                        text_append(out, utf8.repeat("  ", list_len(stack)));
+                    }
+                    push(stack, _Frame::Item(items[index]));
+                }
+                continue;
+            }
+            _Frame::Object(fields, index) {
+                if index == list_len(fields) {
+                    if pretty && index != 0 {
+                        text_append(out, "\n");
+                        text_append(out, utf8.repeat("  ", list_len(stack)));
+                    }
+                    text_append(out, "}");
+                } else {
+                    if index != 0 { text_append(out, ","); }
+                    push(stack, _Frame::Object(fields, index + 1));
+                    if pretty {
+                        text_append(out, "\n");
+                        text_append(out, utf8.repeat("  ", list_len(stack)));
+                    }
+                    let (key, item) = fields[index];
+                    text_append(out, quoted_json(key));
+                    text_append(out, if pretty { ": " } else { ":" });
+                    push(stack, _Frame::Item(item));
+                }
+                continue;
+            }
+        };
+        match data {
+            _Record::Absent | _Record::Unit { text_append(out, "null"); }
+            _Record::Flag(bit) { text_append(out, if bit { "true" } else { "false" }); }
+            _Record::Unsigned(n) { text_append(out, int_text(n)); }
+            _Record::Signed(n) { text_append(out, f"{n}"); }
+            _Record::String(s) { text_append(out, quoted_json(s)); }
+            _Record::Real(v) { text_append(out, _number(math.bits64(v), false)); }
+            _Record::Single(v) {
+                let bits = if sorted { math.bits64(math.widen(v)) } else { math.bits(v) };
+                text_append(out, _number(bits, !sorted));
+            }
+            _Record::Array(items) {
+                text_append(out, "[");
+                push(stack, _Frame::Array(items, 0));
+            }
+            _Record::Table(fields) {
+                text_append(out, "{");
+                let items = if sorted { _ordered(fields) } else { fields };
+                push(stack, _Frame::Object(items, 0));
+            }
+        }
+    }
+    out
+}
+
+fn encode(json.Value value) -> text {
+    _json_output(dynamic_record(value), false, false)
+}
+
+fn encode_record<T: json>(T value) -> result<text> {
+    ok(_json_output(serialized(value)?, false, false))
+}
+
+fn encode_record_pretty<T: json>(T value) -> result<text> {
+    ok(_json_output(serialized(value)?, true, false))
+}
+
+fn encode_pretty<T: json>(T value) -> result<text> {
+    ok(_json_output(serialized(value)?, true, true))
+}
+
+fn encode_lines<T: json>(list<T> values) -> result<text> {
+    let mut out = "";
+    for i, item in values {
+        match encode_record(item) {
+            ok(line) {
+                text_append(out, line);
+                text_append(out, "\n");
+            }
+            err(message) { return err("JSON line " + int_text(i + 1) + ": " + message); }
+        }
+    }
+    ok(out)
+}

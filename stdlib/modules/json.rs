@@ -5,13 +5,6 @@ pub use super::json_snapshot::{rv_read_zstd, rv_store_zstd};
 mod events;
 use crate::json_scan::rustv as syntax;
 
-#[allow(unused_parens, unused_braces)]
-mod values {
-    use crate as rustv_modules;
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/json.rs"));
-}
-pub use values::{rv_fixed, rv_number_between};
-
 include!("json_value.rs");
 include!("json_typed.rs");
 include!("json_stream.rs");
@@ -40,17 +33,6 @@ pub async fn rv_decode<T: serde::de::DeserializeOwned>(text: String) -> Result<T
 }
 pub async fn rv_from_value<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
     read_value(value, "$")
-}
-pub async fn rv_encode_record<T: serde::Serialize>(value: T) -> Result<String, String> {
-    serde_json::to_string(&value).map_err(|e| e.to_string())
-}
-pub async fn rv_encode_record_pretty<T: serde::Serialize>(value: T) -> Result<String, String> {
-    serde_json::to_string_pretty(&value).map_err(|err| err.to_string())
-}
-pub async fn rv_encode_pretty<T: serde::Serialize>(value: T) -> Result<String, String> {
-    let mut json = serde_json::to_value(value).map_err(|e| e.to_string())?;
-    json.sort_all_objects();
-    serde_json::to_string_pretty(&json).map_err(|e| e.to_string())
 }
 pub async fn rv_real(value: Value) -> Option<f64> {
     value.as_f64()

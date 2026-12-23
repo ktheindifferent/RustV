@@ -38,6 +38,8 @@ def main():
     assert {"json.pointer_parts", "json.pointer_text", "json.fixed", "json.number_between"} <= set(functions["json"]["rustv"])
     assert {"json.raw_array", "json.raw_field", "json.stream", "json.stream_bytes", "json.buffer",
             "json.feed", "json.finish", "json.offset", "json.buffered"} <= set(functions["json"]["rustv"])
+    assert {"json.encode", "json.encode_lines", "json.encode_record", "json.encode_record_pretty",
+            "json.encode_pretty"} <= set(functions["json"]["rustv"])
     assert not any(item["name"] == "json.Stream" for item in api)
     assert not functions["storage"]["other"]
     assert len(functions["storage"]["rustv"]) == 8

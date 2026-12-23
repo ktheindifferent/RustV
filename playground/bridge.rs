@@ -808,14 +808,12 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
             )))
         }
         "hash.equal" => Ok(json!(hash::rv_equal(bytes(a)?, bytes(b)?).await)),
-        "json.f32" => Ok(json!(serde_json::to_string(
-            &string(a)?.parse::<f32>().map_err(|e| e.to_string())?
-        )
-        .map_err(|e| e.to_string())?)),
-        "json.f64" => Ok(json!(serde_json::to_string(
-            &string(a)?.parse::<f64>().map_err(|e| e.to_string())?
-        )
-        .map_err(|e| e.to_string())?)),
+        "json.f32" => Ok(json!(crate::json::rv_encode_record(
+            string(a)?.parse::<f32>().map_err(|e| e.to_string())?
+        ).await?)),
+        "json.f64" => Ok(json!(crate::json::rv_encode_record(
+            string(a)?.parse::<f64>().map_err(|e| e.to_string())?
+        ).await?)),
         "toml.is_table_at" => Ok(json!(
             settings::rv_is_table_at(text(a)?, RvList::new(strings(b)?)).await?
         )),
@@ -881,6 +879,10 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
         )),
         "toml.set_text" => save(Object::Document(
             settings::rv_set_text(handle!(a, Document), handle!(b, Query), text(c)?).await?,
+        )),
+        "json.encode" => Ok(json!(crate::json::rv_encode((*handle!(a, Json)).clone()).await)),
+        "json.encode_pretty" => Ok(json!(
+            crate::json::rv_encode_pretty((*handle!(a, Json)).clone()).await?
         )),
         "toml.parse" => save(Object::Json(Arc::new(settings::rv_parse(text(a)?).await?))),
         "regex.escape" => Ok(json!(crate::regex_text::rv_escape(text(a)?).await)),
@@ -1220,10 +1222,6 @@ fn data(op: &str, v: &Value) -> Reply {
         "json.parse_bytes" => save(Object::Json(Arc::new(
             serde_json::from_slice(&bytes(a)?).map_err(|e| e.to_string())?,
         ))),
-        "json.encode" => Ok(json!(value!().to_string())),
-        "json.encode_pretty" => Ok(json!(
-            serde_json::to_string_pretty(value!().as_ref()).map_err(|e| e.to_string())?
-        )),
         "json.get" => json_item(value!().get(string(b)?)),
         "json.at" => {
             let input = value!();

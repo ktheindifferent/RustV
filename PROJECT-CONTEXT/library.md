@@ -506,6 +506,17 @@ span through Serde. `tests/contracts/stdlib/json.rv` checks byte offsets,
 record boundaries and raw fragments. `tests/docs_worker.cjs` checks
 playground limits.
 
+The writer in `core/json_encode.rv` consumes the same ordered
+`core/record_values.rv` tree as TOML. Its explicit stack holds one
+cursor per open container. Direct encoding preserves numeric width and
+field order. Sorted pretty printing widens singles and collapses repeated
+keys at every level, matching the dynamic view. Use the shared RustV
+CSV decimal routine and add the positive exponent sign required by
+the existing JSON output. Escaping uses `_json_string` from the scanner.
+The playground still walks typed JavaScript records in its interpreter.
+
+Run `python3 tools/contracts.py stdlib.json language.records` for
+field order, exponents, missing options and escaped text.
 Run `python3 tests/json_stream.py` after `make compiler build/rustv2`. `tests/lantern_component.py` runs the same program with the installed WebAssembly runtime. `tests/library_reference.py` runs examples extracted by heading from the native reference. `docs/highlight.js` resolves the example links, including `::<...>` calls.
 
 ## Scalar math

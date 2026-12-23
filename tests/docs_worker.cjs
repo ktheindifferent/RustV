@@ -583,6 +583,10 @@ fn main() -> result<unit> {
     assert.match(request(["json.raw_array", "[" + "0,".repeat(16384) + "0]"]).Err,
         /too many raw JSON elements/);
     assert.match(request(["json.raw_array", " ".repeat(131072) + "[]"]).Err, /text limit/);
+    const tree = request(["json.parse", '{"z":"🍵\\n","a":[1e20,-0,{},[]]}']).Ok;
+    assert.equal(request(["json.encode", tree]).Ok, '{"a":[1e+20,-0.0,{},[]],"z":"🍵\\n"}');
+    assert.equal(request(["json.encode_pretty", tree]).Ok,
+        '{\n  "a": [\n    1e+20,\n    -0.0,\n    {},\n    []\n  ],\n  "z": "🍵\\n"\n}');
     const pattern = request(["regex.compile", "(?P<name>.+)"]).Ok;
     const replace = (text, rule) => request(["regex.replace", pattern, text, rule, "0", false]);
     assert.equal(replace("雪", "$$:$name:$1").Ok, "$:雪:雪");

@@ -231,6 +231,7 @@ $(CORE_MODULES): build/%.rs: core/%.rv build/rustv0 Makefile
 
 build/math.rs: core/math_text.rv
 build/music.rs: core/notes.rv
+build/json.rs: core/record_values.rv core/json_encode.rv
 build/source.rs: compiler/scanner.rv compiler/integers.rv compiler/escapes.rv compiler/names.rv
 build/arduino.rs: core/arduino_blocks.rv core/arduino_avr.rv
 build/physics.rs: core/physics_contacts.rv core/physics_solver.rv
@@ -404,7 +405,7 @@ WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs byte_storage.rs byte_seg
 WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/toml.rs build/color.rs build/qr.rs
 WEB_SDK_SOURCES += stdlib/modules/text_values.rs
 WEB_SDK_SOURCES += stdlib/modules/math_values.rs build/math.rs
-WEB_SDK_SOURCES += stdlib/modules/json_scan.rs build/json_scan.rs
+WEB_SDK_SOURCES += stdlib/modules/json_scan.rs build/json_scan.rs build/json.rs
 WEB_SDK_SOURCES += stdlib/modules/regex_text.rs build/regex.rs build/regex_template.rs
 WEB_SDK_SOURCES += stdlib/modules/seeded.rs build/random.rs build/seeded.rs
 build/light_pass.rs: core/light_pass.rv build/rustv0 Makefile
@@ -538,7 +539,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/io.rs build/io-stage2.rs
 	build/rustv2 emit-module core/iter.rv -o build/iter-stage2.rs
 	cmp build/iter.rs build/iter-stage2.rs
-	build/rustv2 emit-module core/json.rv -o build/json-stage2.rs
+	build/rustv2 emit-module core/json.rv core/record_values.rv core/json_encode.rv -o build/json-stage2.rs
 	cmp build/json.rs build/json-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::unicode::shared::rustv $(JSON_SCAN_SOURCES) -o build/json_scan-stage2.rs
 	cmp build/json_scan.rs build/json_scan-stage2.rs

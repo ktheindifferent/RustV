@@ -68,14 +68,3 @@ pub async fn rv_decode_lines<T: serde::de::DeserializeOwned>(
     }
     Ok(super::RvList::from_vec(result))
 }
-
-pub async fn rv_encode_lines<T: serde::Serialize>(
-    values: super::RvList<T>,
-) -> Result<String, String> {
-    let mut text = Vec::new();
-    for (i, item) in values.as_slice().iter().enumerate() {
-        serde_json::to_writer(&mut text, item).map_err(|e| format!("JSON line {}: {e}", i + 1))?;
-        text.push(b'\n');
-    }
-    String::from_utf8(text).map_err(|err| err.to_string())
-}

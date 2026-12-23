@@ -122,6 +122,8 @@ mod raster;
 mod sdl;
 #[path = "../stdlib/modules/json_scan.rs"]
 mod json_scan;
+// The playground uses only the dynamic and direct JSON writers.
+#[allow(unused_imports)]
 #[path = "../stdlib/modules/json_value.rs"]
 mod json;
 #[path = "../stdlib/modules/toml.rs"]

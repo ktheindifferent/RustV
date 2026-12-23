@@ -122,7 +122,7 @@ Serialize a dynamic JSON value as compact text without a trailing newline. JSON 
 
 ### `json.encode_pretty`
 
-Convert a serializable value to JSON and pretty-print it with sorted object keys and two-space indentation. The result has no trailing newline. Conversion can fail.
+Convert a serializable value to JSON and pretty-print it with sorted object keys and two-space indentation. The result has no trailing newline. The conversion widens `f32` fields to `f64` before printing. Use `json.encode_record_pretty` for the original precision and declaration order. Conversion can fail.
 
 ## Encode typed records
 
@@ -151,7 +151,7 @@ fn main() -> result<unit> {
 
 ### `json.encode_record`
 
-Serialize a typed value directly as compact JSON. Records retain declaration order. An unsupported representation returns an error.
+Serialize a typed value directly as compact JSON. Records retain declaration order. An unsupported representation returns an error. The writer preserves the width of each float when picking decimal digits. Non-finite numbers become `null`.
 
 ### `json.encode_record_pretty`
 
