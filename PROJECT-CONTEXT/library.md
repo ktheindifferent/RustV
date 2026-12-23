@@ -445,9 +445,10 @@ scalar and passes bits and text between RustV and generated records.
 the constructor in declaration order and collects the results. Transfer
 its completed list to the SDK with `into_shared`. A stream caches
 `_Layout` by record type. Preserve the one-based record number including
-any header. `core/csv_output.rv` combines groups of 512 rows before
-the final byte copy. Pass a local line to `_add_line` so the compiler
-can move the accumulator. `tools/docs_api.py` uses adapter signatures
+any header. `core/csv_output.rv` fills 16 KiB blocks directly and allocates
+an exact-sized line for an oversized row or stream. Pass locals to
+`_put_line` so the compiler can move the accumulator. The last block
+may have unused bytes. Copy only the prefix marked by `used`. `tools/docs_api.py` uses adapter signatures
 for calls whose codecs borrow callbacks. Test with
 `python3 tests/csv_typed.py` and `python3 tools/contracts.py stdlib.csv`.
 `core/byte_integer.rv` checks signed and unsigned field ranges, with an

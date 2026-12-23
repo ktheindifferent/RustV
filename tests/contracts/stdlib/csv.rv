@@ -4,6 +4,7 @@ use std fs;
 use std io;
 use std bytes;
 use std encoding;
+use std text;
 use std test;
 use std math;
 
@@ -84,7 +85,21 @@ fn test_csv_typed_blocks() -> result<unit> {
     let mut format = csv.dialect();
     let item = CsvBlock("a,\"b\"\n雪", true);
     let line = "\"a,\"\"b\"\"\n雪\",true\n";
-    // The optional header can fill the final slot in a group.
+    // One field, the separator, a flag and a newline can fill a block
+    // exactly. Exercise that boundary after an earlier row and on its own.
+    for length in [16369,16370,16371,16377,16378,16379,32768] {
+        let cell = text.repeat("a",length);
+        let raw = [encoding.bytes(cell),b"true"];
+        let expected = "x,false\n" + cell + ",true\n" + line;
+        let items = [CsvBlock("x",false),CsvBlock(cell,true),item];
+        test.equal(csv.encode(items)?, "label,active\n" + expected);
+        format.headers = false;
+        test.equal(csv.encode_with(items,format)?,encoding.bytes(expected));
+        let rows = [[b"x",b"false"],raw,[encoding.bytes(item.label),b"true"]];
+        test.equal(csv.encode_rows(rows,format)?,encoding.bytes(expected));
+        test.equal(csv.encode_rows([raw,raw],format)?,encoding.bytes(text.repeat(cell+",true\n",2)));
+    }
+    // Many short lines share a block with the header.
     for count in [0, 1, 510, 511, 512, 513, 1023, 1024, 1025] {
         let items = [for i in 0..count { item }];
         let body = text_join([for i in 0..count { line }], "");

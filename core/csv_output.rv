@@ -46,10 +46,32 @@ fn _special(int c, _Output format) -> bool {
     (format.end == 10 || format.end == 13) && (c == 10 || c == 13)
 }
 
-// Compute the exact byte count, then fill a single row buffer. Even with
-// quoting off an empty record needs two quotes to distinguish it from a
-// blank line, which a reader skips.
+// Fill a row directly in its destination block. A stream asks for one
+// exact-size line. In memory, short lines share the same allocation.
+struct _Lines(list<bytes> blocks, bytes data, int used);
+
+fn _lines() -> _Lines { _Lines([], b"", 0) }
+
+fn _filled(_Lines lines) -> bytes {
+    if lines.used == buf.len(lines.data) { return lines.data; }
+    lines.data[..lines.used]
+}
+
+fn _finish_lines(mut _Lines lines) -> bytes {
+    let tail = _filled(lines);
+    if list_len(lines.blocks) == 0 { return tail; }
+    push(lines.blocks, tail);
+    buf.join(lines.blocks, b"")
+}
+
 fn _line(list<bytes> row, _Output format) -> bytes {
+    let out = _put_line(_lines(), row, format, false);
+    out.data
+}
+
+// Even when quoting is off, an empty record needs two quotes to
+// distinguish it from a blank line, which a reader skips.
+fn _put_line(mut _Lines lines, list<bytes> row, _Output format, bool more) -> _Lines {
     let fields = list_len(row);
     let blank = fields == 0 || (fields == 1 && buf.len(row[0]) == 0);
     let mut length = if blank { 3 } else { fields };
@@ -73,46 +95,55 @@ fn _line(list<bytes> row, _Output format) -> bytes {
             push(quotes, wrap);
         }
     }
-    let mut line = spaces(length);
-    let mut at = 0;
+    if length > buf.len(lines.data) - lines.used {
+        if lines.used != 0 {
+            let block = _filled(lines);
+            push(lines.blocks, block);
+        }
+        let size = if more && length < 16384 { 16384 } else { length };
+        lines.data = spaces(size);
+        lines.used = 0;
+    }
+    let mut at = lines.used;
     if blank {
-        line[0] = format.quote;
-        line[1] = format.quote;
-        at = 2;
+        lines.data[at] = format.quote;
+        lines.data[at + 1] = format.quote;
+        at += 2;
     } else {
         let prefix = if format.double_quote { format.quote } else { format.escape };
         for i in 0..fields {
             if i > 0 {
-                line[at] = format.delimiter;
+                lines.data[at] = format.delimiter;
                 at += 1;
             }
             let wrap = quotes[i];
             if wrap {
-                line[at] = format.quote;
+                lines.data[at] = format.quote;
                 at += 1;
             }
             let field = row[i];
             for j in 0..buf.len(field) {
                 let c = byte_at(field, j);
                 if wrap && c == format.quote {
-                    line[at] = prefix;
+                    lines.data[at] = prefix;
                     at += 1;
                 }
-                line[at] = c;
+                lines.data[at] = c;
                 at += 1;
             }
             if wrap {
-                line[at] = format.quote;
+                lines.data[at] = format.quote;
                 at += 1;
             }
         }
     }
     if format.crlf {
-        line[at] = 13;
+        lines.data[at] = 13;
         at += 1;
     }
-    line[at] = format.end;
-    line
+    lines.data[at] = format.end;
+    lines.used = at + 1;
+    lines
 }
 
 // Integer fields arrive sign extended to the word size. This also handles
@@ -175,28 +206,6 @@ fn write_record(mut _Encoder writer, option<bool> same, fn() -> list<text> names
     _send(writer, fields(), send)
 }
 
-// Group short lines before the final copy. Keep at most 512 individual
-// rows live, even when encoding millions of one-byte fields.
-struct _Lines(list<bytes> blocks, list<bytes> pending);
-
-fn _lines() -> _Lines { _Lines([], []) }
-
-fn _add_line(mut _Lines lines, bytes line) -> _Lines {
-    push(lines.pending, line);
-    if list_len(lines.pending) == 512 {
-        push(lines.blocks, buf.join(lines.pending, b""));
-        lines.pending = [];
-    }
-    lines
-}
-
-fn _finish_lines(mut _Lines lines) -> bytes {
-    if list_len(lines.blocks) == 0 { return buf.join(lines.pending, b""); }
-    list_extend(lines.blocks, lines.pending);
-    if list_len(lines.blocks) == 1 { return lines.blocks[0]; }
-    buf.join(lines.blocks, b"")
-}
-
 host fn encoded_text(bytes output) -> result<text>;
 
 fn encode(list<text> names, int count, fn(int) -> list<bytes> fields) -> result<text> {
@@ -204,18 +213,20 @@ fn encode(list<text> names, int count, fn(int) -> list<bytes> fields) -> result<
 }
 
 // Fetch each record on demand. The declaration supplies the header even
-// for an empty input. The same output buffer also serves untyped rows.
+// for an empty input. The raw row writer uses the same block size.
 fn encode_with(list<text> names, int count, fn(int) -> list<bytes> fields,
                Dialect spec) -> result<bytes> {
     let format = _output(spec)?;
     let mut lines = _lines();
     if spec.headers {
-        let header = _line(_labels(names), format);
-        lines = _add_line(lines, header);
+        let header = _labels(names);
+        let more = count != 0;
+        lines = _put_line(lines, header, format, more);
     }
     for i in 0..count {
-        let line = _line(fields(i), format);
-        lines = _add_line(lines, line);
+        let row = fields(i);
+        let more = i + 1 < count;
+        lines = _put_line(lines, row, format, more);
     }
     ok(_finish_lines(lines))
 }
