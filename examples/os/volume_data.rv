@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build a small GPT data disk with four FAT volumes. Use a separate
+// virtio disk for the EFI program in the emulator.
+use std disk;
+use std fat;
+use std io;
+
+const BASIC = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7";
+
+fn make_disk() -> result<bytes> {
+    let boot = disk.Partition(1,disk.efi_type(),"83df374b-0a8f-4b94-b0fa-78113b553790",
+        "System files",64,128,0);
+    let logs = disk.Partition(2,BASIC,"6cd609d0-517e-4d0a-a369-6fe381157594",
+        "Station logs",256,192,0);
+    let reports = disk.Partition(5,BASIC,"83b32128-ed44-46ea-8201-633700a86217",
+        "Survey reports",512,128,0);
+    let old = disk.Partition(8,BASIC,"a87d9797-d8ce-426a-a079-df985dd225b6",
+        "Field archive",768,192,1<<60);
+    let note = b"Reading from the survey partition\n\nNorth channel    8.4 knots\nSouth pier       4.5 knots\nWest pontoon     6.2 knots\n";
+    let system = fat.build(12,boot.sectors,boot.start,1,"SYSTEM",[
+        fat.Source("Read me.txt",false,b"This disk holds data. Boot the application from a separate drive.\n")
+    ])?;
+    let station = fat.build(12,logs.sectors,logs.start,2,"LOGS",[
+        fat.Source("Logs/Station 01.csv",false,b"hour,speed\n12,4.2\n13,4.7\n"),
+        fat.Source("Logs/Station 02.csv",false,b"hour,speed\n12,6.8\n13,6.3\n")
+    ])?;
+    let journal = fat.build(12,reports.sectors,reports.start,5,"REPORTS",[
+        fat.Source("Current/Harbor winds.txt",false,note),
+        fat.Source("Current/Next shift.txt",false,b"Next report due by 16:00.\n")
+    ])?;
+    let archive = fat.build(12,old.sectors,old.start,8,"ARCHIVE",[
+        fat.Source("Past trips",true,b"")
+    ])?;
+    let file = disk.build(512,1024,"9fcb8bbd-7121-4d28-a771-6f5cdaf977e3",[
+        disk.Volume(boot,system),disk.Volume(logs,station),disk.Volume(reports,journal),disk.Volume(old,archive)
+    ])?;
+    let image = disk.parse(file,512)?;
+    let h = disk.header(image);
+    if !h.primary || !h.backup || !h.protective ||
+        disk.partitions(image) != [boot,logs,reports,old] { return err("partition mismatch"); }
+    for slot in [1,2,5,8] {
+        let volume = fat.parse(disk.content(image,slot)?)?;
+        if fat.check(volume)?.lost != 0 { return err("unclaimed clusters"); }
+        if slot == 5 && fat.read(volume,"Current/Harbor winds.txt")? != note {
+            return err("report changed");
+        }
+    }
+    ok(file)
+}
+
+fn main() -> result<unit> {
+    let files = args();
+    if list_len(files) != 1 { return err("volume_data OUTPUT.raw"); }
+    let image = make_disk()?;
+    let out = io.stage(files[0])?;
+    io.write(out,image)?;
+    io.commit(out)?;
+    print("GPT   1024 sectors   4 FAT12 volumes");
+    ok(())
+}

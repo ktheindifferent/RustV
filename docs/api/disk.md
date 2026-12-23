@@ -47,7 +47,7 @@ Write a protective MBR, two GPTs with matching CRC-32 checksums and the supplied
 
 ### `disk.parse`
 
-Validate both GPT 1.0 headers, their sector bounds, table checksums, partition spans, identifiers and UTF-16 names. A single valid copy suffices for reading. Two valid but inconsistent copies fail. The reader accepts up to 4096 entries with power-of-two widths from 128 to 4096 bytes and a table of at most 4 MiB.
+Validate both GPT 1.0 headers, their sector bounds, table checksums, partition spans, identifiers and UTF-16 names. A single valid copy suffices for reading. Two valid but inconsistent copies fail. The reader accepts up to 4096 entries with power-of-two widths from 128 to 4096 bytes and a table of at most 4 MiB. A kernel can [request just the GPT sectors](native.md#read-gpt-sectors-on-demand) from a larger disk.
 
 ### `disk.header`
 

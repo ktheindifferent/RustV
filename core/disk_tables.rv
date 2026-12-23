@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Geometry shared by the bounded host image reader and streaming kernels.
+// The reader supplies a whole sector and loads little-endian fields.
+copy struct _MbrSlot(bool valid, int kind, int first, int sectors, bool active);
+copy struct _GptLayout(int error, int first, int last, int table, int blocks, int slots, int width,
+    int size, int crc);
+
+fn _disk_sector(int size) -> bool {
+    size >= 512 && size <= 4096 && (size & (size-1)) == 0
+}
+
+fn _disk_slot(int count, int i, fn(int,int) -> int load_uint) -> _MbrSlot {
+    let offset = 446 + i*16;
+    let kind = load_uint(offset+4,1);
+    let size = load_uint(offset+12,4);
+    if kind == 0 && size == 0 { return _MbrSlot(true,0,0,0,false); }
+    let first = load_uint(offset+8,4);
+    let status = load_uint(offset,1);
+    let valid = (status == 0 || status == 128) && kind != 0 && size != 0 && first != 0 &&
+        first < count && size <= count-first;
+    _MbrSlot(valid,kind,first,size,status == 128)
+}
+
+fn _gpt_dimensions(int slots, int width) -> bool {
+    slots != 0 && slots <= 4096 && width >= 128 && width <= 4096 &&
+        (width & (width-1)) == 0 && slots * width <= 4194304
+}
+
+fn _gpt_bad(int code) -> _GptLayout {
+    _GptLayout(code,0,0,0,0,0,0,0,0)
+}
+
+fn _gpt_layout(int size, int count, bool primary, fn(int,int) -> int load_uint) -> _GptLayout {
+    if !_disk_sector(size) || count < 4 + 2 * (16384/size) { return _gpt_bad(1); }
+    let here = if primary { 1 } else { count-1 };
+    let other = if primary { count-1 } else { 1 };
+    let bytes_in_header = load_uint(12,4);
+    if load_uint(0,8) != 0x5452415020494645 || load_uint(8,4) != 0x10000 ||
+        bytes_in_header < 92 || bytes_in_header > size || load_uint(20,4) != 0 ||
+        load_uint(24,8) != here || load_uint(32,8) != other { return _gpt_bad(1); }
+    for i in 92..size {
+        if load_uint(i,1) != 0 { return _gpt_bad(2); }
+    }
+    let first = load_uint(40,8);
+    let last = load_uint(48,8);
+    let table = load_uint(72,8);
+    let slots = load_uint(80,4);
+    let width = load_uint(84,4);
+    if (load_uint(56,8) == 0 && load_uint(64,8) == 0) || !_gpt_dimensions(slots,width) {
+        return _gpt_bad(3);
+    }
+    let blocks = (slots * width + size - 1) / size;
+    let reserve = if blocks < 16384/size { 16384/size } else { blocks };
+    if reserve >= count-1 || first < 2+reserve || first > last || last >= count-1-reserve {
+        return _gpt_bad(4);
+    }
+    if primary {
+        if table < 2 || table >= first || blocks > first-table { return _gpt_bad(5); }
+    } else if table <= last || table >= count-1 || blocks > count-1-table {
+        return _gpt_bad(6);
+    }
+    _GptLayout(0,first,last,table,blocks,slots,width,bytes_in_header,load_uint(88,4))
+}

@@ -39,7 +39,7 @@ COMPILER_SOURCES += core/tokenizer.rv stdlib/modules/tokenizer_types.rs
 COMPILER_SOURCES += core/transformer.rv stdlib/modules/transformer_types.rs
 COMPILER_SOURCES += core/http_stream.rv core/calendar.rv core/utc.rv stdlib/modules/http_stream_types.rs
 COMPILER_SOURCES += core/fat.rv core/fat_tables.rv stdlib/modules/fat_types.rs
-COMPILER_SOURCES += core/disk.rv stdlib/modules/disk_types.rs
+COMPILER_SOURCES += core/disk.rv core/disk_tables.rv stdlib/modules/disk_types.rs
 COMPILER_SOURCES += core/buffer.rv stdlib/modules/buffer_types.rs
 COMPILER_SOURCES += core/elf.rv stdlib/modules/elf_types.rs
 COMPILER_SOURCES += core/pe.rv stdlib/modules/pe_types.rs
@@ -239,6 +239,7 @@ build/arduino.rs: core/arduino_blocks.rv core/arduino_avr.rv
 build/http_stream.rs: core/calendar.rv core/utc.rv
 build/physics.rs: core/physics_contacts.rv core/physics_solver.rv
 build/initrd.rs: core/cpio.rv
+build/disk.rs: core/disk_tables.rv
 build/fat.rs: core/fat_tables.rv
 build/uefi.rs: core/uefi_serial.rv core/uefi_ata.rv
 build/ui.rs: core/ui_view.rv
@@ -592,7 +593,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/autodiff.rs build/autodiff-stage2.rs
 	build/rustv2 emit-module core/initrd.rv core/cpio.rv -o build/initrd-stage2.rs
 	cmp build/initrd.rs build/initrd-stage2.rs
-	build/rustv2 emit-module core/disk.rv -o build/disk-stage2.rs
+	build/rustv2 emit-module core/disk.rv core/disk_tables.rv -o build/disk-stage2.rs
 	cmp build/disk.rs build/disk-stage2.rs
 	build/rustv2 emit-module core/buffer.rv -o build/buffer-stage2.rs
 	cmp build/buffer.rs build/buffer-stage2.rs

@@ -29,7 +29,7 @@ fn _field(int at, int n, int width) -> b.Patch {
 }
 
 fn _geometry(int sector_size, int count) -> bool {
-    sector_size >= 512 && sector_size <= 4096 && (sector_size & (sector_size - 1)) == 0 &&
+    _disk_sector(sector_size) &&
         count != 0 && count <= MAX_IMAGE / sector_size
 }
 
@@ -79,20 +79,17 @@ fn mbr(bytes data, int sector_size) -> result<list<Legacy>> {
     if _read(data, 510, 2) != 0xaa55 { return err("missing MBR signature"); }
     let mut result_entries = list<Legacy>();
     for i in 0..4 {
-        let offset = 446 + i * 16;
-        let kind = data[offset + 4];
-        let first = _read(data, offset + 8, 4);
-        let size = _read(data, offset + 12, 4);
-        if kind == 0 && size == 0 { continue; }
-        let status = data[offset];
-        if (status != 0 && status != 128) || kind == 0 || size == 0 || first == 0 ||
-            first >= count || size > count - first { return err("invalid MBR extent or status"); }
+        let slot = _disk_slot(count,i,|at,n| _read(data,at,n));
+        if !slot.valid { return err("invalid MBR extent or status"); }
+        if slot.kind == 0 { continue; }
+        let first = slot.first;
+        let size = slot.sectors;
         for prev in result_entries {
             if prev.start < first + size && first < prev.start + prev.sectors {
                 return err("overlapping MBR extents");
             }
         }
-        push(result_entries, Legacy(i + 1, kind, first, size, status == 128));
+        push(result_entries, Legacy(i + 1, slot.kind, first, size, slot.active));
     }
     ok(result_entries)
 }
@@ -162,43 +159,26 @@ fn _read_table(bytes raw, int slots, int width, int first, int last) -> result<l
 
 fn _parse_copy(bytes data, int block, int count, bool primary) -> result<_Copy> {
     let here = if primary { 1 } else { count - 1 };
-    let other = if primary { count - 1 } else { 1 };
     let head = sectors(data, block, here, 1)?;
-    let size = _read(head, 12, 4);
-    if head[..8] != b"EFI PART" || _read(head, 8, 4) != 0x10000 ||
-        size < 92 || size > block || _read(head, 20, 4) != 0 ||
-        _read(head, 24, 8) != here || _read(head, 32, 8) != other {
-        return err("invalid GPT header");
-    }
-    for i in 92..block {
-        if head[i] != 0 { return err("nonzero reserved GPT header bytes"); }
-    }
-    if _crc(b.patch(head[..size], [_field(16, 0, 4)])?) != _read(head, 16, 4) {
+    let layout = _gpt_layout(block,count,primary,|at,n| _read(head,at,n));
+    if layout.error == 1 { return err("invalid GPT header"); }
+    if layout.error == 2 { return err("nonzero reserved GPT header bytes"); }
+    if layout.error == 3 { return err("invalid GPT table dimensions or disk identifier"); }
+    if layout.error == 4 { return err("invalid usable GPT sector range"); }
+    if layout.error == 5 { return err("bad primary GPT extent"); }
+    if layout.error == 6 { return err("bad backup GPT extent"); }
+    if _crc(b.patch(head[..layout.size], [_field(16, 0, 4)])?) != _read(head, 16, 4) {
         return err("bad GPT header checksum");
     }
     let id = decode_guid(head[56..72])?;
-    let first = _read(head, 40, 8);
-    let last = _read(head, 48, 8);
-    let at = _read(head, 72, 8);
-    let slots = _read(head, 80, 4);
-    let width = _read(head, 84, 4);
-    if id == ZERO_ID || slots == 0 || slots > 4096 || width < 128 || width > 4096 ||
-        (width & (width - 1)) != 0 || slots * width > 4194304 {
-        return err("invalid GPT table dimensions or disk identifier");
-    }
+    let first = layout.first;
+    let last = layout.last;
+    let at = layout.table;
+    let slots = layout.slots;
+    let width = layout.width;
     let size_bytes = slots * width;
-    let blocks = (size_bytes + block - 1) / block;
-    let reserve = if blocks < TABLE_BYTES / block { TABLE_BYTES / block } else { blocks };
-    if reserve >= count - 1 || first < 2 + reserve || first > last || last >= count - 1 - reserve {
-        return err("invalid usable GPT sector range");
-    }
-    if primary {
-        if at < 2 || at >= first || blocks > first - at { return err("bad primary GPT extent"); }
-    } else if at <= last || at >= count - 1 || blocks > count - 1 - at {
-        return err("bad backup GPT extent");
-    }
     let raw = data[at * block..at * block + size_bytes];
-    if _crc(raw) != _read(head, 88, 4) { return err("bad GPT partition checksum"); }
+    if _crc(raw) != layout.crc { return err("bad GPT partition checksum"); }
     let entries = _read_table(raw, slots, width, first, last)?;
     ok(_Copy(id, first, last, slots, width, raw, entries))
 }

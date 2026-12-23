@@ -29,6 +29,27 @@ Run `make check-os` for the contracts and an OVMF boot from a raw disk. To check
 
 The reference targets are QEMU q35 with standard VGA and no video. The linker has one object’s symbol scope and no runtime loader. Calls to external math libraries are unsupported. Real firmware, device timing, multiprocessor startup and interrupt handling are unverified.
 
+### Sector-by-sector partition discovery
+
+`core/disk_tables.rv` holds the header geometry and slot checks used in
+both `core/disk.rv` and `core/native_partitions.rv`. Keep the companion
+source in the module recipe, compiler, Playground, contract inventory
+and portable SDK. The host still limits whole images to 128 MiB.
+`core/native_gpt.rv` stores a cursor, both header sectors, both exact
+entry arrays and a reusable two-byte index per slot. Reusing that index
+for two heap sorts bounds the work for duplicate identifiers and overlaps.
+Preserve empty slots and ignore final-sector padding outside the CRC.
+Only a completed scan exposes entries. A successful read of one table
+can survive invalid bytes in the other. Never choose between two valid
+but different tables or assume an I/O error is a blank sector.
+
+Run `python3 tools/contracts.py kernel.partitions stdlib.disk --stage 2 --cases 320`.
+`make check-os` exercises `tests/native_partitions.rv` at four sector sizes,
+then `examples/os/volumes.rv` over ATA with damaged and conflicting copies.
+See [the launch instructions](../docs/kernels.md#find-partitions-on-a-disk).
+Use `sgdisk -v build/volumes.raw` and `mdir -i build/volumes.raw@@262144 ::/Current`
+to check the sample layout and long filenames independently.
+
 ### Freestanding file access
 
 `core/fat_tables.rv` is compiled twice. The hosted `fat` module and the `native` readers supply different byte readers to the same geometry, link and short-name helpers. Keep the extra source in the module emitter, packaged source inventories and stage comparisons when changing these helpers. The native variant in `core/native_fat.rv` borrows the entire volume. Directory traversal uses an opaque byte cursor and one reusable scratch window. Reopen a file after changing a volume. There is no whole-volume ownership scan on this path, so use hosted `fat.check` to diagnose cross-links and orphaned chains.

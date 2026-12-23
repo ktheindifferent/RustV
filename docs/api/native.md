@@ -1776,3 +1776,131 @@ Compute Adler-32 over a complete view. The empty view has value one.
 ### `native.adler32_append`
 
 Continue from the previous Adler-32 value. Start with one.
+
+## Inspect primary MBR slots
+
+Provide sector zero and the total logical sector count. Use one-based slot numbers, including any gaps. The sector may contain 512, 1,024, 2,048 or 4,096 bytes.
+
+```rustv
+use native;
+
+export fn active_start(native.View sector, int total) -> int {
+    let some(table) = native.mbr_table(sector,total) else { return 0; };
+    if table.protective { return 0; }
+    for slot in 1..5 {
+        if let some(e) = native.mbr_entry(sector,total,slot) {
+            if e.active { return e.start; }
+        }
+    }
+    return 0;
+}
+```
+
+### `native.mbr_table`
+
+Check the signature and all four primary slots. Require a valid status and a nonempty, in-bounds, nonoverlapping extent for each occupied slot. A single inactive `0xee` slot spanning the disk from sector one, with its length saturated at `0xffffffff`, sets `protective`. Inspect the GPT separately. The reader does not follow extended partition chains.
+
+### `native.mbr_entry`
+
+Return an occupied slot after checking the full sector. Invalid metadata, an empty slot or a slot number outside 1 through 4 returns `none()`.
+
+## Read GPT sectors on demand
+
+The [partition map](../kernels.md#find-partitions-on-a-disk) reads both copies of a GUID Partition Table (GPT). The caller owns a contiguous work buffer. Supply one whole sector at a time from separate storage. Read `fault` first. If it is zero, `done` indicates completion and an unfinished step gives the next absolute LBA. For example, a host can supply those sectors from a test image.
+
+```rustv
+use native;
+
+export fn inspect(native.View file, native.Buffer work) -> int {
+    let some(minimum) = native.gpt_storage(512,128,128) else { return 0; };
+    if native.capacity(work) < minimum || native.length(file)%512 != 0 { return 0; }
+    let mut step = native.gpt_begin(work,512,native.length(file)/512);
+    while step.fault == 0 && !step.done {
+        let sector = native.slice(file,step.lba*512,512);
+        step = native.gpt_feed(work,step.lba,sector);
+    }
+    let state = native.view(work);
+    if step.fault != 0 || !native.gpt_next(state).done { return 0; }
+    let some(disk) = native.gpt_disk(state) else { return 0; };
+    return disk.count;
+}
+```
+
+### `native.gpt_storage`
+
+Estimate storage for two intact copies with the same dimensions. Supply the sector size, slot count and bytes per slot. The result is the size of two headers, both unpadded arrays, two bytes per slot for a sorting index and 32 bytes of state. A disk with 512-byte sectors and 128 slots of 128 bytes uses 34,080 bytes. Supported arrays hold up to 4,096 slots of 128, 256, 512, 1,024, 2,048 or 4,096 bytes, up to 4 MiB per copy.
+
+### `native.gpt_begin`
+
+Start with the sector size and total sector count. The first step requests LBA zero. A successful start invalidates any previous result in this buffer. Only 32 bytes plus room for both headers are required initially. Keep the state private to the reader and unchanged between calls.
+
+### `native.gpt_next`
+
+Inspect the current request, final state or fault from a read-only view. Useful when resuming after a callback or expanding a buffer. Faults have the following meanings.
+
+| Code | Meaning |
+| --- | --- |
+| 1 | Unsupported sector size or disk too small for GPT. |
+| 2 | Insufficient storage. The step gives the required byte count in `needed`. |
+| 3 | Invalid state, unexpected sector, wrong length or input after completion. |
+| 4 | Neither copy is usable. |
+| 5 | Both copies are valid but disagree. |
+
+If `gpt_begin` reports fault 2, grow the buffer and start again. If `gpt_feed` reports fault 2 after the headers, preserve the existing prefix in a larger buffer and call `gpt_next` to resume. A wrong LBA or length leaves the original request pending.
+
+### `native.gpt_feed`
+
+Accept the requested sector and advance the state. Read sector zero, the two GPT headers and the entry arrays for valid headers. Padding outside the declared arrays is ignored. The reader verifies both CRCs per copy, disk and partition identifiers, extents, overlaps and UTF-16 names. A valid copy suffices. Conflicting valid copies fail. A missing protective MBR is reported separately. See [UEFI chapter 5](https://uefi.org/specs/UEFI/2.10/05_GUID_Partition_Table_Format.html) for the disk format.
+
+### `native.gpt_disk`
+
+Return the geometry and copy status from a completed reader. Keep the state unchanged while using the result, its entries and their borrowed views. For a complete hosted image see [disk.parse](disk.md#build-and-inspect-a-small-disk).
+
+## Use a GPT partition
+
+Read the occupied one-based slots from a completed [GPT scan](#read-gpt-sectors-on-demand). Resolve partition-relative addresses before issuing another disk request.
+
+```rustv
+use native;
+
+export fn find_system(native.View state, native.Buffer name) -> int {
+    let some(disk) = native.gpt_disk(state) else { return 0; };
+    let id = native.gpt_disk_id(state,disk);
+    if native.length(id) != 16 { return 0; }
+    for i in 0..disk.slots {
+        let some(entry) = native.gpt_entry(state,disk,i+1) else { continue; };
+        if !entry.system { continue; }
+        let kind = native.gpt_type(state,entry);
+        let unique = native.gpt_id(state,entry);
+        if native.length(kind) != 16 || native.length(unique) != 16 { return 0; }
+        let some(n) = native.gpt_name(state,entry,name) else { return 0; };
+        let some(first) = native.gpt_lba(entry,0) else { return 0; };
+        return first;
+    }
+    return 0;
+}
+```
+
+### `native.gpt_entry`
+
+Look up a slot from 1 through `disk.slots`. Gaps return `none()`, so scan all slots or stop after visiting `disk.count` used entries. Use the disk record and original state from the same scan.
+
+### `native.gpt_lba`
+
+Translate a zero-based partition-relative sector into an absolute LBA. Reject the first sector past the partition and any larger index.
+
+### `native.gpt_name`
+
+Write the UTF-8 name into a separate buffer and return its byte length, without a terminator. The maximum is 108 bytes. Insufficient space or malformed UTF-16 returns `none()` before writing. A blank name has length zero. Filter control codes before displaying names on a terminal.
+
+### `native.gpt_disk_id`
+
+Borrow the 16 disk identifier bytes in on-disk order. The first three GUID fields use little-endian byte order.
+
+### `native.gpt_type`
+
+Borrow the 16 partition type bytes in on-disk order. `entry.system` identifies the EFI system partition type.
+
+### `native.gpt_id`
+
+Borrow the 16 unique partition identifier bytes in on-disk order. Keep the state alive and unchanged for the lifetime of the view.

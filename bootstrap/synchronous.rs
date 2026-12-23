@@ -161,6 +161,9 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         (Path::new("core/native_input.rv"), include_str!("../core/native_input.rv")),
         (Path::new("core/native_ata.rv"), include_str!("../core/native_ata.rv")),
         (Path::new("core/native_blocks.rv"), include_str!("../core/native_blocks.rv")),
+        (Path::new("core/disk_tables.rv"), include_str!("../core/disk_tables.rv")),
+        (Path::new("core/native_partitions.rv"), include_str!("../core/native_partitions.rv")),
+        (Path::new("core/native_gpt.rv"), include_str!("../core/native_gpt.rv")),
         (Path::new("core/native_work.rv"), include_str!("../core/native_work.rv")),
         (Path::new("core/native_mailbox.rv"), include_str!("../core/native_mailbox.rv")),
         (Path::new("core/fat_tables.rv"), include_str!("../core/fat_tables.rv")),
@@ -211,6 +214,11 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type AtaReply = rv_AtaReply;
         pub type BlockRange = rv_BlockRange;
         pub type BlockPart = rv_BlockPart;
+        pub type Mbr = rv_Mbr;
+        pub type MbrEntry = rv_MbrEntry;
+        pub type GptEntry = rv_GptEntry;
+        pub type GptDisk = rv_GptDisk;
+        pub type GptStep = rv_GptStep;
         pub type BootInfo = rv_BootInfo;
         pub type MemoryRegion = rv_MemoryRegion;
         pub type FrameStats = rv_FrameStats;
@@ -347,6 +355,9 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             }
             if name == "autodiff" {
                 inputs.push((Path::new("core/autodiff_ops.rv"), include_str!("../core/autodiff_ops.rv")));
+            }
+            if name == "disk" {
+                inputs.push((Path::new("core/disk_tables.rv"), include_str!("../core/disk_tables.rv")));
             }
             if name == "fat" {
                 inputs.push((Path::new("core/fat_tables.rv"), include_str!("../core/fat_tables.rv")));

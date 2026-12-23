@@ -2746,6 +2746,26 @@ A checked 32-bit pixel layout, independent of the backing buffer. Pitch counts p
 
 `int width` · `int height` · `int pitch` · `int format` · `int size`
 
+### `native.Mbr`
+
+A checked [MBR](api/native.md#inspect-primary-mbr-slots) contains `int count` occupied slots. The flag `bool protective` marks a single slot covering a GPT disk.
+
+### `native.MbrEntry`
+
+A primary partition has `int slot`, `int kind` (the type byte), `int start`, `int sectors` and `bool active`.
+
+### `native.GptStep`
+
+One [GPT read request](api/native.md#read-gpt-sectors-on-demand). Check `int fault` first. With no fault, `bool done` indicates success or `int lba` gives the next sector to read. The `int needed` field gives the storage requirement known so far.
+
+### `native.GptDisk`
+
+The logical sector size is `int sector_size` bytes and the disk holds `int sectors` sectors. Usable LBAs run from `int first` through `int last` inclusive. Each of `int slots` entries occupies `int width` bytes. The `int count` field counts occupied slots. Check `bool primary`, `bool backup` and `bool protective` for the validity of the two GPTs and the protective MBR.
+
+### `native.GptEntry`
+
+An occupied [GPT partition](api/native.md#use-a-gpt-partition) has `int slot`, `int start`, `int sectors`, `int attributes` and `bool system`. The last field indicates the EFI system partition type.
+
 ### `native.BlockRange`
 
 A [byte range](api/native.md#plan-a-byte-range-on-a-block-device) projected onto whole sectors. Read `int count` blocks starting at LBA `int first`. Each block contains `int sector` bytes. The requested result has `int length` bytes.

@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Incremental GPT reader. The caller owns the work area and supplies one
+// complete, nonaliasing sector for each request. Keep both copies until
+// their checksums, identifiers, entries and usable ranges are validated.
+use native;
+
+copy struct GptStep(bool done, int lba, int fault, int needed, private int phase);
+copy struct _GptPlan(_GptLayout a, _GptLayout b, int base, int second, int scratch, int needed);
+
+// 32 bytes of state, the two header sectors, the unpadded arrays and
+// two bytes per slot for sorting. The sector number never becomes a
+// byte offset into a disk-sized buffer.
+fn gpt_storage(int sector, int slots, int width) -> option<int> {
+    if !_disk_sector(sector) || !_gpt_dimensions(slots,width) { return none(); }
+    some(32+sector*2+slots*(2*width+2))
+}
+
+fn gpt_begin(native.Buffer work, int sector, int sectors) -> GptStep {
+    if !_disk_sector(sector) || sectors < 4+2*(16384/sector) { return GptStep(false,0,1,0,0); }
+    let needed = 32+sector*2;
+    if native.capacity(work) < needed { return GptStep(false,0,2,needed,0); }
+    native.fill_u8(work,0,32,0);
+    native.put_u32(work,0,0x50475652);
+    native.put_u8(work,4,1);
+    native.put_u32(work,8,sector);
+    native.put_u64(work,16,sectors);
+    GptStep(false,0,0,needed,1)
+}
+
+fn _gpt_plan(native.View state, int size, int count) -> _GptPlan {
+    let a = _gpt_header(native.slice(state,32,size),count,true);
+    let b = _gpt_header(native.slice(state,32+size,size),count,false);
+    let base = 32+2*size;
+    let second = base+a.slots*a.width;
+    let scratch = second+b.slots*b.width;
+    let slots = if a.slots > b.slots { a.slots } else { b.slots };
+    _GptPlan(a,b,base,second,scratch,scratch+slots*2)
+}
+
+fn _gpt_invalid() -> GptStep { GptStep(false,0,3,0,0) }
+
+fn gpt_next(native.View state) -> GptStep {
+    if native.length(state) < 32 || native.u32(state,0) != 0x50475652 { return _gpt_invalid(); }
+    let phase = native.u8(state,4);
+    let size = native.u32(state,8);
+    let count = native.u64(state,16);
+    let needed = 32+2*size;
+    if !_disk_sector(size) || count < 4+2*(16384/size) || native.length(state) < needed ||
+        native.u8(state,5) > 1 { return _gpt_invalid(); }
+    if phase == 1 { return GptStep(false,0,0,needed,1); }
+    if phase == 2 { return GptStep(false,1,0,needed,2); }
+    if phase == 3 { return GptStep(false,count-1,0,needed,3); }
+    if phase == 7 || phase == 8 { return GptStep(false,0,phase-3,0,phase); }
+    if phase < 4 || phase > 6 { return _gpt_invalid(); }
+    let layout = _gpt_plan(state,size,count);
+    if native.length(state) < layout.needed { return GptStep(false,0,2,layout.needed,phase); }
+    if phase == 6 {
+        let flags = native.u8(state,6);
+        if flags == 0 || flags > 3 || (flags & 1 != 0 && layout.a.error != 0) ||
+            (flags & 2 != 0 && layout.b.error != 0) { return _gpt_invalid(); }
+        return GptStep(true,0,0,layout.needed,6);
+    }
+    let index = native.u32(state,12);
+    let h = if phase == 4 { layout.a } else { layout.b };
+    if index >= h.blocks { return _gpt_invalid(); }
+    GptStep(false,h.table+index,0,layout.needed,phase)
+}
+
+fn _gpt_finish(native.Buffer work, int size, _GptPlan plan) -> GptStep {
+    let state = native.view(work);
+    let order = native.region(work,plan.scratch,plan.needed-plan.scratch);
+    let a = plan.a;
+    let b = plan.b;
+    let left = native.slice(state,plan.base,a.slots*a.width);
+    let right = native.slice(state,plan.second,b.slots*b.width);
+    let first = _gpt_check(left,a,order);
+    let last = _gpt_check(right,b,order);
+    let mut flags = 0;
+    let mut used = 0;
+    if let some(n) = first { flags = 1; used = n; }
+    if let some(n) = last { flags += 2; used = n; }
+    if flags == 0 {
+        native.put_u8(work,4,7);
+        return GptStep(false,0,4,0,7);
+    }
+    if flags == 3 && (a.first != b.first || a.last != b.last || a.slots != b.slots ||
+        a.width != b.width || !native.equal(left,right) ||
+        !native.equal(native.slice(state,88,16),native.slice(state,88+size,16))) {
+        native.put_u8(work,4,8);
+        return GptStep(false,0,5,0,8);
+    }
+    native.put_u8(work,4,6);
+    native.put_u8(work,6,flags);
+    native.put_u32(work,24,used);
+    GptStep(true,0,0,plan.needed,6)
+}
+
+fn gpt_feed(native.Buffer work, int lba, native.View data) -> GptStep {
+    let state = native.view(work);
+    let step = gpt_next(state);
+    if step.fault != 0 { return step; }
+    let size = native.u32(state,8);
+    let count = native.u64(state,16);
+    if step.done || step.lba != lba || native.length(data) != size { return _gpt_invalid(); }
+    let phase = step.phase;
+    if phase == 1 {
+        if let some(mbr) = mbr_table(data,count) {
+            if mbr.protective { native.put_u8(work,5,1); }
+        }
+        native.put_u8(work,4,2);
+        return GptStep(false,1,0,step.needed,2);
+    }
+    if phase == 2 {
+        if !native.copy(work,32,data,0,size) { return _gpt_invalid(); }
+        native.put_u8(work,4,3);
+        return GptStep(false,count-1,0,step.needed,3);
+    }
+    if phase == 3 {
+        if !native.copy(work,32+size,data,0,size) { return _gpt_invalid(); }
+        let plan = _gpt_plan(state,size,count);
+        if plan.a.error != 0 && plan.b.error != 0 {
+            native.put_u8(work,4,7);
+            return GptStep(false,0,4,0,7);
+        }
+        native.put_u8(work,4,if plan.a.error == 0 { 4 } else { 5 });
+        native.put_u32(work,12,0);
+        return gpt_next(state);
+    }
+    let plan = _gpt_plan(state,size,count);
+    let h = if phase == 4 { plan.a } else { plan.b };
+    let base = if phase == 4 { plan.base } else { plan.second };
+    let index = native.u32(state,12);
+    let offset = index*size;
+    let remaining = h.slots*h.width-offset;
+    let amount = if remaining < size { remaining } else { size };
+    if !native.copy(work,base+offset,data,0,amount) { return _gpt_invalid(); }
+    if index+1 < h.blocks {
+        native.put_u32(work,12,index+1);
+        return GptStep(false,lba+1,0,plan.needed,phase);
+    }
+    if phase == 4 && plan.b.error == 0 {
+        native.put_u8(work,4,5);
+        native.put_u32(work,12,0);
+        return GptStep(false,plan.b.table,0,plan.needed,5);
+    }
+    _gpt_finish(work,size,plan)
+}
+
+fn gpt_disk(native.View state) -> option<GptDisk> {
+    if !gpt_next(state).done { return none(); }
+    let size = native.u32(state,8);
+    let sectors = native.u64(state,16);
+    let plan = _gpt_plan(state,size,sectors);
+    let flags = native.u8(state,6);
+    let primary = flags & 1 != 0;
+    let backup = flags & 2 != 0;
+    let h = if primary { plan.a } else { plan.b };
+    let count = native.u32(state,24);
+    if count > h.slots { return none(); }
+    let head = if primary { 32 } else { 32+size };
+    let table = if primary { plan.base } else { plan.second };
+    some(GptDisk(size,sectors,h.first,h.last,h.slots,h.width,count,primary,backup,
+        native.u8(state,5) == 1,head,table))
+}

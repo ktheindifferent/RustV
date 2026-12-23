@@ -246,6 +246,50 @@ fn ata_checks(path sdk, path root, path esp, path target, path log) -> result<un
     ata_boot(esp,log,true,wide,0,"EKD")
 }
 
+fn disk_fixture(int size, text name) -> result<bytes> {
+    let a = disk.Partition(1,disk.efi_type(),"83df374b-0a8f-4b94-b0fa-78113b553790",
+        "Boot",48,8,0);
+    let b = disk.Partition(7,"ebd0a0a2-b9e5-4433-87c0-68b6b72699c7",
+        "6cd609d0-517e-4d0a-a369-6fe381157594",name,56,30,1<<60);
+    disk.build(size,128,"9fcb8bbd-7121-4d28-a771-6f5cdaf977e3",[
+        disk.Volume(b,b"second"),disk.Volume(a,b"first")
+    ])
+}
+
+fn write_fixture(path file, bytes data) -> result<unit> {
+    let writer = io.stage(file)?;
+    io.write(writer,data)?;
+    io.commit(writer)
+}
+
+fn partition_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
+    let name = "Air Ω 🚀";
+    let sample = disk_fixture(512,name)?;
+    let data = fs.join(root,"tables.raw");
+    let mut all = sample;
+    for size in [1024,2048,4096] { all = buf.concat(all,disk_fixture(size,name)?); }
+    write_fixture(data,all)?;
+    let args = [path("tests/native_partitions.rv"),path("--paging"),path("--stack"),path("65536"),
+        path("--resource"),data,path("--emulator"),path("-o"),target];
+    if command(sdk,args)? != 0 { return err("partition verification compilation failed"); }
+    boot(esp,log,false,55,"EPK")?;
+    let map = [path("examples/os/volumes.rv"),path("--ata"),path("--paging"),path("--stack"),
+        path("65536"),path("--emulator"),path("-o"),target];
+    if command(sdk,map)? != 0 { return err("partition map compilation failed"); }
+    let device = path_text(data)?;
+    write_fixture(data,sample)?;
+    ata_boot(esp,log,true,device,0,"EPKD")?;
+    let bad_primary = buffer.patch(sample,[buffer.Patch(512,b"X")])?;
+    write_fixture(data,bad_primary)?;
+    ata_boot(esp,log,false,device,2,"EPKD")?;
+    let bad_backup = buffer.patch(sample,[buffer.Patch(95*512,b"X")])?;
+    write_fixture(data,bad_backup)?;
+    ata_boot(esp,log,true,device,3,"EPKD")?;
+    let other = disk_fixture(512,"Different")?;
+    write_fixture(data,buf.concat(sample[..95*512],other[95*512..]))?;
+    ata_boot(esp,log,false,device,75,"EPKD")
+}
+
 fn named_files(path sdk, path volume, path target, path log, path message) -> result<unit> {
     let fixture = fs.join(volume, "data=1");
     let body = hex"74776f006279746573fe";
@@ -466,6 +510,7 @@ fn main() -> result<unit> {
     boot_filesystem(sdk, root.path, esp, target, log)?;
     serial_checks(sdk,root.path,esp,target,log)?;
     ata_checks(sdk,root.path,esp,target,log)?;
+    partition_checks(sdk,root.path,esp,target,log)?;
     // Split an arrow across the first two chunks and fill the three-slot mailbox.
     fs.replace_text(resource, "0123456789ABCDEF→ received\n" +
         "Reader pauses until the display releases the messages.\nEnd\n")?;

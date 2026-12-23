@@ -438,7 +438,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "geo": [(ROOT / "core/geo.rv").read_text()],
                  "fat": [(ROOT / "core/fat.rv").read_text(), (ROOT / "core/fat_tables.rv").read_text()],
                  "initrd": [(ROOT / "core/initrd.rv").read_text(), (ROOT / "core/cpio.rv").read_text()],
-                 "disk": [disk, (ROOT / "core/disk_playground.rv").read_text()],
+                 "disk": [disk, (ROOT / "core/disk_tables.rv").read_text(), (ROOT / "core/disk_playground.rv").read_text()],
                  "unicode": [(ROOT / "core/unicode.rv").read_text()],
                  "buffer": [(ROOT / "core/buffer.rv").read_text()],
                  "packed": [(ROOT / "core/packed.rv").read_text()],

@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A partition map using the ATA callback. The firmware boots from
+// virtio. Only the separate primary IDE drive is inspected.
+use native;
+
+const BG = 0x111f31;
+const CARD = 0x1c3348;
+const TEXT = 0xeaf3fb;
+const MUTED = 0xa0b7c8;
+const GREEN = 0x72e1bf;
+const GOLD = 0xfac779;
+
+fn accent(int i) -> int {
+    if i%4 == 0 { return GREEN; }
+    if i%4 == 1 { return 0x87baff; }
+    if i%4 == 2 { return GOLD; }
+    0xe7a6eb
+}
+
+fn label(native.Buffer pixels, mut native.Console c, native.View name) -> native.Console {
+    let mut offset = 0;
+    // Do not let characters from disk move the cursor or wrap the row.
+    for i in 0..16 {
+        if offset >= native.length(name) { break; }
+        let ch = native.u8(name,offset);
+        if ch >= 32 && ch < 127 {
+            c = native.console_write(pixels,c,native.slice(name,offset,1));
+        } else { c = native.console_write(pixels,c,b"?"); }
+        let width = native.utf8_width(name,offset);
+        if width == 0 { break; }
+        offset += width;
+    }
+    if native.length(name) == 0 { c = native.console_write(pixels,c,b"(unnamed)"); }
+    c
+}
+
+fn health(native.Buffer pixels, native.Console c, bool valid) -> native.Console {
+    if valid { return native.console_write(pixels,native.console_colors(c,GREEN,BG),b"OK"); }
+    native.console_write(pixels,native.console_colors(c,GOLD,BG),b"CHECK")
+}
+
+fn show(native.Buffer pixels, native.Surface screen, native.View state, native.GptDisk disk,
+    native.Buffer name) -> bool {
+    let mut scale = screen.width/400;
+    if screen.height/240 < scale { scale = screen.height/240; }
+    if scale == 0 { return false; }
+    let x = (screen.width-400*scale)/2;
+    let y = (screen.height-240*scale)/2;
+    if !native.surface_fill(pixels,screen,0,0,screen.width,screen.height,BG) ||
+        !native.surface_fill(pixels,screen,x+12*scale,y+82*scale,376*scale,117*scale,CARD) ||
+        !native.surface_fill(pixels,screen,x+20*scale,y+54*scale,360*scale,14*scale,CARD) {
+        return false;
+    }
+    let some(title) = native.console(screen,x+20*scale,y+8*scale,360*scale,18*scale,2*scale)
+        else { return false; };
+    let head = native.console_write(pixels,native.console_colors(title,TEXT,BG),b"PARTITION MAP");
+    let some(line) = native.console(screen,x+20*scale,y+33*scale,360*scale,9*scale,scale)
+        else { return false; };
+    let mut info = native.console_write(pixels,native.console_colors(line,MUTED,BG),b"GPT   /   ");
+    info = native.console_number(pixels,info,disk.count,10,1);
+    info = native.console_write(pixels,info,b" VOLUMES   /   ");
+    info = native.console_number(pixels,info,disk.sectors,10,1);
+    info = native.console_write(pixels,info,b" SECTORS");
+    let some(table) = native.console(screen,x+20*scale,y+89*scale,360*scale,108*scale,scale)
+        else { return false; };
+    let mut c = native.console_colors(table,MUTED,CARD);
+    c = native.console_write(pixels,c,b"SLOT   NAME            ESP");
+    c = native.console_write(pixels,native.console_move(c,27,0),b"FIRST LBA");
+    c = native.console_write(pixels,native.console_move(c,44,0),b"SECTORS");
+    let mut shown = 0;
+    for i in 0..disk.slots {
+        let some(e) = native.gpt_entry(state,disk,i+1) else { continue; };
+        let color = accent(shown);
+        // ATA limits these quantities to 48 bits.
+        let left = e.start*360/disk.sectors;
+        let right = (e.start+e.sectors)*360/disk.sectors;
+        let width = if right > left { right-left } else { 1 };
+        if !native.surface_fill(pixels,screen,x+(20+left)*scale,y+54*scale,width*scale,14*scale,color) {
+            return false;
+        }
+        if shown < 9 {
+            let row = if disk.count <= 5 { shown*2+2 } else { shown+2 };
+            let some(len) = native.gpt_name(state,e,name) else { return false; };
+            c = native.console_colors(native.console_move(c,0,row),color,CARD);
+            c = native.console_number(pixels,c,e.slot,10,1);
+            c = label(pixels,native.console_move(c,7,row),native.slice(native.view(name),0,len));
+            c = native.console_write(pixels,native.console_move(c,23,row),if e.system { b"YES" } else { b"-" });
+            c = native.console_colors(c,TEXT,CARD);
+            c = native.console_number(pixels,native.console_move(c,27,row),e.start,10,1);
+            c = native.console_number(pixels,native.console_move(c,44,row),e.sectors,10,1);
+        }
+        shown += 1;
+    }
+    let some(footer) = native.console(screen,x+20*scale,y+212*scale,360*scale,18*scale,scale)
+        else { return false; };
+    let mut status = native.console_write(pixels,native.console_colors(footer,MUTED,BG),b"PRIMARY ");
+    status = health(pixels,status,disk.primary);
+    status = native.console_write(pixels,native.console_colors(status,MUTED,BG),b"     BACKUP ");
+    status = health(pixels,status,disk.backup);
+    status = native.console_write(pixels,native.console_colors(status,MUTED,BG),b"     PROTECTIVE MBR ");
+    status = health(pixels,status,disk.protective);
+    if shown > 9 { status = native.console_write(pixels,status,b"\nFIRST 9 VOLUMES LISTED"); }
+    shown == disk.count && !head.failed && !info.failed && !c.failed && !status.failed
+}
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.AtaEvent event,
+    native.View sector) -> native.AtaReply {
+    if event.fault != 0 { return native.ata_exit(60+event.fault); }
+    let some(drive) = event.drive else { return native.ata_exit(65); };
+    if native.capacity(work) < 108 { return native.ata_exit(66); }
+    let storage = native.region(work,108,native.capacity(work)-108);
+    let step = if event.opened { native.gpt_begin(storage,drive.logical,drive.sectors) }
+        else { native.gpt_feed(storage,event.lba,sector) };
+    if step.fault != 0 { return native.ata_exit(70+step.fault); }
+    if !step.done { return native.ata_read(step.lba); }
+    let state = native.view(storage);
+    let some(disk) = native.gpt_disk(state) else { return native.ata_exit(76); };
+    if let some(screen) = native.boot_surface(boot) {
+        if !show(video,screen,state,disk,native.region(work,0,108)) { return native.ata_exit(77); }
+    }
+    if !disk.primary { return native.ata_exit(2); }
+    if !disk.backup { return native.ata_exit(3); }
+    if !disk.protective { return native.ata_exit(4); }
+    native.ata_exit(0)
+}

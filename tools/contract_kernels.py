@@ -24,7 +24,8 @@ def sources(root):
 
 def native_sources(root):
     # Share the allocation table and archive readers with the hosted modules.
-    return [*sorted((root / "core").glob("native_*.rv")), root / "core/cpio.rv", root / "core/fat_tables.rv"]
+    return [*sorted((root / "core").glob("native_*.rv")), root / "core/cpio.rv",
+            root / "core/disk_tables.rv", root / "core/fat_tables.rv"]
 
 
 def functions(root):

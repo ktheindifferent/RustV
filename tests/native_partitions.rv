@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Feed the same disk layout through four logical sector sizes. Only
+// header and table addresses may be requested, never a payload LBA.
+use native;
+
+fn verify(native.View image, native.Buffer work, int size) -> bool {
+    let some(bytes_needed) = native.gpt_storage(size,128,128) else { return false; };
+    if native.capacity(work) < bytes_needed+108 { return false; }
+    let space = native.region(work,0,bytes_needed);
+    let name = native.region(work,bytes_needed,108);
+    let mut step = native.gpt_begin(space,size,128);
+    let tables = 16384/size;
+    for i in 0..3+tables*2 {
+        if step.done || step.fault != 0 { return false; }
+        let mut expected = i;
+        if i == 2 { expected = 127; }
+        else if i >= 3+tables { expected = 127-tables+(i-3-tables); }
+        else if i > 2 { expected = i-1; }
+        if step.lba != expected { return false; }
+        let sector = native.slice(image,expected*size,size);
+        step = native.gpt_feed(space,expected,sector);
+    }
+    let state = native.view(space);
+    if !step.done || step.fault != 0 || step.needed != bytes_needed { return false; }
+    let some(disk) = native.gpt_disk(state) else { return false; };
+    if !disk.primary || !disk.backup || !disk.protective || disk.count != 2 ||
+        disk.first != 2+tables || disk.last != 126-tables || disk.width != 128 ||
+        disk.sectors != 128 || disk.sector_size != size || disk.slots != 128 ||
+        !native.equal(native.gpt_disk_id(state,disk),native.slice(image,size+56,16)) { return false; }
+    let some(a) = native.gpt_entry(state,disk,1) else { return false; };
+    let some(b) = native.gpt_entry(state,disk,7) else { return false; };
+    if !a.system || b.system || a.start != 48 || b.start != 56 || b.sectors != 30 ||
+        b.attributes != (1 << 60) || native.gpt_lba(b,29) != some(85) ||
+        native.gpt_lba(b,30) != none() || is_some(native.gpt_entry(state,disk,2)) { return false; }
+    let some(len) = native.gpt_name(state,b,name) else { return false; };
+    native.equal(native.slice(native.view(name),0,len),hex"41697220cea920f09f9a80") &&
+        native.equal(native.slice(image,b.start*size,6),b"second")
+}
+
+fn kernel(native.Buffer pixels, native.View boot, native.Buffer work) -> int {
+    let all = native.boot_resource(boot);
+    let mut at = 0;
+    for i in 0..4 {
+        let sector = 512 << i;
+        let size = sector*128;
+        if !verify(native.slice(all,at,size),work,sector) { return 80+i; }
+        at += size;
+    }
+    if at != native.length(all) { return 84; }
+    55
+}

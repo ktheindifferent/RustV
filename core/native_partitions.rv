@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Decode primary MBR slots and GPT entries without allocating memory.
+// Slot numbers start at one and preserve holes left by unused entries.
+use native;
+
+copy struct Mbr(int count, bool protective, private int sectors);
+copy struct MbrEntry(int slot, int kind, int start, int sectors, bool active, private int limit);
+copy struct GptDisk(int sector_size, int sectors, int first, int last, int slots, int width,
+    int count, bool primary, bool backup, bool protective, private int head, private int table);
+copy struct GptEntry(int slot, int start, int sectors, int attributes, bool system,
+    private int record, private int limit);
+
+fn _disk_load(native.View block, int at, int size) -> int {
+    if size == 8 { return native.u64(block,at); }
+    if size == 4 { return native.u32(block,at); }
+    native.u8(block,at)
+}
+
+fn _mbr_read(native.View block, int count, int i) -> _MbrSlot {
+    _disk_slot(count,i,|at,n| _disk_load(block,at,n))
+}
+
+fn mbr_table(native.View sector, int sectors) -> option<Mbr> {
+    if !_disk_sector(native.length(sector)) || sectors == 0 ||
+        native.u16(sector,510) != 0xaa55 { return none(); }
+    let mut count = 0;
+    let mut protective = false;
+    for i in 0..4 {
+        let part = _mbr_read(sector,sectors,i);
+        if !part.valid { return none(); }
+        if part.kind == 0 { continue; }
+        for j in 0..i {
+            let prev = _mbr_read(sector,sectors,j);
+            if prev.kind != 0 && prev.first < part.first+part.sectors && part.first < prev.first+prev.sectors {
+                return none();
+            }
+        }
+        let span = if sectors-1 > 0xffffffff { 0xffffffff } else { sectors-1 };
+        protective = part.kind == 0xee && !part.active && part.first == 1 && part.sectors == span;
+        count += 1;
+    }
+    some(Mbr(count,count == 1 && protective,sectors))
+}
+
+fn mbr_entry(native.View sector, int sectors, int slot) -> option<MbrEntry> {
+    if slot == 0 || slot > 4 || mbr_table(sector,sectors) == none() { return none(); }
+    let part = _mbr_read(sector,sectors,slot-1);
+    if part.kind == 0 { return none(); }
+    some(MbrEntry(slot,part.kind,part.first,part.sectors,part.active,sectors))
+}
+
+fn _gpt_header(native.View block, int count, bool primary) -> _GptLayout {
+    let size = native.length(block);
+    let h = _gpt_layout(size,count,primary,|at,n| _disk_load(block,at,n));
+    if h.error != 0 { return h; }
+    let first = native.crc32(native.slice(block,0,16));
+    let skip = native.crc32_append(first,b"\0\0\0\0");
+    if native.crc32_append(skip,native.slice(block,20,h.size-20)) != native.u32(block,16) {
+        return _gpt_bad(7);
+    }
+    h
+}
+
+// Validate all UTF-16 before writing, including a high surrogate in the
+// last slot. A name of 36 code units need not have a terminator.
+fn _gpt_label(native.View record, native.Buffer out, bool writing) -> option<int> {
+    if native.length(record) < 128 { return none(); }
+    let mut pos = 56;
+    let mut length = 0;
+    while pos < 128 {
+        let mut c = native.u16(record,pos);
+        pos += 2;
+        if c == 0 { break; }
+        if c >= 0xd800 && c <= 0xdbff {
+            if pos == 128 { return none(); }
+            let low = native.u16(record,pos);
+            if low < 0xdc00 || low > 0xdfff { return none(); }
+            pos += 2;
+            c = 65536+(c-0xd800)*1024+low-0xdc00;
+        } else if c >= 0xdc00 && c <= 0xdfff { return none(); }
+        if writing {
+            let n = native.put_utf8(out,length,c);
+            if n == 0 { return none(); }
+            length += n;
+        } else if c < 128 { length += 1; }
+        else if c < 2048 { length += 2; }
+        else if c < 65536 { length += 3; }
+        else { length += 4; }
+    }
+    some(length)
+}
+
+fn _gpt_unused(native.View raw, int at) -> bool {
+    native.u64(raw,at) == 0 && native.u64(raw,at+8) == 0
+}
+
+fn gpt_entry(native.View state, GptDisk disk, int slot) -> option<GptEntry> {
+    if slot == 0 || slot > disk.slots || !_gpt_dimensions(disk.slots,disk.width) ||
+        disk.last >= disk.sectors { return none(); }
+    let offset = native.record_offset(native.length(state),disk.table,slot-1,disk.width,128)?;
+    if _gpt_unused(state,offset) || _gpt_unused(state,offset+16) { return none(); }
+    let first = native.u64(state,offset+32);
+    let last = native.u64(state,offset+40);
+    if first < disk.first || last < first || last > disk.last { return none(); }
+    let system = native.equal(native.slice(state,offset,16),hex"28732ac11ff8d211ba4b00a0c93ec93b");
+    some(GptEntry(slot,first,last-first+1,native.u64(state,offset+48),system,offset,disk.sectors))
+}
+
+fn gpt_disk_id(native.View state, GptDisk disk) -> native.View {
+    native.slice(state,disk.head+56,16)
+}
+
+fn gpt_type(native.View state, GptEntry entry) -> native.View {
+    native.slice(state,entry.record,16)
+}
+
+fn gpt_id(native.View state, GptEntry entry) -> native.View {
+    native.slice(state,entry.record+16,16)
+}
+
+fn gpt_name(native.View state, GptEntry entry, native.Buffer out) -> option<int> {
+    let record = native.slice(state,entry.record,128);
+    let needed = _gpt_label(record,out,false)?;
+    if native.capacity(out) < needed { return none(); }
+    _gpt_label(record,out,true)
+}
+
+fn gpt_lba(GptEntry entry, int index) -> option<int> {
+    if index >= entry.sectors || entry.start >= entry.limit ||
+        entry.sectors > entry.limit-entry.start { return none(); }
+    some(entry.start+index)
+}
+
+// Sort a compact index twice, by disk address and by identifier. Checking
+// neighbours bounds the cost for disks with thousands of occupied slots.
+fn _gpt_less(native.View table, int width, int i, int j, bool ids) -> bool {
+    let a = i*width;
+    let b = j*width;
+    if !ids { return native.u64(table,a+32) < native.u64(table,b+32); }
+    let first = native.u64(table,a+16);
+    let next = native.u64(table,b+16);
+    if first != next { return first < next; }
+    native.u64(table,a+24) < native.u64(table,b+24)
+}
+
+fn _gpt_sink(native.View table, int width, native.Buffer order, int start, int n, bool ids) {
+    let row = native.view(order);
+    let item = native.u16(row,2*start);
+    let mut i = start;
+    while i < n/2 {
+        let mut child = 2*i+1;
+        let mut next = native.u16(row,2*child);
+        if child+1 < n {
+            let other = native.u16(row,2*child+2);
+            if _gpt_less(table,width,next,other,ids) { child += 1; next = other; }
+        }
+        if !_gpt_less(table,width,item,next,ids) { break; }
+        native.put_u16(order,2*i,next);
+        i = child;
+    }
+    native.put_u16(order,2*i,item);
+}
+
+fn _gpt_disjoint(native.View table, int width, native.Buffer order, int n, bool ids) -> bool {
+    if n < 2 { return true; }
+    for i in 0..n/2 { _gpt_sink(table,width,order,n/2-i-1,n,ids); }
+    let row = native.view(order);
+    for i in 1..n {
+        let end = n-i;
+        let largest = native.u16(row,0);
+        native.put_u16(order,0,native.u16(row,2*end));
+        native.put_u16(order,2*end,largest);
+        _gpt_sink(table,width,order,0,end,ids);
+        let left = native.u16(row,0);
+        if ids {
+            if !_gpt_less(table,width,left,largest,true) { return false; }
+        } else if native.u64(table,width*left+40) >= native.u64(table,width*largest+32) {
+            return false;
+        }
+    }
+    true
+}
+
+fn _gpt_check(native.View table, _GptLayout h, native.Buffer order) -> option<int> {
+    if h.error != 0 || native.length(table) != h.slots*h.width ||
+        native.capacity(order) < h.slots*2 || native.crc32(table) != h.crc { return none(); }
+    let mut n = 0;
+    for slot in 0..h.slots {
+        let at = slot*h.width;
+        if _gpt_unused(table,at) { continue; }
+        let first = native.u64(table,at+32);
+        let last = native.u64(table,at+40);
+        if first < h.first || last < first || last > h.last || _gpt_unused(table,at+16) ||
+            _gpt_label(native.slice(table,at,128),order,false) == none() { return none(); }
+        native.put_u16(order,n*2,slot);
+        n += 1;
+    }
+    if !_gpt_disjoint(table,h.width,order,n,false) ||
+        !_gpt_disjoint(table,h.width,order,n,true) { return none(); }
+    some(n)
+}

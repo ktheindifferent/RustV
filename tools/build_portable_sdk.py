@@ -79,6 +79,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/random_host.rv")
         if name == "autodiff":
             sources.append(ROOT / "core/autodiff_ops.rv")
+        if name == "disk":
+            sources.append(ROOT / "core/disk_tables.rv")
         if name == "fat":
             sources.append(ROOT / "core/fat_tables.rv")
         if name == "uefi":

@@ -238,6 +238,26 @@ This experimental adapter targets the QEMU primary ATA master on ports `0x1f0` t
 
 For the device protocol see the [ATA8-ACS working draft](https://crs.s3lab.io/cs4348/2024/fall/_static/read/hardware/ATA8-ACS.pdf) and [ATA PIO register guide](https://wiki.osdev.org/ATA_PIO_Mode). For the raw entry convention see [uefi.with_ata](api/uefi.md#select-a-disk-entry).
 
+## Find partitions on a disk
+
+The [partition map](../examples/os/volumes.rv) asks for metadata sectors after firmware exit. The work buffer holds both GPT headers and partition tables. Disk contents stay on the data drive. For a 128-slot disk with 512-byte sectors and 128-byte entries, reading both copies takes 67 sector reads and 34,080 bytes of GPT workspace. The display needs another 108 bytes for a name.
+
+```sh
+make compiler-os
+build/rustv1 run examples/os/volume_data.rv -- build/volumes.raw
+build/rustv-os --ata --paging --stack 65536 examples/os/volumes.rv -o build/volumes.img
+```
+
+Use the [second-disk QEMU command](#read-a-second-disk). Set the virtio boot file to `build/volumes.img` and the IDE data file to `build/volumes.raw`. The [data generator](../examples/os/volume_data.rv) creates four small FAT12 volumes on a 512 KiB disk. Keep the two disks separate. The sample's EFI system partition holds a text file and has no boot program.
+
+![Four occupied GPT slots, their locations and the status of both GPT copies and the protective MBR](assets/partition-map.png)
+
+The bar spans the disk. Colors match rows in slot order and dark gaps represent space outside partitions. The table lists the first nine occupied slots. ESP means EFI system partition. The small font displays up to 16 characters per name and uses a question mark outside printable ASCII.
+
+Start a [GPT scan](api/native.md#read-gpt-sectors-on-demand) on the opening ATA event. Each subsequent event supplies one whole sector. Reserve the same workspace between calls. On completion, read [partition entries](api/native.md#use-a-gpt-partition) and use `native.gpt_lba` to translate addresses. A partition's slot number need not be consecutive with its neighbors.
+
+The sample stops with status 0 on a clean disk, 2 when reading from the backup, 3 when only the primary is usable and 4 when both tables are valid but the protective MBR is missing or invalid. A reader fault returns 70 plus its code. Two inconsistent valid tables give status 75. No recovery path writes to the disk.
+
 ## Write a kernel
 
 For an ordinary one-shot entry, define `kernel` with these three parameters, in order. The names are up to you. Every file that uses borrowed buffers needs `use native;`. This example fills the display with gray when one is available and returns a status.
