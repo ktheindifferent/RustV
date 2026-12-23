@@ -244,6 +244,23 @@ fn kernel(native.Buffer screen, native.View boot, native.Buffer work) -> int {
 
 The [workspace heap](api/native.md#allocate-temporary-buffers-in-a-workspace) supplies writable storage. Its metadata needs a 48-byte header plus 40 bytes per span and any alignment padding. It walks the spans before mutation. Keep it under a single owner and discard any outstanding windows before changing a block. The frame pool already excludes the whole boot image, so the two allocators manage disjoint resources.
 
+## Run cooperative jobs
+
+The [boot log viewer](../examples/os/logbook.rv) uses a [work queue](api/native.md#dispatch-cooperative-jobs) and a [mailbox](api/native.md#pass-messages-through-a-bounded-mailbox). One job reads the boot resource in 17-byte chunks. A second job checks the offsets and displays the UTF-8 stream. The log can be up to 4,096 bytes. Run this example from a source checkout.
+
+```sh
+make compiler-os
+printf 'Reader ready\nDisplay ready\nInput → mailbox → console\n' > build/log.txt
+build/rustv-os examples/os/logbook.rv --resource build/log.txt --paging \
+    --stack 65536 -o build/logbook.img
+```
+
+[Boot the image in QEMU](#run-in-qemu) using `build/logbook.img`. A three-slot mailbox makes the higher-priority reader wait for space. Transfer a payload with `mailbox_send` before notifying the receiver. Read the oldest payload before `mailbox_release` clears the slot. Signal the sender when space becomes available. The example uses a zero-length final message, which is distinct from an empty mailbox.
+
+For other drivers, keep each dispatch short. Store a state number or buffer offset in its value. Call `work_advance` with a monotonic tick, then `work_next` to select a job. A turn ends with `work_yield`, `work_wait` or `work_finish`. If nothing is ready, inspect `work_stats` for the next deadline. Pending signals are latched across turns. Use a mailbox for events that must stay distinct.
+
+These helpers operate on one owner's buffers. Serialize access from other CPUs and interrupt handlers yourself. The application supplies its clock and event source. The queue offers no preemption, CPU context switches or hardware timer setup.
+
 ## Use four-level paging
 
 By default the kernel continues using firmware translations. On a QEMU x64 guest you can give a source kernel its own address space with `--paging`. The kernel signature stays the same. Build the image and use the raw disk command from [Run in QEMU](#run-in-qemu).

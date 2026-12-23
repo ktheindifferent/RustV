@@ -191,7 +191,7 @@ fn main() -> result<unit> {
     boot(esp, log, true, 23, "EK")?;
     boot(esp, log, false, 24, "EK")?;
     for (name, code) in [("fields", 25), ("memory", 27), ("surface", 28), ("heap", 29),
-        ("arrays", 30), ("console", 31)] {
+        ("arrays", 30), ("console", 31), ("work", 37)] {
         let test = path(f"tests/native_{name}.rv");
         if command(sdk, [test, emulator, output, target])? != 0 {
             return err(f"native {name} compilation failed");
@@ -210,6 +210,15 @@ fn main() -> result<unit> {
     }
     boot(esp, log, true, 23, "EPK")?;
     named_files(sdk, esp, target, log, resource)?;
+    // Split an arrow across the first two chunks and fill the three-slot mailbox.
+    fs.replace_text(resource, "0123456789ABCDEF→ received\n" +
+        "Reader pauses until the display releases the messages.\nEnd\n")?;
+    if command(sdk, [path("examples/os/logbook.rv"), paging, emulator, embed, resource,
+        path("--stack"), path("65536"), output, target])? != 0 {
+        return err("cooperative log compilation failed");
+    }
+    boot(esp, log, true, 38, "EPK")?;
+    boot(esp, log, false, 39, "EPK")?;
     fs.discard_dir(root)?;
     ok(())
 }

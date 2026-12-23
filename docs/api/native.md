@@ -811,6 +811,159 @@ Move the cell area up by a given number of rows. Fill exposed cells with the cur
 
 Get the bitmap for one Unicode scalar. The low seven bytes hold the seven scanlines from bottom to top. Bit 4 of each byte is the leftmost pixel. The font includes printable ASCII, degree and micro signs, arrows and a few common symbols. Other scalars use the question mark.
 
+## Dispatch cooperative jobs
+
+Use a short [kernel event loop](../kernels.md#run-cooperative-jobs) when the caller controls scheduling. A dispatch is one turn of a state machine. Return the next state with `work_yield` or `work_wait`, or complete the job with `work_finish`. The queue contains no thread stacks and needs no heap. Give one owner exclusive access to all operations, including reads and interrupt delivery.
+
+```rustv
+use native;
+
+export fn two_turns(native.Buffer work) -> bool {
+    let some(size) = native.work_bytes(2) else { return false; };
+    if native.capacity(work) < size || !native.work_init(work, 2, 1, 0) { return false; }
+    let some(a) = native.work_add(work, 10, 0, 3) else { return false; };
+    let some(b) = native.work_add(work, 20, 0, 1) else { return false; };
+    let some(first) = native.work_next(work) else { return false; };
+    if first.id != a || !native.work_priority(work, b, 3) ||
+        !native.work_yield(work, first, 7) { return false; }
+    let some(second) = native.work_next(work) else { return false; };
+    if second.id != b || !native.work_finish(work, second) { return false; }
+    let some(saved) = native.work_info(native.view(work), a) else { return false; };
+    return saved.ready && saved.value == 7 && native.work_cancel(work, a);
+}
+```
+
+### `native.work_bytes`
+
+Return the required extent for 1 through 64 slots. The header uses 40 bytes and each slot uses 80. These are private runtime structures in host byte order. Treat the storage as opaque.
+
+### `native.work_init`
+
+Supply storage, a slot count, a nonzero epoch and the starting clock tick. Choose a different epoch for each queue and every reset while earlier handles may survive. Initialization clears just the required extent. An invalid size or zero epoch leaves the buffer unchanged.
+
+### `native.work_add`
+
+Insert a ready job with a caller-defined tag, initial value and priority from 0 through 255. Return a `native.WorkId`, or `none()` if the storage is invalid, full or out of tickets. Equal tags are allowed. The identifier stays valid across turns of this job.
+
+### `native.work_next`
+
+Claim one turn as a `native.Dispatch`. The highest priority goes first. Ties go to the earliest ready time and then the earliest ticket. A constantly ready higher priority can starve a lower one. Return `none()` on invalid storage, an active dispatch or no ready job. Inspect `work_stats` to distinguish these cases.
+
+### `native.work_info`
+
+Read a job snapshot. A cancelled, finished or superseded identifier returns `none()`. Every operation checks the queue's extent and slot states. Keep sole ownership of the storage. These checks do not authenticate arbitrary bytes.
+
+### `native.work_priority`
+
+Change priority without resetting the ready time. A running turn retains its snapshot. Its next turn uses the new priority.
+
+### `native.work_yield`
+
+Release the active turn with a new value and rejoin the ready queue at the current tick. A previous dispatch cannot release the same job again. Queuing fails on exhausted tickets. Finish or cancel remaining jobs and reinitialize with a fresh epoch before reuse.
+
+### `native.work_finish`
+
+Complete only the matching active dispatch. Clears the slot and invalidates this job's handles.
+
+### `native.work_cancel`
+
+Remove a queued or waiting job. A running job must finish its own turn.
+
+## Wake on events and deadlines
+
+The owner supplies an unsigned monotonic clock and serializes notifications with advances. Choose one tick unit. Call `work_advance` before dispatching expired timers. A wait can listen to several event bits, a deadline or both.
+
+```rustv
+use native;
+
+export fn wake_job(native.Buffer q) -> bool {
+    if !native.work_init(q, 1, 4, 10) { return false; }
+    let some(id) = native.work_add(q, 12, 0, 1) else { return false; };
+    let some(first) = native.work_next(q) else { return false; };
+    if !native.work_notify(q, id, 4) ||
+        !native.work_wait(q, first, 1, 3, some(20)) { return false; }
+    let some(idle) = native.work_stats(native.view(q)) else { return false; };
+    if idle.deadline != some(20) || native.work_broadcast(q, 2) != some(1) {
+        return false;
+    }
+    let some(next) = native.work_next(q) else { return false; };
+    if next.events != 2 || !native.work_wait(q, next, 2, 0, some(30)) ||
+        !native.work_advance(q, 30) { return false; }
+    let some(last) = native.work_next(q) else { return false; };
+    return last.timed_out && last.events == 0 && native.work_finish(q, last);
+}
+```
+
+### `native.work_stats`
+
+Inspect the slot count, ready and waiting counts, whether a job is running, the current tick and the earliest outstanding deadline. An empty or event-only wait set has no deadline. A malformed header, invalid state or truncated queue returns `none()`.
+
+### `native.work_wait`
+
+Release this turn and save its next value. Give an interest mask, an absolute deadline or both. A zero mask with `none()` is invalid. Already pending matches win over an elapsed deadline. Otherwise a deadline at or before the current tick immediately queues a timeout. Each wakeup delivers either the matching bits or a timeout, never both.
+
+### `native.work_notify`
+
+Post a nonzero bit mask to a job. A waiting job wakes on any matching bit. Other bits stay pending until the job next waits for them. Signals received while ready or running stay pending too, including signals arriving after timeout but before the next turn. Repeated pending bits coalesce. Use a mailbox for counts or ordered data.
+
+### `native.work_broadcast`
+
+Post a nonzero mask to all live jobs, including the running job. Return the number of jobs woken. Ties from a single broadcast follow slot order. If there are too few tickets for the batch the queue stays unchanged.
+
+### `native.work_advance`
+
+Process all deadlines up to and including the supplied tick. Preserve their original tick and wait order across large jumps. An equal tick is valid. A decreasing tick fails without mutation. Handle hardware counter wrap before calling.
+
+## Pass messages through a bounded mailbox
+
+Store ordered payloads in fixed slots. One owner manages the mailbox. Copy or consume each borrowed payload before releasing its slot. A zero-length payload is a valid message.
+
+```rustv
+use native;
+
+export fn forward(native.Buffer box) -> bool {
+    let some(size) = native.mailbox_bytes(2, 8) else { return false; };
+    if native.capacity(box) < size || !native.mailbox_init(box, 2, 8, 7) ||
+        !native.mailbox_send(box, 19, b"frame") { return false; }
+    let view = native.view(box);
+    let some(head) = native.mailbox_peek(view, 0) else { return false; };
+    if !native.mailbox_send(box, 20, native.mailbox_data(view, head)) ||
+        !native.mailbox_release(box, head) { return false; }
+    let some(next) = native.mailbox_peek(view, 0) else { return false; };
+    let some(stats) = native.mailbox_stats(view) else { return false; };
+    return stats.count == 1 && next.tag == 20 && next.sequence == 2 &&
+        native.equal(native.mailbox_data(view, next), b"frame");
+}
+```
+
+### `native.mailbox_bytes`
+
+Calculate `48 + slots * (16 + limit)` with overflow checks. Use at least one slot. A zero payload limit supports tags alone.
+
+### `native.mailbox_init`
+
+Initialize the required prefix with a slot count, maximum payload length and nonzero epoch. Choose distinct epochs across mailboxes and resets to prevent stale references from matching new messages.
+
+### `native.mailbox_stats`
+
+Check the header, total extent and counters and return a snapshot. The selected slot's size is checked when looking up a message.
+
+### `native.mailbox_send`
+
+Copy a payload with a caller-defined tag to the tail. A full mailbox, oversized message or exhausted 64-bit sequence counter returns false without overwriting a pending message. Drain and reset with a fresh epoch after sequence exhaustion.
+
+### `native.mailbox_peek`
+
+Read metadata by zero-based distance from the head. Return `none()` if the index is outside the queue or the selected slot exceeds its payload limit.
+
+### `native.mailbox_data`
+
+Borrow the bytes of a current message. An invalid or released reference returns an empty view. Check the metadata with `mailbox_peek` to distinguish a valid empty payload. Never keep a view past release or reset.
+
+### `native.mailbox_release`
+
+Remove the head only if it matches the supplied message. Clear the entire slot before reuse. An out-of-order, expired or repeated release leaves the mailbox unchanged.
+
 ## Allocate temporary buffers in a workspace
 
 A native library can manage a heap inside one exclusive byte buffer. All metadata stays in the buffer. An allocation is a checked handle. Get a fresh window after every resize, and stop using all previous windows before resizing or freeing. This example grows a copy and verifies that the new tail starts at zero.

@@ -156,6 +156,8 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         (Path::new("core/native_paging.rv"), include_str!("../core/native_paging.rv")),
         (Path::new("core/native_surface.rv"), include_str!("../core/native_surface.rv")),
         (Path::new("core/native_console.rv"), include_str!("../core/native_console.rv")),
+        (Path::new("core/native_work.rv"), include_str!("../core/native_work.rv")),
+        (Path::new("core/native_mailbox.rv"), include_str!("../core/native_mailbox.rv")),
     ];
     let items = compile_sources(&sources, &mut libraries)?;
     Ok(format!("\nuse super::super::{{rustv_modules, RvAdd, RvInteger, RvNumber, RvArray, RvWriteIndex}};\n{items}
@@ -185,6 +187,12 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type PciInventory = rv_PciInventory;
         pub type PciLocation = rv_PciLocation;
         pub type Console = rv_Console;
+        pub type WorkId = rv_WorkId;
+        pub type Dispatch = rv_Dispatch;
+        pub type WorkInfo = rv_WorkInfo;
+        pub type WorkStats = rv_WorkStats;
+        pub type MailStats = rv_MailStats;
+        pub type Message = rv_Message;
         pub type BootInfo = rv_BootInfo;
         pub type MemoryRegion = rv_MemoryRegion;
         pub type FrameStats = rv_FrameStats;

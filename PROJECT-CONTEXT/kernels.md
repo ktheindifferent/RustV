@@ -66,3 +66,11 @@ segment, bus, slot, function, vendor, product and class with QMP
 `query-pci` on q35. The display caps the list at eight or nine functions.
 QEMU with OVMF covered 640×480, 800×600 and 1280×800. Physical displays
 remain unverified.
+
+## Cooperative jobs and messages
+
+`core/native_work.rv` stores a single-owner queue in a 40-byte header and at most 64 fixed slots. Absolute deadlines use a caller-provided clock. Compare ready time before ticket for equal priorities. Expiration keeps the wait ticket, so one advance over several deadlines produces a stable order. Wakes latch matching bits once and leave other bits pending. Releasing a dispatch verifies both the job generation and the turn ticket. A broadcast reserves its full ticket range before mutation.
+
+`core/native_mailbox.rv` uses 48 header bytes and fixed slots. Peek validates the selected message. Release clears one head slot. Keep epochs distinct on reset. These helpers provide no synchronization. [The kernel guide](../docs/kernels.md#run-cooperative-jobs) explains `examples/os/logbook.rv`.
+
+Run `python3 tools/contracts.py kernel.work kernel.mailbox --stage 2 --cases 384` for generated ordering, signals, truncation, counter bounds and FIFO checks. `make check-os` runs `tests/native_work.rv` and the graphical and headless boot log cases in `tests/uefi_qemu.rv`.

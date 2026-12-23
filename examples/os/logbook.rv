@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Load a UTF-8 log with --resource. A three-slot mailbox intentionally
+// forces the sender to wait. The receiver keeps UTF-8 state across chunks.
+use native;
+
+const READER = 1;
+const DISPLAY = 2;
+const DATA = 1;
+const SPACE = 2;
+const CHUNK = 17;
+const SLOTS = 3;
+const BG = 0x101b24;
+const PANEL = 0x1a2b38;
+const TEXT = 0xdae5ee;
+const HIGHLIGHT = 0x8fe6be;
+
+copy struct Page(native.Console lines, native.Console status);
+
+fn page(native.Buffer video, native.Surface screen) -> option<Page> {
+    let mut u = screen.width / 320;
+    if screen.height / 200 < u { u = screen.height / 200; }
+    if u == 0 { return none(); }
+    let x = (screen.width - 320 * u) / 2;
+    let y = (screen.height - 200 * u) / 2;
+    if !native.surface_fill(video, screen, 0, 0, screen.width, screen.height, BG) ||
+        !native.surface_fill(video, screen, x + 10 * u, y + 36 * u, 300 * u, 138 * u, PANEL) {
+        return none();
+    }
+    let some(header) = native.console(screen, x + 16 * u, y + 10 * u, 288 * u, 18 * u, u * 2)
+        else { return none(); };
+    let title = native.console_write(video, native.console_colors(header, HIGHLIGHT, BG), b"RUSTV   /   BOOT LOG");
+    if title.failed { return none(); }
+    let some(lines) = native.console(screen, x + 16 * u, y + 42 * u, 288 * u, 126 * u, u)
+        else { return none(); };
+    let some(status) = native.console(screen, x + 16 * u, y + 181 * u, 288 * u, 9 * u, u)
+        else { return none(); };
+    some(Page(native.console_colors(lines, TEXT, PANEL), native.console_colors(status, HIGHLIGHT, BG)))
+}
+
+fn pump(native.Buffer queue, native.Buffer mail, native.Dispatch call,
+    native.WorkId receiver, native.View source) -> bool {
+    let some(stats) = native.mailbox_stats(native.view(mail)) else { return false; };
+    let offset = call.value;
+    if stats.count == stats.slots {
+        return native.work_wait(queue, call, offset, SPACE, none());
+    }
+    let left = native.length(source) - offset;
+    let count = if left < CHUNK { left } else { CHUNK };
+    if !native.mailbox_send(mail, offset, native.slice(source, offset, count)) ||
+        !native.work_notify(queue, receiver, DATA) { return false; }
+    if count == 0 { return native.work_finish(queue, call); }
+    native.work_yield(queue, call, offset + count)
+}
+
+fn complete(native.Buffer video, Page display, int bytes, int messages, int turns) -> bool {
+    let lines = native.console_flush(video, display.lines);
+    let mut c = native.console_number(video, display.status, bytes, 10, 1);
+    c = native.console_write(video, c, b" BYTES   /   ");
+    c = native.console_number(video, c, messages, 10, 1);
+    c = native.console_write(video, c, b" CHUNKS   /   ");
+    c = native.console_number(video, c, turns, 10, 1);
+    c = native.console_write(video, c, b" TURNS");
+    !lines.failed && !c.failed
+}
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    let source = native.boot_resource(boot);
+    if native.length(source) > 4096 { return 1; }
+    let some(tasks) = native.work_bytes(2) else { return 2; };
+    let some(bytes) = native.mailbox_bytes(SLOTS, CHUNK) else { return 2; };
+    let queue = native.region(work, 0, tasks);
+    let mail = native.region(work, tasks, bytes);
+    if !native.work_init(queue, 2, 1, 0) || !native.mailbox_init(mail, SLOTS, CHUNK, 2) { return 3; }
+    let some(sender) = native.work_add(queue, READER, 0, 2) else { return 4; };
+    let some(receiver) = native.work_add(queue, DISPLAY, 0, 1) else { return 4; };
+    let mut display: option<Page> = none();
+    if let some(screen) = native.boot_surface(boot) {
+        display = page(video, screen);
+        if display == none() { return 5; }
+    }
+    let mut chunks = 0;
+    // All source chunks, termination, waits and notifications are bounded.
+    for step in 1..4 * (native.length(source) / CHUNK + 2) + 8 {
+        let some(call) = native.work_next(queue) else { return 6; };
+        if call.tag == READER {
+            if !pump(queue, mail, call, receiver, source) { return 7; }
+            continue;
+        }
+        let view = native.view(mail);
+        let some(item) = native.mailbox_peek(view, 0) else {
+            if !native.work_wait(queue, call, call.value, DATA, none()) { return 8; }
+            continue;
+        };
+        if item.tag != call.value { return 9; }
+        // Consume the borrowed bytes before releasing their slot.
+        let payload = native.mailbox_data(view, item);
+        if !native.equal(payload, native.slice(source, call.value, item.size)) { return 10; }
+        if let some(previous) = display {
+            let mut p = previous;
+            p.lines = native.console_write(video, p.lines, payload);
+            if p.lines.failed { return 11; }
+            display = some(p);
+        }
+        if !native.mailbox_release(mail, item) { return 12; }
+        let some(stats) = native.mailbox_stats(view) else { return 13; };
+        let total = call.value + item.size;
+        if item.size == 0 {
+            if total != native.length(source) || stats.count != 0 || !native.work_finish(queue, call) {
+                return 14;
+            }
+            if let some(p) = display {
+                if !complete(video, p, total, chunks, step) { return 15; }
+                return 38;
+            }
+            return 39;
+        }
+        chunks += 1;
+        if stats.count == 0 {
+            if !native.work_notify(queue, sender, SPACE) ||
+                !native.work_wait(queue, call, total, DATA, none()) { return 16; }
+        } else if !native.work_yield(queue, call, total) { return 17; }
+    }
+    18
+}

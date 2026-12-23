@@ -2546,6 +2546,30 @@ A snapshot of a frame pool. `base` is a byte address. Reserved pages occupy `pag
 
 `int base` · `int pages` · `int free` · `int used`
 
+### `native.WorkId`
+
+An identifier from `work_add`. Read `int slot`. The slot can be reused, so keep the full identifier across turns.
+
+### `native.Dispatch`
+
+One active turn. Read `native.WorkId id`, `int tag`, `int value`, `int priority`, `int events` and `bool timed_out`. Keep the dispatch for the matching yield, wait or finish.
+
+### `native.WorkInfo`
+
+Read `int tag`, `int value`, `int priority`, `bool ready`, `bool running`, `bool waiting`, `int pending`, `int interest`, `option<int> deadline`, `int events` and `bool timed_out`. Pending bits are reserved for a later wait. The events and timeout fields describe the queued delivery.
+
+### `native.WorkStats`
+
+Read `int slots`, `int ready`, `int waiting`, `bool running`, `int now` and `option<int> deadline`. There can be one active dispatch.
+
+### `native.MailStats`
+
+Read `int slots`, `int limit`, `int count`, `int sent` and `int taken`. The limit is in bytes per slot. Sent and taken are totals since initialization.
+
+### `native.Message`
+
+A reference to a queued message. Read `int sequence`, `int tag` and `int size`. Sequence numbers start at one.
+
 ### `native.Allocation`
 
 A handle to one live block from `native.heap_alloc`. The numeric address is relative to the declared heap base. The offset is relative to the buffer. The private allocation number distinguishes a new block at a reused address.

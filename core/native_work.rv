@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A cooperative work queue entirely inside caller-owned storage.
+// One owner serializes all access, including delivery from device drivers.
+// The caller chooses the unit and origin of a monotonic 64-bit clock.
+use native;
+
+copy struct WorkId(int slot, private int birth, private int epoch);
+copy struct Dispatch(WorkId id, int tag, int value, int priority, int events, bool timed_out,
+    private int ticket);
+copy struct WorkInfo(int tag, int value, int priority, bool ready, bool running, bool waiting,
+    int pending, int interest, option<int> deadline, int events, bool timed_out, private int ticket);
+copy struct WorkStats(int slots, int ready, int waiting, bool running, int now, option<int> deadline,
+    private int epoch, private int ticket, private int vacant, private int next);
+
+// Header: magic, slot count, epoch, clock, last ticket.
+// Slot: birth ticket, current ticket, tag, value, priority, state,
+// ready time or deadline, pending events, interest or delivery, timeout.
+// State 0 is free, 1 ready, 2 dispatched, 3 waiting, 4 waiting with deadline.
+fn work_bytes(int slots) -> option<int> {
+    if slots == 0 || slots > 64 { return none(); }
+    some(40 + 80 * slots)
+}
+
+fn work_init(native.Buffer data, int slots, int epoch, int now) -> bool {
+    let some(size) = work_bytes(slots) else { return false; };
+    if epoch == 0 || native.capacity(data) < size { return false; }
+    native.fill_u8(data, 0, size, 0);
+    native.put_u64(data, 8, slots);
+    native.put_u64(data, 16, epoch);
+    native.put_u64(data, 24, now);
+    native.copy(data, 0, b"RVWORK01", 0, 8)
+}
+
+fn _work_offset(int slot) -> int { 40 + 80 * slot }
+
+fn work_stats(native.View data) -> option<WorkStats> {
+    if native.length(data) < 40 || !native.equal(native.slice(data, 0, 8), b"RVWORK01") { return none(); }
+    let slots = native.u64(data, 8);
+    let some(size) = work_bytes(slots) else { return none(); };
+    let epoch = native.u64(data, 16);
+    if epoch == 0 || native.length(data) < size { return none(); }
+    let now = native.u64(data, 24);
+    let ticket = native.u64(data, 32);
+    let mut stats = WorkStats(slots, 0, 0, false, now, none(), epoch, ticket, slots, slots);
+    let mut best = 0;
+    let mut since = 0;
+    let mut oldest = 0;
+    for i in 0..slots {
+        let pos = _work_offset(i);
+        let state = native.u64(data, pos + 40);
+        if state == 0 {
+            for word in 0..10 { if native.u64(data, pos + word * 8) != 0 { return none(); } }
+            if stats.vacant == slots { stats.vacant = i; }
+            continue;
+        }
+        let birth = native.u64(data, pos);
+        let order = native.u64(data, pos + 8);
+        let priority = native.u64(data, pos + 32);
+        let time = native.u64(data, pos + 48);
+        let mask = native.u64(data, pos + 64);
+        let timed = native.u64(data, pos + 72);
+        if birth == 0 || order < birth || ticket < order || priority > 255 || state > 4 { return none(); }
+        if state == 1 {
+            if time > now || timed > 1 || (timed != 0 && mask != 0) { return none(); }
+            if stats.next == slots || priority > best ||
+                (priority == best && (time < since || (time == since && order < oldest))) {
+                stats.next = i;
+                best = priority;
+                since = time;
+                oldest = order;
+            }
+            stats.ready += 1;
+        } else if state == 2 {
+            if stats.running || time != 0 || mask != 0 || timed != 0 { return none(); }
+            stats.running = true;
+        } else {
+            if timed != 0 || (mask & native.u64(data, pos + 56)) != 0 { return none(); }
+            if state == 3 {
+                if mask == 0 || time != 0 { return none(); }
+            } else {
+                if time <= now { return none(); }
+                if let some(deadline) = stats.deadline {
+                    if time < deadline { stats.deadline = some(time); }
+                } else { stats.deadline = some(time); }
+            }
+            stats.waiting += 1;
+        }
+    }
+    some(stats)
+}
+
+fn _work_position(native.View data, WorkStats stats, WorkId id) -> option<int> {
+    if stats.epoch != id.epoch || id.slot >= stats.slots || id.birth == 0 { return none(); }
+    let pos = _work_offset(id.slot);
+    if native.u64(data, pos) != id.birth { return none(); }
+    some(pos)
+}
+
+fn work_info(native.View data, WorkId id) -> option<WorkInfo> {
+    let some(stats) = work_stats(data) else { return none(); };
+    let some(pos) = _work_position(data, stats, id) else { return none(); };
+    let state = native.u64(data, pos + 40);
+    let mask = native.u64(data, pos + 64);
+    let deadline = if state == 4 { some(native.u64(data, pos + 48)) } else { none() };
+    some(WorkInfo(native.u64(data, pos + 16), native.u64(data, pos + 24), native.u64(data, pos + 32),
+        state == 1, state == 2, state >= 3, native.u64(data, pos + 56),
+        if state >= 3 { mask } else { 0 }, deadline, if state == 1 { mask } else { 0 },
+        native.u64(data, pos + 72) == 1, native.u64(data, pos + 8)))
+}
+
+fn work_add(native.Buffer data, int tag, int value, int priority) -> option<WorkId> {
+    let some(stats) = work_stats(native.view(data)) else { return none(); };
+    if priority > 255 || stats.vacant == stats.slots || stats.ticket == ~0 { return none(); }
+    let pos = _work_offset(stats.vacant);
+    let id = WorkId(stats.vacant, stats.ticket + 1, stats.epoch);
+    native.put_u64(data, 32, id.birth);
+    native.put_u64(data, pos, id.birth);
+    native.put_u64(data, pos + 8, id.birth);
+    native.put_u64(data, pos + 16, tag);
+    native.put_u64(data, pos + 24, value);
+    native.put_u64(data, pos + 32, priority);
+    native.put_u64(data, pos + 40, 1);
+    native.put_u64(data, pos + 48, stats.now);
+    some(id)
+}
+
+fn work_next(native.Buffer data) -> option<Dispatch> {
+    let view = native.view(data);
+    let some(stats) = work_stats(view) else { return none(); };
+    if stats.running || stats.ready == 0 { return none(); }
+    let pos = _work_offset(stats.next);
+    let id = WorkId(stats.next, native.u64(view, pos), stats.epoch);
+    let call = Dispatch(id, native.u64(view, pos + 16), native.u64(view, pos + 24),
+        native.u64(view, pos + 32), native.u64(view, pos + 64),
+        native.u64(view, pos + 72) == 1, native.u64(view, pos + 8));
+    native.put_u64(data, pos + 40, 2);
+    native.put_u64(data, pos + 48, 0);
+    native.fill_u8(data, pos + 64, 16, 0);
+    some(call)
+}
+
+fn _work_running(native.View data, WorkStats stats, Dispatch call) -> option<int> {
+    let some(pos) = _work_position(data, stats, call.id) else { return none(); };
+    if native.u64(data, pos + 40) != 2 || native.u64(data, pos + 8) != call.ticket { return none(); }
+    some(pos)
+}
+
+fn work_finish(native.Buffer data, Dispatch call) -> bool {
+    let some(stats) = work_stats(native.view(data)) else { return false; };
+    let some(pos) = _work_running(native.view(data), stats, call) else { return false; };
+    native.fill_u8(data, pos, 80, 0)
+}
+
+fn work_cancel(native.Buffer data, WorkId id) -> bool {
+    let some(stats) = work_stats(native.view(data)) else { return false; };
+    let some(pos) = _work_position(native.view(data), stats, id) else { return false; };
+    if native.u64(native.view(data), pos + 40) == 2 { return false; }
+    native.fill_u8(data, pos, 80, 0)
+}
+
+fn work_priority(native.Buffer data, WorkId id, int priority) -> bool {
+    let some(stats) = work_stats(native.view(data)) else { return false; };
+    let some(pos) = _work_position(native.view(data), stats, id) else { return false; };
+    priority <= 255 && native.put_u64(data, pos + 32, priority)
+}
+
+fn _work_ready(native.Buffer data, int pos, int time, int order, int events, bool timed_out) {
+    native.put_u64(data, pos + 8, order);
+    native.put_u64(data, pos + 40, 1);
+    native.put_u64(data, pos + 48, time);
+    native.put_u64(data, pos + 64, events);
+    native.put_u64(data, pos + 72, if timed_out { 1 } else { 0 });
+}
+
+fn work_yield(native.Buffer data, Dispatch call, int value) -> bool {
+    let some(stats) = work_stats(native.view(data)) else { return false; };
+    let some(pos) = _work_running(native.view(data), stats, call) else { return false; };
+    if stats.ticket == ~0 { return false; }
+    native.put_u64(data, 32, stats.ticket + 1);
+    native.put_u64(data, pos + 24, value);
+    _work_ready(data, pos, stats.now, stats.ticket + 1, 0, false);
+    true
+}
+
+fn work_wait(native.Buffer data, Dispatch call, int value, int interest, option<int> deadline) -> bool {
+    let view = native.view(data);
+    let some(stats) = work_stats(view) else { return false; };
+    let some(pos) = _work_running(view, stats, call) else { return false; };
+    if stats.ticket == ~0 || (interest == 0 && deadline == none()) { return false; }
+    let order = stats.ticket + 1;
+    native.put_u64(data, 32, order);
+    native.put_u64(data, pos + 8, order);
+    native.put_u64(data, pos + 24, value);
+    // Notice anything latched since the preceding wait. Deliver all
+    // matching bits in one turn and preserve the remainder for later.
+    let pending = native.u64(view, pos + 56);
+    if (pending & interest) != 0 {
+        native.put_u64(data, pos + 56, pending & ~interest);
+        _work_ready(data, pos, stats.now, order, pending & interest, false);
+        return true;
+    }
+    if let some(until) = deadline {
+        if until <= stats.now {
+            _work_ready(data, pos, stats.now, order, 0, true);
+            return true;
+        }
+        native.put_u64(data, pos + 40, 4);
+        native.put_u64(data, pos + 48, until);
+    } else {
+        native.put_u64(data, pos + 40, 3);
+    }
+    native.put_u64(data, pos + 64, interest)
+}
+
+fn work_advance(native.Buffer data, int now) -> bool {
+    let view = native.view(data);
+    let some(stats) = work_stats(view) else { return false; };
+    if now < stats.now { return false; }
+    // Keep each timer's original deadline and wait order even when
+    // a tick crosses multiple deadlines or several timers expire together.
+    for i in 0..stats.slots {
+        let pos = _work_offset(i);
+        if native.u64(view, pos + 40) != 4 { continue; }
+        let until = native.u64(view, pos + 48);
+        if until <= now { _work_ready(data, pos, until, native.u64(view, pos + 8), 0, true); }
+    }
+    native.put_u64(data, 24, now)
+}
+
+fn _work_match(native.View view, int pos, int bits) -> int {
+    if native.u64(view, pos + 40) < 3 { return 0; }
+    bits & native.u64(view, pos + 64)
+}
+
+fn _work_signal(native.Buffer data, int pos, int bits, int now, int order) -> int {
+    let view = native.view(data);
+    let events = _work_match(view, pos, bits);
+    let pending = native.u64(view, pos + 56);
+    native.put_u64(data, pos + 56, pending | (bits & ~events));
+    if events == 0 { return order; }
+    _work_ready(data, pos, now, order + 1, events, false);
+    order + 1
+}
+
+fn work_notify(native.Buffer data, WorkId id, int bits) -> bool {
+    let view = native.view(data);
+    let some(stats) = work_stats(view) else { return false; };
+    let some(pos) = _work_position(view, stats, id) else { return false; };
+    if bits == 0 || (stats.ticket == ~0 && _work_match(view, pos, bits) != 0) { return false; }
+    let order = _work_signal(data, pos, bits, stats.now, stats.ticket);
+    native.put_u64(data, 32, order)
+}
+
+fn work_broadcast(native.Buffer data, int bits) -> option<int> {
+    let view = native.view(data);
+    let some(stats) = work_stats(view) else { return none(); };
+    if bits == 0 { return none(); }
+    // Reserve all required tickets before updating the first slot.
+    let mut waking = 0;
+    for i in 0..stats.slots {
+        if _work_match(view, _work_offset(i), bits) != 0 { waking += 1; }
+    }
+    if waking > ~stats.ticket { return none(); }
+    let mut order = stats.ticket;
+    for i in 0..stats.slots {
+        let pos = _work_offset(i);
+        if native.u64(view, pos + 40) != 0 { order = _work_signal(data, pos, bits, stats.now, order); }
+    }
+    native.put_u64(data, 32, order);
+    some(waking)
+}

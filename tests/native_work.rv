@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A deterministic event loop, run directly after the UEFI handoff.
+use native;
+
+fn turns(native.Buffer queue) -> bool {
+    let view = native.view(queue);
+    if !native.work_init(queue, 3, 5, 20) { return false; }
+    let some(first) = native.work_add(queue, 11, 0, 3) else { return false; };
+    let some(second) = native.work_add(queue, 22, 0, 3) else { return false; };
+    let some(third) = native.work_add(queue, 33, 0, 4) else { return false; };
+    if native.work_add(queue, 44, 0, 5) != none() { return false; }
+    let some(a) = native.work_next(queue) else { return false; };
+    if a.id != third || a.tag != 33 || a.priority != 4 || native.work_cancel(queue, third) ||
+        native.work_next(queue) != none() || !native.work_priority(queue, third, 3) ||
+        !native.work_yield(queue, a, 8) || native.work_finish(queue, a) { return false; }
+    let some(b) = native.work_next(queue) else { return false; };
+    if b.id != first || !native.work_wait(queue, b, 4, 0, some(70)) { return false; }
+    let some(c) = native.work_next(queue) else { return false; };
+    if c.id != second || !native.work_wait(queue, c, 5, 4, some(40)) { return false; }
+    let some(d) = native.work_next(queue) else { return false; };
+    if d.id != third || d.value != 8 || d.priority != 3 || native.work_finish(queue, a) ||
+        native.work_wait(queue, a, 1, 1, none()) || !native.work_wait(queue, d, 6, 0, some(40)) {
+        return false;
+    }
+    let some(idle) = native.work_stats(view) else { return false; };
+    if idle.slots != 3 || idle.ready != 0 || idle.waiting != 3 || idle.running ||
+        idle.deadline != some(40) || idle.now != 20 || native.work_advance(queue, 19) ||
+        !native.work_advance(queue, 90) { return false; }
+    for (id, value) in array[(second, 5), (third, 6), (first, 4)] {
+        let some(e) = native.work_next(queue) else { return false; };
+        if e.id != id || e.value != value || !e.timed_out || e.events != 0 ||
+            !native.work_finish(queue, e) || native.work_info(view, id) != none() {
+            return false;
+        }
+    }
+    let some(reused) = native.work_add(queue, 11, 0, 3) else { return false; };
+    if reused.slot != first.slot || first == reused || native.work_notify(queue, first, 7) ||
+        native.work_cancel(queue, first) || !native.work_cancel(queue, reused) { return false; }
+    true
+}
+
+fn signals(native.Buffer queue) -> bool {
+    let view = native.view(queue);
+    if !native.work_init(queue, 2, 6, ~1) { return false; }
+    let some(first) = native.work_add(queue, 2, 0, 8) else { return false; };
+    let some(second) = native.work_add(queue, 3, 0, 8) else { return false; };
+    let some(a) = native.work_next(queue) else { return false; };
+    // A signal delivered while running wins over an already elapsed timeout.
+    if !native.work_notify(queue, first, 5) || !native.work_notify(queue, first, 1) ||
+        native.work_wait(queue, a, 20, 0, none()) ||
+        !native.work_wait(queue, a, 20, 3, some(~1)) { return false; }
+    let some(info) = native.work_info(view, first) else { return false; };
+    if info.events != 1 || info.pending != 4 || info.timed_out || info.deadline != none() ||
+        !info.ready || info.running || info.waiting { return false; }
+    let some(b) = native.work_next(queue) else { return false; };
+    if b.id != second || !native.work_wait(queue, b, 21, 3, some(~0)) { return false; }
+    let some(c) = native.work_next(queue) else { return false; };
+    if c.id != first || c.events != 1 || c.timed_out || !native.work_wait(queue, c, 22, 8, none()) ||
+        native.work_broadcast(queue, 0) != none() || native.work_broadcast(queue, 10) != some(2) {
+        return false;
+    }
+    let some(d) = native.work_next(queue) else { return false; };
+    if d.id != first || d.events != 8 || !native.work_wait(queue, d, 23, 6, none()) { return false; }
+    let some(e) = native.work_next(queue) else { return false; };
+    if e.id != second || e.events != 2 || !native.work_wait(queue, e, 24, 0, some(~0)) ||
+        !native.work_advance(queue, ~0) || !native.work_notify(queue, second, 1) { return false; }
+    let some(f) = native.work_next(queue) else { return false; };
+    if f.id != first || f.events != 6 || f.timed_out || !native.work_finish(queue, f) { return false; }
+    let some(g) = native.work_next(queue) else { return false; };
+    if g.id != second || !g.timed_out || g.events != 0 ||
+        !native.work_wait(queue, g, 25, ~0, some(~0)) { return false; }
+    let some(h) = native.work_next(queue) else { return false; };
+    if h.value != 25 || h.events != 9 || h.timed_out || !native.work_finish(queue, h) { return false; }
+    // A distinct epoch invalidates tokens even when a queue starts again at slot zero.
+    if !native.work_init(queue, 2, 7, 1) { return false; }
+    let some(fresh) = native.work_add(queue, 2, 0, 8) else { return false; };
+    fresh != first && !native.work_cancel(queue, first) && native.work_cancel(queue, fresh)
+}
+
+export fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    if native.work_bytes(0) != none() || native.work_bytes(65) != none() ||
+        native.work_bytes(64) != some(5160) || native.capacity(work) < 5162 { return 1; }
+    let queue = native.region(work, 1, 5160);
+    if !native.fill_u8(work, 0, 5162, 165) || !turns(queue) { return 2; }
+    if !signals(queue) { return 3; }
+    if !native.work_init(queue, 64, 10, 30) { return 4; }
+    for i in 0..64 {
+        if native.work_add(queue, i, ~i, i) == none() { return 5; }
+    }
+    for i in 0..64 {
+        let some(turn) = native.work_next(queue) else { return 6; };
+        if turn.tag != 63 - i || turn.value != ~(63 - i) || !native.work_finish(queue, turn) { return 7; }
+    }
+    if native.u8(native.view(work), 0) != 165 || native.u8(native.view(work), 5161) != 165 { return 8; }
+    37
+}

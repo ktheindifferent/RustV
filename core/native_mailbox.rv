@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Fixed-stride FIFO for ordered messages. Only the owner mutates the
+// buffer. A notice bit can coalesce while every queued payload survives.
+use native;
+
+copy struct MailStats(int slots, int limit, int count, int sent, int taken, private int epoch);
+copy struct Message(int sequence, int tag, int size, private int epoch, private int offset);
+
+fn mailbox_bytes(int slots, int limit) -> option<int> {
+    if slots == 0 || limit > ~16 || slots > ~48 / (16 + limit) { return none(); }
+    some(48 + slots * (16 + limit))
+}
+
+fn mailbox_init(native.Buffer data, int slots, int limit, int epoch) -> bool {
+    let some(size) = mailbox_bytes(slots, limit) else { return false; };
+    if epoch == 0 || size > native.capacity(data) { return false; }
+    native.fill_u8(data, 0, size, 0);
+    native.put_u64(data, 8, epoch);
+    native.put_u64(data, 16, slots);
+    native.put_u64(data, 24, limit);
+    native.copy(data, 0, b"RVMAIL01", 0, 8)
+}
+
+fn mailbox_stats(native.View data) -> option<MailStats> {
+    if native.length(data) < 48 || !native.equal(native.slice(data, 0, 8), b"RVMAIL01") { return none(); }
+    let epoch = native.u64(data, 8);
+    let slots = native.u64(data, 16);
+    let limit = native.u64(data, 24);
+    let some(size) = mailbox_bytes(slots, limit) else { return none(); };
+    let sent = native.u64(data, 32);
+    let taken = native.u64(data, 40);
+    if epoch == 0 || size > native.length(data) || taken > sent || sent - taken > slots { return none(); }
+    some(MailStats(slots, limit, sent - taken, sent, taken, epoch))
+}
+
+fn _mailbox_slot(MailStats stats, int index) -> int {
+    48 + (index % stats.slots) * (16 + stats.limit)
+}
+
+fn mailbox_send(native.Buffer data, int tag, native.View payload) -> bool {
+    let some(stats) = mailbox_stats(native.view(data)) else { return false; };
+    let size = native.length(payload);
+    if stats.sent == ~0 || stats.count == stats.slots || size > stats.limit { return false; }
+    let pos = _mailbox_slot(stats, stats.sent);
+    // Copy first. A caller may forward the contents of a queued message.
+    if !native.copy(data, pos + 16, payload, 0, size) { return false; }
+    native.put_u64(data, pos, tag);
+    native.put_u64(data, pos + 8, size);
+    native.put_u64(data, 32, stats.sent + 1)
+}
+
+fn mailbox_peek(native.View data, int index) -> option<Message> {
+    let some(stats) = mailbox_stats(data) else { return none(); };
+    if index >= stats.count { return none(); }
+    let number = stats.taken + index;
+    let pos = _mailbox_slot(stats, number);
+    let size = native.u64(data, pos + 8);
+    if size > stats.limit { return none(); }
+    some(Message(number + 1, native.u64(data, pos), size, stats.epoch, pos + 16))
+}
+
+fn mailbox_data(native.View data, Message item) -> native.View {
+    let some(stats) = mailbox_stats(data) else { return b""; };
+    if item.sequence <= stats.taken || item.sequence > stats.sent ||
+        mailbox_peek(data, item.sequence - stats.taken - 1) != some(item) { return b""; }
+    native.slice(data, item.offset, item.size)
+}
+
+fn mailbox_release(native.Buffer data, Message item) -> bool {
+    let view = native.view(data);
+    if mailbox_peek(view, 0) != some(item) { return false; }
+    let width = native.u64(view, 24) + 16;
+    native.fill_u8(data, item.offset - 16, width, 0);
+    native.put_u64(data, 40, item.sequence)
+}

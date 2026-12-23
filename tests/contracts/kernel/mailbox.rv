@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+export fn test_kernel_mailbox_order(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let slots = 1 + n % 8;
+    let limit = _draw(n, 0) % 65;
+    let size = 48 + slots * (16 + limit);
+    let box = native.region(out, 1, size);
+    let view = native.view(box);
+    if native.mailbox_bytes(slots, limit) != some(size) || !native.mailbox_init(box, slots, limit, 7) {
+        return violation(report, b"mailbox extent");
+    }
+    let mut ids = array[0; 8];
+    let mut sizes = array[0; 8];
+    let mut starts = array[0; 8];
+    let mut count = 0;
+    let mut sent = 0;
+    let mut taken = 0;
+    let mut released: option<native.Message> = none();
+    for step in 0..100 {
+        let choice = _draw(n, step * 3 + 1);
+        if count == 0 || choice % 2 == 0 {
+            let base = _draw(n, step * 3 + 2) % (native.length(data) + 1);
+            let mut length = _draw(n, step * 3 + 3) % (limit + 3);
+            if length > native.length(data) - base { length = native.length(data) - base; }
+            let packet = native.slice(data, base, length);
+            let expected = count < slots && length <= limit;
+            if !native.copy(work, 0, view, 0, size) || native.mailbox_send(box, choice, packet) != expected {
+                return violation(report, b"send acceptance");
+            }
+            if expected {
+                ids[count] = choice;
+                sizes[count] = length;
+                starts[count] = base;
+                count += 1;
+                sent += 1;
+            } else if !native.equal(view, native.slice(native.view(work), 0, size)) {
+                return violation(report, b"rejected send changed mailbox");
+            }
+        } else {
+            let some(first) = native.mailbox_peek(view, 0) else { return violation(report, b"no head"); };
+            if count > 1 {
+                let some(next) = native.mailbox_peek(view, 1) else { return violation(report, b"no second"); };
+                if native.mailbox_release(box, next) { return violation(report, b"out of order release"); }
+            }
+            if !native.mailbox_release(box, first) || native.mailbox_release(box, first) {
+                return violation(report, b"double release");
+            }
+            released = some(first);
+            count -= 1;
+            taken += 1;
+            for i in 0..count {
+                ids[i] = ids[i + 1];
+                sizes[i] = sizes[i + 1];
+                starts[i] = starts[i + 1];
+            }
+        }
+        if let some(old) = released {
+            if native.length(native.mailbox_data(view, old)) != 0 || native.mailbox_release(box, old) {
+                return violation(report, b"stale message");
+            }
+        }
+        if native.mailbox_peek(view, count) != none() || native.mailbox_peek(view, ~0) != none() {
+            return violation(report, b"message bounds");
+        }
+        let some(stats) = native.mailbox_stats(view) else { return violation(report, b"invalid header"); };
+        if stats.slots != slots || stats.limit != limit || stats.count != count ||
+            stats.sent != sent || stats.taken != taken { return violation(report, b"mailbox counts"); }
+        for i in 0..count {
+            let some(item) = native.mailbox_peek(view, i) else { return violation(report, b"missing message"); };
+            let source = native.slice(data, starts[i], sizes[i]);
+            if item.sequence != taken + i + 1 || item.tag != ids[i] || item.size != sizes[i] ||
+                !native.equal(source, native.mailbox_data(view, item)) {
+                return violation(report, b"message contents, order or length");
+            }
+        }
+    }
+    if !guard(out, size + 1) || native.u8(native.view(out), 0) != 0xa5 {
+        return violation(report, b"mailbox guards");
+    }
+    0
+}
+
+export fn test_kernel_mailbox_edges(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let box = native.region(out, 0, 96);
+    let view = native.view(box);
+    if native.mailbox_bytes(0, 1) != none() || native.mailbox_bytes(1, ~0) != none() ||
+        native.mailbox_bytes(~0, 1) != none() || native.mailbox_bytes(1, ~64) != some(~0) ||
+        native.mailbox_init(box, 2, 9, 1) || native.mailbox_init(box, 1, 1, 0) || !guard(out, 0) ||
+        !native.mailbox_init(box, 2, 8, 1) || !native.mailbox_send(box, n, b"abcdefgh") {
+        return violation(report, b"capacity arithmetic");
+    }
+    let some(first) = native.mailbox_peek(view, 0) else { return violation(report, b"initial message"); };
+    if !native.mailbox_send(box, ~n, native.mailbox_data(view, first)) ||
+        !native.mailbox_release(box, first) { return violation(report, b"forwarding"); }
+    for i in 48..72 { if native.u8(view, i) != 0 { return violation(report, b"uncleared slot"); } }
+    let some(next) = native.mailbox_peek(view, 0) else { return violation(report, b"forwarded message"); };
+    if !native.equal(native.mailbox_data(view, next), b"abcdefgh") || next.tag != ~n {
+        return violation(report, b"aliased message copy");
+    }
+    for i in 0..96 {
+        if native.mailbox_stats(native.slice(view, 0, i)) != none() {
+            return violation(report, b"truncated mailbox");
+        }
+    }
+    native.put_u64(box, 80, 9);
+    if native.mailbox_peek(view, 0) != none() || native.mailbox_release(box, next) ||
+        native.length(native.mailbox_data(view, next)) != 0 { return violation(report, b"invalid slot size"); }
+    if !native.mailbox_init(box, 2, 8, 2) || !native.mailbox_send(box, n, b"abcdefgh") ||
+        native.mailbox_release(box, first) || native.length(native.mailbox_data(view, first)) != 0 {
+        return violation(report, b"mailbox epoch");
+    }
+    if !native.mailbox_init(box, 3, 0, 3) || !native.mailbox_send(box, n, b"") ||
+        native.mailbox_send(box, 4, b"a") { return violation(report, b"empty messages"); }
+    // Last representable sequence number can be acknowledged, never wrapped.
+    native.put_u64(box, 32, ~1);
+    native.put_u64(box, 40, ~1);
+    if !native.mailbox_send(box, n, b"") || native.mailbox_send(box, n, b"") {
+        return violation(report, b"message counter exhausted");
+    }
+    let some(last) = native.mailbox_peek(view, 0) else { return violation(report, b"last slot"); };
+    if last.sequence != ~0 || !native.mailbox_release(box, last) || native.mailbox_send(box, n, b"") ||
+        !guard(out, 96) { return violation(report, b"sequence wrap or padding"); }
+    0
+}

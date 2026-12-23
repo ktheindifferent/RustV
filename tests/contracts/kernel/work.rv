@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+// Compare each turn with a separate table of priorities and last turns.
+// No queue offsets or library ticket values enter this model.
+export fn test_kernel_work_priority(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let slots = 2 + n % 11;
+    let some(size) = native.work_bytes(slots) else { return violation(report, b"storage calculation"); };
+    let queue = native.region(out, 0, size);
+    let view = native.view(queue);
+    if !native.work_init(queue, slots, n | 1, 15) { return violation(report, b"queue init"); }
+    let mut priority = array[0; 12];
+    let mut value = array[0; 12];
+    let mut last = array[0; 12];
+    for i in 0..slots {
+        priority[i] = _draw(n, i) % 4;
+        last[i] = i;
+        let some(id) = native.work_add(queue, i, 0, priority[i]) else { return violation(report, b"queue add"); };
+        if id.slot != i { return violation(report, b"slot choice"); }
+    }
+    let mut previous: option<native.Dispatch> = none();
+    for turn in 0..48 {
+        let mut best = 0;
+        for i in 1..slots {
+            if priority[i] > priority[best] || (priority[i] == priority[best] && last[i] < last[best]) {
+                best = i;
+            }
+        }
+        let some(call) = native.work_next(queue) else { return violation(report, b"lost ready job"); };
+        if call.tag != best || call.value != value[best] || call.priority != priority[best] ||
+            call.events != 0 || call.timed_out || native.work_next(queue) != none() ||
+            native.work_cancel(queue, call.id) || native.work_wait(queue, call, 0, 0, none()) {
+            return violation(report, b"priority, value or concurrent dispatch");
+        }
+        if let some(old) = previous {
+            if native.work_finish(queue, old) || native.work_yield(queue, old, 0) {
+                return violation(report, b"stale dispatch");
+            }
+        }
+        let some(state) = native.work_info(view, call.id) else { return violation(report, b"running state"); };
+        if !state.running || state.waiting || state.ready || state.value != call.value ||
+            state.tag != best || state.priority != priority[best] || state.pending != 0 ||
+            state.deadline != none() { return violation(report, b"running job metadata"); }
+        priority[best] = _draw(n, 20 + turn) % 4;
+        value[best] += 1;
+        last[best] = slots + turn;
+        if !native.work_priority(queue, call.id, priority[best]) ||
+            !native.work_yield(queue, call, value[best]) { return violation(report, b"turn release"); }
+        previous = some(call);
+    }
+    let some(stats) = native.work_stats(view) else { return violation(report, b"queue stats"); };
+    if stats.slots != slots || stats.ready != slots || stats.running || stats.waiting != 0 ||
+        stats.deadline != none() || stats.now != 15 || !guard(out, size) {
+        return violation(report, b"ready accounting or padding");
+    }
+    0
+}
+
+export fn test_kernel_work_deadlines(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let clock = if n % 2 == 0 { 0 } else { ~32 };
+    let queue = native.region(out, 0, 1000);
+    let view = native.view(queue);
+    if !native.work_init(queue, 12, 42, clock) { return violation(report, b"timer init"); }
+    let mut due = array[0; 12];
+    let mut first = 32;
+    for i in 0..12 {
+        due[i] = 1 + _draw(n, i) % 16;
+        if due[i] < first { first = due[i]; }
+        if native.work_add(queue, i, 0, 1) == none() { return violation(report, b"timer add"); }
+    }
+    for i in 0..12 {
+        let some(d) = native.work_next(queue) else { return violation(report, b"timer start"); };
+        if d.tag != i || !native.work_wait(queue, d, due[i], 4, some(clock + due[i])) {
+            return violation(report, b"timer wait");
+        }
+        let some(state) = native.work_info(view, d.id) else { return violation(report, b"missing timer"); };
+        if !state.waiting || state.interest != 4 || state.ready || state.running ||
+            state.deadline != some(clock + due[i]) { return violation(report, b"timer metadata"); }
+    }
+    let some(start) = native.work_stats(view) else { return violation(report, b"no timer stats"); };
+    if start.waiting != 12 || start.deadline != some(clock + first) || native.work_next(queue) != none() ||
+        !native.work_advance(queue, clock + first - 1) || native.work_next(queue) != none() ||
+        !native.work_advance(queue, clock + 32) || native.work_advance(queue, clock) {
+        return violation(report, b"early timer delivery or clock reversal");
+    }
+    for delay in 1..17 {
+        for i in 0..12 {
+            if due[i] != delay { continue; }
+            let some(d) = native.work_next(queue) else { return violation(report, b"expired timer missing"); };
+            if !d.timed_out || d.events != 0 || d.tag != i || d.value != delay ||
+                !native.work_finish(queue, d) || native.work_cancel(queue, d.id) {
+                return violation(report, b"timer order at a shared tick");
+            }
+        }
+    }
+    if native.work_next(queue) != none() || !guard(out, 1000) { return violation(report, b"timer guard"); }
+    0
+}
+
+export fn test_kernel_work_notifications(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let queue = native.region(out, 0, 680);
+    let view = native.view(queue);
+    if !native.work_init(queue, 8, 91, n) { return violation(report, b"notification init"); }
+    let some(initial) = native.work_add(queue, 0, 80, 3) else { return violation(report, b"initial job"); };
+    let mut ids = array[initial; 8];
+    let mut pending = array[0; 8];
+    let mut received = array[0; 8];
+    let mut masks = array[0; 8];
+    let mut waiting = 0;
+    for i in 0..8 {
+        if i != 0 {
+            let some(id) = native.work_add(queue, i, 80, 3) else { return violation(report, b"notification job"); };
+            ids[i] = id;
+        }
+        masks[i] = (1 << (_draw(n, i) % 64)) | (1 << (_draw(n, i + 8) % 64));
+        let early = _draw(n, i + 16) | 1;
+        let late = _draw(n, i + 24) | 2;
+        if !native.work_notify(queue, ids[i], early) { return violation(report, b"before dispatch"); }
+        pending[i] = early | late;
+        received[i] = pending[i] & masks[i];
+        pending[i] &= ~masks[i];
+        if received[i] == 0 { waiting += 1; }
+    }
+    for i in 0..8 {
+        let some(d) = native.work_next(queue) else { return violation(report, b"first notification dispatch"); };
+        let late = _draw(n, i + 24) | 2;
+        if d.id != ids[i] || d.events != 0 || !native.work_notify(queue, d.id, late) ||
+            !native.work_notify(queue, d.id, late) || !native.work_wait(queue, d, 81, masks[i], none()) {
+            return violation(report, b"signal before sleep");
+        }
+    }
+    let some(before) = native.work_stats(view) else { return violation(report, b"notification stats"); };
+    if before.waiting != waiting || before.ready != 8 - waiting ||
+        native.work_broadcast(queue, ~0) != some(waiting) || native.work_broadcast(queue, 0) != none() {
+        return violation(report, b"broadcast wake count");
+    }
+    for i in 0..8 {
+        if received[i] == 0 {
+            received[i] = masks[i];
+            pending[i] = ~masks[i];
+        } else { pending[i] = ~0; }
+        let some(state) = native.work_info(view, ids[i]) else { return violation(report, b"notified state"); };
+        if !state.ready || state.events != received[i] || state.pending != pending[i] || state.interest != 0 ||
+            state.deadline != none() || state.timed_out { return violation(report, b"lost or extra bits"); }
+    }
+    let mut seen = 0;
+    for _ in 0..8 {
+        let some(d) = native.work_next(queue) else { return violation(report, b"missing event turn"); };
+        if d.tag >= 8 || (seen & (1 << d.tag)) != 0 || d.value != 81 || d.events != received[d.tag] ||
+            !native.work_wait(queue, d, 82, ~0, some(n)) { return violation(report, b"first delivery"); }
+        seen |= 1 << d.tag;
+    }
+    for _ in 0..8 {
+        let some(d) = native.work_next(queue) else { return violation(report, b"missing pending turn"); };
+        if d.tag >= 8 || (seen & (1 << d.tag)) == 0 || d.events != pending[d.tag] || d.timed_out ||
+            d.value != 82 || !native.work_finish(queue, d) { return violation(report, b"pending delivery"); }
+        seen &= ~(1 << d.tag);
+    }
+    if seen != 0 || native.work_broadcast(queue, 1) != some(0) || !guard(out, 680) {
+        return violation(report, b"finished notification batch");
+    }
+    0
+}
+
+export fn test_kernel_work_rejections(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let queue = native.region(out, 0, 200);
+    let bytes = native.view(queue);
+    let saved = native.slice(native.view(work), 0, 200);
+    if native.work_bytes(~0) != none() || native.work_init(queue, 2, 0, n) ||
+        native.work_init(native.region(out, 0, 199), 2, 1, n) || !guard(out, 0) ||
+        !native.work_init(queue, 2, 1, n) { return violation(report, b"short queue or zero epoch"); }
+    let some(a) = native.work_add(queue, 7, n, 0) else { return violation(report, b"first job"); };
+    let some(b) = native.work_add(queue, 8, ~n, 0) else { return violation(report, b"second job"); };
+    if !native.copy(work, 0, bytes, 0, 200) || native.work_add(queue, 9, 0, 0) != none() ||
+        native.work_priority(queue, a, 256) || native.work_notify(queue, a, 0) || !native.equal(saved, bytes) {
+        return violation(report, b"bad request changed queue");
+    }
+    let some(d1) = native.work_next(queue) else { return violation(report, b"first dispatch"); };
+    if !native.work_wait(queue, d1, 1, 2, none()) { return violation(report, b"first block"); }
+    let some(d2) = native.work_next(queue) else { return violation(report, b"second dispatch"); };
+    if !native.work_wait(queue, d2, 2, 2, none()) { return violation(report, b"second block"); }
+    // Simulate the last remaining ticket. Both waiters would wake.
+    if !native.put_u64(queue, 32, ~1) || !native.copy(work, 0, bytes, 0, 200) ||
+        native.work_broadcast(queue, 2) != none() || !native.equal(bytes, saved) ||
+        !native.work_notify(queue, b, 2) || native.work_notify(queue, a, 2) {
+        return violation(report, b"broadcast ticket exhaustion");
+    }
+    let some(last) = native.work_next(queue) else { return violation(report, b"final dispatch"); };
+    if last.id != b || !native.copy(work, 0, bytes, 0, 200) || native.work_yield(queue, last, n) ||
+        native.work_wait(queue, last, n, 2, none()) || !native.equal(saved, bytes) ||
+        !native.work_finish(queue, last) || !native.work_cancel(queue, a) ||
+        native.work_add(queue, n, 0, 1) != none() { return violation(report, b"ticket reuse"); }
+    if !native.work_init(queue, 2, 4, n) { return violation(report, b"replacement queue"); }
+    let some(fresh) = native.work_add(queue, 7, n, 0) else { return violation(report, b"replacement job"); };
+    if native.work_cancel(queue, a) || native.work_info(bytes, a) != none() ||
+        native.work_notify(queue, a, 2) || native.work_priority(queue, a, 6) {
+        return violation(report, b"stale epoch");
+    }
+    for i in 0..200 {
+        if native.work_stats(native.slice(bytes, 0, i)) != none() {
+            return violation(report, b"truncated header or slots");
+        }
+    }
+    for (at, value) in array[(0, 0), (8, ~0), (16, 0), (32, 0), (40, 0), (48, 2),
+        (72, 256), (80, 5), (112, 2), (128, 1)] {
+        let old = native.u64(bytes, at);
+        native.put_u64(queue, at, value);
+        native.copy(work, 0, bytes, 0, 200);
+        if native.work_stats(bytes) != none() || native.work_info(bytes, fresh) != none() ||
+            native.work_cancel(queue, fresh) || native.work_next(queue) != none() ||
+            native.work_advance(queue, ~0) || native.work_broadcast(queue, 1) != none() ||
+            !native.equal(saved, bytes) { return violation(report, b"inconsistent slot or header"); }
+        native.put_u64(queue, at, old);
+    }
+    if !native.work_cancel(queue, fresh) || !guard(out, 200) { return violation(report, b"rejection guards"); }
+    0
+}
