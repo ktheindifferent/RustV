@@ -439,6 +439,11 @@ scalar and passes bits and text between RustV and generated records.
 returns values in declaration order. `_Layout` is cached by record type
 on a stream. Preserve the one-based record number including any header.
 `core/decimal.rv` reads bytes from a callback for typed CSV and text.
+`_decimal` tracks up to 19 significant digits in a word. It validates
+the entire exponent even for zero and keeps the last nonzero position.
+Only a longer coefficient or an uncertain rounding decision needs a
+digit list. Preserve the sticky digit after the 780-digit prefix.
+CSV quoting uses the same grammar without rounding.
 `core/text_decimal.rv` borrows the UTF-8 input and rejects nonfinite
 results. `text.decimal32` and `text.decimal` use the binary32 and binary64
 rounding intervals respectively. The compiler uses these spellings for

@@ -165,6 +165,20 @@ fn main() {
     ] {
         check(field);
     }
+    // Moving the point past a run of zeros must not drop a significant
+    // digit at the one-word boundary. Huge exponents still need every
+    // character checked even when the rounded result is already known.
+    for n in [0, 1, 18, 19, 20, 779, 780, 781, 4096] {
+        let zeros = "0".repeat(n);
+        for digits in ["9", "9999999999999999999", "10000000000000000001"] {
+            check(&format!("-{digits}{zeros}e-{n}"));
+            check(&format!("+.{zeros}{digits}e+{n}"));
+        }
+        check(&format!("1.000000059604644775390625{zeros}1"));
+        check(&format!("1.00000000000000011102230246251565404236316680908203125{zeros}1"));
+        check(&format!("0e-9999999{zeros}x"));
+        check(&format!("1e+9999999{zeros}.0"));
+    }
     for exponent in -345..=310 {
         for n in [
             1,
