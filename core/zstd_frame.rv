@@ -110,7 +110,7 @@ fn _save(native.View data, int total, native.Buffer history) -> bool {
 }
 
 fn _block(native.View data, native.Buffer work, native.Buffer history,
-          native.Buffer output) -> ZstdStep {
+          native.Buffer output, bool contiguous) -> ZstdStep {
     let state = native.view(work);
     let kind = native.u8(state, 2);
     let last = native.u8(state, 3) != 0;
@@ -138,18 +138,18 @@ fn _block(native.View data, native.Buffer work, native.Buffer history,
     if check { _check_block(work, content, total); }
     native.put_u64(work, 24, end);
     if !last {
-        if !_save(content, total, history) { return _fail(8); }
+        if !contiguous && !_save(content, total, history) { return _fail(8); }
         return _request(work, 3, 3, 0, 0, size);
     }
     if check { return _request(work, 5, 4, 0, 0, size); }
     _request(work, 0, 4, 0, 0, size)
 }
 
-export fn zstd_next(native.View data, native.Buffer work, native.Buffer history,
-                    native.Buffer output, int max_log) -> ZstdStep {
+fn _advance(native.View data, native.Buffer work, native.Buffer history,
+            native.Buffer output, int max_log, bool contiguous) -> ZstdStep {
     let state = native.view(work);
     if native.capacity(work) < zstd_decode_space() || native.capacity(output) < zstd_block_size() ||
-       native.length(data) != native.u32(state, 44) || max_log > 27 { return _fail(8); }
+       native.length(data) != native.u32(state, 44) || max_log > 31 { return _fail(8); }
     let phase = native.u8(state, 0);
     if phase == 0 {
         let magic = _little(data, 0, 4);
@@ -166,11 +166,16 @@ export fn zstd_next(native.View data, native.Buffer work, native.Buffer history,
     }
     if phase == 2 { return _frame(data, work, max_log); }
     if phase == 3 { return _block_header(data, work); }
-    if phase == 4 { return _block(data, work, history, output); }
+    if phase == 4 { return _block(data, work, history, output, contiguous); }
     if phase == 5 {
         if _checksum(state, native.u64(state, 24)) != _little(data, 0, 4) { return _fail(7); }
         return _request(work, 0, 4, 0, 0, 0);
     }
     if phase == 6 { return _request(work, 0, 4, _little(data, 0, 4), 0, 0); }
     _fail(2)
+}
+
+export fn zstd_next(native.View data, native.Buffer work, native.Buffer history,
+                    native.Buffer output, int max_log) -> ZstdStep {
+    _advance(data, work, history, output, max_log, false)
 }

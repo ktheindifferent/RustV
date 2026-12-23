@@ -20,7 +20,7 @@ fn invalid(code: u64) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
 }
 
-pub(crate) struct Encoder<W> {
+pub struct Encoder<W> {
     sink: W,
     level: u64,
     work: Vec<u8>,
@@ -29,7 +29,7 @@ pub(crate) struct Encoder<W> {
 }
 
 impl<W: Write> Encoder<W> {
-    pub(crate) fn new(mut sink: W, level: u64) -> io::Result<Self> {
+    pub fn new(mut sink: W, level: u64) -> io::Result<Self> {
         let block = rustv::rv_zstd_block_size() as usize;
         let mut work = vec![0; rustv::rv_zstd_encode_space() as usize];
         let mut output = vec![0; block + 6];
@@ -63,7 +63,7 @@ impl<W: Write> Encoder<W> {
         Ok(())
     }
 
-    pub(crate) fn finish(mut self) -> io::Result<W> {
+    pub fn finish(mut self) -> io::Result<W> {
         self.block(true)?;
         Ok(self.sink)
     }
@@ -91,7 +91,7 @@ impl<W: Write> Write for Encoder<W> {
     }
 }
 
-pub(crate) struct Decoder<R> {
+pub struct Decoder<R> {
     source: R,
     max_log: u64,
     next: rustv::rv_ZstdStep,
@@ -103,7 +103,7 @@ pub(crate) struct Decoder<R> {
 }
 
 impl<R: Read> Decoder<R> {
-    pub(crate) fn new(source: R, max_log: u64) -> Self {
+    pub fn new(source: R, max_log: u64) -> Self {
         let block = rustv::rv_zstd_block_size() as usize;
         let mut work = vec![0; rustv::rv_zstd_decode_space() as usize];
         Self {

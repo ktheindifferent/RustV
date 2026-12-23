@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
-#[path = "../stdlib/zstandard.rs"]
+#[path = "../stdlib/zstd/lib.rs"]
 mod zstandard;
 use std::io::{self, Read, Write};
 use zstandard::{Decoder, Encoder};
@@ -147,12 +147,77 @@ fn short_transfers() {
     assert!(limited.finish().is_err());
 }
 
+fn pack_page(data: &[u8], encoder: &mut zstandard::bulk::Compressor<'static>) -> Vec<u8> {
+    let mut buffer = b"earlier".to_vec();
+    buffer.reserve(zstandard::zstd_safe::compress_bound(data.len()));
+    let mut cursor = io::Cursor::new(&mut buffer);
+    cursor.set_position(7);
+    let n = encoder.compress_to_buffer(data, &mut cursor).unwrap();
+    assert_eq!(cursor.position(), 7 + n as u64);
+    assert_eq!(&buffer[..7], b"earlier");
+    assert_eq!(buffer.len(), n + 7);
+    let page = buffer.split_off(7);
+    assert_eq!(
+        zstandard::zstd_safe::get_frame_content_size(&page).unwrap(),
+        Some(data.len() as u64)
+    );
+    page
+}
+
+fn unpack_page(
+    data: &[u8],
+    size: usize,
+    decoder: &mut zstandard::bulk::Decompressor<'static>,
+) -> io::Result<Vec<u8>> {
+    let mut buffer = b"earlier".to_vec();
+    buffer.reserve(size);
+    let mut cursor = io::Cursor::new(&mut buffer);
+    cursor.set_position(7);
+    let result = decoder.decompress_to_buffer(data, &mut cursor);
+    assert_eq!(&buffer[..7], b"earlier");
+    if result.is_err() {
+        assert_eq!(buffer.len(), 7);
+    }
+    let n = result?;
+    assert_eq!(buffer.len(), n + 7);
+    Ok(buffer.split_off(7))
+}
+
+#[test]
+fn page_sizes_and_reuse() {
+    let mut encoder = zstandard::bulk::Compressor::new(3).unwrap();
+    let mut decoder = zstandard::bulk::Decompressor::new().unwrap();
+    for n in [0, 1, 255, 256, 65791, 65792, 131072, 400003] {
+        let data: Vec<u8> = (0..n).map(|i| (i % 241) as u8).collect();
+        let page = pack_page(&data, &mut encoder);
+        assert_eq!(decode(&page).unwrap(), data);
+        assert_eq!(unpack_page(&page, n, &mut decoder).unwrap(), data);
+        assert!(unpack_page(&page[..page.len() - 1], n, &mut decoder).is_err());
+        if n >= 65536 {
+            assert!(unpack_page(&page, 1, &mut decoder).is_err());
+        }
+        let stream = encode(&data, 1, 79);
+        assert_eq!(
+            zstandard::zstd_safe::get_frame_content_size(&stream).unwrap(),
+            None
+        );
+        let joined = [page, stream].concat();
+        assert_eq!(
+            unpack_page(&joined, 2 * n, &mut decoder).unwrap(),
+            data.repeat(2)
+        );
+    }
+}
+
 // Use the system command only for the independent interoperability run.
 // The RustV codec itself needs neither that command nor a native library.
 #[test]
 #[ignore]
 fn reference_frames() {
     let plain = std::fs::read("plain").unwrap();
+    let mut decoder = zstandard::bulk::Decompressor::new().unwrap();
+    let mut encoder = zstandard::bulk::Compressor::new(3).unwrap();
+    std::fs::write("page", pack_page(&plain, &mut encoder)).unwrap();
     for level in [1, 3] {
         let data = encode(&plain, level, 113);
         assert_eq!(decode(&data).unwrap(), plain);
@@ -161,6 +226,10 @@ fn reference_frames() {
     for level in [1, 5, 12, 19] {
         let mut data = std::fs::read(format!("input-{level}")).unwrap();
         assert_eq!(decode(&data).unwrap(), plain);
+        assert_eq!(
+            unpack_page(&data, plain.len(), &mut decoder).unwrap(),
+            plain
+        );
         *data.last_mut().unwrap() ^= 1;
         assert!(decode(&data).is_err());
     }

@@ -291,7 +291,7 @@ build/compression.rs: $(COMPRESSION_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $(COMPRESSION_SOURCES))
 
 ZSTD_SOURCES := core/zstd_tables.rv core/zstd_write.rv core/zstd_bits.rv core/zstd_literals.rv \
-	core/zstd_read.rv core/zstd_checksum.rv core/zstd_frame.rv
+	core/zstd_read.rv core/zstd_checksum.rv core/zstd_frame.rv core/zstd_pages.rv
 build/zstandard.rs: $(ZSTD_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $(ZSTD_SOURCES))
 

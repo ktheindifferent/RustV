@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Parquet gives the codec a whole page. Put the size in the frame
+// header and lend earlier output to the decoder as contiguous history.
+use native;
+
+copy struct ZstdSize(bool valid, bool known, int size);
+
+export fn zstd_content_size(native.View data) -> ZstdSize {
+    let invalid = ZstdSize(false, false, 0);
+    if native.length(data) < 5 { return invalid; }
+    let magic = _little(data, 0, 4);
+    if (magic >> 4) == 0x184d2a5 {
+        return ZstdSize(native.length(data) >= 8, true, 0);
+    }
+    let tag = native.u8(data, 4);
+    if magic != 0xfd2fb528 || (tag & 8) != 0 { return invalid; }
+    let pos = (if (tag & 32) == 0 { 6 } else { 5 }) + _dict_width(tag);
+    let width = _size_width(tag);
+    if pos + width > native.length(data) { return invalid; }
+    let n = _little(data, pos, width);
+    ZstdSize(true, width != 0, if width == 2 { n + 256 } else { n })
+}
+
+export fn zstd_page_bound(int size) -> int {
+    // Parquet page lengths are signed 32-bit fields. Allow a complete
+    // raw block at every step, the frame header and three scratch bytes.
+    if size > 0x7fffffff { return 0; }
+    let blocks = if size == 0 { 1 } else { 1 + (size - 1) / zstd_block_size() };
+    size + 3 * blocks + 13
+}
+
+fn _page_header(native.Buffer output, int size) -> int {
+    _put(output, 0, 0xfd2fb528, 4);
+    if size < 256 {
+        native.put_u8(output, 4, 32);
+        native.put_u8(output, 5, size);
+        return 6;
+    }
+    if size < 65792 {
+        native.put_u8(output, 4, 96);
+        _put(output, 5, size - 256, 2);
+        return 7;
+    }
+    native.put_u8(output, 4, 128);
+    native.put_u8(output, 5, 7 << 3);
+    _put(output, 6, size, 4);
+    10
+}
+
+export fn zstd_pack_page(native.View input, native.Buffer output, native.Buffer work,
+                         int level) -> int {
+    let size = native.length(input);
+    let bound = zstd_page_bound(size);
+    if bound == 0 || native.capacity(output) < bound { return 0; }
+    let mut at = _page_header(output, size);
+    let mut pos = 0;
+    loop {
+        let n = _maximum(size - pos);
+        let dst = native.region(output, at, bound - at);
+        let written = zstd_encode_block(native.slice(input, pos, n), dst, work, level,
+                                        pos + n == size);
+        if written == 0 { return 0; }
+        at += written;
+        pos += n;
+        if pos == size { return at; }
+    }
+}
+
+// Return one plus the number of bytes, reserving zero for invalid input.
+// Concatenated frames each get their own history. Never allocate from an
+// unchecked content length or expose bytes outside the page capacity.
+export fn zstd_unpack_page(native.View input, native.Buffer output, native.Buffer work,
+                           native.Buffer block) -> int {
+    let size = native.length(input);
+    let mut step = zstd_begin(work);
+    let mut pos = 0;
+    let mut frame = 0;
+    let mut written = 0;
+    loop {
+        if step.error != 0 || step.written > native.capacity(output) - written ||
+           step.skip > size - pos { return 0; }
+        native.copy(output, written, native.view(block), 0, step.written);
+        written += step.written;
+        pos += step.skip;
+        if step.boundary {
+            if pos == size { return written + 1; }
+            frame = written;
+        }
+        if step.need > size - pos { return 0; }
+        let part = native.slice(input, pos, step.need);
+        pos += step.need;
+        let history = native.region(output, frame, written - frame);
+        step = _advance(part, work, history, block, 31, true);
+    }
+}

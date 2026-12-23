@@ -31,8 +31,8 @@ def exchange(directory, binary, program):
                             "-o", directory / f"input-{level}"], check=True, timeout=60)
         subprocess.run([binary, "--ignored", "reference_frames"], cwd=directory,
                        check=True, timeout=60)
-        for level in (1, 3):
-            output = subprocess.check_output([program, "-qdc", directory / f"written-{level}"],
+        for name in ("written-1", "written-3", "page"):
+            output = subprocess.check_output([program, "-qdc", directory / name],
                                              timeout=60)
             assert output == plain
 
