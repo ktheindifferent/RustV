@@ -3,11 +3,13 @@
 from argparse import Namespace
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -347,6 +349,27 @@ fn main() {
         refused = subprocess.run(command[:-1] + [existing], capture_output=True, timeout=30)
         assert refused.returncode == 2 and b"new file" in refused.stderr, refused
         assert json.loads(dest.read_text(encoding="utf-8")) == data
+    # A replay from a running preview must use a fresh on-disk namespace.
+    # If the runner inherited its caller's preferences it could write to
+    # the preview's directory or quietly exercise only in-memory storage.
+    inherited = work / "caller saves"
+    inherited.mkdir()
+    settings = {key: str(inherited) for key in (
+        "RUSTV_STORAGE_DIR", "RUSTV_CONTRACT_STORAGE", "RUSTV_LANTERN_PREVIEW_FILE",
+        "RUSTV_LANTERN_RECORD", "RUSTV_LANTERN_REPLAY")}
+    storage, session = contracts.select(report["suites"], ["stdlib.storage", "stdlib.storage_session"])
+    assert set(session["calls"]) == set(storage["calls"])
+    separate = list(contracts.batches([storage, session], "stdlib"))
+    assert separate == [[storage], [session]]
+    replay = Namespace(stage=1, seed=0, cases=1, replay=contracts.MAX_INT, timeout=120)
+    with patch.dict(os.environ, settings):
+        for batch in separate:
+            contracts.run_batch(batch, replay)
+            assert batch[0]["passed"], batch
+        assert all(os.environ.get(key) == value for key, value in settings.items())
+    assert storage["results"]["test_storage_contract"]["inputs"] == 1
+    assert session["results"]["test_storage_envelopes"]["inputs"] == 1
+    assert not any(inherited.iterdir())
     source = work / "probe.rv"
     source.write_text('''use std test;
 fn test_first() -> result<unit> {

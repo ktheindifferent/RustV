@@ -2,8 +2,9 @@
 use std env;
 use std storage;
 use std test;
+use std text;
 
-fn test_storage_contract() -> result<unit> {
+fn isolated_storage() -> result<unit> {
     // The runner gives these writes their own directory. Refuse to use
     // the user's application data when the suite runs on its own.
     let some(work) = env.get("RUSTV_CONTRACT_STORAGE") else {
@@ -12,6 +13,11 @@ fn test_storage_contract() -> result<unit> {
     if env.get("RUSTV_STORAGE_DIR") != some(work) {
         return err("missing temporary storage directory");
     }
+    ok(())
+}
+
+fn test_storage_contract() -> result<unit> {
+    isolated_storage()?;
     let app = "storage-trials";
     test.expect(storage.persistent(), "native trial directory");
     for bad in ["", ".hidden", "A", "_", "key/name", "user:slot", "🍵"] {
@@ -48,4 +54,43 @@ fn test_storage_contract() -> result<unit> {
         test.expect(is_none(storage.load_versioned(app, name, 2)?), "versioned save survived removal");
         ok(())
     })
+}
+
+fn test_storage_byte_budgets() -> result<unit> {
+    isolated_storage()?;
+    // Exercise full-size files once per run. The four keys cost four
+    // bytes, so the last value gets four fewer bytes than the others.
+    let app = text.repeat("a",64);
+    let wide = text.repeat("🍵",8192);
+    let last = text.repeat("🍵",8191);
+    for key in ["c","a","b"] { storage.save(app,key,wide)?; }
+    storage.save(app,"d",last)?;
+    test.equal(storage.keys(app)?,["a","b","c","d"]);
+    test.expect(is_err(storage.save(app,"e","")),"one extra key byte");
+    test.expect(is_err(storage.save(app,"d",last+"!")),"one extra payload byte");
+    test.expect(is_err(storage.save(app,"b",wide+"!")),"one byte beyond the slot");
+    test.equal(storage.load(app,"d")?,some(last));
+    test.equal(storage.load(app,"b")?,some(wide));
+    test.equal(storage.keys(app)?,["a","b","c","d"]);
+    test.expect(storage.remove(app,"a")?,"free space");
+    storage.save(app,"d",wide)?;
+    test.equal(storage.load(app,"d")?,some(wide));
+    test.expect(is_err(storage.keys(app+"a")) && is_err(storage.save(app,app+"k","")),
+                "65-byte namespace or key");
+
+    // The wrapper grows with the number of decimal digits in a version.
+    for version in [0,MAX_INT] {
+        let prefix = "{\"version\":"+int_text(version)+",\"data\":\"";
+        let content = text.repeat("x",32768-text.byte_len(prefix)-2);
+        let accepted = "\""+content+"\"";
+        storage.save_versioned("size","k",version,accepted)?;
+        test.equal(storage.load("size","k")?,some(prefix+content+"\"}"));
+        test.expect(is_err(storage.save_versioned("size","k",version,"\""+content+"!\"")),
+                    "envelope one byte too large");
+        test.expect(is_err(storage.save_versioned("size","k",version,accepted+text.repeat(" ",64))),
+                    "untrimmed input larger than 32 KiB");
+        let kept = option_ok_or(storage.load_versioned("size","k",version)?,"missing full envelope")?;
+        test.equal((kept.version,kept.data),(version,accepted));
+    }
+    ok(())
 }

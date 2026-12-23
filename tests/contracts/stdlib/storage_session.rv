@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std env;
+use std storage;
+use std test;
+use std text;
+
+// Each native test process gets one empty preview session. Require
+// both the runner's private directory and the temporary storage mode.
+fn temporary_storage() -> result<unit> {
+    let some(work) = env.get("RUSTV_CONTRACT_STORAGE") else {
+        return err("use tools/contracts.py stdlib.storage_session");
+    };
+    if env.get("RUSTV_STORAGE_DIR") != some(work) || storage.persistent() {
+        return err("expected an isolated storage session");
+    }
+    ok(())
+}
+
+fn test_storage_names_and_scores() -> result<unit> {
+    temporary_storage()?;
+    trials(|n| {
+        let length = 1+n%64;
+        let first = if n%2 == 0 { "s" } else { "9" };
+        let key = first+text.repeat([".","-","_","a","0"][draw(n,0)%5],length-1);
+        let app = "scores-"+int_text(n%8);
+        let other = "saves-"+int_text(n%8);
+        let later = draw(n,1);
+        let high = if n > later { n } else { later };
+        storage.save(other,key,"")?;
+        test.equal(storage.load(other,key)?,some(""));
+        test.equal(storage.load(app,key)?,none());
+        test.equal(storage.best(app,key,n)?,n);
+        test.equal(storage.best(app,key,later)?,high);
+        test.equal(storage.best(app,key,n)?,high);
+        test.equal(storage.load(app,key)?,some(int_text(high)));
+        test.equal(storage.load(other,key)?,some(""));
+        let pos = draw(n,2)%length;
+        let bad = [" ","/","\\",":","\0","é","A","🌱"][n%8];
+        let invalid = text.repeat("k",pos)+bad+text.repeat("z",length-1-pos);
+        test.expect(is_err(storage.keys(invalid)) && is_err(storage.best(app,invalid,n)) &&
+                    is_err(storage.save(app,invalid,key)) && is_err(storage.load(invalid,key)) &&
+                    is_err(storage.remove(app,invalid)),"invalid name");
+        test.equal(storage.keys(app)?,[key]);
+        test.equal(storage.load(app,key)?,some(int_text(high)));
+        test.expect(storage.remove(app,key)? && storage.remove(other,key)?,"independent namespaces");
+        ok(())
+    })
+}
+
+fn test_storage_envelopes() -> result<unit> {
+    temporary_storage()?;
+    trials(|n| {
+        let app = "envelopes";
+        let key = "k"+int_text(n);
+        let version = int_text(n);
+        let raw = "{ \"id\" : "+version+", \"stars\":[-0,1.000e+21,\"雪\\u2603\"] }";
+        let legacy = "[ "+version+",\n "+raw+" ]";
+        let escaped = "{\"d\\u0061ta\" : "+raw+", \"\\u0076ersion\":"+version+"}";
+        let doc = if n%2 == 0 { legacy } else { escaped };
+        storage.save(app,key,doc)?;
+        let saved = option_ok_or(storage.load_versioned(app,key,MAX_INT)?,"legacy save missing")?;
+        test.equal((saved.version,saved.data),(n,raw));
+        test.equal(storage.load(app,key)?,some(doc));
+        if n > 0 {
+            test.expect(is_err(storage.load_versioned(app,key,n-1)) &&
+                        is_err(storage.save_versioned(app,key,n-1,"null")),"downgrade");
+            test.equal(storage.load(app,key)?,some(doc));
+        }
+        let newer = if n == MAX_INT { n } else { n+1 };
+        storage.save_versioned(app,key,newer," \n"+raw+" \t")?;
+        let canonical = "{\"version\":"+int_text(newer)+",\"data\":"+raw+"}";
+        test.equal(storage.load(app,key)?,some(canonical));
+        for extra in ["0","true",",[]",raw] {
+            test.expect(is_err(storage.save_versioned(app,key,newer,raw+" "+extra)),"trailing data");
+        }
+        test.equal(storage.load(app,key)?,some(canonical));
+
+        // A damaged existing envelope blocks upgrades even to the highest
+        // version. Read the slot through the ordinary text API after each failure.
+        let at = draw(n,2)%text.char_count(legacy);
+        let broken = ["["+version+"]","["+version+",null,0]","["+version+"e0,null]",
+                      "[18446744073709551616,null]","[-0,null]","{\"data\":"+raw+"}",
+                      "{\"version\":"+version+",\"data\":0,\"d\\u0061ta\":1}",
+                      "{\"\\u0076ersion\":0,\"version\":"+version+",\"data\":1}",
+                      "{\"version\":0,\"data\":null,\"unknown\":"+version+"}"];
+        let malformed = broken[n%list_len(broken)];
+        for bad in [malformed,text.take_chars(legacy,at)] {
+            storage.save(app,key,bad)?;
+            test.expect(is_err(storage.load_versioned(app,key,MAX_INT)) &&
+                        is_err(storage.save_versioned(app,key,MAX_INT,"{}")),"damaged envelope");
+            test.equal(storage.load(app,key)?,some(bad));
+        }
+        test.expect(storage.remove(app,key)?,"remove test save");
+        ok(())
+    })
+}
+
+fn test_storage_slot_budget() -> result<unit> {
+    temporary_storage()?;
+    let app = "slots";
+    let mut ordered = list<text>();
+    for i in 0..128 {
+        let key = int_text(1000+i);
+        push(ordered,key);
+        storage.save(app,int_text(1127-i),"")?;
+    }
+    let before = storage.keys(app)?;
+    test.equal(before,ordered);
+    storage.save(app,"1000","changed")?;
+    test.expect(is_err(storage.save(app,"9000","")) && is_err(storage.best(app,"9000",1)) &&
+                is_err(storage.save_versioned(app,"9000",0,"null")),"129th slot");
+    test.equal(storage.keys(app)?,before);
+    test.equal(storage.load(app,"1000")?,some("changed"));
+    test.expect(storage.remove(app,before[0])?,"release a slot");
+    test.equal(storage.best(app,"9000",1)?,1);
+    test.equal(storage.keys(app)?,[..ordered[1..],"9000"]);
+    test.equal(before,ordered);
+    ok(())
+}
+
+fn test_storage_session_capacity() -> result<unit> {
+    temporary_storage()?;
+    for i in 0..16 {
+        storage.save("app"+int_text(i),"k","")?;
+    }
+    test.expect(is_err(storage.save("app16","k","")),"17th namespace");
+    test.equal(storage.keys("app16")?,[]);
+    test.expect(storage.remove("app0","k")?,"release an empty namespace");
+    storage.save("app16","k","")?;
+    // Each namespace now contributes 8192 bytes including its key.
+    let value = text.repeat("é",4095)+"a";
+    for i in 1..=16 { storage.save("app"+int_text(i),"k",value)?; }
+    test.expect(is_err(storage.save("app16","k",value+"a")),"combined session byte limit");
+    test.expect(is_err(storage.save("app1","x","")),"new key counts against the shared budget");
+    for i in 1..=16 {
+        let app = "app"+int_text(i);
+        test.equal(storage.keys(app)?,["k"]);
+        test.equal(storage.load(app,"k")?,some(value));
+    }
+    storage.save("app15","k",text.repeat("é",4095))?;
+    storage.save("app1","x","")?;
+    test.equal(storage.keys("app1")?,["k","x"]);
+    ok(())
+}

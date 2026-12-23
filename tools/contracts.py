@@ -29,6 +29,9 @@ MAX_INT = (1 << 64) - 1
 NON_CODE = contract_coverage.NON_CODE
 CASE = re.compile(r"^fn (test_\w+)\(\)", re.M)
 DECLARATION = re.compile(r"^(?:pub )?fn (\w+)\b", re.M)
+# On-disk saves and temporary preview sessions exercise the same public
+# module in separate programs. Preview settings are process-wide.
+STORAGE_SUITES = {"stdlib.storage", "stdlib.storage_session"}
 # The embedded and interpreted targets replace a few native operations.
 # Count these bodies even on a partial run, separately from SDK exports.
 TARGET_SOURCES = {
@@ -223,7 +226,7 @@ def catalog(root=ROOT):
                 pattern = rf"\b{alias or 'lantern'}\.(\w+)\s*(?:::<|\()"
                 calls.update(lantern[fn] for fn in re.findall(pattern, source) if fn in lantern)
         elif area == "stdlib":
-            mod = path.stem
+            mod = "storage" if name in STORAGE_SUITES else path.stem
             for module, alias in re.findall(r"\buse std (\w+)(?: as (\w+))?;", source):
                 if module == mod:
                     pattern = rf"\b{alias or mod}\.(\w+)\s*(?:::<|\()"
@@ -614,12 +617,14 @@ def run_batch(suites, args, measurement=None, root=ROOT):
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         work = Path(tmp)
         env["TMPDIR"] = tmp
-        if any(suite["name"] == "stdlib.storage" for suite in suites):
+        if any(suite["name"] in STORAGE_SUITES for suite in suites):
             # Keep save transactions in the trial directory, even when
             # running the checks from a game preview or a replay.
             for name in ("RUSTV_LANTERN_PREVIEW_FILE", "RUSTV_LANTERN_RECORD", "RUSTV_LANTERN_REPLAY"):
                 env.pop(name, None)
             env.update(RUSTV_STORAGE_DIR=tmp, RUSTV_CONTRACT_STORAGE=tmp)
+            if any(suite["name"] == "stdlib.storage_session" for suite in suites):
+                env["RUSTV_LANTERN_RECORD"] = str(work / "session")
         companions = [companion(name, work, root) for s in suites for name in COMPANIONS.get(s["name"], ())]
         command.extend(companions)
         command.extend(tests / HOST_MODULES[p.stem] for p in companions if p.stem in HOST_MODULES)
@@ -671,8 +676,8 @@ def batches(group, area):
     normal = []
     for suite in group:
         name = suite["name"]
-        if name in TARGET_SOURCES or any(module in FRAGMENTS or module in HOST_MODULES
-                                         for module in COMPANIONS.get(name, ())):
+        if name in STORAGE_SUITES or name in TARGET_SOURCES or any(
+                module in FRAGMENTS or module in HOST_MODULES for module in COMPANIONS.get(name, ())):
             yield [suite]
         else:
             normal.append(suite)

@@ -246,6 +246,13 @@ in `core/matrix.rv`. A mixed target can also include the largest finite
 value, so fit normal and subnormal contributions separately in that case.
 The storage test checks invalid extents before arithmetic or allocation.
 
+Run `python3 tools/contracts.py stdlib.storage stdlib.storage_session --stage 2 --cases 64 --seed 985101`
+and `python3 tests/contract_runner.py`. In `tools/contracts.py` keep both
+suites in separate processes. Their save mode depends on process-wide
+Lantern settings. Both require a private directory even during replay.
+The session tests cover the shared 16-namespace budget and avoid a disk
+flush per generated edit. Check real files with `python3 tests/storage.py`.
+
 Run `python3 tools/contracts.py stdlib.datagrid stdlib.json --stage 2 --cases 2048 --seed 18446744073709551615`
 for virtual rows and table events. Keep row counts independent of
 allocation. A one-row view may end at the maximum coordinate. Only its

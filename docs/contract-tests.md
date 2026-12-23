@@ -410,6 +410,26 @@ these direct source tests. They count toward the additional bodies.
 Public entry counts always require a hit in the instrumented SDK.
 Run these suites through the Python runner so it includes their inputs.
 
+## Check saved data
+
+```sh
+python3 tools/contracts.py stdlib.storage stdlib.storage_session --stage 2 --seed 985101 --cases 64
+python3 tools/contracts.py stdlib.storage_session --stage 2 --seed 404984 --cases 4096
+```
+
+Both suites use the public [storage API](api/storage.md). Run them through
+Test Lab or the contract runner so they have a private save directory.
+The [disk tests](../tests/contracts/stdlib/storage.rv) check file-backed
+writes, including multibyte values at the 32 KiB slot limit and the last
+byte of a 128 KiB namespace. The version and JSON wrapper count toward
+the slot limit.
+
+The [session tests](../tests/contracts/stdlib/storage_session.rv) run
+separately in the same temporary storage mode that a game recording uses.
+Use this suite for larger trial counts. It checks scores, malformed and
+older saves, 128 slots per namespace and the combined byte limit across
+16 namespaces. Failed writes must leave the previous value readable.
+
 ## Repeat a failure
 
 Each property checks 22 fixed inputs, including zero, power-of-two
