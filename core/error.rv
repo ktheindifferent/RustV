@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Each error shares its immutable cause. The host keeps the original
+// system failure alive while RustV works with its portable details.
+use std error;
+
+eq struct Location(text source, int line, int column);
+
+struct _Detail(text message, option<text> code, option<text> kind, option<i64> os,
+               option<Location> location, option<error.Error> cause);
+
+host fn detail(error.Error value) -> _Detail;
+host fn store(_Detail layer, option<error.Error> original) -> error.Error;
+
+fn new(text message) -> error.Error {
+    store(_Detail(message, none(), none(), none(), none(), none()), none())
+}
+
+fn context(error.Error cause, text message) -> error.Error {
+    store(_Detail(message, none(), none(), none(), none(), some(cause)), none())
+}
+
+fn cause(error.Error error) -> option<error.Error> { detail(error).cause }
+fn message(error.Error error) -> text { detail(error).message }
+fn code(error.Error error) -> option<text> { detail(error).code }
+
+fn with_code(error.Error error, text code) -> error.Error {
+    let mut layer = detail(error);
+    layer.code = some(code);
+    store(layer, some(error))
+}
+
+fn position(text source, int line, int column) -> Location {
+    Location(source, line, column)
+}
+
+fn location(error.Error error) -> option<Location> { detail(error).location }
+
+fn at(error.Error error, Location location) -> error.Error {
+    let mut layer = detail(error);
+    layer.location = some(location);
+    store(layer, some(error))
+}
+
+fn root(mut error.Error error) -> error.Error {
+    while let some(next) = cause(error) { error = next; }
+    error
+}
+
+fn depth(error.Error error) -> int {
+    let mut count = 0;
+    let mut current = some(error);
+    while let some(item) = current {
+        count += 1;
+        current = cause(item);
+    }
+    count
+}
+
+fn chain(error.Error error) -> list<error.Error> {
+    let mut layers = list<error.Error>();
+    let mut current = some(error);
+    while let some(item) = current {
+        push(layers, item);
+        current = cause(item);
+    }
+    layers
+}
+
+fn find_code(error.Error error, text code) -> option<error.Error> {
+    let mut current = some(error);
+    while let some(item) = current {
+        let layer = detail(item);
+        if layer.code == some(code) { return some(item); }
+        current = layer.cause;
+    }
+    none()
+}
+
+fn kind(error.Error error) -> option<text> {
+    let mut current = some(error);
+    while let some(item) = current {
+        let layer = detail(item);
+        if is_some(layer.kind) { return layer.kind; }
+        current = layer.cause;
+    }
+    none()
+}
+
+fn os_code(error.Error error) -> option<i64> {
+    let mut current = some(error);
+    while let some(item) = current {
+        let layer = detail(item);
+        if is_some(layer.os) { return layer.os; }
+        current = layer.cause;
+    }
+    none()
+}
+
+fn _describe(error.Error error, text separator) -> text {
+    let mut current = some(error);
+    let mut out = "";
+    while let some(item) = current {
+        let layer = detail(item);
+        if let some(label) = layer.code {
+            text_append(out, "[");
+            text_append(out, label);
+            text_append(out, "] ");
+        }
+        text_append(out, layer.message);
+        if let some(place) = layer.location {
+            text_append(out, " at ");
+            text_append(out, place.source);
+            if place.line != 0 {
+                text_append(out, ":");
+                text_append(out, int_text(place.line));
+                if place.column != 0 {
+                    text_append(out, ":");
+                    text_append(out, int_text(place.column));
+                }
+            }
+        }
+        current = layer.cause;
+        if is_some(current) { text_append(out, separator); }
+    }
+    out
+}
+
+fn report(error.Error error) -> text { _describe(error, ": ") }
+fn render(error.Error error) -> text { _describe(error, "\n  caused by ") }
+
+fn capture<T>(result<T> outcome) -> result<T, error.Error> {
+    match outcome { ok(value) { ok(value) } err(issue) { err(new(issue)) } }
+}
+
+fn explain<T>(result<T> outcome, text message) -> result<T, error.Error> {
+    match outcome {
+        ok(value) { ok(value) }
+        err(issue) { err(context(new(issue), message)) }
+    }
+}
+
+fn into_text<T>(result<T, error.Error> outcome) -> result<T> {
+    match outcome { ok(value) { ok(value) } err(issue) { err(report(issue)) } }
+}

@@ -74,7 +74,7 @@ COMPILER_SOURCES += core/text.rv core/text_case.rv core/text_views.rv core/decim
 BYTE_SOURCES := core/bytes.rv core/byte_search.rv core/byte_runs.rv core/byte_segments.rv core/utf8_decode.rv
 COMPILER_SOURCES += $(BYTE_SOURCES) stdlib/modules/bytes.rs stdlib/modules/byte_storage.rs stdlib/modules/byte_segments.rs
 COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs bootstrap/lengths.rs bootstrap/record_rules.rs
-COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/error.rs core/option.rv core/result.rv
+COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/error_host.rs core/error_context.rv core/error.rv core/option.rv core/result.rv
 COMPILER_SOURCES += bootstrap/starters.rs bootstrap/exercises.rs $(wildcard examples/lantern/*.rv examples/lantern/*.json)
 COMPILER_SOURCES += $(wildcard docs/tutorials/*.rv docs/tutorials/*.json docs/tutorials/ferry/* docs/tutorials/post/*)
 COMPONENTS := $(sort $(wildcard compiler/*.rv))
@@ -100,7 +100,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt editing elf encoding fat firmware forms fs geo glob graph grid history html http http_stream ids initrd io iter json json_records layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel pcm pe physics random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams task tensor terminal test time tokenizer toml transformer tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt editing elf encoding error_context fat firmware forms fs geo glob graph grid history html http http_stream ids initrd io iter json json_records layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel pcm pe physics random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams task tensor terminal test time tokenizer toml transformer tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -296,6 +296,9 @@ UNICODE_TABLES := core/unicode_graphemes.bin core/unicode_words.bin core/unicode
 build/unicode_text.rs: $(UNICODE_SOURCES) $(UNICODE_TABLES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --export-runtime $(UNICODE_SOURCES))
 
+build/error.rs: core/error.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::error $<)
+
 JSON_SCAN_SOURCES := core/utf8_decode.rv core/json_path.rv core/json_scan.rv core/json_raw.rv core/json_stream.rv core/storage.rv \
 	core/json_value.rv core/json_numbers.rv core/json_parse.rv core/json_access.rv core/json_compact.rv
 build/json_scan.rs: $(JSON_SCAN_SOURCES) build/rustv0 Makefile
@@ -350,7 +353,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-SDK_SUPPORT := build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
+SDK_SUPPORT := build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/compression.rs build/digests.rs build/table_summary.rs
 SDK_SUPPORT += build/zip_writer.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
@@ -408,6 +411,7 @@ docs-toolchain:
 WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,cli.rs color.rs csv_format.rs docopt.rs hash.rs json_value.rs record_values.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_draw.rs sdl_index.rs sdl_pixels.rs sdl_stamp.rs stats.rs stats_series.rs storage.rs toml.rs uuid.rs) bootstrap/texture.rs
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs byte_storage.rs byte_segments.rs ip.rs seq.rs seq_types.rs) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
 WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/toml.rs build/color.rs build/qr.rs
+WEB_SDK_SOURCES += stdlib/modules/error.rs stdlib/modules/error_host.rs build/error_context.rs build/error.rs
 WEB_SDK_SOURCES += stdlib/modules/text_values.rs
 WEB_SDK_SOURCES += stdlib/modules/math_values.rs build/math.rs
 WEB_SDK_SOURCES += stdlib/modules/json_scan.rs stdlib/modules/json_model.rs build/json_scan.rs build/json.rs
@@ -550,6 +554,10 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/json_records.rs build/json_records-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::unicode::shared::rustv $(JSON_SCAN_SOURCES) -o build/json_scan-stage2.rs
 	cmp build/json_scan.rs build/json_scan-stage2.rs
+	build/rustv2 emit-sync --use-runtime crate::error core/error.rv -o build/error-stage2.rs
+	cmp build/error.rs build/error-stage2.rs
+	build/rustv2 emit-module core/error_context.rv -o build/error_context-stage2.rs
+	cmp build/error_context.rs build/error_context-stage2.rs
 	build/rustv2 emit-module core/matrix.rv -o build/matrix-stage2.rs
 	cmp build/matrix.rs build/matrix-stage2.rs
 	build/rustv2 emit-module core/fat.rv core/fat_tables.rv -o build/fat-stage2.rs

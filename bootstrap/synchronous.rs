@@ -215,7 +215,7 @@ fn synchronous_values(source: &str) -> String {
 macro_rules! embedded_modules {
     ($($name:literal => $types:expr),* $(,)?) => {
         pub(super) fn supports(name: &str) -> bool {
-            matches!(name, "error" | "math" $(| $name)*)
+            matches!(name, "math" $(| $name)*)
         }
 
         const EMBEDDED: &[(&str, &str, &str)] = &[
@@ -228,6 +228,7 @@ embedded_modules! {
     "algorithms" => "",
     "editing" => include_str!("../stdlib/modules/editing_types.rs"),
     "encoding" => "",
+    "error" => include_str!("../stdlib/modules/error_host.rs"),
     "geo" => include_str!("../stdlib/modules/geo_types.rs"),
     "graph" => include_str!("../stdlib/modules/graph_types.rs"),
     "grid" => include_str!("../stdlib/modules/grid_types.rs"),
@@ -303,6 +304,9 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 ..Default::default()
             };
             let mut inputs = vec![(Path::new(&filename), source)];
+            if name == "error" {
+                inputs.push((Path::new("core/error_context.rv"), include_str!("../core/error_context.rv")));
+            }
             if matches!(name, "bytes" | "text") {
                 inputs.push((Path::new("core/byte_search.rv"), include_str!("../core/byte_search.rv")));
             }
@@ -464,11 +468,6 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         imports.insert("text".to_owned());
     }
     let mut embedded = compile_imports(&mut imports)?;
-    if imports.contains("error") {
-        code.push_str("pub mod error {\n");
-        code.push_str(&synchronous_values(include_str!("../stdlib/modules/error.rs")));
-        code.push_str("\n}\n");
-    }
     let text = imports.contains("text");
     let bytes = imports.contains("bytes");
     if text || bytes {
@@ -480,7 +479,12 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
             "pub mod {name} {{ use super::super::{{__rustv_prelude::*, rustv_modules}};\n"
         ));
         // Keep the inner docs of the host helpers inside their own module.
-        if name == "stats" {
+        if name == "error" {
+            code.push_str("mod host {\nuse super::*;\n");
+            code.push_str(types);
+            code.push_str("\n}\npub use self::host::{here, trace, Error};\n");
+            code.push_str("pub type Location = rv_Location;\n");
+        } else if name == "stats" {
             code.push_str("mod host {\n");
             code.push_str(&synchronous_values(types).replace("use super::super::RvList;", "use super::RvList;"));
             code.push_str("\n}\npub use self::host::*;\n");

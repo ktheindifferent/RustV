@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std error;
+
+fn test_error_layers() -> result<unit> {
+    trials(|n| {
+        let label = "E" + int_text(n);
+        let file = "⚙/" + label;
+        let line = n % 9;
+        let column = n % 5;
+        let source = error.new("missing");
+        let tagged = error.with_code(source, label);
+        let site = error.position(file, line, column);
+        let placed = error.at(tagged, site);
+        let outer = error.context(placed, "read");
+        let changed = error.with_code(outer, label);
+        test.expect(!is_some(error.code(source)), "original code");
+        test.expect(!is_some(error.location(tagged)), "original position");
+        test.expect(!is_some(error.cause(placed)), "unexpected cause");
+        test.expect(!is_some(error.kind(changed)), "unexpected system error");
+        test.expect(!is_some(error.os_code(changed)), "unexpected system number");
+        test.equal(error.depth(changed), 2);
+        let items = error.chain(outer);
+        test.equal(list_len(items), 2);
+        test.equal(error.message(items[0]), "read");
+        test.equal(error.code(items[1]), some(label));
+        let parent = option_ok_or(error.cause(changed), "lost cause")?;
+        let place = option_ok_or(error.location(parent), "lost position")?;
+        test.expect(place == site, "position equality");
+        test.equal(place.source, file);
+        test.equal(place.line, line);
+        test.equal(place.column, column);
+        let found = option_ok_or(error.find_code(changed, label), "no matching layer")?;
+        test.equal(error.message(found), "read");
+        test.expect(!is_some(error.find_code(outer, "other")), "unknown code");
+        let mut leaf = "[" + label + "] missing at " + file;
+        if line != 0 {
+            leaf += ":" + int_text(line);
+            if column != 0 { leaf += ":" + int_text(column); }
+        }
+        test.equal(error.report(error.root(outer)), leaf);
+        test.equal(error.report(outer), "read: " + leaf);
+        test.equal(error.render(changed), "[" + label + "] read\n  caused by " + leaf);
+        ok(())
+    })
+}
+
+fn unexpected_error_context() -> text {
+    test.expect(false, "description called on success");
+    ""
+}
+
+fn test_error_results() -> result<unit> {
+    trials(|n| {
+        let reason = int_text(n);
+        let value: result<int> = ok(n);
+        let missing: result<int> = err(reason);
+        let wrapped = error.capture(value);
+        test.equal(error.into_text(wrapped)?, n);
+        test.equal(error.into_text(error.with_context(wrapped, unexpected_error_context))?, n);
+        let failed = error.with_context(error.capture(missing), || { "read" });
+        let err(details) = failed else { return err("lost error"); };
+        test.equal(error.report(details), "read: " + reason);
+        test.equal(error.into_text(error.explain(value, "unused"))?, n);
+        let err(simple) = error.capture(missing) else { return err("capture"); };
+        test.equal(error.report(simple), reason);
+        let err(message) = error.into_text(error.explain(missing, "read"))
+            else { return err("explain"); };
+        test.equal(message, "read: " + reason);
+        ok(())
+    })
+}
