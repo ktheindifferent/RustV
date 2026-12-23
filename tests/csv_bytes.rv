@@ -9,6 +9,22 @@ fn main() -> result<unit> {
     }
     if csv.decode_rows(hex"efbbbf0d0a612c620a22ff222c", format)? !=
         [[b"a", b"b"], [hex"ff", b""]] { return err("signature and final field"); }
+    // The parser still accepts an actual signature before a quoted marker.
+    let marked = ["\u{feff}x", "\u{feff}y"];
+    let line = csv.row(marked);
+    if line != "\"\u{feff}x\",\u{feff}y" || csv.parse("\u{feff}" + line)? != [marked] {
+        return err("text beginning with U+FEFF");
+    }
+    let raw = [[hex"efbbbf78", hex"efbbbf79"]];
+    let saved = csv.encode_rows(raw, format)?;
+    if saved != hex"22efbbbf78222cefbbbf790a" || csv.decode_rows(saved, format)? != raw {
+        return err("leading field bytes mistaken for a signature");
+    }
+    let mut literal = format;
+    literal.quote_style = "never";
+    if csv.encode_rows(raw, literal)? != hex"efbbbf782cefbbbf790a" {
+        return err("explicit no-quoting policy");
+    }
     if csv.decode_rows(b"\"a\"more,\"b\"\"c", format)? != [[b"amore", b"b\"c"]] {
         return err("quoted field suffix and unterminated quote");
     }

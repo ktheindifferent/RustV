@@ -122,6 +122,8 @@ Replace `Lima, PE` with `Lima`. The first line becomes `Lima,12`. The encoder no
 
 Join text fields into a comma-separated record without a trailing newline. Commas, quotes, CR and LF trigger quoting. Embedded quotes are doubled and a single empty field becomes two quotes.
 
+If the first field begins with U+FEFF, the writer quotes that field to preserve the character. Readers treat an unquoted UTF-8 byte-order mark at the very start of the input as a file signature.
+
 ### `csv.parse`
 
 Parse CSV text into a list of text rows, retaining the first record as data. Unequal field counts produce an error. Use the byte dialect for variable widths.
@@ -157,6 +159,8 @@ Return a default CSV configuration with comma delimiters, double quotes, a heade
 ### `csv.encode_rows`
 
 Encode the supplied byte rows, including any header you provide. Choose `necessary`, `always`, `never` or `non_numeric` for `quote_style`. A row with no fields or one empty field is written as a pair of quotes followed by the record end. This keeps a single empty field distinct from a blank line, even with `never`. Set `record_end` to override `crlf` with a single byte. Invalid settings or unexpected row widths produce errors.
+
+The default `necessary` style quotes a first field beginning with `EF BB BF`. If you disable quoting, a reader can consume those bytes as a file signature.
 
 ### `csv.decode_rows`
 

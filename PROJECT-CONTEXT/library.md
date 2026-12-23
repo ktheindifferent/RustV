@@ -393,6 +393,12 @@ offsets valid. The browser uses the same parser with a 16,384-field
 limit in `playground/data.rs`. Run
 `printf '[]' | node tests/docs_worker.cjs` to check both limits.
 
+The scanner consumes one optional UTF-8 signature at stream offset zero.
+Both `row` and the default byte writer in `core/csv_output.rv` quote a
+leading U+FEFF in the first field, since any record may start a file.
+Check the distinction with `build/rustv2 run tests/csv_bytes.rv` and
+`python3 tools/contracts.py stdlib.csv --stage 2 --replay 127`.
+
 `tests/csv_bytes.rv` checks byte fields and all four quote policies on
 the three targets in `tests/language_programs.py`. Use `--playground`
 for the browser worker and `--web build/lantern-local/rustv1` for

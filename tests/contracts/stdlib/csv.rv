@@ -109,3 +109,39 @@ fn test_csv_indexed_limits() -> result<unit> {
     test.expect(is_err(csv.indexed(file,broken,format)), "invalid index");
     ok(())
 }
+
+fn test_csv_generated_streams() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path, "stream.csv");
+    trials(|n| {
+        let row = [sample_text(n), "雪,\"row\"\n" + int_text(n)];
+        let mut format = csv.dialect();
+        format.headers = false;
+        let first = bytes.concat(hex"efbbbf", sample_bytes(n, n % 18));
+        let data = [[first, hex"efbbbf"]];
+        test.equal(csv.decode_rows(csv.encode_rows(data, format)?, format)?, data);
+        test.equal(csv.parse(csv.row(row))?, [row]);
+        fs.replace_text(file, csv.row(row) + "\r\nlast\n")?;
+        let strict = csv.open(file)?;
+        test.equal(csv.next(strict)?, some(row));
+        test.expect(is_err(csv.next(strict)), "ragged final row");
+        let alt = csv.open_flexible(file)?;
+        test.equal(csv.next(alt)?, some(row));
+        test.equal(csv.next(alt)?, some(["last"]));
+        test.equal(csv.next(alt)?, none());
+        let width = n % 14;
+        let pad = draw(n, 0) % 7;
+        let aligned = csv.align_tabs(b"a\tx\nlong\ty\n", width, pad)?;
+        let stop = (if width < 4 {
+            4
+        } else {
+            width
+        }) + pad;
+        test.equal(bytes.len(aligned), 2 * (stop + 2));
+        test.equal(aligned[stop..stop + 2], b"x\n");
+        test.equal(aligned[2 * stop + 2..], b"y\n");
+        test.equal(is_ok(csv.align_tabs(b"\t", n, pad)), n <= 65536);
+        test.equal(is_ok(csv.align_tabs(b"\t", width, n)), n <= 65536);
+        ok(())
+    })
+}

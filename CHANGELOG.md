@@ -173,6 +173,8 @@
 
 ### Fixed
 
+- [CSV writers](docs/api/csv.md) preserve a first field beginning with U+FEFF. The text and default byte encoders now quote it so the reader cannot mistake it for a file signature. Explicitly disabling quoting keeps the previous byte output.
+
 - The portable SDK tests now check opaque Unix path bytes on filesystems that require valid UTF-8 names, including macOS volumes.
 
 - An active [CLI argument](docs/api/cli.md#clirequires) now requires its dependency even when another switch conflicts with or overrides the dependency. Remove the requiring argument or supply its dependency without the conflicting switch.
