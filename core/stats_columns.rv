@@ -32,6 +32,80 @@ fn histograms(list<int> columns, bool trim, bool skip_empty) -> result<Table> {
     _new(columns, _Options(false, false, false, true, trim, skip_empty))
 }
 
+// The row count fits in u64 and each integer field fits in i64, so the
+// exact signed sum always fits in two words. Switch once to floating
+// arithmetic if a real field or a floating partial column is encountered.
+copy struct _Sum(int high, int low, option<f64> real);
+
+fn _zero_sum() -> _Sum { _Sum(0, 0, none()) }
+
+fn _magnitude(_Sum value) -> (int, int) {
+    if value.high < 0x8000000000000000 { return (value.high, value.low); }
+    let low = math.wrapping_add(~value.low, 1);
+    let high = if low == 0 { (~value.high) + 1 } else { ~value.high };
+    (high, low)
+}
+
+fn _as_real(_Sum value) -> f64 {
+    if let some(real) = value.real { return real; }
+    let (high, low) = _magnitude(value);
+    let negative = value.high >= 0x8000000000000000;
+    if high == 0 {
+        if negative { return -math.real(low); }
+        return math.real(low);
+    }
+    // Keep the top 64 bits. Mark any discarded nonzero bits in the
+    // bottom bit so rounding the remaining 53 bits can detect exact ties.
+    let shift = 64 - math.leading_zeros(high);
+    let mut top = high;
+    let mut rest = low;
+    if shift < 64 {
+        top = (high << (64 - shift)) | (low >> shift);
+        rest = low << (64 - shift);
+    }
+    if rest != 0 { top = top | 1; }
+    let scale = math.from_bits64((1023 + shift) << 52);
+    let result = math.real(top) * scale;
+    if negative { -result } else { result }
+}
+
+fn _merge_sum(_Sum a, _Sum b) -> _Sum {
+    if is_some(a.real) || is_some(b.real) {
+        return _Sum(0, 0, some(_as_real(a) + _as_real(b)));
+    }
+    let low = math.wrapping_add(a.low, b.low);
+    let high = math.wrapping_add(a.high, b.high);
+    let carry = if low < a.low { 1 } else { 0 };
+    _Sum(math.wrapping_add(high, carry), low, none())
+}
+
+fn _add_integer(_Sum sum, i64 value) -> _Sum {
+    let high = if value < 0i64 { 0xffffffffffffffff } else { 0 };
+    _merge_sum(sum, _Sum(high, math.i64_bits(value), none()))
+}
+
+fn _add_real(_Sum sum, f64 value) -> _Sum {
+    _Sum(0, 0, some(_as_real(sum) + value))
+}
+
+fn _integer_text(_Sum value) -> text {
+    let (hi, lo) = _magnitude(value);
+    let mut high = hi;
+    let mut low = lo;
+    let mut tail = "";
+    while high != 0 {
+        // Bring down 32 bits at a time so each remainder fits with
+        // the next limb. At most twenty decimal digits need this path.
+        let upper = ((high % 10) << 32) | (low >> 32);
+        let lower = ((upper % 10) << 32) | (low & 0xffffffff);
+        tail = int_text(lower % 10) + tail;
+        high /= 10;
+        low = ((upper / 10) << 32) | (lower / 10);
+    }
+    let sign = if value.high >= 0x8000000000000000 { "-" } else { "" };
+    sign + int_text(low) + tail
+}
+
 fn _row_total(int prior, int added) -> result<int> {
     option_ok_or(math.checked_add(prior, added), "too many rows")
 }

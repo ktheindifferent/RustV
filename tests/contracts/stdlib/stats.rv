@@ -291,3 +291,43 @@ fn test_stats_frequencies() -> result<unit> {
         ok(())
     })
 }
+
+fn test_stats_column_totals() -> result<unit> {
+    let maximum = b"9223372036854775807";
+    let minimum = b"-9223372036854775808";
+    // One row doubled 63 times approaches the signed 128-bit limits.
+    let mut repeated = s.table([0,1],false,false,false)?;
+    s.accumulate(repeated, [[maximum,minimum]])?;
+    for _ in 0..63 { repeated = s.merge([repeated,repeated])?; }
+    let totals = s.describe(repeated, 2)?;
+    test.equal(totals[0].sum, some("85070591730234615856620279821087277056"));
+    test.equal(totals[1].sum, some("-85070591730234615865843651857942052864"));
+    test.expect(is_err(s.merge([repeated,repeated])), "row count overflow");
+    trials(|n| {
+        // At 2^65 the gap between successive binary64 values is 8192.
+        // Cancel the high part after the first real field to expose the
+        // rounding decision below, at, and above the halfway point.
+        let integers = s.table([0,1,2], false, false, false)?;
+        s.accumulate(integers, [for _ in 0..4 { [maximum,minimum,maximum] }])?;
+        let step = n % 3;
+        s.accumulate(integers, [[encoding.bytes(int_text(4099 + step)),
+                                encoding.bytes("-" + int_text(4095 + step)),b"4"]])?;
+        let original = s.describe(integers, 1)?;
+        test.equal(original[2].sum, some("36893488147419103232"));
+        let reals = s.table([0,1,2], false, false, false)?;
+        let high = b"36893488147419103232.0";
+        let low = b"-36893488147419103232.0";
+        s.accumulate(reals, [[low,high,low]])?;
+        let joined = s.merge([integers,reals])?;
+        s.accumulate(integers, [[low,high,low]])?;
+        let direct = s.describe(integers, 1)?;
+        let merged = s.describe(joined, 1)?;
+        let up = if step == 2 { "8192" } else { "0" };
+        let down = if step == 2 { "-8192" } else { "0" };
+        for index, expected in [up, down, "0"] {
+            test.equal(direct[index].sum, some(expected));
+            test.equal(merged[index].sum, some(expected));
+        }
+        ok(())
+    })
+}

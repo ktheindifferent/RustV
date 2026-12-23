@@ -24,6 +24,12 @@ enum Kind {
     Bytes,
 }
 
+impl Default for rustv::rv__Sum {
+    fn default() -> Self {
+        rustv::rv__zero_sum()
+    }
+}
+
 #[derive(Clone, Default)]
 struct State {
     kind: Kind,
@@ -32,8 +38,7 @@ struct State {
     strings: Option<Extent<Arc<[u8]>>>,
     integers: Option<Extent<i64>>,
     reals: Option<Extent<f64>>,
-    total: i128,
-    sum: Option<f64>,
+    sum: rustv::rv__Sum,
     samples: Moments,
     values: Vec<f64>,
     counts: Option<Counts>,
@@ -92,16 +97,11 @@ impl State {
         let x = if let Ok(i) = s.parse::<i64>() {
             self.kind = self.kind.max(Kind::Integer);
             self.integers = moments::rv_include(self.integers.take(), i);
-            if let Some(sum) = self.sum.as_mut() {
-                *sum += i as f64;
-            } else {
-                // Any u64 count of i64 observations fits an i128 sum.
-                self.total += i as i128;
-            }
+            self.sum = rustv::rv__add_integer(self.sum, i);
             i as f64
         } else if let Some(x) = s.parse::<f64>().ok().filter(|x| x.is_finite()) {
             self.kind = Kind::Float;
-            *self.sum.get_or_insert(self.total as f64) += x;
+            self.sum = rustv::rv__add_real(self.sum, x);
             x
         } else {
             self.kind = Kind::Text;
@@ -121,13 +121,7 @@ impl State {
         self.strings = moments::rv_merge_extent(self.strings.take(), other.strings);
         self.integers = moments::rv_merge_extent(self.integers.take(), other.integers);
         self.reals = moments::rv_merge_real(self.reals.take(), other.reals);
-        if self.sum.is_some() || other.sum.is_some() {
-            self.sum = Some(
-                self.sum.unwrap_or(self.total as f64) + other.sum.unwrap_or(other.total as f64),
-            );
-        } else {
-            self.total += other.total;
-        }
+        self.sum = rustv::rv__merge_sum(self.sum, other.sum);
         self.samples = moments::rv_combine(self.samples, other.samples);
         self.values.append(&mut other.values);
         if let Some(more) = other.counts {
@@ -143,7 +137,7 @@ impl State {
         if numeric
             && (!self.samples.p_mean.is_finite()
                 || !self.samples.p_variance.is_finite()
-                || self.sum.is_some_and(|x| !x.is_finite()))
+                || self.sum.p_real.is_some_and(|x| !x.is_finite()))
         {
             return Err("statistical overflow".into());
         }
@@ -156,13 +150,13 @@ impl State {
                 "integer",
                 self.integers.as_ref().map(|v| format(&v.p_low)),
                 self.integers.as_ref().map(|v| format(&v.p_high)),
-                Some(self.total.to_string()),
+                Some(rustv::rv__integer_text(self.sum)),
             ),
             Kind::Float => (
                 "float",
                 self.reals.as_ref().map(|v| format(&v.p_low)),
                 self.reals.as_ref().map(|v| format(&v.p_high)),
-                self.sum.map(|v| v.to_string()),
+                self.sum.p_real.map(|v| v.to_string()),
             ),
             Kind::Text | Kind::Bytes => (
                 if self.kind == Kind::Bytes {
