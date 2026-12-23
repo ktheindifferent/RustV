@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// The recognizer only decides whether to parse an expression. The
+// parser remains responsible for closing a truncated list or call.
+fn test_compiler_callback_heads() -> result<unit> {
+    trials(|n| {
+        let name = "transform"+int_text(n);
+        let prefix = ["_";n%9];
+        let at = list_len(prefix);
+        for word in ["|","||"] {
+            test.expect(!callback_value([..prefix,word,name],at,true,true,true),"closure");
+        }
+        for word in ["if","match","("] {
+            test.expect(callback_value([..prefix,word,name],at,false,false,false),"expression");
+        }
+        // The arrow in fn() -> list<T> does not close a generic.
+        let depth = 1+draw(n,1)%12;
+        let mut head = [..prefix,name,":",":","<"];
+        for _ in 0..depth { list_extend(head,["list","<"]); }
+        list_extend(head,["fn","(",")","-",">","list","<","T",">"]);
+        list_extend(head,[">";depth+1]);
+        for stop in [",",")"] {
+            let words = [..head,stop];
+            test.expect(!callback_value(words,at,true,true,true),"named declaration wins");
+            test.expect(callback_value(words,at,true,false,false),"undeclared local");
+            test.expect(!callback_value(words,at,false,false,true),"bare function");
+            let short = [..head[..list_len(head)-1],stop];
+            test.expect(callback_value(short,at,true,true,false),"incomplete type list");
+            test.expect(!callback_value(short,at,false,true,false),"no operand after type list");
+        }
+        let qualified = [..prefix,"util",".",..head[at..]];
+        test.expect(callback_value([..qualified,"("],at,false,true,false),"module call");
+        test.expect(!callback_value([..qualified,","],at,false,true,true),"qualified name");
+        test.expect(callback_value([..head,"["],at,false,false,false),"indexed local");
+        test.expect(callback_value([..head,"("],at,false,true,true),"factory");
+        test.expect(!callback_value([..head,"("],at,false,true,false),"unfinished arguments");
+        let levels = 1+draw(n,2)%17;
+        let call = [..head,..["(";levels],"value",..[")";levels]];
+        test.expect(!callback_value(call,at,false,false,false),"no suffix");
+        for suffix in ["[",".","?","(",")",",",";"] {
+            let reads_value = suffix == "[" || suffix == "." || suffix == "?" || suffix == "(";
+            test.equal(callback_value([..call,suffix],at,false,false,false),reads_value);
+        }
+        test.expect(!callback_value(call,MAX_INT,true,true,true),"stale position");
+        ok(())
+    })
+}
+
+fn test_compiler_callback_uses() -> result<unit> {
+    trials(|n| {
+        let id = "apply"+int_text(n);
+        let body = n%5;
+        let depth = 1+draw(n,0)%8;
+        let before = [..["outside";body],..["{";depth],"accept","("];
+        let after = [")",";",..["}";depth],id];
+        let pos = list_len(before);
+        let once = [..before,id,..after];
+        test.expect(callback_once(once,body,pos,id),"single use in a nested block");
+        test.expect(!callback_once(once,body,list_len(once)-1,id),"after closing brace");
+        test.expect(!callback_once(once,body,pos+1,id),"wrong token at saved offset");
+        test.expect(!callback_once(once,MAX_INT,pos,id),"stale body");
+        for word in [id,"f\"{"+id+"()}\""] {
+            test.expect(!callback_once([..before,word,id,..after],body,pos+1,id),"earlier use");
+            test.expect(!callback_once([..before,id,word,..after],body,pos,id),"later use");
+        }
+        for keyword in ["loop","while","for"] {
+            let repeated = [..before,keyword,"{",id,"}",..after];
+            let following = [..before,id,keyword,"{","}",..after];
+            test.expect(!callback_once(repeated,body,pos+2,id),"repeating context");
+            test.expect(callback_once(following,body,pos,id),"later loop");
+        }
+        test.expect(!callback_once(once[..pos+3],body,pos,id),"unfinished body");
+        ok(())
+    })
+}
+
+fn test_compiler_call_scan_bounds() -> result<unit> {
+    trials(|n| {
+        let first = n%13;
+        let prefix = ["{";first];
+        let scalar = n%2 == 0;
+        let count = 1+draw(n,1)%28;
+        let mut words = [..prefix,"{","{"];
+        let mut refs = list<int>();
+        for i in 0..count {
+            push(refs,list_len(words));
+            list_extend(words,["run","(",")",";"]);
+        }
+        list_extend(words,["}","}","run","(",")"]);
+        let info = call_body(words,first,scalar,|p| if words[p] == "run" { some(p) } else { none() });
+        test.equal((info.size,info.callees,info.scalar),(4+4*count,refs,scalar));
+        for size in [127,128,129,130] {
+            let padded = [..prefix,"{",..[";";size-2],"}"];
+            let scan = call_body(padded,first,true,|p| some(p));
+            test.equal((scan.size,scan.scalar),(if size <= 128 { size } else { 0 },size <= 128));
+        }
+        for stop in ["spawn","@{","for","fn"] {
+            let skip = call_body([..prefix,"{","run","(",")",stop,"}"],first,true,|p| some(p));
+            test.equal((skip.size,skip.callees,skip.scalar),(0,[],false));
+        }
+        for wrapper in ["some","none","ok","err"] {
+            let outer = [..prefix,"{","return","(",wrapper,"(","run","(",")",")",")","}"];
+            test.equal(call_body(outer,first,true,|p| some(p)).callees,[first+5]);
+            for op in [".","::"] {
+                let method = [..prefix,"{","obj",op,wrapper,"(",")","}"];
+                test.equal(call_body(method,first,false,|p| some(p)).size,0);
+            }
+        }
+        test.equal(call_body(words,MAX_INT,true,|p| some(p)).size,0);
+        test.equal(call_body(words,first+2,true,|p| some(p)).size,0);
+        test.equal(call_body(words,first,true,|p| none()).size,0);
+        ok(())
+    })
+}

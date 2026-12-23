@@ -425,6 +425,11 @@ token positions across shifted prefixes and truncated lists. In
 the 32-bit limit in `decimal_length`. A shift in parentheses inside the
 dimension must not close the array type.
 
+Run `python3 tools/contracts.py compiler.callbacks compiler.calls compiler.control compiler.graphs --seed 4887125 --cases 1024`
+for callback classification, single-use forwarding and direct calls. The
+scan in `compiler/calls.rv` includes both braces in its 128 tokens. Keep
+repeated edges and pass absolute name positions to the lookup callback.
+
 Run `python3 tools/contracts.py compiler.solver compiler.inference compiler.bounds --seed 27824 --cases 1024`
 and `python3 tests/inference_graphs.py`. Check `type_parts_fit` before
 indexing a term or expanding its descendants in `compiler/inference.rv`.
