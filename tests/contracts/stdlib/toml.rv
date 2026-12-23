@@ -71,3 +71,116 @@ fn test_toml_documents() -> result<unit> {
         ok(())
     })
 }
+
+fn test_toml_integer_limits() -> result<unit> {
+    let key = toml.query("k")?;
+    let base = toml.document("k = 0 # count\n")?;
+    let boundary = 1 << 63;
+    trials(|n| {
+        let near = boundary - 1 + n%3;
+        for number in [n,near] {
+            let digits = int_text(number);
+            for token in [digits,"+" + digits,f"0x{number:x}"] {
+                let parsed = toml.document("k = " + token);
+                test.equal(is_ok(parsed),number < boundary);
+                if let ok(doc) = parsed {
+                    test.equal(toml.get_json(doc,key)?,some(digits));
+                    test.equal(toml.get_text(doc,key),none());
+                }
+            }
+            let negative = toml.document("k = -" + digits);
+            test.equal(is_ok(negative),number <= boundary);
+            if let ok(doc) = negative {
+                let canonical = if number == 0 { "0" } else { "-" + digits };
+                test.equal(toml.get_json(doc,key)?,some(canonical));
+            }
+            let edit = toml.set_json(base,key,json.parse(digits)?);
+            test.equal(is_ok(edit),number < boundary);
+            if let ok(changed) = edit {
+                test.equal(toml.render(changed),"k = " + digits + " # count\n");
+            }
+        }
+        test.equal(toml.render(base),"k = 0 # count\n");
+        test.expect(is_err(toml.document("k=0" + int_text(n))), "leading zero");
+        test.expect(is_err(toml.document("k=" + int_text(n) + "_")), "trailing separator");
+        ok(())
+    })
+}
+
+fn test_toml_depth_limits() -> result<unit> {
+    trials(|n| {
+        let depth = 78 + n%5;
+        let key = "k" + int_text(n);
+        let name = key + text.repeat(".a",depth-1);
+        let nested = text.repeat("[",depth) + "'leaf'" + text.repeat("]",depth);
+        let array = toml.document(key + "=" + nested);
+        let dotted = toml.document(name + "='leaf'");
+        let table = toml.document("[" + name + "]\n");
+        for result in [array,dotted,table] { test.equal(is_ok(result),depth <= 80); }
+        if let ok(doc) = array {
+            test.equal(toml.get_text(doc,toml.query(key + text.repeat("[0]",depth))?),some("leaf"));
+        }
+        if let ok(doc) = dotted {
+            test.equal(toml.get_text(doc,toml.query(name)?),some("leaf"));
+        }
+        let query = key + text.repeat(".a",126+n%3);
+        test.equal(is_ok(toml.query(query)),n%3 < 2);
+        ok(())
+    })
+}
+
+fn test_toml_edit_snapshots() -> result<unit> {
+    let rows = toml.query("rows")?;
+    let dot = toml.query(".")?;
+    trials(|n| {
+        let eol = if n & 1 == 0 { "\r\n" } else { "\n" };
+        let prefix = "# header 🌱" + eol + "rows = [";
+        let suffix = "] # unchanged" + eol + "note='end'" + if n & 2 == 0 { eol } else { "" };
+        let count = 1 + n%7;
+        let names = [for i in 0..count { int_text(i) }];
+        let original = prefix + text_join(names,", ") + suffix;
+        let doc = toml.document(original)?;
+        let chosen = draw(n,0) % count;
+        let at = toml.index(rows,chosen)?;
+        let mut updated = names;
+        updated[chosen] = "\"new\"";
+        let changed = toml.set_text(doc,at,"new")?;
+        test.equal(toml.render(changed),prefix + text_join(updated,", ") + suffix);
+        let value = sample_text(n) + "\u{1f}\u{7f}終";
+        let edit = toml.set_text(changed,at,value)?;
+        test.equal(toml.get_text(toml.document(toml.render(edit))?,at),some(value));
+        test.equal(toml.get_json(edit,at)?,some(json.encode(json.value(value)?)));
+        let missing = toml.index(rows,if n & 4 == 0 { count } else { MAX_INT })?;
+        test.equal(toml.fragment(edit,missing),none());
+        test.equal(toml.render(toml.remove(edit,missing)?),toml.render(edit));
+        test.expect(is_err(toml.set_text(edit,missing,value)), "array insertion beyond last index");
+        test.expect(is_err(toml.remove(doc,dot)) && is_err(toml.set_text(doc,dot,value)), "root replacement");
+        let reduced = toml.remove(edit,at)?;
+        let remaining = [for i,token in names if i != chosen { token }];
+        test.equal(toml.get_json(reduced,rows)?,some("[" + text_join(remaining,",") + "]"));
+        test.equal(toml.render(doc),original);
+        test.equal(toml.get_text(changed,at),some("new"));
+        ok(())
+    })
+}
+
+fn test_toml_calendar_and_strings() -> result<unit> {
+    let key = toml.query("when")?;
+    trials(|n| {
+        let year = 2000 + n%400;
+        let leap = year%4 == 0 && (year%100 != 0 || year%400 == 0);
+        let date = int_text(year) + "-02-29";
+        test.equal(is_ok(toml.document("when=" + date)),leap);
+        let time = int_text(year) + "-03-01T23:59:59.123456789876z";
+        let normalized = "\"" + int_text(year) + "-03-01T23:59:59.123456789Z\"";
+        test.equal(toml.get_json(toml.document("when=" + time)?,key)?,some(normalized));
+        let invalid = ["24:00","00:60","01:02:63","01:02:03."][n%4];
+        test.expect(is_err(toml.document("when=" + int_text(year) + "-01-01T" + invalid)), "invalid clock");
+        let eol = if n%2 == 0 { "\r\n" } else { "\n" };
+        let tail = int_text(n);
+        let raw = "when=\"\"\"" + eol + "α\\  " + eol + "\t" + eol + "  終" + tail + "\"\"\"";
+        test.equal(toml.get_text(toml.document(raw)?,key),some("α終" + tail));
+        test.expect(is_err(toml.document("when=\"\\uD800" + tail + "\"")), "unpaired surrogate");
+        ok(())
+    })
+}

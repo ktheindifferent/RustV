@@ -136,8 +136,11 @@ in sync. Named table patching and restoration still use `toml_edit`.
 Generic codecs and dynamic parsing use `toml`. `nom` remains via
 `cexpr` and `av1-grain`.
 
-Run `python3 tests/toml_queries.py` or pass an SDK driver. Check
-`tests/contracts/stdlib/toml.rv` for generated document edits.
+Run `python3 tests/toml_queries.py` or pass an SDK driver. Use
+`python3 tools/contracts.py stdlib.toml --seed 8024101 --cases 1024`
+for signed integer endpoints, 80-level collection and dotted key limits,
+128-step queries, calendar boundaries and edits that preserve surrounding
+comments, line endings and earlier document snapshots.
 `tests/docs_worker.cjs` checks the query client and both sides of
 the 32-bit subscript limit in the playground.
 
