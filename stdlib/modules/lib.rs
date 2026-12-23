@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc};
 
 // Synchronous RustV modules share one runtime inside the native SDK.
 mod native_core {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/table_summary.rs"));
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/native_core.rs"));
 }
 
 pub use serde;

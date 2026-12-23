@@ -114,6 +114,10 @@ Combine snapshots into a fresh table. Supply at least one table with identical c
 
 Return summaries in selection order with `kind`, `count`, `missing`, lengths, extrema and optional numeric and frequency fields. `jobs` limits parallel work, with zero choosing automatically. Histogram-only tables and numeric overflow return errors.
 
+The `kind` field starts as `"empty"`. Signed decimal integers that fit in `i64` give `"integer"` and an exact sum in decimal text. A finite decimal outside that range or with a point or exponent gives `"float"`. Numeric extrema are decimal bytes. A nonnumeric field gives `"text"` and invalid UTF-8 gives `"bytes"`. In both cases the extrema use the original nonempty fields in byte order, and the numeric fields are absent. Hexadecimal notation and surrounding spaces count as text.
+
+Empty fields contribute to `count`, `missing` and byte lengths. The `zeros` flag includes them in the mean, variance and standard deviation. Median and numeric extrema always use the nonempty numbers.
+
 ## Rank frequent values
 
 Select input column one and query slot zero, the first selection. Trimming combines `" red "` with `"red"`. Skipping empty values leaves red with a count of two as the most common value.

@@ -317,7 +317,7 @@ REGEX_TEMPLATE_SOURCES := core/byte_search.rv core/utf8_decode.rv core/regex_tem
 build/regex_template.rs: $(REGEX_TEMPLATE_SOURCES) core/unicode_regex.bin build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(REGEX_TEMPLATE_SOURCES))
 
-CSV_SOURCES := core/csv.rv core/csv_columns.rv core/csv_cursor.rv core/decimal.rv core/decimal_shortest.rv core/csv_float.rv core/csv_input.rv core/csv_output.rv
+CSV_SOURCES := core/csv.rv core/csv_columns.rv core/byte_integer.rv core/csv_cursor.rv core/decimal.rv core/decimal_shortest.rv core/csv_float.rv core/csv_input.rv core/csv_output.rv
 build/csv.rs: $(CSV_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(CSV_SOURCES))
 
@@ -332,9 +332,13 @@ build/audio.rs: core/audio.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $<)
 
 # Export one private runtime for synchronous standard library modules.
-NATIVE_CORE := build/archive.rs build/csv_index.rs build/fsevents.rs build/glob_walk.rs build/inotify.rs build/random_stream.rs build/stats_columns.rs build/wav.rs build/watch_snapshot.rs build/watch_windows.rs build/windows_arguments.rs build/xml.rs
-build/table_summary.rs: core/table_summary.rv build/rustv0 Makefile
+NATIVE_CORE := build/archive.rs build/csv_index.rs build/fsevents.rs build/glob_walk.rs build/inotify.rs build/random_stream.rs build/wav.rs build/watch_snapshot.rs build/watch_windows.rs build/windows_arguments.rs build/xml.rs
+build/native_core.rs: core/native_core.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --export-runtime $<)
+
+STATS_COLUMNS := core/stats_columns.rv core/table_summary.rv core/decimal.rv core/byte_integer.rv core/stats_fields.rv
+build/stats_columns.rs: $(STATS_COLUMNS) build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(STATS_COLUMNS))
 
 $(NATIVE_CORE): build/%.rs: core/%.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $<)
@@ -360,8 +364,8 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
 SDK_SUPPORT := build/stats_series.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
-SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/compression.rs build/digests.rs build/table_summary.rs
-SDK_SUPPORT += build/zip_writer.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/compression.rs build/digests.rs build/native_core.rs
+SDK_SUPPORT += build/zip_writer.rs build/stats_columns.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
 	trap 'rm -f "$$started"' EXIT; \
@@ -834,8 +838,10 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/digests.rs build/digests-stage2.rs
 	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 --cfg rv_scanner --test tests/digest_driver.rs -o build/test-digest-driver
 	build/test-digest-driver
-	build/rustv2 emit-sync --export-runtime core/table_summary.rv -o build/table_summary-stage2.rs
-	cmp build/table_summary.rs build/table_summary-stage2.rs
+	build/rustv2 emit-sync --export-runtime core/native_core.rv -o build/native_core-stage2.rs
+	cmp build/native_core.rs build/native_core-stage2.rs
+	build/rustv2 emit-sync --use-runtime crate::native_core::rustv $(STATS_COLUMNS) -o build/stats_columns-stage2.rs
+	cmp build/stats_columns.rs build/stats_columns-stage2.rs
 	build/rustv2 emit-sync core/audio.rv -o build/audio-stage2.rs
 	cmp build/audio.rs build/audio-stage2.rs
 	build/rustv2 emit-sync $(COLOR_SOURCES) -o build/color-stage2.rs

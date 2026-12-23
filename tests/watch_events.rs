@@ -27,7 +27,7 @@ use rustv_modules::fs;
     target_os = "macos"
 ))]
 mod native_core {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/table_summary.rs"));
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/native_core.rs"));
 }
 #[cfg(any(
     windows,

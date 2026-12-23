@@ -331,3 +331,55 @@ fn test_stats_column_totals() -> result<unit> {
         ok(())
     })
 }
+
+fn test_stats_field_kinds() -> result<unit> {
+    let edges = s.table([0,1,2,3,4,5,6,7], false, true, false)?;
+    s.accumulate(edges, [[b"0x10",b"1.e2",b"1e999",b"-0.0",b"-0",b"NaN",
+                          b"9223372036854775808",b" 4"]])?;
+    let fields = s.describe(edges, 1)?;
+    for i, kind in ["text","float","text","float","integer","text","float","text"] {
+        test.equal(fields[i].kind, kind);
+    }
+    test.equal(fields[1].sum, some("100"));
+    test.equal(fields[3].minimum, some(b"-0"));
+    test.equal(fields[4].maximum, some(b"0"));
+    test.equal(fields[6].sum, some("9223372036854776000"));
+    trials(|n| {
+        // Numeric extrema and byte order differ. A late text field must
+        // recover the earliest lexical minimum across batch boundaries.
+        let zeros = n & 1 == 1;
+        let left = s.table([0], zeros, true, true)?;
+        let right = s.table([0], zeros, true, true)?;
+        s.accumulate(left, [[b"2"],[b"10"],[b""]])?;
+        let ints = s.describe(left, 1)?[0];
+        test.equal(ints.kind, "integer");
+        test.equal(ints.minimum, some(b"2"));
+        test.equal(ints.median, some(6f64));
+        test.equal(ints.mean, some(if zeros { 4f64 } else { 6f64 }));
+        s.accumulate(right, [[b"3.5"]])?;
+        let real = s.merge([left,right])?;
+        let numeric = s.describe(real, 1)?[0];
+        test.equal(numeric.kind, "float");
+        test.equal(numeric.sum, some("15.5"));
+        test.equal(numeric.median, some(3.5f64));
+        let word = if draw(n,1) & 1 == 0 { b"red" } else { b"z" };
+        s.accumulate(right, [[word]])?;
+        let words = s.merge([left,right])?;
+        let lexical = s.describe(words, 1)?[0];
+        test.equal(lexical.kind, "text");
+        test.equal(lexical.minimum, some(b"10"));
+        test.equal(lexical.maximum, some(word));
+        test.expect(is_none(lexical.sum) && is_none(lexical.mean) &&
+                    is_none(lexical.median), "text has no numeric summary");
+        s.accumulate(words, [[hex"ff"],[word]])?;
+        let raw = s.describe(words, 1)?[0];
+        test.equal(raw.kind, "bytes");
+        test.equal(raw.minimum, some(b"10"));
+        test.equal(raw.maximum, some(hex"ff"));
+        test.equal(raw.mode, some(word));
+        test.equal(raw.distinct, some(6));
+        test.equal((raw.count,raw.missing),(7,1));
+        test.equal(s.describe(real,1)?[0].kind, "float");
+        ok(())
+    })
+}

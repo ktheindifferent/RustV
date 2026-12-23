@@ -245,7 +245,7 @@ Native API topics can follow the RustV block with a `text` fence. Confirm that o
 
 `_Sum` in `core/stats_columns.rv` holds exact signed totals as two words until the first float. A u64 count of i64 inputs cannot overflow a signed 128-bit sum. Preserve a sticky bit for any discarded nonzero digits before converting the high 64 bits to binary64. Rounding the words separately can double-round near a midpoint. `test_stats_column_totals` in `tests/contracts/stdlib/stats.rv` checks both sides of the tie at 2⁶⁵ and repeated doubling near the count limit.
 
-The native worker pool in `stats_table.rs` uses `core/table_summary.rv` for extrema, population moments and batch merging. Empty batches must preserve the populated side. Run `python3 tests/data.py` to check finite and overflowing populations, mixed byte fields and the optional treatment of missing values as zero. The compiler checks table calls and types at the source in synchronous and compiled web builds, including aliases. Keep the `n - 1` sample denominator separate from the existing population API.
+`core/stats_fields.rv` promotes a column from integers to reals, text and bytes. Preserve raw byte extrema when an early prefix looks numeric. `core/table_summary.rv` handles extrema, population moments and batch merging. The worker adapter in `stats_table.rs` takes the cell out of its slot while updating it. Cloning on every row would repeatedly detach its frequency map and median list. The two SDK builders emit the shared synchronous runtime from `core/native_core.rv`. Empty batches must preserve the populated side. Run `python3 tests/data.py` to check finite and overflowing populations, mixed byte fields and the optional treatment of missing values as zero. The compiler checks table calls and types at the source in synchronous and compiled web builds, including aliases. Keep the `n - 1` sample denominator separate from the existing population API.
 
 The median reads the caller's snapshot without allocating an input-sized copy. After checking finiteness and order it counts buckets of up to eight bits and keeps the extrema of each one. This gives linear worst-case time with three 256-entry arrays. On a busy Linux x86-64 host, 13 interleaved optimized runs on 250,000 values took about 22 ms for random order and 4 ms for sorted order, against 7 ms each for the old host selection. Recheck on the application workload. The time cost of scanning a large unsorted list is a tradeoff for bounded scratch space.
 
@@ -383,7 +383,7 @@ delimiters, malformed input and deep nesting, including installed drivers.
 ## Typed CSV
 
 Both SDK builders compile the synchronous codec from `core/csv.rv`,
-`core/csv_columns.rv`, `core/csv_cursor.rv`, `core/decimal.rv`, `core/decimal_shortest.rv`,
+`core/csv_columns.rv`, `core/byte_integer.rv`, `core/csv_cursor.rv`, `core/decimal.rv`, `core/decimal_shortest.rv`,
 `core/csv_float.rv`, `core/csv_input.rv` and `core/csv_output.rv`.
 It runs inside workers without an async runtime.
 `stdlib/modules/csv_format.rs` adapts lists and native workers.
@@ -438,7 +438,10 @@ scalar and passes bits and text between RustV and generated records.
 `core/csv_columns.rv` checks input names and values in file order, then
 returns values in declaration order. `_Layout` is cached by record type
 on a stream. Preserve the one-based record number including any header.
-`core/decimal.rv` reads bytes from a callback for typed CSV and text.
+`core/byte_integer.rv` checks signed and unsigned field ranges, with an
+optional hexadecimal prefix only for typed CSV. Statistics accepts decimal
+integers, then tries the finite binary64 reader.
+`core/decimal.rv` reads bytes from a callback for CSV, statistics and text.
 `_decimal` tracks up to 19 significant digits in a word. It validates
 the entire exponent even for zero and keeps the last nonzero position.
 Only a longer coefficient or an uncertain rounding decision needs a

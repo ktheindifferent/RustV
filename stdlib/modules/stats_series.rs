@@ -36,8 +36,8 @@ pub async fn rv_median(values: RvList<f64>) -> Result<f64, String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn median(values: Vec<f64>) -> Result<f64, String> {
-    rustv::rv_median(rustv::RvList::new(values))
+pub(super) fn median(values: std::sync::Arc<Vec<f64>>) -> Result<f64, String> {
+    rustv::rv_median(rustv::RvList::from_shared(values))
 }
 
 pub async fn rv_moving_summary(values: RvList<f64>, width: u64) -> Result<RvList<Summary>, String> {

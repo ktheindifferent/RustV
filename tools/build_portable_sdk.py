@@ -116,7 +116,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
                "json_value", "json_numbers", "json_parse", "json_access", "json_compact", "desktop_messages")
     translate("json_scan", [ROOT / f"core/{name}.rv" for name in scanner], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
-    csv_sources = ("csv", "csv_columns", "csv_cursor", "decimal", "decimal_shortest", "csv_float", "csv_input", "csv_output")
+    csv_sources = ("csv", "csv_columns", "byte_integer", "csv_cursor", "decimal", "decimal_shortest", "csv_float", "csv_input", "csv_output")
     regex = ["byte_search", "utf8_decode", "regex_template", "regex_unicode", "regex_ranges", "regex_escape",
              "regex_class", "regex_groups", "regex_parse", "regex_program", "regex_assert", "regex_search",
              "regex_filter", "regex_runs", "regex_api", "regex_rewrite"]
@@ -134,8 +134,11 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("checksum", [ROOT / "core/checksum.rv"], "emit-sync", "--slices")
     translate("zip_writer", [ROOT / "core/zip_layout.rv", ROOT / "core/zip_writer.rv"], "emit-sync")
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")
-    translate("table_summary", [ROOT / "core/table_summary.rv"], "emit-sync", "--export-runtime")
-    for name in ("archive", "csv_index", "fsevents", "glob_walk", "inotify", "random_stream", "stats_columns", "wav", "watch_snapshot", "watch_windows", "windows_arguments", "xml"):
+    translate("native_core", [ROOT / "core/native_core.rv"], "emit-sync", "--export-runtime")
+    stats = ("stats_columns", "table_summary", "decimal", "byte_integer", "stats_fields")
+    translate("stats_columns", [ROOT / f"core/{name}.rv" for name in stats], "emit-sync",
+              "--use-runtime", "crate::native_core::rustv")
+    for name in ("archive", "csv_index", "fsevents", "glob_walk", "inotify", "random_stream", "wav", "watch_snapshot", "watch_windows", "windows_arguments", "xml"):
         translate(name, [ROOT / "core" / (name + ".rv")], "emit-sync", "--use-runtime",
                   "crate::native_core::rustv")
     if not headless:

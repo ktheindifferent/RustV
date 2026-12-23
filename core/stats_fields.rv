@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Each column widens from integers to finite reals, UTF-8 and finally
+// arbitrary bytes. Retain byte extrema from the start in case a later
+// field changes the column's kind.
+use std bytes as buf;
+use std math;
+use std text as utf8;
+
+host fn text_data(text value) -> bytes;
+host fn sample_median(list<f64> samples) -> result<f64>;
+
+const _EMPTY = 0;
+const _INTEGER = 1;
+const _FLOAT = 2;
+const _TEXT = 3;
+const _BYTES = 4;
+
+struct _Cell(int kind, int missing, option<Extent<int>> size, option<Extent<bytes>> strings,
+             option<Extent<i64>> integers, option<Extent<f64>> reals, _Sum sum, Moments samples,
+             list<f64> values, _Counts counts);
+
+struct Column(text kind, int count, int missing, option<int> min_length, option<int> max_length,
+              option<bytes> minimum, option<bytes> maximum, option<text> sum, option<f64> mean,
+              option<f64> variance, option<f64> stddev, option<f64> median, option<bytes> mode,
+              option<int> distinct);
+
+fn _empty_cell() -> _Cell {
+    _Cell(_EMPTY, 0, none(), none(), none(), none(), _zero_sum(), empty_moments(),
+          list<f64>(), map<bytes, int>())
+}
+
+// Only histograms ask for trimming. Keep the original bytes if even
+// one code point is invalid, including a malformed trailing sequence.
+fn _trim_field(bytes field) -> bytes {
+    let end = buf.len(field);
+    let mut start = 0;
+    while start < end {
+        let width = whitespace_width(field, start);
+        if width == 0 { break; }
+        start += width;
+    }
+    let mut stop = end;
+    while stop > start {
+        let mut pos = stop - 1;
+        while pos > start && (byte_at(field, pos) & 192) == 128 { pos -= 1; }
+        if whitespace_width(field, pos) != stop - pos { break; }
+        stop = pos;
+    }
+    if (start == 0 && stop == end) || !buf.valid_utf8(field) { return field; }
+    field[start..stop]
+}
+
+fn _observe(mut _Cell cell, bytes input, _Options spec) -> _Cell {
+    let field = if spec.trim { _trim_field(input) } else { input };
+    let size = buf.len(field);
+    if spec.counts && (!spec.skip_empty || size > 0) {
+        let old = option_unwrap_or(map_get(cell.counts, field), 0);
+        put(cell.counts, field, old + 1);
+    }
+    if !spec.summarize { return cell; }
+    cell.size = include(cell.size, size);
+    if size == 0 {
+        cell.missing += 1;
+        if spec.zeros { cell.samples = sample(cell.samples, 0f64); }
+        return cell;
+    }
+    cell.strings = include(cell.strings, field);
+    if cell.kind == _BYTES { return cell; }
+    if cell.kind == _TEXT {
+        if !buf.valid_utf8(field) { cell.kind = _BYTES; }
+        return cell;
+    }
+    let mut x = 0f64;
+    if let some(bits) = _parse_integer(field, 64, true, false) {
+        let i = math.i64_from_bits(bits);
+        if cell.kind == _EMPTY { cell.kind = _INTEGER; }
+        cell.integers = include(cell.integers, i);
+        cell.sum = _add_integer(cell.sum, i);
+        x = math.real_i64(i);
+    } else {
+        let bits = _decimal(size, false, |i| byte_at(field, i));
+        let real = math.from_bits64(option_unwrap_or(bits, 0));
+        if bits == none() || !math.finite64(real) {
+            cell.kind = if buf.valid_utf8(field) { _TEXT } else { _BYTES };
+            return cell;
+        }
+        cell.kind = _FLOAT;
+        cell.sum = _add_real(cell.sum, real);
+        x = real;
+    }
+    cell.samples = sample(cell.samples, x);
+    cell.reals = include_real(cell.reals, x);
+    if spec.median { push(cell.values, x); }
+    cell
+}
+
+fn _combine_cells(mut _Cell a, _Cell b) -> _Cell {
+    if b.kind > a.kind { a.kind = b.kind; }
+    a.missing += b.missing;
+    a.size = merge_extent(a.size, b.size);
+    a.strings = merge_extent(a.strings, b.strings);
+    a.integers = merge_extent(a.integers, b.integers);
+    a.reals = merge_real(a.reals, b.reals);
+    a.sum = _merge_sum(a.sum, b.sum);
+    a.samples = combine(a.samples, b.samples);
+    list_extend(a.values, b.values);
+    if map_len(a.counts) == 0 {
+        a.counts = b.counts;
+    } else {
+        for value, added in b.counts {
+            let old = option_unwrap_or(map_get(a.counts, value), 0);
+            put(a.counts, value, old + added);
+        }
+    }
+    a
+}
+
+fn _column(_Cell cell, _Options spec) -> result<Column> {
+    let mut kind = "empty";
+    let mut count = 0;
+    let mut shortest: option<int> = none();
+    let mut longest: option<int> = none();
+    if let some(size) = cell.size {
+        count = size.count;
+        shortest = some(size.low);
+        longest = some(size.high);
+    }
+    let mut low: option<bytes> = none();
+    let mut high: option<bytes> = none();
+    let mut sum: option<text> = none();
+    let mut mean: option<f64> = none();
+    let mut variance: option<f64> = none();
+    let mut stddev: option<f64> = none();
+    let mut median: option<f64> = none();
+    if cell.kind == _INTEGER || cell.kind == _FLOAT {
+        let moments = cell.samples;
+        if !math.finite64(moments.mean) || !math.finite64(moments.variance) ||
+           !math.finite64(option_unwrap_or(cell.sum.real, 0f64)) {
+            return err("statistical overflow");
+        }
+        mean = some(moments.mean);
+        variance = some(moments.variance);
+        stddev = some(deviation(moments));
+        if spec.median { median = some(sample_median(cell.values)?); }
+        if cell.kind == _INTEGER {
+            kind = "integer";
+            if let some(extent) = cell.integers {
+                low = some(text_data(i64_text(extent.low)));
+                high = some(text_data(i64_text(extent.high)));
+            }
+            sum = some(_integer_text(cell.sum));
+        } else {
+            kind = "float";
+            if let some(extent) = cell.reals {
+                low = some(text_data(utf8.decimal(extent.low)));
+                high = some(text_data(utf8.decimal(extent.high)));
+            }
+            if let some(value) = cell.sum.real { sum = some(utf8.decimal(value)); }
+        }
+    } else if let some(extent) = cell.strings {
+        kind = if cell.kind == _TEXT { "text" } else { "bytes" };
+        low = some(extent.low);
+        high = some(extent.high);
+    }
+    let mut distinct: option<int> = none();
+    if spec.counts { distinct = some(map_len(cell.counts)); }
+    ok(Column(kind, count, cell.missing, shortest, longest, low, high, sum, mean,
+              variance, stddev, median, _mode(cell.counts), distinct))
+}

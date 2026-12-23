@@ -3,208 +3,22 @@
 //! frequency tracking retain measurements, or one entry per distinct field.
 use super::series::median;
 use crate::csv_format::Rows;
-use crate::native_core::rustv::{self as moments, rv_Extent as Extent, rv_Moments as Moments};
+use crate::native_core::rustv::RvList as NativeList;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::Semaphore;
 
-impl Default for Moments {
-    fn default() -> Self {
-        moments::rv_empty_moments()
-    }
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-enum Kind {
-    #[default]
-    Empty,
-    Integer,
-    Float,
-    Text,
-    Bytes,
-}
-
-impl Default for rustv::rv__Sum {
-    fn default() -> Self {
-        rustv::rv__zero_sum()
-    }
-}
-
-#[derive(Clone, Default)]
-struct State {
-    kind: Kind,
-    missing: u64,
-    size: Option<Extent<u64>>,
-    strings: Option<Extent<Arc<[u8]>>>,
-    integers: Option<Extent<i64>>,
-    reals: Option<Extent<f64>>,
-    sum: rustv::rv__Sum,
-    samples: Moments,
-    values: Vec<f64>,
-    counts: Option<Counts>,
-}
-
-#[derive(Clone)]
-pub struct Column {
-    pub p_kind: String,
-    pub p_count: u64,
-    pub p_missing: u64,
-    pub p_min_length: Option<u64>,
-    pub p_max_length: Option<u64>,
-    pub p_minimum: Option<Arc<[u8]>>,
-    pub p_maximum: Option<Arc<[u8]>>,
-    pub p_sum: Option<String>,
-    pub p_mean: Option<f64>,
-    pub p_variance: Option<f64>,
-    pub p_stddev: Option<f64>,
-    pub p_median: Option<f64>,
-    pub p_mode: Option<Arc<[u8]>>,
-    pub p_distinct: Option<u64>,
-}
-
-impl State {
-    fn add(&mut self, mut field: Arc<[u8]>, spec: Options) {
-        if spec.p_trim {
-            if let Ok(s) = std::str::from_utf8(&field) {
-                if s.trim().len() != s.len() {
-                    field = Arc::from(s.trim().as_bytes());
-                }
-            }
-        }
-        if spec.p_counts && (!spec.p_skip_empty || !field.is_empty()) {
-            let counts = self.counts.take().unwrap_or_else(Counts::new);
-            self.counts = Some(rustv::rv__record(counts, field.clone()));
-        }
-        if !spec.p_summarize {
-            return;
-        }
-        self.size = moments::rv_include(self.size.take(), field.len() as u64);
-        if field.is_empty() {
-            self.missing += 1;
-            if spec.p_zeros {
-                self.samples = moments::rv_sample(self.samples, 0.0);
-            }
-            return;
-        }
-        self.strings = moments::rv_include(self.strings.take(), field.clone());
-        let Ok(s) = std::str::from_utf8(&field) else {
-            self.kind = Kind::Bytes;
-            return;
-        };
-        if self.kind >= Kind::Text {
-            return;
-        }
-        let x = if let Ok(i) = s.parse::<i64>() {
-            self.kind = self.kind.max(Kind::Integer);
-            self.integers = moments::rv_include(self.integers.take(), i);
-            self.sum = rustv::rv__add_integer(self.sum, i);
-            i as f64
-        } else if let Some(x) = s.parse::<f64>().ok().filter(|x| x.is_finite()) {
-            self.kind = Kind::Float;
-            self.sum = rustv::rv__add_real(self.sum, x);
-            x
-        } else {
-            self.kind = Kind::Text;
-            return;
-        };
-        self.samples = moments::rv_sample(self.samples, x);
-        self.reals = moments::rv_include_real(self.reals.take(), x);
-        if spec.p_median {
-            self.values.push(x);
-        }
-    }
-
-    fn combine(&mut self, mut other: State) {
-        self.kind = self.kind.max(other.kind);
-        self.missing += other.missing;
-        self.size = moments::rv_merge_extent(self.size.take(), other.size);
-        self.strings = moments::rv_merge_extent(self.strings.take(), other.strings);
-        self.integers = moments::rv_merge_extent(self.integers.take(), other.integers);
-        self.reals = moments::rv_merge_real(self.reals.take(), other.reals);
-        self.sum = rustv::rv__merge_sum(self.sum, other.sum);
-        self.samples = moments::rv_combine(self.samples, other.samples);
-        self.values.append(&mut other.values);
-        if let Some(more) = other.counts {
-            self.counts = Some(match self.counts.take() {
-                None => more,
-                Some(counts) => rustv::rv__merge_counts(counts, more),
-            });
-        }
-    }
-
-    fn summary(self, spec: Options) -> Result<Column, String> {
-        let numeric = matches!(self.kind, Kind::Float | Kind::Integer);
-        if numeric
-            && (!self.samples.p_mean.is_finite()
-                || !self.samples.p_variance.is_finite()
-                || self.sum.p_real.is_some_and(|x| !x.is_finite()))
-        {
-            return Err("statistical overflow".into());
-        }
-        fn format<T: ToString>(x: &T) -> Arc<[u8]> {
-            x.to_string().into_bytes().into()
-        }
-        let (kind, min, max, sum) = match self.kind {
-            Kind::Empty => ("empty", None, None, None),
-            Kind::Integer => (
-                "integer",
-                self.integers.as_ref().map(|v| format(&v.p_low)),
-                self.integers.as_ref().map(|v| format(&v.p_high)),
-                Some(rustv::rv__integer_text(self.sum)),
-            ),
-            Kind::Float => (
-                "float",
-                self.reals.as_ref().map(|v| format(&v.p_low)),
-                self.reals.as_ref().map(|v| format(&v.p_high)),
-                self.sum.p_real.map(|v| v.to_string()),
-            ),
-            Kind::Text | Kind::Bytes => (
-                if self.kind == Kind::Bytes {
-                    "bytes"
-                } else {
-                    "text"
-                },
-                self.strings.as_ref().map(|v| v.p_low.clone()),
-                self.strings.as_ref().map(|v| v.p_high.clone()),
-                None,
-            ),
-        };
-        let distinct = spec
-            .p_counts
-            .then(|| self.counts.as_ref().map_or(0, |m| m.as_map().len() as u64));
-        let mode = self.counts.and_then(rustv::rv__mode);
-        Ok(Column {
-            p_kind: kind.into(),
-            p_count: self.size.as_ref().map_or(0, |v| v.p_count),
-            p_missing: self.missing,
-            p_min_length: self.size.as_ref().map(|v| v.p_low),
-            p_max_length: self.size.as_ref().map(|v| v.p_high),
-            p_minimum: min,
-            p_maximum: max,
-            p_sum: sum,
-            p_mean: numeric.then_some(self.samples.p_mean),
-            p_variance: numeric.then_some(self.samples.p_variance),
-            p_stddev: numeric.then(|| moments::rv_deviation(self.samples)),
-            p_median: if numeric && spec.p_median {
-                Some(median(self.values)?)
-            } else {
-                None
-            },
-            p_mode: mode,
-            p_distinct: distinct,
-        })
-    }
-}
-
 #[derive(Clone)]
 pub(crate) struct Data {
     rows: u64,
-    cells: Vec<State>,
+    // Empty slots allow a worker to move each accumulator into RustV.
+    // Taking a cell never forces a copy of its frequency or sample list.
+    cells: Vec<Option<Cell>>,
 }
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/stats_columns.rs"));
-pub use self::rustv::{rv_Frequency as Frequency, rv_Table as Table};
-use self::rustv::{rv__Counts as Counts, rv__Options as Options};
+pub use self::rustv::{rv_Column as Column, rv_Frequency as Frequency, rv_Table as Table};
+use self::rustv::{rv__Cell as Cell, rv__Counts as Counts};
 
 pub async fn rv_table(
     columns: RvList<u64>,
@@ -213,7 +27,7 @@ pub async fn rv_table(
     counts: bool,
 ) -> Result<Table, String> {
     rustv::rv_table(
-        moments::RvList::from_shared(columns.into_shared()),
+        NativeList::from_shared(columns.into_shared()),
         zeros,
         median,
         counts,
@@ -226,7 +40,7 @@ pub async fn rv_histograms(
     skip_empty: bool,
 ) -> Result<Table, String> {
     rustv::rv_histograms(
-        moments::RvList::from_shared(columns.into_shared()),
+        NativeList::from_shared(columns.into_shared()),
         trim,
         skip_empty,
     )
@@ -238,7 +52,7 @@ pub fn rv_accumulate(table: Table, rows: Rows) -> TaskFuture<Result<(), String>>
 
 pub fn rv_merge(tables: RvList<Table>) -> TaskFuture<Result<Table, String>> {
     Box::pin(worker(move || {
-        rustv::rv_merge(moments::RvList::from_shared(tables.into_shared()))
+        rustv::rv_merge(NativeList::from_shared(tables.into_shared()))
     }))
 }
 
@@ -262,10 +76,18 @@ mod host {
     pub(crate) use crate::task::worker_limit as rv_worker_limit;
     pub(crate) type Handle = Arc<Mutex<Data>>;
 
+    pub(super) fn rv_text_data(value: String) -> Arc<[u8]> {
+        value.into_bytes().into()
+    }
+
+    pub(super) fn rv_sample_median(values: NativeList<f64>) -> Result<f64, String> {
+        median(values.into_shared())
+    }
+
     pub(super) fn rv_allocate(length: u64) -> Handle {
         Arc::new(Mutex::new(Data {
             rows: 0,
-            cells: vec![State::default(); length as usize],
+            cells: vec![None; length as usize],
         }))
     }
 
@@ -286,7 +108,12 @@ mod host {
         data.rows = rustv::rv__row_total(data.rows, rows.len() as u64)?;
         for row in rows.as_slice() {
             for (&column, cell) in table.p_columns.as_slice().iter().zip(&mut data.cells) {
-                cell.add(row.element(column), table.p_options);
+                let state = cell.take().unwrap_or_else(rustv::rv__empty_cell);
+                *cell = Some(rustv::rv__observe(
+                    state,
+                    row.element(column),
+                    table.p_options,
+                ));
             }
         }
         Ok(())
@@ -298,7 +125,12 @@ mod host {
         let mut data = copy.lock().map_err(|e| e.to_string())?;
         data.rows = rustv::rv__row_total(data.rows, other.rows)?;
         for (a, b) in data.cells.iter_mut().zip(other.cells) {
-            a.combine(b);
+            if let Some(more) = b {
+                *a = Some(match a.take() {
+                    Some(cell) => rustv::rv__combine_cells(cell, more),
+                    None => more,
+                });
+            }
         }
         Ok(())
     }
@@ -309,7 +141,9 @@ mod host {
             .cells
             .get(usize::try_from(slot).map_err(|_| "invalid column slot")?)
             .ok_or("invalid column slot")?;
-        Ok(cell.counts.clone().unwrap_or_else(Counts::new))
+        Ok(cell
+            .as_ref()
+            .map_or_else(Counts::new, |v| v.p_counts.clone()))
     }
 
     pub(super) async fn rv_snapshot(mut table: Table) -> Result<(Table, u64, u64), String> {
@@ -336,12 +170,14 @@ mod host {
                     .cells
                     .get_mut(start as usize)
                     .ok_or("invalid statistics column")?;
-                vec![std::mem::take(cell)]
+                vec![cell.take()]
             }
         };
         cells
             .into_iter()
-            .map(|cell| cell.summary(table.p_options))
+            .map(|cell| {
+                rustv::rv__column(cell.unwrap_or_else(rustv::rv__empty_cell), table.p_options)
+            })
             .collect::<Result<Vec<_>, _>>()
             .map(RvList::new)
     }

@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+
+// Only typed CSV accepts the optional 0x prefix, before the sign.
+// Check the destination width before each multiply so the minimum
+// signed value is representable too.
+fn _parse_integer(bytes data, int width, bool signed, bool allow_hex) -> option<int> {
+    let n = buf.len(data);
+    let hex = allow_hex && n >= 2 && byte_at(data, 0) == 48 && byte_at(data, 1) == 120;
+    let radix = if hex { 16 } else { 10 };
+    let mut i = if hex { 2 } else { 0 };
+    if i == n { return none(); }
+    let sign = byte_at(data, i);
+    let negative = sign == 45;
+    if negative && !signed { return none(); }
+    if _sign(sign) { i += 1; }
+    if i == n { return none(); }
+    let high = 1 << (width - 1);
+    let limit = if !signed { high | (high - 1) } else if negative { high } else { high - 1 };
+    let mut value = 0;
+    while i < n {
+        let c = byte_at(data, i);
+        let digit = if c >= 48 && c <= 57 { c - 48 }
+            else if hex && c >= 65 && c <= 70 { c - 55 }
+            else if hex && c >= 97 && c <= 102 { c - 87 }
+            else { return none(); };
+        if value > (limit - digit) / radix { return none(); }
+        value = value * radix + digit;
+        i += 1;
+    }
+    if negative && value != 0 { return some((~value) + 1); }
+    some(value)
+}

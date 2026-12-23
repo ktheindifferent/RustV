@@ -97,7 +97,7 @@ def main():
     for record in ("ids.Ulid", "ids.Sequence", "ids.ObjectId", "uuid.Value", "uuid.Timestamp"):
         assert not any(item["name"] == record for item in api)
     assert len(functions["stats"]["rustv"]) == 44 and not functions["stats"]["other"]
-    for name in ("stats.Table", "stats.Frequency", "stats.Series", "stats.Summary"):
+    for name in ("stats.Table", "stats.Column", "stats.Frequency", "stats.Series", "stats.Summary"):
         assert not any(item["name"] == name for item in api)
     assert set(functions["time"]["rustv"]) == {
         "time.now_rfc3339", "time.format_utc", "time.format_rfc3339", "time.parse_rfc3339"}
