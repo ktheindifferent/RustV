@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// DirectDraw Surface. Read the first surface at full resolution. BC1,
+// BC2 and BC3 store a 4x4 tile per block, including at clipped edges.
+use native;
+
+fn _raster_le32(native.View data, int at) -> int {
+    _read16(data, at) | (_read16(data, at + 2) << 16)
+}
+
+fn _raster_set32(native.Buffer out, int at, int value) {
+    _little16(out, at, value);
+    _little16(out, at + 2, value >> 16);
+}
+
+fn _dds565(int color) -> int {
+    let red = (color >> 11) * 255 / 31;
+    let green = ((color >> 5) & 63) * 255 / 63;
+    let blue = (color & 31) * 255 / 31;
+    (red << 24) | (green << 16) | (blue << 8)
+}
+
+fn _dds_mix(int a, int b, int u, int v) -> int {
+    let mut rgb = 0;
+    for i in 1..4 {
+        let x = (a >> (i * 8)) & 255;
+        let y = (b >> (i * 8)) & 255;
+        rgb = rgb | (((x * u + y * v + 1) / (u + v)) << (i * 8));
+    }
+    rgb
+}
+
+fn _dds_alpha(native.View data, int at, int kind, int i) -> int {
+    if kind == 2 {
+        let nibble = native.u8(data, at + i / 2) >> ((i & 1) * 4);
+        return (nibble & 15) * 17;
+    }
+    let a = native.u8(data, at);
+    let b = native.u8(data, at + 1);
+    let code = (_read16(data, at + 2 + (3 * i) / 8) >> ((3 * i) & 7)) & 7;
+    if code == 0 { return a; }
+    if code == 1 { return b; }
+    if a > b { return ((8 - code) * a + (code - 1) * b) / 7; }
+    if code == 6 { return 0; }
+    if code == 7 { return 255; }
+    ((6 - code) * a + (code - 1) * b) / 5
+}
+
+fn _dds_blocks(native.View data, native.Buffer out, int start, int w, int h,
+               int kind, bool opaque) {
+    let mut pos = start;
+    let mut colors = array[0; 4];
+    for by in 0..((h + 3) / 4) {
+        for bx in 0..((w + 3) / 4) {
+            let at = if kind == 1 { pos } else { pos + 8 };
+            let a = _read16(data, at);
+            let b = _read16(data, at + 2);
+            let selectors = _raster_le32(data, at + 4);
+            colors[0] = _dds565(a);
+            colors[1] = _dds565(b);
+            let punch = kind == 1 && a <= b;
+            if punch {
+                colors[2] = _dds_mix(colors[0], colors[1], 1, 1);
+                colors[3] = 0;
+            } else {
+                colors[2] = _dds_mix(colors[0], colors[1], 2, 1);
+                colors[3] = _dds_mix(colors[0], colors[1], 1, 2);
+            }
+            for i in 0..16 {
+                let x = 4 * bx + i % 4;
+                let y = 4 * by + i / 4;
+                if x < w && y < h {
+                    let index = (selectors >> (2 * i)) & 3;
+                    let alpha = if opaque { 255 }
+                                else if punch && index == 3 { 0 }
+                                else if kind == 1 { 255 }
+                                else { _dds_alpha(data, pos, kind, i) };
+                    native.put_u32(out, 4 * (y * w + x), _word(colors[index] | alpha));
+                }
+            }
+            pos = at + 8;
+        }
+    }
+}
+
+fn _dds_raw(native.View data, int w, int h, int start, bool blue, bool alpha) -> result<image> {
+    let pitch = if (_raster_le32(data, 8) & 8) != 0 { _raster_le32(data, 20) } else { 4 * w };
+    if pitch < 4 * w || start + h * pitch > native.length(data) {
+        return err("invalid DDS row size");
+    }
+    canvas(w, h, |out| {
+        for y in 0..h {
+            for x in 0..w {
+                let at = start + pitch * y + x * 4;
+                let to = 4 * (y * w + x);
+                native.put_u8(out, to, native.u8(data, if blue { at + 2 } else { at }));
+                native.put_u8(out, to + 1, native.u8(data, at + 1));
+                native.put_u8(out, to + 2, native.u8(data, if blue { at } else { at + 2 }));
+                native.put_u8(out, to + 3, if alpha { native.u8(data, at + 3) } else { 255 });
+            }
+        }
+        ok(())
+    })
+}
+
+fn _read_dds(native.View data) -> result<image> {
+    if native.length(data) < 128 || !_prefix(data, b"DDS ") ||
+       _raster_le32(data, 4) != 124 || (_raster_le32(data, 8) & 0x1007) != 0x1007 ||
+       _raster_le32(data, 76) != 32 { return err("invalid DDS header"); }
+    let h = _raster_le32(data, 12);
+    let w = _raster_le32(data, 16);
+    dimensions(w, h)?;
+    let format = _raster_le32(data, 80);
+    if (format & 4) == 0 {
+        let red = _raster_le32(data, 92);
+        let blue = _raster_le32(data, 100);
+        let alpha = _raster_le32(data, 104);
+        if (format & 64) == 0 || _raster_le32(data, 88) != 32 || _raster_le32(data, 96) != 0xff00 ||
+           (alpha != 0 && alpha != 0xff000000) ||
+           !((red == 255 && blue == 0xff0000) || (red == 0xff0000 && blue == 255)) {
+            return err("unsupported DDS channel masks");
+        }
+        return _dds_raw(data, w, h, 128, blue == 255, alpha != 0);
+    }
+    let code = native.slice(data, 84, 4);
+    let mut start = 128;
+    let mut kind = 0;
+    let mut opaque = false;
+    if native.equal(code, b"DXT1") { kind = 1; }
+    else if native.equal(code, b"DXT3") { kind = 2; }
+    else if native.equal(code, b"DXT5") { kind = 3; }
+    else if native.equal(code, b"DX10") {
+        if native.length(data) < 148 || _raster_le32(data, 140) == 0 {
+            return err("invalid DDS extension");
+        }
+        start = 148;
+        let dimension = _raster_le32(data, 132);
+        if dimension < 2 || dimension > 4 || (dimension == 2 && h != 1) {
+            return err("invalid DDS texture dimension");
+        }
+        let id = _raster_le32(data, 128);
+        opaque = (_raster_le32(data, 144) & 7) == 3;
+        if id == 28 || id == 29 || id == 87 || id == 91 {
+            return _dds_raw(data, w, h, start, id > 29, !opaque);
+        }
+        if id >= 70 && id <= 78 { kind = 1 + (id - 70) / 3; }
+    }
+    if kind == 0 { return err("unsupported DDS compression"); }
+    let bytes = if kind == 1 { 8 } else { 16 };
+    if start + ((w + 3) / 4) * ((h + 3) / 4) * bytes > native.length(data) {
+        return err("truncated DDS data");
+    }
+    let position = start;
+    let codec = kind;
+    let force_alpha = opaque;
+    canvas(w, h, |out| {
+        _dds_blocks(data, out, position, w, h, codec, force_alpha);
+        ok(())
+    })
+}
+
+fn _write_dds(image source) -> result<bytes> {
+    let (w, h) = shape(source)?;
+    let size = 128 + 4 * w * h;
+    encode_pixels(source, size, |data, out| {
+        native.fill_u8(out, 0, 128, 0);
+        native.copy(out, 0, b"DDS ", 0, 4);
+        _raster_set32(out, 4, 124);
+        _raster_set32(out, 8, 0x100f);
+        _raster_set32(out, 12, h);
+        _raster_set32(out, 16, w);
+        _raster_set32(out, 20, 4 * w);
+        _raster_set32(out, 76, 32);
+        _raster_set32(out, 80, 65);
+        _raster_set32(out, 88, 32);
+        for channel in 0..4 { _raster_set32(out, 92 + 4 * channel, 255 << (8 * channel)); }
+        _raster_set32(out, 108, 0x1000);
+        native.copy(out, 128, data, 0, 4 * w * h);
+        ok(size)
+    })
+}

@@ -44,6 +44,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.raster_farbfeld": ("raster",),
     "stdlib.raster_tga": ("raster",),
     "stdlib.raster_pnm": ("raster",),
+    "stdlib.raster_dds": ("raster",),
     "stdlib.raster_png": ("raster",),
     "stdlib.raster_qoi": ("raster",),
     "stdlib.regex_budget": ("regex",),

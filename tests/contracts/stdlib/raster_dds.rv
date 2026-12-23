@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std raster;
+use std test;
+
+fn dds_block(bytes code, bytes body) -> result<image> {
+    let head = hex"444453207c000000071008000100000004000000";
+    let padding = option_ok_or(bytes.from_octets([0;56]),"padding")?;
+    let masks = option_ok_or(bytes.from_octets([0;20]),"masks")?;
+    let caps = hex"0010000000000000000000000000000000000000";
+    raster.decode(bytes.join([head,padding,hex"2000000004000000",code,masks,caps,body],b""))
+}
+
+fn test_dds_blocks() -> result<unit> {
+    let codes = hex"00f81f00e4000000";
+    let rgb = dds_block(b"DXT1",codes)?;
+    test.equal(image_bytes(rgb),hex"ff0000ff0000ffffaa0055ff5500aaff");
+    let mask = dds_block(b"DXT1",hex"1f0000f8ff000000")?;
+    test.equal(image_pixel(mask,3,0),0);
+    let bc2 = dds_block(b"DXT3",bytes.concat(hex"10fe000000000000",codes))?;
+    test.equal(image_bytes(bc2),hex"ff0000000000ff11aa0055ee5500aaff");
+    let bc3 = dds_block(b"DXT5",bytes.concat(hex"11cc880f00000000",codes))?;
+    test.equal(image_bytes(bc3),hex"ff0000110000ffccaa0055005500aaff");
+    let dx10 = hex"4700000003000000000000000100000000000000";
+    test.equal(image_bytes(dds_block(b"DX10",bytes.concat(dx10,codes))?),image_bytes(rgb));
+    test.expect(is_err(dds_block(b"DXT5",codes)),"short block");
+    test.expect(is_err(dds_block(b"DX10",codes)),"short extension");
+    trials(|n| {
+        let color = draw(n,0) & 0xffffffff;
+        let image = image_from_pixels(3,1,[color,0x001122ff,0])?;
+        let file = raster.encode(image,"dds")?;
+        test.equal(file[0..4],b"DDS ");
+        test.equal(image_bytes(raster.decode(file)?),image_bytes(image));
+        ok(())
+    })
+}
