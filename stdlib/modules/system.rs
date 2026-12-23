@@ -122,11 +122,7 @@ fn clipboard(input: Option<String>) -> Result<String, String> {
 
 #[cfg(target_os = "linux")]
 fn notify(title: String, body: String) -> Result<(), String> {
-    // Notification daemons can interpret markup in the body.
-    let plain = body
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
+    let plain = crate::json_scan::rustv::rv__notice_text(body);
     let mut command = Command::new("notify-send");
     command.args(["--app-name=RustV", "--", &title, &plain]);
     helper(command, None, false)
@@ -201,7 +197,7 @@ try {
     Start-Sleep -Milliseconds 2700
 } finally { $icon.Dispose() }",
     )?;
-    let data = serde_json::json!({"title":title, "body":body}).to_string();
+    let data = crate::json_scan::rustv::rv__notice_json(title, body);
     helper(command, Some(&data), false)
         .map(|_| ())
         .map_err(|e| format!("notification: {e}"))
@@ -217,27 +213,28 @@ fn notify(_: String, _: String) -> Result<(), String> {
     Err("notifications unavailable on this target".into())
 }
 
-pub async fn rv_copy_text(value: String) -> Result<(), String> {
-    if value.len() > CLIP_LIMIT || value.contains('\0') {
-        return Err("clipboard text must fit in 1 MiB and contain no NUL".into());
-    }
-    worker(move || clipboard(Some(value)).map(|_| ())).await
-}
-
 pub async fn rv_clipboard_text() -> Result<String, String> {
     worker(move || clipboard(None)).await
 }
 
-pub async fn rv_notify(title: String, body: String) -> Result<(), String> {
-    if title.trim().is_empty()
-        || title.len() > 128
-        || body.len() > 4096
-        || title.contains('\0')
-        || body.contains('\0')
-    {
-        return Err(
-            "notification needs a title up to 128 bytes, a body up to 4096 bytes and no NUL".into(),
-        );
+#[allow(unused, nonstandard_style)]
+mod actions {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+
+    mod host {
+        use super::super::{clipboard, notify, worker};
+
+        pub(super) async fn rv_write_clipboard(value: String) -> Result<(), String> {
+            worker(move || clipboard(Some(value)).map(|_| ())).await
+        }
+
+        pub(super) async fn rv_send_notice(title: String, body: String) -> Result<(), String> {
+            worker(move || notify(title, body)).await
+        }
     }
-    worker(move || notify(title, body)).await
+
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/system.rs"));
 }
+
+pub use actions::{rv_copy_text, rv_notify};

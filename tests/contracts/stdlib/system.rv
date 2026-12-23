@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std system;
+use std json;
+use std test;
+use std text;
+
+// Only rejected requests reach the public desktop API here. Valid
+// requests go through the isolated helpers in tests/desktop_actions.py.
+fn test_system_input() -> result<unit> {
+    let copy_issue = "clipboard text must fit in 1 MiB and contain no NUL";
+    let issue = "notification needs a title up to 128 bytes, a body up to 4096 bytes and no NUL";
+    test.equal(system.copy_text(text.repeat("x", 1048577)), err(copy_issue));
+    trials(|n| {
+        let value = sample_text(n);
+        test.equal(system.copy_text(value + "\0"), err(copy_issue));
+        test.equal(system.notify("\u{3000}\t\n", value), err(issue));
+        test.equal(system.notify(value + "\0", "body"), err(issue));
+        test.equal(system.notify("title", value + "\0"), err(issue));
+        test.equal(system.notify(text.repeat("é", 65 + n % 4), value), err(issue));
+        test.equal(system.notify("title", text.repeat("🍵", 1025 + n % 4)), err(issue));
+        ok(())
+    })
+}
+
+fn test_desktop_messages() -> result<unit> {
+    trials(|n| {
+        let kind = int_text(n);
+        let a = sample_text(n) + "\t\n\r\\\"\0";
+        let b = "🪶🫖<&>\"'";
+        let update = _display_line(kind, a, b);
+        test.equal(update, json.encode_record([kind, a, b])?);
+        test.equal(_notice_json(a, b), "{\"body\":" + json.encode_record(b)? +
+                   ",\"title\":" + json.encode_record(a)? + "}");
+        test.equal(_notice_text(kind + b), kind + "🪶🫖&lt;&amp;&gt;\"'");
+        test.expect(_display_ready("{ \"ready\" : true }", json.parse), "spaces");
+        test.expect(_display_ready("{\"ready\":false,\"ready\":true}", json.parse), "last key");
+        test.expect(!_display_ready("{\"ready\":true,\"id\":" + kind + "}", json.parse), "extra fields");
+        test.expect(!_display_ready("{\"ready\":false}", json.parse), "negative reply");
+        test.expect(!_display_ready(update, json.parse), "unexpected update");
+        test.expect(!_display_ready("!" + a, json.parse), "invalid JSON");
+        ok(())
+    })
+}

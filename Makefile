@@ -100,7 +100,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt editing elf encoding error_context fat firmware forms fs geo glob graph grid history html http http_json http_stream ids initrd io iter json json_records layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel pcm pe physics random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams task tensor terminal test time tokenizer toml transformer tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt editing elf encoding error_context fat firmware forms fs geo glob graph grid history html http http_json http_stream ids initrd io iter json json_records layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel pcm pe physics random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams system task tensor terminal test time tokenizer toml transformer tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -300,7 +300,7 @@ build/error.rs: core/error.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::error $<)
 
 JSON_SCAN_SOURCES := core/utf8_decode.rv core/json_path.rv core/json_scan.rv core/json_raw.rv core/json_stream.rv core/storage.rv core/storage_list.rv \
-	core/json_value.rv core/json_numbers.rv core/json_parse.rv core/json_access.rv core/json_compact.rv
+	core/json_value.rv core/json_numbers.rv core/json_parse.rv core/json_access.rv core/json_compact.rv core/desktop_messages.rv
 build/json_scan.rs: $(JSON_SCAN_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(JSON_SCAN_SOURCES))
 
@@ -646,6 +646,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/uuid_native.rs build/uuid_native-stage2.rs
 	build/rustv2 emit-module core/task.rv -o build/task-stage2.rs
 	cmp build/task.rs build/task-stage2.rs
+	build/rustv2 emit-module core/system.rv -o build/system-stage2.rs
+	cmp build/system.rs build/system-stage2.rs
 	build/rustv2 emit-module core/stats.rv -o build/stats-stage2.rs
 	cmp build/stats.rs build/stats-stage2.rs
 	build/rustv2 emit-module core/stats_table.rv -o build/stats_table-stage2.rs

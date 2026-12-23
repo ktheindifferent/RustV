@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// These synchronous helpers run on the worker that owns the output pipe.
+// The notification daemon can interpret markup in a Linux message body.
+use std text;
+
+fn _notice_text(text body) -> text {
+    let mut out = "";
+    for c in text.iter_codepoints(body) {
+        match c {
+            38 { text_append(out, "&amp;"); }
+            60 { text_append(out, "&lt;"); }
+            62 { text_append(out, "&gt;"); }
+            _ { text_push_codepoint(out, c); }
+        }
+    }
+    out
+}
+
+// Keep the field order used by the Windows helper's input.
+fn _notice_json(text title, text body) -> text {
+    "{\"body\":" + _json_string(body) + ",\"title\":" + _json_string(title) + "}"
+}
+
+fn _display_line(text kind, text first, text second) -> text {
+    "[" + _json_string(kind) + "," + _json_string(first) + "," + _json_string(second) + "]"
+}
+// Compare parsed messages so escaped keys and whitespace are accepted,
+// while missing or unexpected fields still fail the handshake.
+fn _display_ready<T: eq>(text line, fn(text) -> result<T> decode) -> bool {
+    let ok(message) = decode(line) else { return false; };
+    let ok(expected) = decode("{\"ready\":true}") else { return false; };
+    message == expected
+}

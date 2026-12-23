@@ -53,6 +53,7 @@ COMPANIONS = {
     "stdlib.inotify": ("inotify",),
     "stdlib.palette": ("color", "color_spaces", "color_distance", "color_palette"),
     "stdlib.platform": ("archive", "glob_walk"),
+    "stdlib.system": ("desktop_messages", "json_path"),
     "stdlib.playback": ("audio", "wav"),
     "stdlib.watch_snapshot": ("watch_snapshot",),
     "stdlib.watch_windows": ("watch_windows",),

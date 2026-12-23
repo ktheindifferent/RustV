@@ -263,9 +263,7 @@ fn start(
         output: Mutex::new(output),
     };
     let ready = line(&mut *window.output.lock().unwrap())?.unwrap_or_default();
-    if serde_json::from_str::<serde_json::Value>(&ready).ok()
-        != Some(serde_json::json!({"ready":true}))
-    {
+    if !crate::json_scan::rustv::rv__display_ready(ready, crate::json_scan::rustv::rv_parse) {
         return Err(io::Error::other("SDK display failed to open"));
     }
     Ok(Arc::new(window))
@@ -313,7 +311,7 @@ pub fn rv_update(
 ) -> TaskFuture<Result<(), String>> {
     Box::pin(worker(move || {
         let mut input = session.input.lock().unwrap();
-        let json = serde_json::to_string(&[kind, first, second]).map_err(|e| e.to_string())?;
+        let json = crate::json_scan::rustv::rv__display_line(kind, first, second);
         writeln!(input, "{json}").map_err(|e| e.to_string())
     }))
 }

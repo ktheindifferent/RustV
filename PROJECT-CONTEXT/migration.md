@@ -22,6 +22,8 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
+- `core/system.rv` checks clipboard writes and notifications. `core/desktop_messages.rv` encodes display updates, checks readiness and prepares notification text. The host owns process I/O, timeouts and the bounded clipboard read. Run `python3 tests/desktop_actions.py` with the built SDK.
+
 - `core/error.rv` owns the portable details of a structured error and 20 public functions, including result conversion and chain formatting. `core/error_context.rv` adds lazy `with_context` for both callback modes. The compiler provides `here` and `trace` locations. The host retains the original system failure and shared handles. Run `python3 tools/contracts.py stdlib.error --measure-stdlib` and `python3 tests/structured_errors.py`.
 
 - `core/text.rv` handles scalar edits, windows, text cleanup, number conversion and searches. `core/text_case.rv` handles Unicode 18 classification, default case mappings and identifier words. `core/text_views.rv` searches, trims, splits and joins shared ranges. `core/text_decimal.rv` shares the parser in `core/decimal.rv` and shortest digits in `core/decimal_shortest.rv` with typed CSV. Short inputs and output digits use normalized powers of ten with exact fallback at uncertain rounding boundaries. Fixed and scientific fields use exact integer arithmetic. Run `python3 tests/decimal_text.py` to compare both precisions against native conversions. Host iterators still own their traversal state. Check whole-string and per-scalar behavior with `tests/text_segments.rv` and `tests/unicode_conformance.py`.

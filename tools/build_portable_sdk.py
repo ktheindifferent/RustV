@@ -59,7 +59,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     for name in ("file_identity", "tree_walk"):
         translate(name, [ROOT / "core" / (name + ".rv")], "emit-sync")
     for name in ("algorithms", "arduino", "autodiff", "binary", "buffer", "cli", "collections", "csv_file", "cuid", "datagrid", "devices", "disk", "docopt", "editing", "elf", "encoding", "error_context", "fat", "firmware", "forms", "fs", "geo", "glob", "graph", "grid", "history", "html", "http_json", "http_stream", "ids", "initrd", "io", "iter", "json", "json_records", "layout", "math", "matrix", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "object_id", "option", "packed", "parallel", "pcm", "pe", "physics", "random", "random_native", "ranges",
-                 "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "stats_table", "streams", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "transformer", "tween", "uefi", "ui", "unicode", "url", "url_scope", "uuid", "uuid_native", "webapp", "wire"):
+                 "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "stats_table", "streams", "system", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "transformer", "tween", "uefi", "ui", "unicode", "url", "url_scope", "uuid", "uuid_native", "webapp", "wire"):
         sources = [ROOT / "core" / (name + ".rv")]
         if name == "cli":
             sources.extend(sorted((ROOT / "core").glob("cli_*.rv")))
@@ -104,7 +104,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("unicode_text", unicode_sources, "emit-sync", "--export-runtime")
     translate("error", [ROOT / "core/error.rv"], "emit-sync", "--use-runtime", "crate::error")
     scanner = ("utf8_decode", "json_path", "json_scan", "json_raw", "json_stream", "storage", "storage_list",
-               "json_value", "json_numbers", "json_parse", "json_access", "json_compact")
+               "json_value", "json_numbers", "json_parse", "json_access", "json_compact", "desktop_messages")
     translate("json_scan", [ROOT / f"core/{name}.rv" for name in scanner], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
     csv_sources = ("csv", "csv_columns", "csv_cursor", "decimal", "decimal_shortest", "csv_float", "csv_input", "csv_output")

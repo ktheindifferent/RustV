@@ -59,6 +59,8 @@ def linux(work, exe):
     check("notify-send", "--app-name=RustV", "--", title,
           'a &lt;b&gt;rock &amp; roll&lt;/b&gt;\n$(touch unexpected)')
     assert not (work / "unexpected").exists()
+    request("notice", "é" * 64, "🍵" * 1024)
+    check("notify-send", "--app-name=RustV", "--", "é" * 64, "🍵" * 1024)
     install("xsel")
     request("copy", value)
     check("xsel", "--clipboard", "--input")

@@ -913,7 +913,7 @@ Only `full` includes `vault.rs` and its `protect` helper. Keep the vault
 function and its cryptography imports under the same feature flag. In
 `io_writer.rs` only Unix syncs the destination directory after publishing.
 
-`stdlib/modules/system.rs` uses fixed desktop helpers and bounded text. `python3 tests/desktop_actions.py` passes invalid input before invoking a desktop helper and tests Linux calls with a temporary PATH. Keep automated tests isolated from the user's clipboard and notifications.
+`core/system.rv` enforces the clipboard and notification input limits before `stdlib/modules/system.rs` starts a helper. `core/desktop_messages.rv` runs with the synchronous JSON scanner for Windows notifications, Linux markup escaping and the SDK display protocol. Compare decoded values for display readiness to accept insignificant spaces and escaped names. `python3 tools/contracts.py stdlib.system --measure-stdlib` checks rejected requests and message formatting without accessing a desktop. `python3 tests/desktop_actions.py` passes invalid input before invoking a desktop helper and tests Linux calls with a temporary PATH. Keep automated tests isolated from the user's clipboard and notifications.
 
 ## Sound and images
 

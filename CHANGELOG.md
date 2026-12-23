@@ -125,6 +125,8 @@
 
 ### Changed
 
+- RustV checks [clipboard writes and notifications](docs/api/system.md) and formats desktop messages. The helper protocols preserve the same byte limits, Unicode text and escaping.
+
 - The [HTTP client](docs/api/http.md#httpjson_body) uses RustV to encode typed JSON requests and to decode the remaining response text with `json.decode`. Generic callers need the `json` bound. Rust hosts calling `rv_json_body` or `rv_read_json` directly need `Clone + Serialize + DeserializeOwned`.
 
 - [Structured errors](docs/api/error.md) use RustV for context chains, codes, positions, reports and result conversion. `error.Location` supports equality. Original system failures and lazy descriptions are preserved. Rust hosts calling `rv_capture`, `rv_explain`, `rv_with_context` or `rv_into_text` directly need a `Clone` payload.
