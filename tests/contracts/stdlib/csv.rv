@@ -4,6 +4,7 @@ use std fs;
 use std io;
 use std bytes;
 use std test;
+use std math;
 
 fn test_csv_codec() -> result<unit> {
     test.equal(csv.row([""]), "\"\"");
@@ -45,5 +46,66 @@ fn test_csv_file_reader() -> result<unit> {
     let bad = fs.join(temp.path,"bad.csv");
     io.with_writer(bad, |out| io.write(out,hex"ff2c610a"))?;
     test.expect(is_err(csv.next(csv.open(bad)?)), "invalid UTF-8");
+    ok(())
+}
+
+csv struct CsvReading(text tag, int n, f32 x, f64 y, bool valid);
+
+fn test_csv_numeric_records() -> result<unit> {
+    let header = "tag,n,x,y,valid\n";
+    test.equal(csv.encode([CsvReading("a",MAX_INT,math.from_bits(1),math.from_bits64(1),true)])?,
+               header + "a,18446744073709551615,1e-45,5e-324,true\n");
+    for invalid in ["x,-1,0,0,true","x,18446744073709551616,0,0,false","x,0,1e,0,false",
+                    "x,0,0,+,true","x,0,0,0,maybe","x,0,0,0"] {
+        test.expect(is_err(csv.decode::<CsvReading>(header+invalid+"\n")), "invalid typed field");
+    }
+    trials(|n| {
+        // Exclude non-finite encodings, where text cannot preserve a NaN payload.
+        let a = draw(n,0) & 0xff7fffff;
+        let b = draw(n,1) & 0xffefffffffffffff;
+        let tag = sample_text(n);
+        let value = CsvReading(tag,n,math.from_bits(a),math.from_bits64(b),n%2==0);
+        let saved = csv.encode([value])?;
+        let rows = csv.decode::<CsvReading>(saved)?;
+        test.equal(list_len(rows),1);
+        test.equal(rows[0].tag,tag);
+        test.equal(rows[0].n,n);
+        test.equal(rows[0].valid,n%2==0);
+        test.equal(math.bits(rows[0].x),a);
+        test.equal(math.bits64(rows[0].y),b);
+        ok(())
+    })
+}
+
+fn test_csv_indexed_limits() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"data.csv");
+    let index = fs.join(temp.path,"data.idx");
+    let format = csv.dialect();
+    fs.create_text(file,"tag,num\n\"a\nb\",1\nb,2\nc,3\n")?;
+    csv.create_index(file,index,format)?;
+    let rows = [[b"a\nb",b"1"],[b"b",b"2"],[b"c",b"3"]];
+    for reader in [csv.indexed(file,index,format)?,csv.index_memory(file,format)?] {
+        test.equal(csv.index_count(reader)?,some(3));
+        test.equal(csv.lookup(reader,[2,2,0])?,[rows[2],rows[2],rows[0]]);
+        test.equal(csv.read(reader)?,some(rows[1]));
+        test.expect(is_err(csv.seek(reader,MAX_INT)), "integer seek limit");
+        test.expect(is_err(csv.lookup(reader,[3])), "lookup past end");
+        test.expect(is_err(csv.lookup(reader,[0;4097])), "lookup row limit");
+        test.expect(is_err(csv.read_many(reader,0)) && is_err(csv.read_many(reader,65537)), "batch limit");
+        test.equal(csv.read_many(reader,65536)?,[rows[2]]);
+        csv.seek(reader,0)?;
+        test.equal(csv.skip(reader,MAX_INT)?,3);
+        test.equal(csv.read(reader)?,none());
+        trials(|n| {
+            let valid = n < 3;
+            test.equal(is_ok(csv.seek(reader,n)),valid);
+            if valid { test.equal(csv.read(reader)?,some(rows[n])); }
+            ok(())
+        })?;
+    }
+    let broken = fs.join(temp.path,"broken.idx");
+    fs.create_text(broken,"incomplete")?;
+    test.expect(is_err(csv.indexed(file,broken,format)), "invalid index");
     ok(())
 }

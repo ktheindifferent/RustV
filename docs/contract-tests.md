@@ -12,6 +12,45 @@ python3 tools/contracts.py compiler language --stage 2
 python3 tools/contracts.py stdlib.bytes stdlib.encoding --seed 781273 --cases 1024
 ```
 
+Run `make check-contracts` to build the SDK, check the runner, test the
+dashboard and run the complete inventory on stage 2. This saves a report
+in `build/contracts/index.html`, including when a completed run has
+failing tests.
+
+## Use Test Lab
+
+Run `make test-lab` and open the full address printed by the terminal.
+The [RustV server](../tools/test_lab/main.rv) listens on the local
+loopback interface. Keep the session link private. Anyone with access
+to the local service and its key can run tests. Stop it with Ctrl+C.
+
+Search for a module, function or test name. Select a row to inspect its
+test cases and direct calls. Check the boxes for the suites to run.
+Selections survive filtering. **Run all** runs the entire catalog when
+there is no selection. **Run failed** uses the report you are viewing.
+Use **Configure** to choose a stage, seed, trial count or replay input.
+The dashboard accepts up to 10,000 generated trials per property.
+Select **Measure library execution** to build a separate SDK with runtime
+probes. Allow time for the first Cargo build.
+
+Test Lab runs one job at a time. It keeps the six most recent reports
+in memory and saves the latest one in `build/contracts/last.json` and
+`build/contracts/index.html`. Restart it after changing the SDK or test
+inventory. The saved HTML opens offline. It can filter tests, show
+diagnostics and copy replay commands. Open the live runner to start a
+new job. Review failures for local paths or sensitive test data before
+sharing a report.
+
+To keep a named JSON result, choose a new file in an existing directory.
+Exporting it replaces the latest saved report.
+
+```sh
+python3 tools/contracts.py stdlib.math --stage 2 --report build/contracts/math-run.json
+build/contracts/test-lab --export build/contracts/math-run.json
+```
+
+## Run from a terminal
+
 Each suite lives under `tests/contracts` and uses the
 [shared test helpers](../tests/contracts/support.rv). The native
 test runner starts every `test_` function in a fresh process. The suite
@@ -27,6 +66,42 @@ return one byte at a time or exceed the requested size. File tests use
 temporary directories. Generated inputs are reproducible. OS-provided
 values and worker completion order can vary, so the corresponding tests
 check the allowed range of results.
+
+The [runtime guard tests](../tests/contracts/language/guards.rv)
+start child processes to try invalid reads and writes, malformed UTF-8
+boundaries and arithmetic errors. Each check requires the expected exit
+status and diagnostic. A crash, timeout or unexpected success fails the
+case. Valid controls must continue normally.
+
+## Measure the standard library
+
+```sh
+make check-contracts CONTRACT_FLAGS=--measure-stdlib
+python3 tools/contracts.py stdlib.bytes --stage 2 --measure-stdlib
+```
+
+The first command checks the entire inventory and updates the offline
+report. The second measures just the selected suite. Both use a native
+source build with the locked dependencies from the SDK build. The runner
+inserts entry counters in copies of the generated modules under
+`build/contracts/probe`. The normal SDK stays unchanged. The first run
+can use several gigabytes of disk space. Later runs reuse the Cargo cache.
+
+Each hit means a test entered that function at least once, directly or
+through another function. The report separates tracked public entries from
+additional bodies such as internal helpers and platform-specific code.
+A focused run still compares hits with the full inventory. Unselected
+modules normally appear among the missing names.
+
+Some test programs also link library source files directly. For instance,
+the [playback checks](../tests/contracts/stdlib/playback.rv) use a byte
+buffer in place of a device and the [platform checks](../tests/contracts/stdlib/platform.rv)
+provide a directory in memory. They can exercise Windows path rules on
+Linux and check sample conversion without playing sound. The JSON
+`library.source_only` list identifies helpers whose only hit came from
+these direct source tests. They count toward the additional bodies.
+Public entry counts always require a hit in the instrumented SDK.
+Run these suites through the Python runner so it includes their inputs.
 
 ## Repeat a failure
 
@@ -47,11 +122,12 @@ python3 tools/contracts.py compiler.inference --replay 18446744073709551615
 Replay supplies that input to every property in the selected suite.
 Fixed assertions outside properties still run. You can also use
 `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/bytes.rv`
-to run a module directly. Add `compiler/*.rv` when testing compiler code.
+to run a self-contained module directly. Add `compiler/*.rv` when testing
+compiler code.
 
 ## Read the evidence
 
 - `--list --json` reports cases, source files, explicit function calls and missing names. The standard library denominator comes from the [migration inventory](../tools/stdlib_progress.py). It counts public `std` functions with RustV bodies, including those using host operations. Constructors, prelude built-ins, private helpers, engine bindings and SDK packages are outside that count.
 - Compiler suites link the current `compiler/*.rv` sources into the test program. The runner reads native LCOV data and reports executed compiler lines, branch outcomes and functions with no line hit. A direct call in a test file is a source reference. It does not measure the paths inside an installed library.
-- `--strict` checks the full inventory and fails on missing direct calls or compiler functions with no line hit. Use `--list --strict` for a source-only check. With `--json`, seeds and replay inputs are decimal strings to preserve all 64 bits.
+- `--strict` checks the full inventory and fails on missing direct calls or compiler functions with no line hit. Adding `--measure-stdlib` also requires an execution hit on each tracked public RustV library function. Use `--list --strict` for a source-only check. With `--json`, seeds and replay inputs are decimal strings to preserve all 64 bits.
 - Also run the [stage comparisons](toolchain.md#bootstrap) and the [randomized frontend checks](../tests/compiler_fuzz.py) with `python3 tests/compiler_fuzz.py --native --seed 0 --cases 5500`. Review contracts when a port changes. Passing tests cover the inputs exercised by the suite.

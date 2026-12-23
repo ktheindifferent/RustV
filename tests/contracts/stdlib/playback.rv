@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std test;
+
+// The production file adapter supplies exactly this many bytes or an
+// error. A byte buffer lets tests exercise playback without an audio device.
+struct _Playback(bytes file, _Header header, int remaining);
+
+fn read(bytes file, int size) -> result<bytes> {
+    if size > bytes.len(file) { return err("short audio input"); }
+    ok(file[..size])
+}
+
+fn pcm_block(bytes file, int count, int width, int bits, bool floating) -> result<list<i16>> {
+    let info = Info(1,44100,count,bits);
+    _block(_Playback(file,_Header(info,width,floating),count))
+}
+
+fn test_playback_sample_limits() -> result<unit> {
+    test.equal(pcm_block(b"",0,1,8,false)?,list<i16>());
+    test.equal(pcm_block(hex"007f80ff",4,1,8,false)?,[-32768i16,-256i16,0i16,32512i16]);
+    test.equal(pcm_block(hex"0080ffff0000ff7f",4,2,16,false)?,[-32768i16,-1i16,0i16,32767i16]);
+    test.equal(pcm_block(hex"11008022ff7f",2,3,24,false)?,[-32768i16,32767i16]);
+    test.equal(pcm_block(hex"aa008066bbff7f77",2,4,24,false)?,[-32768i16,32767i16]);
+    test.equal(pcm_block(hex"341200807856ff7f",2,4,32,false)?,[-32768i16,32767i16]);
+    test.equal(pcm_block(hex"000000c00000000000000040",3,4,32,true)?,[-32767i16,0i16,32767i16]);
+    let data = sample_bytes(0,4096);
+    test.equal(list_len(pcm_block(data,MAX_INT,1,8,false)?),4096);
+    test.expect(is_err(pcm_block(data[..4095],4096,1,8,false)), "short final block");
+    trials(|n| {
+        let count = n % 33;
+        let raw = sample_bytes(n,2*count);
+        let values = pcm_block(raw,count,2,16,false)?;
+        test.equal(list_len(values),count);
+        for i in 0..count {
+            let word = byte_at(raw,2*i) + 256*byte_at(raw,2*i+1);
+            let positive = option_ok_or(to_i64(word),"word")?;
+            let signed = if word >= 32768 { positive-65536i64 } else { positive };
+            test.equal(to_i64(values[i]),some(signed));
+        }
+        if count > 0 {
+            test.expect(is_err(pcm_block(raw[..2*count-1],count,2,16,false)), "partial sample");
+        }
+        ok(())
+    })
+}
+
+fn test_playback_interpolation() -> result<unit> {
+    test.equal(_interpolate(-32768i16,32767i16,1,2),-1i16);
+    test.equal(_interpolate(32767i16,-32768i16,1,2),0i16);
+    test.equal(_interpolate(-32768i16,32767i16,0xfffffffe,0xffffffff),32766i16);
+    trials(|n| {
+        let rate = (n % 0xffffffff) + 1;
+        let fraction = draw(n,0) % rate;
+        let first = _signed(draw(n,1) & 65535);
+        let last = _signed(draw(n,2) & 65535);
+        test.equal(_interpolate(first,last,0,rate),first);
+        test.equal(_interpolate(first,last,rate,rate),last);
+        let value = _interpolate(first,last,fraction,rate);
+        test.expect((first <= value && value <= last) || (last <= value && value <= first), "overshot sample");
+        ok(())
+    })
+}

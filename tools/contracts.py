@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Discover and run RustV contract suites against a source SDK."""
 import argparse
+from contextlib import nullcontext
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -22,22 +24,73 @@ MAX_INT = (1 << 64) - 1
 NON_CODE = re.compile(r'//[^\n]*|"(?:\\.|[^"\\])*"')
 CASE = re.compile(r"^fn (test_\w+)\(\)", re.M)
 DECLARATION = re.compile(r"^(?:pub )?fn (\w+)\b", re.M)
+# Link pure sources for helpers which normally run behind platform
+# adapters or require very large files. Keep these out of the SDK tally.
+COMPANIONS = {
+    "stdlib.digest_bytes": ("digest_blocks", "sha256"),
+    "stdlib.http_retry": ("calendar", "http_retry"),
+    "stdlib.platform": ("archive", "glob_walk"),
+    "stdlib.playback": ("audio", "wav"),
+    "stdlib.windows_arguments": ("windows_arguments",),
+    "stdlib.xml_input": ("xml",),
+    "stdlib.zip_layout": ("zip_layout",),
+}
+# Some helpers share a file with host declarations, which require an
+# embedded module. Copy complete declarations unchanged, retaining line
+# numbers. The suites provide in-memory file and directory operations.
+FRAGMENTS = {
+    "archive": (("use std bytes ", "host fn zeroes("), ("fn _portable(", "fn _short(")),
+    "audio": (("fn _interpolate(", "fn play_wav("),),
+    "glob_walk": (("ord struct Entry(", "host fn joined("), ("enum Rule ", None)),
+    "wav": (("use std math;", "host fn zeroes("), ("copy struct Info(", "fn _sample("),
+            ("fn _le(", "fn _invalid("), ("fn _signed(", None)),
+    "xml": (("use std bytes ", "host fn text_data("), ("struct Item(", "fn elements(")),
+}
 
 
-def compiler_functions():
+def companion(name, work):
+    source = ROOT / "core" / f"{name}.rv"
+    if name not in FRAGMENTS:
+        return source
+    lines = source.read_text(encoding="utf-8").splitlines(keepends=True)
+    selected = ["\n"] * len(lines)
+
+    def locate(marker):
+        if marker is None:
+            return len(lines)
+        positions = [i for i, line in enumerate(lines) if line.startswith(marker)]
+        if len(positions) != 1:
+            raise ValueError(f"Expected one {marker} in {source}")
+        return positions[0]
+
+    for start, stop in FRAGMENTS[name]:
+        first, last = locate(start), locate(stop)
+        if last <= first:
+            raise ValueError(f"Invalid declaration range in {source}")
+        selected[first:last] = lines[first:last]
+    target = work / source.name
+    target.write_text("".join(selected), encoding="utf-8")
+    return target
+
+
+def function_spans(paths):
     """Pair function names with the source line intervals used by LCOV."""
     spans = {}
-    for path in sorted((ROOT / "compiler").glob("*.rv")):
+    for path in paths:
         source = path.read_text(encoding="utf-8")
         functions = list(DECLARATION.finditer(source))
         for i, match in enumerate(functions):
             stop = functions[i + 1].start() if i + 1 < len(functions) else len(source)
             name = match[1]
             if name in spans:
-                raise ValueError(f"duplicate compiler function {name}")
+                raise ValueError(f"duplicate function {name} in {path}")
             spans[name] = (path, source.count("\n", 0, match.start()) + 1,
                            source.count("\n", 0, stop) + 1)
     return spans
+
+
+def compiler_functions():
+    return function_spans(sorted((ROOT / "compiler").glob("*.rv")))
 
 
 def catalog():
@@ -76,15 +129,15 @@ def catalog():
                 missing=sorted((std | frontend) - covered))
 
 
-def compiler_coverage(report):
-    """Only count production lines inside compiler/, never the harness."""
-    files = {}
+def read_coverage(report, functions):
+    """Only count lines in the requested files, never the harness."""
+    files = {path: set() for path, _, _ in functions.values()}
     lines = branches = hits = taken = 0
     current = None
     for row in report.read_text(encoding="utf-8").splitlines():
         if row.startswith("SF:"):
             path = Path(row[3:]).resolve()
-            current = files.setdefault(path, set()) if path.parent == ROOT / "compiler" else None
+            current = files.get(path)
         elif current is not None:
             if row.startswith("DA:"):
                 number, count = map(int, row[3:].split(","))
@@ -95,12 +148,12 @@ def compiler_coverage(report):
             elif row.startswith("BRDA:"):
                 branches += 1
                 taken += row.rsplit(",", 1)[-1] not in ("-", "0")
-    missed = [name for name, (path, start, end) in compiler_functions().items()
+    missed = [name for name, (path, start, end) in functions.items()
               if not any(start <= n < end for n in files.get(path, ()))]
     return dict(lines=lines, hit=hits, branches=branches, taken=taken, missed=sorted(missed))
 
 
-def invoke(command, work, env, timeout):
+def invoke(command, work, env, timeout, measurement=None):
     """Set a deadline for the driver and the test processes it starts."""
     with tempfile.TemporaryFile(dir=work) as log:
         proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
@@ -121,10 +174,10 @@ def invoke(command, work, env, timeout):
                 raise
             log.write(f"\nTimed out after {timeout}s\n".encode())
         log.seek(0)
-        return proc.returncode, read_results(log)
+        return proc.returncode, read_results(log, measurement)
 
 
-def read_results(log):
+def read_results(log, measurement=None):
     # Keep a single trial number per process, even on a long run. A compiler
     # error or interrupted test has no status line, so retain its output too.
     results = {}
@@ -134,6 +187,9 @@ def read_results(log):
         line = raw.decode("utf-8", "replace").rstrip("\r\n")
         if line.startswith("RustV line coverage"):
             break
+        if measurement is not None and line.startswith("RustV measured "):
+            measurement.hits.add(line.removeprefix("RustV measured "))
+            continue
         marker = re.fullmatch(r"RustV trial (\d+)", line)
         status = re.fullmatch(r"(ok|FAILED)  (test_\w+)(?: \(defined at .*)?", line)
         if marker:
@@ -151,31 +207,49 @@ def read_results(log):
     return results, details.strip()
 
 
-def run_batch(suites, args):
-    driver = ROOT / "build" / f"rustv{args.stage}"
+def run_batch(suites, args, measurement=None):
+    sdk = measurement.sdk if measurement is not None else ROOT / "build"
+    driver = sdk / f"rustv{args.stage}"
     command = [driver, "test", TESTS / "support.rv"]
-    measure = suites[0]["name"].startswith("compiler.")
-    if measure:
+    compiler = suites[0]["name"].startswith("compiler.")
+    if compiler:
         command.extend(sorted((ROOT / "compiler").glob("*.rv")))
     command.extend(ROOT / suite["source"] for suite in suites)
     env = dict(os.environ, RUSTV_SEED=str(args.seed), RUSTV_CASES=str(args.cases),
                RUSTV_TRIAL_TRACE="1")
     env.pop("RUSTV_REPLAY", None)
+    if any(suite["name"] == "stdlib.terminal" for suite in suites):
+        # Isolate color detection from the invoking terminal's preferences.
+        for name in ("NO_COLOR", "FORCE_COLOR", "CLICOLOR_FORCE", "CLICOLOR",
+                     "TERM", "COLORTERM", "TERM_PROGRAM"):
+            env.pop(name, None)
+        env.update(CI="1", IGNORE_IS_TERMINAL="1", RUSTV_CONTRACT_TERMINAL="ci")
     if args.replay is not None:
         env["RUSTV_REPLAY"] = str(args.replay)
     coverage = None
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         work = Path(tmp)
         env["TMPDIR"] = tmp
+        companions = [companion(name, work) for s in suites for name in COMPANIONS.get(s["name"], ())]
+        command.extend(companions)
+        measure = compiler or (measurement is not None and bool(companions))
+        lcov = work / "contracts.info"
         if measure:
-            command.extend(["--lcov", work / "compiler.info"])
-        code, (results, details) = invoke(command, work, env, args.timeout)
-        if measure and (work / "compiler.info").is_file():
-            coverage = compiler_coverage(work / "compiler.info")
+            command.extend(["--lcov", lcov])
+        code, (results, details) = invoke(command, work, env, args.timeout, measurement)
+        if measure and lcov.is_file():
+            functions = compiler_functions() if compiler else function_spans(companions)
+            hits = read_coverage(lcov, functions)
+            if compiler:
+                coverage = hits
+            else:
+                for name in functions.keys() - set(hits["missed"]):
+                    measurement.source_hits.add(f"core/{functions[name][0].name}/{name}")
+        complete = not measure or lcov.is_file()
     expected = {case for suite in suites for case in suite["cases"]}
     problem = ""
     if (results.keys() != expected or (code and all(r["passed"] for r in results.values()))
-            or (measure and coverage is None)):
+            or not complete):
         problem = details or f"Incomplete runner output (exit {code})"
     for suite in suites:
         suite["results"] = {key: results[key] for key in suite["cases"] if key in results}
@@ -195,12 +269,78 @@ def select(suites, names):
     return selected
 
 
+def batches(group, area):
+    if area != "stdlib":
+        if group:
+            yield group
+        return
+    # Companions and their in-memory adapters can use the same unqualified
+    # names, such as _end. Keep each host boundary in its own program.
+    normal = []
+    for suite in group:
+        if any(name in FRAGMENTS for name in COMPANIONS.get(suite["name"], ())):
+            yield [suite]
+        else:
+            normal.append(suite)
+    for offset in range(0, len(normal), 8):
+        yield normal[offset:offset + 8]
+
+
+def execute(report, args, measurement):
+    success = True
+    suites = report["suites"]
+    start = time.monotonic()
+    for area in ("compiler", "language", "stdlib"):
+        group = [s for s in suites if s["name"].startswith(area + ".")]
+        for batch in batches(group, area):
+            coverage = run_batch(batch, args, measurement)
+            if coverage:
+                report["coverage"] = coverage
+                if args.strict and coverage["missed"]:
+                    success = False
+                if not args.json:
+                    print("Compiler lines {hit}/{lines}, branches {taken}/{branches}".format(**coverage))
+                    if coverage["missed"] and args.strict:
+                        print("No compiler line hit:", ", ".join(coverage["missed"]))
+            for s in batch:
+                success &= s["passed"]
+                if args.json:
+                    continue
+                print("ok    " if s["passed"] else "FAILED", s["name"], flush=True)
+                if s["error"]:
+                    print(s["error"])
+                for case, result in s["results"].items():
+                    if not result["passed"]:
+                        print(result["detail"])
+                        if result["trial"] is not None:
+                            print(f'Replay: python3 tools/contracts.py {s["name"]} --stage {args.stage} '
+                                  f'--replay {result["trial"]}')
+    report["seconds"] = round(time.monotonic() - start, 3)
+    passed = sum(r["passed"] for s in suites for r in s["results"].values())
+    total = sum(len(s["cases"]) for s in suites)
+    if not args.json:
+        print(f'{passed}/{total} tests passed in {report["seconds"]}s')
+    if measurement is not None:
+        library = report["library"] = measurement.report()
+        if args.strict and library["missing"]:
+            success = False
+        if not args.json:
+            print("Library entries {executed}/{public}, additional bodies {observed}/{helpers}".format(**library))
+            print(f'{len(library["source_only"])} additional bodies reached only through direct source tests')
+            if library["missing"] and args.strict:
+                print("No library hit:", ", ".join(library["missing"]))
+    return success
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suites", nargs="*", help="area or suite, e.g. compiler stdlib.bytes")
     parser.add_argument("--list", action="store_true", help="show inventory without running tests")
     parser.add_argument("--strict", action="store_true", help="require all std and compiler functions")
+    parser.add_argument("--measure-stdlib", action="store_true",
+                        help="build an isolated SDK with RustV function entry probes")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--report", type=Path, help="write a new JSON file and keep console progress")
     parser.add_argument("--stage", choices=(0, 1, 2), type=int, default=1)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--cases", type=int, default=64, help="generated trials per property")
@@ -213,12 +353,20 @@ def main():
         parser.error("choose 1..100000 cases and 1..3600 seconds")
     if args.strict and args.suites:
         parser.error("--strict requires the full inventory")
+    if args.measure_stdlib and args.list:
+        parser.error("--measure-stdlib requires execution")
+    if args.report and (os.path.lexists(args.report) or not args.report.parent.is_dir()):
+        parser.error("--report needs a new file in an existing directory")
+    if not args.list and not (ROOT / "build" / f"rustv{args.stage}").is_file():
+        parser.error(f"build/rustv{args.stage} is missing. Run make compiler build/rustv2")
     report = catalog()
     try:
         suites = select(report["suites"], args.suites)
     except ValueError as exc:
         parser.error(str(exc))
     report.update(suites=suites, seed=str(args.seed), trials=args.cases, stage=args.stage,
+                  version=(ROOT / "VERSION").read_text(encoding="utf-8").strip(),
+                  started=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                   replay=None if args.replay is None else str(args.replay))
     success = bool(suites) and not (args.strict and report["missing"])
     if not args.json:
@@ -232,39 +380,24 @@ def main():
                 print(f'{s["name"]:30} {len(s["cases"]):3} tests, {len(s["calls"]):3} direct calls')
     else:
         BUILD.mkdir(exist_ok=True, parents=True)
-        start = time.monotonic()
-        for area in ("compiler", "language", "stdlib"):
-            group = [s for s in suites if s["name"].startswith(area + ".")]
-            size = 8 if area == "stdlib" else len(group) + 1
-            for offset in range(0, len(group), size):
-                batch = group[offset:offset + size]
-                coverage = run_batch(batch, args)
-                if coverage:
-                    report["coverage"] = coverage
-                    if args.strict and coverage["missed"]:
-                        success = False
-                    if not args.json:
-                        print("Compiler lines {hit}/{lines}, branches {taken}/{branches}".format(**coverage))
-                        if coverage["missed"] and args.strict:
-                            print("No compiler line hit:", ", ".join(coverage["missed"]))
-                for s in batch:
-                    success &= s["passed"]
-                    if args.json:
-                        continue
-                    print("ok    " if s["passed"] else "FAILED", s["name"], flush=True)
-                    if s["error"]:
-                        print(s["error"])
-                    for case, result in s["results"].items():
-                        if not result["passed"]:
-                            print(result["detail"])
-                            if result["trial"] is not None:
-                                print(f'Replay: python3 tools/contracts.py {s["name"]} --stage {args.stage} '
-                                      f'--replay {result["trial"]}')
-        report["seconds"] = round(time.monotonic() - start, 3)
-        passed = sum(r["passed"] for s in suites for r in s["results"].values())
-        total = sum(len(s["cases"]) for s in suites)
-        if not args.json:
-            print(f'{passed}/{total} tests passed in {report["seconds"]}s')
+        context = nullcontext()
+        if args.measure_stdlib:
+            from contract_coverage import measure
+            context = measure(args.stage)
+        try:
+            with context as measurement:
+                success &= execute(report, args, measurement)
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            parser.error(str(exc))
+    if args.report:
+        # The dashboard owns a private temporary directory for each run.
+        # Exclusive creation also protects an existing file or a symlink.
+        try:
+            with args.report.open("x", encoding="utf-8") as stream:
+                json.dump(report, stream)
+                stream.write("\n")
+        except OSError as exc:
+            parser.error(str(exc))
     if args.json:
         print(json.dumps(report))
     return 0 if success else 1

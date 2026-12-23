@@ -168,6 +168,10 @@ meaning of a final `**` and resume the cursor after a read failure.
 cursor. Take the cursor out of the mutex while still holding the guard
 to avoid copying pending paths. The two public adapters count as Rust
 functions. The `glob` archive remains for `clang-sys`.
+The root length is a Unicode scalar count. If it exceeds the pattern
+length, leave the stack empty. An invalid starting position previously
+queued the root as a match with no components. Check the internal boundary
+with `python3 tools/contracts.py stdlib.platform --replay 18446744073709551615`.
 The installer runs the same fixtures, including an absolute path and
 concurrent reads. On Linux include a directory with a non-UTF-8 name.
 

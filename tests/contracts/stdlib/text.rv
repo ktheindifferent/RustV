@@ -95,6 +95,123 @@ fn test_text_radices() -> result<unit> {
     })
 }
 
+fn test_text_generated_classification() -> result<unit> {
+    test.equal(t.upper("Straße ﬁﬃ"),"STRASSE FIFFI");
+    test.equal(t.lower("ΟΣ ΟΣΑ İ"),"ος οσα i\u{307}");
+    test.equal(t.identifier_words("TLSClient_HTTPResponse"),["tls","client","http","response"]);
+    for bad in [0xd800,0xdfff,0x110000,0x100000041,MAX_INT] {
+        test.expect(!t.is_alphanumeric(bad), "non-scalar input");
+    }
+    trials(|n| {
+        let value = sample_text(n);
+        let mut digits = true;
+        let mut hexes = true;
+        let mut control = false;
+        let mut nonspace = 0;
+        let mut lowered = "";
+        for c in t.codepoints(value) {
+            let dec = c >= 48 && c <= 57;
+            digits = digits && dec;
+            hexes = hexes && (dec || (c >= 65 && c <= 70) || (c >= 97 && c <= 102));
+            control = control || c < 32 || (c >= 127 && c < 160);
+            if !t.is_whitespace(c) { nonspace += 1; }
+            text_push_codepoint(lowered, if c >= 65 && c <= 90 { c+32 } else { c });
+        }
+        // A simple local can use a borrowed compiler fast path, whereas
+        // a computed argument goes through the module implementation.
+        test.equal(t.ascii_digits(value),digits);
+        test.equal(t.ascii_digits(sample_text(n)),digits);
+        test.equal(t.ascii_hex(value),hexes);
+        test.equal(t.ascii_hex(sample_text(n)),hexes);
+        test.expect(t.ascii_hex(t.radix(n,16,0,true)?) && t.ascii_digits(int_text(n)), "ASCII digits");
+        test.equal(t.ascii_lower(value),lowered);
+        let upper = t.upper(value);
+        let lower = t.lower(value);
+        test.equal(t.upper(upper),upper);
+        test.equal(t.lower(lower),lower);
+        test.expect(t.char_count(upper) <= t.char_count(value)*3 && t.char_count(lower) <= t.char_count(value)*3,
+                    "case expansion bound");
+        let code = n%128;
+        test.equal(t.is_alphanumeric(code),(code >= 48 && code <= 57) ||
+                   (code >= 65 && code <= 90) || (code >= 97 && code <= 122));
+        test.equal(t.identifier_words("UserID_"+int_text(n)),["user","id",int_text(n)]);
+        test.equal(t.has_control(value),control);
+        test.expect(!t.has_control_except(value,value), "allowed control");
+        test.equal(t.nonspace_count(value),nonspace);
+        test.equal(t.char_count(t.alphanumeric(value)),t.alnum_count(value));
+        test.equal(t.contains_any(value,[MAX_INT,0xd800,90]),text_contains(value,"Z"));
+        test.expect(!t.portable_name(value+"/") && t.portable_name("v_"+int_text(n)), "portable name");
+        let escaped = t.escape_html("<" + value + ">");
+        test.expect(!t.contains_any(escaped,[34,39,60,62]) && t.byte_len(escaped) <= 8 + 6*t.byte_len(value),
+                    "escaped HTML extent");
+        ok(())
+    })
+}
+
+fn test_text_generated_segments() -> result<unit> {
+    trials(|n| {
+        let value = sample_text(n);
+        let suffix = int_text(n);
+        let joined = value + "::" + suffix;
+        let offset = t.byte_len(value);
+        test.equal(t.find(joined,"::"),some(offset));
+        test.equal(t.rfind(joined,"::"),some(offset));
+        test.equal(t.first_segment(joined,"::"),value);
+        test.equal(t.last_segment(joined,"::"),suffix);
+        test.equal(t.split_once(joined,"::")?,[value,suffix]);
+        let some(pair) = t.rsplit_once(joined,"::") else { return err("missing delimiter"); };
+        test.equal((pair.first,pair.second),(value,suffix));
+        test.equal(t.strip_prefix(joined,value),some("::"+suffix));
+        test.equal(t.strip_suffix(joined,suffix),some(value+"::"));
+        test.equal(t.strip_edges("🌱"+value+"雪","🌱","雪")?,value);
+        test.equal(t.strip_extension(value+".rv"),value);
+        test.equal(t.trim_end_slashes(joined+"///"),joined);
+        test.equal(t.trim_ascii_identifier("--é"+suffix+"雪--",""),suffix);
+        test.equal(t.trim_start(t.trim_end(value)),t.trim(value));
+        test.equal(text_join(t.split_delimiters(value,"%é"),""),value);
+        test.equal(t.lines(suffix+"\r\n\n"+suffix),[suffix,"",suffix]);
+        test.equal(t.dedent("\t"+suffix+"\n\t  end"),suffix+"\n  end");
+        let compact = t.clean_lines(value,n);
+        test.expect(!t.has_control_except(compact,"\n\t"), "unclean output");
+        let width = 1 + n%7;
+        for part in t.wrap(value,width)? { test.expect(t.char_count(part) <= width, "wrap width"); }
+        let bytes = t.truncate_utf8(value,n);
+        test.expect(t.starts_with(value,bytes) && t.byte_len(bytes) <= n, "UTF-8 truncation");
+        test.expect(t.char_count(t.ellipsize(value,n,"…")) <= n, "ellipsis extent");
+        let windows = t.char_windows(value,width,n);
+        let count = t.char_count(value);
+        let available = if width <= count { count-width+1 } else { 0 };
+        test.equal(list_len(windows),if available < n { available } else { n });
+        for i, window in windows { test.equal(t.slice_chars(value,i,i+width),some(window)); }
+        ok(())
+    })
+}
+
+fn test_text_scalar_case_expansion() -> result<unit> {
+    // Scalar iterators do not apply the final-sigma rule across letters.
+    let mut greek = "";
+    for c in t.iter_lowercase("ΟΣ\0İ") { text_push_codepoint(greek, c); }
+    test.equal(greek, "οσ\0i\u{307}");
+    test.equal(t.lower("ΟΣ\0İ"), "ος\0i\u{307}");
+    trials(|n| {
+        let base = n % 0x110000;
+        let scalar = if base >= 0xd800 && base < 0xe000 { 0xfffd } else { base };
+        let mut value = "";
+        text_push_codepoint(value, scalar);
+        let mut lowered = "";
+        for c in t.iter_lowercase(value) { text_push_codepoint(lowered, c); }
+        test.equal(lowered, t.lower(value));
+        test.expect(t.char_count(lowered) >= 1 && t.char_count(lowered) <= 3, "lowercase extent");
+        let source = "ß\0ﬃ" + value + sample_text(n);
+        let mut upper = "";
+        for c in t.iter_uppercase(source) { text_push_codepoint(upper, c); }
+        test.expect(t.starts_with(upper, "SS\0FFI"), "lost expansion or embedded NUL");
+        test.equal(upper, t.upper(source));
+        test.expect(t.char_count(upper) <= 3 * t.char_count(source), "uppercase extent");
+        ok(())
+    })
+}
+
 fn test_text_view_fields() -> result<unit> {
     let inside = option_ok_or(t.subview(t.view("AB　雪::β::  !"), 2, 15), "subview")?;
     let value = t.view_trim(inside);

@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std encoding;
+use std hash;
+use std test;
+use std text;
+use sdk gzip;
+use sdk zip_writer;
+
+fn test_checksum_streams() -> result<unit> {
+    test.equal(hash.crc32(b"123456789"), 0xcbf43926);
+    test.equal(hash.adler32(b"Wikipedia"), 0x11e60398);
+    test.equal(hash.crc32(b""), 0);
+    test.equal(hash.adler32(b""), 1);
+    // Cross the Adler reduction interval in a single input.
+    let large = encoding.bytes(text.repeat("a", 5553));
+    test.equal(hash.adler32(large), hash.adler32_append(hash.adler32(large[..5552]), b"a"));
+    trials(|n| {
+        let size = n % 256;
+        let raw = sample_bytes(n, size);
+        let split = draw(n, 0) % (size + 1);
+        let mut a = 1;
+        let mut b = 0;
+        let mut crc = 0xffffffff;
+        for i in 0..size {
+            let byte = byte_at(raw, i);
+            a = (a + byte) % 65521;
+            b = (b + a) % 65521;
+            crc ^= byte;
+            for bit in 0..8 { crc = (crc >> 1) ^ (if (crc & 1) == 0 { 0 } else { 0xedb88320 }); }
+        }
+        let left = raw[..split];
+        let right = raw[split..];
+        test.equal(hash.adler32_append(hash.adler32(left), right), a | (b << 16));
+        test.equal(hash.crc32_append(hash.crc32(left), right), crc ^ 0xffffffff);
+        test.equal(hash.adler32(raw), a | (b << 16));
+        test.equal(hash.crc32(raw), crc ^ 0xffffffff);
+        ok(())
+    })
+}
+
+fn test_gzip_members() -> result<unit> {
+    // zlib.compress(b"abcde 1234" * 512, 9, wbits=31) uses a dynamic Huffman tree.
+    let dynamic = hex"1f8b0800000000000203edc6591500200800b02a56f0280468ff0af6e06d5f8bacfbc65cfb8499999999999999999935db0775188b3a00140000";
+    let original = encoding.bytes(text.repeat("abcde 1234", 512));
+    test.equal(await_rust(gzip.decompress(dynamic, 5120))?, original);
+    // Highly repetitive data needs length and distance references. Check
+    // that the encoder actually found them, in addition to the round trip.
+    for level in [1, 6, 9] {
+        let tiny = await_rust(gzip.compress(original, level))?;
+        test.expect(bytes.len(tiny) < 256, "lost repeated sequences");
+        test.equal(await_rust(gzip.decompress(tiny, 5120))?, original);
+    }
+    test.expect(is_err(await_rust(gzip.decompress(dynamic, 5119))), "output cap");
+    let named = bytes.join([hex"1f8b0818", dynamic[4..10], b"a\0comment\0", dynamic[10..]], b"");
+    test.equal(await_rust(gzip.decompress(named, 5120))?, original);
+    for k in 0..bytes.len(named) {
+        test.expect(is_err(await_rust(gzip.decompress(named[..k], 5120))), "accepted prefix");
+    }
+    let broken = bytes.join([dynamic[..10], hex"07", dynamic[11..]], b"");
+    test.expect(is_err(await_rust(gzip.decompress(broken, 5120))), "reserved block");
+    for level in [10, MAX_INT] {
+        test.expect(is_err(await_rust(gzip.compress(b"", level))), "invalid level");
+    }
+    trials(|n| {
+        let length = n % 257;
+        let value = sample_bytes(n, length);
+        let encoded = await_rust(gzip.compress(value, n % 10))?;
+        let size = bytes.len(encoded);
+        test.expect(size >= 18 && size <= length + 23, "gzip expansion");
+        test.equal(encoded[..8], hex"1f8b080000000000");
+        test.equal(await_rust(gzip.decompress(encoded, length))?, value);
+        let both = bytes.concat(encoded, encoded);
+        test.equal(await_rust(gzip.decompress(both, 2*length))?, bytes.concat(value, value));
+        if length > 0 {
+            test.expect(is_err(await_rust(gzip.decompress(both, 2*length - 1))), "shared budget");
+        }
+        let mut changed = encoded;
+        changed[size - 8] ^= 1;
+        test.expect(is_err(await_rust(gzip.decompress(changed, length))), "wrong CRC");
+        let mut noisy = dynamic;
+        let i = draw(n, 0) % bytes.len(noisy);
+        noisy[i] ^= 1 << (n % 8);
+        if let ok(decoded) = await_rust(gzip.decompress(noisy, 5120)) {
+            test.expect(bytes.len(decoded) <= 5120, "mutated gzip exceeded its limit");
+        }
+        ok(())
+    })
+}
+
+fn test_zip_layout_and_names() -> result<unit> {
+    let empty = await_rust(zip_writer.create([], 22))?;
+    test.equal(empty, hex"504b0506000000000000000000000000000000000000");
+    test.expect(is_err(await_rust(zip_writer.create([], 21))), "directory exceeds limit");
+    for name in ["", "/a", "../x", "a/./b", "a//x", "a/", "a\\b", "C:x", "x\0", "\u{85}"] {
+        let item = zip_writer.entry(name, b"");
+        test.expect(is_err(await_rust(zip_writer.create([item], 4096))), "invalid member");
+    }
+    let long = zip_writer.entry(text.repeat("a", 65536), b"");
+    test.expect(is_err(await_rust(zip_writer.create([long], 70000))), "name exceeds field");
+    let item = zip_writer.entry("a", b"");
+    test.expect(is_err(await_rust(zip_writer.create([item, item], 4096))), "duplicate member");
+    trials(|n| {
+        let data = sample_bytes(n, n % 129);
+        let name = "dir/雪" + int_text(n);
+        let file = zip_writer.entry(name, data);
+        let zip = await_rust(zip_writer.create([file], 1024))?;
+        let size = bytes.len(zip);
+        test.expect(size <= 1024 && size > 100, "ZIP size");
+        test.equal(zip[..4], hex"504b0304");
+        test.equal(zip[30..30+text.byte_len(name)], encoding.bytes(name));
+        test.equal(zip[size-22..size-18], hex"504b0506");
+        let offset = option_ok_or(encoding.read_uint_le(zip, size-6, 4), "directory offset")?;
+        let length = option_ok_or(encoding.read_uint_le(zip, size-10, 4), "directory size")?;
+        test.expect(offset < size && length <= size - offset && offset + length == size - 22, "directory extent");
+        test.equal(zip[offset..offset+4], hex"504b0102");
+        test.equal(await_rust(zip_writer.create([file], size))?, zip);
+        test.expect(is_err(await_rust(zip_writer.create([file], size-1))), "output budget");
+        ok(())
+    })
+}

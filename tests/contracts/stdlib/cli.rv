@@ -125,3 +125,26 @@ fn test_cli_output() -> result<unit> {
     cli_reject(cli.help_width(root, MAX_INT), [])?;
     ok(())
 }
+
+fn test_cli_command_errors() -> result<unit> {
+    let style = cli.describe_choices(cli.choices(cli.value("style", "s", "STYLE", "Layout"),
+                        ["plain", "pretty"]), ["Compact", "Indented"]);
+    let spec = cli.command("output", "", "Write", [style, cli.positional("file", "FILE", "Destination")]);
+    let root = cli.command("rv", "", "Test", [cli.flag("verbose", "v", "Explain")]);
+    let tree = cli.require_command(cli.subcommand(root, spec));
+    let err(help) = cli.parse(tree, [path("help"), path("output")]) else { return err("expected help"); };
+    test.expect(!help.stderr && help.status == 0 && text_contains(help.message, "Destination"), "child help");
+    let err(long) = cli.parse(spec, [path("--help")]) else { return err("expected choice details"); };
+    test.expect(text_contains(long.message, "Compact") && text_contains(long.message, "Indented"), "choice help");
+    test.expect(text_contains(cli.manpage(spec)?, "FILE"), "manual operand");
+    for args in [["--verbose"], ["--verbos"], ["outpt"], ["help", "missing"],
+                 ["missing"], ["output", "a", "b"], ["output", "--styl", "pretty"]] {
+        cli_reject(tree, [for arg in args { path(arg) }])?;
+    }
+    trials(|n| {
+        let bad = "--unavailable" + int_text(n);
+        let err(d) = cli.parse(spec, [path(bad)]) else { return err("accepted unregistered option"); };
+        test.expect(d.stderr && d.status == 2 && text_contains(d.message, bad), "unknown option diagnostic");
+        ok(())
+    })
+}

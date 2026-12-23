@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std encoding;
+use std bytes;
+use std test;
+
+fn literal(bytes data) -> result<text> { encoding.text(data) }
+
+fn xml_events(bytes input, int width) -> result<list<(text,text)>> {
+    let mut offset = 0;
+    let mut reader = _reader(b"",false);
+    let mut events = list<(text,text)>();
+    let size = bytes.len(input);
+    for step in 0..size+1 {
+        reader = _advance(reader,|| {
+            if offset == size { return _eof(); }
+            let start = offset;
+            offset += if width < size - start { width } else { size - start };
+            ok(input[start..offset])
+        },false);
+        let some(item) = reader.event? else {
+            test.expect(reader.done && offset == size, "premature end of stream");
+            let again = _advance(reader,|| err("read past EOF"),false);
+            test.expect(again.done && is_none(again.event?), "end of stream was not stable");
+            return ok(events);
+        };
+        push(events,(item.kind,item.value));
+    }
+    err("more events than input bytes")
+}
+
+fn test_xml_chunk_boundaries() -> result<unit> {
+    let sample = encoding.bytes("\u{feff}<?xml version='1.0'?><root v='>'>é🌱&amp;<!--x--><雪/><![CDATA[a>b]]></root>");
+    let expected = [("start","root"), ("text","é🌱"), ("reference","amp"),
+                    ("empty","雪"), ("cdata","a>b"), ("end","root")];
+    for width in 1..bytes.len(sample)+1 { test.equal(xml_events(sample,width)?,expected); }
+    test.equal(xml_events(sample,MAX_INT)?,expected);
+    test.equal(xml_events(b"",1)?,list<(text,text)>());
+    let stopped = _advance(_reader(b"<a ",false),|| err("stopped"),false);
+    test.expect(stopped.done && is_err(stopped.event), "read error ignored");
+    for broken in [b"<!--",b"<![CDATA[",b"<a v='",b"<?",b"&missing",b"<a></b>",hex"3cff3e"] {
+        test.expect(is_err(xml_events(broken,1)), "incomplete token or invalid bytes");
+    }
+    trials(|n| {
+        let input = sample_bytes(n,n%64);
+        let single = xml_events(input,MAX_INT);
+        let split = xml_events(input,1+draw(n,0)%9);
+        test.equal(is_ok(single),is_ok(split));
+        if let ok(expected) = single { test.equal(split?,expected); }
+        ok(())
+    })
+}

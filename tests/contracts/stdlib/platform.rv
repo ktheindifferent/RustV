@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+use std bytes;
+use std encoding;
+use std fs;
+
+// An in-memory directory for the Windows command-line glob rules.
+// Keep the inaccessible child in the middle of the traversal.
+fn joined(path folder, text leaf, bool keep_dot) -> path {
+    if !keep_dot && leaf == "." { return folder; }
+    fs.join(folder,leaf)
+}
+fn status(path name) -> (bool,bool) {
+    if name == path("root") || name == path("blocked") { return (true,true); }
+    (list_contains([path("Apple.TXT"),path("pear.txt"),path("é.txt")], name),false)
+}
+fn children(path folder) -> result<list<Entry>> {
+    if folder != path("root") { return err("unreadable"); }
+    ok([Entry(path("pear.txt"),false), Entry(path("blocked"),true),
+        Entry(path("é.txt"),false), Entry(path("Apple.TXT"),false)])
+}
+fn basename(path name) -> option<list<int>> {
+    if let ok(value) = path_text(name) { return some(text.codepoints(value)); }
+    none()
+}
+
+fn test_platform_command_globs() -> result<unit> {
+    let root = path("root");
+    let expected = [path("Apple.TXT"),path("pear.txt"),path("é.txt")];
+    test.equal(command_matches(text.codepoints("*.tXt"),true,root,0,true),expected);
+    test.equal(command_matches(text.codepoints("**\\*.txt"),true,root,0,true),expected);
+    test.equal(command_matches(text.codepoints("[a-z]pple.?xt"),true,root,0,true),[path("Apple.TXT")]);
+    test.equal(command_matches(text.codepoints("[A-Z]*.TXT"),true,root,0,true),expected[..2]);
+    test.equal(command_matches(text.codepoints("É.*"),true,root,0,true),list<path>());
+    test.equal(command_matches([91],true,root,0,true),list<path>());
+    test.equal(command_matches([42],true,root,0,false),list<path>());
+    test.equal(command_matches([42],true,root,MAX_INT,true),list<path>());
+    test.equal(command_matches(text.codepoints("X:*.txt"),true,root,2,true),expected);
+    trials(|n| {
+        let codes = text.codepoints(sample_text(n));
+        let results = command_matches(codes,true,root,0,true);
+        test.expect(list_len(results) <= 4, "unexpected expansion");
+        if n > list_len(codes) {
+            test.equal(command_matches(codes,true,root,n,true),list<path>());
+        }
+        let code = n % 256;
+        test.equal(_lower(code), if code >= 65 && code <= 90 { code+32 } else { code });
+        ok(())
+    })
+}
+
+fn test_platform_archive_prefixes() -> result<unit> {
+    test.equal(_portable(b"C:\\dir\\file",true),b"C:/dir/file");
+    test.equal(_prefix(b"//server/share/data"),14);
+    test.equal(_prefix(b"C:/folder"),2);
+    for incomplete in [b"",b"c",b"1:",b"//",b"//server",b"//server/",b"///x/z"] {
+        test.equal(_prefix(incomplete),0);
+    }
+    for refused in [b"Z:file",b"d:/root",b"/abs",b"../file",b"file/..",b"//host/share"] {
+        test.expect(!_relative(refused,true), "non-relative Windows member");
+    }
+    test.expect(_relative(b"Z:file",false), "colon in a POSIX member");
+    trials(|n| {
+        let input = sample_bytes(n,n%64);
+        let portable = _portable(input,true);
+        test.equal(bytes.len(portable),bytes.len(input));
+        test.equal(_portable(portable,true),portable);
+        test.expect(_prefix(portable) <= bytes.len(input), "prefix wider than input");
+        let drive = encoding.bytes("A:" + int_text(n));
+        test.expect(_drive(drive) && !_relative(drive,true), "drive-relative member");
+        ok(())
+    })
+}

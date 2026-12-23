@@ -16,3 +16,23 @@ fn test_regex_literals() -> result<unit> {
         ok(())
     })
 }
+
+fn test_regex_template_boundaries() -> result<unit> {
+    let pattern = regex.compile("(?P<id>[0-9]+)")?;
+    test.equal(regex.replace(pattern, "1/23", "$$${id}", 0, false), "$1/$23");
+    test.equal(regex.replace(pattern, "1/23", "$1-${id}-$0", 1, true), "$1-${id}-$0/23");
+    test.equal(regex.replace(pattern, "4", "$missing", 0, false), "");
+    test.equal(regex.replace(pattern, "4", "${id", 0, false), "${id");
+    let rule = regex.compile_bytes("(?P<id>[0-9]+)", false, false, false)?;
+    test.equal(regex.replace_bytes(rule, b"12", hex"247bff7d2431", 0, false), hex"247bff7d3132");
+    trials(|n| {
+        let word = int_text(n);
+        let count = (n % 11) * 2;
+        let dollars = text.repeat("$", count);
+        test.equal(regex.replace(pattern, word, dollars + "$id", 0, false), text.repeat("$", count / 2) + word);
+        let data = sample_text(n);
+        let out = regex.replace(pattern, word, data, 0, false);
+        test.expect(text.byte_len(out) <= (text.byte_len(word) + 1) * text.byte_len(data), "capture expansion");
+        ok(())
+    })
+}

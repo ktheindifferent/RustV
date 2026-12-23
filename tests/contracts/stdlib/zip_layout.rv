@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std encoding;
+use std test;
+
+fn test_zip_record_thresholds() -> result<unit> {
+    test.equal(zip_field(0x1234,2)?,hex"3412");
+    test.expect(is_err(zip_field(0x10000,2)) && is_err(zip_field(MAX_INT,4)), "truncated ZIP fields");
+    test.equal(bytes.len(zip_end(65534,0xfffffffe,0xfffffffe)?),22);
+    test.equal(bytes.len(zip_end(65535,0,0)?),98);
+    test.equal(bytes.len(zip_end(0,0xffffffff,0)?),98);
+    test.equal(bytes.len(zip_end(0,0,0xffffffff)?),98);
+    test.equal(bytes.len(zip_directory(0,0,0,true)?),98);
+    test.expect(is_err(zip_end(1,MAX_INT,1)) && is_err(zip_end(1,1,MAX_INT)), "locator overflow");
+    let wide = ZipEntry(b"x",0,0,0xffffffff,1,MAX_INT,true);
+    test.expect(zip_large(wide), "32-bit sentinel");
+    let local = zip_header(wide,false)?;
+    let central = zip_header(wide,true)?;
+    test.equal(local[..6],hex"504b03042d00");
+    test.equal(central[..8],hex"504b01022d032d00");
+    test.equal(local[31..],hex"010010000100000000000000ffffffff00000000");
+    test.equal(central[47..],hex"010018000100000000000000ffffffff00000000ffffffffffffffff");
+    let long = ZipEntry(sample_bytes(1,65536),0,0,1,1,1,false);
+    test.expect(is_err(zip_header(long,false)), "too-long member name");
+    trials(|n| {
+        let offset = draw(n,0);
+        let size = draw(n,1);
+        let record = zip_end(n,size,offset);
+        test.equal(is_ok(record), size <= MAX_INT-offset);
+        if let ok(data) = record {
+            if n >= 65535 || size >= 0xffffffff || offset >= 0xffffffff {
+                test.equal(bytes.len(data),98);
+                test.equal(encoding.read_uint_le(data,24,8),some(n));
+                test.equal(encoding.read_uint_le(data,32,8),some(n));
+                test.equal(encoding.read_uint_le(data,40,8),some(size));
+                test.equal(encoding.read_uint_le(data,48,8),some(offset));
+                test.equal(encoding.read_uint_le(data,64,8),some(offset+size));
+            } else { test.equal(bytes.len(data),22); }
+            test.equal(data[bytes.len(data)-22..bytes.len(data)-18],hex"504b0506");
+        }
+        ok(())
+    })
+}

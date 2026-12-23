@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Run the local RustV dashboard in a private workspace with a real suite."""
+from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPConnection
+import json
+from pathlib import Path
+from queue import Queue
+import re
+import subprocess
+import sys
+import tempfile
+from threading import Thread
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "build/contracts"
+LAB = BUILD / "test-lab"
+LIMIT = str((1 << 64) - 1)
+
+
+def export(work):
+    fixture = json.loads(subprocess.check_output(
+        [sys.executable, "tools/contracts.py", "stdlib.bytes", "--list", "--json"],
+        cwd=work, timeout=45))
+    suite, = fixture["suites"]
+    fixture["seconds"] = 0.01
+    fixture["library"] = dict(public=fixture["stdlib"], executed=fixture["stdlib"] - 1,
+                              helpers=2, observed=1, missing=["example.size"],
+                              source_only=["core/example.rv/source_only"],
+                              untouched=["core/example.rv/<b>hidden</b>"])
+    suite.update(passed=False, results={
+        suite["cases"][0]: dict(passed=False, trial=LIMIT,
+                                detail="</pre><script>bad()</script> & '\"")
+    })
+    source = work / "fixture.json"
+    source.write_text(json.dumps(fixture), encoding="utf-8")
+    subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
+    page = work / "build/contracts/index.html"
+    html = page.read_text(encoding="utf-8")
+    assert "<script>bad()" not in html and "&lt;script&gt;bad()&lt;/script&gt;" in html
+    assert "core/example.rv/&lt;b&gt;hidden&lt;/b&gt;" in html
+    assert "core/example.rv/source_only" in html
+    assert "No measured hit in stdlib.example.size" in html
+    assert "data-trial='" + LIMIT + "'" in html and "data-state='failed'" in html
+    assert "data-state='ready'" in html and "<style>" in html and "<script defer>" in html
+    assert "src=" not in html and 'href="/lab.css"' not in html
+    fixture["library"]["observed"] = 3
+    source.write_text(json.dumps(fixture), encoding="utf-8")
+    failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+    assert failed.returncode and b"Invalid library coverage" in failed.stderr, failed
+    assert page.read_text(encoding="utf-8") == html
+    fixture.pop("library")
+    fixture["coverage"] = dict(lines=1, hit=2, branches=0, taken=0, missed=[])
+    source.write_text(json.dumps(fixture), encoding="utf-8")
+    failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+    assert failed.returncode and b"Invalid compiler coverage" in failed.stderr, failed
+    assert page.read_text(encoding="utf-8") == html
+
+
+def exercise(work, server):
+    ready = Queue()
+    Thread(target=lambda: ready.put(server.stdout.readline()), daemon=True).start()
+    line = ready.get(timeout=45)
+    address = re.fullmatch(r"RustV Test Lab  http://(127\.0\.0\.1:\d+)/#([a-f0-9]{64})\n", line)
+    assert address, "Test Lab did not print a loopback link"
+    host, key = address.groups()
+    origin = "http://" + host
+
+    def request(method, path, expected, data=None, **headers):
+        fields = {"Origin": origin, "Host": host, "Content-Type": "application/json",
+                  "X-RustV-Session": key, **headers}
+        client = HTTPConnection(host, timeout=20)
+        try:
+            client.request(method, path, None if data is None else json.dumps(data), fields)
+            response = client.getresponse()
+            body = response.read().decode("utf-8")
+            if expected is not None:
+                assert response.status == expected, (path, data, response.status, body[:100])
+            assert "frame-ancestors 'none'" in response.getheader("Content-Security-Policy")
+            assert response.getheader("Cache-Control") == "no-store"
+            assert key not in body
+            return body if expected is not None else response.status
+        finally:
+            client.close()
+
+    plan = dict(stage=1, trials=1, seed=LIMIT, replay=LIMIT, suites=["stdlib.bytes"], measure=False)
+    for asset in ("/", "/lab.css", "/lab.js"):
+        assert request("GET", asset, 200, **{"X-RustV-Session": ""})
+    for endpoint in ("/state", "/view?0"):
+        request("GET", endpoint, 403, **{"X-RustV-Session": ""})
+    request("GET", "/run", 405)
+    request("GET", "/view?x", 400)
+    request("GET", "/view?1", 404)
+    request("GET", "/../VERSION", 404)
+    assert "data-trial='" + LIMIT + "'" in request("GET", "/view?0", 200)
+    for headers in ({"Host": "localhost"}, {"Origin": ""}, {"Origin": "https://example.invalid"},
+                    {"X-RustV-Session": "invalid"}, {"Content-Type": "text/plain"}):
+        request("POST", "/run", 403, plan, **headers)
+    for invalid in (dict(stage=3), dict(stage=-1), dict(trials=0), dict(trials=10001),
+                    dict(seed="1e9"), dict(seed=str(1 << 64)), dict(replay="-1"),
+                    dict(replay=""), dict(seed=42), dict(measure="yes"), dict(suites=["../bytes"]),
+                    dict(suites=["--help"]), dict(suites=["stdlib.bytes"] * 2), dict(extra=True)):
+        request("POST", "/run", 400, {**plan, **invalid})
+    assert not json.loads(request("GET", "/state", 200))["running"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        starts = list(pool.map(lambda _: request("POST", "/run", None, plan), range(2)))
+    assert sorted(starts) == [202, 409], starts
+    deadline = time.monotonic() + 150
+    while True:
+        state = json.loads(request("GET", "/state", 200))
+        if not state["running"]:
+            break
+        assert state["total"] == 1 and state["completed"] <= 1
+        assert time.monotonic() < deadline, state
+        time.sleep(0.2)
+    assert state["generation"] == 1 and not state["error"], state
+    html = request("GET", "/view?0", 200)
+    assert "data-seed='" + LIMIT + "'" in html and "data-replay='" + LIMIT + "'" in html
+    assert html.count("data-state='passed'") == 1 and "data-state='failed'" not in html
+    assert "id='history'" in html and "data-state='failed'" in request("GET", "/view?1", 200)
+    request("GET", "/view?2", 404)
+    saved = json.loads((work / "build/contracts/last.json").read_text(encoding="utf-8"))
+    suite, = saved["suites"]
+    assert suite["name"] == "stdlib.bytes" and suite["passed"] and saved["replay"] == LIMIT
+    offline = (work / "build/contracts/index.html").read_text(encoding="utf-8")
+    assert key not in offline and "data-state='passed'" in offline and "id='history'" not in offline
+
+
+with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+    work = Path(tmp)
+    (work / "tools").symlink_to(ROOT / "tools", target_is_directory=True)
+    export(work)
+    with subprocess.Popen([LAB], cwd=work, stdout=subprocess.PIPE, text=True) as server:
+        try:
+            exercise(work, server)
+        finally:
+            server.terminate()
+            server.wait(timeout=10)
+print("RustV Test Lab export, validation, access controls, single-run queue and history passed")

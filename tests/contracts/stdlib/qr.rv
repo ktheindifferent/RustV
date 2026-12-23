@@ -1,7 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std qr;
+use std raster;
 use std text;
 use std test;
+
+fn test_qr_repair() -> result<unit> {
+    // The bottom-right module is the first bit of the first data codeword.
+    // Flip it before scaling the image so the decoder sees a full bad module.
+    let data = hex"00ff80";
+    let symbol = qr.encode(data, "H")?;
+    test.equal(qr.size(symbol), 21);
+    let mut pixels = [0xffffffff; 29 * 29];
+    for y in 0..21 {
+        for x in 0..21 {
+            let dark = qr.dark(symbol, x, y) == some(true);
+            if dark != (x == 20 && y == 20) { pixels[(4+y)*29+4+x] = 0xff; }
+        }
+    }
+    let damaged = raster.resize(image_from_pixels(29,29,pixels)?,116,116,"nearest")?;
+    test.equal(qr.read_bytes(damaged)?, [data]);
+    ok(())
+}
 
 fn test_qr_symbols() -> result<unit> {
     let code = qr.encode(b"RV", "M")?;

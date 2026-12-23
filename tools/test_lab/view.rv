@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text;
+
+fn escape(text value) -> text { text.escape_html(value) }
+
+fn icon(text name) -> text {
+    f"<svg class='icon' aria-hidden='true'><use href='#{name}'/></svg>"
+}
+
+fn group_name(text area) -> text {
+    match area {
+        "stdlib" { "Standard library" }
+        "compiler" { "Compiler" }
+        _ { "Language" }
+    }
+}
+
+fn badge(text state) -> text {
+    let caption = match state { "passed" { "Passed" } "failed" { "Failed" } _ { "Not run" } };
+    f"<span class='badge {state}'><i></i>{caption}</span>"
+}
+
+fn metric(text label, text glyph, text tone, int value, int total, text hint) -> text {
+    let percent = if total == 0 { "—" } else if value < total && value*100 > 99*total { ">99%" }
+        else { int_text((100*value + total/2)/total) + "%" };
+    let score = if total == 0 { "—" } else { f"{value}<small> / {total}</small>" };
+    let bar = if total == 0 { "<div class='empty-bar'></div>" }
+        else { f"<progress aria-label='{label}' max='{total}' value='{value}'></progress>" };
+    f"<article class='metric {tone}'><header>{icon(glyph)}{label}</header>" +
+        f"<div class='score'><strong>{score}</strong><b>{percent}</b></div>{bar}<p>{hint}</p></article>"
+}
+
+fn metrics(Report catalog, Report shown) -> text {
+    let mut passed = 0;
+    let mut failed = 0;
+    for suite in shown.suites {
+        passed += passed_cases(suite);
+        if suite.passed == some(false) { failed += 1; }
+    }
+    let tested = is_some(shown.seconds);
+    let cases = if tested { case_total(shown) } else { 0 };
+    let tone = if failed > 0 { "red" } else { "green" };
+    let detail = if !tested { f"{case_total(catalog)} cases available" }
+        else if failed == 1 { "1 suite needs review" }
+        else if failed > 0 { f"{failed} suites need review" }
+        else { f"{list_len(shown.suites)} of {list_len(catalog.suites)} suites run" };
+    let count = catalog.stdlib + catalog.compiler;
+    let covered = count - list_len(catalog.missing);
+    let mut out = metric("Tests passed","check",tone,passed,cases,detail);
+    if let some(lib) = shown.library {
+        out += metric("Library entries","branch","blue",lib.executed,lib.public,
+            f"{lib.observed} of {lib.helpers} additional bodies hit");
+    } else {
+        out += metric("Direct calls","branch","blue",covered,count,
+            f"{catalog.stdlib} library · {catalog.compiler} compiler");
+    }
+    if let some(cov) = shown.coverage {
+        out += metric("Compiler lines","code","purple",cov.hit,cov.lines,
+                      f"{cov.lines - cov.hit} lines unexecuted");
+        out += metric("Branch outcomes","fork","amber",cov.taken,cov.branches,
+                      f"{cov.branches - cov.taken} outcomes unobserved");
+    } else {
+        out += metric("Compiler lines","code","purple",0,0,"Run a compiler suite");
+        out += metric("Branch outcomes","fork","amber",0,0,"Run a compiler suite");
+    }
+    "<section class='metrics' aria-label='Coverage'>" + out + "</section>"
+}
+
+fn suite_row(Suite suite, int i) -> text {
+    let parts = text_split(suite.name,".");
+    let area = escape(parts[0]);
+    let label = escape(parts[1]);
+    let state = state_of(suite);
+    let name = escape(suite.name);
+    let total = list_len(suite.cases);
+    let hits = if state == "ready" { "—" } else { int_text(passed_cases(suite)) };
+    let calls = if area == "language" { "—" } else { int_text(list_len(suite.calls)) };
+    f"<tr data-i='{i}' data-name='{name}' data-area='{area}' data-state='{state}'>" +
+        f"<td><input type='checkbox' aria-label='Select {name}' value='{name}'></td>" +
+        f"<td><button class='name'><span class='suite-kind {area}'>{icon(area)}</span>{label}</button></td>" +
+        f"<td class='area'>{group_name(area)}</td><td class='nums'>{hits} / {total}</td>" +
+        f"<td class='nums ref'>{calls}</td><td>{badge(state)}</td><td>{icon("right")}</td></tr>"
+}
+
+fn case_row(text name, option<Check> item) -> text {
+    let title = escape(name);
+    let some(check) = item else {
+        return f"<li>{icon("dot")}<code>{title}</code></li>";
+    };
+    if check.passed {
+        return f"<li class='passed'>{icon("check")}<code>{title}</code></li>";
+    }
+    let mut detail = f"<pre>{escape(check.detail)}</pre>";
+    if let some(input) = check.trial {
+        let n = escape(input);
+        detail += f"<button class='replay' data-trial='{n}'>{icon("repeat")} Replay {n}</button>";
+    }
+    f"<li class='failed'>{icon("cross")}<div><code>{title}</code>{detail}</div></li>"
+}
+
+fn inspector(Suite suite, int i) -> text {
+    let label = escape(suite.name);
+    let state = state_of(suite);
+    let results = option_unwrap_or(suite.results,map<text,Check>());
+    let mut details = list<text>();
+    push(details,f"<section class='inspector' id='detail-{i}' hidden>" +
+        f"<header><h2>{label}</h2>{badge(state)}</header>" +
+        f"<code class='source'>{escape(suite.source)}</code>" +
+        "<div class='actions'><button class='launch live-only'>" + icon("play") +
+        "Run suite</button><button class='copy'>" + icon("copy") + "Copy command</button></div>");
+    if let some(problem) = suite.error {
+        if problem != "" { push(details,f"<pre class='error'>{escape(problem)}</pre>"); }
+    }
+    push(details,f"<h3>Test cases <span>{list_len(suite.cases)}</span></h3><ul>");
+    for name in suite.cases { push(details,case_row(name,map_get(results,name))); }
+    push(details,"</ul>");
+    if list_len(suite.calls) > 0 {
+        push(details,f"<h3>Direct calls <span>{list_len(suite.calls)}</span></h3><div class='chips'>");
+        for name in suite.calls { push(details,f"<code>{escape(name)}</code>"); }
+        push(details,"</div>");
+    }
+    push(details,"</section>");
+    text_join(details,"")
+}
+
+fn summary(Report report) -> text {
+    let some(duration) = report.seconds else { return "No recorded run"; };
+    let mut failed = 0;
+    for suite in report.suites { if suite.passed == some(false) { failed += 1; } }
+    let tone = if failed > 0 { "failed" } else { "passed" };
+    let stamp = option_unwrap_or(report.started,"");
+    let when = if stamp == "" { "" } else { f"<time datetime='{escape(stamp)}'>{escape(stamp)}</time> · " };
+    let trials = if let some(input) = report.replay { "Replay "+escape(input) }
+        else { f"Seed {escape(report.seed)} · {report.trials} trials" };
+    f"<span class='stamp {tone}'><i></i>Stage {report.stage}</span> · {trials} · {when}{duration:.2}s"
+}
+
+fn render(Report catalog, list<Report> history, int index) -> text {
+    let shown = option_unwrap_or(list_get(history,index),catalog);
+    let reports = map[for suite in shown.suites { (suite.name,suite) }];
+    let mut out = list<text>();
+    let replay = escape(option_unwrap_or(shown.replay,""));
+    let measured = if is_some(shown.library) { "true" } else { "false" };
+    push(out,f"<div id='snapshot' data-measure='{measured}' data-stage='{shown.stage}' data-seed='{escape(shown.seed)}' " +
+        f"data-trials='{shown.trials}' data-replay='{replay}' data-version='{escape(option_unwrap_or(catalog.version,""))}'>");
+    push(out,"<div class='run-info'><div class='summary'>"+summary(shown)+"</div>");
+    if list_len(history) > 1 {
+        push(out,"<label class='history'>"+icon("recent")+"<select id='history' aria-label='Recent runs'>");
+        for i, report in history {
+            let selected = if i == index { " selected" } else { "" };
+            let title = if i == 0 { "Latest run" } else { f"Run −{i}" };
+            push(out,f"<option value='{i}'{selected}>{title} · Stage {report.stage} · {case_total(report)} tests</option>");
+        }
+        push(out,"</select></label>");
+    }
+    push(out,"</div>" + metrics(catalog,shown));
+    let mut missing = catalog.missing;
+    if let some(cov) = shown.coverage {
+        for name in cov.missed { push(missing,"No measured hit in compiler."+name); }
+    }
+    if let some(lib) = shown.library {
+        for name in lib.missing { push(missing,"No measured hit in stdlib."+name); }
+    }
+    if list_len(missing) > 0 {
+        push(out,f"<details class='gaps'><summary>{list_len(missing)} coverage gaps</summary><div class='chips'>");
+        for name in missing { push(out,f"<code>{escape(name)}</code>"); }
+        push(out,"</div></details>");
+    }
+    if let some(lib) = shown.library {
+        if list_len(lib.untouched) > 0 {
+            push(out,f"<details class='gaps helpers'><summary>{list_len(lib.untouched)} additional bodies without a hit</summary><div class='chips'>");
+            for name in lib.untouched { push(out,f"<code>{escape(name)}</code>"); }
+            push(out,"</div></details>");
+        }
+        let direct = option_unwrap_or(lib.source_only,list<text>());
+        if list_len(direct) > 0 {
+            push(out,f"<details class='gaps helpers'><summary>{list_len(direct)} helpers reached only through direct source tests</summary><div class='chips'>");
+            for name in direct { push(out,f"<code>{escape(name)}</code>"); }
+            push(out,"</div></details>");
+        }
+    }
+    let mut panels = list<text>();
+    push(out,"<div class='review'><section class='table-card'><div class='scroll'><table>" +
+             "<thead><tr><th><input id='select-all' type='checkbox' aria-label='Select visible suites'></th>" +
+             "<th>Suite</th><th class='area'>Area</th><th class='nums'>Tests</th><th class='nums ref'>Calls</th>" +
+             "<th>Result</th><th></th></tr></thead><tbody>");
+    for i, current in catalog.suites {
+        let suite = option_unwrap_or(map_get(reports,current.name),current);
+        push(out,suite_row(suite,i));
+        push(panels,inspector(suite,i));
+    }
+    push(out,"</tbody></table><div id='empty' hidden>No matching suites. <button id='clear'>Clear filters</button></div>" +
+             "</div><footer><span id='visible'></span><button id='deselect' hidden>Clear selection</button></footer></section>");
+    push(out,"<aside id='detail' aria-label='Suite details'>"+text_join(panels,"")+
+             "<p id='no-detail' hidden>Choose a suite to review its test cases.</p></aside></div></div>");
+    text_join(out,"")
+}

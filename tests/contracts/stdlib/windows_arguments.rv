@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std unicode as u;
+use std text;
+
+fn test_windows_quoting_and_substitution() -> result<unit> {
+    let words = arguments(u.utf16("  \"a b\" \"\" q\"[*?]\"* x\\\"y \"*.txt\" 星🌱*\t"));
+    test.equal([for arg in words { arg.units }],
+               [for word in ["a b","","q[*?]*","x\"y","*.txt","星🌱*"] { u.utf16(word) }]);
+    test.equal([for arg in words { arg.pattern }],
+               [none(),none(),some("q[[][*][?][]]*"),none(),none(),some("星🌱*")]);
+    let raw = [0xd800u16,42u16,0xdfffu16];
+    let bad = arguments(raw);
+    test.equal(list_len(bad),1);
+    test.equal(bad[0].units,raw);
+    test.equal(bad[0].pattern,some("?*?"));
+    let names = expand(u.utf16("app *.rv \"*.txt\" none*"),
+        |v| path(_decode(v)),
+        |pattern| if pattern == "*.rv" { [path("a.rv"),path("b.rv")] } else { [] });
+    test.equal(names,[path("app"),path("a.rv"),path("b.rv"),path("*.txt"),path("none*")]);
+    trials(|n| {
+        let line = u.utf16(sample_text(n));
+        let mut count = 0;
+        let args = arguments(line);
+        for arg in args {
+            count += list_len(arg.units);
+            if let some(pattern) = arg.pattern {
+                test.expect(text.byte_len(pattern) <= 3 * list_len(arg.units), "escaped pattern expansion");
+            }
+        }
+        test.expect(count <= list_len(line) && list_len(args) <= list_len(line), "argument bounds");
+        let quoted = "file " + int_text(n) + "[?]*🌱";
+        let parsed = arguments(u.utf16("\"" + quoted + "\""));
+        test.equal(list_len(parsed),1);
+        test.equal(parsed[0].units,u.utf16(quoted));
+        test.equal(parsed[0].pattern,none());
+        ok(())
+    })
+}

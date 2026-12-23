@@ -219,6 +219,41 @@ pass all frontend files to `rustv test --lcov`. Only lines inside
 `compiler/` count toward the reported execution totals. Test the driver
 separately with the randomized frontend checks above.
 
+Use `make check-contracts` for the stage 2 gate and offline report, or
+`make test-lab` for interactive selection. [Test Lab](../tools/test_lab/main.rv)
+reads the catalog at startup. Its RustV server validates an explicit
+suite list, compiler stage and unsigned inputs, then passes arguments
+directly to the Python runner. Keep 64-bit input values as decimal
+strings across the browser boundary. Run `python3 tests/test_lab.py`
+after building `build/contracts/test-lab` to check private session access,
+concurrent submissions, export escaping, history and replay. The check
+uses a temporary workspace to preserve the developer's last report.
+
+For measured SDK entries, run `make check-contracts CONTRACT_FLAGS=--measure-stdlib`.
+`tools/contract_coverage.py` maps Make's native module prerequisites to
+RustV functions and instruments copies of the generated code. Check the
+mapping whenever output naming, scalar wrappers, async lowering or SDK
+dependencies change. Runtime probes and native compiler LCOV cover
+different builds. Report unobserved internal bodies separately from
+missing public calls. Keep the Cargo target directory and SDK version
+separate so a test binary cannot replace the user's normal build.
+
+Some private helpers are only called by Windows or real devices. The
+runner's `COMPANIONS` links source files directly, using `FRAGMENTS`
+for files that also contain embedded host declarations. Keep the body
+and source line numbers intact. Test adapters live in
+`tests/contracts/stdlib/{platform,playback,xml_input}.rv`. They provide
+directory entries and a bounded byte reader without opening a device.
+Use `python3 tools/contracts.py stdlib.platform stdlib.playback stdlib.xml_input --measure-stdlib`
+and inspect `library.source_only` in the JSON report. The SDK entry
+requirement for public functions stays independent of source LCOV.
+
+The [guard cases](../tests/contracts/language/guards.rv) use
+`process.start_self` to exercise checked failures. Require both the
+diagnostic and exit code, with valid control runs for the same operations.
+Run `python3 tools/contracts.py language.guards --replay 18446744073709551615`
+when changing native bounds checks or runtime diagnostics.
+
 Run `python3 tools/contracts.py --strict --stage 2` after each port. The
 standard library suites now cover the migration inventory. A new public
 RustV name appears as a gap until its own module suite calls it. Prefer

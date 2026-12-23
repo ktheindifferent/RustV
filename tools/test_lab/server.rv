@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std http;
+use std process;
+use std task;
+use std fs;
+use std encoding;
+use std json;
+use std text;
+
+struct Session(Report catalog, list<Report> history, int generation, option<Plan> active,
+               int completed, text last, text error);
+struct Site(text address, text key, task.Slot<Session> session, Assets assets);
+json struct Pulse(int generation, bool running, int completed, int total, text last, text error);
+
+fn publish(task.Slot<Session> slot, Session state) {
+    let current = task.slot_read(slot);
+    task.slot_publish(slot,current.revision,state);
+}
+
+// Only this worker writes while active is set. A POST can reserve the
+// next idle revision once, including when two tabs submit simultaneously.
+fn execute(task.Slot<Session> slot, mut Session state, Plan plan) -> result<Report> {
+    let temp = fs.temporary_in(path("build/contracts"))?;
+    let file = fs.join(temp.path,"run.json");
+    let child = process.start_program(path("python3"),command(plan,file))?;
+    let mut last = "";
+    let mut finished = set<text>();
+    while let some(line) = process.next_line(child)? {
+        if text.byte_len(line) < 512 { last = line; }
+        let parts = text_words(line);
+        if list_len(parts) == 2 && (parts[0] == "ok" || parts[0] == "FAILED") {
+            if set_insert(finished,parts[1]) {
+                state.completed = set_len(finished);
+                state.last = parts[1];
+                publish(slot,state);
+            }
+        }
+    }
+    let status = process.finish(child)?;
+    if status > 1 { return err("Runner stopped. " + last); }
+    let report = read_report(file)?;
+    if status == 1 && !list_contains([for s in report.suites { s.passed }],some(false)) {
+        return err("The runner failed without reporting a failed suite.");
+    }
+    ok(report)
+}
+
+fn worker(task.Slot<Session> slot, Assets assets) {
+    loop {
+        let some(saved) = task.slot_read(slot).value else { return; };
+        let mut state = saved;
+        let some(plan) = state.active else { sleep(120); continue; };
+        match execute(slot,state,plan) {
+            ok(report) {
+                list_insert(state.history,0,report);
+                list_truncate(state.history,6);
+                if let err(reason) = save_report(assets,state.catalog,report) {
+                    state.error = "Could not save the local report. " + reason;
+                }
+            }
+            err(problem) { state.error = problem; }
+        }
+        state.active = none();
+        state.completed = 0;
+        state.last = "";
+        state.generation += 1;
+        publish(slot,state);
+    }
+}
+
+fn reply(int status, text kind, text body) -> result<http.Reply> {
+    let raw = http.reply(status,kind+"; charset=utf-8",encoding.bytes(body))?;
+    let nocache = http.with_header(raw,"Cache-Control","no-store")?;
+    let typed = http.with_header(nocache,"X-Content-Type-Options","nosniff")?;
+    let private = http.with_header(typed,"Referrer-Policy","no-referrer")?;
+    http.with_header(private,"Content-Security-Policy",
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+}
+
+fn message(int status, text body) -> result<http.Reply> { reply(status,"text/plain",body) }
+
+fn route(http.Request request, Site site) -> result<http.Reply> {
+    if http.request_header(request,"Host") != some(site.address) { return message(403,"Invalid host."); }
+    let origin = http.request_header(request,"Origin");
+    let expected = some("http://" + site.address);
+    if is_some(origin) && origin != expected { return message(403,"Invalid origin."); }
+    if request.method == "GET" {
+        if request.path == "/" { return reply(200,"text/html",site.assets.shell); }
+        if request.path == "/lab.css" { return reply(200,"text/css",site.assets.css); }
+        if request.path == "/lab.js" { return reply(200,"text/javascript",site.assets.script); }
+    }
+    if http.request_header(request,"X-RustV-Session") != some(site.key) {
+        return message(403,"Open the full session link from your terminal.");
+    }
+    let snapshot = task.slot_read(site.session);
+    let some(state) = snapshot.value else { return message(503,"Starting"); };
+    if request.path == "/run" {
+        if request.method != "POST" { return message(405,"POST required."); }
+        if origin != expected || http.request_header(request,"Content-Type") != some("application/json") {
+            return message(403,"This operation requires a same-origin JSON request.");
+        }
+        if is_some(state.active) { return message(409,"A test run is already active."); }
+        let ok(plan) = json.decode_bytes::<Plan>(request.body) else { return message(400,"Invalid test plan."); };
+        if let err(problem) = validate(plan,state.catalog) { return message(400,problem); }
+        let reserved = Session::{active: some(plan), error: "", ..state};
+        if !task.slot_publish(site.session,snapshot.revision,reserved) {
+            return message(409,"The run changed. Refresh and retry.");
+        }
+        return message(202,"Started");
+    }
+    if request.method != "GET" { return message(405,"GET required."); }
+    if request.path == "/state" {
+        let mut total = list_len(state.catalog.suites);
+        if let some(plan) = state.active { if list_len(plan.suites) > 0 { total = list_len(plan.suites); } }
+        let pulse = Pulse(state.generation,is_some(state.active),state.completed,total,state.last,state.error);
+        return reply(200,"application/json",json.encode_record(pulse)?);
+    }
+    if request.path == "/view" {
+        let ok(index) = parse_int(request.query) else { return message(400,"Invalid report number."); };
+        if index != 0 && index >= list_len(state.history) { return message(404,"Report expired."); }
+        return reply(200,"text/html",render(state.catalog,state.history,index));
+    }
+    message(404,"Not found")
+}

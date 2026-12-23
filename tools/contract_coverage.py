@@ -1,0 +1,193 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Measure entry into RustV bodies in a separate, test-only native SDK."""
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+import docs_api
+import prepare_libgit2
+import stdlib_progress
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "build"
+CACHE = BUILD / "contracts/probe"
+FUNCTION = re.compile(r"^(?:export )?fn (\w+)\b", re.M)
+EMITTED = re.compile(r"\bpub(?:\(crate\))? (?:async )?fn (?:__scalar_)?rv_(\w+)\b[^{\n]*\{(?: async move \{)?")
+MARK = "RustV measured "
+
+
+def inputs():
+    # Expand the actual build rules, including multi-file modules. The empty
+    # goal prints Make's database without running a build or changing the SDK.
+    database = subprocess.check_output(
+        ["make", "--no-print-directory", "-pRrn", "-f", "Makefile", "-f", "-", "contract-sources"],
+        cwd=ROOT, input="contract-sources: ; @:\n", text=True)
+    targets = {name for row in re.findall(r"^(?:CORE_MODULES|SDK_SUPPORT) := (.+)", database, re.M)
+               for name in row.split()}
+    rules = dict(re.findall(r"^(build/\w+\.rs): (.*)$", database, re.M))
+    if not targets:
+        raise ValueError("No generated SDK modules in Makefile")
+    for target in sorted(targets):
+        sources = [name for name in rules[target].split()
+                   if name.startswith("core/") and name.endswith(".rv")]
+        # The pinned SDL kernels and Lantern bindings have their own test builds.
+        if target == "build/sdl_slices.rs":
+            sources = []
+        yield ROOT / target, sources
+
+
+def instrument(generated, names):
+    """Insert at body entry, inside the async block for boxed callbacks."""
+    # A synchronous SDK file can embed a prelude (including nested RustV
+    # modules). Only instrument the definitions owned by this output.
+    start = max(0, generated.rfind("pub use self::__rustv_prelude::*;"),
+                generated.rfind("mod source_0 {"))
+    found = set()
+
+    def mark(match):
+        name = match[1]
+        if name not in names:
+            return match[0]
+        found.add(name)
+        # Scalar fast paths and wrappers resolve to the same RustV name.
+        # Print at most once per entry per test process. Capture via the
+        # usual test log, which is private to the batch and discarded.
+        return match[0] + (
+            ' { static SEEN: ::std::sync::atomic::AtomicBool = ::std::sync::atomic::AtomicBool::new(false);'
+            ' if !SEEN.load(::std::sync::atomic::Ordering::Relaxed)'
+            ' && !SEEN.swap(true, ::std::sync::atomic::Ordering::Relaxed) {'
+            f' ::std::eprintln!("{MARK}{names[name]}");'
+            ' } }\n')
+
+    body = EMITTED.sub(mark, generated[start:])
+    if missing := names.keys() - found:
+        raise ValueError("Missing generated body: " + ", ".join(names[name] for name in sorted(missing)))
+    return generated[:start] + body
+
+
+class Measurement:
+    def __init__(self, sdk):
+        self.sdk = sdk
+        self.public = set().union(*(set(g["rustv"]) for g in stdlib_progress.functions().values()))
+        self.helpers = set()
+        self.hits = set()
+        self.source_hits = set()
+
+    def generate(self):
+        public_sources = {path.relative_to(ROOT).as_posix(): module
+                          for module, path in docs_api.rustv_sources()}
+        entries = set()
+
+        def symbols(sources):
+            names = {}
+            for source in sources:
+                for name in FUNCTION.findall((ROOT / source).read_text(encoding="utf-8")):
+                    key = public_sources.get(source, "") + "." + name
+                    if key not in self.public:
+                        key = source + "/" + name
+                    if name in names or not re.fullmatch(r"[\w./]+", key):
+                        raise ValueError(f"Ambiguous SDK function {source}/{name}")
+                    names[name] = key
+                    entries.add(key)
+            return names
+
+        for output, sources in inputs():
+            names = symbols(sources)
+            dest = self.sdk / output.name
+            if names:
+                code = instrument(output.read_text(encoding="utf-8"), names)
+                if output.name == "unicode_text.rs":
+                    # stdlib/modules/text_values.rs calls the text module
+                    # embedded in unicode_text.rs. Its wrap and _word have
+                    # namesakes in the outer Unicode module.
+                    inputs_text = [path for path, mod in public_sources.items() if mod == "text"]
+                    inputs_text.append("core/byte_search.rv")
+                    start = code.index("pub mod text {")
+                    end = code.index(f"pub use self::source_{len(inputs_text)-1}::", start)
+                    embedded = symbols(inputs_text)
+                    code = code[:start] + instrument(code[start:end], embedded) + code[end:]
+                dest.write_text(code, encoding="utf-8")
+            else:
+                shutil.copyfile(output, dest)
+        if missing := self.public - entries:
+            raise ValueError("No native probe for " + ", ".join(sorted(missing)))
+        self.helpers = entries - self.public
+
+    def report(self):
+        source_only = (self.helpers & self.source_hits) - self.hits
+        observed = (self.helpers & self.hits) | source_only
+        return dict(public=len(self.public), executed=len(self.public & self.hits),
+                    helpers=len(self.helpers), observed=len(observed), source_only=sorted(source_only),
+                    missing=sorted(self.public - self.hits), untouched=sorted(self.helpers - observed))
+
+
+def compile_sdk(sdk, stage):
+    """Use locked, offline dependencies in a separate Cargo target directory."""
+    patched, _ = prepare_libgit2.prepare(ROOT, CACHE)
+    target = CACHE / "cargo"
+    # A stable, content-specific path lets Cargo reuse a matching build while
+    # keeping concurrent runs with different sources independent.
+    key = hashlib.sha256()
+    for file in sorted(sdk.glob("*.rs")):
+        key.update(file.name.encode())
+        key.update(hashlib.sha256(file.read_bytes()).digest())
+    source = CACHE / ("src-" + key.hexdigest())
+    if not source.is_dir():
+        with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
+            staging = Path(tmp) / "src"
+            staging.mkdir()
+            for file in sdk.glob("*.rs"):
+                file.rename(staging / file.name)
+            try:
+                staging.rename(source)
+            except OSError:
+                if not source.is_dir():
+                    raise
+    env = dict(os.environ, RUSTV_CORE_DIR=str(source), RUSTV_LIBGIT2_WORKTREE_MODES="1",
+               RUSTV_SDL_SLICES_RS=str(source / "sdl_slices.rs"), RUSTV_GLOB_RS=str(source / "glob.rs"),
+               RUSTV_TIME_RS=str(source / "time.rs"))
+    env.pop("LIBGIT2_NO_VENDOR", None)
+    env.setdefault("CARGO_BUILD_JOBS", "4")
+    crates = ["rustv_std", "rustv_modules", "rustv_audio", "rustv_parquet"]
+    packages = ["gzip", "zip_writer", "temp_space", "directory_tree"]
+    command = ["cargo", "build", "--offline", "--locked", "--config", BUILD / "vendor.toml",
+               "--config", "paths=" + json.dumps([str(patched)]), "--config", "profile.dev.opt-level=0",
+               "--manifest-path", ROOT / "stdlib/Cargo.toml", "--target-dir", target,
+               "--message-format=json-render-diagnostics",
+               *[arg for name in crates + packages for arg in ("-p", name)]]
+    # Follow Cargo's artifact records. Some toolchains use per-crate output
+    # directories and keeping old artifacts on the search path is unreliable.
+    deps = sdk / "stdlib-deps"
+    deps.mkdir()
+    for line in subprocess.check_output(command, cwd=ROOT, env=env, text=True).splitlines():
+        event = json.loads(line)
+        if event["reason"] != "compiler-artifact" or event["target"]["name"] in crates + packages:
+            continue
+        for lib in map(Path, event["filenames"]):
+            if lib.suffix in {".rlib", ".so", ".dylib", ".dll"}:
+                (deps / lib.name).symlink_to(lib)
+    (sdk / "packages").mkdir()
+    for name in crates + packages:
+        library = f"lib{name}.rlib"
+        directory = sdk / "packages" if name in packages else sdk
+        shutil.copy2(target / "debug" / library, directory / library)
+    driver = f"rustv{stage}"
+    shutil.copy2(BUILD / driver, sdk / driver)
+    # Give the driver a separate identity to avoid sharing normal build cache entries.
+    (sdk / "sdk.version").write_text("contract probes " + sdk.name + "\n", encoding="utf-8")
+
+
+@contextmanager
+def measure(stage):
+    CACHE.mkdir(exist_ok=True, parents=True)
+    with tempfile.TemporaryDirectory(dir=CACHE) as directory:
+        result = Measurement(Path(directory))
+        result.generate()
+        compile_sdk(result.sdk, stage)
+        yield result

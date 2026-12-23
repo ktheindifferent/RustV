@@ -745,6 +745,25 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	build/stage2-word-count "pear apple pear" > build/stage2.actual
 	printf 'apple,1\npear,2\n' | cmp - build/stage2.actual
 
+.PHONY: check-contracts test-lab
+build/contracts/test-lab: $(wildcard tools/test_lab/*.rv) build/rustv1 build/sdk.version
+	mkdir -p build/contracts
+	build/rustv1 build tools/test_lab/*.rv -o $@
+
+test-lab: compiler build/rustv2 build/contracts/test-lab
+	build/contracts/test-lab
+
+check-contracts: compiler build/rustv2 build/contracts/test-lab
+	rustc --edition=2021 --test bootstrap/compiler.rs -o build/contracts/compiler-seed
+	build/contracts/compiler-seed
+	python3 tests/contract_runner.py
+	python3 tests/test_lab.py
+	@set -eu; work=$$(mktemp -d build/contracts/.check-XXXXXXXX); \
+	trap 'rm -f "$$work/result.json"; rmdir "$$work"' EXIT; \
+	status=0; python3 tools/contracts.py --stage 2 --strict --timeout 420 $(CONTRACT_FLAGS) --report "$$work/result.json" || status=$$?; \
+	if test -s "$$work/result.json"; then build/contracts/test-lab --export "$$work/result.json"; fi; \
+	exit "$$status"
+
 .PHONY: check-language
 check-language: compiler build/rustv2
 	python3 tests/language_guide.py
@@ -760,7 +779,7 @@ check-system: compiler build/librustv_sys.rlib
 	build/test-probes
 
 .PHONY: check check-examples
-check: check-bootstrap check-language check-examples check-standard check-interop check-ports
+check: check-bootstrap check-language check-contracts check-examples check-standard check-interop check-ports
 ifeq ($(shell uname -s),Linux)
 check: check-system
 endif

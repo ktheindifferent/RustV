@@ -73,3 +73,49 @@ fn test_color_palette_and_rendering() -> result<unit> {
     test.expect(is_err(c.paint("text",none(),none(),"invalid",false,false,false)), "invalid mode");
     ok(())
 }
+
+fn test_color_spaces() -> result<unit> {
+    let red = c.from_rgb(0xff0000);
+    test.equal(c.format(red, "cmyk", true)?, "cmyk(0,100,100,0)");
+    test.equal(c.format(c.gray(0f64), "cmyk", true)?, "cmyk(0,0,0,100)");
+    test.equal(c.hex(c.parse("gray(50%)")?), "#808080");
+    test.equal(c.hex(c.parse("hsla(.5turn 100% 50% 25%)")?), "#00ffff40");
+    test.equal(c.hex(c.parse("ansi_8bit(3)")?), "#808000");
+    for invalid in ["ansi_8bit(256)", "gray(-0.1)", "lab(1.2.3 4 5)", "rgb(1 2 3 4 5)"] {
+        test.expect(is_err(c.parse(invalid)), "malformed color");
+    }
+    let left = c.make("hsl",350f64,1f64,0.5f64,1f64)?;
+    let right = c.make("hsl",10f64,1f64,0.5f64,1f64)?;
+    test.equal(c.mix(left,right,0.5f64,"hsl")?, red);
+    test.equal(c.mix(right,left,0.5f64,"hsl")?, red);
+    trials(|n| {
+        let input = c.from_rgba(n & 0xffffffff);
+        for space in ["rgb","hsv","xyz","lab","lch","oklab","oklch"] {
+            let p = c.components(input,space)?;
+            let back = c.packed_rgba(c.make(space,p.first,p.second,p.third,p.alpha)?);
+            test.equal(back & 255, n & 255);
+            for shift in [8,16,24] {
+                let a = (n >> shift) & 255;
+                let b = (back >> shift) & 255;
+                test.expect(a <= b+1 && b <= a+1, "channel drift in " + space);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_color_optimized_palette() -> result<unit> {
+    let red = c.from_rgb(0xff0000);
+    let palette = c.distinct(2,"cie76",[red],true)?;
+    test.equal(list_len(palette.colors), 2);
+    test.equal(palette.colors[0], red);
+    test.equal(palette.minimum, c.distance(red, palette.colors[1], "cie76")?);
+    test.equal(list_len(palette.history), 60);
+    for step in palette.history {
+        test.equal(list_len(step.colors), 2);
+        test.equal(step.colors[0], red);
+        test.expect(step.first < 2 && step.second < 2 && step.first != step.second, "palette indices");
+        test.equal(step.minimum, c.distance(red, step.colors[1], "cie76")?);
+    }
+    ok(())
+}

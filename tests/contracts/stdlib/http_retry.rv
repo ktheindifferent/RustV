@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_retry_dates_and_clock_bounds() -> result<unit> {
+    let instant = 784111777;
+    for value in ["Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT",
+                  "Sun Nov  6 08:49:37 1994", "Sunday, 06-Nov-94T08:49:37 GMT"] {
+        test.equal(_http_date(value),some(instant));
+        test.equal(_retry_after(value,some(instant - 7)),some(7));
+        test.equal(_retry_after(value,some(MAX_INT)),some(0));
+        test.equal(_retry_after(value,none()),none());
+    }
+    test.equal(_http_date("Thu, 01 Jan 1970 00:00:00 GMT"),some(0));
+    test.equal(_http_date("Tue, 29 Feb 2000 00:00:00 GMT"),some(951782400));
+    for value in ["Wed, 31 Dec 1969 23:59:59 GMT", "Thu, 01 Jan 1970 24:00:00 GMT",
+                  "Wed, 29 Feb 2100 00:00:00 GMT", "Sun, 06 Nov 1994 08:60:00 GMT",
+                  "Sun, 06 Nov 1994 08:00:60 GMT", "Sat, 06 Nov 1994 08:49:37 GMT",
+                  "Sun, 06 Nov 1994 08:49:37 GMT extra", "雪,", ""] {
+        test.equal(_http_date(value),none());
+    }
+    test.equal(_day_number(MAX_INT,1,1),none());
+    test.equal(_day_number(1,MAX_INT,1),none());
+    test.equal(_day_number(1,1,MAX_INT),none());
+    test.equal(_retry_after("9223372036854775807 seconds",none()),some(MAX_INT>>1));
+    test.equal(_retry_after("9223372036854775808",none()),none());
+    ok(())
+}
+
+fn test_retry_delay_limits() -> result<unit> {
+    test.equal(_retry_delay(403,false,5,some(100),none(),some("0"),some("130")),some(30));
+    test.equal(_retry_delay(403,false,5,some(100),none(),some("0"),some("131")),none());
+    test.equal(_retry_delay(403,false,5,none(),none(),some("0"),some("130")),none());
+    test.equal(_retry_delay(429,false,5,none(),some("7 seconds"),none(),none()),none());
+    test.equal(_retry_delay(503,true,3,none(),some("21601"),none(),none()),some(21600));
+    trials(|n| {
+        let after = some(int_text(n));
+        let status = [200,302,400,403,408,429,500,501,502,503,504,599][draw(n,0)%12];
+        let retry = set_contains(set[408,429,500,502,503,504],status);
+        let limited = _retry_delay(status,false,5,none(),after,none(),none());
+        test.equal(limited,if retry && n <= 30 { some(n) } else { none() });
+        let relaxed = _retry_delay(status,true,5,none(),after,none(),none());
+        let wait = if !retry || n < 5 || n > MAX_INT>>1 { 5 }
+                   else if n > 21600 { 21600 } else { n };
+        test.equal(relaxed,if status < 400 { none() } else { some(wait) });
+        let noise = _retry_delay(503,true,5,some(n),some(sample_text(n)),none(),none());
+        if let some(delay) = noise { test.expect(delay >= 5 && delay <= 21600, "retry cap"); }
+        else { return err("lost fallback delay"); }
+        ok(())
+    })
+}

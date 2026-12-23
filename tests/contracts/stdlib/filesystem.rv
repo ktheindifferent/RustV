@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std encoding;
+use std bytes;
+use std test;
+use sdk directory_tree;
+use sdk temp_space;
+
+fn temp_names() -> result<(path, path)> {
+    let folder = await_rust(temp_space.directory())?;
+    let first = temp_space.directory_path(folder);
+    let file = await_rust(temp_space.file())?;
+    let second = temp_space.file_path(file);
+    test.expect(first != second && fs.is_directory(first)? && fs.entry_exists(second)?, "temporary handles");
+    fs.create_text(fs.join(first, "inside"), "temp")?;
+    ok((first, second))
+}
+
+fn test_temporary_identity() -> result<unit> {
+    let (folder, file) = temp_names()?;
+    test.expect(!fs.entry_exists(folder)? && !fs.entry_exists(file)?, "stale temporary entries");
+    ok(())
+}
+
+fn test_directory_tree_limits() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let root = fs.join(tmp.path, "source");
+    fs.create_dirs(root)?;
+    let mut folder = root;
+    let mut expected = map[root => (0, "directory")];
+    // Pass the limit of ten simultaneous streams and leave siblings on
+    // every level, independently of the host's directory enumeration order.
+    for depth in 1..14 {
+        let file = fs.join(folder, "file");
+        fs.create_text(file, "abc")?;
+        put(expected, file, (depth, "file"));
+        folder = fs.join(folder, "nested");
+        fs.create_dirs(folder)?;
+        put(expected, folder, (depth, "directory"));
+    }
+    test.expect(is_err(await_rust(directory_tree.open(fs.join(root, "file")))), "file root");
+    test.expect(is_err(await_rust(directory_tree.open(fs.join(root, "missing")))), "missing root");
+    let copy = fs.join(tmp.path, "destination");
+    let stamp = fs.scoped_file_info(root, "file")?;
+    test.equal(stamp.size, 3);
+    let raw = encoding.unhex(stamp.stamp)?;
+    test.equal(bytes.len(raw), 20);
+    test.equal(fs.scoped_file_info(root, "file")?.stamp, stamp.stamp);
+    test.equal(encoding.read_uint_le(raw, 0, 8), some(stamp.change_stamp));
+    let file = fs.join(root, "file");
+    let before = fs.file_stamp(file)?;
+    test.equal(fs.sha256_stamped(file, before)?, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    test.equal(fs.read_range_stamped(file, before, 3, 0)?, b"");
+    test.expect(is_err(fs.read_range_stamped(file, before, 1, MAX_INT)), "stamped range overflow");
+    test.expect(is_err(fs.scoped_file_info(root, "../file")), "root escape");
+    test.expect(is_err(fs.read_scoped_regular(root, "file", 2)), "read limit");
+    test.equal(fs.read_scoped_regular(root, "file", 3)?, b"abc");
+    test.expect(is_err(fs.copy_tree(root, fs.join(root, "into-self"), 99, 99)), "recursive destination");
+    test.expect(is_err(fs.copy_tree(root, copy, 25, 39)), "entry limit");
+    test.expect(is_err(fs.copy_tree(root, copy, 26, 38)), "byte limit");
+    test.expect(!fs.entry_exists(copy)?, "partial copy");
+    let counts = fs.copy_tree(root, copy, 26, 39)?;
+    test.equal((counts.files, counts.directories, counts.bytes), (13, 13, 39));
+    test.expect(is_err(fs.copy_tree(root, copy, MAX_INT, MAX_INT)), "overwrote destination");
+    test.equal(fs.read_text_bounded(fs.join(copy, "file"), 3)?, "abc");
+    trials(|n| {
+        let cursor = await_rust(directory_tree.open(root))?;
+        let mut actual = map<path, (int, text)>();
+        let size = if n % 3 == 0 { 4096 } else { n % 9 + 1 };
+        let mut done = false;
+        for i in 0..28 {
+            if i == 0 || i == 1 {
+                let bad = if i == 0 { 0 } else { MAX_INT };
+                test.expect(is_err(await_rust(directory_tree.next(cursor, bad))), "rejected limit changed cursor");
+            }
+            let batch = await_rust(directory_tree.next(cursor, size))?;
+            test.expect(batch.skipped == 0 && list_len(batch.entries) <= size, "batch size");
+            for item in batch.entries {
+                test.expect(!map_contains(actual, item.path), "repeated entry");
+                put(actual, item.path, (item.depth, item.kind));
+            }
+            if batch.finished { done = true; break; }
+        }
+        test.expect(done, "traversal did not terminate");
+        test.equal(actual, expected);
+        let after = await_rust(directory_tree.next(cursor, 1))?;
+        test.expect(after.finished && list_len(after.entries) == 0, "entry after EOF");
+        ok(())
+    })
+}

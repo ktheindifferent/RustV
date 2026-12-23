@@ -1,0 +1,285 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RustV owns the report, run queue and validation. This file handles browser
+// interactions for both the live server and the self-contained HTML export.
+document.addEventListener('DOMContentLoaded', () => {
+  'use strict';
+  const $ = selector => document.querySelector(selector);
+  const all = selector => Array.from(document.querySelectorAll(selector));
+  const live = !$('#snapshot');
+  const selected = new Set();
+  let rows = [], active, group = 'all', generation, timer, fade;
+  let busy = live, submitting = false, key, viewId = 0;
+
+  function mode(label) {
+    $('#mode').lastChild.textContent = label;
+  }
+  function warn(message) {
+    $('#alert').textContent = message;
+    $('#alert').hidden = !message;
+  }
+  function toast(message) {
+    clearTimeout(fade);
+    $('#toast').textContent = message;
+    $('#toast').hidden = false;
+    fade = setTimeout(() => { $('#toast').hidden = true; }, 3200);
+  }
+  async function copy(command) {
+    try {
+      await navigator.clipboard.writeText(command);
+    } catch {
+      const field = document.createElement('textarea');
+      field.value = command;
+      document.body.append(field);
+      field.select();
+      const copied = document.execCommand('copy');
+      field.remove();
+      if (!copied) {
+        warn(command);
+        return;
+      }
+    }
+    toast('Command copied');
+  }
+  const failures = () => rows.filter(r => r.state === 'failed').map(r => r.name);
+  function controls() {
+    const disabled = busy || submitting || !rows.length;
+    $('#failed').disabled = disabled || !failures().length;
+    $('#start').disabled = disabled;
+    $('#start span').textContent = selected.size ? 'Run selected (' + selected.size + ')' : 'Run all';
+    for (const button of all('#detail .launch, #detail .replay')) button.disabled = disabled;
+  }
+  function selection() {
+    const visible = rows.filter(r => !r.row.hidden);
+    const checked = visible.filter(r => selected.has(r.name)).length;
+    for (const r of rows) r.box.checked = selected.has(r.name);
+    $('#select-all').checked = checked > 0 && checked === visible.length;
+    $('#select-all').indeterminate = checked > 0 && checked < visible.length;
+    $('#select-all').disabled = !visible.length;
+    $('#deselect').hidden = !selected.size;
+    $('#visible').textContent = visible.length + ' of ' + rows.length + ' suites' +
+      (selected.size ? ' · ' + selected.size + ' selected' : '');
+    controls();
+  }
+  function inspect(item, clicked = false) {
+    for (const r of rows) {
+      r.panel.hidden = item !== r;
+      r.row.classList.toggle('current', item === r);
+      r.row.querySelector('.name').setAttribute('aria-expanded', String(item === r));
+    }
+    $('#no-detail').hidden = Boolean(item);
+    $('#detail').scrollTop = 0;
+    active = item?.name;
+    if (!item) return;
+    if (clicked && matchMedia('(max-width: 840px)').matches) {
+      $('#detail').scrollIntoView({block: 'start'});
+    } else if (!clicked) {
+      const table = $('.scroll');
+      const offset = item.row.getBoundingClientRect().top - table.getBoundingClientRect().top;
+      if (offset < 40 || offset + item.row.offsetHeight > table.clientHeight) table.scrollTop += offset - 40;
+    }
+  }
+  function filter(next = group) {
+    if (!$('#snapshot')) return;
+    group = next;
+    for (const button of all('[data-group]')) button.setAttribute('aria-pressed', String(button.dataset.group === group));
+    const term = $('#search-box').value.trim().toLowerCase();
+    const status = $('#status').value;
+    for (const r of rows) {
+      r.row.hidden = (group !== 'all' && group !== r.area) || (status !== 'all' && status !== r.state) ||
+        !r.search.includes(term);
+    }
+    const shown = rows.filter(r => !r.row.hidden);
+    $('#suite-count').textContent = shown.length;
+    $('#empty').hidden = shown.length > 0;
+    $('.scroll').scrollTop = 0;
+    inspect(shown.find(r => r.name === active) || shown.find(r => r.state === 'failed') ||
+            shown.find(r => r.state === 'passed') || shown[0]);
+    selection();
+  }
+  function mount(fresh) {
+    if (fresh) active = undefined;
+    $('#version').textContent = $('#snapshot').dataset.version;
+    const stamp = $('time');
+    if (stamp && Number.isFinite(Date.parse(stamp.dateTime))) {
+      stamp.textContent = new Date(stamp.dateTime).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'});
+    }
+    rows = all('tbody tr').map(row => {
+      const panel = $('#detail-' + row.dataset.i);
+      row.querySelector('.name').setAttribute('aria-controls', panel.id);
+      const terms = Array.from(panel.querySelectorAll('code'), code => code.textContent);
+      return {...row.dataset, row, panel, box: row.querySelector('input'),
+              search: [row.dataset.name, ...terms].join(' ').toLowerCase()};
+    });
+    if (!live) {
+      for (const button of all('.replay')) button.lastChild.textContent = 'Copy replay ' + button.dataset.trial;
+    }
+    filter();
+  }
+
+  function settings(show) {
+    $('#settings-panel').hidden = !show;
+    $('#configure').setAttribute('aria-expanded', String(show));
+  }
+  function check(plan) {
+    const unsigned = value => /^[0-9]{1,20}$/.test(value) && BigInt(value) <= 18446744073709551615n;
+    if (!unsigned(plan.seed) || (plan.replay !== null && !unsigned(plan.replay))) {
+      throw new Error('Seed and replay input must be unsigned 64-bit integers.');
+    }
+    if (!Number.isInteger(plan.trials) || plan.trials < 1 || plan.trials > 100000 ||
+        ![0, 1, 2].includes(plan.stage) ||
+        plan.suites.some(name => !/^(stdlib|compiler|language)\.[a-z][a-z0-9_]*$/.test(name))) {
+      throw new Error('Invalid settings for the selected suites.');
+    }
+    return plan;
+  }
+  function configuration(suites) {
+    const plan = {suites, seed: $('#seed').value, stage: Number($('#stage').value),
+      trials: Number($('#trials').value), replay: $('#input').value || null, measure: $('#measure').checked};
+    if (plan.trials > 10000 || plan.trials < 1 || !Number.isInteger(plan.trials)) {
+      throw new Error('Choose 1 to 10,000 generated trials.');
+    }
+    return check(plan);
+  }
+  function recorded(trial) {
+    const data = $('#snapshot').dataset;
+    return check({suites: [active], seed: data.seed, stage: Number(data.stage),
+      trials: Number(data.trials), replay: trial ?? (data.replay || null), measure: data.measure === 'true'});
+  }
+  function reproduce(plan) {
+    return copy(['python3 tools/contracts.py', ...plan.suites, '--stage', plan.stage, '--seed', plan.seed,
+      ...(plan.measure ? ['--measure-stdlib'] : []),
+      ...(plan.replay === null ? ['--cases', plan.trials] : ['--replay', plan.replay])].join(' '));
+  }
+
+  async function request(endpoint, plan) {
+    const headers = {'X-RustV-Session': key};
+    const init = {headers, cache: 'no-store', redirect: 'error'};
+    if (plan) {
+      init.method = 'POST';
+      headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(plan);
+    }
+    const response = await fetch(endpoint, init);
+    if (!response.ok) throw new Error(await response.text());
+    return response;
+  }
+  async function view(index, fresh = false) {
+    const id = ++viewId;
+    const html = await (await request('/view?' + index)).text();
+    if (id !== viewId) return;
+    $('#report').innerHTML = html;
+    mount(fresh);
+  }
+  async function poll() {
+    clearTimeout(timer);
+    try {
+      const pulse = await (await request('/state')).json();
+      busy = pulse.running;
+      mode('Local runner');
+      $('#progress').hidden = !busy;
+      $('#completion').max = pulse.total;
+      $('#completion').value = pulse.completed;
+      $('#running').textContent = 'Running · ' + pulse.completed + ' of ' + pulse.total +
+        ' suites complete' + (pulse.last ? ' · ' + pulse.last : '');
+      if (generation !== pulse.generation) {
+        await view(0, true);
+        generation = pulse.generation;
+        warn(pulse.error);
+      }
+    } catch (error) {
+      busy = true;
+      mode('Disconnected');
+      $('#progress').hidden = true;
+      warn(error.message);
+      generation = undefined;
+    }
+    controls();
+    timer = setTimeout(poll, busy && generation !== undefined ? 800 : 4000);
+  }
+  async function run(suites, replay) {
+    if (busy || submitting || !live) return;
+    try {
+      submitting = true;
+      controls();
+      const plan = replay === undefined ? configuration(suites) : recorded(replay);
+      if (replay !== undefined) plan.trials = 1;
+      warn('');
+      await request('/run', plan);
+      busy = true;
+      settings(false);
+      await poll();
+      if (!$('#progress').hidden) $('#progress').scrollIntoView({block: 'nearest'});
+    } catch (error) {
+      if (replay === undefined) settings(true);
+      warn(error.message);
+    } finally {
+      submitting = false;
+      controls();
+    }
+  }
+
+  $('#guide').onclick = () => $('#help').showModal();
+  $('#configure').onclick = () => settings($('#settings-panel').hidden);
+  $('#open-live').onclick = () => copy('make test-lab');
+  $('#start').onclick = () => run(Array.from(selected));
+  $('#failed').onclick = () => run(failures());
+  $('#search-box').oninput = () => filter();
+  $('#status').onchange = () => filter();
+  for (const button of all('[data-group]')) button.onclick = () => filter(button.dataset.group);
+  $('#report').addEventListener('change', event => {
+    const field = event.target;
+    if (field.id === 'history') {
+      view(field.value, true).catch(error => warn(error.message));
+      return;
+    }
+    if (field.type !== 'checkbox') return;
+    for (const r of rows) {
+      if (r.box === field || (field.id === 'select-all' && !r.row.hidden)) {
+        if (field.checked) selected.add(r.name);
+        else selected.delete(r.name);
+      }
+    }
+    selection();
+  });
+  $('#report').addEventListener('click', event => {
+    const target = event.target;
+    const row = target.closest('tbody tr');
+    if (row && !target.closest('input')) inspect(rows[Number(row.dataset.i)], true);
+    if (target.closest('#clear')) {
+      $('#search-box').value = '';
+      $('#status').value = 'all';
+      filter('all');
+    }
+    if (target.closest('#deselect')) {
+      selected.clear();
+      selection();
+    }
+    if (target.closest('.launch')) run([active]);
+    const replay = target.closest('.replay');
+    try {
+      if (target.closest('.copy')) reproduce(recorded());
+      if (replay && live) run([active], replay.dataset.trial);
+      if (replay && !live) reproduce(recorded(replay.dataset.trial));
+    } catch (error) {
+      warn(error.message);
+    }
+  });
+  if (live) {
+    controls();
+    key = location.hash.slice(1);
+    try {
+      if (key) sessionStorage.setItem('rustv.session', key);
+      else key = sessionStorage.getItem('rustv.session');
+    } catch { /* Session storage may be disabled. */ }
+    if (location.hash) history.replaceState(null, '', location.pathname);
+    if (/^[0-9a-f]{64}$/.test(key)) poll();
+    else {
+      mode('Disconnected');
+      warn('Open the full session link from your terminal.');
+    }
+  } else {
+    document.body.classList.add('offline');
+    mode('Saved report');
+    mount(true);
+  }
+});

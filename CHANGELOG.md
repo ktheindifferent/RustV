@@ -18,7 +18,7 @@
 
 - [Tensors](docs/api/tensor.md) support broadcasting, batched products, image filters and causal attention. [Dense networks](docs/api/neural.md) can learn from batches, report gradients, save a predictor or resume Adam from a checkpoint. The [shape classifier](examples/shape_classifier.rv) trains and evaluates a small model without a download.
 
-- The [RustV contract suite](docs/contract-tests.md) exercises the core language and calls every tracked public RustV standard library function and RustV compiler function. Boundary cases and repeatable generated trials cover invalid input, output limits and behavior against reference models. The offline manual explains how to check for missing calls, review compiler line and branch coverage and replay a failing input.
+- The [RustV contract suite](docs/contract-tests.md) exercises the core language and calls every tracked public RustV standard library function and RustV compiler function. Boundary cases and repeatable generated trials cover invalid input, output limits and behavior against reference models. Run `make check-contracts` for an offline report or `make test-lab` to select tests, review failures and replay individual inputs in a browser. The runner reports compiler line and branch coverage and can measure RustV function entries in an isolated native SDK with `--measure-stdlib`.
 
 - [URL path segments](docs/api/url.md#work-with-one-path-segment) can be encoded and decoded in embedded modules, compiled WebAssembly and the playground. All targets share the RustV implementation. The native SDK also checks continuation paths and credentials in RustV after resolving the target.
 
@@ -174,6 +174,8 @@
 - The RustV type checker returns an unknown type for an out-of-range callback input even at the largest integer index. This matches the bootstrap checker and avoids an overflow when excluding the result slot.
 
 - Both compilers now skip list and value transfer optimizations when given incomplete token streams or stale positions. These checks prevent out-of-bounds reads and index arithmetic overflow in the lookahead.
+
+- A filesystem glob with an internal root prefix longer than the pattern now produces an empty result. This prevents a stale starting position from returning the root as a match.
 
 - The optional [HTTP client](docs/portable-sdk.md#add-the-http-client) shares the SDK's runtime on macOS. This fixes a panic on the first download in development kits with ZIP support.
 

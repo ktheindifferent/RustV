@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json;
+use std fs;
+use std process;
+use std text;
+
+// The protocol is shared with tools/contracts.py. Large integers arrive as
+// decimal strings so browser clients cannot round seeds and replay inputs.
+json struct Check(bool passed, option<text> trial, text detail);
+json sparse struct Suite(text name, text source, list<text> cases, list<text> calls,
+                         option<bool> passed, option<text> error, option<map<text, Check>> results);
+json struct Coverage(int lines, int hit, int branches, int taken, list<text> missed);
+json sparse struct Library(int public, int executed, int helpers, int observed, list<text> missing,
+                           list<text> untouched, option<list<text>> source_only);
+json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<text> missing,
+                          int stage, text seed, int trials, option<text> replay,
+                          option<Coverage> coverage, option<f64> seconds,
+                          option<text> version, option<text> started, option<Library> library);
+json strict struct Plan(list<text> suites, int stage, text seed, int trials, option<text> replay, bool measure);
+
+fn read_report(path file) -> result<Report> {
+    let report = json.decode::<Report>(fs.read_text_bounded(file, 8388608)?)?;
+    if report.stage > 2 || report.trials == 0 || report.trials > 100000 || !decimal(report.seed) {
+        return err("Invalid run settings.");
+    }
+    if let some(value) = report.replay {
+        if !decimal(value) { return err("Invalid replay input."); }
+    }
+    if let some(cov) = report.coverage {
+        // A saved report can come from another checkout. Validate before
+        // subtracting unexecuted lines or computing integer percentages.
+        if cov.hit > cov.lines || cov.taken > cov.branches ||
+           cov.lines > 1000000000 || cov.branches > 1000000000 {
+            return err("Invalid compiler coverage.");
+        }
+    }
+    if let some(lib) = report.library {
+        if lib.public != report.stdlib || lib.public > 1000000000 || lib.executed > lib.public ||
+           lib.observed > lib.helpers || lib.public - lib.executed != list_len(lib.missing) ||
+           lib.helpers - lib.observed != list_len(lib.untouched) ||
+           list_len(option_unwrap_or(lib.source_only,list<text>())) > lib.observed {
+            return err("Invalid library coverage.");
+        }
+    }
+    if is_none(report.seconds) || list_len(report.suites) == 0 { return err("Incomplete test report."); }
+    let mut seen = set<text>();
+    for suite in report.suites {
+        if !set_insert(seen,suite.name) || is_none(suite.passed) ||
+           list_len(suite.cases) == 0 || (suite.passed == some(true) && passed_cases(suite) != list_len(suite.cases)) {
+            return err("Inconsistent suite results.");
+        }
+    }
+    ok(report)
+}
+
+fn inventory() -> result<Report> {
+    let run = process.capture_command(path("python3"), ["tools/contracts.py","--list","--json"])?;
+    if !run.success { return err("Could not load the contract catalog. " + run.stderr); }
+    json.decode::<Report>(run.stdout)
+}
+
+fn decimal(text number) -> bool {
+    if number == "" || text.byte_len(number) > 20 { return false; }
+    for c in text.codepoints(number) { if c < 48 || c > 57 { return false; } }
+    is_ok(parse_int(number))
+}
+
+fn validate(Plan plan, Report catalog) -> result<unit> {
+    if plan.stage > 2 || plan.trials == 0 || plan.trials > 10000 {
+        return err("Choose stage 0, 1 or 2 and 1 to 10,000 generated inputs.");
+    }
+    if !decimal(plan.seed) { return err("Use an unsigned 64-bit seed."); }
+    if let some(input) = plan.replay {
+        if !decimal(input) { return err("Use an unsigned 64-bit replay input."); }
+    }
+    if list_len(plan.suites) > list_len(catalog.suites) { return err("Too many suites."); }
+    let names = set[for s in catalog.suites { s.name }];
+    let mut seen = set<text>();
+    for name in plan.suites {
+        if !set_contains(names,name) || !set_insert(seen,name) {
+            return err("Select each available suite at most once.");
+        }
+    }
+    ok(())
+}
+
+fn command(Plan plan, path file) -> list<path> {
+    let mut argv = [path("tools/contracts.py"), path("--report"), file, path("--stage"), path(int_text(plan.stage)),
+                    path("--seed"), path(plan.seed), path("--cases"), path(int_text(plan.trials)),
+                    path("--timeout"), path("420")];
+    if let some(input) = plan.replay { push(argv,path("--replay")); push(argv,path(input)); }
+    if plan.measure { push(argv,path("--measure-stdlib")); }
+    for name in plan.suites { push(argv,path(name)); }
+    argv
+}
+
+fn case_total(Report report) -> int {
+    let mut count = 0;
+    for s in report.suites { count += list_len(s.cases); }
+    count
+}
+
+fn passed_cases(Suite suite) -> int {
+    let some(results) = suite.results else { return 0; };
+    let mut count = 0;
+    for name in suite.cases {
+        if let some(check) = map_get(results,name) { if check.passed { count += 1; } }
+    }
+    count
+}
+
+fn state_of(Suite suite) -> text {
+    if let some(passed) = suite.passed { if passed { return "passed"; } return "failed"; }
+    "ready"
+}

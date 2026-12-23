@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math as m;
+use std test;
+
+fn test_math_integer_bounds() -> result<unit> {
+    test.equal(m.hypot_int(MAX_INT,MAX_INT),none());
+    test.equal(m.hypot_int(MAX_INT,1),some(MAX_INT));
+    test.equal(m.mul_div(MAX_INT,MAX_INT,MAX_INT-1),none());
+    test.equal(m.mul_div(1,0,0),none());
+    test.equal(m.floor_multiple_i64(-9223372036854775808i64,3i64),none());
+    test.equal(m.floor_multiple_i64(-9i64,4i64),some(-12i64));
+    test.equal(m.floor_multiple_i64(3i64,-2i64),none());
+    test.equal(m.magnitude(-9223372036854775808i64),1 << 63);
+    test.equal(m.swap_bytes16(0x1122),0x2211);
+    test.equal(m.swap_bytes32(0x11223344),0x44332211);
+    trials(|n| {
+        let root = m.isqrt(n);
+        // Avoid squaring a root outside the range we are checking.
+        test.expect(root <= 0xffffffff && (root == 0 || root <= n/root), "root too large");
+        test.expect(root+1 > n/(root+1), "root too small");
+        test.equal(m.mul_div(n,MAX_INT,MAX_INT),some(n));
+        let a = n & 0x7fffffff;
+        let b = draw(n,1) & 0x7fffffff;
+        let d = (draw(n,2) & 0xffffffff) + 1;
+        test.equal(m.mul_div(a,b,d),some(a*b/d));
+        test.equal(m.hypot_int(a,b),some(m.isqrt(a*a+b*b)));
+        let k = n / 5;
+        test.equal(m.hypot_int(3*k,4*k),some(5*k));
+        test.equal(m.swap_bytes16(m.swap_bytes16(n)),n & 0xffff);
+        test.equal(m.swap_bytes32(m.swap_bytes32(n)),n & 0xffffffff);
+        let signed = m.i64_from_bits(n);
+        let magnitude = if n >> 63 == 0 { n } else { MAX_INT - n + 1 };
+        test.equal(m.magnitude(signed), magnitude);
+        let step = option_ok_or(to_i64(d),"step")?;
+        let rounded = m.floor_multiple_i64(signed,step);
+        if let some(lo) = rounded {
+            test.expect(lo <= signed && signed-lo < step && lo % step == 0i64, "not a floor multiple");
+        } else { test.expect(signed < -9223372036854775808i64 + step, "representable floor"); }
+        ok(())
+    })
+}
+
+fn test_math_float_classes() -> result<unit> {
+    test.expect(m.total_less(-0.0,0.0) && m.total_less64(-0f64,0f64), "signed zero order");
+    test.equal(m.signum(-0.0),-1.0);
+    test.equal(m.signum(0.0),1.0);
+    for value in [-1f64,18446744073709551616f64,m.from_bits64(0x7ff0000000000000),
+                  m.from_bits64(0x7ff8000000000000)] {
+        test.expect(is_none(m.integer(value)) && is_none(m.floor_int(value)) && is_none(m.truncate_u64(value)),
+                    "unrepresentable integer");
+    }
+    test.equal(m.integer(5.5f64),none());
+    test.equal(m.truncate_u64(5.5f64),some(5));
+    test.equal(m.floor_int(5.5f64),some(5));
+    test.equal(m.bits(m.pi()),0x40490fdb);
+    test.equal(m.bits64(m.pi64()),0x400921fb54442d18);
+    test.close(m.degrees(m.pi()),180.0,0.0001);
+    test.close64(m.degrees64(m.pi64()),180f64,1e-12f64);
+    test.close(m.radians(180.0),m.pi(),0.000001);
+    test.close64(m.radians64(180f64),m.pi64(),1e-14f64);
+    trials(|n| {
+        let f = m.from_bits(n & 0xffffffff);
+        let g = m.from_bits64(n);
+        let short = n & 0x7fffffff;
+        let long = n & 0x7fffffffffffffff;
+        test.equal(m.bits(m.abs(f)),short);
+        test.equal(m.bits64(m.abs64(g)),long);
+        test.equal(m.is_nan(f),f != f);
+        test.equal(m.is_nan64(g),g != g);
+        test.equal(m.is_infinite(f),short == 0x7f800000);
+        test.equal(m.is_infinite64(g),long == 0x7ff0000000000000);
+        test.equal(m.finite(f),short < 0x7f800000);
+        test.equal(m.finite64(g),long < 0x7ff0000000000000);
+        if m.is_nan(f) { test.expect(m.is_nan(m.signum(f)), "NaN sign"); }
+        else { test.equal(m.signum(f),if n & 0x80000000 != 0 { -1.0 } else { 1.0 }); }
+        test.expect(!m.total_less(f,f) && !m.total_less64(g,g), "irreflexive order");
+        let small = n & 0xffffffff;
+        test.equal(m.integer(m.real(small)),some(small));
+        ok(())
+    })
+}
+
+fn test_math_short_floats() -> result<unit> {
+    test.equal(m.half_bits(1.0), 0x3c00);
+    test.equal(m.bfloat_bits(1.0), 0x3f80);
+    test.equal(m.half_bits(m.from_bits(0x3f801000)),0x3c00);
+    test.equal(m.half_bits(m.from_bits(0x3f803000)),0x3c02);
+    test.equal(m.bfloat_bits(m.from_bits(0x3f808000)),0x3f80);
+    test.equal(m.bfloat_bits(m.from_bits(0x3f818000)),0x3f82);
+    for bits in 0..65536 {
+        let half = m.from_half_bits(bits);
+        let bfloat = m.from_bfloat_bits(bits);
+        let sign = bits & 0x8000;
+        let payload = bits & 0x7fff;
+        if payload > 0x7c00 {
+            test.expect(m.is_nan(half), "half NaN");
+            test.equal(m.half_bits(half),sign | 0x7e00);
+        } else {
+            test.equal(m.half_bits(half),bits);
+        }
+        if payload > 0x7f80 {
+            test.expect(m.is_nan(bfloat), "bfloat NaN");
+            test.equal(m.bfloat_bits(bfloat),sign | 0x7fc0);
+        } else {
+            test.equal(m.bits(bfloat),bits << 16);
+            test.equal(m.bfloat_bits(bfloat),bits);
+        }
+    }
+    trials(|n| {
+        let f = m.from_bits(n & 0xffffffff);
+        test.expect(m.half_bits(f) <= 65535 && m.bfloat_bits(f) <= 65535, "16-bit encoding width");
+        test.equal(m.bits(m.from_half_bits(n)),m.bits(m.from_half_bits(n & 65535)));
+        test.equal(m.bits(m.from_bfloat_bits(n)),m.bits(m.from_bfloat_bits(n & 65535)));
+        ok(())
+    })
+}

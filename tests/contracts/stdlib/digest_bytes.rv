@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std encoding;
+use std bytes;
+use std test;
+
+// Cache receipts store the binary form. Compare its byte order with the
+// documented hex value and the public streaming API at block boundaries.
+fn test_digest_receipt_encoding() -> result<unit> {
+    let raw = hex"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    let abc = _sha256_feed(_sha256_start(),3,|i| byte_at(b"abc",i));
+    let receipt = _sha256_bytes(abc);
+    for i in 0..32 { test.equal(to_int(receipt[i]),some(byte_at(raw,i))); }
+    trials(|n| {
+        let size = [0,1,55,56,63,64,65,127,128,129][n%10];
+        let split = draw(n,0) % (size+1);
+        let data = sample_bytes(n,size);
+        let first = _sha256_feed(_sha256_start(),split,|i| byte_at(data,i));
+        let final = _sha256_feed(first,size-split,|i| byte_at(data,i+split));
+        let expected = encoding.unhex(encoding.sha256(data))?;
+        let got = _sha256_bytes(final);
+        test.equal(bytes.len(expected),32);
+        for i in 0..32 { test.equal(to_int(got[i]),some(byte_at(expected,i))); }
+        ok(())
+    })
+}
