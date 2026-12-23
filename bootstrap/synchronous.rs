@@ -480,7 +480,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         ));
         // Keep the inner docs of the host helpers inside their own module.
         if name == "error" {
-            code.push_str("mod host {\nuse super::*;\n");
+            code.push_str("mod host {\nuse super::*;\ntype NativeCause = ();\n");
             code.push_str(types);
             code.push_str("\n}\npub use self::host::{here, trace, Error};\n");
             code.push_str("pub type Location = rv_Location;\n");

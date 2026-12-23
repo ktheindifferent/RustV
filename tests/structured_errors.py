@@ -38,6 +38,9 @@ fn typo() -> text { error.here().sourc }
                               env=dict(os.environ, PATH=""), capture_output=True, text=True)
         assert proc.returncode == 1 and "error.Error" in proc.stderr, proc
         assert "expected `bool`, found `int`" in proc.stderr and "did you mean `source`?" in proc.stderr, proc.stderr
+        subprocess.run([driver, "emit-sync", ROOT / "tests/structured_errors.rv", "-o", emitted], check=True)
+        code = emitted.read_text(encoding="utf-8")
+        assert "std::io::Error" not in code and "struct Error(" in code
         for inputs in [(helper, main), (main, helper)]:
             subprocess.run([driver, "emit-module", *inputs, "-o", emitted], check=True)
             code = emitted.read_text(encoding="utf-8")

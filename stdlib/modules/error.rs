@@ -12,6 +12,10 @@ mod rustv_modules {
 mod host {
     use super::rustv::*;
     include!("error_host.rs");
+    #[cfg(not(target_family = "wasm"))]
+    include!("error_io.rs");
+    #[cfg(target_family = "wasm")]
+    type NativeCause = ();
 }
 include!(concat!(env!("RUSTV_CORE_DIR"), "/error.rs"));
 pub use host::{here, trace, Error};
