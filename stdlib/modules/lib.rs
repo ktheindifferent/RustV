@@ -52,6 +52,8 @@ pub mod uuid;
 #[path = "math_values.rs"]
 pub mod math;
 pub mod matrix;
+pub mod fat;
+pub mod disk;
 pub mod buffer;
 pub mod elf;
 pub mod pe;

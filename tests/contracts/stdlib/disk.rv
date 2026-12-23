@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std buffer as b;
+use std bytes as buf;
+use std disk;
+use std encoding;
+use std hash;
+use std text;
+
+const DISK_ID = "1324b1c8-aca1-445f-9039-d63a4c29c28a";
+const DISK_BOOT = "e0778eb8-71cf-4d5b-8cc8-182d1d3a66bf";
+const DISK_DATA = "748217c2-37be-4ef9-a08b-caccdf4ada73";
+
+fn disk_boot() -> disk.Partition {
+    disk.Partition(1, disk.efi_type(), DISK_BOOT, "Boot", 48, 8, 0)
+}
+
+fn disk_data() -> disk.Partition {
+    disk.Partition(7, "0fc63daf-8483-4772-8e79-3d69d8477de4", DISK_DATA, "Image Ω🌐", 56, 30, 1 << 60)
+}
+
+fn disk_example(int block) -> result<bytes> {
+    disk.build(block, 128, DISK_ID, [
+        disk.Volume(disk_data(), b"second"), disk.Volume(disk_boot(), b"first")
+    ])
+}
+
+fn test_disk_gpt_dimensions() -> result<unit> {
+    let raw = hex"28732ac11ff8d211ba4b00a0c93ec93b";
+    if disk.decode_guid(raw)? != disk.efi_type() || disk.encode_guid(text.upper(disk.efi_type()))? != raw ||
+        is_ok(disk.decode_guid(raw[1..])) || is_ok(disk.encode_guid(text_replace(DISK_ID, "-", ""))) ||
+        is_ok(disk.encode_guid("00000000-0000-0000-0000-00000000000q")) { return err("GUID order"); }
+    for block in [512, 1024, 2048, 4096] {
+        let bytes_in = disk_example(block)?;
+        let img = disk.parse(bytes_in, block)?;
+        let h = disk.header(img);
+        let legacy = disk.mbr(bytes_in, block)?;
+        if h.id != DISK_ID || h.sectors != 128 || h.sector_size != block ||
+            !h.primary || !h.backup || !h.protective || h.first != 2 + 16384 / block ||
+            h.last != 126 - 16384 / block || list_len(legacy) != 1 || legacy[0].slot != 1 ||
+            legacy[0].kind != 238 || legacy[0].start != 1 || legacy[0].sectors != 127 || legacy[0].active ||
+            disk.partitions(img) != [disk_boot(), disk_data()] { return err("GPT layout"); }
+        let content = disk.content(img, 1)?;
+        if buf.len(content) != block * 8 || content[..5] != b"first" || content[5] != 0 ||
+            disk.content(img, 7)?[..6] != b"second" || is_ok(disk.content(img, 2)) ||
+            content != disk.sectors(bytes_in, block, 48, 8)? ||
+            disk.sectors(bytes_in, block, 128, 0)? != b"" ||
+            is_ok(disk.sectors(bytes_in, block, 128, ~0)) ||
+            is_ok(disk.sectors(bytes_in, block, ~0, 0)) { return err("sector read"); }
+        let array_at = block * 2;
+        let primary = bytes_in[block..block + 92];
+        let crc = hash.crc32(b.patch(primary, [b.uint(16, 0, 4, true)?])?);
+        if encoding.read_uint_le(primary, 16, 4) != some(crc) ||
+            encoding.read_uint_le(primary, 88, 4) != some(hash.crc32(bytes_in[array_at..array_at + 16384])) {
+            return err("independent header or table CRC");
+        }
+    }
+    let esp = b.fill(8192, 129)?;
+    let built = disk.parse(disk.efi_disk(esp, DISK_ID, DISK_BOOT)?, 512)?;
+    if disk.partitions(built)[0].start != 2048 || disk.content(built, 1)? != esp {
+        return err("ESP alignment");
+    }
+    ok(())
+}
+
+fn test_disk_recovery() -> result<unit> {
+    let disk_in = disk_example(512)?;
+    for bad in [512, 512 + 16, 512 + 32, 1024, 4095] {
+        let mut data = disk_in;
+        data[bad] = data[bad] ^ 1;
+        let info = disk.header(disk.parse(data, 512)?);
+        if info.primary || !info.backup { return err("backup recovery"); }
+        data[127 * 512 + 16] = data[127 * 512 + 16] ^ 1;
+        if is_ok(disk.parse(data, 512)) { return err("both copies invalid"); }
+    }
+    let spare = b.patch(disk_in, [b.uint(95 * 512, 0, 4, true)?])?;
+    let h = disk.header(disk.parse(spare, 512)?);
+    if !h.primary || h.backup { return err("bad backup not reported"); }
+    let no_mbr = b.patch(disk_in, [b.uint(510, 0, 2, true)?])?;
+    if disk.header(disk.parse(no_mbr, 512)?).protective || is_ok(disk.mbr(no_mbr, 512)) {
+        return err("invalid protective entry");
+    }
+    let second = disk.build(512, 128, DISK_ID, [disk.Volume(disk_boot(), b"first")])?;
+    let mixed = b.patch(disk_in, [b.Patch(95 * 512, second[95 * 512..])])?;
+    if is_ok(disk.parse(mixed, 512)) { return err("conflicting valid GPTs"); }
+    ok(())
+}
+
+fn test_disk_reject_malformed() -> result<unit> {
+    let fs = disk_example(512)?;
+    for block in [0, 256, 513, 1023, 8192, ~0] {
+        if is_ok(disk.parse(fs, block)) || is_ok(disk_example(block)) { return err("block size"); }
+    }
+    let part = disk_boot();
+    for (slot, start, count) in [(0, 48, 1), (129, 48, 1), (1, 2, 1), (1, 48, 0),
+        (1, ~0, 1), (1, 48, ~0), (1, 94, 2)] {
+        let bad = disk.Partition(slot, part.kind, part.id, part.name, start, count, 0);
+        if is_ok(disk.build(512, 128, DISK_ID, [disk.Volume(bad, b"")])) { return err("invalid extent"); }
+    }
+    for flag in 0..6 {
+        let mut bad = disk_data();
+        if flag == 0 { bad.slot = 1; }
+        if flag == 1 { bad.start = 55; }
+        if flag == 2 { bad.id = text.upper(part.id); }
+        if flag == 3 { bad.id = "00000000-0000-0000-0000-000000000000"; }
+        if flag == 4 { bad.name = "Name\0part"; }
+        if flag == 5 { bad.name = "01234567890123456789012345678901234🌐"; }
+        if is_ok(disk.build(512, 128, DISK_ID, [disk.Volume(part, b""), disk.Volume(bad, b"")])) {
+            return err("invalid name, range or identifier");
+        }
+    }
+    if is_ok(disk.build(512, ~0, DISK_ID, [])) || is_ok(disk.build(512, 67, DISK_ID, [])) ||
+        is_ok(disk.build(512, 128, DISK_ID, [disk.Volume(part, fs)])) ||
+        is_ok(disk.parse(fs[1..], 512)) { return err("invalid image size"); }
+    ok(())
+}
+
+// Keep the checksums valid after tampering. Geometry, Unicode and
+// uniqueness checks must still fail when the backup is unavailable.
+fn disk_changed(bytes raw, b.Patch change) -> result<bytes> {
+    let a = b.patch(raw, [change, b.uint(127 * 512, 0, 8, true)?])?;
+    let crc = hash.crc32(a[1024..17408]);
+    let m = b.patch(a, [b.uint(528, 0, 4, true)?, b.uint(600, crc, 4, true)?])?;
+    b.patch(m, [b.uint(528, hash.crc32(m[512..604]), 4, true)?])
+}
+
+fn test_disk_gpt_metadata_with_valid_checksums() -> result<unit> {
+    let raw = disk_example(512)?;
+    let second = 1024 + 6 * 128;
+    for patch in [b.uint(512 + 20, 1, 4, true)?, b.uint(512 + 24, 2, 8, true)?,
+        b.uint(512 + 32, ~0, 8, true)?, b.uint(512 + 40, 33, 8, true)?,
+        b.uint(512 + 48, 95, 8, true)?, b.uint(512 + 72, ~0, 8, true)?,
+        b.uint(512 + 80, 0xffffffff, 4, true)?, b.uint(512 + 84, 192, 4, true)?,
+        b.uint(1024 + 32, 56, 8, true)?, b.uint(1024 + 40, ~0, 8, true)?,
+        b.uint(second + 56, 0xdc00, 2, true)?, b.uint(second + 32, 55, 8, true)?,
+        b.Patch(second + 16, disk.encode_guid(DISK_BOOT)?)] {
+        if is_ok(disk.parse(disk_changed(raw, patch)?, 512)) {
+            return err(f"accepted invalid GPT field at {patch.offset}");
+        }
+    }
+    ok(())
+}
+
+fn test_disk_legacy_mbr() -> result<unit> {
+    let m = b.build(8192, 0, [
+        b.Patch(446, hex"800000000c0000000100000005000000"),
+        b.Patch(478, hex"0000000083000000060000000a000000"),
+        b.Patch(510, hex"55aa")
+    ])?;
+    let parts = disk.mbr(m, 512)?;
+    if list_len(parts) != 2 || parts[0].slot != 1 || parts[0].kind != 12 || !parts[0].active ||
+        parts[0].start != 1 || parts[0].sectors != 5 || parts[1].slot != 3 || parts[1].kind != 131 ||
+        parts[1].active || parts[1].start != 6 || parts[1].sectors != 10 {
+        return err("legacy entries");
+    }
+    for bad in [b.uint(446, 1, 1, true)?, b.uint(454, 0, 4, true)?,
+        b.uint(486, 5, 4, true)?, b.uint(490, 11, 4, true)?] {
+        if is_ok(disk.mbr(b.patch(m, [bad])?, 512)) { return err("invalid MBR extent"); }
+    }
+    ok(())
+}

@@ -15,6 +15,8 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`html`](api/html.md) | Combine escaped text, structured elements, local links and forms into an HTML page. |
 | [`arduino`](api/arduino.md) | Create AVR firmware, check pin capabilities and choose UART settings. |
 | [`firmware`](api/firmware.md) | Sparse byte images, differential flash pages, Intel HEX and UF2 files. |
+| [`disk`](api/disk.md) | Check both GPT copies, read MBR entries and put a filesystem on an EFI system disk. |
+| [`fat`](api/fat.md) | Create FAT12, FAT16 and FAT32 volumes, read long names and check cluster ownership. |
 | [`elf`](api/elf.md) | Inspect objects and archives, produce ELF64 and check static load plans. |
 | [`pe`](api/pe.md) | Map PE addresses and build relocatable x64 EFI applications. |
 | [`uefi`](api/uefi.md) | Link x86-64 objects and prepare a framebuffer, memory map and workspace for a RustV kernel. |

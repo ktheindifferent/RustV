@@ -3,11 +3,14 @@
 // Never install or boot the resulting file as part of compilation.
 use std bytes as buf;
 use std cli;
+use std disk;
+use std fat;
 use std fs;
 use std io;
 use std process;
 use std text;
 use std uefi;
+use std uuid;
 
 fn compile(path compiler, list<path> sources) -> result<uefi.Kernel> {
     // A RustV adapter makes the compiler type-check the entry contract.
@@ -56,11 +59,40 @@ fn size(cli.Matches flags, text name, int fallback) -> result<int> {
     ok(n)
 }
 
+fn identifier(cli.Matches flags, text name) -> result<text> {
+    if let some(value) = cli.get(flags, name) { return disk.decode_guid(disk.encode_guid(value)?); }
+    ok(uuid.hyphenated(uuid.v4()))
+}
+
+fn image(cli.Matches flags, bytes app) -> result<bytes> {
+    let disk_id = identifier(flags, "disk-id")?;
+    let partition = identifier(flags, "partition-id")?;
+    if disk_id == partition { return err("disk and partition identifiers must differ"); }
+    let size_mb = option_unwrap_or(cli.get_int(flags, "volume-mib"), 64);
+    let sectors = size_mb * 2048;
+    let guid = disk.encode_guid(partition)?;
+    let serial = guid[0] | (guid[1] << 8) | (guid[2] << 16) | (guid[3] << 24);
+    let volume = fat.build(32, sectors, 2048, serial, "RUSTV", [
+        fat.Source("EFI/BOOT/BOOTX64.EFI", false, app)
+    ])?;
+    let data = disk.efi_disk(volume, disk_id, partition)?;
+    let layout = disk.parse(data, 512)?;
+    let info = disk.header(layout);
+    if !info.primary || !info.backup || !info.protective ||
+        fat.read(fat.parse(disk.content(layout, 1)?)?, "EFI/BOOT/BOOTX64.EFI")? != app {
+        return err("boot disk verification failed");
+    }
+    ok(data)
+}
+
 fn run(cli.Matches flags) -> result<unit> {
     let files = cli.paths(flags, "input");
     let output = option_ok_or(cli.get_path(flags, "output"), "missing output")?;
-    let ext = option_ok_or(fs.extension(output), "use .efi output")?;
-    if text.lower(path_text(ext)?) != "efi" { return err("use .efi output"); }
+    let ext = option_ok_or(fs.extension(output), "use .efi or .img output")?;
+    let kind = text.lower(path_text(ext)?);
+    if kind != "efi" && kind != "img" { return err("use .efi or .img output"); }
+    if kind != "img" && (cli.has(flags, "volume-mib") || cli.has(flags, "disk-id") ||
+        cli.has(flags, "partition-id")) { return err("disk options require .img output"); }
     let defaults = uefi.defaults();
     let options = uefi.Options(size(flags, "workspace", defaults.workspace)?,
         size(flags, "stack", defaults.stack)?, size(flags, "map", defaults.map_capacity)?,
@@ -74,9 +106,13 @@ fn run(cli.Matches flags) -> result<unit> {
     }
     let kernel = program(flags, files)?;
     let app = uefi.application(kernel, options, payload)?;
+    let data = if kind == "img" { image(flags, app)? } else { app };
     let staged = io.stage(output)?;
-    io.write(staged, app)?;
+    io.write(staged, data)?;
     io.commit(staged)?;
+    if kind == "img" {
+        print(f"GPT disk  {buf.len(data)} bytes   FAT32   /EFI/BOOT/BOOTX64.EFI");
+    }
     let info = uefi.summary(kernel);
     print(f"EFI x64   {buf.len(app)} bytes   {info.relocations} base relocations");
     print(f"Kernel    {info.code} code   {info.constants} read-only   {info.globals} writable");
@@ -85,8 +121,11 @@ fn run(cli.Matches flags) -> result<unit> {
 }
 
 fn main() -> result<int> {
-    let spec = cli.command("rustv-os", "", "Build an x86-64 UEFI application from RustV sources", [
-        cli.required(cli.file("output", "o", "FILE", "Destination .efi file")),
+    let spec = cli.command("rustv-os", "", "Build an x86-64 UEFI application or boot disk from RustV sources", [
+        cli.required(cli.file("output", "o", "FILE", "Destination .efi application or .img disk")),
+        cli.range(cli.number("volume-mib", "", "MIB", "FAT32 partition size in MiB, default 64"), 33, 126),
+        cli.value("disk-id", "", "GUID", "GPT disk identifier, default random"),
+        cli.value("partition-id", "", "GUID", "EFI partition identifier, default random"),
         cli.file("compiler", "", "PATH", "RustV compiler executable, defaults to the adjacent rustv1"),
         cli.file("resource", "r", "FILE", "Embed a resource up to 32 MiB"),
         cli.value("entry", "", "NAME", "Object symbol for .a or .o input, defaults to rv_kernel"),

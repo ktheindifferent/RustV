@@ -194,6 +194,8 @@ embedded_modules! {
     "history" => include_str!("../stdlib/modules/history_types.rs"),
     "iter" => include_str!("../stdlib/modules/iter_types.rs"),
     "matrix" => include_str!("../stdlib/modules/matrix_types.rs"),
+    "fat" => include_str!("../stdlib/modules/fat_types.rs"),
+    "disk" => include_str!("../stdlib/modules/disk_types.rs"),
     "buffer" => include_str!("../stdlib/modules/buffer_types.rs"),
     "elf" => include_str!("../stdlib/modules/elf_types.rs"),
     "pe" => include_str!("../stdlib/modules/pe_types.rs"),

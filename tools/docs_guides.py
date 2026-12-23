@@ -17,7 +17,7 @@ GROUPS = {
     "Files and commands": ["archive", "cli", "docopt", "env", "fs", "glob", "io", "process", "storage", "streams", "terminal"],
     "Network and repositories": ["git", "http", "lfs", "mqtt", "net", "url", "webapp"],
     "Graphics and sound": ["audio", "color", "engine", "geo", "lantern", "layout", "music", "pcm", "qr", "raster", "resample", "sdl", "ui", "wav"],
-    "System integration": ["arduino", "desktop", "devices", "document", "elf", "firmware", "native", "pe", "service", "system", "uefi", "vault", "wire"],
+    "System integration": ["arduino", "desktop", "devices", "disk", "document", "elf", "fat", "firmware", "native", "pe", "service", "system", "uefi", "vault", "wire"],
 }
 for package, category in GUIDES.items():
     if category not in GROUPS:

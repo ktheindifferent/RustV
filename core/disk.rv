@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Sector-addressed disk images. Validate both GPT copies independently.
+// Never select between two internally consistent but conflicting tables.
+use std buffer as b;
+use std bytes as buf;
+use std encoding;
+use std text;
+use std unicode;
+
+const MAX_IMAGE = 134217728;
+const TABLE_BYTES = 16384;
+const ZERO_ID = "00000000-0000-0000-0000-000000000000";
+const SYSTEM_ID = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b";
+
+eq struct Legacy(int slot, int kind, int start, int sectors, bool active);
+eq struct Partition(int slot, text kind, text id, text name, int start, int sectors, int attributes);
+eq struct Volume(Partition partition, bytes content);
+eq struct Header(text id, int sector_size, int sectors, int first, int last,
+    bool primary, bool backup, bool protective);
+eq struct Drive(private bytes data, private Header info, private list<Partition> entries);
+eq struct _Copy(text id, int first, int last, int slots, int width, bytes table, list<Partition> entries);
+
+fn _read(bytes data, int at, int width) -> int {
+    option_unwrap_or(encoding.read_uint_le(data, at, width), 0)
+}
+
+fn _field(int at, int n, int width) -> b.Patch {
+    b.Patch(at, encoding.u64_le(n)[..width])
+}
+
+fn _geometry(int sector_size, int count) -> bool {
+    sector_size >= 512 && sector_size <= 4096 && (sector_size & (sector_size - 1)) == 0 &&
+        count != 0 && count <= MAX_IMAGE / sector_size
+}
+
+fn _size(bytes data, int sector_size) -> result<int> {
+    if !_geometry(sector_size, 1) || buf.len(data) % sector_size != 0 ||
+        !_geometry(sector_size, buf.len(data) / sector_size) {
+        return err("expected whole 512, 1024, 2048 or 4096 byte sectors in a nonempty image up to 128 MiB");
+    }
+    ok(buf.len(data) / sector_size)
+}
+
+fn sectors(bytes data, int sector_size, int start, int count) -> result<bytes> {
+    let n = _size(data, sector_size)?;
+    if start > n || count > n - start { return err("sector range outside image"); }
+    ok(data[start * sector_size..(start + count) * sector_size])
+}
+
+// GPT uses little-endian encoding for the first three GUID components.
+fn _swap(bytes data) -> bytes {
+    option_unwrap_or(buf.from_octets([data[3], data[2], data[1], data[0],
+        data[5], data[4], data[7], data[6], data[8], data[9], data[10], data[11],
+        data[12], data[13], data[14], data[15]]), b"")
+}
+
+fn encode_guid(text id) -> result<bytes> {
+    if text.byte_len(id) != 36 { return err("expected a 36-byte GUID"); }
+    let data = encoding.bytes(id);
+    if data[8] != 45 || data[13] != 45 || data[18] != 45 || data[23] != 45 {
+        return err("expected a GUID with groups of 8, 4, 4, 4 and 12 hex digits");
+    }
+    let raw = encoding.unhex(text_replace(id, "-", ""))?;
+    if buf.len(raw) != 16 { return err("expected a 16-byte GUID"); }
+    ok(_swap(raw))
+}
+
+fn decode_guid(bytes data) -> result<text> {
+    if buf.len(data) != 16 { return err("expected a 16-byte GUID"); }
+    let raw = _swap(data);
+    ok(encoding.hex(raw[..4]) + "-" + encoding.hex(raw[4..6]) + "-" +
+        encoding.hex(raw[6..8]) + "-" + encoding.hex(raw[8..10]) + "-" + encoding.hex(raw[10..]))
+}
+
+fn efi_type() -> text { SYSTEM_ID }
+
+fn mbr(bytes data, int sector_size) -> result<list<Legacy>> {
+    let count = _size(data, sector_size)?;
+    if _read(data, 510, 2) != 0xaa55 { return err("missing MBR signature"); }
+    let mut result_entries = list<Legacy>();
+    for i in 0..4 {
+        let offset = 446 + i * 16;
+        let kind = data[offset + 4];
+        let first = _read(data, offset + 8, 4);
+        let size = _read(data, offset + 12, 4);
+        if kind == 0 && size == 0 { continue; }
+        let status = data[offset];
+        if (status != 0 && status != 128) || kind == 0 || size == 0 || first == 0 ||
+            first >= count || size > count - first { return err("invalid MBR extent or status"); }
+        for prev in result_entries {
+            if prev.start < first + size && first < prev.start + prev.sectors {
+                return err("overlapping MBR extents");
+            }
+        }
+        push(result_entries, Legacy(i + 1, kind, first, size, status == 128));
+    }
+    ok(result_entries)
+}
+
+fn _protective(bytes data, int sector_size, int count) -> bool {
+    if let ok(entries) = mbr(data, sector_size) {
+        return list_len(entries) == 1 && entries[0].kind == 238 && entries[0].start == 1 &&
+            entries[0].sectors == count - 1 && !entries[0].active;
+    }
+    false
+}
+
+fn _name(bytes data) -> result<text> {
+    let mut end = 0;
+    while end < buf.len(data) && _read(data, end, 2) != 0 { end += 2; }
+    option_ok_or(encoding.decode_utf16(data[..end], true, 108), "invalid UTF-16LE partition name")
+}
+
+fn _encoded_name(text name) -> result<bytes> {
+    if text.byte_len(name) > 108 { return err("partition name exceeds 36 UTF-16 units"); }
+    let units = unicode.utf16(name);
+    if list_len(units) > 36 { return err("partition name exceeds 36 UTF-16 units"); }
+    let mut raw = list<int>();
+    for item in units {
+        let unit = option_unwrap_or(to_int(item), 0);
+        if unit == 0 { return err("partition name contains a zero"); }
+        push(raw, unit & 255);
+        push(raw, unit >> 8);
+    }
+    option_ok_or(buf.from_octets(raw), "invalid partition name")
+}
+
+fn _ranges(list<Partition> parts, int first, int last) -> result<unit> {
+    let mut ids = set<text>();
+    let mut end = first;
+    for part in sorted_by(parts, |p| p.start) {
+        if part.start < end || part.start > last || part.sectors == 0 ||
+            part.sectors - 1 > last - part.start {
+            return err("overlapping, empty or out-of-range GPT partition");
+        }
+        if part.kind == ZERO_ID || part.id == ZERO_ID || set_contains(ids, part.id) {
+            return err("zero or duplicate GPT identifier");
+        }
+        set_insert(ids, part.id);
+        end = part.start + part.sectors;
+    }
+    ok(())
+}
+
+fn _read_table(bytes raw, int slots, int width, int first, int last) -> result<list<Partition>> {
+    let mut entries = list<Partition>();
+    let unused = b"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    for i in 0..slots {
+        let at = i * width;
+        if raw[at..at + 16] == unused { continue; }
+        let kind = decode_guid(raw[at..at + 16])?;
+        let id = decode_guid(raw[at + 16..at + 32])?;
+        let start = _read(raw, at + 32, 8);
+        let end = _read(raw, at + 40, 8);
+        if start < first || end < start || end > last { return err("bad GPT partition bounds"); }
+        let name = _name(raw[at + 56..at + 128])?;
+        push(entries, Partition(i + 1, kind, id, name, start, end - start + 1, _read(raw, at + 48, 8)));
+    }
+    _ranges(entries, first, last)?;
+    ok(entries)
+}
+
+fn _parse_copy(bytes data, int block, int count, bool primary) -> result<_Copy> {
+    let here = if primary { 1 } else { count - 1 };
+    let other = if primary { count - 1 } else { 1 };
+    let head = sectors(data, block, here, 1)?;
+    let size = _read(head, 12, 4);
+    if head[..8] != b"EFI PART" || _read(head, 8, 4) != 0x10000 ||
+        size < 92 || size > block || _read(head, 20, 4) != 0 ||
+        _read(head, 24, 8) != here || _read(head, 32, 8) != other {
+        return err("invalid GPT header");
+    }
+    for i in 92..block {
+        if head[i] != 0 { return err("nonzero reserved GPT header bytes"); }
+    }
+    if _crc(b.patch(head[..size], [_field(16, 0, 4)])?) != _read(head, 16, 4) {
+        return err("bad GPT header checksum");
+    }
+    let id = decode_guid(head[56..72])?;
+    let first = _read(head, 40, 8);
+    let last = _read(head, 48, 8);
+    let at = _read(head, 72, 8);
+    let slots = _read(head, 80, 4);
+    let width = _read(head, 84, 4);
+    if id == ZERO_ID || slots == 0 || slots > 4096 || width < 128 || width > 4096 ||
+        (width & (width - 1)) != 0 || slots * width > 4194304 {
+        return err("invalid GPT table dimensions or disk identifier");
+    }
+    let size_bytes = slots * width;
+    let blocks = (size_bytes + block - 1) / block;
+    let reserve = if blocks < TABLE_BYTES / block { TABLE_BYTES / block } else { blocks };
+    if reserve >= count - 1 || first < 2 + reserve || first > last || last >= count - 1 - reserve {
+        return err("invalid usable GPT sector range");
+    }
+    if primary {
+        if at < 2 || at >= first || blocks > first - at { return err("bad primary GPT extent"); }
+    } else if at <= last || at >= count - 1 || blocks > count - 1 - at {
+        return err("bad backup GPT extent");
+    }
+    let raw = data[at * block..at * block + size_bytes];
+    if _crc(raw) != _read(head, 88, 4) { return err("bad GPT partition checksum"); }
+    let entries = _read_table(raw, slots, width, first, last)?;
+    ok(_Copy(id, first, last, slots, width, raw, entries))
+}
+
+fn parse(bytes data, int sector_size) -> result<Drive> {
+    let n = _size(data, sector_size)?;
+    if n < 4 + 2 * (TABLE_BYTES / sector_size) { return err("image is too small for GPT"); }
+    let primary = _parse_copy(data, sector_size, n, true);
+    let backup = _parse_copy(data, sector_size, n, false);
+    let mut has_primary = true;
+    let mut has_backup = true;
+    let table = match primary {
+        ok(a) {
+            if let ok(other) = backup {
+                if a != other { return err("both GPTs are valid but they disagree"); }
+            } else { has_backup = false; }
+            a
+        }
+        err(why) {
+            has_primary = false;
+            match backup {
+                ok(other) { other }
+                err(second) { return err(f"primary GPT: {why}, backup GPT: {second}"); }
+            }
+        }
+    };
+    let info = Header(table.id, sector_size, n, table.first, table.last, has_primary,
+        has_backup, _protective(data, sector_size, n));
+    ok(Drive(data, info, table.entries))
+}
+
+fn header(Drive image) -> Header { image.info }
+
+fn partitions(Drive image) -> list<Partition> { image.entries }
+
+fn content(Drive image, int slot) -> result<bytes> {
+    for part in image.entries {
+        if part.slot == slot {
+            return sectors(image.data, image.info.sector_size, part.start, part.sectors);
+        }
+    }
+    err("partition slot is empty or out of range")
+}
+
+fn _gpt_header(int block, int here, int other, int first, int last, bytes id,
+    int table_at, int checksum) -> result<bytes> {
+    let h = b.build(92, 0, [
+        b.Patch(0, b"EFI PART"), _field(8, 0x10000, 4), _field(12, 92, 4),
+        _field(24, here, 8), _field(32, other, 8), _field(40, first, 8),
+        _field(48, last, 8), b.Patch(56, id), _field(72, table_at, 8),
+        _field(80, 128, 4), _field(84, 128, 4), _field(88, checksum, 4)
+    ])?;
+    b.build(block, 0, [b.Patch(0, b.patch(h, [_field(16, _crc(h), 4)])?)])
+}
+
+fn _mbr(int block, int count) -> result<bytes> {
+    // Conventional CHS 0/0/2 at LBA 1. Saturate the ending CHS field.
+    b.build(block, 0, [
+        b.Patch(446, hex"00000200eeffffff"), _field(454, 1, 4),
+        _field(458, count - 1, 4), _field(510, 0xaa55, 2)
+    ])
+}
+
+fn build(int sector_size, int count, text id, list<Volume> volumes) -> result<bytes> {
+    if !_geometry(sector_size, count) || count < 4 + 2 * (TABLE_BYTES / sector_size) ||
+        list_len(volumes) > 128 { return err("invalid GPT image dimensions"); }
+    let disk_id = encode_guid(id)?;
+    if decode_guid(disk_id)? == ZERO_ID { return err("zero disk identifier"); }
+    let first = 2 + TABLE_BYTES / sector_size;
+    let alternate = count - 1 - TABLE_BYTES / sector_size;
+    let last = alternate - 1;
+    let mut slots = set<int>();
+    let mut normalized = list<Partition>();
+    let mut fields = list<b.Patch>();
+    let mut patches = list<b.Patch>();
+    for volume in volumes {
+        let mut p = volume.partition;
+        if p.slot == 0 || p.slot > 128 || set_contains(slots, p.slot) {
+            return err("duplicate or invalid GPT slot");
+        }
+        set_insert(slots, p.slot);
+        if p.start < first || p.start > last || p.sectors == 0 || p.sectors - 1 > last - p.start ||
+            buf.len(volume.content) > p.sectors * sector_size { return err("volume does not fit partition"); }
+        let at = (p.slot - 1) * 128;
+        let kind = encode_guid(p.kind)?;
+        let unique = encode_guid(p.id)?;
+        p.kind = decode_guid(kind)?;
+        p.id = decode_guid(unique)?;
+        push(normalized, p);
+        push(fields, b.Patch(at, kind));
+        push(fields, b.Patch(at + 16, unique));
+        push(fields, _field(at + 32, p.start, 8));
+        push(fields, _field(at + 40, p.start + p.sectors - 1, 8));
+        push(fields, _field(at + 48, p.attributes, 8));
+        push(fields, b.Patch(at + 56, _encoded_name(p.name)?));
+        push(patches, b.Patch(p.start * sector_size, volume.content));
+    }
+    _ranges(normalized, first, last)?;
+    let entries = b.build(TABLE_BYTES, 0, fields)?;
+    let check = _crc(entries);
+    let head = _gpt_header(sector_size, 1, count - 1, first, last, disk_id, 2, check)?;
+    let backup = _gpt_header(sector_size, count - 1, 1, first, last, disk_id, alternate, check)?;
+    push(patches, b.Patch(0, _mbr(sector_size, count)?));
+    push(patches, b.Patch(sector_size, head));
+    push(patches, b.Patch(2 * sector_size, entries));
+    push(patches, b.Patch(alternate * sector_size, entries));
+    push(patches, b.Patch((count - 1) * sector_size, backup));
+    b.build(sector_size * count, 0, patches)
+}
+
+// @compiled-only
+// A complete boot disk exceeds the playground's byte buffer limit.
+fn efi_disk(bytes filesystem, text id, text partition_id) -> result<bytes> {
+    let count = _size(filesystem, 512)?;
+    let esp = Partition(1, SYSTEM_ID, partition_id, "EFI System", 2048, count, 0);
+    build(512, count + 4096, id, [Volume(esp, filesystem)])
+}
+
+// The hosted and synchronous targets both need the UEFI CRC-32. Build
+// the byte table locally, with no native byte windows or host calls.
+fn _crc(bytes data) -> int {
+    let mut table = array[0; 256];
+    for i in 0..256 {
+        let mut word = i;
+        for _ in 0..8 {
+            word = (word >> 1) ^ if word & 1 == 1 { 0xedb88320 } else { 0 };
+        }
+        table[i] = word;
+    }
+    let mut value = 0xffffffff;
+    for i in 0..buf.len(data) {
+        value = (value >> 8) ^ table[(value ^ data[i]) & 255];
+    }
+    value ^ 0xffffffff
+}

@@ -8,7 +8,9 @@
 
 ### Added
 
-- [Boot a RustV kernel](docs/kernels.md) with `make compiler-os` and `build/rustv-os` on x86-64 Linux. The [UEFI linker](docs/api/uefi.md) supplies the memory map, framebuffer, resource bytes, workspace and stack. The [boot report](examples/os/boot_card.rv) runs after firmware boot services exit.
+- [Boot a RustV kernel](docs/kernels.md) with `make compiler-os` and `build/rustv-os` on x86-64 Linux. The [UEFI linker](docs/api/uefi.md) supplies the memory map, framebuffer, resource bytes, workspace and stack. The [boot report](examples/os/boot_card.rv) runs after firmware boot services exit. Choose [`.img` output](docs/kernels.md#build-a-boot-disk) for a GPT disk with a FAT32 EFI System Partition or `.efi` for the application alone.
+- [Disk tools](docs/api/disk.md) read primary MBR slots, validate both GPT copies and build partitioned images. [FAT tools](docs/api/fat.md) create and inspect FAT12, FAT16 and FAT32 volumes with long names and file-range reads. The [inspector](examples/os/inspect.rv) checks an image without mounting it.
+- The browser playground supports the five [UTF-16 conversions](docs/api/unicode.md#convert-utf-16-positions) from `std unicode`.
 - The [native module](docs/api/native.md#read-packed-fields-without-a-heap) reads packed fields in either bit order, checks boot records, manages physical frames and draws to pitched RGBX and BGRX surfaces. A [workspace heap](docs/api/native.md#allocate-temporary-buffers-in-a-workspace) supplies aligned zeroed storage with checked resize and release. The same RustV routines work in freestanding archives and synchronous modules.
 - [Fixed-size arrays](docs/native.md#keep-fixed-arrays-local) now work inside `build-lib` and `emit-sync --slices` functions. This includes generic lengths, nested updates, indexed loops, `array_get` and `array_len`.
 - [Buffers](docs/api/buffer.md) support aligned writes, disjoint edits and overlapping copies. [ELF](docs/api/elf.md) reads ELF32, ELF64 and static archives, writes ELF64 objects and executables, and checks static loads. [PE](docs/api/pe.md) inspects PE32 and PE32+ files and writes x64 EFI applications.

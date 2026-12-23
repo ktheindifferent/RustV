@@ -1,0 +1,751 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// In-memory FAT12, FAT16 and FAT32. All offsets are relative to the
+// volume, even if the BPB records a nonzero count of hidden sectors.
+use std buffer as b;
+use std bytes as buf;
+use std encoding;
+use std text;
+use std unicode;
+
+const MAX_VOLUME = 134217728;
+const MAX_DIRECTORY = 2097152;
+const MAX_ENTRIES = 65536;
+const MAX_DEPTH = 64;
+
+eq struct Geometry(int bits, int sector_size, int cluster_size, int sectors, int clusters,
+    int reserved, int copies, int fat_sectors, int root_cluster, int root_entries, int hidden,
+    int serial, text label);
+eq struct Volume(private bytes data, private Geometry layout, private int table,
+    private int root, private int start);
+eq struct Entry(text name, text alias, bool directory, int attributes, int cluster, int size);
+eq struct Source(text name, bool directory, bytes data);
+eq struct Report(int files, int directories, int bytes_used, int allocated, int free, int bad, int lost);
+
+fn _read(bytes data, int at, int width) -> int {
+    option_unwrap_or(encoding.read_uint_le(data, at, width), 0)
+}
+
+fn _field(int at, int n, int width) -> b.Patch {
+    b.Patch(at, encoding.u64_le(n)[..width])
+}
+
+fn _bits(int count) -> int {
+    if count < 4085 { return 12; }
+    if count < 65525 { return 16; }
+    32
+}
+
+fn _mask(int bits) -> int {
+    if bits == 12 { return 0xfff; }
+    if bits == 16 { return 0xffff; }
+    0x0fffffff
+}
+
+// Common OEM short names use code page 437. VFAT names are UTF-16.
+fn _oem(bytes raw) -> text {
+    let mut out = "";
+    for i in 0..buf.len(raw) {
+        let n = raw[i];
+        if n >= 128 {
+            let high = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»" +
+                "░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀" +
+                "αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ";
+            text_push_codepoint(out, text.codepoints(high)[n - 128]);
+        } else { text_push_codepoint(out, n); }
+    }
+    text.trim_end(out)
+}
+
+fn _link(Volume v, int cluster) -> int {
+    let width = v.layout.bits;
+    let at = v.table + cluster * width / 8;
+    if width == 12 { return (_read(v.data, at, 2) >> (cluster % 2 * 4)) & 0xfff; }
+    _read(v.data, at, width / 8) & _mask(width)
+}
+
+fn _valid_cluster(Geometry g, int i) -> bool {
+    i >= 2 && i < g.clusters + 2 && i < _mask(g.bits) - 15
+}
+
+fn parse(bytes data) -> result<Volume> {
+    let n = buf.len(data);
+    if n < 512 || n > MAX_VOLUME || _read(data, 510, 2) != 0xaa55 ||
+        (data[0] != 0xe9 && data[0] != 0xeb) { return err("invalid FAT boot sector"); }
+    let sector = _read(data, 11, 2);
+    let per_cluster = data[13];
+    let reserved = _read(data, 14, 2);
+    let copies = data[16];
+    let roots = _read(data, 17, 2);
+    let small = _read(data, 19, 2);
+    let total = if small == 0 { _read(data, 32, 4) } else { small };
+    let narrow = _read(data, 22, 2);
+    let blocks = if narrow == 0 { _read(data, 36, 4) } else { narrow };
+    if sector < 512 || sector > 4096 || (sector & (sector - 1)) != 0 ||
+        per_cluster == 0 || (per_cluster & (per_cluster - 1)) != 0 ||
+        sector * per_cluster > 65536 || copies == 0 || copies > 4 || reserved == 0 ||
+        total == 0 || total > n / sector || blocks == 0 || (data[21] != 0xf0 && data[21] < 0xf8) {
+        return err("invalid FAT geometry");
+    }
+    let root = reserved + copies * blocks;
+    let start = root + (roots * 32 + sector - 1) / sector;
+    if start >= total { return err("no FAT data sectors"); }
+    let clusters = (total - start) / per_cluster;
+    let bits = _bits(clusters);
+    if clusters == 0 || blocks * sector * 8 / bits < clusters + 2 {
+        return err("insufficient FAT capacity");
+    }
+    let mut ext = 36;
+    let mut first = 0;
+    let mut active = 0;
+    let mut mirror = true;
+    if bits == 32 {
+        if roots != 0 || narrow != 0 || _read(data, 42, 2) != 0 { return err("invalid FAT32 BPB"); }
+        ext = 64;
+        first = _read(data, 44, 4);
+        let flags = _read(data, 40, 2);
+        if (flags & 128) != 0 {
+            mirror = false;
+            active = flags & 15;
+            if active >= copies { return err("invalid active FAT index"); }
+        }
+    } else if narrow == 0 || roots == 0 { return err("missing FAT12/16 root or table"); }
+    let mut serial = 0;
+    let mut label = "";
+    if data[ext + 2] == 0x29 {
+        serial = _read(data, ext + 3, 4);
+        label = _oem(data[ext + 7..ext + 18]);
+    }
+    let g = Geometry(bits, sector, per_cluster * sector, total, clusters, reserved,
+        copies, blocks, first, roots, _read(data, 28, 4), serial, label);
+    if bits == 32 && !_valid_cluster(g, first) { return err("invalid FAT32 root cluster"); }
+    let table = (reserved + active * blocks) * sector;
+    let v = Volume(data, g, table, root * sector, start * sector);
+    let marker = _mask(bits);
+    if _link(v, 0) != ((marker & ~255) | data[21]) { return err("FAT media marker mismatch"); }
+    // The two high bits of the second FAT16/32 entry can be status flags.
+    let required = if bits == 12 { marker } else { marker >> 2 };
+    if (_link(v, 1) & required) < required - 7 {
+        return err("invalid reserved FAT entries");
+    }
+    if mirror && copies > 1 {
+        let size = ((clusters + 2) * bits + 7) / 8;
+        let reference = data[table..table + size];
+        for copy_index in 1..copies {
+            let pos = table + copy_index * blocks * sector;
+            if data[pos..pos + size] != reference { return err("FAT mirrors differ"); }
+        }
+    }
+    ok(v)
+}
+
+fn geometry(Volume v) -> Geometry { v.layout }
+
+fn _chain(Volume v, int first, int limit) -> result<list<int>> {
+    let g = v.layout;
+    let mask = _mask(g.bits);
+    let mut chain_out = list<int>();
+    let mut seen = set<int>();
+    let mut cluster = first;
+    loop {
+        if !_valid_cluster(g, cluster) || list_len(chain_out) >= limit || set_contains(seen, cluster) {
+            return err("invalid, cyclic or overlong FAT chain");
+        }
+        set_insert(seen, cluster);
+        push(chain_out, cluster);
+        let next = _link(v, cluster);
+        if next >= mask - 7 { break; }
+        cluster = next;
+    }
+    ok(chain_out)
+}
+
+fn chain(Volume v, int first) -> result<list<int>> {
+    _chain(v, first, v.layout.clusters)
+}
+
+// The caller already validated the chain and range. Coalesce runs so a
+// large contiguous file needs one slice, not an allocation per sector.
+fn _read_chain(Volume v, list<int> clusters, int offset, int count) -> bytes {
+    if count == 0 { return b""; }
+    let width = v.layout.cluster_size;
+    let mut index = offset / width;
+    let mut skip = offset % width;
+    let mut left = count;
+    let mut chunks = list<bytes>();
+    while left > 0 {
+        let at = v.start + (clusters[index] - 2) * width + skip;
+        let mut available = width - skip;
+        while available < left && clusters[index] + 1 == clusters[index + 1] {
+            available += width;
+            index += 1;
+        }
+        let take = if left < available { left } else { available };
+        push(chunks, v.data[at..at + take]);
+        left -= take;
+        index += 1;
+        skip = 0;
+    }
+    if list_len(chunks) == 1 { return chunks[0]; }
+    buf.join(chunks, b"")
+}
+
+fn _component(text name) -> bool {
+    if name == "" || name == "." || name == ".." || text.byte_len(name) > 1020 ||
+        text.ends_with(name, " ") || text.ends_with(name, ".") || unicode.utf16_len(name) > 255 {
+        return false;
+    }
+    for ch in text.iter_codepoints(name) {
+        if ch < 32 || ch == 34 || ch == 42 || ch == 47 || ch == 58 || ch == 60 || ch == 62 ||
+            ch == 63 || ch == 92 || ch == 124 || ch == 0xffff { return false; }
+    }
+    true
+}
+
+fn _components(text name) -> result<list<text>> {
+    if name == "" || name == "/" { return ok(list<text>()); }
+    if text.byte_len(name) > 16384 { return err("FAT path is too long"); }
+    let items = text_split(option_unwrap_or(text.strip_prefix(name, "/"), name), "/");
+    if list_len(items) > MAX_DEPTH { return err("FAT path exceeds 64 levels"); }
+    for item in items {
+        if !_component(item) { return err("invalid FAT path component"); }
+    }
+    ok(items)
+}
+
+fn _checksum(bytes alias) -> int {
+    let mut check = 0;
+    for i in 0..11 {
+        check = (((check >> 1) | ((check & 1) << 7)) + alias[i]) & 255;
+    }
+    check
+}
+
+fn _short(bytes raw, int flags) -> result<text> {
+    let mut stem = raw[..8];
+    if raw[0] == 5 { stem[0] = 229; }
+    let mut name = _oem(stem);
+    let mut ext = _oem(raw[8..11]);
+    if flags & 8 != 0 { name = text.ascii_lower(name); }
+    if flags & 16 != 0 { ext = text.ascii_lower(ext); }
+    if name == "" { return err("empty FAT short name"); }
+    if ext != "" { name += "." + ext; }
+    if !_component(name) { return err("invalid FAT short name"); }
+    ok(name)
+}
+
+fn _long_name(list<bytes> pieces) -> option<text> {
+    let n = list_len(pieces);
+    let data = buf.join([for i in 0..n { pieces[n - 1 - i] }], b"");
+    let mut end = 0;
+    while end < buf.len(data) && _read(data, end, 2) != 0 { end += 2; }
+    if end == 0 || end > 510 { return none(); }
+    let mut pos = end + 2;
+    while pos < buf.len(data) {
+        if _read(data, pos, 2) != 0xffff { return none(); }
+        pos += 2;
+    }
+    let some(name) = encoding.decode_utf16(data[..end], true, 1020) else { return none(); };
+    if !_component(name) { return none(); }
+    some(name)
+}
+
+// A damaged or orphaned VFAT sequence cannot rename the next short
+// entry. Require consecutive ordinals and the alias checksum throughout.
+fn _records(Volume v, bytes data) -> result<list<Entry>> {
+    let mut entries = list<Entry>();
+    let mut keys = set<text>();
+    let mut parts = list<bytes>();
+    let mut pending = 0;
+    let mut check = 0;
+    for i in 0..buf.len(data) / 32 {
+        let at = i * 32;
+        let first = data[at];
+        if first == 0 { break; }
+        if first == 229 {
+            pending = 0;
+            parts = list<bytes>();
+            continue;
+        }
+        let attr = data[at + 11];
+        if attr == 15 {
+            let seq = first & 63;
+            if first & 64 != 0 {
+                parts = list<bytes>();
+                pending = seq;
+                check = data[at + 13];
+            }
+            if seq == 0 || seq > 20 || first >= 128 || seq != pending || check != data[at + 13] ||
+                data[at + 12] != 0 || _read(data, at + 26, 2) != 0 {
+                pending = 0;
+                parts = list<bytes>();
+                continue;
+            }
+            pending -= 1;
+            push(parts, buf.join([data[at + 1..at + 11], data[at + 14..at + 26],
+                data[at + 28..at + 32]], b""));
+            continue;
+        }
+        let short = data[at..at + 11];
+        let mut long: option<text> = none();
+        if list_len(parts) > 0 && pending == 0 && _checksum(short) == check {
+            long = _long_name(parts);
+        }
+        pending = 0;
+        parts = list<bytes>();
+        if attr & 8 != 0 {
+            if attr & 16 != 0 { return err("invalid directory label"); }
+            continue;
+        }
+        if short == b".          " || short == b"..         " {
+            if attr & 16 == 0 { return err("invalid dot entry"); }
+            continue;
+        }
+        let alias = _short(short, data[at + 12])?;
+        let name = option_unwrap_or(long, alias);
+        let key = text.upper(name);
+        let fallback = text.upper(alias);
+        if set_contains(keys, key) || set_contains(keys, fallback) {
+            return err("ambiguous FAT directory name");
+        }
+        set_insert(keys, key);
+        set_insert(keys, fallback);
+        let mut cluster = _read(data, at + 26, 2);
+        if v.layout.bits == 32 { cluster |= (_read(data, at + 20, 2) & 0xfff) << 16; }
+        let size = _read(data, at + 28, 4);
+        let is_dir = attr & 16 != 0;
+        if is_dir && size != 0 || size > v.layout.clusters * v.layout.cluster_size ||
+            (is_dir || size != 0 || cluster != 0) && !_valid_cluster(v.layout, cluster) {
+            return err("invalid FAT directory entry");
+        }
+        push(entries, Entry(name, alias, is_dir, attr, cluster, size));
+    }
+    ok(entries)
+}
+
+fn _root(Volume v) -> Entry {
+    Entry("", "", true, 16, v.layout.root_cluster, 0)
+}
+
+fn _clusters(Volume v, Entry entry) -> result<list<int>> {
+    let width = v.layout.cluster_size;
+    if entry.directory {
+        if entry.cluster == 0 { return ok(list<int>()); }
+        return _chain(v, entry.cluster, MAX_DIRECTORY / width);
+    }
+    let n = (entry.size + width - 1) / width;
+    if n == 0 && entry.cluster == 0 { return ok(list<int>()); }
+    let slots = _chain(v, entry.cluster, n)?;
+    if list_len(slots) != n { return err("truncated FAT file"); }
+    ok(slots)
+}
+
+fn _directory(Volume v, list<int> clusters) -> result<list<Entry>> {
+    if list_len(clusters) == 0 {
+        return _records(v, v.data[v.root..v.root + v.layout.root_entries * 32]);
+    }
+    let data = _read_chain(v, clusters, 0, list_len(clusters) * v.layout.cluster_size);
+    _records(v, data)
+}
+
+fn stat(Volume v, text name) -> result<Entry> {
+    let mut current = _root(v);
+    let mut seen = set<int>();
+    for part in _components(name)? {
+        if !current.directory { return err("FAT path traverses a regular file"); }
+        if set_contains(seen, current.cluster) { return err("cyclic FAT directory"); }
+        set_insert(seen, current.cluster);
+        let key = text.upper(part);
+        let mut found: option<Entry> = none();
+        for entry in _directory(v, _clusters(v, current)?)? {
+            if text.upper(entry.name) == key || text.upper(entry.alias) == key {
+                found = some(entry);
+                break;
+            }
+        }
+        current = option_ok_or(found, "FAT entry not found")?;
+    }
+    ok(current)
+}
+
+fn list_dir(Volume v, text name) -> result<list<Entry>> {
+    let dir = stat(v, name)?;
+    if !dir.directory { return err("expected a FAT directory"); }
+    _directory(v, _clusters(v, dir)?)
+}
+
+fn read_range(Volume v, text name, int offset, int count) -> result<bytes> {
+    let entry = stat(v, name)?;
+    if entry.directory || offset > entry.size || count > entry.size - offset {
+        return err("FAT file range out of bounds");
+    }
+    ok(_read_chain(v, _clusters(v, entry)?, offset, count))
+}
+
+fn read(Volume v, text name) -> result<bytes> {
+    let entry = stat(v, name)?;
+    if entry.directory { return err("expected a FAT file"); }
+    ok(_read_chain(v, _clusters(v, entry)?, 0, entry.size))
+}
+
+// Bounded traversal from the root. Reject repeated ownership even if
+// each chain is locally valid. Report allocated but unreachable clusters.
+fn check(Volume v) -> result<Report> {
+    let mut stack = [(_root(v), 0)];
+    let mut claimed = set<int>();
+    let mut visited = 1;
+    let mut files = 0;
+    let mut dirs = 0;
+    let mut size = 0;
+    let mut allocated = 0;
+    while let some((entry, depth)) = list_pop(stack) {
+        let clusters = _clusters(v, entry)?;
+        for cluster in clusters {
+            if set_contains(claimed, cluster) { return err("cross-linked FAT cluster"); }
+            set_insert(claimed, cluster);
+            allocated += 1;
+        }
+        if entry.directory {
+            dirs += 1;
+            for child in _directory(v, clusters)? {
+                if visited >= MAX_ENTRIES || depth >= MAX_DEPTH { return err("FAT tree limit exceeded"); }
+                push(stack, (child, depth + 1));
+                visited += 1;
+            }
+        } else {
+            size += entry.size;
+            files += 1;
+        }
+    }
+    let mut free = 0;
+    let mut bad = 0;
+    let invalid = _mask(v.layout.bits) - 8;
+    for cluster in 2..v.layout.clusters + 2 {
+        let link = _link(v, cluster);
+        if link == 0 { free += 1; }
+        if link == invalid { bad += 1; }
+    }
+    let lost = v.layout.clusters - allocated - free - bad;
+    ok(Report(files, dirs, size, allocated, free, bad, lost))
+}
+
+// Writer. Allocate each file in disk order. The same ordered manifest
+// and volume settings produce the same bytes, including directory dates.
+struct _Node(text name, int parent, bool directory, bytes data, bytes alias, bytes prefix,
+    int first, int count, int slots, list<int> children);
+
+fn _shape(int bits, int sectors, int hidden, int serial, text label) -> result<Geometry> {
+    if (bits != 12 && bits != 16 && bits != 32) || sectors < 40 ||
+        sectors > MAX_VOLUME / 512 || hidden > 0xffffffff - sectors || serial > 0xffffffff {
+        return err("invalid FAT image parameters");
+    }
+    let reserved = if bits == 32 { 32 } else { 1 };
+    let roots = if bits == 32 { 0 } else if bits == 12 { 224 } else { 512 };
+    let fixed = reserved + roots / 16;
+    let mut step = 1;
+    while step <= 64 {
+        // Find the smallest table that can describe all data clusters
+        // after reserving both copies of that very table.
+        let mut low = 1;
+        let mut high = (sectors - fixed - 1) / 2;
+        while low < high {
+            let mid = (low + high) / 2;
+            let needed = (sectors - fixed - 2 * mid) / step + 2;
+            if mid * 4096 >= needed * bits { high = mid; }
+            else { low = mid + 1; }
+        }
+        let clusters = (sectors - fixed - 2 * low) / step;
+        if clusters > 0 && _bits(clusters) == bits && clusters + 1 < _mask(bits) - 15 &&
+            low * 4096 >= (clusters + 2) * bits {
+            return ok(Geometry(bits, 512, step * 512, sectors, clusters, reserved, 2,
+                low, if bits == 32 { 2 } else { 0 }, roots, hidden, serial, label));
+        }
+        step *= 2;
+    }
+    err("volume cannot fit the selected FAT width")
+}
+
+fn _legal(int n) -> bool {
+    (n >= 65 && n <= 90) || (n >= 48 && n <= 57) ||
+        buf.contains(b"!#$%&'()-@^_{}~", n) || n == 96
+}
+
+fn _label(text name) -> result<bytes> {
+    let raw = encoding.bytes(name);
+    if buf.len(raw) == 0 || buf.len(raw) > 11 || raw[0] == 32 || raw[buf.len(raw) - 1] == 32 {
+        return err("volume label needs one to eleven characters");
+    }
+    for i in 0..buf.len(raw) {
+        if raw[i] != 32 && !_legal(raw[i]) { return err("invalid FAT label character"); }
+    }
+    b.build(11, 32, [b.Patch(0, raw)])
+}
+
+fn _ascii_alias(text name) -> option<bytes> {
+    let parts = text_split(name, ".");
+    if list_len(parts) > 2 { return none(); }
+    let base = encoding.bytes(parts[0]);
+    let ext = if list_len(parts) == 2 { encoding.bytes(parts[1]) } else { b"" };
+    if buf.len(base) == 0 || buf.len(base) > 8 || buf.len(ext) > 3 { return none(); }
+    for i in 0..buf.len(base) { if !_legal(base[i]) { return none(); } }
+    for i in 0..buf.len(ext) { if !_legal(ext[i]) { return none(); } }
+    if let ok(raw) = b.build(11, 32, [b.Patch(0, base), b.Patch(8, ext)]) { return some(raw); }
+    none()
+}
+
+fn _simple(text part, int limit) -> text {
+    let mut out = "";
+    for n in text.iter_codepoints(part) {
+        if n == 46 || n == 32 { continue; }
+        text_push_codepoint(out, if _legal(n) { n } else { 95 });
+        if text.byte_len(out) == limit { break; }
+    }
+    out
+}
+
+fn _alias(int parent, text upper, int serial, set<text> used) -> result<bytes> {
+    if let some(valid) = _ascii_alias(upper) { return ok(valid); }
+    let parts = text_split(upper, ".");
+    let count = list_len(parts);
+    let mut stem = upper;
+    let mut ext = "";
+    if count > 1 {
+        stem = text_join(parts[..count - 1], "");
+        let suffix = _simple(parts[count - 1], 3);
+        if suffix != "" { ext = "." + suffix; }
+    }
+    let clean = _simple(stem, 6);
+    let base = if clean == "" { "_" } else { clean };
+    for n in serial..99999 {
+        let tail = "~" + int_text(n);
+        let prefix = option_unwrap_or(text.slice_chars(base, 0, 8 - text.byte_len(tail)), base);
+        let alias = prefix + tail + ext;
+        if !set_contains(used, f"{parent}/{alias}") {
+            return option_ok_or(_ascii_alias(alias), "invalid generated FAT alias");
+        }
+    }
+    err("out of FAT short names")
+}
+
+fn _prefix(text name, bytes alias) -> result<bytes> {
+    if name == _short(alias, 0)? { return ok(b""); }
+    let mut units = [for unit in unicode.utf16(name) { option_unwrap_or(to_int(unit), 0) }];
+    let entries = (list_len(units) + 12) / 13;
+    if list_len(units) % 13 != 0 {
+        push(units, 0);
+        while list_len(units) % 13 != 0 { push(units, 0xffff); }
+    }
+    let mut raw = list<int>();
+    let check = _checksum(alias);
+    for i in 0..entries {
+        let order = entries - i;
+        push(raw, if i == 0 { order | 64 } else { order });
+        for j in 0..13 {
+            if j == 5 {
+                push(raw, 15);
+                push(raw, 0);
+                push(raw, check);
+            }
+            if j == 11 { push(raw, 0); push(raw, 0); }
+            let unit = units[(order - 1) * 13 + j];
+            push(raw, unit & 255);
+            push(raw, unit >> 8);
+        }
+    }
+    option_ok_or(buf.from_octets(raw), "invalid VFAT entry")
+}
+
+// Reserve all user-provided names before synthesizing aliases. Otherwise
+// the alias for an early entry can shadow a later explicit 8.3 name.
+fn _tree(Geometry g, list<Source> sources) -> result<list<_Node>> {
+    if list_len(sources) > 4096 { return err("too many FAT sources"); }
+    let mut nodes = [_Node("", 0, true, b"", b"", b"", 0, 0, 1, [])];
+    let mut keys = map<text, int>();
+    let mut children = map<int, list<int>>();
+    let mut declared = set<int>();
+    let mut used = set<text>();
+    let mut input_bytes = 0;
+    for src in sources {
+        if src.directory && src.data != b"" { return err("directory with file data"); }
+        if buf.len(src.data) > g.sectors * 512 - input_bytes { return err("FAT data exceeds volume"); }
+        input_bytes += buf.len(src.data);
+        let parts = _components(src.name)?;
+        if list_len(parts) == 0 { return err("cannot replace FAT root"); }
+        let mut parent = 0;
+        for i, name in parts {
+            let key = int_text(parent) + "/" + text.upper(name);
+            let last = i + 1 == list_len(parts);
+            let dir = !last || src.directory;
+            if let some(existing) = map_get(keys, key) {
+                if !nodes[existing].directory || !dir || last && set_contains(declared, existing) {
+                    return err("duplicate FAT path or file used as a directory");
+                }
+                if last { set_insert(declared, existing); }
+                parent = existing;
+                continue;
+            }
+            let index = list_len(nodes);
+            if index > 4096 { return err("too many FAT files and directories"); }
+            let content = if dir { b"" } else { src.data };
+            push(nodes, _Node(name, parent, dir, content, b"", b"", 0, 0, 2, []));
+            let mut group = option_unwrap_or(map_take(children, parent), list<int>());
+            push(group, index);
+            put(children, parent, group);
+            put(keys, key, index);
+            set_insert(used, key);
+            if last { set_insert(declared, index); }
+            parent = index;
+        }
+    }
+    for i in 1..list_len(nodes) {
+        let entry = nodes[i];
+        let alias = _alias(entry.parent, text.upper(entry.name), i, used)?;
+        let long = _prefix(entry.name, alias)?;
+        set_insert(used, int_text(entry.parent) + "/" + _short(alias, 0)?);
+        nodes[i].alias = alias;
+        nodes[i].prefix = long;
+        nodes[entry.parent].slots += 1 + buf.len(long) / 32;
+    }
+    let mut next = 2;
+    for i in 0..list_len(nodes) {
+        if nodes[i].directory {
+            nodes[i].children = option_unwrap_or(map_take(children, i), list<int>());
+        }
+        if i == 0 && g.bits != 32 {
+            if nodes[i].slots > g.root_entries { return err("fixed FAT root directory is full"); }
+            continue;
+        }
+        let size = if nodes[i].directory { nodes[i].slots * 32 } else { buf.len(nodes[i].data) };
+        if size == 0 { continue; }
+        let count = (size + g.cluster_size - 1) / g.cluster_size;
+        if count > g.clusters + 2 - next { return err("no space on FAT volume"); }
+        if nodes[i].directory && count * g.cluster_size > MAX_DIRECTORY {
+            return err("directory too large");
+        }
+        nodes[i].first = next;
+        nodes[i].count = count;
+        next += count;
+    }
+    ok(nodes)
+}
+
+fn _record(bytes name, int flags, int first, int size) -> result<bytes> {
+    // Use 1980-01-01, the first date representable in a DOS directory.
+    b.build(32, 0, [b.Patch(0, name), _field(11, flags, 1), _field(16, 33, 2),
+        _field(18, 33, 2), _field(20, first >> 16, 2), _field(24, 33, 2),
+        _field(26, first & 0xffff, 2), _field(28, size, 4)])
+}
+
+fn _directory_bytes(list<_Node> nodes, int index, bytes label) -> result<bytes> {
+    let node = nodes[index];
+    let mut entries = list<bytes>();
+    if index == 0 {
+        if label != b"NO NAME    " { push(entries, _record(label, 8, 0, 0)?); }
+    } else {
+        let parent = if node.parent == 0 { 0 } else { nodes[node.parent].first };
+        push(entries, _record(b".          ", 16, node.first, 0)?);
+        push(entries, _record(b"..         ", 16, parent, 0)?);
+    }
+    for child in node.children {
+        let item = nodes[child];
+        if item.prefix != b"" { push(entries, item.prefix); }
+        let flag = if item.directory { 16 } else { 32 };
+        push(entries, _record(item.alias, flag, item.first, buf.len(item.data))?);
+    }
+    ok(buf.join(entries, b""))
+}
+
+fn _table(Geometry g, list<_Node> nodes, int media) -> result<bytes> {
+    let mut data = b.fill(g.fat_sectors * 512, 0)?;
+    let marker = _mask(g.bits);
+    let mut ends = set<int>();
+    let mut total = 2;
+    for node in nodes {
+        if node.count == 0 { continue; }
+        total += node.count;
+        set_insert(ends, total - 1);
+    }
+    for cluster in 0..total {
+        let value = if cluster == 0 { (marker & ~255) | media }
+            else if cluster == 1 || set_contains(ends, cluster) { marker }
+            else { cluster + 1 };
+        let at = cluster * g.bits / 8;
+        if g.bits == 12 {
+            if cluster % 2 == 0 {
+                data[at] = value & 255;
+                data[at + 1] = value >> 8;
+            } else {
+                data[at] = (data[at] & 15) | ((value & 15) << 4);
+                data[at + 1] = value >> 4;
+            }
+        } else {
+            for byte in 0..g.bits / 8 { data[at + byte] = (value >> (byte * 8)) & 255; }
+        }
+    }
+    ok(data)
+}
+
+fn _boot(Geometry g, int media, bytes label) -> result<bytes> {
+    let floppy = media == 0xf0;
+    let mut parameters = [
+        b.Patch(0, if g.bits == 32 { hex"eb5890" } else { hex"eb3c90" }),
+        b.Patch(3, b"RUSTV   "), _field(11, 512, 2), _field(13, g.cluster_size / 512, 1),
+        _field(14, g.reserved, 2), _field(16, 2, 1), _field(17, g.root_entries, 2),
+        _field(21, media, 1), _field(24, if floppy { 18 } else { 63 }, 2),
+        _field(26, if floppy { 2 } else { 255 }, 2), _field(28, g.hidden, 4),
+        _field(510, 0xaa55, 2)
+    ];
+    if g.sectors < 65536 { push(parameters, _field(19, g.sectors, 2)); }
+    else { push(parameters, _field(32, g.sectors, 4)); }
+    let mut ext = 36;
+    if g.bits == 32 {
+        ext = 64;
+        push(parameters, _field(36, g.fat_sectors, 4));
+        push(parameters, _field(44, 2, 4));
+        push(parameters, _field(48, 1, 2));
+        push(parameters, _field(50, 6, 2));
+    } else {
+        push(parameters, _field(22, g.fat_sectors, 2));
+    }
+    push(parameters, _field(ext, if floppy { 0 } else { 128 }, 1));
+    push(parameters, _field(ext + 2, 0x29, 1));
+    push(parameters, _field(ext + 3, g.serial, 4));
+    push(parameters, b.Patch(ext + 7, label));
+    push(parameters, b.Patch(ext + 18, encoding.bytes(f"FAT{g.bits}   ")));
+    push(parameters, b.Patch(ext + 26, hex"cd18ebfe"));
+    b.build(512, 0, parameters)
+}
+
+fn _fsinfo(Geometry g, int used) -> result<bytes> {
+    let next = if used == g.clusters { 0xffffffff } else { 2 + used };
+    b.build(512, 0, [_field(0, 0x41615252, 4), _field(484, 0x61417272, 4),
+        _field(488, g.clusters - used, 4), _field(492, next, 4), _field(508, 0xaa550000, 4)])
+}
+
+fn build(int bits, int sectors, int hidden, int serial, text label, list<Source> sources) -> result<bytes> {
+    let title = if label == "" { "NO NAME" } else { text.upper(label) };
+    let name = _label(title)?;
+    let g = _shape(bits, sectors, hidden, serial, title)?;
+    let nodes = _tree(g, sources)?;
+    let media = if g.bits == 12 && g.sectors == 2880 && g.hidden == 0 { 0xf0 } else { 0xf8 };
+    let boot = _boot(g, media, name)?;
+    let table = _table(g, nodes, media)?;
+    let mut patches = [b.Patch(0, boot), b.Patch(g.reserved * 512, table),
+        b.Patch((g.reserved + g.fat_sectors) * 512, table)];
+    let root = (g.reserved + g.fat_sectors * 2) * 512;
+    let start = root + g.root_entries * 32;
+    let mut used = 0;
+    for i, node in nodes {
+        used += node.count;
+        let data = if node.directory { _directory_bytes(nodes, i, name)? } else { node.data };
+        if data == b"" { continue; }
+        let position = if i == 0 && bits != 32 { root } else { start + (node.first - 2) * g.cluster_size };
+        push(patches, b.Patch(position, data));
+    }
+    if bits == 32 {
+        let info = _fsinfo(g, used)?;
+        push(patches, b.Patch(512, info));
+        push(patches, b.Patch(6 * 512, boot));
+        push(patches, b.Patch(7 * 512, info));
+    }
+    b.build(g.sectors * 512, 0, patches)
+}

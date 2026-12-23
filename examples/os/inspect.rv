@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read a bounded image file. No mounting, device access or writes.
+use std bytes as buf;
+use std cli;
+use std disk;
+use std fat;
+use std fs;
+use std pe;
+use std source;
+
+fn inspect_app(bytes file) -> result<unit> {
+    let app = pe.parse(file)?;
+    let info = pe.header(app);
+    if info.machine != 0x8664 || info.subsystem != 10 || info.bits != 64 {
+        return err("expected a 64-bit x86 EFI application");
+    }
+    let relocations = list_len(pe.relocations(app)?);
+    print(f"EFI x64   {buf.len(file)} bytes   {relocations} relocations");
+    ok(())
+}
+
+fn inspect_volume(bytes raw, bool verify_boot) -> result<unit> {
+    let v = fat.parse(raw)?;
+    let g = fat.geometry(v);
+    let report = fat.check(v)?;
+    print(f"FAT{g.bits}   {g.sectors} sectors   {g.cluster_size} bytes per cluster");
+    print(f"Contents  {report.files} files   {report.directories} directories");
+    print(f"Clusters  {report.allocated} used   {report.free} free   {report.bad} bad   {report.lost} lost");
+    for item in fat.list_dir(v, "/")? {
+        let kind = if item.directory { "dir " } else { "file" };
+        print(f"  {kind}  {source.quote(item.name)}");
+    }
+    if report.lost > 0 { return err("unreachable clusters in FAT volume"); }
+    if verify_boot { return inspect_app(fat.read(v, "EFI/BOOT/BOOTX64.EFI")?); }
+    ok(())
+}
+
+fn inspect_disk(bytes raw, cli.Matches flags) -> result<unit> {
+    let sector = option_unwrap_or(cli.get_int(flags, "sector"), 512);
+    let image = disk.parse(raw, sector)?;
+    let h = disk.header(image);
+    print(f"GPT       {h.sectors} sectors   {h.sector_size} bytes per sector   {h.id}");
+    print(f"Tables    primary {h.primary}   backup {h.backup}   protective MBR {h.protective}");
+    let mut esp: option<int> = none();
+    for part in disk.partitions(image) {
+        print(f"  {part.slot}  start {part.start}   count {part.sectors}   {source.quote(part.name)}");
+        if part.kind == disk.efi_type() && esp == none() { esp = some(part.slot); }
+    }
+    if !h.primary || !h.backup || !h.protective { return err("incomplete GPT metadata"); }
+    if cli.has(flags, "table-only") { return ok(()); }
+    let mut chosen = cli.get_int(flags, "partition");
+    if chosen == none() { chosen = esp; }
+    if let some(slot) = chosen {
+        inspect_volume(disk.content(image, slot)?, !cli.has(flags, "files-only"))?;
+    } else if !cli.has(flags, "files-only") {
+        return err("no EFI System Partition");
+    }
+    ok(())
+}
+
+fn main() -> result<int> {
+    let spec = cli.command("inspect", "", "Check a RustV boot disk, FAT volume or x64 EFI application", [
+        cli.required(cli.operand("input", "FILE", "Image file up to 128 MiB")),
+        cli.flag("volume", "", "Inspect a bare FAT volume"),
+        cli.flag("table-only", "", "Check GPT metadata without opening a partition"),
+        cli.flag("files-only", "", "Skip the x64 EFI application check"),
+        cli.range(cli.number("sector", "", "BYTES", "GPT logical sector size, default 512"), 512, 4096),
+        cli.range(cli.number("partition", "p", "SLOT", "FAT partition, default first EFI slot"), 1, 4096)
+    ]);
+    let flags = match cli.parse_args(spec) {
+        ok(parsed) { parsed }
+        err(issue) { return ok(cli.report(issue)); }
+    };
+    if cli.has(flags, "table-only") && (cli.has(flags, "volume") ||
+        cli.has(flags, "files-only") || cli.has(flags, "partition")) {
+        return err("--table-only checks the GPT without selecting a volume or files");
+    }
+    let input = option_ok_or(cli.get_path(flags, "input"), "missing input path")?;
+    let raw = fs.read_regular_bounded(input, 134217728)?;
+    if cli.has(flags, "volume") {
+        inspect_volume(raw, !cli.has(flags, "files-only"))?;
+    } else if buf.starts_with(raw, b"MZ") && !cli.has(flags, "partition") && !cli.has(flags, "table-only") {
+        inspect_app(raw)?;
+    } else {
+        inspect_disk(raw, flags)?;
+    }
+    ok(0)
+}

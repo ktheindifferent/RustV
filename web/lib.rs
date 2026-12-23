@@ -70,6 +70,10 @@ pub mod json;
 pub mod math;
 #[path = "../stdlib/modules/matrix.rs"]
 pub mod matrix;
+#[path = "../stdlib/modules/fat.rs"]
+pub mod fat;
+#[path = "../stdlib/modules/disk.rs"]
+pub mod disk;
 #[path = "../stdlib/modules/buffer.rs"]
 pub mod buffer;
 #[path = "../stdlib/modules/elf.rs"]

@@ -425,11 +425,17 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
         header.append(f"const LANTERN_{key} = " + json.dumps(value, separators=(",", ":")) + ";")
     # Keep the full source for the API index. The manual runner consumes
     # only the shared part of the library. Compiled targets use both parts.
+    disk, marker, _ = (ROOT / "core/disk.rv").read_text().partition("// @compiled-only")
+    if not marker:
+        raise ValueError("missing disk target boundary")
     collections, marker, _ = (ROOT / "core/collections.rv").read_text().partition("// @compiled-only")
     if not marker:
         raise ValueError("missing collections target boundary")
     libraries = {"lantern": api, "editing": [(ROOT / "core/editing.rv").read_text()],
                  "geo": [(ROOT / "core/geo.rv").read_text()],
+                 "fat": [(ROOT / "core/fat.rv").read_text()],
+                 "disk": [disk, (ROOT / "core/disk_playground.rv").read_text()],
+                 "unicode": [(ROOT / "core/unicode.rv").read_text()],
                  "buffer": [(ROOT / "core/buffer.rv").read_text()],
                  "elf": [(ROOT / "core/elf.rv").read_text()],
                  "pe": [(ROOT / "core/pe.rv").read_text()],

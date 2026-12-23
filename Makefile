@@ -26,6 +26,8 @@ COMPILER_SOURCES += core/binary.rv stdlib/modules/binary_types.rs
 COMPILER_SOURCES += core/ranges.rv stdlib/modules/ranges_types.rs
 COMPILER_SOURCES += core/iter.rv stdlib/modules/iter_types.rs
 COMPILER_SOURCES += core/matrix.rv stdlib/modules/matrix_types.rs
+COMPILER_SOURCES += core/fat.rv stdlib/modules/fat_types.rs
+COMPILER_SOURCES += core/disk.rv stdlib/modules/disk_types.rs
 COMPILER_SOURCES += core/buffer.rv stdlib/modules/buffer_types.rs
 COMPILER_SOURCES += core/elf.rv stdlib/modules/elf_types.rs
 COMPILER_SOURCES += core/pe.rv stdlib/modules/pe_types.rs
@@ -86,7 +88,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino binary buffer cli collections csv_file cuid devices docopt editing elf encoding firmware forms geo glob graph grid history html http ids io iter layout math matrix mqtt music navigation neural numeric object_id option parallel pcm pe random random_native ranges regex resample result seq source stats stats_table streams task tensor terminal test time toml tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino binary buffer cli collections csv_file cuid devices disk docopt editing elf encoding fat firmware forms geo glob graph grid history html http ids io iter layout math matrix mqtt music navigation neural numeric object_id option parallel pcm pe random random_native ranges regex resample result seq source stats stats_table streams task tensor terminal test time toml tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -115,7 +117,7 @@ build/rustv-os: examples/os/compile.rv build/rustv1 build/sdk.version $(SDK_HELP
 
 # Optional x86-64 Linux check with OVMF, QEMU and GNU timeout.
 check-os: compiler-os
-	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/buffer.rv tests/contracts/stdlib/elf.rv tests/contracts/stdlib/pe.rv tests/contracts/stdlib/uefi.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/buffer.rv tests/contracts/stdlib/elf.rv tests/contracts/stdlib/pe.rv tests/contracts/stdlib/uefi.rv tests/contracts/stdlib/disk.rv tests/contracts/stdlib/fat.rv
 	build/rustv1 run tests/uefi_qemu.rv
 
 .PHONY: compiler-arduino
@@ -510,6 +512,10 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/iter.rs build/iter-stage2.rs
 	build/rustv2 emit-module core/matrix.rv -o build/matrix-stage2.rs
 	cmp build/matrix.rs build/matrix-stage2.rs
+	build/rustv2 emit-module core/fat.rv -o build/fat-stage2.rs
+	cmp build/fat.rs build/fat-stage2.rs
+	build/rustv2 emit-module core/disk.rv -o build/disk-stage2.rs
+	cmp build/disk.rs build/disk-stage2.rs
 	build/rustv2 emit-module core/buffer.rv -o build/buffer-stage2.rs
 	cmp build/buffer.rs build/buffer-stage2.rs
 	build/rustv2 emit-module core/elf.rv -o build/elf-stage2.rs
@@ -944,8 +950,9 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/devices.rv tests/contracts/stdlib/wire.rv tests/contracts/stdlib/mqtt.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/source.rv tests/contracts/stdlib/firmware.rv tests/contracts/stdlib/arduino.rv
 	build/rustv1 check --fast --lib examples/arduino/light_probe.rv
-	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/buffer.rv tests/contracts/stdlib/elf.rv tests/contracts/stdlib/pe.rv tests/contracts/stdlib/uefi.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/buffer.rv tests/contracts/stdlib/elf.rv tests/contracts/stdlib/pe.rv tests/contracts/stdlib/uefi.rv tests/contracts/stdlib/disk.rv tests/contracts/stdlib/fat.rv
 	build/rustv1 check --fast examples/os/compile.rv
+	build/rustv1 check --fast examples/os/inspect.rv
 	python3 tests/numeric.py
 	python3 tests/stream_traits.py
 	python3 tests/stats_numeric.py

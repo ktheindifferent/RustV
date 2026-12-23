@@ -23,6 +23,20 @@ printf 'HELLO FROM THE RESOURCE FILE' > build/message.txt
 build/rustv-os -r build/message.txt examples/os/boot_card.rv -o build/esp/EFI/BOOT/BOOTX64.EFI
 ```
 
+## Build a boot disk
+
+Choose an `.img` output to get a complete GPT disk with an EFI System Partition and two matching allocation tables. The host command uses [`std disk`](api/disk.md) and [`std fat`](api/fat.md), then reads the application back before committing the output file.
+
+```sh
+build/rustv-os examples/os/boot_card.rv -o build/boot.img
+build/rustv1 build examples/os/inspect.rv -o build/inspect
+build/inspect build/boot.img
+```
+
+The default image is 66 MiB. The 64 MiB FAT32 partition starts at sector 2048 and contains `/EFI/BOOT/BOOTX64.EFI`. One MiB at each end leaves room for the protective MBR, primary GPT and backup GPT. The [inspector](../examples/os/inspect.rv) prints partition bounds, table status, cluster counts and the EFI relocation count. Use `--table-only` for a disk with unformatted partitions, `--volume` for a bare FAT volume or `--files-only` to skip the boot application check. It reads regular files up to 128 MiB and leaves them unchanged.
+
+Use `--volume-mib` to select a partition size from 33 to 126 MiB. The disk and partition identifiers default to separate random UUIDs. For repeatable disk assembly, provide both with `--disk-id` and `--partition-id`, using distinct hyphenated GUIDs. Choose new identifiers for disks that will coexist. Disk options apply only to `.img` output.
+
 ## Run in QEMU
 
 Use QEMU with an x64 OVMF firmware pair. The following paths are common on Debian. The firmware variables use a temporary snapshot, and the virtual disk is a read-only view of `build/esp`. Close the window when the report appears.
@@ -35,7 +49,9 @@ qemu-system-x86_64 -nodefaults -machine q35,accel=tcg -cpu max -m 256M \
   -drive if=virtio,format=raw,readonly=on,file=fat:build/esp
 ```
 
-For an automated run, `make check-os` uses GNU timeout, the same QEMU machine and no display window. Set `RUSTV_OVMF_CODE` and `RUSTV_OVMF_VARS` to change the firmware paths. The tests check a graphics boot, a headless boot, a static archive and the boot report. A normal image has no QEMU port writes. The test command adds `--emulator` and attaches a debug console and exit device. A trace of `EK` indicates that the adapter reached EFI entry and then the kernel call. The debug exit status is twice the low seven bits of the return value plus one.
+To boot the raw disk, replace `file=fat:build/esp` on the last line with `file=build/boot.img`. This exercises the partition table and filesystem in the image itself. Keep the disk read-only during the test.
+
+For an automated run, `make check-os` uses GNU timeout, the same QEMU machine and no display window. Set `RUSTV_OVMF_CODE` and `RUSTV_OVMF_VARS` to change the firmware paths. The tests cover graphics, headless operation, archive linking, a raw GPT disk, the boot report and the freestanding memory and array operations. A normal image has no QEMU port writes. The test command adds `--emulator` and attaches a debug console and exit device. A trace of `EK` indicates that the adapter reached EFI entry and then the kernel call. The debug exit status is twice the low seven bits of the return value plus one.
 
 ## Write a kernel
 

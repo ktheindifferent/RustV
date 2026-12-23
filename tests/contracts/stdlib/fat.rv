@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fat;
+use std buffer as b;
+use std bytes as buf;
+use std encoding;
+use std text;
+
+fn fat_files() -> list<fat.Source> {
+    [
+        fat.Source("EFI/BOOT/BOOTX64.EFI", false, b"MZ kernel"),
+        fat.Source("Some Files/Report for Ω.txt", false, b"notes"),
+        fat.Source("Some Files/Report for 🌐.txt", false, b"world"),
+        fat.Source("Some Files/Empty", true, b""),
+        fat.Source("Some Files/REPORT~5.TXT", false, b"short"),
+        fat.Source("Some Files/zero", false, b""),
+        // Surrogate pair split across successive 13-unit directory records.
+        fat.Source("Some Files/abcdefghijkl🌐", false, b"pair"),
+        fat.Source("Some Files/one-two-three", false, b"thirteen")
+    ]
+}
+
+fn test_fat_widths_and_long_names() -> result<unit> {
+    for (bits, sectors) in [(12, 2880), (16, 16384), (32, 67584)] {
+        let raw = fat.build(bits, sectors, 2048, 0xaabbccdd, "Demo", fat_files())?;
+        let v = fat.parse(raw)?;
+        let g = fat.geometry(v);
+        if g.bits != bits || g.sectors != sectors || g.sector_size != 512 || g.cluster_size != 512 ||
+            g.hidden != 2048 || g.copies != 2 || g.label != "DEMO" || g.serial != 0xaabbccdd ||
+            buf.len(raw) != 512 * sectors || g.fat_sectors == 0 || g.reserved == 0 {
+            return err("FAT geometry");
+        }
+        let root = fat.list_dir(v, "/")?;
+        let files = fat.list_dir(v, "some files")?;
+        if list_len(root) != 2 || list_len(files) != 7 || root[0].name != "EFI" ||
+            !files[2].directory || files[0].alias == "REPORT~5.TXT" ||
+            fat.read(v, "Some Files/REPORT~5.TXT")? != b"short" ||
+            fat.read(v, "/Some Files/" + files[0].alias)? != b"notes" ||
+            fat.read(v, "some files/report for Ω.TXT")? != b"notes" ||
+            fat.read(v, "some files/report for 🌐.txt")? != b"world" ||
+            fat.read(v, "some files/abcdefghijkl🌐")? != b"pair" ||
+            fat.read(v, "some files/one-two-three")? != b"thirteen" ||
+            fat.read(v, "some files/zero")? != b"" ||
+            fat.read_range(v, "/EFI/BOOT/Bootx64.efi", 3, 6)? != b"kernel" ||
+            fat.read_range(v, "EFI/BOOT/BOOTX64.EFI", 9, 0)? != b"" {
+            return err("FAT names or contents");
+        }
+        let summary = fat.check(v)?;
+        if summary.files != 7 || summary.directories != 5 || summary.lost != 0 || summary.bad != 0 ||
+            summary.bytes_used != 36 || summary.free + summary.allocated != g.clusters {
+            return err("FAT tree summary");
+        }
+        if bits == 32 {
+            if g.root_cluster != 2 || g.root_entries != 0 || raw[..1024] != raw[3072..4096] ||
+                encoding.read_uint_le(raw, 1000, 4) != some(summary.free) ||
+                encoding.read_uint_le(raw, 1004, 4) != some(summary.allocated + 2) {
+                return err("FAT32 backup or free-cluster hint");
+            }
+        } else if g.root_cluster != 0 || g.root_entries == 0 { return err("fixed root"); }
+    }
+    ok(())
+}
+
+fn test_fat_fragmented_and_broken_chains() -> result<unit> {
+    let content = buf.join([b.fill(512, 1)?, b.fill(512, 2)?, b.fill(3, 3)?], b"");
+    let raw = fat.build(16, 8192, 0, 5, "", [fat.Source("FIRST", false, content),
+        fat.Source("NEXT", false, b"next")])?;
+    let v = fat.parse(raw)?;
+    let g = fat.geometry(v);
+    let f = fat.stat(v, "first")?;
+    if f.cluster != 2 || fat.chain(v, f.cluster)? != [2, 3, 4] || f.size != 1027 ||
+        is_ok(fat.chain(v, 0)) || is_ok(fat.chain(v, ~0)) { return err("cluster numbering"); }
+    let table = g.reserved * 512;
+    let other = table + g.fat_sectors * 512;
+    let root = other + g.fat_sectors * 512;
+    let start = root + 32 * g.root_entries;
+    let mut patches = [b.Patch(start + 512, b.fill(512, 3)?), b.Patch(start + 1024, b.fill(512, 2)?)];
+    // A fully valid chain in noncontiguous order, plus one orphan and
+    // one bad sector. Rewrite both tables to make this a real chain test.
+    for base in [table, other] {
+        push(patches, b.uint(base + 4, 4, 2, true)?);
+        push(patches, b.uint(base + 6, 0xfff8, 2, true)?);
+        push(patches, b.uint(base + 8, 3, 2, true)?);
+        push(patches, b.uint(base + 12, 0xffff, 2, true)?);
+        push(patches, b.uint(base + 14, 0xfff7, 2, true)?);
+    }
+    let split = fat.parse(b.patch(raw, patches)?)?;
+    let report = fat.check(split)?;
+    if report.lost != 1 || report.bad != 1 || fat.chain(split, 2)? != [2, 4, 3] ||
+        fat.read(split, "FIRST")? != content ||
+        fat.read_range(split, "FIRST", 511, 515)? != content[511..1026] {
+        return err("fragmented file or orphan count");
+    }
+    for link in [0, 1, 2, 3, 0xfff0, 0xfff7, 0xffff] {
+        let damaged = fat.parse(b.patch(raw, [b.uint(table + 6, link, 2, true)?,
+            b.uint(other + 6, link, 2, true)?])?)?;
+        if is_ok(fat.read(damaged, "FIRST")) || is_ok(fat.check(damaged)) {
+            return err("invalid link or short chain accepted");
+        }
+    }
+    let cross = fat.parse(b.patch(raw, [b.uint(root + 32 + 26, 4, 2, true)?])?)?;
+    if is_ok(fat.check(cross)) { return err("file sharing a cluster"); }
+    if is_ok(fat.parse(b.patch(raw, [b.uint(table + 6, 2, 2, true)?])?)) {
+        return err("inconsistent mirror");
+    }
+    ok(())
+}
+
+fn test_fat_directory_limits() -> result<unit> {
+    let mut items = list<fat.Source>();
+    for i in 0..69 { push(items, fat.Source(f"Logs/Part {i}.bin", false, encoding.u64_le(i))); }
+    let raw = fat.build(12, 2880, 0, 9, "TEST", items)?;
+    let v = fat.parse(raw)?;
+    let folder = fat.stat(v, "logs")?;
+    if list_len(fat.chain(v, folder.cluster)?) < 2 || list_len(fat.list_dir(v, "Logs")?) != 69 ||
+        fat.read(v, "logs/part 68.bin")? != encoding.u64_le(68) ||
+        is_ok(fat.read(v, "logs")) || is_ok(fat.read(v, "Logs/Part 1.bin/next")) ||
+        is_ok(fat.list_dir(v, "Logs/Part 1.bin")) ||
+        is_ok(fat.read_range(v, "Logs/Part 1.bin", 8, 1)) ||
+        is_ok(fat.read_range(v, "Logs/Part 1.bin", ~0, 0)) ||
+        is_ok(fat.read_range(v, "Logs/Part 1.bin", 1, ~0)) { return err("directory growth or ranges"); }
+    for name in [".", "..", "//Logs", "a//b", "a/b/", "../x", "x/..", "a/b.", "foo ", "ab:c",
+        "a\\b", "sub/?", "ab\0cd", "", "/"] {
+        if is_ok(fat.build(12, 2880, 0, 0, "FILES", [fat.Source(name, false, b"x")])) {
+            return err("invalid path in image");
+        }
+    }
+    let names = [fat.Source("LOG", false, b"data"), fat.Source("log", false, b"second")];
+    let clash = [fat.Source("LOG/bar", false, b""), fat.Source("log", false, b"")];
+    let over = [for i in 0..225 { fat.Source(int_text(i), false, b"") }];
+    if is_ok(fat.build(12, 2880, 0, 0, "FILES", names)) ||
+        is_ok(fat.build(12, 2880, 0, 0, "FILES", clash)) ||
+        is_ok(fat.build(12, 2880, 0, 0, "FILES", over)) ||
+        is_ok(fat.build(12, 2880, 0, 0, "FILES", [fat.Source("wide", false, raw)])) ||
+        is_ok(fat.build(12, 2880, 0, 0, "FILES", [fat.Source("dir", true, b"x")])) {
+        return err("duplicate, invalid source or overfull FAT volume");
+    }
+    ok(())
+}
+
+fn test_fat_corrupt_metadata() -> result<unit> {
+    let raw = fat.build(12, 2880, 0, 0, "FILES", [fat.Source("My long name", false, b"ok")])?;
+    let volume = fat.parse(raw)?;
+    let alias = fat.stat(volume, "my long name")?.alias;
+    let g = fat.geometry(volume);
+    let root = (g.reserved + g.copies * g.fat_sectors) * 512;
+    let torn = b.patch(raw, [b.uint(root + 32 + 13, raw[root + 32 + 13] ^ 1, 1, true)?])?;
+    let recovered = fat.parse(torn)?;
+    if is_ok(fat.stat(recovered, "My long name")) || fat.read(recovered, alias)? != b"ok" {
+        return err("invalid long name must fall back to short name");
+    }
+    for change in [b.uint(0, 0, 1, true)?, b.uint(11, 513, 2, true)?, b.uint(13, 0, 1, true)?,
+        b.uint(13, 3, 1, true)?, b.uint(14, 0, 2, true)?, b.uint(16, 5, 1, true)?,
+        b.uint(17, 0, 2, true)?, b.uint(19, 65535, 2, true)?, b.uint(21, 0, 1, true)?,
+        b.uint(22, 1, 2, true)?, b.uint(510, 0, 2, true)?, b.uint(512, 0, 1, true)?] {
+        if is_ok(fat.parse(b.patch(raw, [change])?)) { return err("invalid FAT geometry accepted"); }
+    }
+    for n in [0, 511, 512, buf.len(raw) - 1] {
+        if is_ok(fat.parse(raw[..n])) { return err("truncated volume"); }
+    }
+    if is_ok(fat.build(8, 2880, 0, 0, "X", [])) || is_ok(fat.build(16, 2880, 0, 0, "X", [])) ||
+        is_ok(fat.build(32, 65536, 0, 0, "", [])) || is_ok(fat.build(12, ~0, 0, 0, "", [])) ||
+        is_ok(fat.build(12, 2880, 0, 0, "BAD?", [])) || is_ok(fat.build(12, 2880, ~0, 0, "X", [])) {
+        return err("invalid writer geometry");
+    }
+    ok(())
+}
+
+fn test_fat_active_copy() -> result<unit> {
+    let bytes_in = fat.build(32, 67584, 0, 1, "BOOT", [fat.Source("BOOT", false, b"abc")])?;
+    let first = 32 * 512;
+    let other = b.patch(bytes_in, [b.uint(40, 0x81, 2, true)?, b.uint(first, 0, 4, true)?])?;
+    if fat.read(fat.parse(other)?, "BOOT")? != b"abc" ||
+        is_ok(fat.parse(b.patch(other, [b.uint(40, 0x82, 2, true)?])?)) ||
+        is_ok(fat.parse(b.patch(bytes_in, [b.uint(44, 0xffffffff, 4, true)?])?)) {
+        return err("FAT32 active table or root");
+    }
+    ok(())
+}

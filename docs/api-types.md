@@ -554,6 +554,62 @@ A linked freestanding program, ready to embed in an EFI application. Reuse it wi
 
 The relative `int entry` address, byte sizes for `int code`, `int constants` and `int globals`, and the number of absolute pointer `int relocations`. Code and constant sizes include page padding.
 
+### `disk.Partition`
+
+A GPT slot numbered from one, with type and unique GUIDs, a UTF-16 name, a starting sector, a sector count and 64 attribute bits.
+
+`int slot` · `text kind` · `text id` · `text name` · `int start` · `int sectors` · `int attributes`
+
+### `disk.Volume`
+
+A partition and its initial contents for `disk.build`. The writer fills unused bytes with zeros.
+
+[`disk.Partition partition`](#diskpartition) · `bytes content`
+
+### `disk.Legacy`
+
+One of the four primary MBR slots. The partition type is a byte. Sector addresses count from the beginning of the image.
+
+`int slot` · `int kind` · `int start` · `int sectors` · `bool active`
+
+### `disk.Header`
+
+Disk identifier, logical sector size in bytes, total sector count and inclusive usable sector bounds. The final flags indicate which copies passed validation and whether the MBR protects the whole disk.
+
+`text id` · `int sector_size` · `int sectors` · `int first` · `int last` · `bool primary` · `bool backup` · `bool protective`
+
+### `disk.Drive`
+
+An in-memory disk with at least one valid GPT copy. Inspect it through `disk.header`, `disk.partitions` and `disk.content`.
+
+### `fat.Source`
+
+One relative name and its contents for `fat.build`. A directory must have empty data. Missing parent directories are created automatically.
+
+`text name` · `bool directory` · `bytes data`
+
+### `fat.Volume`
+
+A FAT12, FAT16 or FAT32 volume with validated geometry and a selected allocation table. Use `fat.check` to inspect the whole directory tree.
+
+### `fat.Geometry`
+
+A decoded BIOS parameter block. Sector and cluster sizes count bytes. Reserved, hidden and table sizes count sectors. The volume label here comes from the extended boot record.
+
+`int bits` · `int sector_size` · `int cluster_size` · `int sectors` · `int clusters` · `int reserved` · `int copies` · `int fat_sectors` · `int root_cluster` · `int root_entries` · `int hidden` · `int serial` · `text label`
+
+### `fat.Entry`
+
+A file or directory, with a display name, an 8.3 alias and raw attributes. The cluster is the first in the chain. Size counts bytes of file data.
+
+`text name` · `text alias` · `bool directory` · `int attributes` · `int cluster` · `int size`
+
+### `fat.Report`
+
+Totals for the reachable files and directories, including the root. `bytes_used` counts file payloads. The last four fields count clusters. Lost clusters are allocated but unreachable.
+
+`int files` · `int directories` · `int bytes_used` · `int allocated` · `int free` · `int bad` · `int lost`
+
 ### `neural.Network`
 
 A [dense predictor](api/neural.md) with validated widths, activation and finite parameters. Use `neural.initialize`, `neural.from_parameters` or `neural.decode`.

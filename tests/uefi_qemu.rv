@@ -5,6 +5,8 @@ use std process;
 use std fs;
 use std env;
 use std pe;
+use std disk;
+use std fat;
 
 fn command(path tool, list<path> arguments) -> result<int> {
     let child = process.start_program(tool, arguments)?;
@@ -22,14 +24,15 @@ fn boot(path esp, path log, bool display, int code, text trace) -> result<unit> 
     let video = if display { "std" } else { "none" };
     let system = firmware("RUSTV_OVMF_CODE", "/usr/share/OVMF/OVMF_CODE_4M.fd")?;
     let variables = firmware("RUSTV_OVMF_VARS", "/usr/share/OVMF/OVMF_VARS_4M.fd")?;
-    let volume = text_replace(path_text(esp)?, ",", ",,");
+    let filename = text_replace(path_text(esp)?, ",", ",,");
+    let volume = if fs.extension(esp) == some(path("img")) { filename } else { "fat:" + filename };
     fs.replace_text(log, "")?;
     let options = ["-k", "2s", "60s", "qemu-system-x86_64", "-nodefaults", "-no-reboot",
         "-machine", "q35,accel=tcg", "-cpu", "max", "-m", "256M", "-nic", "none",
         "-display", "none", "-vga", video, "-monitor", "none", "-serial", "none",
         "-drive", "if=pflash,format=raw,unit=0,readonly=on,file=" + system,
         "-drive", "if=pflash,format=raw,unit=1,snapshot=on,file=" + variables,
-        "-drive", "if=virtio,format=raw,readonly=on,file=fat:" + volume,
+        "-drive", "if=virtio,format=raw,readonly=on,file=" + volume,
         "-device", "isa-debug-exit,iobase=0xf4,iosize=4", "-debugcon", "file:" + path_text(log)?];
     let status = command(path("timeout"), [for arg in options { path(arg) }])?;
     let debug = fs.read_text_bounded(log, 1024)?;
@@ -71,6 +74,25 @@ fn main() -> result<unit> {
         return err("archive linking failed");
     }
     boot(esp, log, true, 23, "EK")?;
+    let raw_disk = fs.join(root.path, "boot disk.img");
+    let disk_id = "1324b1c8-aca1-445f-9039-d63a4c29c28a";
+    let part_id = "e0778eb8-71cf-4d5b-8cc8-182d1d3a66bf";
+    if command(sdk, [archive, emulator, embed, resource, output, raw_disk,
+        path("--disk-id"), path(disk_id), path("--partition-id"), path(part_id),
+        path("--volume-mib"), path("33")])? != 0 { return err("disk image compilation failed"); }
+    let file = fs.read_regular_bounded(raw_disk, 36700160)?;
+    let table = disk.parse(file, 512)?;
+    let header = disk.header(table);
+    let part = disk.partitions(table);
+    if !header.primary || !header.backup || !header.protective || header.id != disk_id ||
+        list_len(part) != 1 || part[0].id != part_id || part[0].kind != disk.efi_type() ||
+        part[0].start != 2048 || part[0].sectors != 67584 { return err("invalid boot disk layout"); }
+    let filesystem = fat.parse(disk.content(table, 1)?)?;
+    if fat.check(filesystem)?.lost != 0 || fat.geometry(filesystem).bits != 32 ||
+        fat.read(filesystem, "/EFI/BOOT/BOOTX64.EFI")? != fs.read_regular_bounded(target, 1048576)? {
+        return err("boot application changed on disk");
+    }
+    boot(raw_disk, log, true, 23, "EK")?;
     if command(sdk, [path("examples/os/boot_card.rv"), emulator, output, target])? != 0 {
         return err("boot report compilation failed");
     }
