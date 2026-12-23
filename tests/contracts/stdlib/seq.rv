@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std task;
 use std seq;
 use std test;
 
@@ -146,6 +147,92 @@ fn test_sequence_callbacks() -> result<unit> {
         test.equal(seq.scan(xs, 0, |a,x| a + x + 1), [for i in 1..=size { i * (i + 1) / 2 }]);
         let rejected = seq.try_for_each(xs, |x| if x == limit { err("stop") } else { ok(()) });
         test.equal(is_err(rejected), limit < size);
+        ok(())
+    })
+}
+
+
+// Separate payloads on either side expose swapped operands, truncated
+// tails and unstable ordering even when multiple items share a key.
+fn test_sequence_distinct_sides() -> result<unit> {
+    trials(|n| {
+        let a = n % 12;
+        let b = draw(n,3) % 12;
+        let left = [for i in 0..a { i }];
+        let right = [for i in 0..b { i+100 }];
+        let mut pairs = list<(int,int)>();
+        let mut padded = list<(option<int>,option<int>)>();
+        let mut weave = list<int>();
+        for i in 0..12 {
+            let l = list_get(left,i);
+            let r = list_get(right,i);
+            if is_some(l) || is_some(r) { push(padded,(l,r)); }
+            if let some(x) = l { push(weave,x); }
+            if let some(y) = r { push(weave,y); }
+            if let (some(x),some(y)) = (l,r) { push(pairs,(x,y)); }
+        }
+        test.equal(seq.interleave(left,right),weave);
+        test.equal(seq.zip_longest(left,right,|x,y| (x,y)),padded);
+        test.equal(seq.zip_with(left,right,|x,y| 1000*x+y),[for (x,y) in pairs { 1000*x+y }]);
+        test.equal(seq.zip(left,right),pairs);
+        test.equal(seq.unzip(pairs),(left[..list_len(pairs)],right[..list_len(pairs)]));
+        let exact = seq.zip_exact(left,right);
+        if a == b { test.equal(exact,ok(pairs)); }
+        else { test.equal(exact,err(f"seq.zip_exact needs equal lengths, got {a} and {b}")); }
+        let both = [..left,..right];
+        let mut merged = list<int>();
+        for key in 0..4 {
+            for item in both { if item%100/3 == key { push(merged,item); } }
+        }
+        let seen: task.Slot<list<int>> = task.slot();
+        let actual = seq.merge_by(left,right,|item| {
+            let state = task.slot_read(seen);
+            let mut order = option_unwrap_or(state.value,list<int>());
+            push(order,item);
+            test.expect(task.slot_publish(seen,state.revision,order),"key order");
+            item%100/3
+        });
+        test.equal(actual,merged);
+        test.equal(option_unwrap_or(task.slot_read(seen).value,list<int>()),both);
+        test.equal(seq.min_by(both,|item| item%100/3),list_first(both));
+        let mut top = none::<int>();
+        if let some(last) = list_last(merged) {
+            for x in both {
+                if x%100/3 == last%100/3 { top = some(x); break; }
+            }
+        }
+        test.equal(seq.max_by(both,|item| item%100/3),top);
+        ok(())
+    })
+}
+
+fn test_sequence_first_failure() -> result<unit> {
+    trials(|n| {
+        let stop = n%17;
+        let items = [for i in 0..stop+3 { i+100 }];
+        let check = |x: int| {
+            test.expect(x <= stop+100,"callback after first error");
+            if x == stop+100 { err::<int,int>(stop) } else { ok(x) }
+        };
+        let keep = |x: int| ok::<bool,int>(check(x)?%2 == 0);
+        let choose = |x: int| ok::<option<int>,int>(bool_then_some(check(x)?%2 == 0,x));
+        test.equal(seq.try_map(items,check),err(stop));
+        test.equal(seq.try_map_indexed(items,|i,x| {
+            test.equal(i+100,x);
+            check(x)
+        }),err(stop));
+        test.equal(seq.try_for_each(items,|x| { check(x)?; ok::<unit,int>(()) }),err(stop));
+        test.equal(seq.try_filter(items,keep),err(stop));
+        test.equal(seq.try_filter_map(items,choose),err(stop));
+        test.equal(seq.try_filter_map_indexed(items,|i,x| {
+            test.equal(i+100,x);
+            choose(x)
+        }),err(stop));
+        test.equal(seq.try_fold(items,0,|sum,x| ok::<int,int>(sum + check(x)?)),err(stop));
+        // An error before a match must propagate instead of returning none.
+        test.equal(seq.try_find(items,|x| ok::<bool,int>(check(x)? == 0)),err(stop));
+        test.equal(seq.try_find_map(items,|x| ok::<option<int>,int>(bool_then_some(check(x)? == 0,x))),
+                   err(stop));
         ok(())
     })
 }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std task;
 use std iter as it;
 use std test;
 
@@ -141,6 +142,104 @@ fn test_iter_failure_boundaries() -> result<unit> {
         test.equal(it.try_collect(kept), err("stop"));
         test.equal(it.try_fold(source, 0, |a,x| ok::<int>(a + check(x)?)), err("stop"));
         test.equal(it.try_for_each(source, |x| { check(x)?; ok::<unit>(()) }), err("stop"));
+        ok(())
+    })
+}
+
+
+fn iter_visit(task.Slot<int> log, int index) {
+    let state = task.slot_read(log);
+    test.equal(option_unwrap_or(state.value,0),index);
+    test.expect(task.slot_publish(log,state.revision,index+1),"out of order");
+}
+
+fn test_iterator_pull_limits() -> result<unit> {
+    trials(|n| {
+        let stop = n % 12;
+        let count = stop+1;
+        let visits: task.Slot<int> = task.slot();
+        let source = it.inspect(it.range(0,count+2),|x| iter_visit(visits,x));
+        let transformed = it.map(source,|x| x+10);
+        let limited = it.take_until(transformed,|x| x == stop+10);
+        test.equal(task.slot_read(visits).value,none());
+        test.equal(it.collect(limited),[for i in 0..count { i+10 }]);
+        test.equal(task.slot_read(visits).value,some(count));
+
+        // Windows read a full first window and one item per later window.
+        // Taking zero windows may not even request the first element.
+        let width = 1 + draw(n,0) % 5;
+        let requests: task.Slot<int> = task.slot();
+        let stream = it.inspect(it.range(0,32),|x| iter_visit(requests,x));
+        let windows = it.collect(it.take(it.windows(stream,width),stop));
+        test.equal(list_len(windows),stop);
+        test.equal(option_unwrap_or(task.slot_read(requests).value,0),
+                   if stop == 0 { 0 } else { width + stop - 1 });
+        for i, row in windows { test.equal(row,[for j in i..i+width { j }]); }
+
+        let peeks: task.Slot<int> = task.slot();
+        let values = it.inspect(it.range(0,count+1),|x| iter_visit(peeks,x));
+        let spaced = it.collect(it.take(it.intersperse(values,MAX_INT),2*stop));
+        test.equal(list_len(spaced),2*stop);
+        for i, x in spaced { test.equal(x,if i%2 == 0 { i/2 } else { MAX_INT }); }
+        test.equal(option_unwrap_or(task.slot_read(peeks).value,0),if stop == 0 { 0 } else { count });
+
+        // An equal key must retain the earliest payload and run exactly once.
+        let keys: task.Slot<int> = task.slot();
+        let ends = it.minmax_by(it.range(0,count),|i| {
+            iter_visit(keys,i);
+            i / 3
+        });
+        test.equal(ends,some((0,stop/3*3)));
+        test.equal(task.slot_read(keys).value,some(count));
+        let sentinel = it.inspect(it.once(n),|x| test.expect(false,"read unused input"));
+        test.equal(it.count(it.chunks(sentinel,0)),0);
+        test.equal(it.count(it.windows(sentinel,0)),0);
+        test.equal(it.count(it.step_by(sentinel,0)),0);
+        test.equal(it.count(it.zip(it.empty::<int>(),sentinel)),0);
+        ok(())
+    })
+}
+
+fn test_iterator_unequal_inputs() -> result<unit> {
+    trials(|n| {
+        let a = n % 13;
+        let b = draw(n,1) % 13;
+        let left = it.range(0,a);
+        let right = it.range(100,100+b);
+        let common = if a < b { a } else { b };
+        let total = if a > b { a } else { b };
+        let pairs = [for i in 0..common { (i,100+i) }];
+        let values = it.collect(it.zip(left,right));
+        test.equal(values,pairs);
+        test.equal(it.collect(it.zip_with(left,right,|(x,y)| y-x)),[100; common]);
+        test.equal(it.unzip(it.from_list(values)),
+                   ([for i in 0..common { i }],[for i in 0..common { 100+i }]));
+        // Observe end-of-stream too. Repeatedly polling the shorter side
+        // can preserve the output values while repeating side effects.
+        let left_calls: task.Slot<int> = task.slot();
+        let right_calls: task.Slot<int> = task.slot();
+        let first = it.unfold(0,|i| {
+            iter_visit(left_calls,i);
+            bool_then_some(i<a,(i,i+1))
+        });
+        let second = it.unfold(0,|i| {
+            iter_visit(right_calls,i);
+            bool_then_some(i<b,(100+i,i+1))
+        });
+        let padded = it.collect(it.zip_longest(first,second));
+        test.equal(task.slot_read(left_calls).value,some(a+1));
+        test.equal(task.slot_read(right_calls).value,some(b+1));
+        test.equal(list_len(padded),total);
+        let mut weave = list<int>();
+        let mut reverse = list<int>();
+        for i, pair in padded {
+            test.equal(pair,(bool_then_some(i<a,i),bool_then_some(i<b,i+100)));
+            if i < a { push(weave,i); }
+            if i < b { push(weave,i+100); push(reverse,i+100); }
+            if i < a { push(reverse,i); }
+        }
+        test.equal(it.collect(it.interleave(left,right)),weave);
+        test.equal(it.collect(it.interleave(right,left)),reverse);
         ok(())
     })
 }

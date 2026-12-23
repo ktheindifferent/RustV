@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// The Rust seed pairs the parameter names and bounds with zip(). Match
+// that limit even if one list belongs to an earlier declaration.
+fn test_compiler_record_parameter_prefix() -> result<unit> {
+    let owned = "rv_A: Clone + rustv_modules::serde::de::DeserializeOwned";
+    let start = "#[derive(rustv_modules::serde::Serialize,rustv_modules::serde::Deserialize)] " +
+        "#[serde(crate = \"rustv_modules::serde\", bound(deserialize = \"";
+    let end = "\"))] #[derive(Clone)] ";
+    trials(|n| {
+        let mut names = ["rv_A"];
+        let mut bounds = [owned];
+        let mut expected = list<text>();
+        for i in 0..(n % 13) {
+            let name = "rv_T" + int_text(i);
+            push(names,name);
+            match draw(n,i) % 3 {
+                0 { push(bounds,"const " + name + ": usize"); }
+                1 { push(bounds,name + ": Clone + rustv_modules::serde::de::DeserializeOwned"); }
+                _ {
+                    push(bounds,name + ": Clone");
+                    push(expected,name + ": rustv_modules::serde::Deserialize<'de>");
+                }
+            }
+        }
+        let declaration = "<" + text_join(bounds,",") + ">";
+        let target = start + text_join(expected,",") + end;
+        test.equal(record_attributes(false,true,false,declaration,names,bounds,"Clone"),target);
+        let mut longer = names;
+        push(longer,"rv_extra");
+        test.equal(record_attributes(false,true,false,declaration,longer,bounds,"Clone"),target);
+        let mut extra = bounds;
+        push(extra,"rv_extra: Clone");
+        test.equal(record_attributes(false,true,false,declaration,names,extra,"Clone"),target);
+        test.equal(record_attributes(false,true,false,declaration,names,[],"Clone"),start + end);
+        test.equal(record_attributes(false,true,false,declaration,[],bounds,"Clone"),start + end);
+        ok(())
+    })
+}

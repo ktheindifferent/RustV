@@ -363,6 +363,17 @@ with a flat buffer and checks that propagation skips the write.
 32 bits, including every signed byte pair. Run
 `python3 tools/contracts.py language.updates language.widths --stage 2 --cases 4096`.
 
+The seed pairs parameter names and bounds with `zip` in `bootstrap/parser.rs`.
+Keep the same upper limit in `compiler/records.rv` when a metadata list is
+short. Run `python3 tools/contracts.py compiler.record_metadata compiler.syntax language.records`
+and `python3 tests/schema_migration.py`. The language tests also check that
+JSON, CSV and TOML agree on aliases, defaults and unsigned integer bounds.
+
+For changes to lazy iterators and ordered list transforms, run
+`python3 tools/contracts.py stdlib.iter stdlib.seq --cases 1024`. Distinct
+payloads expose swapped operands. Slots count key evaluations, extra
+lookahead and repeated requests after the end of an iterator.
+
 `language.patterns` checks guard retries, signed domains and snapshots
 of nested rest captures. `language.diagnostics` and `language.programs`
 use the runner's selected driver. Keep each diagnostic file a function of

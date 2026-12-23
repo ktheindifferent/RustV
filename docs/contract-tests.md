@@ -153,6 +153,18 @@ index and value expressions. Invalid replacements and a failed `?`
 must leave the destination intact. Run both with
 `python3 tools/contracts.py language.widths language.updates --cases 4096`.
 
+Use `python3 tools/contracts.py stdlib.seq stdlib.iter --cases 1024`
+for unequal inputs, stable ordering of tied keys and callbacks that
+must stop at the first error. The lazy iterator tests count input
+requests, including requests that return the end of a stream.
+
+The [record tests](../tests/contracts/language/records.rv) read older
+field names in JSON, CSV and TOML. They compare the exact output of
+the migrated record, distinguish missing values from explicit empty
+ones and reject repeated, unknown or out-of-range fields. Run
+`python3 tools/contracts.py compiler.record_metadata compiler.syntax language.records`
+to test both the compiler helpers and their behavior in a compiled program.
+
 The [disk](../tests/contracts/stdlib/disk.rv) and
 [FAT](../tests/contracts/stdlib/fat.rv) properties build small images in
 memory. They compare padded sectors and file ranges with the input bytes.

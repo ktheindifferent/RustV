@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std json;
+use std csv;
+use std toml;
+
+// All three formats rely on the field annotations emitted by the compiler.
+// The old names are input-only. The default applies only on omission.
+json sparse strict struct VersionedReading(
+    alias("legacy") alias("first") int number,
+    default("unset") option<text> tag,
+    default(true) bool ready
+);
+csv strict struct CsvVersionedReading(
+    alias("legacy") alias("first") int number,
+    default("unset") option<text> tag,
+    default(true) bool ready
+);
+json strict struct ReadingFrame<T: json,U>(T data, U extra);
+
+fn test_language_migrating_fields() -> result<unit> {
+    trials(|n| {
+        let digits = int_text(n);
+        let key = ["number","legacy","first"][n % 3];
+        let input = "\"" + key + "\":" + digits;
+        let row: VersionedReading = json.decode("{" + input + "}")?;
+        let table: VersionedReading = toml.decode(key + " = " + digits + "\n")?;
+        let cells: list<CsvVersionedReading> = csv.decode(key + "\n" + digits + "\n")?;
+        test.equal(list_len(cells),1);
+        test.equal((row.number,row.tag,row.ready),(n,some("unset"),true));
+        test.equal((table.number,table.tag,table.ready),(n,some("unset"),true));
+        test.equal((cells[0].number,cells[0].tag,cells[0].ready),(n,some("unset"),true));
+        let wire = "{\"number\":" + digits + ",\"tag\":\"unset\",\"ready\":true}";
+        test.equal(json.encode_record(row)?,wire);
+        test.equal(toml.encode(table)?,"number = " + digits + "\ntag = \"unset\"\nready = true\n");
+        test.equal(csv.encode(cells)?,"number,tag,ready\n" + digits + ",unset,true\n");
+
+        // Null, empty and false all differ from an omitted key.
+        let cleared: VersionedReading = json.decode("{" + input + ",\"tag\":null,\"ready\":false}")?;
+        let empty: VersionedReading = toml.decode("ready = false\ntag = ''\n" + key + " = " + digits)?;
+        let reordered: list<CsvVersionedReading> = csv.decode("ready,tag," + key + "\nfalse,," + digits + "\n")?;
+        test.equal(json.encode_record(cleared)?,"{\"number\":" + digits + ",\"ready\":false}");
+        test.equal((empty.number,empty.tag,empty.ready),(n,some(""),false));
+        test.equal((reordered[0].number,reordered[0].tag,reordered[0].ready),(n,none::<text>(),false));
+        // The record has both an explicit json bound and an inferred one.
+        let tag = sample_text(n);
+        let packet = ReadingFrame(row,tag);
+        let decoded: ReadingFrame<VersionedReading,text> = json.decode(json.encode_record(packet)?)?;
+        test.equal(decoded.extra,tag);
+        test.equal(json.encode_record(decoded.data)?,wire);
+        ok(())
+    })
+}
+
+fn test_language_record_rejections() -> result<unit> {
+    trials(|n| {
+        let digits = int_text(n);
+        let field = if n % 2 == 0 { "legacy" } else { "first" };
+        for extra in ["number","other",field] {
+            let object = "{\"" + field + "\":" + digits + ",\"" + extra + "\":" + digits + "}";
+            let table = field + " = " + digits + "\n" + extra + " = " + digits + "\n";
+            let flat = field + "," + extra + "\n" + digits + "," + digits + "\n";
+            test.expect(is_err(json.decode::<VersionedReading>(object)),"unexpected JSON key");
+            test.expect(is_err(toml.decode::<VersionedReading>(table)),"unexpected TOML key");
+            test.expect(is_err(csv.decode::<CsvVersionedReading>(flat)),"unexpected CSV header");
+        }
+        for invalid in ["-1","18446744073709551616","18446744073709551615" + digits,"true"] {
+            let object = "{\"" + field + "\":" + invalid + "}";
+            test.expect(is_err(json.decode::<VersionedReading>(object)),"invalid JSON int");
+            test.expect(is_err(toml.decode::<VersionedReading>(field+" = "+invalid)),"invalid TOML int");
+            test.expect(is_err(csv.decode::<CsvVersionedReading>(field+"\n"+invalid+"\n")),"invalid CSV int");
+        }
+        ok(())
+    })
+}
