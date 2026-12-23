@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A shared writer has one owner at publication. Removing the staged file
+// from that owner closes every copy, including on cancellation or failure.
+use std error;
+
+host fn problem(text operation, text kind, text message) -> error.Error;
+host fn shown(path name) -> text;
+host fn plain(error.Error issue) -> text;
+
+fn _plain<T>(result<T,error.Error> value) -> result<T> {
+    match value {
+        ok(item) { ok(item) }
+        err(issue) { err(plain(issue)) }
+    }
+}
+
+// Keep only ordinary access bits. In particular, a write cannot transfer
+// set-user-ID, set-group-ID or sticky bits to the newly created file.
+fn stage_detailed<T>(path target, result<option<(bool,int)>,error.Error> previous,
+                     mut fn(int,option<int>) -> result<T,error.Error> create)
+    -> result<T,error.Error> {
+    let mut permissions = none();
+    if let some((regular,mode)) = previous? {
+        if !regular {
+            let name = shown(target);
+            return err(problem("stage output","invalid_target",
+                               f"refusing to replace a non-regular file: {name}"));
+        }
+        permissions = some(mode & 0o777);
+    }
+    create(0o600,permissions)
+}
+
+fn stage<T>(path target, result<option<(bool,int)>,error.Error> previous,
+            mut fn(int,option<int>) -> result<T,error.Error> create) -> result<T> {
+    _plain(stage_detailed(target,previous,create))
+}
+
+enum _Step { Take, Flush, Restore, Sync, Rename, Directory, Standard }
+
+// The first check avoids unnecessary I/O. The final check is just before
+// the rename. After that the caller needs the actual publication result.
+fn _finish(bool staged, bool cancellable, mut fn() -> bool stopped,
+           mut fn(_Step) -> result<unit,error.Error> perform) -> result<bool,error.Error> {
+    if !staged {
+        if cancellable {
+            return err(problem("commit output","invalid_input","commit_until needs a staged file"));
+        }
+        perform(_Step::Standard)?;
+        return ok(true);
+    }
+    perform(_Step::Take)?;
+    if cancellable && stopped() { return ok(false); }
+    perform(_Step::Flush)?;
+    perform(_Step::Restore)?;
+    perform(_Step::Sync)?;
+    if cancellable && stopped() { return ok(false); }
+    perform(_Step::Rename)?;
+    perform(_Step::Directory)?;
+    ok(true)
+}
+
+fn commit_detailed(bool staged, mut fn(_Step) -> result<unit,error.Error> perform)
+    -> result<unit,error.Error> {
+    _finish(staged,false,|| { false },perform)?;
+    ok(())
+}
+
+fn commit(bool staged, mut fn(_Step) -> result<unit,error.Error> perform) -> result<unit> {
+    _plain(commit_detailed(staged,perform))
+}
+
+fn discard(bool staged, mut fn(_Step) -> result<unit,error.Error> perform) -> result<unit> {
+    if staged { return _plain(perform(_Step::Take)); }
+    ok(())
+}
+
+fn commit_until_detailed(bool staged, mut fn() -> bool stopped,
+                         mut fn(_Step) -> result<unit,error.Error> perform)
+    -> result<bool,error.Error> {
+    _finish(staged,true,stopped,perform)
+}
+
+fn commit_until(bool staged, mut fn() -> bool stopped,
+                mut fn(_Step) -> result<unit,error.Error> perform) -> result<bool> {
+    _plain(commit_until_detailed(staged,stopped,perform))
+}

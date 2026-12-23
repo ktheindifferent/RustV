@@ -6,6 +6,7 @@ use std bytes;
 use std text;
 use std encoding;
 use std task;
+use std error;
 
 fn test_io_bounded_copy() -> result<unit> {
     let temp = fs.temporary()?;
@@ -231,5 +232,50 @@ fn test_io_prompt_eof() -> result<unit> {
         test.equal(io.secret_line(prompt)?,none());
         test.equal(io.read_line()?,none());
         io.write_line(int_text(n))
+    })
+}
+
+fn test_io_staged_publication() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"publish");
+    test.expect(is_err(io.stage(temp.path)),"cannot stage a directory");
+    let err(problem) = io.stage_detailed(temp.path) else { return err("directory as a file"); };
+    test.equal(error.kind(error.root(problem)),some("invalid_target"));
+    test.expect(is_err(io.commit_until(io.stdout(),task.cancellation())),"cancelable stdout");
+    io.commit(io.stdout())?;
+    io.discard(io.stdout())?;
+    trials(|n| {
+        let value = "雪" + int_text(n);
+        fs.replace_text_exact(file,"before",some(0o640))?;
+        let out = if n % 2 == 0 { io.stage(file)? } else { error.into_text(io.stage_detailed(file))? };
+        let copy = out;
+        io.write_text_to(out,value)?;
+        io.flush(out)?;
+        test.equal(fs.read_text_bounded(file,128)?,"before");
+        let token = task.cancellation();
+        let cancel = n & 4 != 0;
+        if cancel { task.cancel(token); }
+        let published = match n % 5 {
+            0 { io.discard(out)?; false }
+            1 { io.commit(out)?; true }
+            2 { error.into_text(io.commit_detailed(out))?; true }
+            3 {
+                let done = io.commit_until(out,token)?;
+                test.equal(done,!cancel);
+                done
+            }
+            _ {
+                let done = error.into_text(io.commit_until_detailed(out,token))?;
+                test.equal(done,!cancel);
+                done
+            }
+        };
+        test.equal(fs.read_text_bounded(file,128)?,if published { value } else { "before" });
+        if let some(mode) = fs.permissions(file)? { test.equal(mode,0o640); }
+        test.expect(is_err(io.discard(copy)),"second close");
+        test.expect(is_err(io.write_text_to(copy,"after")),"closed writer");
+        let err(issue) = io.commit_detailed(copy) else { return err("committed twice"); };
+        test.equal(error.kind(error.root(issue)),some("closed"));
+        ok(())
     })
 }

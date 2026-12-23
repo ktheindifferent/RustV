@@ -44,7 +44,7 @@ impl Error {
         rv_context(root, operation.to_owned())
     }
 
-    pub(crate) fn failure(operation: &str, kind: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn failure(operation: &str, kind: &str, message: impl Into<String>) -> Self {
         let detail = rv__Detail(message.into(), None, Some(kind.into()), None, None, None);
         rv_context(rv_store(detail, None), operation.to_owned())
     }

@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise cancellation and injected failures between the OS operations.
+use std error;
+use std test;
+
+fn problem(text operation, text kind, text message) -> error.Error { error.new(message) }
+fn plain(error.Error issue) -> text { error.report(issue) }
+fn shown(path name) -> text { match path_text(name) { ok(value) { value } err(_) { "" } } }
+
+fn operation(_Step step) -> int {
+    match step {
+        _Step::Take { 1 }
+        _Step::Flush { 2 }
+        _Step::Restore { 3 }
+        _Step::Sync { 4 }
+        _Step::Rename { 5 }
+        _Step::Directory { 6 }
+        _Step::Standard { 7 }
+    }
+}
+
+fn test_output_steps() -> result<unit> {
+    trials(|n| {
+        let fail = n % 7;
+        let cancel = draw(n,0) % 4;
+        let mut checks = 0;
+        let mut steps = list<int>();
+        let outcome = commit_until_detailed(true,|| {
+            checks += 1;
+            checks == cancel
+        }, |step| {
+            let id = operation(step);
+            push(steps,id);
+            if id == fail { return err(error.new("operation failed")); }
+            ok(())
+        });
+        let limit = if cancel == 1 { 1 } else { if cancel == 2 { 4 } else { 6 } };
+        let failed = fail != 0 && fail <= limit;
+        let end = if failed { fail } else { limit };
+        test.equal(steps,[1,2,3,4,5,6][..end]);
+        test.equal(checks,if failed && fail == 1 { 0 } else { if end <= 3 || cancel == 1 || (failed && end == 4) { 1 } else { 2 } });
+        if failed {
+            test.expect(is_err(outcome),"failed step");
+        } else {
+            test.equal(error.into_text(outcome)?,limit == 6);
+        }
+        ok(())
+    })
+}
+
+fn test_output_modes() -> result<unit> {
+    trials(|n| {
+        let requested = some((true,n));
+        let actual = stage(path("sample"),ok(requested),|initial,bits| ok((initial,bits)))?;
+        test.equal(actual,(0o600,some(n & 0o777)));
+        let new_file = stage(path("sample"),ok(none()),|initial,bits| ok((initial,bits)))?;
+        test.equal(new_file,(0o600,none()));
+        ok(())
+    })
+}

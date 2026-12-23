@@ -114,6 +114,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("unicode_text", unicode_sources, "emit-sync", "--export-runtime")
     translate("fs_read", [ROOT / "core/fs_read.rv"], "emit-sync", "--use-runtime", "crate::fs_read")
     translate("io_read", [ROOT / "core/io_read.rv"], "emit-sync", "--use-runtime", "crate::io::read")
+    translate("io_write", [ROOT / "core/io_write.rv"], "emit-sync", "--use-runtime", "crate::io::publish")
     translate("error", [ROOT / "core/error.rv"], "emit-sync", "--use-runtime", "crate::error")
     translate("stats_series", [ROOT / "core/stats_series.rv"], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")

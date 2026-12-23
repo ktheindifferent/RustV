@@ -314,6 +314,9 @@ build/fs_read.rs: core/fs_read.rv build/rustv0 Makefile
 build/io_read.rs: core/io_read.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::io::read $<)
 
+build/io_write.rs: core/io_write.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::io::publish $<)
+
 build/error.rs: core/error.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::error $<)
 
@@ -384,7 +387,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-SDK_SUPPORT := build/stats_series.rs build/fs_read.rs build/io_read.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
+SDK_SUPPORT := build/stats_series.rs build/fs_read.rs build/io_read.rs build/io_write.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/compression.rs build/digests.rs build/native_core.rs
 SDK_SUPPORT += build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
@@ -593,6 +596,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/fs_read.rs build/fs_read-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::io::read core/io_read.rv -o build/io_read-stage2.rs
 	cmp build/io_read.rs build/io_read-stage2.rs
+	build/rustv2 emit-sync --use-runtime crate::io::publish core/io_write.rv -o build/io_write-stage2.rs
+	cmp build/io_write.rs build/io_write-stage2.rs
 	build/rustv2 emit-module core/error_context.rv -o build/error_context-stage2.rs
 	cmp build/error_context.rs build/error_context-stage2.rs
 	build/rustv2 emit-module core/matrix.rv -o build/matrix-stage2.rs

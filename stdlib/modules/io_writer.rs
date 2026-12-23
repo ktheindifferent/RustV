@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Atomic output in the destination directory. Dropping all handles or a
 //! failed write discards a staged file. Only commit can replace the target.
-use super::handle::Handle;
+use super::{handle::Handle, publish::rustv};
 use crate::{error::Error, task};
+use rustv::rv__Step as Step;
 use rustv_std::{prelude::TaskFuture, worker};
+use rustv_temp::NamedFile;
 use std::fs::{self, Permissions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use rustv_temp::NamedFile;
 
 struct Staged {
     target: PathBuf,
@@ -22,74 +23,57 @@ fn parent(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
-impl Staged {
-    fn begin(target: PathBuf) -> Result<Self, Error> {
-        let permissions = match fs::symlink_metadata(&target) {
-            Ok(meta) if !meta.is_file() => {
-                return Err(Error::failure(
-                    "stage output",
-                    "invalid_target",
-                    format!(
-                        "refusing to replace a non-regular file: {}",
-                        target.display()
-                    ),
-                ));
-            }
-            Ok(meta) => {
-                #[cfg(unix)]
-                let permissions = {
-                    use std::os::unix::fs::PermissionsExt;
-                    Permissions::from_mode(meta.permissions().mode() & 0o777)
-                };
-                #[cfg(not(unix))]
-                let permissions = meta.permissions();
-                Some(permissions)
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(Error::native("inspect output", e)),
-        };
-        let temp = crate::output_file::temporary(parent(&target), 0o600)
-            .map_err(|e| Error::native("stage output", e))?;
-        Ok(Self {
-            target,
-            temp,
-            permissions,
-        })
+struct Target {
+    path: PathBuf,
+    permissions: Option<Permissions>,
+}
+
+impl Target {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            permissions: None,
+        }
     }
 
-    fn commit(mut self, token: Option<&task::Cancellation>) -> Result<bool, Error> {
-        self.temp
-            .flush()
-            .map_err(|e| Error::native("flush output", e))?;
-        if let Some(mode) = self.permissions {
-            self.temp
-                .as_file()
-                .set_permissions(mode)
-                .map_err(|e| Error::native("restore output permissions", e))?;
-        }
-        self.temp
-            .as_file()
-            .sync_all()
-            .map_err(|e| Error::native("sync output", e))?;
-        // The last cancellation point precedes the atomic rename. Once
-        // handed to the OS, replacement and directory sync must finish.
-        if token.is_some_and(|stop| stop.stopped()) {
-            return Ok(false);
-        }
-        self.temp
-            .persist(&self.target)
-            .map_err(|e| Error::native("replace output", e))?;
+    fn inspect(&mut self) -> Result<Option<(bool, u64)>, Error> {
+        let metadata = match fs::symlink_metadata(&self.path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(Error::native("inspect output", e)),
+        };
+        let permissions = metadata.permissions();
         #[cfg(unix)]
-        fs::File::open(parent(&self.target))
-            .and_then(|dir| dir.sync_all())
-            .map_err(|e| {
-                Error::system(
-                    "sync output directory",
-                    format!("file replaced but directory sync failed: {e}"),
-                    e,
-                )
-            })?;
-        Ok(true)
+        let mode = {
+            use std::os::unix::fs::PermissionsExt;
+            u64::from(permissions.mode())
+        };
+        #[cfg(not(unix))]
+        let mode = 0;
+        self.permissions = Some(permissions);
+        Ok(Some((metadata.is_file(), mode)))
+    }
+
+    fn create(&mut self, initial: u64, mode: Option<u64>) -> Result<Writer, Error> {
+        let temp = crate::output_file::temporary(parent(&self.path), initial)
+            .map_err(|e| Error::native("stage output", e))?;
+        let permissions = mode.and_then(|mode| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                Some(Permissions::from_mode(mode as u32))
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = mode;
+                self.permissions.take()
+            }
+        });
+        Ok(Writer(Some(Handle::new(Staged {
+            target: std::mem::take(&mut self.path),
+            temp,
+            permissions,
+        }))))
     }
 }
 
@@ -123,19 +107,72 @@ impl Writer {
             .ok_or_else(|| Error::failure("close output", "closed", "output already closed"))
     }
 
-    fn close(&self, publish: bool) -> Result<(), Error> {
-        if let Some(state) = &self.0 {
-            let staged = Self::staged(state)?;
-            if publish {
-                staged.commit(None)?;
+    // Take ownership once. Every error drops any unpublished file here.
+    // The destination remains available for directory sync after persist.
+    fn operations(&self) -> impl FnMut(Step) -> Result<(), Error> + '_ {
+        let mut file: Option<Staged> = None;
+        let mut published = None;
+        move |step| {
+            match step {
+                Step::v_Standard => io::stdout()
+                    .flush()
+                    .map_err(|e| Error::native("flush output", e))?,
+                Step::v_Take => {
+                    file = Some(Self::staged(self.0.as_ref().expect("staged writer"))?);
+                }
+                Step::v_Flush => file
+                    .as_mut()
+                    .expect("open output")
+                    .temp
+                    .flush()
+                    .map_err(|e| Error::native("flush output", e))?,
+                Step::v_Restore => {
+                    let staged = file.as_mut().expect("open output");
+                    if let Some(mode) = staged.permissions.take() {
+                        staged
+                            .temp
+                            .as_file()
+                            .set_permissions(mode)
+                            .map_err(|e| Error::native("restore output permissions", e))?;
+                    }
+                }
+                Step::v_Sync => file
+                    .as_ref()
+                    .expect("open output")
+                    .temp
+                    .as_file()
+                    .sync_all()
+                    .map_err(|e| Error::native("sync output", e))?,
+                Step::v_Rename => {
+                    let staged = file.take().expect("open output");
+                    staged
+                        .temp
+                        .persist(&staged.target)
+                        .map_err(|e| Error::native("replace output", e))?;
+                    published = Some(staged.target);
+                }
+                Step::v_Directory => {
+                    let target = published.take().expect("published output");
+                    sync_directory(&target)?;
+                }
             }
-        } else if publish {
-            io::stdout()
-                .flush()
-                .map_err(|e| Error::native("flush output", e))?;
+            Ok(())
         }
-        Ok(())
     }
+}
+
+fn sync_directory(_target: &Path) -> Result<(), Error> {
+    #[cfg(unix)]
+    fs::File::open(parent(_target))
+        .and_then(|dir| dir.sync_all())
+        .map_err(|e| {
+            Error::system(
+                "sync output directory",
+                format!("file replaced but directory sync failed: {e}"),
+                e,
+            )
+        })?;
+    Ok(())
 }
 
 pub async fn rv_stdout() -> Writer {
@@ -143,13 +180,20 @@ pub async fn rv_stdout() -> Writer {
 }
 
 pub fn rv_stage(file: PathBuf) -> TaskFuture<Result<Writer, String>> {
-    Box::pin(async move { rv_stage_detailed(file).await.map_err(Error::plain) })
+    Box::pin(worker(move || {
+        let mut target = Target::new(file);
+        rustv::rv_stage(target.path.clone(), target.inspect(), |initial, mode| {
+            target.create(initial, mode)
+        })
+    }))
 }
 
 pub fn rv_stage_detailed(file: PathBuf) -> TaskFuture<Result<Writer, Error>> {
     Box::pin(worker(move || {
-        let staged = Staged::begin(file)?;
-        Ok(Writer(Some(Handle::new(staged))))
+        let mut target = Target::new(file);
+        rustv::rv_stage_detailed(target.path.clone(), target.inspect(), |initial, mode| {
+            target.create(initial, mode)
+        })
     }))
 }
 
@@ -166,15 +210,21 @@ pub fn rv_flush(output: Writer) -> TaskFuture<Result<(), String>> {
 }
 
 pub fn rv_commit(output: Writer) -> TaskFuture<Result<(), String>> {
-    Box::pin(async move { rv_commit_detailed(output).await.map_err(Error::plain) })
+    Box::pin(worker(move || {
+        rustv::rv_commit(output.0.is_some(), output.operations())
+    }))
 }
 
 pub fn rv_commit_detailed(output: Writer) -> TaskFuture<Result<(), Error>> {
-    Box::pin(worker(move || output.close(true)))
+    Box::pin(worker(move || {
+        rustv::rv_commit_detailed(output.0.is_some(), output.operations())
+    }))
 }
 
 pub fn rv_discard(output: Writer) -> TaskFuture<Result<(), String>> {
-    Box::pin(worker(move || output.close(false).map_err(Error::plain)))
+    Box::pin(worker(move || {
+        rustv::rv_discard(output.0.is_some(), output.operations())
+    }))
 }
 
 pub async fn rv_with_writer<T>(
@@ -203,11 +253,9 @@ pub fn rv_commit_until(
     output: Writer,
     token: task::Cancellation,
 ) -> TaskFuture<Result<bool, String>> {
-    Box::pin(async move {
-        rv_commit_until_detailed(output, token)
-            .await
-            .map_err(Error::plain)
-    })
+    Box::pin(worker(move || {
+        rustv::rv_commit_until(output.0.is_some(), || token.stopped(), output.operations())
+    }))
 }
 
 pub fn rv_commit_until_detailed(
@@ -215,17 +263,6 @@ pub fn rv_commit_until_detailed(
     token: task::Cancellation,
 ) -> TaskFuture<Result<bool, Error>> {
     Box::pin(worker(move || {
-        let state = output.0.ok_or_else(|| {
-            Error::failure(
-                "commit output",
-                "invalid_input",
-                "commit_until needs a staged file",
-            )
-        })?;
-        let staged = Writer::staged(&state)?;
-        if token.stopped() {
-            return Ok(false);
-        }
-        staged.commit(Some(&token))
+        rustv::rv_commit_until_detailed(output.0.is_some(), || token.stopped(), output.operations())
     }))
 }

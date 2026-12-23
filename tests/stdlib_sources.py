@@ -76,6 +76,8 @@ def main():
             "io.read_all", "io.seek_tail", "io.skip"} <= set(functions["io"]["rustv"])
     assert {"io.next_line", "io.next_line_bounded", "io.read_line", "io.read_until"} <= set(functions["io"]["rustv"])
     assert {"io.tail_lines", "io.prompt_line", "io.secret_line", "io.write_line"} <= set(functions["io"]["rustv"])
+    assert {"io.stage", "io.stage_detailed", "io.commit", "io.commit_detailed", "io.discard",
+            "io.commit_until", "io.commit_until_detailed"} <= set(functions["io"]["rustv"])
     assert len(functions["regex"]["rustv"]) == 11 and not functions["regex"]["other"]
     replace = next(item for item in api if item["name"] == "regex.replace_records")
     assert replace["types"][1:3] == ["io.Reader", "io.Writer"]

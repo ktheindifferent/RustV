@@ -70,6 +70,7 @@ COMPANIONS = {
     "stdlib.inotify": ("inotify",),
     "stdlib.palette": ("color", "color_spaces", "color_distance", "color_palette"),
     "stdlib.platform": ("archive", "glob_walk", "glob_cursor"),
+    "stdlib.output_steps": ("io_write",),
     # Exercise the browser byte budget and inject read/write failures
     # using the actual regex engine, without staging a real file.
     "stdlib.regex_budget": (
@@ -108,6 +109,7 @@ FRAGMENTS = {
     "system": (("use std text;", "host fn write_clipboard("), ("fn copy_text(", None)),
     "glob_walk": (("ord struct Entry(", "host fn joined("), ("enum Rule ", None)),
     "glob_cursor": (("use std text;", None),),
+    "io_write": (("use std error;", "host fn problem("), ("fn _plain<", None)),
     "wav": (("use std math;", "host fn zeroes("), ("copy struct Info(", "fn _sample("),
             ("fn _le(", "fn _invalid("), ("fn _signed(", None)),
     "xml": (("use std bytes ", "host fn text_data("), ("struct Item(", "fn elements(")),

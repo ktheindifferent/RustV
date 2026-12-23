@@ -264,7 +264,7 @@ fn main() -> result<unit> {
 
 ### `io.stage`
 
-Create a temporary output file in the destination’s existing parent directory. A symlink or other non-regular destination is rejected. A new file starts with private permissions. Replacement preserves the existing file’s basic permission bits.
+Create a temporary output file in the destination’s existing parent directory. A symlink or other non-regular destination is rejected. A new file starts with private permissions. Replacement preserves the existing file’s basic permission bits. On Unix it leaves set-user-ID, set-group-ID and sticky bits clear.
 
 ### `io.write`
 

@@ -183,8 +183,16 @@ to the record callback discards through the next delimiter. A background
 `fs.lines` producer stops immediately on overflow instead. Prompts include
 line endings in their 64 KiB budget and trim all trailing CR and LF. The
 native adapter retains terminal echo guards across the prompt and read.
-`tail_lines` rotates a growing circular list with `list_swap`. Run
-`python3 tools/contracts.py stdlib.io` and `python3 tests/streams.py`.
+`tail_lines` rotates a growing circular list with `list_swap`.
+
+`core/io_write.rv` checks staged destinations, masks modes and orders each
+operation through directory sync. `stdlib/modules/io_writer.rs` takes the
+owner once and holds the temporary handle until the rename. Take it before
+the first cancellation check to invalidate every copy. Check again after
+file sync. Never report cancellation after publication. Native errors
+retain their causes. `stdlib.output_steps` injects each operation failure.
+Run
+`python3 tools/contracts.py stdlib.io stdlib.output_steps` and `python3 tests/streams.py`.
 
 ### Terminal
 
