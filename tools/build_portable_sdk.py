@@ -81,6 +81,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/tensor_quantized.rv")
         if name == "autodiff":
             sources.append(ROOT / "core/autodiff_ops.rv")
+            sources.append(ROOT / "core/autodiff_recurrent.rv")
         if name == "disk":
             sources.append(ROOT / "core/disk_tables.rv")
         if name == "fat":

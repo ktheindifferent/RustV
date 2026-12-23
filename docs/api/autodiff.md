@@ -394,3 +394,76 @@ Export the scalar `adam/step` and each `value/`, `first/` and `second/` tensor k
 ### `autodiff.resume`
 
 Restore the weights, moments and step counter together. Missing or additional entries, incompatible shapes, a negative second moment or a fractional step fail validation.
+
+## Carry state across a stream
+
+A recurrent layer updates one hidden vector per example at each step. You can predict one sample at a time or process a batch of recordings with different lengths. Give each recording its own row. A row of length zero leaves the original state intact.
+
+This example starts two rows at 8 and shares a set of zero weights. Each GRU update halves its hidden value. Only the first row gets all three updates. Reuse the carry to continue either recording. The LSTM uses an additional memory vector.
+
+```rustv playground
+use std autodiff as ad;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let base = ad.graph(["x","h","c","w","b","lengths"])?;
+    let gates = ad.Gates("w","w","b","b");
+    let gru = ad.gru(base,"meter","x","h",gates,some("lengths"),false)?;
+    let mut feed = map[
+        "x" => t.filled([2,3,1],0f64)?,
+        "h" => t.filled([2,1],8f64)?,
+        "c" => t.filled([2,1],4f64)?,
+        "w" => t.filled([3,1],0f64)?,
+        "b" => t.filled([3],0f64)?,
+        "lengths" => t.create([2],[3f64,1f64])?
+    ];
+    let pass = ad.run(gru,feed,"meter")?;
+    let next = ad.carry(pass,"meter")?;
+    let hidden = t.data(next.hidden);
+    let sequence = t.data(ad.output(pass));
+    print(f"Hidden {hidden[0]:.1} and {hidden[1]:.1}");
+    print(f"Padded output {sequence[5]:.1}");
+
+    put(feed,"h",next.hidden);
+    let more = ad.run(gru,feed,"meter.hidden")?;
+    let resumed = t.data(ad.output(more));
+    print(f"Continued {resumed[0]:.3} and {resumed[1]:.3}");
+
+    let lstm = ad.lstm(base,"store","x","h","c",gates,some("lengths"),true)?;
+    put(feed,"w",t.filled([4,1],0f64)?);
+    put(feed,"b",t.filled([4],0f64)?);
+    let memory = ad.run(lstm,feed,"store.cell")?;
+    let cells = t.data(ad.output(memory));
+    print(f"Cell {cells[0]:.1} and {cells[1]:.1}");
+    ok(())
+}
+```
+
+```text
+Hidden 1.0 and 4.0
+Padded output 0.0
+Continued 0.125 and 2.000
+Cell 0.5 and 2.0
+```
+
+### `autodiff.Gates`
+
+Name four graph inputs or earlier outputs. Let `I` be the input width, `H` the hidden width and `R` the total number of gate rows. Use `weight_ih` with shape `[R,I]` and `weight_hh` with shape `[R,H]`. Supply `bias_ih` and `bias_hh` as two `[R]` vectors. For a bias-free layer pass a tensor of zeros. Each gate uses `H` consecutive rows. Keep the input and recurrent biases separate when loading weights.
+
+### `autodiff.gru`
+
+Add a gated recurrent unit. The [GRU parameter order](https://docs.pytorch.org/docs/2.9/generated/torch.nn.GRU.html) is reset, update, then candidate. With `R = 3*H`, the reset gate multiplies the candidate's recurrent projection including its recurrent bias. An update gate near one retains the previous hidden state.
+
+Pass inputs of shape `[batch,steps,I]` and initial hidden values of shape `[batch,H]`. Omit lengths with `none()` or name a tensor of shape `[batch]` with exact integers from zero to `steps`. Each row starts at position zero. Set `reverse` to visit its valid prefix from last to first. Outputs stay in input order. Padded positions and their input gradients are zero. Lengths carry no gradient.
+
+The name selects the full `[batch,steps,H]` output. Append `.hidden` to select the last valid hidden value in traversal order as `[batch,H]`. For a bidirectional layer, create two scans with different names, then concatenate the outputs on axis 2 or the final hidden values on axis 1.
+
+### `autodiff.lstm`
+
+Add a long short-term memory layer with the same input shapes, lengths and reverse option. Also provide the initial cell state with shape `[batch,H]`. With `R = 4*H`, the [LSTM parameter order](https://docs.pytorch.org/docs/2.9/generated/torch.nn.LSTM.html) is input, forget, candidate, then output. Use the name with `.cell` to select the final cell state. Each layer implements one direction without projection. To stack layers, feed the first sequence into the second scan with the same lengths.
+
+### `autodiff.carry`
+
+Read the final hidden state and optional cell from any trace that evaluated the named layer. Supply the original layer name even when the target was `.hidden`, `.cell` or a downstream loss. Pass these tensors into the next run to continue a stream. Backpropagation stops between separate runs. To propagate derivatives through several chunks, connect the named states to later layers inside the same graph.
+
+Each scan reserves `.states` for its trajectory. For a GRU, allow `batch*(steps+1)*H` saved elements. An LSTM needs twice as many. Each trajectory must fit the [tensor limit](tensor.md), and selected views also count toward the graph's trace budget. The backward pass recomputes each step's gates.

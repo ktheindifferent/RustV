@@ -872,6 +872,14 @@ The values needed for differentiation, including the requested output and inform
 
 The derivatives of a scalar loss or a seeded output with respect to recorded values. Look up an individual derivative with `autodiff.gradient`.
 
+### `autodiff.Gates`
+
+Graph names for the input and recurrent matrices, `text weight_ih` and `text weight_hh`, and their two bias vectors, `text bias_ih` and `text bias_hh`. See [recurrent layers](api/autodiff.md#carry-state-across-a-stream) for row order.
+
+### `autodiff.Carry`
+
+`tensor.Tensor hidden` holds the last hidden value for each row. `option<tensor.Tensor> cell` holds the corresponding LSTM cell state or `none` for a GRU.
+
 ### `autodiff.Adam`
 
 Current parameters, two moment estimates per weight and a count of completed updates. Construct with `autodiff.adam` or restore with `autodiff.resume`.

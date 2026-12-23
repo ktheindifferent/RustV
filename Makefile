@@ -28,7 +28,7 @@ COMPILER_SOURCES += core/iter.rv stdlib/modules/iter_types.rs
 COMPILER_SOURCES += core/matrix.rv stdlib/modules/matrix_types.rs
 COMPILER_SOURCES += core/initrd.rv core/cpio.rv stdlib/modules/initrd_types.rs
 COMPILER_SOURCES += core/physics.rv core/physics_contacts.rv core/physics_solver.rv stdlib/modules/physics_types.rs
-COMPILER_SOURCES += core/autodiff.rv core/autodiff_ops.rv stdlib/modules/autodiff_types.rs
+COMPILER_SOURCES += core/autodiff.rv core/autodiff_ops.rv core/autodiff_recurrent.rv stdlib/modules/autodiff_types.rs
 COMPILER_SOURCES += core/safetensors.rv stdlib/modules/safetensors_types.rs
 COMPILER_SOURCES += core/multipart.rv stdlib/modules/multipart_types.rs
 COMPILER_SOURCES += core/sse.rv stdlib/modules/sse_types.rs
@@ -250,7 +250,7 @@ build/disk.rs: core/disk_tables.rv
 build/fat.rs: core/fat_tables.rv
 build/uefi.rs: core/uefi_serial.rv core/uefi_ata.rv core/uefi_io.rv core/uefi_timer.rv
 build/ui.rs: core/ui_view.rv
-build/autodiff.rs: core/autodiff_ops.rv
+build/autodiff.rs: core/autodiff_ops.rv core/autodiff_recurrent.rv
 build/tensor.rs: core/tensor_quantized.rv
 build/random.rs: core/random_host.rv
 
@@ -646,7 +646,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/physics.rs build/physics-stage2.rs
 	build/rustv2 emit-module core/safetensors.rv -o build/safetensors-stage2.rs
 	cmp build/safetensors.rs build/safetensors-stage2.rs
-	build/rustv2 emit-module core/autodiff.rv core/autodiff_ops.rv -o build/autodiff-stage2.rs
+	build/rustv2 emit-module core/autodiff.rv core/autodiff_ops.rv core/autodiff_recurrent.rv -o build/autodiff-stage2.rs
 	cmp build/autodiff.rs build/autodiff-stage2.rs
 	build/rustv2 emit-module core/initrd.rv core/cpio.rv -o build/initrd-stage2.rs
 	cmp build/initrd.rs build/initrd-stage2.rs
@@ -1106,7 +1106,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/validation.py
 	python3 tests/matrix.py
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/tensor.rv tests/contracts/stdlib/tensor_quantized.rv tests/contracts/stdlib/neural.rv
-	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/autodiff.rv tests/contracts/stdlib/safetensors.rv tests/contracts/stdlib/tokenizer.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/autodiff.rv tests/contracts/stdlib/recurrent.rv tests/contracts/stdlib/safetensors.rv tests/contracts/stdlib/tokenizer.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/transformer.rv
 	build/rustv1 check --fast examples/ai/ink.rv examples/ai/learn_ink.rv
 	build/rustv1 test examples/ai/ink.rv examples/ai/ink_test.rv

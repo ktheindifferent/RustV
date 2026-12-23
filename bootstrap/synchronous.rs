@@ -388,6 +388,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             }
             if name == "autodiff" {
                 inputs.push((Path::new("core/autodiff_ops.rv"), include_str!("../core/autodiff_ops.rv")));
+                inputs.push((Path::new("core/autodiff_recurrent.rv"), include_str!("../core/autodiff_recurrent.rv")));
             }
             if name == "disk" {
                 inputs.push((Path::new("core/disk_tables.rv"), include_str!("../core/disk_tables.rv")));

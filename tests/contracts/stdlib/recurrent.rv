@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std autodiff as ad;
+use std math;
+use std tensor as t;
+
+fn sequence_values(list<int> dims, int shift) -> result<t.Tensor> {
+    let mut count = 1;
+    for dim in dims { count *= dim; }
+    t.create(dims,[for i in 0..count { math.real((i*37+shift)%113)/87f64-0.61f64 }])
+}
+
+fn sequence_inputs(bool lstm, int steps, int inputs, int units, list<int> lengths)
+    -> result<map<text,t.Tensor>> {
+    let batch = list_len(lengths);
+    let rows = units*(if lstm { 4 } else { 3 });
+    let mut feed = map<text,t.Tensor>();
+    put(feed,"x",sequence_values([batch,steps,inputs],9)?);
+    put(feed,"h0",sequence_values([batch,units],41)?);
+    if lstm { put(feed,"c0",sequence_values([batch,units],79)?); }
+    put(feed,"wx",sequence_values([rows,inputs],10)?);
+    put(feed,"wh",sequence_values([rows,units],18)?);
+    put(feed,"bx",sequence_values([rows],35)?);
+    put(feed,"bh",sequence_values([rows],43)?);
+    put(feed,"length",t.create([batch],[for n in lengths { math.real(n) }])?);
+    ok(feed)
+}
+
+fn sequence_model(bool lstm, bool reverse, map<text,t.Tensor> feed) -> result<ad.Graph> {
+    let graph = ad.graph(map_keys(feed))?;
+    let gates = ad.Gates("wx","wh","bx","bh");
+    let mut plan = if lstm {
+        ad.lstm(graph,"layer","x","h0","c0",gates,some("length"),reverse)?
+    } else { ad.gru(graph,"layer","x","h0",gates,some("length"),reverse)? };
+    plan = ad.reshape(plan,"flat","layer",[0])?;
+    plan = ad.reshape(plan,"final","layer.hidden",[0])?;
+    let mut results = ["flat","final"];
+    if lstm {
+        plan = ad.reshape(plan,"end","layer.cell",[0])?;
+        push(results,"end");
+    }
+    ad.concat(plan,"all",results,0)
+}
+
+fn sequence_dot(ad.Graph plan, map<text,t.Tensor> feed, text name, int index,
+    f64 offset, t.Tensor upstream) -> result<f64> {
+    let x = option_ok_or(map_get(feed,name),"missing variable")?;
+    let mut values = t.data(x);
+    values[index] += offset;
+    let mut inputs = feed;
+    put(inputs,name,t.create(t.shape(x),values)?);
+    let out = ad.output(ad.run(plan,inputs,"all")?);
+    let products = t.data(t.multiply(out,upstream)?);
+    let mut sum = 0f64;
+    for v in products { sum += v; }
+    ok(sum)
+}
+
+fn sequence_difference(ad.Graph plan, map<text,t.Tensor> feed, text key, int index,
+    t.Tensor upstream, ad.Gradients d) -> result<unit> {
+    let delta = 1e-5f64;
+    let upper = sequence_dot(plan,feed,key,index,delta,upstream)?;
+    let lower = sequence_dot(plan,feed,key,index,-delta,upstream)?;
+    let expected = (upper-lower)/(delta*2f64);
+    let got = t.data(ad.gradient(d,key)?)[index];
+    if !math.finite64(expected) || math.abs64(expected-got) > 3e-7f64*(1f64+math.abs64(got)) {
+        return err(f"derivative of {key} at {index} was {got}, expected {expected}");
+    }
+    ok(())
+}
+
+fn test_recurrent_derivatives() -> result<unit> {
+    for lstm in [false,true] {
+        let feed = sequence_inputs(lstm,3,2,2,[3,2,0])?;
+        for reverse in [false,true] {
+            let model = sequence_model(lstm,reverse,feed)?;
+            let trace = ad.run(model,feed,"all")?;
+            let upstream = sequence_values(t.shape(ad.output(trace)),87)?;
+            let d = ad.backward(trace,upstream)?;
+            for key,value in feed {
+                if key == "length" { continue; }
+                if t.shape(ad.gradient(d,key)?) != t.shape(value) { return err("gradient shape"); }
+                for index in 0..t.size(value) {
+                    sequence_difference(model,feed,key,index,upstream,d)?;
+                }
+            }
+        }
+    }
+    ok(())
+}
+
+fn test_recurrent_generated() -> result<unit> {
+    return trials(|n| {
+        let lstm = (draw(n,0) & 1) != 0;
+        let reverse = (draw(n,1) & 1) != 0;
+        let steps = 1+draw(n,2)%7;
+        let short = draw(n,3)%steps;
+        let widths = 1+draw(n,4)%4;
+        let features = 1+draw(n,5)%4;
+        let feed = sequence_inputs(lstm,steps,features,widths,[steps,short])?;
+        let plan = sequence_model(lstm,reverse,feed)?;
+        let trace = ad.run(plan,feed,"all")?;
+        let upstream = sequence_values(t.shape(ad.output(trace)),draw(n,6)%113)?;
+        let d = ad.backward(trace,upstream)?;
+        let keys = ["wx","wh","bx","bh","x","h0",if lstm { "c0" } else { "h0" }];
+        let key = keys[draw(n,7)%list_len(keys)];
+        let index = draw(n,8)%t.size(ad.value(trace,key)?);
+        sequence_difference(plan,feed,key,index,upstream,d)?;
+        let result_data = ad.value(trace,"layer")?;
+        let carry = ad.carry(trace,"layer")?;
+        if t.shape(result_data) != [2,steps,widths] || t.shape(carry.hidden) != [2,widths] ||
+            carry.hidden != ad.value(trace,"layer.hidden")? || is_some(carry.cell) != lstm {
+            return err("sequence result shape or carry");
+        }
+        let dx = t.data(ad.gradient(d,"x")?);
+        for k in short..steps {
+            for j in 0..widths {
+                if t.data(result_data)[(steps+k)*widths+j] != 0f64 { return err("unpadded output"); }
+            }
+            for j in 0..features {
+                if dx[(steps+k)*features+j] != 0f64 { return err("unpadded derivative"); }
+            }
+        }
+        ok(())
+    });
+}
+
+fn test_recurrent_streaming() -> result<unit> {
+    for lstm in [false,true] {
+        let feed = sequence_inputs(lstm,9,3,5,[9,9])?;
+        let x = option_ok_or(map_get(feed,"x"),"input")?;
+        let weights = ad.Gates("wx","wh","bx","bh");
+        let base = ad.graph(map_keys(feed))?;
+        for reverse in [false,true] {
+            let model = if lstm {
+                ad.lstm(base,"scan","x","h0","c0",weights,none(),reverse)?
+            } else { ad.gru(base,"scan","x","h0",weights,none(),reverse)? };
+            let all = ad.run(model,feed,"scan")?;
+            let full = ad.carry(all,"scan")?;
+            if is_ok(ad.carry(all,"other")) || is_ok(ad.carry(ad.run(model,feed,"x")?,"scan")) {
+                return err("expected a recorded sequence");
+            }
+            let left = t.slice(x,1,0,6)?;
+            let right = t.slice(x,1,6,9)?;
+            let mut values = feed;
+            put(values,"x",if reverse { right } else { left });
+            let first = ad.run(model,values,"scan")?;
+            let carry = ad.carry(first,"scan")?;
+            put(values,"x",if reverse { left } else { right });
+            put(values,"h0",carry.hidden);
+            if let some(cell) = carry.cell { put(values,"c0",cell); }
+            let second = ad.run(model,values,"scan")?;
+            let chunks = if reverse { [ad.output(second),ad.output(first)] }
+                else { [ad.output(first),ad.output(second)] };
+            if t.concat(chunks,1)? != ad.output(all) || ad.carry(second,"scan")? != full ||
+                ad.output(ad.run(model,feed,"scan.hidden")?) != full.hidden {
+                return err("split scan did not resume exactly");
+            }
+            if let some(cell) = full.cell {
+                if ad.output(ad.run(model,feed,"scan.cell")?) != cell { return err("cell target"); }
+            }
+        }
+    }
+    ok(())
+}
+
+fn test_recurrent_lengths() -> result<unit> {
+    let weights = ad.Gates("wx","wh","bx","bh");
+    for lstm in [true,false] {
+        let feed = sequence_inputs(lstm,4,2,3,[0,0])?;
+        let mut graph = ad.graph(map_keys(feed))?;
+        graph = ad.square_root(graph,"size","length")?;
+        graph = if lstm {
+            ad.lstm(graph,"scan","x","h0","c0",weights,some("size"),true)?
+        } else { ad.gru(graph,"scan","x","h0",weights,some("size"),false)? };
+        let trace = ad.run(graph,feed,"scan")?;
+        let state = ad.carry(trace,"scan")?;
+        if ad.output(trace) != t.filled([2,4,3],0f64)? || state.hidden != ad.value(trace,"h0")? ||
+            state.cell != map_get(feed,"c0") { return err("zero length must preserve both states"); }
+        let last = ad.run(graph,feed,"scan.hidden")?;
+        let seed = t.filled([2,3],1f64)?;
+        let d = ad.backward(last,seed)?;
+        if ad.gradient(d,"h0")? != seed { return err("initial state derivative"); }
+        for key in ["size","length","x","wx","wh","bh","bx"] {
+            let want = t.filled(t.shape(ad.value(last,key)?),0f64)?;
+            if ad.gradient(d,key)? != want { return err(f"unexpected gradient through {key}"); }
+        }
+    }
+    ok(())
+}
+
+fn test_recurrent_rejects_bad_shapes() -> result<unit> {
+    for lstm in [true,false] {
+        let feed = sequence_inputs(lstm,3,2,4,[2,3])?;
+        let plan = sequence_model(lstm,false,feed)?;
+        for name in map_keys(feed) {
+            let mut bad = feed;
+            put(bad,name,t.filled([1],0f64)?);
+            if is_ok(ad.run(plan,bad,"layer")) { return err(f"invalid shape for {name}"); }
+        }
+        for n in [4f64,-1f64,0.5f64,1e100f64] {
+            let mut bad = feed;
+            put(bad,"length",t.filled([2],n)?);
+            if is_ok(ad.run(plan,bad,"layer")) { return err(f"invalid length {n}"); }
+        }
+        let mut huge = feed;
+        let wx = option_ok_or(map_get(feed,"wx"),"weights")?;
+        put(huge,"wx",t.filled(t.shape(wx),1e200f64)?);
+        put(huge,"x",t.filled([2,3,2],1e200f64)?);
+        if is_ok(ad.run(plan,huge,"layer")) { return err("overflow in gate projection"); }
+        put(huge,"length",t.filled([2],0f64)?);
+        let _ = ad.run(plan,huge,"layer")?;
+        let gates = ad.Gates("wx","wh","bx","bh");
+        if is_ok(ad.gru(plan,"layer","x","h0",gates,none(),false)) ||
+            is_ok(ad.gru(plan,"","x","h0",gates,none(),false)) ||
+            is_ok(ad.lstm(plan,"new","x","h0","missing",gates,none(),false)) {
+            return err("invalid graph name");
+        }
+    }
+    let big = sequence_inputs(true,65536,1,128,[1])?;
+    let plan = sequence_model(true,false,big)?;
+    if is_ok(ad.run(plan,big,"layer")) { return err("oversized state"); }
+    ok(())
+}
+
+fn test_recurrent_shared_weights() -> result<unit> {
+    let feed = sequence_inputs(false,4,2,2,[3])?;
+    let gates = ad.Gates("wx","wx","bx","bx");
+    let mut graph = ad.graph(map_keys(feed))?;
+    graph = ad.gru(graph,"left","x","h0",gates,some("length"),false)?;
+    graph = ad.gru(graph,"right","x","h0",gates,some("length"),true)?;
+    graph = ad.concat(graph,"all",["left","right"],2)?;
+    let pass = ad.run(graph,feed,"all")?;
+    let upstream = sequence_values([1,4,4],30)?;
+    let d = ad.backward(pass,upstream)?;
+    for name in ["wx","bx","x","h0"] {
+        for index in 0..t.size(ad.value(pass,name)?) {
+            sequence_difference(graph,feed,name,index,upstream,d)?;
+        }
+    }
+    ok(())
+}

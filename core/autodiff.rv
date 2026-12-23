@@ -9,7 +9,8 @@ use std text;
 copy enum _Op {
     Input, Add, Subtract, Multiply, Divide, Matmul, Relu, Sigmoid, Tanh, Exp, Log, Sqrt,
     Detach, Reshape, Permute, Gather, Concat, Sum, Mean, Softmax, LogSoftmax, LayerNorm,
-    Convolution, Pool, Attention, Dropout, CrossEntropy, Squared, Embedding, Sparse
+    Convolution, Pool, Attention, Dropout, CrossEntropy, Squared, Embedding, Sparse,
+    Gru, Lstm, ReadState
 }
 
 eq struct _Node(text name, _Op op, list<text> sources, list<int> args, f64 scalar, int index);
@@ -290,6 +291,9 @@ fn _apply(_Node step, list<tensor.Tensor> args, option<int> seed) -> result<tens
         _Op::Pool { tensor.max_pool2d(x, opts[0], opts[1]) }
         _Op::Attention { tensor.attention(x, args[1], args[2], opts[0] == 1) }
         _Op::Dropout { _mask(step, x, seed) }
+        _Op::Gru { _scan_forward(step,args) }
+        _Op::Lstm { _scan_forward(step,args) }
+        _Op::ReadState { _state_view(x,opts[0],opts[1]) }
         _Op::CrossEntropy { _loss(step.op, x, args[1]) }
         _Op::Squared { _loss(step.op, x, args[1]) }
     }
@@ -368,8 +372,10 @@ fn backward(Trace trace, tensor.Tensor upstream) -> result<Gradients> {
         let parts = _pull(node, inputs, value(trace, node.name)?, grad, trace.seed)?;
         // A source can occur on multiple edges, including both operands.
         for j, name in node.sources {
-            // The second operand is discrete. Do not traverse it even if
-            // its producer has a singular derivative at this exact value.
+            // Skip discrete IDs and optional lengths. Their producers
+            // may have singular derivatives even with a zero seed.
+            if (node.op == _Op::Gru || node.op == _Op::Lstm) && node.args[1] != 0 &&
+                j+1 == list_len(node.sources) { continue; }
             if j == 1 && (node.op == _Op::Embedding || node.op == _Op::Sparse) { continue; }
             if let some(prior) = map_get(slopes, name) {
                 put(slopes, name, tensor.add(prior, parts[j])?);

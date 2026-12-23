@@ -18,6 +18,25 @@ Run `make compiler build/rustv2`, `python3 tools/contracts.py stdlib.tensor stdl
 
 Run `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors` for central differences, masked attention, deterministic replay, optimizer restart, malformed files and conversion edges. [Ink Lab](../docs/learning.md) uses the same RustV graph for training and interactive inference. Regenerate the original `examples/ai/ink.safetensors` with the guide’s trainer and verify the two `ink_test.rv` cases. Its JSON replay exercises the sample buttons, drawing and undo.
 
+## Recurrent layers
+
+`core/autodiff_recurrent.rv` uses one scan, then separate views of
+the sequence and final states. Preserve the gate order and reset placement
+documented in `docs/api/autodiff.md` so weights can be loaded without a
+transpose. The last slot stores the carry, even for a row of length zero.
+Reverse within the valid prefix and write outputs back in original order.
+Recompute gates from the trajectory during backpropagation to avoid a
+graph proportional to sequence length. Skip the discrete length edge in
+`core/autodiff.rv` for the same reason as embedding IDs.
+
+Run `python3 tools/contracts.py stdlib.recurrent stdlib.autodiff --stage 2 --cases 256`.
+`tests/contracts/stdlib/recurrent.rv` checks all operands by central
+differences, shared weights, both traversal orders, exact continuation
+and zero-length rows. For an independent comparison, use double precision
+GRU and LSTM layers with one direction, batch first, no projection and
+bias enabled. Evaluate each valid prefix separately and reverse its input
+and output for a reverse scan. A zero-length row bypasses the layer.
+
 ## Tokenization and indexed losses
 
 `core/tokenizer.rv` orders candidate pairs by rule ID and byte offset. Existing entries in the heap can become stale after another merge. Check both current neighbors before applying a candidate. Raw ID files from [the converter](../examples/ai/tokens.rv) carry no vocabulary ID, so keep them with the exact vocabulary. The stream decoder validates incomplete UTF-8 prefixes before saving them.

@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Each scan is one graph node. Keep the hidden and cell trajectory and
+// reconstruct gates one time step at a time during the backward pass.
+use std math;
+use std tensor;
+
+eq struct Gates(text weight_ih, text weight_hh, text bias_ih, text bias_hh);
+eq struct Carry(tensor.Tensor hidden, option<tensor.Tensor> cell);
+
+fn _scan(Graph plan, text name, text input, text initial, option<text> cell, Gates gates,
+    option<text> lengths, bool reverse) -> result<Graph> {
+    if name == "" { return err("missing sequence name"); }
+    let mut sources = [input,initial,gates.weight_ih,gates.weight_hh,gates.bias_ih,gates.bias_hh];
+    if let some(c) = cell { push(sources,c); }
+    if let some(n) = lengths { push(sources,n); }
+    let lstm = is_some(cell);
+    let parts = if lstm { 2 } else { 1 };
+    let states = name+".states";
+    let op = if lstm { _Op::Lstm } else { _Op::Gru };
+    let flags = [if reverse { 1 } else { 0 },if is_some(lengths) { 1 } else { 0 }];
+    let mut next = _add(plan,states,op,sources,flags,0f64)?;
+    next = _add(next,name+".hidden",_Op::ReadState,[states],[parts,1],0f64)?;
+    if lstm { next = _add(next,name+".cell",_Op::ReadState,[states],[parts,2],0f64)?; }
+    _add(next,name,_Op::ReadState,[states],[parts,0],0f64)
+}
+
+fn gru(Graph plan, text name, text input, text hidden, Gates gates, option<text> lengths,
+    bool reverse) -> result<Graph> {
+    _scan(plan,name,input,hidden,none(),gates,lengths,reverse)
+}
+
+fn lstm(Graph plan, text name, text input, text hidden, text cell, Gates gates,
+    option<text> lengths, bool reverse) -> result<Graph> {
+    _scan(plan,name,input,hidden,some(cell),gates,lengths,reverse)
+}
+
+// A loss or classifier may use only the sequence, or just the final
+// hidden state. The scan itself has both states even in those traces.
+fn carry(Trace trace, text name) -> result<Carry> {
+    let states = name+".states";
+    for node in trace.nodes {
+        if node.name != states { continue; }
+        let data = value(trace,states)?;
+        if node.op == _Op::Gru {
+            return ok(Carry(_state_view(data,1,1)?,none()));
+        }
+        if node.op == _Op::Lstm {
+            return ok(Carry(_state_view(data,2,1)?,some(_state_view(data,2,2)?)));
+        }
+    }
+    err("sequence was not recorded")
+}
+
+eq struct _Cell(bool lstm, bool reverse, int batch, int steps, int inputs, int units, int stride,
+    list<int> lengths, list<f64> x, list<f64> h, list<f64> c, list<f64> wx, list<f64> wh,
+    list<f64> bx, list<f64> bh);
+
+fn _cell(_Node node, list<tensor.Tensor> args) -> result<_Cell> {
+    let lstm = node.op == _Op::Lstm;
+    let dims = tensor.shape(args[0]);
+    let hidden = tensor.shape(args[1]);
+    if list_len(dims) != 3 || list_len(hidden) != 2 || hidden[0] != dims[0] {
+        return err("expected [batch, steps, inputs] and [batch, units]");
+    }
+    let batch = dims[0];
+    let steps = dims[1];
+    let units = hidden[1];
+    let stride = if lstm { 2*units } else { units };
+    if stride > 16777216/batch/(steps+1) { return err("recurrent state exceeds tensor limit"); }
+    let rows = if lstm { 4*units } else { 3*units };
+    if tensor.shape(args[2]) != [rows,dims[2]] || tensor.shape(args[3]) != [rows,units] ||
+        tensor.shape(args[4]) != [rows] || tensor.shape(args[5]) != [rows] {
+        return err("invalid gate weights or biases");
+    }
+    if lstm && tensor.shape(args[6]) != hidden { return err("cell and hidden shapes must match"); }
+    let mut lengths = list<int>();
+    if node.args[1] != 0 {
+        let supplied = args[list_len(args)-1];
+        if tensor.shape(supplied) != [batch] { return err("expected one length per sequence"); }
+        for raw in tensor.data(supplied) {
+            let some(n) = math.integer(raw) else { return err("expected nonnegative sequence lengths"); };
+            if n > steps { return err("sequence exceeds time dimension"); }
+            push(lengths,n);
+        }
+    } else {
+        lengths = [for _ in 0..batch { steps }];
+    }
+    let cell = if lstm { tensor.data(args[6]) } else { list<f64>() };
+    ok(_Cell(lstm,node.args[0] != 0,batch,steps,dims[2],units,stride,lengths,
+        tensor.data(args[0]),tensor.data(args[1]),cell,tensor.data(args[2]),tensor.data(args[3]),
+        tensor.data(args[4]),tensor.data(args[5])))
+}
+
+// The fourth block holds either the output gate or the GRU candidate's
+// recurrent projection before reset. The latter has its own bias.
+fn _gates(_Cell layer, int x, list<f64> prev, int h) -> result<list<f64>> {
+    let n = layer.units;
+    let mut gates = _zeros(4*n);
+    for row in 0..list_len(layer.bx) {
+        let mut a = layer.bx[row];
+        let mut b = layer.bh[row];
+        let ix = row*layer.inputs;
+        let ih = row*n;
+        for j in 0..layer.inputs { a += layer.wx[ix+j]*layer.x[x+j]; }
+        for j in 0..n { b += layer.wh[ih+j]*prev[h+j]; }
+        let candidate = row >= 2*n && row < 3*n;
+        if candidate && !layer.lstm {
+            gates[row+n] = b;
+            b *= gates[row-2*n];
+        }
+        let z = a+b;
+        if !math.finite64(z) { return err("nonfinite gate projection"); }
+        gates[row] = if candidate { _tanh(z) } else { _sigmoid(z) };
+    }
+    ok(gates)
+}
+
+// The last slot in each batch row is the carry. The other slots follow
+// input order, even when traversing the valid prefix in reverse.
+fn _scan_forward(_Node node, list<tensor.Tensor> args) -> result<tensor.Tensor> {
+    let layer = _cell(node,args)?;
+    let n = layer.units;
+    let width = layer.stride;
+    let mut out = _zeros(layer.batch*(layer.steps+1)*width);
+    for b, count in layer.lengths {
+        let base = b*(layer.steps+1)*width;
+        let carry_at = base+layer.steps*width;
+        let start = b*n;
+        let mut h = layer.h[start..start+n];
+        let mut c = if layer.lstm { layer.c[start..start+n] } else { list<f64>() };
+        for step in 0..count {
+            let time = if layer.reverse { count-1-step } else { step };
+            let x = (b*layer.steps+time)*layer.inputs;
+            let dest = base+time*width;
+            let g = _gates(layer,x,h,0)?;
+            for j in 0..n {
+                if layer.lstm {
+                    c[j] = g[n+j]*c[j]+g[j]*g[2*n+j];
+                    h[j] = g[3*n+j]*_tanh(c[j]);
+                    out[dest+n+j] = c[j];
+                } else {
+                    h[j] = (1f64-g[n+j])*g[2*n+j]+g[n+j]*h[j];
+                }
+                out[dest+j] = h[j];
+            }
+        }
+        for j in 0..n {
+            out[carry_at+j] = h[j];
+            if layer.lstm { out[carry_at+n+j] = c[j]; }
+        }
+    }
+    tensor.create([layer.batch,layer.steps+1,width],out)
+}
+
+// One gather for both the output sequence and the two carry views.
+// Component 0 selects every valid time slot and its zero padding.
+fn _state_view(tensor.Tensor packed, int parts, int component) -> result<tensor.Tensor> {
+    let dims = tensor.shape(packed);
+    let batch = dims[0];
+    let steps = dims[1]-1;
+    let width = dims[2];
+    let units = width/parts;
+    let data = tensor.data(packed);
+    let mut out = list<f64>();
+    for b in 0..batch {
+        let start = b*(steps+1)*width;
+        if component == 0 {
+            for t in 0..steps {
+                let at = start+t*width;
+                for j in 0..units { push(out,data[at+j]); }
+            }
+        } else {
+            let at = start+steps*width+(component-1)*units;
+            for j in 0..units { push(out,data[at+j]); }
+        }
+    }
+    let shape = if component == 0 { [batch,steps,units] } else { [batch,units] };
+    tensor.create(shape,out)
+}
+
+fn _state_pull(tensor.Tensor packed, int parts, int component, tensor.Tensor upstream)
+    -> result<tensor.Tensor> {
+    let dims = tensor.shape(packed);
+    let steps = dims[1]-1;
+    let width = dims[2];
+    let units = width/parts;
+    let data = tensor.data(upstream);
+    let mut out = _zeros(tensor.size(packed));
+    for b in 0..dims[0] {
+        let start = b*(steps+1)*width;
+        if component == 0 {
+            for t in 0..steps {
+                let at = start+t*width;
+                let src = (b*steps+t)*units;
+                for j in 0..units { out[at+j] = data[src+j]; }
+            }
+        } else {
+            let at = start+steps*width+(component-1)*units;
+            for j in 0..units { out[at+j] = data[b*units+j]; }
+        }
+    }
+    tensor.create(dims,out)
+}
+
+// Reverse the scan, including its direction, without storing an unfolded
+// graph. Padding contributes no derivative. An empty row passes the
+// carry derivative directly to the initial states.
+fn _scan_pull(_Node node, list<tensor.Tensor> args, tensor.Tensor packed, tensor.Tensor upstream)
+    -> result<list<tensor.Tensor>> {
+    let layer = _cell(node,args)?;
+    let n = layer.units;
+    let width = layer.stride;
+    let values = tensor.data(packed);
+    let slopes = tensor.data(upstream);
+    let mut dx = _zeros(list_len(layer.x));
+    let mut dh0 = _zeros(list_len(layer.h));
+    let mut dc0 = _zeros(list_len(layer.c));
+    let mut dwx = _zeros(list_len(layer.wx));
+    let mut dwh = _zeros(list_len(layer.wh));
+    let mut dbx = _zeros(list_len(layer.bx));
+    let mut dbh = _zeros(list_len(layer.bh));
+    let mut gate = _zeros(4*n);
+    for b, count in layer.lengths {
+        let base = b*(layer.steps+1)*width;
+        let end = base+layer.steps*width;
+        let mut dh = slopes[end..end+n];
+        let mut dc = slopes[end+n..end+width];
+        for back in 0..count {
+            let time = if layer.reverse { back } else { count-1-back };
+            let x = (b*layer.steps+time)*layer.inputs;
+            let at = base+time*width;
+            let first = back+1 == count;
+            let prev = if first { layer.h } else { values };
+            let h = if first { b*n } else { if layer.reverse { at+width } else { at-width } };
+            let g = _gates(layer,x,prev,h)?;
+            for j in 0..n {
+                let v = dh[j]+slopes[at+j];
+                let a = g[j];
+                let f = g[n+j];
+                let k = g[2*n+j];
+                let o = g[3*n+j];
+                if layer.lstm {
+                    let prior = if first { layer.c[b*n+j] } else { values[h+n+j] };
+                    let t = _tanh(values[at+n+j]);
+                    let q = dc[j]+slopes[at+n+j]+v*o*(1f64-t*t);
+                    gate[j] = q*k*a*(1f64-a);
+                    gate[n+j] = q*prior*f*(1f64-f);
+                    gate[2*n+j] = q*a*(1f64-k*k);
+                    gate[3*n+j] = v*t*o*(1f64-o);
+                    dc[j] = q*f;
+                    dh[j] = 0f64;
+                } else {
+                    let q = v*(1f64-f)*(1f64-k*k);
+                    gate[j] = q*o*a*(1f64-a);
+                    gate[n+j] = v*(prev[h+j]-k)*f*(1f64-f);
+                    gate[2*n+j] = q;
+                    gate[3*n+j] = q*a;
+                    dh[j] = v*f;
+                }
+            }
+            for row in 0..list_len(dbx) {
+                let gx = gate[row];
+                let gh = if !layer.lstm && row >= 2*n { gate[row+n] } else { gx };
+                dbx[row] += gx;
+                dbh[row] += gh;
+                let ix = row*layer.inputs;
+                let ih = row*n;
+                for j in 0..layer.inputs {
+                    dwx[ix+j] += gx*layer.x[x+j];
+                    dx[x+j] += gx*layer.wx[ix+j];
+                }
+                for j in 0..n {
+                    dwh[ih+j] += gh*prev[h+j];
+                    dh[j] += gh*layer.wh[ih+j];
+                }
+            }
+        }
+        for j in 0..n {
+            dh0[b*n+j] = dh[j];
+            if layer.lstm { dc0[b*n+j] = dc[j]; }
+        }
+    }
+    let mut result_parts = [tensor.create(tensor.shape(args[0]),dx)?,
+        tensor.create(tensor.shape(args[1]),dh0)?,tensor.create(tensor.shape(args[2]),dwx)?,
+        tensor.create(tensor.shape(args[3]),dwh)?,tensor.create(tensor.shape(args[4]),dbx)?,
+        tensor.create(tensor.shape(args[5]),dbh)?];
+    if layer.lstm { push(result_parts,tensor.create(tensor.shape(args[6]),dc0)?); }
+    ok(result_parts)
+}

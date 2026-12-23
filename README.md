@@ -249,6 +249,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [Horizon Press](examples/web/horizon_press.rv) | Run `build/rustv1 run examples/web/horizon_press.rv` with the full SDK, then open the printed address to design a landscape and download its PNG. |
 | [Causal transformers](docs/api/transformer.md) | [Train a flag predictor](docs/text-models.md#try-a-trained-model), inspect probabilities in Lantern and [compare compressed checkpoints](docs/text-models.md#compare-weight-formats). |
 | [Byte pair tokenizer](docs/api/tokenizer.md) | Train a vocabulary and [convert files](examples/ai/tokens.rv) to 16-bit token IDs and back. |
+| [Recurrent layers](docs/api/autodiff.md#carry-state-across-a-stream) | Train GRU and LSTM layers on variable-length sequences or carry their states between chunks. |
 | [Ink Lab](docs/learning.md) | Train a convolutional network, save its weights and draw on an interactive pad in Lantern. |
 | [Shape classifier](examples/shape_classifier.rv) | Run `build/rustv1 run examples/shape_classifier.rv -- build/marks.rvn` to train and reload a small network. |
 | [Disk Browser](docs/kernels.md#browse-a-disk-over-serial) | Select GPT and [primary MBR](docs/kernels.md#select-a-primary-mbr-partition) partitions, list directories, read a byte range or check a file over serial. |
