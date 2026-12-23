@@ -422,6 +422,7 @@ cases.append({"id": "api-embedded-files", "source": bundle["source"],
               "files": ferry["files"], "output": bundle["output"]})
 # Exercise the exact programs printed in the guides, including the promised output.
 guide_outputs = {
+    "guide-token-batch": "24 features for 6 predictions\n",
     "guide-save-slot": "52560300fd01f4\n-3\n500\n",
     "guide-wave-file": "pcm / u8\n3 frames\n",
     "guide-sound-trim": "64 columns\n11025 frames\n",

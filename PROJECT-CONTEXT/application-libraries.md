@@ -24,6 +24,8 @@ Run `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors` for central 
 
 `core/tensor.rv` stores exact indices in ordinary dense tensors. The top-k heap keeps the weakest selected class at its root and resolves equal scores by lower index. In `core/autodiff.rv` and `core/autodiff_ops.rv`, embedding and sparse loss skip their discrete input edge during backpropagation. Passing a zero into a singular derivative would still allow a spurious failure. Run `python3 tools/contracts.py stdlib.tokenizer stdlib.tensor stdlib.autodiff --stage 2 --cases 256` to compare with sequential rule application, independent rankings, a dense loss and numerical derivatives.
 
+Run `python3 tests/docs.py` after `make compiler-lantern docs` to compare the `token-batch` example in `docs/text-models.md` with the playground and the native driver. Its two rows of three token IDs each produce four features per input position.
+
 ## Weighted navigation
 
 `core/navigation.rv` indexes a heap by cell so a better route can move an existing entry up. A* and multi-goal fields search backwards. Charge the cost of the cell the actor enters on the forward journey. The forward budget search charges its neighbor instead. Sight lines compare rational crossing times and test both side cells at a corner. Clearance is a horizontal and vertical pass over the wall mask, including the exterior.
