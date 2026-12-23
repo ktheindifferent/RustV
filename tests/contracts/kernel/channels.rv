@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+// Each byte is a bit set of input speakers that feed one output.
+// The low byte describes the first output. For instance stereo
+// downmixing from 2.1 sends the bass channel (bit 2) to both sides.
+fn speaker_inputs(int from, int to, int lane) -> int {
+    if from == to { return 1 << lane; }
+    if to == 1 { return (1 << from) - 1; }
+    if from == 1 { return if lane < 2 { 1 } else { 0 }; }
+    if from == 2 { return if lane < 2 { 1 << lane } else { 0 }; }
+    let routes = match from * 10 + to {
+        32 { 0x0605 } 34 { 0x04040605 } 35 { 0x040201 }
+        36 { 0x04000201 } 37 { 0x04000201 } 38 { 0x04000201 }
+        42 { 0x0e0d } 43 { 0x0e0d } 45 { 0x0804000201 }
+        46 { 0x080400000201 } 47 { 0x08040c00000201 } 48 { 0x080400000201 }
+        52 { 0x1e1d } 53 { 0x041a19 } 54 { 0x140c0605 }
+        56 { 0x100804000201 } 57 { 0x10081804000201 } 58 { 0x100804000201 }
+        62 { 0x3e3d } 63 { 0x083635 } 64 { 0x28180e0d }
+        65 { 0x2010080605 } 67 { 0x20103008040201 } 68 { 0x201008040201 }
+        72 { 0x7e7d } 73 { 0x087675 } 74 { 0x58384e2d }
+        75 { 0x5030084625 } 76 { 0x503008044221 } 78 { 0x4020101008040201 }
+        82 { 0xfefd } 83 { 0x08f6f5 } 84 { 0xa8588e4d }
+        85 { 0xa050088645 } 86 { 0xa05008048241 } 87 { 0xa0503008040201 }
+        _ { 0 }
+    };
+    return (routes >> (8 * lane)) & 255;
+}
+
+// A silent frame followed by one impulse per source channel makes the
+// routing visible. Predict the generated frames by superposition, then
+// compare the same conversion with all three buffers sharing a base.
+export fn test_kernel_speaker_matrix(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let real = if native.little_endian() { 0x8120 } else { 0x9120 };
+    let frames = 10 + n % 6;
+    let fast = n & 1 != 0;
+    for from in 1..9 {
+        let incoming = SdlChannels(real,from);
+        let bytes = 4 * frames * from;
+        let input = native.region(work,0,bytes);
+        for index in 0..frames * from {
+            let frame = index / from;
+            let sample = if frame > from {
+                (math.from_int(_draw(n,index) % 513) - 256.0) / 256.0
+            } else if frame == index % from + 1 { 1.0 } else { 0.0 };
+            if !native.put_f32(input,4*index,sample) { return violation(report,b"channel fixture"); }
+        }
+        let src = native.view(input);
+        for to in 1..9 {
+            let outgoing = SdlChannels(real,to);
+            let size = 4 * frames * to;
+            let capacity = if size > bytes { size } else { bytes };
+            let dst = native.region(out,0,size);
+            let scratch = native.region(work,512,capacity);
+            let shared = native.region(work,1024,capacity);
+            native.fill_u8(out,0,size+16,0xa5);
+            native.fill_u8(work,512,capacity+16,0xa5);
+            native.fill_u8(work,1024,capacity+16,0xa5);
+            if !sdl_convert_audio(dst,src,scratch,incoming,outgoing,b"",b"",1.0,0,fast) ||
+                !guard(native.region(out,0,size+16),size) ||
+                !guard(native.region(work,512,capacity+16),capacity) {
+                return violation(report,b"channel conversion size");
+            }
+            let samples = native.view(dst);
+            if !native.copy(shared,0,src,0,bytes) ||
+                !sdl_convert_audio(native.region(shared,0,size),native.slice(native.view(shared),0,bytes),
+                    shared,incoming,outgoing,b"",b"",1.0,0,!fast) ||
+                !native.equal(native.slice(native.view(shared),0,size),samples) ||
+                !guard(native.region(work,1024,capacity+16),capacity) {
+                return violation(report,b"in-place conversion or stereo rounding");
+            }
+            for lane in 0..to {
+                let mut mask = 0;
+                let mut total = 0.0;
+                if native.f32(samples,lane*4) != 0.0 { return violation(report,b"silence"); }
+                for i in 0..from {
+                    let weight = native.f32(samples,4*((i+1)*to+lane));
+                    if !(weight >= 0.0 && weight <= 1.0) { return violation(report,b"speaker gain"); }
+                    if weight > 0.0 { mask |= 1 << i; }
+                    total += weight;
+                }
+                if mask != speaker_inputs(from,to,lane) || total > 1.003 ||
+                    (mask != 0 && total < 0.11) ||
+                    (from <= 2 && mask != 0 && total != 1.0) ||
+                    (from == to && total != 1.0) {
+                    return violation(report,b"speaker assignment or aggregate gain");
+                }
+                for frame in from+1..frames {
+                    let mut expected = 0.0;
+                    for i in 0..from {
+                        let weight = native.f32(samples,4*((i+1)*to+lane));
+                        expected += weight * native.f32(src,4*(frame*from+i));
+                    }
+                    let actual = native.f32(samples,4*(frame*to+lane));
+                    if !math.finite(actual) || math.abs(actual-expected) > 0.000001 {
+                        return violation(report,b"speaker mix or frame order");
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_channel_limits(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let real = if native.little_endian() { 0x8120 } else { 0x9120 };
+    let from = 1 + n % 8;
+    let to = 1 + _draw(n,0) % 8;
+    let incoming = SdlChannels(real,from);
+    let outgoing = SdlChannels(real,to);
+    let frames = 1 + _draw(n,1) % 30;
+    let bytes = 4 * from * frames;
+    let size = 4 * to * frames;
+    let capacity = if size > bytes { size } else { bytes };
+    let input = native.region(work,0,bytes);
+    for i in 0..frames * from {
+        native.put_f32(input,4*i,math.from_int(i%16)/16.0);
+    }
+    let src = native.view(input);
+    let dst = native.region(out,0,size);
+    let scratch = native.region(work,1024,capacity);
+    let short = native.region(scratch,0,capacity-1);
+    let bad = SdlChannels(real,if n & 1 == 0 { 0 } else if n & 2 == 0 { 9 } else { ~0 });
+    if sdl_convert_audio(dst,src,scratch,bad,outgoing,b"",b"",1.0,0,false) ||
+        sdl_convert_audio(dst,src,scratch,incoming,bad,b"",b"",1.0,0,false) ||
+        sdl_convert_audio(dst,src,scratch,incoming,outgoing,b"",b"",1.0,3,false) ||
+        sdl_convert_audio(dst,src,short,incoming,outgoing,b"",b"",0.5,0,false) ||
+        sdl_convert_audio(dst,native.slice(src,0,bytes-1),scratch,incoming,outgoing,b"",b"",1.0,0,false) ||
+        sdl_convert_audio(native.region(out,0,size-1),src,scratch,incoming,outgoing,b"",b"",1.0,0,false) ||
+        sdl_convert_audio(native.region(out,0,size+1),src,scratch,incoming,outgoing,b"",b"",1.0,0,false) {
+        return violation(report,b"accepted invalid audio sizes or layouts");
+    }
+    let mapping = native.region(work,2048,4*to);
+    for lane in 0..to { native.put_u32(mapping,lane*4,lane); }
+    let at = (n%to)*4;
+    native.put_u32(mapping,at,to);
+    if sdl_convert_audio(dst,src,scratch,incoming,outgoing,b"",native.view(mapping),1.0,0,false) {
+        return violation(report,b"accepted out-of-bounds output lane");
+    }
+    // The inner mixer only handles changes between supported layouts.
+    // With no applicable rule it must leave the destination alone.
+    convert_channels(dst,src,frames,from,from,false);
+    convert_channels(dst,src,frames,from,9,false);
+    if !guard(out,0) || !guard(scratch,0) {
+        return violation(report,b"changed output or scratch after rejection");
+    }
+    native.put_u32(mapping,at,0xffffffff);
+    if !sdl_convert_audio(dst,src,scratch,incoming,outgoing,b"",native.view(mapping),0.5,n%3,false) ||
+        !guard(out,size) || !guard(native.region(work,1024,1024),capacity) {
+        return violation(report,b"exact conversion capacity");
+    }
+    for i in 0..frames {
+        if native.f32(native.view(dst),i*4*to+at) != 0.0 {
+            return violation(report,b"mapped silent channel");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_channel_maps(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let count = 2 + n%7;
+    let frames = 1 + _draw(n,0)%24;
+    let samples = frames * count;
+    let turn = 1 + _draw(n,1)%(count-1);
+    let quiet = _draw(n,2)%count;
+    let first = native.region(work,0,count*4);
+    let second = native.region(work,32,count*4);
+    for i in 0..count {
+        native.put_u32(first,i*4,(i+turn)%count);
+        native.put_u32(second,i*4,if i == quiet { 0xffffffff } else { count-i-1 });
+    }
+    let input = native.view(first);
+    let output = native.view(second);
+    let cut = native.slice(output,0,4*count-1);
+    if !sdl_default_channels(b"",count) || sdl_default_channels(input,count) ||
+        sdl_default_channels(cut,count) || sdl_channel_map(cut,count) != 0xffffffff {
+        return violation(report,b"missing, reordered or short channel list");
+    }
+    // Compare output remapping alone with an input rotation followed
+    // by the same output map. Exercise both out-of-place and in-place.
+    let pcm = SdlChannels(0x8010,count);
+    let src = native.region(work,64,samples*2);
+    let scratch = native.region(work,512,samples*4);
+    let dst = native.region(out,0,samples*2);
+    for i in 0..samples { native.put_u16(src,2*i,_draw(n,3+i) & 65535); }
+    let source = native.view(src);
+    for pass in 0..4 {
+        let rotate = pass & 1 != 0;
+        let map = if rotate { input } else { b"" };
+        native.copy(dst,0,source,0,samples*2);
+        let view = if pass < 2 { source } else { native.view(dst) };
+        if !sdl_convert_audio(dst,view,native.region(scratch,0,0),pcm,pcm,map,output,1.0,n%3,false) ||
+            !guard(out,samples*2) || !guard(scratch,0) { return violation(report,b"direct channel maps"); }
+        for i in 0..samples {
+            let lane = i%count;
+            let selected = (count-1-lane + (if rotate { turn } else { 0 })) % count;
+            let word = _draw(n,3+i-lane+selected) & 65535;
+            let expected = if lane == quiet { 0 } else { word };
+            if native.u16(native.view(dst),i*2) != expected { return violation(report,b"channel cycle"); }
+        }
+    }
+    // Unsigned eight-bit input has an exactly representable half-gain
+    // value in binary32. The first map now needs the scratch buffer.
+    let real = if native.little_endian() { 0x8120 } else { 0x9120 };
+    let bytes = native.slice(source,0,samples);
+    let mixed = native.region(out,0,samples*4);
+    if !sdl_convert_audio(mixed,bytes,scratch,SdlChannels(8,count),SdlChannels(real,count),
+        input,output,0.5,n%3,true) || !guard(out,samples*4) ||
+        !guard(native.region(work,512,1024),samples*4) { return violation(report,b"mapped gain size"); }
+    for i in 0..samples {
+        let lane = i%count;
+        let selected = i-lane+(count-1-lane+turn)%count;
+        let raw = if lane == quiet { 128 } else { native.u8(bytes,selected) };
+        if native.f32(native.view(mixed),i*4) != (math.from_int(raw)-128.0)/256.0 {
+            return violation(report,b"mapped gain sample");
+        }
+    }
+    return 0;
+}

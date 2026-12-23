@@ -559,6 +559,13 @@ Return zero on success or the byte count from `violation` on failure.
 scalar IDs. Keep the 4,120-byte capacity test on the larger slice in
 `tests/contracts/kernel_host.rs` so the over-limit region is representable.
 Run `python3 tools/contracts.py kernel.serial kernel.serial_editor --stage 2 --seed 91288 --cases 1024`.
+Run `python3 tools/contracts.py kernel.channels kernel.samples --stage 2 --seed 317582 --cases 1024`.
+`tests/contracts/kernel/channels.rv` records which speaker pairs should
+connect independently of the conversion code. It derives gain from
+isolated impulses, then predicts the generated mix. Keep the separate
+PCM rotation and half-gain checks for exact sample values. The opposite
+host byte order and internal sample failures after format validation
+are unobserved in local coverage.
 Run `python3 tools/contracts.py kernel --stage 2 --cases 256` after ABI
 changes. `make check-contracts CONTRACT_FLAGS=--require-all` also fails on
 helpers, compiler lines or branch outcomes missed by input trials. Keep the native

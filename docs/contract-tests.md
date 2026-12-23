@@ -417,6 +417,15 @@ RustV slice function. The runner compiles the selected tests with
 storage and reports the failing input. The tests need no display, audio
 device or firmware.
 
+The [audio tests](../tests/contracts/kernel/channels.rv) play a single
+impulse into each input channel of a memory buffer. They check which
+speakers receive the signal for all 64 pairs of layouts from mono to
+eight channels. They then predict the mixed samples of a generated frame
+and compare the result when source, destination and scratch share storage.
+Separate checks cover exact output lengths, invalid maps, silent speakers
+and a scratch buffer one byte too short. Run
+`python3 tools/contracts.py kernel.channels kernel.samples --stage 2 --seed 317582 --cases 1024`.
+
 The [serial editor model](../tests/contracts/kernel/serial_editor.rv)
 keeps one stack of characters on each side of the cursor. Each input
 selects 48 edits, including Unicode insertion, movement and deletion.
