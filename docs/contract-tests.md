@@ -42,7 +42,10 @@ and kernel runs include these details automatically. For the standard
 library and Lantern, enable measurement. Direct calls show which names
 appear in the suite source. A measured hit can also come from a call
 inside another function. Each case shows how many property inputs it
-tried. For a failed property, use **Replay** to repeat the failing input.
+tried. With measurement enabled, the expanded case groups functions under
+**During input trials** and **Outside trials only**. A function that runs
+both during setup and inside the property appears in the first group.
+For a failed property, use **Replay** to repeat the failing input.
 
 Test Lab runs one job at a time. It keeps the six most recent reports
 in memory and saves the latest one in `build/contracts/last.json` and
@@ -217,7 +220,10 @@ A focused run still compares hits with the full inventory. Unselected
 modules normally appear among the missing names.
 
 In a JSON report, each measured case has a `hits` list under
-`suites[].results`. The runner matches compiler and directly linked
+`suites[].results`. With `--measure-stdlib`, `trial_hits` lists the
+subset entered during at least one input trial. It includes the 22
+boundary cases as well as generated inputs. A replay only measures
+the requested input. The runner matches compiler and directly linked
 source lines to their enclosing functions and checks the per-test
 counts against [LCOV](toolchain.md#measure-line-coverage). A missing or
 inconsistent count fails the batch. A function can appear in several
@@ -230,11 +236,13 @@ requirement without a body adds no entry. The runner scans RustV files
 under `core`, `stdlib` and `compiler` independently of the build lists.
 In the JSON `sources` object, `unassigned` lists bodies without probes,
 `missing` lists probed bodies no selected test reached and `examples_only`
-lists bodies reached only in cases with zero property inputs. Attribution
-is per test. A measured case can also call a function during setup or a
-final assertion, so the count cannot tell you which particular inputs
-entered a function. A function
-shared across targets counts once here. For example, both the standard
+lists bodies reached only outside input trials. The `trial_executed`
+count excludes setup, final assertions outside a trial and fixed examples.
+Trial coverage records the union of hits across inputs. Use a single
+`--replay` to see what one input reaches. Older reports without
+`trial_executed` distinguish whole test cases only.
+
+A function shared across targets counts once here. For example, both the standard
 library and the boot kernel must run the shared CPIO reader.
 
 Some test programs also link library source files directly. For instance,
@@ -333,5 +341,5 @@ the reported source comment with `--cases 1`.
 - `--list --json` reports cases, source files, explicit function calls and missing names. The standard library denominator comes from the [migration inventory](../tools/stdlib_progress.py). It counts public `std` functions with RustV bodies, including those using host operations. Constructors, prelude built-ins, private helpers, engine bindings and SDK packages are outside that count.
 - Compiler suites link the current `compiler/*.rv` sources into the test program. The runner reads native LCOV data and reports executed compiler lines, branch outcomes and functions with no line hit. A direct call in a test file is a source reference. It does not measure the paths inside an installed library.
 - `--strict` checks the full inventory and fails on missing direct calls, compiler functions with no line hit or kernel exports with no entry hit. Adding `--measure-stdlib` also requires an execution hit on each tracked public RustV standard library and core Lantern function. Use `--list --strict` for a source-only check. With `--json`, seeds and replay inputs are decimal strings to preserve all 64 bits.
-- `make check-contracts CONTRACT_FLAGS=--require-all` enables both checks and requires a probe and a hit from a test with property inputs on every RustV body in the source inventory. It also requires each measured helper, compiler line and reported branch outcome. A hit alone does not establish correctness or safety on other inputs.
+- `make check-contracts CONTRACT_FLAGS=--require-all` enables both checks and requires at least one input trial to reach every RustV body in the source inventory. It also requires each measured helper, compiler line and reported branch outcome. A hit alone does not establish correctness or safety on other inputs.
 - Also run the [stage comparisons](toolchain.md#bootstrap) and the [randomized frontend checks](../tests/compiler_fuzz.py) with `python3 tests/compiler_fuzz.py --native --seed 0 --cases 5500`. Review contracts when a port changes. Passing tests cover the inputs exercised by the suite.

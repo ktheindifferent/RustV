@@ -1,10 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Included only in native test executables compiled for coverage.
-static __RUSTV_HITS: [std::sync::atomic::AtomicBool; __RUSTV_PROBES] =
-    [const { std::sync::atomic::AtomicBool::new(false) }; __RUSTV_PROBES];
+// 0 = unseen, 1 = reached, 2 = reached during an input trial. A later
+// assertion or another task must never lower a recorded maximum.
+static __RUSTV_HITS: [std::sync::atomic::AtomicU8; __RUSTV_PROBES] =
+    [const { std::sync::atomic::AtomicU8::new(0) }; __RUSTV_PROBES];
 
 fn __rustv_hit(id: usize) {
-    __RUSTV_HITS[id].store(true, std::sync::atomic::Ordering::Relaxed);
+    use std::sync::atomic::Ordering::Relaxed;
+    let hit = &__RUSTV_HITS[id];
+    if let Some(active) = __RUSTV_TRIAL {
+        if hit.load(Relaxed) != 2 {
+            hit.fetch_max(if active() { 2 } else { 1 }, Relaxed);
+        }
+    } else {
+        hit.store(1, Relaxed);
+    }
 }
 
 struct __RustvHits(std::path::PathBuf);
@@ -13,7 +23,7 @@ impl Drop for __RustvHits {
     fn drop(&mut self) {
         let flags: Vec<u8> = __RUSTV_HITS
             .iter()
-            .map(|hit| u8::from(hit.load(std::sync::atomic::Ordering::Relaxed)))
+            .map(|hit| hit.load(std::sync::atomic::Ordering::Relaxed))
             .collect();
         if let Err(e) = std::fs::write(&self.0, flags) {
             eprintln!("cannot write test coverage data: {e}");

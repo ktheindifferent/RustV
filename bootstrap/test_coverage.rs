@@ -46,6 +46,7 @@ struct Source {
 pub(super) struct Coverage {
     files: BTreeMap<PathBuf, Source>,
     count: usize,
+    trials: bool,
     lcov: Option<PathBuf>,
     minimum: Option<u64>,
     branch_minimum: Option<u64>,
@@ -88,6 +89,7 @@ impl Coverage {
         Ok(Self {
             files,
             count: 0,
+            trials: std::env::var("RUSTV_CONTRACT_PROBES").as_deref() == Ok("1"),
             lcov,
             minimum,
             branch_minimum,
@@ -150,6 +152,13 @@ impl Coverage {
 
     pub(super) fn runtime(&self, code: &mut String) {
         writeln!(code, "const __RUSTV_PROBES: usize = {};", self.count).unwrap();
+        // Only the measured contract SDK exposes the phase marker.
+        let trial = if self.trials {
+            "Some(::rustv_std::prelude::contract_probes::active)"
+        } else {
+            "None"
+        };
+        writeln!(code, "const __RUSTV_TRIAL: Option<fn() -> bool> = {trial};").unwrap();
         code.push_str(include_str!("test_hits.rs"));
     }
 
@@ -158,19 +167,24 @@ impl Coverage {
         fs::File::open(path)
             .and_then(|file| file.take(self.count as u64 + 1).read_to_end(&mut hits))
             .map_err(|e| format!("missing test coverage data: {e}"))?;
-        if hits.len() != self.count || hits.iter().any(|&n| n > 1) {
+        let maximum = if self.trials { 2 } else { 1 };
+        if hits.len() != self.count || hits.iter().any(|&n| n > maximum) {
             return Err("invalid test coverage data".into());
         }
         // Report each case while its probes are available. Retain only
         // aggregate counts across tests, even for a large workspace.
-        let reached = |line: &Line| line.probes.iter().any(|&id| hits[id] == 1);
+        let reached = |line: &Line| line.probes.iter().any(|&id| hits[id] != 0);
         for (file, source) in &mut self.files {
             let mut covered = Vec::new();
+            let mut sampled = Vec::new();
             for (&number, line) in &mut source.lines {
                 if reached(line) {
                     line.tests += 1;
                     if trace.is_some() {
                         covered.push(number);
+                        if self.trials && line.probes.iter().any(|&id| hits[id] == 2) {
+                            sampled.push(number);
+                        }
                     }
                 }
             }
@@ -183,6 +197,9 @@ impl Coverage {
                 if !covered.is_empty() {
                     let name = file.strip_prefix(root).unwrap_or(file).display();
                     println!("covered  {test}  {name}  {}", ranges(&covered));
+                    if !sampled.is_empty() {
+                        println!("sampled  {test}  {name}  {}", ranges(&sampled));
+                    }
                 }
             }
         }

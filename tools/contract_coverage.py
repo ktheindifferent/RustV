@@ -77,14 +77,17 @@ def instrument(generated, names):
             return match[0]
         found.add(name)
         # Scalar fast paths and wrappers resolve to the same RustV name.
-        # Print at most once per entry per test process. Capture via the
-        # usual test log, which is private to the batch and discarded.
+        # Emit again if a body first reached in setup runs inside a trial.
+        # Kernel cases have no SDK and call the kernel only inside trials.
+        active = "true" if names[name].startswith("kernel.") else "::rustv_std::prelude::contract_probes::active()"
         return match[0] + (
-            ' { static SEEN: ::std::sync::atomic::AtomicBool = ::std::sync::atomic::AtomicBool::new(false);'
-            ' if !SEEN.load(::std::sync::atomic::Ordering::Relaxed)'
-            ' && !SEEN.swap(true, ::std::sync::atomic::Ordering::Relaxed) {'
+            ' { static SEEN: ::std::sync::atomic::AtomicU8 = ::std::sync::atomic::AtomicU8::new(0);'
+            ' use ::std::sync::atomic::Ordering::Relaxed;'
+            ' if SEEN.load(Relaxed) != 2 {'
+            f' let phase = if {active} {{ 2 }} else {{ 1 }};'
+            ' if SEEN.fetch_max(phase, Relaxed) < phase {'
             f' ::std::eprintln!("{MARK}{names[name]}");'
-            ' } }\n')
+            ' } } }\n')
 
     body = EMITTED.sub(lambda m: mark(m, m[1]), generated[start:])
     if any("." in name for name in names):
@@ -124,6 +127,7 @@ class Measurement:
         self.helpers = set()
         self.hits = set()
         self.source_hits = set()
+        self.trial_probes = False
 
     def generate(self):
         public_sources = {path.relative_to(ROOT).as_posix(): module
@@ -231,7 +235,7 @@ def compile_sdk(sdk, stage):
     command = ["cargo", "build", "--offline", "--locked", "--config", BUILD / "vendor.toml",
                "--config", "paths=" + json.dumps([str(patched)]), "--config", "profile.dev.opt-level=0",
                "--manifest-path", ROOT / "stdlib/Cargo.toml", "--target-dir", target,
-               "--message-format=json-render-diagnostics",
+               "--message-format=json-render-diagnostics", "--features", "rustv_temp/contract-probes",
                *[arg for name in crates + packages for arg in ("-p", name)]]
     # Follow Cargo's artifact records. Some toolchains use per-crate output
     # directories and keeping old artifacts on the search path is unreliable.
@@ -267,4 +271,5 @@ def measure(stage, root=ROOT):
         with (CACHE / "build.lock").open("a+b") as guard:
             cargo_build.lock_build(guard)
             compile_sdk(result.sdk, stage)
+            result.trial_probes = True
         yield result

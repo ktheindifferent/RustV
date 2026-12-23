@@ -67,6 +67,34 @@ def export(work):
     assert "data-trial='" + LIMIT + "'" in html and "data-state='failed'" in html
     assert "data-state='ready'" in html and "<style>" in html and "<script defer>" in html
     assert "src=" not in html and 'href="/lab.css"' not in html
+    # Updated reports distinguish setup from entries during the input loop.
+    sample = suite["results"][suite["cases"][0]]
+    sample["trial_hits"] = ["bytes.len"]
+    fixture["sources"].update(unassigned=[], total=19, trial_executed=17)
+    source.write_text(json.dumps(fixture), encoding="utf-8")
+    subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
+    html = page.read_text(encoding="utf-8")
+    assert "18 of 19 RustV functions reached" in html and "17 during input trials" in html
+    assert "Reached only outside input trials" in html
+    section = html.split("During input trials", 1)[1].split("</details>", 1)[0]
+    inside, outside = section.split("Outside trials only", 1)
+    assert "bytes.len" in inside and "example.rv" not in inside
+    assert "bytes.len" not in outside and "core/example.rv/&lt;tag&gt;" in outside
+    for count, inputs, names, error in [
+        (16, 86, ["bytes.len"], b"Invalid RustV trial coverage"),
+        (19, 86, ["bytes.len"], b"Invalid RustV trial coverage"),
+        (17, 86, ["bytes.len", "bytes.len"], b"Invalid trial hits"),
+        (17, 86, ["bytes.other"], b"Invalid trial hits"),
+        (17, 0, ["bytes.len"], b"Invalid trial hits"),
+    ]:
+        fixture["sources"]["trial_executed"] = count
+        sample.update(trial_hits=names, inputs=inputs)
+        source.write_text(json.dumps(fixture), encoding="utf-8")
+        failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        assert failed.returncode and error in failed.stderr, failed
+        assert page.read_text(encoding="utf-8") == html
+    fixture["sources"]["unassigned"] = ["core/<new>.rv/probe"]
+    sample.update(trial_hits=["bytes.len"], inputs=86)
     for total in (0, 17, 19, 21, 1000000001):
         fixture["sources"]["total"] = total
         source.write_text(json.dumps(fixture), encoding="utf-8")

@@ -90,6 +90,7 @@ log = BytesIO(b"RustV trial 7\nRustV measured example.size\nRustV measured examp
 results, detail = contracts.read_results(log, measured)
 assert results["test_size"]["trial"] == "7" and results["test_size"]["detail"] == "problem\nFAILED  test_size"
 assert results["test_size"]["hits"] == ["core/example.rv/defer", "example.size", "lantern.first"]
+assert results["test_size"]["trial_hits"] == results["test_size"]["hits"]
 assert measured.report() == dict(public=2, executed=1, helpers=1, observed=1,
                                  missing=["example.identity"], untouched=[], source_only=[])
 assert measured.lantern_report() == dict(public=2, executed=1, missing=["lantern.last"])
@@ -102,7 +103,7 @@ incomplete = dict(coverage=dict(lines=5, hit=4, branches=2, taken=1), lantern=di
                   sources=dict(total=3, executed=1, missing=["third"], unassigned=["fourth"],
                                examples_only=["fifth"]))
 assert len(contracts.coverage_gaps(incomplete)) == 7
-assert "No property test reached: fifth" in contracts.coverage_gaps(incomplete)
+assert "No input trial reached: fifth" in contracts.coverage_gaps(incomplete)
 assert len(contracts.coverage_gaps({})) == 5
 incomplete["coverage"].update(hit=5, taken=2)
 incomplete["sources"].update(executed=3, missing=[], unassigned=[], examples_only=[])
@@ -112,6 +113,48 @@ assert not contracts.coverage_gaps(incomplete)
 contracts.BUILD.mkdir(exist_ok=True, parents=True)
 with tempfile.TemporaryDirectory(dir=contracts.BUILD) as directory:
     work = Path(directory)
+    # Run a generated probe before, inside and after the trial. Repeated
+    # draws must not expand the log or hide the second entry after setup.
+    probe = contract_coverage.instrument("""
+pub fn rv_first() {}
+pub fn rv_setup() {}
+pub fn rv_final() {}
+""", {key: f"demo.{key}" for key in ("first", "setup", "final")})
+    program = work / "probe.rs"
+    program.write_text("""
+extern crate self as rustv_std;
+pub mod prelude {
+    pub mod contract_probes {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        pub static ACTIVE: AtomicBool = AtomicBool::new(false);
+        pub fn active() -> bool { ACTIVE.load(Ordering::SeqCst) }
+    }
+}
+""" + probe + """
+fn main() {
+    use prelude::contract_probes::ACTIVE;
+    use std::sync::atomic::Ordering::SeqCst;
+    rv_setup();
+    rv_first();
+    eprintln!("RustV trial 42");
+    ACTIVE.store(true, SeqCst);
+    for _ in 0..1000 { rv_first(); }
+    ACTIVE.store(false, SeqCst);
+    eprintln!("RustV trials done");
+    rv_first();
+    rv_final();
+    eprintln!("ok  test_a");
+    eprintln!("ok  test_b");
+}
+""", encoding="utf-8")
+    binary = work / ("probe.exe" if sys.platform == "win32" else "probe")
+    subprocess.run(["rustc", "--edition=2021", program, "-o", binary], check=True, timeout=60)
+    log = subprocess.run([binary], capture_output=True, check=True, timeout=30).stderr
+    assert log.count(b"RustV measured demo.first") == 2, log
+    rows, detail = contracts.read_results(BytesIO(log), contract_coverage.Measurement(None))
+    assert not detail and rows["test_a"]["inputs"] == 1
+    assert rows["test_a"]["hits"] == ["demo.final", "demo.first", "demo.setup"]
+    assert rows["test_a"]["trial_hits"] == ["demo.first"] and rows["test_b"]["trial_hits"] == []
     # Check source attribution independently of the compiler. The last
     # function has no trailing newline and the path includes two spaces.
     example = work / "two  words.rv"
@@ -120,8 +163,8 @@ with tempfile.TemporaryDirectory(dir=contracts.BUILD) as directory:
     lcov = work / "fixture.info"
     lcov.write_text(f"SF:{example}\nDA:2,1\nDA:4,2\nend_of_record\n", encoding="utf-8")
     trace = []
-    log = BytesIO((f"RustV measured example.size\nRustV measured example.size\n"
-                   f"covered  test_a  {example}  2, 4\nok  test_a\n"
+    log = BytesIO((f"RustV measured example.size\nRustV trial 29\nRustV measured example.size\nRustV trials done\n"
+                   f"covered  test_a  {example}  2, 4\nsampled  test_a  {example}  4\nok  test_a\n"
                    f"covered  test_b  {example}  4\nok  test_b\n").encode())
     rows, detail = contracts.read_results(log, measured, trace)
     assert not detail and rows["test_b"]["hits"] == []
@@ -129,9 +172,13 @@ with tempfile.TemporaryDirectory(dir=contracts.BUILD) as directory:
     assert stats["hit"] == 2 and not stats["missed"]
     assert rows["test_a"]["hits"] == ["compiler.first", "compiler.last", "example.size"]
     assert rows["test_b"]["hits"] == ["compiler.last"]
-    for bad in [trace[:-1], trace * 2, [trace[0], trace[1].replace("test_b", "test_c")],
-                [trace[0], trace[1] + "-"],
-                [trace[0], trace[1] + "-18446744073709551615"], [trace[0] + ", 4", trace[1]]]:
+    assert rows["test_a"]["trial_hits"] == ["compiler.last", "example.size"]
+    assert rows["test_b"]["trial_hits"] == []
+    first, trial, last = trace
+    for bad in [trace[:-1], trace * 2, [first, last.replace("test_b", "test_c")], [first, last + "-"],
+                [first, last + "-18446744073709551615"], [first + ", 4", last],
+                [trial, first, last], [first, trial, trial, last], [first, trial + "-5", last],
+                [first, trial[:-1] + "3", last], trace + [last.replace("covered", "sampled")]]:
         try:
             contracts.read_coverage(lcov, functions, bad, rows, True)
         except ValueError:
@@ -266,7 +313,8 @@ impl<T: Writer> Writer for Buffer<T> {
     measured.origins = {note: note}
     sources = contracts.source_coverage(extra_copy,
         [dict(results=dict(a=dict(hits=[note, "kernel.note_frequency"], inputs=0),
-                           b=dict(hits=["kernel.note_number"], inputs=1)))], measured)
+                           b=dict(hits=["kernel.note_number", "kernel.note_frequency"], inputs=1,
+                                  trial_hits=["kernel.note_number"])))], measured)
     assert sources["executed"] == 2 and note in sources["shared"]
     assert sources["examples_only"] == ["core/notes.rv/note_frequency"]
     assert {relative + name for name in ["future", *methods]} <= set(sources["unassigned"])
@@ -335,6 +383,7 @@ export fn test_kernel_probe(int n, native.View data, native.Buffer out,
     assert not suite["passed"] and not suite["error"], suite
     assert suite["results"]["test_kernel_probe"]["trial"] == str(contracts.MAX_INT)
     assert suite["results"]["test_kernel_probe"]["hits"] == ["kernel.native.contains_range"]
+    assert suite["results"]["test_kernel_probe"]["trial_hits"] == ["kernel.native.contains_range"]
     assert kernel["executed"] == 1 and "kernel.native.contains_range" not in kernel["missing"]
     assert kernel["public"] == report["kernels"] and kernel["untouched"]
     contract_kernels.run([suite], options, lambda *a: (1, ({}, "emission failed")), frozen)

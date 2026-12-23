@@ -202,18 +202,21 @@ def case_coverage(traces, functions, results, compiler):
         owners.setdefault(path, {}).update(dict.fromkeys(range(start, stop), key))
     counts = Counter()
     cases = {case: set() for case in results}
+    sampled = {case: set() for case in results}
     seen = set()
+    prior, covered = None, set()
     for trace in traces:
-        case, _, rest = trace.partition("  ")
+        kind, _, rest = trace.partition("  ")
+        case, _, rest = rest.partition("  ")
         filename, _, ranges = rest.rpartition("  ")
         path = Path(filename)
         if path not in owners:
             continue  # Support functions and the tests themselves.
-        if case not in cases or (case, path) in seen:
+        if case not in cases or kind not in ("covered", "sampled"):
             raise ValueError(f"Unexpected coverage for {case} in {path.name}")
-        seen.add((case, path))
         last = 0
         end = max(owners[path], default=0)
+        lines = set()
         for interval in ranges.split(", "):
             pair = re.fullmatch(r"(\d+)(?:-(\d+))?", interval)
             if not pair:
@@ -222,17 +225,30 @@ def case_coverage(traces, functions, results, compiler):
             if not last < first <= final <= end:
                 raise ValueError(f"Invalid coverage range for {case} in {path.name}")
             last = final
-            for line in range(first, final + 1):
-                counts[path, line] += 1
-                if key := owners[path].get(line):
-                    cases[case].add(key)
-    return counts, cases
+            lines.update(range(first, final + 1))
+        key = case, path
+        if kind == "covered":
+            if key in seen:
+                raise ValueError(f"Duplicate coverage for {case} in {path.name}")
+            seen.add(key)
+            prior, covered = key, lines
+            counts.update((path, line) for line in lines)
+            entries = cases[case]
+        else:
+            # A trial row must be a subset of the immediately preceding
+            # case and file. It never contributes a second hit to LCOV.
+            if prior != key or not results[case].get("inputs") or not lines <= covered:
+                raise ValueError(f"Unexpected sampled coverage for {case} in {path.name}")
+            prior = None
+            entries = sampled[case]
+        entries.update(owners[path][line] for line in lines if line in owners[path])
+    return counts, cases, sampled
 
 
 def read_coverage(report, functions, traces, results, compiler):
     """Only count lines in the requested files, never the harness."""
     files = {path: set() for path, _, _ in functions.values()}
-    counts, cases = case_coverage(traces, functions, results, compiler)
+    counts, cases, sampled = case_coverage(traces, functions, results, compiler)
     lines = branches = hits = taken = 0
     current = None
     for row in report.read_text(encoding="utf-8").splitlines():
@@ -254,7 +270,10 @@ def read_coverage(report, functions, traces, results, compiler):
     if counts:
         raise ValueError("Case coverage contains lines absent from LCOV")
     for case, entries in cases.items():
-        results[case]["hits"] = sorted(entries.union(results[case].get("hits", ())))
+        row = results[case]
+        row["hits"] = sorted(entries.union(row.get("hits", ())))
+        if "trial_hits" in row:
+            row["trial_hits"] = sorted(sampled[case].union(row["trial_hits"]))
     missed = [name for name, (path, start, end) in functions.items()
               if not any(start <= n < end for n in files.get(path, ()))]
     return dict(lines=lines, hit=hits, branches=branches, taken=taken, missed=sorted(missed))
@@ -292,15 +311,19 @@ def read_results(log, measurement=None, traces=None):
     trial = None
     inputs = 0
     entries = set()
+    sampled = set()
     for raw in log:
         line = raw.decode("utf-8", "replace").rstrip("\r\n")
         if line.startswith("RustV line coverage"):
             break
-        if traces is not None and line.startswith("covered  "):
-            traces.append(line.removeprefix("covered  "))
+        if traces is not None and line.startswith(("covered  ", "sampled  ")):
+            traces.append(line)
             continue
         if measurement is not None and line.startswith(contract_coverage.MARK):
-            entries.add(line.removeprefix(contract_coverage.MARK))
+            key = line.removeprefix(contract_coverage.MARK)
+            entries.add(key)
+            if trial is not None:
+                sampled.add(key)
             continue
         marker = re.fullmatch(r"RustV trial (\d+)", line)
         status = re.fullmatch(r"(ok|FAILED)  (test_\w+)(?: \(defined at .*)?", line)
@@ -321,7 +344,9 @@ def read_results(log, measurement=None, traces=None):
             if measurement is not None:
                 measurement.hits.update(entries)
                 results[status[2]]["hits"] = sorted(entries)
+                results[status[2]]["trial_hits"] = sorted(sampled)
                 entries.clear()
+                sampled.clear()
             trial = None
             inputs = 0
             details = ""
@@ -366,6 +391,7 @@ def run_batch(suites, args, measurement=None, root=ROOT):
         # Use the same compiler and SDK for the generated expression program.
         env["RUSTV_CONTRACT_DRIVER"] = str(driver.resolve())
     env.pop("RUSTV_REPLAY", None)
+    env.pop("RUSTV_CONTRACT_PROBES", None)
     if any(suite["name"] == "stdlib.terminal" for suite in suites):
         # Isolate color detection from the invoking terminal's preferences.
         for name in ("NO_COLOR", "FORCE_COLOR", "CLICOLOR_FORCE", "CLICOLOR",
@@ -386,6 +412,8 @@ def run_batch(suites, args, measurement=None, root=ROOT):
         traces = [] if measure else None
         if measure:
             command.extend(["--coverage-by-test", "--lcov", lcov])
+            if measurement is not None and measurement.trial_probes:
+                env["RUSTV_CONTRACT_PROBES"] = "1"
         code, (results, details) = invoke(command, work, env, args.timeout, measurement, traces)
         coverage_error = ""
         if measure and not lcov.is_file():
@@ -470,10 +498,10 @@ def source_coverage(root, suites, measurement):
             bodies = {origins.get(key, key) for key in row.get("hits", ())} & registered.keys()
             reached.update(bodies)
             if row.get("inputs", 0):
-                sampled.update(bodies)
+                sampled.update({origins.get(key, key) for key in row.get("trial_hits", ())} & bodies)
     return dict(total=len(declared), executed=len(reached), missing=sorted(registered.keys() - reached),
                 unassigned=sorted(declared - registered.keys()),
-                examples_only=sorted(reached - sampled),
+                trial_executed=len(sampled), examples_only=sorted(reached - sampled),
                 shared=sorted(name for name, count in registered.items() if count > 1))
 
 
@@ -505,7 +533,7 @@ def coverage_gaps(report):
         if sources["missing"]:
             gaps.append("No test reached: " + ", ".join(sources["missing"]))
         if sources["examples_only"]:
-            gaps.append("No property test reached: " + ", ".join(sources["examples_only"]))
+            gaps.append("No input trial reached: " + ", ".join(sources["examples_only"]))
     return gaps
 
 
@@ -576,7 +604,8 @@ def execute(report, args, measurement, root=ROOT):
             print(f'{len(library["source_only"])} additional bodies reached only through direct source tests')
             print("Unique RustV bodies {executed}/{total}".format(**sources),
                   f'({len(sources["unassigned"])} without probes)')
-            print(f'{len(sources["examples_only"])} reached only by fixed examples')
+            print("During input trials {trial_executed}/{total}".format(**sources),
+                  f'({len(sources["examples_only"])} only outside trials)')
             if library["missing"] and args.strict:
                 print("No library hit:", ", ".join(library["missing"]))
     if args.require_all:
@@ -594,7 +623,7 @@ def main():
     parser.add_argument("--list", action="store_true", help="show inventory without running tests")
     parser.add_argument("--strict", action="store_true", help="require all std, kernel, Lantern and compiler functions")
     parser.add_argument("--require-all", action="store_true",
-                        help="include --strict --measure-stdlib and require property tests to reach "
+                        help="include --strict --measure-stdlib and require input trials to reach "
                              "all RustV bodies, plus all compiler lines and branch outcomes")
     parser.add_argument("--measure-stdlib", action="store_true",
                         help="build an isolated SDK with RustV function entry probes")

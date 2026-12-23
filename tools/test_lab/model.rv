@@ -7,13 +7,13 @@ use std text;
 // The protocol is shared with tools/contracts.py. Large integers arrive as
 // decimal strings so browser clients cannot round seeds and replay inputs.
 json sparse struct Check(bool passed, option<text> trial, text detail, option<list<text>> hits,
-                         option<int> inputs);
+                         option<int> inputs, option<list<text>> trial_hits);
 json sparse struct Suite(text name, text source, list<text> cases, list<text> calls,
                          option<bool> passed, option<text> error, option<map<text, Check>> results);
 json struct Coverage(int lines, int hit, int branches, int taken, list<text> missed);
 json struct Entries(int public, int executed, list<text> missing);
 json sparse struct Sources(int total, int executed, list<text> missing, list<text> unassigned,
-                           list<text> shared, option<list<text>> examples_only);
+                           list<text> shared, option<list<text>> examples_only, option<int> trial_executed);
 json sparse struct Library(int public, int executed, int helpers, int observed, list<text> missing,
                            list<text> untouched, option<list<text>> source_only);
 json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<text> missing,
@@ -29,6 +29,19 @@ fn valid_entries(Library lib, int count) -> bool {
         lib.observed <= lib.helpers && lib.public - lib.executed == list_len(lib.missing) &&
         lib.helpers - lib.observed == list_len(lib.untouched) &&
         list_len(option_unwrap_or(lib.source_only,list<text>())) <= lib.observed
+}
+
+// Older reports have no separate trial evidence. If present, each
+// sampled name must appear once in this case's complete hit list.
+fn valid_trials(Check check) -> bool {
+    let some(sampled) = check.trial_hits else { return true; };
+    let some(hits) = check.hits else { return false; };
+    let some(count) = check.inputs else { return false; };
+    if count == 0 && list_len(sampled) > 0 { return false; }
+    let mut names = set_from(hits);
+    if set_len(names) != list_len(hits) { return false; }
+    for name in sampled { if !set_remove(names,name) { return false; } }
+    true
 }
 
 fn read_report(path file) -> result<Report> {
@@ -66,6 +79,11 @@ fn read_report(path file) -> result<Report> {
            list_len(option_unwrap_or(src.examples_only,list<text>())) > src.executed {
             return err("Invalid RustV source coverage.");
         }
+        if let some(count) = src.trial_executed {
+            if count > src.executed || src.executed - count != list_len(option_unwrap_or(src.examples_only,list<text>())) {
+                return err("Invalid RustV trial coverage.");
+            }
+        }
     }
     if is_none(report.seconds) || list_len(report.suites) == 0 { return err("Incomplete test report."); }
     let mut seen = set<text>();
@@ -73,6 +91,11 @@ fn read_report(path file) -> result<Report> {
         if !set_insert(seen,suite.name) || is_none(suite.passed) ||
            list_len(suite.cases) == 0 || (suite.passed == some(true) && passed_cases(suite) != list_len(suite.cases)) {
             return err("Inconsistent suite results.");
+        }
+        if let some(results) = suite.results {
+            for _, check in results {
+                if !valid_trials(check) { return err("Invalid trial hits."); }
+            }
         }
     }
     ok(report)

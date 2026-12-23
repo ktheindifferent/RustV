@@ -247,9 +247,10 @@ case status. `bootstrap/test_coverage.rs` derives them from the same
 probe vector as the LCOV counters and discards them after each file.
 `tools/contracts.py` maps the lines to compiler and companion functions.
 Check each line's test count against the LCOV record before accepting
-those hits. Entry probes in the SDK and kernel adapters emit once per
-case process. Keep `hits` optional in `tools/test_lab/model.rv` for
-unmeasured cases and older reports. Rebuild the three drivers and run
+those hits. In measured builds, `sampled` ranges must be a subset of the
+preceding `covered` row for the same test and source. Keep `hits`,
+`trial_hits` and `trial_executed` optional in `tools/test_lab/model.rv`
+for unmeasured cases and older reports. Rebuild the three drivers and run
 `python3 tests/test_coverage.py` and `python3 tests/contract_runner.py`
 when changing either output format.
 
@@ -264,10 +265,16 @@ inside `build/unicode_text.rs`. The SDK calls those definitions directly.
 
 `source_coverage` in `tools/contracts.py` checks that each body in the
 snapshot has both a probe and a recorded hit from an individual test.
-For `--require-all`, at least one such test must run property inputs.
-Count `RustV trial` markers in each case and clear the active replay on
-`RustV trials done` so later assertions do not inherit a stale input.
-The `examples_only` list compares entire test cases, including setup.
+For `--require-all`, every body must also be reached inside `trial_group`
+or a kernel input trial. Only measured SDK builds enable the Cargo feature
+`rustv_temp/contract-probes`. Both stderr paths in `stdlib/prelude.rs`
+observe the `RustV trial` and `RustV trials done` markers. A process runs
+one test, including its worker threads. SDK entry probes emit again if
+setup entered a body before its first trial hit. Kernel probes run only
+in trials. The runner sets `RUSTV_CONTRACT_PROBES=1` for native coverage
+against this SDK so `bootstrap/test_hits.rs` can use the same phase flag.
+Keep the flag and replay state in sync. `examples_only` includes hits in
+setup and final assertions that no input trial reached.
 Use `python3 tools/contracts.py stdlib.fs stdlib.inotify stdlib.watch_windows stdlib.fsevents stdlib.watch_snapshot --measure-stdlib`
 to check watcher roots and notification fixtures. The `stdlib.palette` fixture uses individual
 deterministic proposals because the complete optimizer draws host entropy

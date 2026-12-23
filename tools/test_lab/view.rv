@@ -97,6 +97,18 @@ fn suite_row(Suite suite, int i) -> text {
         f"<td class='nums ref'>{calls}</td><td>{badge(state)}</td><td>{icon("right")}</td></tr>"
 }
 
+fn case_entries(Check check, list<text> entries) -> text {
+    if let some(sampled) = check.trial_hits {
+        if option_unwrap_or(check.inputs,0) > 0 {
+            let names = set_from(sampled);
+            let other = [for entry in entries if !set_contains(names,entry) { entry }];
+            return source_group("During input trials",sampled) + source_group("Outside trials only",other);
+        }
+    }
+    let chips = [for entry in entries { "<code>" + escape(entry) + "</code>" }];
+    "<div class='chips'>" + text_join(chips,"") + "</div>"
+}
+
 fn case_row(text name, option<Check> item) -> text {
     let title = escape(name);
     let some(check) = item else {
@@ -111,10 +123,9 @@ fn case_row(text name, option<Check> item) -> text {
     if let some(entries) = check.hits {
         let count = list_len(entries);
         if count > 0 {
-            let chips = [for entry in entries { "<code>" + escape(entry) + "</code>" }];
             heading = "<details class='entries'><summary>" + heading +
                 f"<span class='reach-count'>{count} reached{icon("right")}</span></summary>" +
-                "<div class='chips'>" + text_join(chips,"") + "</div></details>";
+                case_entries(check,entries) + "</details>";
         }
     }
     if check.passed {
@@ -175,14 +186,17 @@ fn source_group(text heading, list<text> names) -> text {
 fn source_summary(Sources src, list<text> direct, list<text> untouched) -> text {
     let examples = option_unwrap_or(src.examples_only,list<text>());
     let tone = if src.executed == src.total && list_len(examples) == 0 { "helpers" } else { "incomplete" };
+    let label = if is_some(src.trial_executed) { "Reached only outside input trials" }
+        else { "Reached only by fixed examples" };
     let info = if list_len(src.unassigned) > 0 { f" · {list_len(src.unassigned)} without a probe" }
+        else if let some(count) = src.trial_executed { f" · {count} during input trials" }
         else if list_len(examples) > 0 { f" · {list_len(examples)} only in fixed examples" }
         else if list_len(direct) > 0 { f" · {list_len(direct)} helpers reached only through direct source tests" }
         else { "" };
     f"<details class='gaps sources {tone}'><summary>{src.executed} of {src.total} RustV functions reached{info}</summary>" +
         "<p>Each function in core, stdlib and compiler counts once, including methods and private helpers.</p>" +
         source_group("Missing a probe",src.unassigned) + source_group("No test reached these functions",src.missing) +
-        source_group("Reached only by fixed examples",examples) +
+        source_group(label,examples) +
         source_group("Additional bodies without a hit on their target",untouched) +
         source_group("Reached only through direct source tests",direct) +
         source_group("Shared across targets",src.shared) + "</details>"
