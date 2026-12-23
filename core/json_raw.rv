@@ -3,13 +3,13 @@
 // arbitrarily large unrelated fields while still checking their syntax.
 
 fn _opening(_Source src, int open) -> result<int> {
-    let start = _skip(src.data, 0);
+    let start = _skip(src, 0);
     if start == src.end { return err(_short(src, "a value")); }
-    if byte_at(src.data, start) != open {
+    if _peek(src, start) != open {
         let message = if open == 91 { "expected a JSON array" } else { "expected a JSON object" };
         return err(_unexpected(src, start, message));
     }
-    let at = _skip(src.data, start + 1);
+    let at = _skip(src, start + 1);
     if at == src.end {
         return err(_short(src, if open == 91 { "a list" } else { "an object" }));
     }
@@ -17,11 +17,11 @@ fn _opening(_Source src, int open) -> result<int> {
 }
 
 fn _advance(_Source src, int end, int close) -> result<int> {
-    let at = _skip(src.data, end);
-    if byte_at(src.data, at) == close { return ok(at); }
+    let at = _skip(src, end);
+    if _peek(src, at) == close { return ok(at); }
     _separator(src, at, close)?;
-    let next = _skip(src.data, at + 1);
-    if byte_at(src.data, next) == close { return err(_unexpected(src, next, "trailing comma")); }
+    let next = _skip(src, at + 1);
+    if _peek(src, next) == close { return err(_unexpected(src, next, "trailing comma")); }
     if next == src.end { return err(_short(src, "a value")); }
     ok(next)
 }
@@ -30,7 +30,7 @@ fn raw_array(text text) -> result<list<text>> {
     let src = _source(text);
     let mut at = _opening(src, 91)?;
     let mut items = list<text>();
-    while byte_at(src.data, at) != 93 {
+    while _peek(src, at) != 93 {
         let end = _raw_end(src, at)?;
         push(items, fragment(src.data, at, end));
         at = _advance(src, end, 93)?;
@@ -43,7 +43,7 @@ fn raw_field(text text, text key) -> result<text> {
     let src = _source(text);
     let mut at = _opening(src, 123)?;
     let mut found = none::<(int, int)>();
-    while byte_at(src.data, at) != 125 {
+    while _peek(src, at) != 125 {
         let (start, name) = _key(src, at, true)?;
         let end = _raw_end(src, start)?;
         if name == key { found = some((start, end)); }

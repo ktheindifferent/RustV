@@ -1,5 +1,42 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Included by json.rs in the native and compiled WebAssembly runtimes.
+// Included by json.rs in native and compiled WebAssembly runtimes.
+
+#[path = "json_input.rs"]
+mod input;
+
+fn typed<T: serde::de::DeserializeOwned>(
+    value: &mut Option<T>,
+    src: syntax::rv__Source,
+    at: u64,
+) -> syntax::rv__Read {
+    let mut reader = input::Reader { src, at, depth: 0 };
+    match events::read(&mut reader) {
+        Ok(item) => {
+            *value = Some(item);
+            syntax::rv__Read(reader.at, None, false, syntax::RvList::new(Vec::new()))
+        }
+        Err((cause, events)) => syntax::rv__Read(
+            cause.at.unwrap_or(reader.at),
+            Some(cause.detail),
+            cause.located,
+            syntax::RvList::new(events),
+        ),
+    }
+}
+
+pub async fn rv_decode<T: serde::de::DeserializeOwned>(text: String) -> Result<T, String> {
+    let mut item = None;
+    syntax::rv_decode(text, |src, at| typed(&mut item, src, at))?;
+    Ok(item.expect("successful JSON read"))
+}
+
+pub async fn rv_decode_bytes<T: serde::de::DeserializeOwned>(
+    bytes: std::sync::Arc<[u8]>,
+) -> Result<T, String> {
+    let mut item = None;
+    syntax::rv_decode_bytes(bytes, |src, at| typed(&mut item, src, at))?;
+    Ok(item.expect("successful JSON read"))
+}
 
 fn read_value<'de, T, D>(input: D, path: &str) -> Result<T, String>
 where
@@ -15,20 +52,6 @@ where
             cause.column() as u64,
         )
     })
-}
-
-fn decode_json<T: serde::de::DeserializeOwned>(bytes: &[u8], path: &str) -> Result<T, String> {
-    let mut decoder = serde_json::Deserializer::from_slice(bytes);
-    let value = read_value(&mut decoder, path)?;
-    // Deserializing a single T on its own would silently accept trailing input.
-    decoder.end().map_err(|error| format!("{path}: {error}"))?;
-    Ok(value)
-}
-
-pub async fn rv_decode_bytes<T: serde::de::DeserializeOwned>(
-    bytes: std::sync::Arc<[u8]>,
-) -> Result<T, String> {
-    decode_json(&bytes, "$")
 }
 
 pub async fn rv_pointer_text(parts: super::RvList<String>) -> String {

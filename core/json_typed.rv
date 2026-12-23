@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A typed read walks fields in source order. In particular a record can
+// reject the second occurrence of a key before its value is decoded.
+// The host maps each token to the visitor requested by a generated type.
+
+struct _Read(int at, option<text> issue, bool located, list<(option<text>, int)> events);
+
+fn _typed_result(_Source input, _Read report) -> result<unit> {
+    if let some(detail) = report.issue {
+        if report.located { return err(_diagnostic("$", report.events, detail, 0, 0)); }
+        let (line, column) = _location(input, report.at);
+        return err(_diagnostic("$", report.events, detail, line, column));
+    }
+    match _complete(input, report.at) {
+        ok(_) { ok(()) }
+        err(reason) { err("$: " + reason) }
+    }
+}
+
+fn decode(text input, mut fn(_Source, int) -> _Read bind) -> result<unit> {
+    let src = _source(input);
+    _typed_result(src, bind(src, _skip(src, 0)))
+}
+
+fn decode_bytes(bytes data, mut fn(_Source, int) -> _Read bind) -> result<unit> {
+    _typed_range(data, 0, length(data), bind)
+}
+
+// A JSONL row and a stream record own a range in the original input.
+// Space, delimiters and byte columns are local to this range.
+fn _typed_range(bytes data, int start, int end, mut fn(_Source, int) -> _Read bind) -> result<unit> {
+    let src = _Source(data, start, end, false);
+    _typed_result(src, bind(src, _skip(src, start)))
+}
+
+// Accept the same nesting as dynamic reads. The dispatcher passes the
+// closing delimiter to the host visitor to delimit each open container.
+fn _typed_open(_Source src, int at, int depth, int close) -> result<int> {
+    if _peek(src, at) + 2 != close {
+        return err(_unexpected(src, at, "expected value"));
+    }
+    if depth >= 127 { return err(_unexpected(src, at, "recursion limit exceeded")); }
+    ok(_skip(src, at + 1))
+}
+
+fn _typed_next(_Source src, int at, int close, bool first) -> result<(int, bool)> {
+    let start = if first { at } else { _advance(src, at, close)? };
+    if start == src.end {
+        return err(_short(src, if close == 93 { "a list" } else { "an object" }));
+    }
+    ok((start, _peek(src, start) != close))
+}
+
+// Fixed-size tuples can stop immediately after their last element.
+// Check their closing delimiter even when no further item was requested.
+fn _typed_close(_Source src, int at, int close) -> result<int> {
+    let end = _skip(src, at);
+    if _peek(src, end) == close { return ok(end + 1); }
+    if end == src.end {
+        return err(_short(src, if close == 93 { "a list" } else { "an object" }));
+    }
+    if close == 93 && _peek(src,end) == 44 {
+        let next = _skip(src,end + 1);
+        if next == src.end { return err(_problem(src,next,"trailing characters")); }
+        if _peek(src,next) == close { return err(_unexpected(src,next,"trailing comma")); }
+        return err(_unexpected(src,next,"trailing characters"));
+    }
+    err(_unexpected(src, end, "trailing characters"))
+}
+
+fn _typed_key(_Source src, int at) -> result<(int, text)> {
+    if _peek(src, at) != 34 { return err(_unexpected(src, at, "key must be a string")); }
+    _quoted(src, at, true)
+}
+
+fn _typed_colon(_Source src, int end) -> result<int> {
+    let colon = _skip(src, end);
+    if colon == src.end { return err(_short(src, "an object")); }
+    if _peek(src, colon) != 58 { return err(_unexpected(src, colon, "expected `:`")); }
+    ok(_skip(src, colon + 1))
+}
+
+fn _typed_kind(_Source src, int at) -> int {
+    _peek(src, at)
+}
+
+fn _typed_item(_Source src, int at) -> result<(int, Value)> {
+    _leaf(src, at)
+}
+
+fn _typed_ignore(_Source src, int at) -> result<int> {
+    _raw_end(src, at)
+}
+
+
+// A named enum is either a string or a single key and its payload.
+// Report an invalid tag at its first byte, before reading a payload.
+fn _typed_variant(_Source src, int at, bool object) -> result<unit> {
+    if at == src.end { return err(_short(src,if object { "an object" } else { "a value" })); }
+    let key = _peek(src,at);
+    if key != 34 {
+        if object && key != 125 { return err(_unexpected(src,at,"key must be a string")); }
+        return err(_unexpected(src,at,"expected value"));
+    }
+    ok(())
+}
+
+fn _typed_variant_end(_Source src, int at) -> result<int> {
+    let end = _skip(src,at);
+    if _peek(src,end) == 125 { return ok(end + 1); }
+    if end == src.end { return err(_short(src,"an object")); }
+    err(_problem(src,end,"expected value"))
+}
+
+// Object keys can also represent numbers and booleans. The raw spelling
+// must be a JSON token inside the quotes. A pre-parsed tree has already
+// expanded escapes and has no surrounding input to inspect.
+struct _KeyNumber(Value value, int end, option<text> trailing);
+
+fn _key_number(_Source src, int first, int end, bool quoted) -> result<_KeyNumber> {
+    let ch = _peek(src,first);
+    let invalid = "invalid value: expected key to be a number in quotes";
+    if ch != 45 && !_digit(ch) {
+        if quoted { return err(_problem(src,first,invalid)); }
+        return err(invalid);
+    }
+    let stop = _number_end(src,first,true)?;
+    let value = _json_number(src,first,stop)?;
+    // The visitor sees a valid numeric prefix before a trailing byte is
+    // rejected. This retains the converted field in the diagnostic path.
+    if stop != end {
+        let issue = if quoted { _unexpected(src,stop,"expected `\"`") } else { invalid };
+        return ok(_KeyNumber(value,stop,some(issue)));
+    }
+    ok(_KeyNumber(value,stop,none()))
+}
+
+fn _key_flag(_Source src, int first) -> result<option<bool>> {
+    let ch = _peek(src,first);
+    if ch == 116 { _literal_end(src,first,"true\"")?; return ok(some(true)); }
+    if ch == 102 { _literal_end(src,first,"false\"")?; return ok(some(false)); }
+    ok(none())
+}

@@ -307,7 +307,7 @@ build/error.rs: core/error.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::error $<)
 
 JSON_SCAN_SOURCES := core/utf8_decode.rv core/json_path.rv core/json_scan.rv core/json_raw.rv core/json_stream.rv core/storage.rv core/storage_list.rv \
-	core/json_value.rv core/json_numbers.rv core/json_parse.rv core/json_access.rv core/json_compact.rv core/desktop_messages.rv
+	core/json_value.rv core/json_numbers.rv core/json_parse.rv core/json_typed.rv core/json_access.rv core/json_compact.rv core/desktop_messages.rv
 build/json_scan.rs: $(JSON_SCAN_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(JSON_SCAN_SOURCES))
 
@@ -432,6 +432,7 @@ WEB_SDK_SOURCES += stdlib/modules/error.rs stdlib/modules/error_host.rs build/er
 WEB_SDK_SOURCES += stdlib/modules/text_values.rs
 WEB_SDK_SOURCES += stdlib/modules/math_values.rs build/math.rs
 WEB_SDK_SOURCES += stdlib/modules/json_scan.rs stdlib/modules/json_model.rs build/json_scan.rs build/json.rs
+WEB_SDK_SOURCES += stdlib/modules/json_input.rs stdlib/modules/json_typed.rs stdlib/modules/json_stream.rs stdlib/modules/json_events.rs
 WEB_SDK_SOURCES += stdlib/modules/regex_text.rs build/regex.rs build/regex_template.rs
 WEB_SDK_SOURCES += stdlib/modules/seeded.rs build/random.rs build/seeded.rs
 build/light_pass.rs: core/light_pass.rv build/rustv0 Makefile

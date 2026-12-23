@@ -49,7 +49,7 @@ mod records {
     use rustv_std::prelude::*;
 
     mod host {
-        use super::super::{decode_json, syntax, Stream};
+        use super::super::{syntax, typed, Stream};
         use std::sync::Arc;
 
         pub(super) async fn rv_ready_record(
@@ -68,7 +68,9 @@ mod records {
             start: u64,
             end: u64,
         ) -> Result<T, String> {
-            decode_json(&data[start as usize..end as usize], "$")
+            let mut item = None;
+            syntax::rv__typed_range(data, start, end, |src, at| typed(&mut item, src, at))?;
+            Ok(item.expect("successful JSON read"))
         }
     }
 

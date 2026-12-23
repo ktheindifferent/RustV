@@ -116,7 +116,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("stats_series", [ROOT / "core/stats_series.rv"], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
     scanner = ("utf8_decode", "json_path", "json_scan", "json_raw", "json_stream", "storage", "storage_list",
-               "json_value", "json_numbers", "json_parse", "json_access", "json_compact", "desktop_messages")
+               "json_value", "json_numbers", "json_parse", "json_typed", "json_access", "json_compact", "desktop_messages")
     translate("json_scan", [ROOT / f"core/{name}.rv" for name in scanner], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
     csv_sources = ("csv", "csv_columns", "byte_integer", "csv_cursor", "decimal", "decimal_shortest", "csv_float", "csv_input", "csv_output")

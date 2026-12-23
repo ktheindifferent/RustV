@@ -28,9 +28,6 @@ where
     })
 }
 
-pub async fn rv_decode<T: serde::de::DeserializeOwned>(text: String) -> Result<T, String> {
-    decode_json(text.as_bytes(), "$")
-}
 pub async fn rv_from_value<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
     read_value(serde_json::Value::from(value), "$")
 }

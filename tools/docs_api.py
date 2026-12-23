@@ -124,6 +124,7 @@ RUSTV_MODULES = ("algorithms", "archive", "arduino", "audio", "autodiff", "binar
 # Take the user-facing parameter names and types from the SDK adapter
 # while retaining the RustV implementation for source links and tests.
 ADAPTER_SIGNATURES = {
+    "json.decode", "json.decode_bytes",
     "regex.replace_records",
     "csv.columns", "csv.decode", "csv.decode_with", "csv.encode", "csv.encode_with",
     "csv.write", "csv.write_many", "csv.write_record",
@@ -160,6 +161,7 @@ def rustv_sources():
     yield "json", ROOT / "core/json_encode.rv"
     yield "json", ROOT / "core/json_value.rv"
     yield "json", ROOT / "core/json_parse.rv"
+    yield "json", ROOT / "core/json_typed.rv"
     yield "json", ROOT / "core/json_access.rv"
     yield "json", ROOT / "core/json_compact.rv"
     yield "system", ROOT / "core/system.rv"

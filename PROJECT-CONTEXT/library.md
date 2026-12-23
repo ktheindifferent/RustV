@@ -536,7 +536,13 @@ Enter a field or index when its seed starts so punctuation errors stay on
 the parent. On failure return events innermost first. `core/json_path.rv`
 renders the path, type names and location synchronously using the shared
 Unicode runtime. Keep the visitor on the Rust side while records use
-Serde. `json_typed.rs` checks for trailing input on single-value reads.
+Serde. `core/json_typed.rv` drives ordered fields, list boundaries, nesting
+limits, byte locations and trailing-input checks. JSONL rows and stream
+records share the original bytes. Bound lookahead at `src.end` even when
+the next row begins with valid input. `stdlib/modules/json_input.rs`
+adapts the scanner to the generated record visitors. Do not construct a map
+before the visitor reads field names. A repeated name must still be visible.
+Run `python3 tools/contracts.py stdlib.json` and `python3 tests/json_stream.py`.
 
 `core/json_scan.rv` walks a raw value with an explicit stack. Only keys
 selected for comparison need to decode UTF-16 escapes. `core/json_raw.rv`

@@ -417,3 +417,80 @@ fn test_typed_json_rows() -> result<unit> {
         ok(())
     })
 }
+
+json struct JsonVisitorRow(int code, list<option<text>> names);
+
+fn test_json_typed_input() -> result<unit> {
+    let err(duplicate) = json.decode::<DiagnosticRow>("{\"code\":1,\"co\\u0064e\":2,\"valid\":true}")
+        else { return err("accepted repeated escaped key"); };
+    test.equal(duplicate,"$.code: duplicate field `code` at line 1 column 21");
+    let bad = "{\n \"code\": 1,\n \"names\": [null, false]}";
+    let err(nested) = json.decode::<JsonVisitorRow>(bad) else { return err("accepted nested boolean"); };
+    test.equal(nested,"$.names[1]: expected text, found bool at line 3 column 22");
+    test.expect(is_err(json.decode_bytes::<int>(hex"31ff")), "trailing byte");
+    test.expect(is_err(json.decode_lines::<int>("1\n2 3\n4")), "JSONL boundary");
+    test.equal(json.decode_lines::<int>("1 \t\r\n  2\n\n\t 3 \r\n4")?, [1,2,3,4]);
+    for prefix in ["[", "[1,", "[1,  ", "[\t", "[1 ", "[2e", "[-", "[1e+", "[1.", "[1, null,"] {
+        let err(local) = json.decode::<list<int>>(prefix) else { return err("accepted incomplete array"); };
+        for sep in ["\n","\r\n"] {
+            let joined = "[4]" + sep + prefix + sep + "[123]";
+            let err(issue) = json.decode_lines::<list<int>>(joined) else { return err("crossed a row"); };
+            test.expect(text.ends_with(issue,local), "row diagnostic changed with surrounding bytes");
+        }
+    }
+    trials(|n| {
+        let code = draw(n,0);
+        let label = sample_text(n);
+        let row = JsonVisitorRow(code,[none(),some(label)]);
+        let wire = json.encode_record(row)?;
+        let raw = "\r\n\t" + wire + " \t";
+        let via_bytes = json.decode_bytes::<JsonVisitorRow>(encoding.bytes(raw))?;
+        let via_text = json.decode::<JsonVisitorRow>(raw)?;
+        test.equal(via_bytes.code,code);
+        test.equal(via_text.names,via_bytes.names);
+        test.equal(via_text.names,[none(),some(label)]);
+        let tail = if n & 1 == 0 { "null" } else { "]" };
+        test.expect(is_err(json.decode::<JsonVisitorRow>(raw + tail)), "trailing JSON");
+        let ignored = "{\"future\":[{\"a\":[{},[],1e999]}],\"code\":" + int_text(code) + ",\"names\":[]}";
+        test.equal(json.decode::<JsonVisitorRow>(ignored)?.code,code);
+        ok(())
+    })
+}
+
+fn test_json_typed_delimiters() -> result<unit> {
+    test.equal(json.decode::<int>("[]"),err("$: expected int, found list at line 1 column 0"));
+    test.equal(json.decode::<list<text>>("[{}]"),err("$[0]: expected text, found object at line 1 column 1"));
+    test.equal(json_row_error("{\"code\":1}")?, "$.valid: missing field `valid` at line 1 column 10");
+    test.equal(json.decode::<(int,bool)>("[1,true,]"),err("$: trailing comma at line 1 column 9"));
+    test.equal(json.decode::<(int,bool)>("[1,true,"),err("$: trailing characters at line 1 column 8"));
+    test.equal(json.decode::<(int,bool)>("[1,true,0]"),err("$: trailing characters at line 1 column 9"));
+    test.equal(json.decode::<result<int,text>>("{\"Ok\":7}")?,ok(7));
+    test.equal(json.decode::<result<int,text>>("{\"Err\":\"detail\"}")?,err("detail"));
+    test.equal(json.decode::<result<int,text>>("\"Ok\""),err("$.Ok: expected newtype variant, found null"));
+    test.equal(json.decode::<result<int,text>>("{}"),err("$: expected value at line 1 column 2"));
+    test.equal(json.decode::<result<int,text>>("{\"Ok\":7,\"Err\":\"more\"}"),err("$: expected value at line 1 column 7"));
+    ok(())
+}
+
+fn test_json_object_keys() -> result<unit> {
+    let labels: map<int,text> = json.decode("{\"12\":\"B\",\"2\":\"A\",\"18446744073709551615\":\"end\"}")?;
+    test.equal(map_get(labels,12),some("B"));
+    test.equal(map_get(labels,0xffffffffffffffff),some("end"));
+    let signed: map<i64,int> = json.decode("{\"-3\":5,\"4\":9}")?;
+    test.equal(map_get(signed,-3i64),some(5));
+    let bits: map<bool,int> = json.decode("{\"true\":1,\"false\":2}")?;
+    test.equal(map_get(bits,false),some(2));
+    test.expect(is_err(json.decode::<int>("\"42\"")), "numeric coercion is for object keys");
+    test.expect(is_err(json.decode::<map<int,text>>("{\"\\u0031\":\"escaped\"}")), "number spelling");
+    for label in ["","-1","-0","+1"," 2","1 ","1.0","01","18446744073709551616"] {
+        let source = "{\"" + label + "\":3}";
+        test.expect(is_err(json.decode::<map<int,int>>(source)), "invalid integer key");
+    }
+    trials(|n| {
+        let key = draw(n,0);
+        let wire = "{\"" + int_text(key) + "\":true}";
+        let values: map<int,bool> = json.decode_bytes(encoding.bytes(wire))?;
+        test.equal(map_get(values,key),some(true));
+        ok(())
+    })
+}

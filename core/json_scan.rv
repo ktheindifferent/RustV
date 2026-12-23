@@ -16,20 +16,32 @@ fn _space(int ch) -> bool {
     ch == 32 || ch == 10 || ch == 13 || ch == 9
 }
 
-fn _skip(bytes data, mut int at) -> int {
-    while _space(byte_at(data, at)) { at += 1; }
+// At a range boundary report the same sentinel as byte_at at EOF.
+// The next byte of the allocation may belong to another record.
+fn _peek(_Source src, int at) -> int {
+    if at >= src.end { return 256; }
+    byte_at(src.data, at)
+}
+
+fn _skip(_Source src, mut int at) -> int {
+    while at < src.end && _space(byte_at(src.data, at)) { at += 1; }
     at
 }
 
 // Columns count bytes from the last LF. Each read starts a new diagnostic
 // at the cursor, even when several records share one input allocation.
-fn _problem(_Source src, int at, text message) -> text {
+fn _location(_Source src, int at) -> (int, int) {
     let mut line = 1;
     let mut column = 0;
     for i in src.origin..at {
         if byte_at(src.data, i) == 10 { line += 1; column = 0; }
         else { column += 1; }
     }
+    (line, column)
+}
+
+fn _problem(_Source src, int at, text message) -> text {
+    let (line, column) = _location(src, at);
     f"{message} at line {line} column {column}"
 }
 
@@ -53,23 +65,23 @@ fn _digits(_Source src, mut int at, bool decode) -> result<int> {
         if decode || src.open { return err(_short(src, "a value")); }
         return err(_problem(src, at, "invalid number"));
     }
-    if !_digit(byte_at(src.data, at)) { return err(_unexpected(src, at, "invalid number")); }
+    if !_digit(_peek(src, at)) { return err(_unexpected(src, at, "invalid number")); }
     at += 1;
-    while _digit(byte_at(src.data, at)) { at += 1; }
+    while _digit(_peek(src, at)) { at += 1; }
     ok(at)
 }
 
 fn _number_end(_Source src, mut int at, bool decode) -> result<int> {
-    if byte_at(src.data, at) == 45 { at += 1; }
-    if byte_at(src.data, at) == 48 {
+    if _peek(src, at) == 45 { at += 1; }
+    if _peek(src, at) == 48 {
         at += 1;
-        if _digit(byte_at(src.data, at)) { return err(_unexpected(src, at, "invalid number")); }
+        if _digit(_peek(src, at)) { return err(_unexpected(src, at, "invalid number")); }
     } else { at = _digits(src, at, decode)?; }
-    if byte_at(src.data, at) == 46 { at = _digits(src, at + 1, decode)?; }
-    let exponent = byte_at(src.data, at);
+    if _peek(src, at) == 46 { at = _digits(src, at + 1, decode)?; }
+    let exponent = _peek(src, at);
     if exponent == 69 || exponent == 101 {
         at += 1;
-        let sign = byte_at(src.data, at);
+        let sign = _peek(src, at);
         if sign == 45 || sign == 43 { at += 1; }
         at = _digits(src, at, decode)?;
     }
@@ -177,16 +189,16 @@ fn _quoted(_Source src, int start, bool decode) -> result<(int, text)> {
 
 fn _key(_Source src, int at, bool decode) -> result<(int, text)> {
     if at == src.end { return err(_short(src, "an object")); }
-    if byte_at(src.data, at) != 34 { return err(_unexpected(src, at, "key must be a string")); }
+    if _peek(src, at) != 34 { return err(_unexpected(src, at, "key must be a string")); }
     let (end, key) = _quoted(src, at, decode)?;
-    let colon = _skip(src.data, end);
+    let colon = _skip(src, end);
     if colon == src.end { return err(_short(src, "an object")); }
-    if byte_at(src.data, colon) != 58 { return err(_unexpected(src, colon, "expected `:`")); }
-    ok((_skip(src.data, colon + 1), key))
+    if _peek(src, colon) != 58 { return err(_unexpected(src, colon, "expected `:`")); }
+    ok((_skip(src, colon + 1), key))
 }
 
 fn _atom(_Source src, int at) -> result<int> {
-    let ch = byte_at(src.data, at);
+    let ch = _peek(src, at);
     match ch {
         34 { let (end, _) = _quoted(src, at, false)?; ok(end) }
         102 { _literal_end(src, at, "false") }
@@ -204,7 +216,7 @@ fn _separator(_Source src, int at, int close) -> result<unit> {
     if at == src.end {
         return err(_short(src, if close == 93 { "a list" } else { "an object" }));
     }
-    if byte_at(src.data, at) != 44 {
+    if _peek(src, at) != 44 {
         let issue = if close == 93 { "expected `,` or `]`" } else { "expected `,` or `}`" };
         return err(_unexpected(src, at, issue));
     }
@@ -216,14 +228,14 @@ fn _separator(_Source src, int at, int close) -> result<unit> {
 fn _raw_end(_Source src, mut int at) -> result<int> {
     let mut stack = list<int>();
     loop {
-        let ch = byte_at(src.data, at);
+        let ch = _peek(src, at);
         if ch == 91 || ch == 123 {
             let close = ch + 2;
-            at = _skip(src.data, at + 1);
+            at = _skip(src, at + 1);
             if at == src.end {
                 return err(_short(src, if close == 93 { "a list" } else { "an object" }));
             }
-            if byte_at(src.data, at) == close { at += 1; }
+            if _peek(src, at) == close { at += 1; }
             else {
                 push(stack, close);
                 if close == 125 { at = _key(src, at, false)?.0; }
@@ -232,11 +244,11 @@ fn _raw_end(_Source src, mut int at) -> result<int> {
         } else { at = _atom(src, at)?; }
         loop {
             let some(close) = list_pop(stack) else { return ok(at); };
-            at = _skip(src.data, at);
-            if byte_at(src.data, at) == close { at += 1; continue; }
+            at = _skip(src, at);
+            if _peek(src, at) == close { at += 1; continue; }
             _separator(src, at, close)?;
             push(stack, close);
-            at = _skip(src.data, at + 1);
+            at = _skip(src, at + 1);
             if close == 125 { at = _key(src, at, false)?.0; }
             break;
         }
@@ -244,7 +256,7 @@ fn _raw_end(_Source src, mut int at) -> result<int> {
 }
 
 fn _complete(_Source src, int end) -> result<unit> {
-    let next = _skip(src.data, end);
+    let next = _skip(src, end);
     if next != src.end { return err(_unexpected(src, next, "trailing characters")); }
     ok(())
 }

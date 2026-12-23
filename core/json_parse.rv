@@ -14,7 +14,7 @@ fn _container(_Level level, list<Value> children, list<text> names) -> Value {
 }
 
 fn _leaf(_Source src, int at) -> result<(int, Value)> {
-    let ch = byte_at(src.data, at);
+    let ch = _peek(src, at);
     if ch == 34 {
         let (end, value) = _quoted(src, at, true)?;
         return ok((end, Value(_Node::String(value))));
@@ -32,20 +32,20 @@ fn _parse_json(_Source src) -> result<Value> {
     let mut levels = list<_Level>();
     let mut children = list<Value>();
     let mut names = list<text>();
-    let mut at = _skip(src.data, src.origin);
+    let mut at = _skip(src, src.origin);
     loop {
-        let ch = byte_at(src.data, at);
+        let ch = _peek(src, at);
         if ch == 91 || ch == 123 {
             // The typed reader rejects the 128th nested container.
             if list_len(levels) == 127 {
                 return err(_unexpected(src, at, "recursion limit exceeded"));
             }
             let level = _Level(ch + 2, list_len(children), list_len(names));
-            at = _skip(src.data, at + 1);
+            at = _skip(src, at + 1);
             if at == src.end {
                 return err(_short(src, if ch == 91 { "a list" } else { "an object" }));
             }
-            if byte_at(src.data, at) == level.close {
+            if _peek(src, at) == level.close {
                 push(children, _container(level, children, names));
                 at += 1;
             } else {
@@ -68,7 +68,7 @@ fn _parse_json(_Source src) -> result<Value> {
                 return ok(children[0]);
             };
             at = _advance(src, at, level.close)?;
-            if byte_at(src.data, at) == level.close {
+            if _peek(src, at) == level.close {
                 let item = _container(level, children, names);
                 list_truncate(children, level.first);
                 list_truncate(names, level.names);
