@@ -49,6 +49,44 @@ DECLARATIONS = [
 HEADER_POOL = sorted(set(POOL) | set(" ".join(DECLARATIONS).split()))
 
 
+RECORD_IMPORTS = "use std csv;\nuse std json;\n"
+# Each replacement leaves the other fields well formed. Check that all
+# drivers reject this input for the intended reason, even if they agree.
+BAD_FIELDS = [
+    ('alias("label") int value', "duplicate input name"),
+    ('alias("value") int value', "duplicate input name"),
+    ('alias("雪") alias("雪") int value', "duplicate input name"),
+    ('alias("") int value', "nonempty string literal"),
+    ("alias(true) int value", "nonempty string literal"),
+    ("default() int value", "needs a constant"),
+    ("default(3) default(4) int value", "duplicate default"),
+    ("default(f()) int value", "needs a constant default"),
+    ("default(3) bool value", "expected `bool`"),
+    ("default(false) option<text> value", "expected `text`"),
+]
+
+
+def generate_record(seed):
+    rng = random.Random(seed)
+    kind = rng.choice(["csv", "json", "json sparse"])
+    strict = rng.choice(["", " strict"])
+    generic, extra = rng.choice([("", []), ("<T>", ["T data"]),
+                                 ("<T: json, U>", ["T data", "U tag"])])
+    names = rng.sample(["raw", "雪", "π,old", 'a\\"b', "🫖", "x" * 128], rng.randrange(4))
+    aliases = "".join(f'alias("{name}") ' for name in names)
+    number = rng.choice(["0", "0xff", "1 << 3", "1_024", "18446744073709551615"])
+    label = rng.choice(['""', '"🌿"', r'"A\nB"', r'"a\"b"'])
+    flag = rng.choice(["false", "true", "1 < 2"])
+    value = f"{aliases}default({number}) int value"
+    error = None
+    if seed % 11:
+        value, error = rng.choice(BAD_FIELDS)
+    fields = [value, f"default({label}) option<text> label", f"default({flag}) bool ready", *extra]
+    rng.shuffle(fields)
+    body = f"{kind}{strict} struct Entry{generic}(\n    " + ",\n    ".join(fields) + "\n);\n"
+    return f"// 🫖 seed {seed}\n{RECORD_IMPORTS}{body}", error
+
+
 def generate_float(seed):
     """Keep a valid control every eleven seeds, including rounding ties."""
     rng = random.Random(seed)
@@ -115,8 +153,13 @@ def generate(seed, declarations=False):
     return "// 🫖 seed " + str(seed) + "\n" + " ".join(tokens) + "\n", edits
 
 
-def exercise(root, drivers, seed, declarations=False, floats=False):
-    text, edits = generate_float(seed) if floats else generate(seed, declarations)
+def exercise(root, drivers, seed, declarations=False, floats=False, records=False):
+    expected = None
+    if records:
+        text, expected = generate_record(seed)
+        edits = expected is not None
+    else:
+        text, edits = generate_float(seed) if floats else generate(seed, declarations)
     raw = text.encode()
     path = root / f"case-{seed}.rv"
     path.write_bytes(raw)
@@ -132,6 +175,8 @@ def exercise(root, drivers, seed, declarations=False, floats=False):
             rows = response["diagnostics"]
             assert response["ok"] == (not rows) == (proc.returncode == 0), response
             assert len(rows) <= 64 and (edits or not rows), rows
+            if expected:
+                assert any(expected in row["message"] for row in rows), (driver, expected, response)
             for row in rows:
                 at = row["location"]
                 assert at and 0 <= at["start"] <= at["end"] <= len(raw), row
@@ -141,10 +186,11 @@ def exercise(root, drivers, seed, declarations=False, floats=False):
                 assert at["column"] == len(prefix.rsplit("\n", 1)[-1]) + 1, row
             assert baseline is None or baseline == response, (driver, baseline, response)
             baseline = response
-            if floats and response["ok"]:
-                # Compare lowering too. The seed rounds using native
-                # conversions, later stages use the RustV decimal parser.
-                subprocess.run([driver, "emit-sync", "--inline", path, "-o", output],
+            if (floats or records) and response["ok"]:
+                # The seed and later stages have independent decimal
+                # conversions and record metadata emitters.
+                emit = ["emit-module"] if records else ["emit-sync", "--inline"]
+                subprocess.run([driver, *emit, path, "-o", output],
                                check=True, capture_output=True, timeout=10)
                 code = output.read_bytes()
                 output.unlink()
@@ -177,6 +223,7 @@ def main():
     corpus = cli.add_mutually_exclusive_group()
     corpus.add_argument("--declarations", action="store_true", help="mutate headers, constraints and array sizes")
     corpus.add_argument("--floats", action="store_true", help="mutate numeric literals and compare emitted code")
+    corpus.add_argument("--records", action="store_true", help="check record attributes and emitted schemas")
     cli.add_argument("--native", action="store_true",
                      help="also type-check each distinct accepted case with the last native driver")
     cli.add_argument("--seed", type=int, default=1000)
@@ -189,7 +236,7 @@ def main():
     with TemporaryDirectory(prefix="RustV compiler cases ") as tmp, ThreadPoolExecutor(args.jobs) as pool:
         seeds = range(args.seed, args.seed + args.cases)
         root = Path(tmp)
-        results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations, args.floats), seeds)
+        results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations, args.floats, args.records), seeds)
         total = 0
         distinct = {}
         for seed, text in zip(seeds, results):
@@ -200,14 +247,20 @@ def main():
                 # The seed comment is the only difference between many
                 # pristine samples. Keep the first seed for reproduction.
                 distinct.setdefault(text.partition("\n")[2], (seed, text))
-        if args.floats:
-            # The literal cases each define a single function. Type-check
-            # them together to bound the number of native invocations.
+        if args.floats or args.records:
+            # Each case declares a single item. Use unique names within
+            # a batch and retain all seed comments for replay.
             unique = list(distinct.values())
-            for i in range(0, len(unique), 64):
-                group = unique[i:i + 64]
-                body = "".join(text.replace("fn sample(", f"fn sample_{j}(", 1)
-                               for j, (_, text) in enumerate(group))
+            size = 16 if args.records else 64
+            for i in range(0, len(unique), size):
+                group = unique[i:i + size]
+                if args.records:
+                    body = RECORD_IMPORTS + "".join(
+                        text.replace(RECORD_IMPORTS, "", 1).replace("struct Entry", f"struct Entry_{j}", 1)
+                        for j, (_, text) in enumerate(group))
+                else:
+                    body = "".join(text.replace("fn sample(", f"fn sample_{j}(", 1)
+                                   for j, (_, text) in enumerate(group))
                 check_native(root, args.drivers[-1], group[0][0], body)
         else:
             for seed, text in distinct.values():

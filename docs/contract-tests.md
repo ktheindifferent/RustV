@@ -427,6 +427,25 @@ The native checker type-checks batches of accepted functions. The mutation
 fuzzer never runs the mutated source. To reproduce a difference use the seed in
 the reported source comment with `--cases 1`.
 
+## Compare record schemas across compiler stages
+
+```sh
+python3 tools/contracts.py compiler.record_metadata language.records --stage 2 --cases 1024
+python3 tests/compiler_fuzz.py --records --native --seed 0 --cases 10000
+```
+
+The [record contracts](../tests/contracts/language/records.rv) read
+old JSON, CSV and TOML data. They check that an omitted field gets its
+default and that an explicit null, empty string or false value survives.
+They also check output names, unknown fields and unsigned integer bounds.
+
+The compiler check varies field order, aliases, optional defaults, type
+parameters and strictness. Seeds divisible by 11 generate valid declarations.
+All three compilers must accept them and emit identical code. Each remaining
+case changes one field and must produce the expected diagnostic, with valid
+UTF-8 positions. The native checker type-checks groups of up to 16 accepted
+records. To replay a declaration, use its seed with `--cases 1`.
+
 ## Read the evidence
 
 - `--list --json` reports cases, source files, explicit function calls and missing names. Discovery uses the same module registry and export rules as the [migration inventory](../tools/stdlib_progress.py). It counts public `std` functions with RustV bodies, including those using host operations. Constructors, prelude built-ins, private helpers, engine bindings and SDK packages are outside that count.
