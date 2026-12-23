@@ -2,6 +2,8 @@
 use std test;
 use std bytes;
 use std encoding;
+use std source as sdk_source;
+use std text;
 
 fn test_scanner_tokens() -> result<unit> {
     let source = encoding.bytes("π");
@@ -114,5 +116,59 @@ fn test_scanner_mixed_trivia() -> result<unit> {
             }
         }
         ok(())
+    })
+}
+
+// The compiler works on raw bytes. For decodable inputs compare its
+// offsets with the SDK tokens and count source columns by Unicode scalar.
+fn check_scanner_edit(bytes raw) -> result<unit> {
+    let size = bytes.len(raw);
+    let spans = scan_tokens(raw);
+    let pad = b"// ignored\n\t";
+    let offset = bytes.len(pad);
+    let shifted = scan_tokens(bytes.concat(pad,raw));
+    if list_len(spans) > size || list_len(shifted) != list_len(spans) {
+        return err("token count after comment");
+    }
+    let mut end = 0;
+    let mut invalid = false;
+    for i, span in spans {
+        if invalid || span.start < end || span.start >= size ||
+           span.end < span.start || span.end > size { return err("token range or error marker"); }
+        if shifted[i].start != span.start+offset || shifted[i].end != span.end+offset {
+            return err("offset after prefix");
+        }
+        end = span.end;
+        invalid = span.start == end;
+    }
+    let ok(code) = encoding.text(raw) else { return ok(()); };
+    let result = sdk_source.tokenize(code);
+    if invalid {
+        if is_ok(result) { return err("accepted unfinished token"); }
+        return ok(());
+    }
+    let tokens = result?;
+    if list_len(tokens) != list_len(spans) { return err("SDK token count"); }
+    for i, span in spans {
+        let token = tokens[i];
+        let prefix = encoding.text(raw[..span.start])?;
+        let lines = text_split(prefix,"\n");
+        let line = list_len(lines);
+        let column = list_len(text.codepoints(lines[line-1]))+1;
+        if token.start != span.start || token.end != span.end ||
+           encoding.bytes(token.word) != raw[span.start..span.end] ||
+           token.line != line || token.column != column { return err("source token or location"); }
+    }
+    ok(())
+}
+
+fn test_scanner_mutated_source() -> result<unit> {
+    trials(|n| {
+        let source = bytes.join([b"let pair = (",encoding.bytes(int_text(n)),
+            b", 1.25e-4); // ",encoding.bytes("🌱"),
+            b"\r\nfor i in pair.0..=7 { print(\"x\\\"",
+            encoding.bytes("雪"),b"\"); }\n"],b"");
+        check_scanner_edit(source)?;
+        fuzz_bytes(source,n,|data| check_scanner_edit(data))
     })
 }

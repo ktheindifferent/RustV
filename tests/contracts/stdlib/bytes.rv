@@ -181,3 +181,72 @@ fn test_bytes_validate_each_octet() -> result<unit> {
         ok(())
     })
 }
+
+// Track the interval of possible scalars while reading a multibyte
+// prefix. If it becomes empty, replace only the old prefix and retry
+// the current byte as a new lead. This also checks replacement counts.
+fn check_utf8_edit(bytes data) -> result<unit> {
+    let mut valid = true;
+    let mut plain = true;
+    let mut expected = "";
+    let mut remaining = 0;
+    let mut minimum = 0;
+    let mut code = 0;
+    for i in 0..bytes.len(data) {
+        let c = data[i];
+        if remaining > 0 {
+            let value = code*64 + (c & 63);
+            let scale = 1 << (6*(remaining-1));
+            let low = value*scale;
+            let high = low+scale-1;
+            if c/64 == 2 && high >= minimum && low <= 0x10ffff &&
+                (low < 0xd800 || high > 0xdfff) {
+                code = value;
+                remaining -= 1;
+                if remaining == 0 { text_push_codepoint(expected,code); }
+                continue;
+            }
+            valid = false;
+            remaining = 0;
+            text_push_codepoint(expected,0xfffd);
+        }
+        if c < 128 {
+            if c < 9 || (c > 13 && c < 32) || c == 127 { plain = false; }
+            text_push_codepoint(expected,c);
+        } else if c < 194 || c > 244 {
+            valid = false;
+            text_push_codepoint(expected,0xfffd);
+        } else {
+            remaining = if c < 224 { 1 } else if c < 240 { 2 } else { 3 };
+            code = c % (1 << (6-remaining));
+            minimum = if remaining == 1 { 128 } else if remaining == 2 { 2048 } else { 65536 };
+        }
+    }
+    if remaining != 0 {
+        valid = false;
+        text_push_codepoint(expected,0xfffd);
+    }
+    let lossy = bytes.utf8_lossy(data);
+    if bytes.valid_utf8(data) != valid || bytes.plain_utf8(data) != (plain && valid) ||
+       lossy != expected || text.byte_len(lossy) > 3*bytes.len(data) {
+        return err("UTF-8 validity or replacement extent");
+    }
+    if let ok(value) = encoding.text(data) {
+        if !valid || value != expected || encoding.bytes(value) != data { return err("UTF-8 round trip"); }
+    } else if valid { return err("valid UTF-8 rejected"); }
+    ok(())
+}
+
+fn test_mutated_utf8() -> result<unit> {
+    let edges = encoding.bytes("\u{7f}\u{80}\u{7ff}\u{800}\u{d7ff}\u{e000}\u{ffff}\u{10000}\u{10ffff}");
+    for i in 0..bytes.len(edges)+1 { check_utf8_edit(edges[..i])?; }
+    trials(|n| {
+        let point = n%0x110000;
+        let mut seed = sample_text(n);
+        if point < 0xd800 || point > 0xdfff { text_push_codepoint(seed,point); }
+        let raw = encoding.bytes(seed);
+        check_utf8_edit(sample_bytes(n,n%97))?;
+        check_utf8_edit(raw)?;
+        fuzz_bytes(bytes.concat(edges,raw),n,|data| check_utf8_edit(data))
+    })
+}

@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std test;
+
+fn test_mutation_bounds_and_replay() -> result<unit> {
+    let longest = sample_bytes(63,4096);
+    test.expect(is_err(byte_mutations(bytes.concat(longest,b"!"),0)),"oversize mutation seed");
+    for edge in [0,MAX_INT] {
+        let edits = byte_mutations(longest,edge)?;
+        test.equal(list_len(edits),8);
+        for edit in edits { test.expect(bytes.len(edit.data) <= 4112,"longest mutation"); }
+    }
+    let mut calls = 0;
+    let failure = fuzz_bytes(b"seed",0,|data| {
+        calls += 1;
+        if calls == 3 { return err("probe"); }
+        ok(())
+    });
+    test.equal(calls,3);
+    test.equal(failure,err("append at byte 4 failed (probe)"));
+    trials(|n| {
+        let size = n%97;
+        let src = sample_bytes(n,size);
+        let edits = byte_mutations(src,n)?;
+        test.equal(edits,byte_mutations(src,n)?);
+        test.equal(src,sample_bytes(n,size));
+        test.equal(list_len(edits),if size == 0 { 3 } else { 8 });
+        for edit in edits {
+            let after = edit.data;
+            let length = bytes.len(after);
+            if length > size+16 || edit.at > size || edit.at > length ||
+                after[..edit.at] != src[..edit.at] || src == after { return err("mutation bounds"); }
+            let at = edit.at;
+            if edit.kind == "truncate" { test.equal(length,at); }
+            else if edit.kind == "flip bit" {
+                let delta = src[at] ^ after[at];
+                test.expect(delta != 0 && (delta & (delta-1)) == 0,"single bit flip");
+                test.equal(src[at+1..],after[at+1..]);
+            } else if edit.kind == "invert" {
+                test.equal(length,size);
+                let mut count = 0;
+                for i in at..size {
+                    if src[i] == after[i] { break; }
+                    test.equal(src[i] ^ after[i],255);
+                    count += 1;
+                }
+                test.expect(count > 0 && count <= 16,"inverted extent");
+                test.equal(src[at+count..],after[at+count..]);
+            } else if edit.kind == "delete" {
+                test.expect(length < size && size-length <= 16,"deletion extent");
+                test.equal(after[at..],src[at+(size-length)..]);
+            } else {
+                test.expect(length > size,"inserted bytes");
+                let end = at + (length-size);
+                test.equal(after[end..],src[at..]);
+                if edit.kind == "duplicate" { test.equal(after[at..end],src[at..end]); }
+                if edit.kind == "append" { test.equal(at,size); }
+            }
+        }
+        ok(())
+    })
+}

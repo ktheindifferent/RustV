@@ -393,6 +393,13 @@ or every kernel case. Test Lab accepts older reports without that list.
 Run `python3 tests/contract_runner.py` and `python3 tests/test_lab.py`
 after changing the trial protocol.
 
+`fuzz_bytes` in `tests/contracts/support.rv` derives each edit from the
+current trial input so replay needs no new runner state. Return an
+error from its callback to include the edit name and original offset.
+`python3 tools/contracts.py language.mutations compiler.scanner stdlib.bytes stdlib.encoding --cases 512`
+checks the 4 KiB fixture limit, 16-byte growth cap, failure propagation,
+token positions, UTF-8 replacement and Base64 padding.
+
 `--from-draw INDEX` sets `RUSTV_FROM_DRAW` in the RustV harness and
 `tests/contracts/kernel_host.rs`. Presence skips the fixed inputs, even
 at index 0. Keep the seed and first draw as separate decimal strings

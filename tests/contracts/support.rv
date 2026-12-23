@@ -55,3 +55,48 @@ fn sample_text(int value) -> text {
     for i in 0..value % 24 { out += pieces[draw(value, i) % list_len(pieces)]; }
     out
 }
+
+// Keep mutations small enough to run inside a single replayable trial.
+// The edit offset refers to the original byte string, including the
+// position just after the last byte for insertions.
+eq struct ByteMutation(text kind, int at, bytes data);
+
+fn byte_mutations(bytes original, int n) -> result<list<ByteMutation>> {
+    let size = bytes.len(original);
+    if size > 4096 { return err("mutation seed exceeds 4096 bytes"); }
+    let here = draw(n,0) % (size+1);
+    let marks = [b"\0",b"\n",b"\r\n",b"\"",b"\\",b"//",b"..=",b"=",b"+",b"0",b",",b"\t",b" ",b"]",b"}"];
+    let invalid = [hex"ff",hex"80",hex"c080",hex"eda080",hex"f4908080"];
+    let mut edits = list<ByteMutation>();
+    let prefix = original[..here];
+    let suffix = original[here..];
+    let mark = marks[draw(n,1)%list_len(marks)];
+    let bad = invalid[draw(n,2)%list_len(invalid)];
+    push(edits,ByteMutation("insert",here,bytes.join([prefix,mark,suffix],b"")));
+    push(edits,ByteMutation("malformed UTF-8",here,bytes.join([prefix,bad,suffix],b"")));
+    let extra = sample_bytes(draw(n,3),1+draw(n,4)%16);
+    push(edits,ByteMutation("append",size,bytes.concat(original,extra)));
+    if size == 0 { return ok(edits); }
+    let at = draw(n,5) % size;
+    let limit = if size-at < 16 { size-at } else { 16 };
+    let end = at + 1 + draw(n,6)%limit;
+    push(edits,ByteMutation("truncate",at,original[..at]));
+    push(edits,ByteMutation("delete",at,bytes.concat(original[..at],original[end..])));
+    push(edits,ByteMutation("duplicate",at,bytes.join([original[..at],original[at..end],original[at..]],b"")));
+    let mut flipped = original;
+    flipped[at] = original[at] ^ (1 << (draw(n,7)%8));
+    push(edits,ByteMutation("flip bit",at,flipped));
+    let mut inverted = original;
+    for i in at..end { inverted[i] = original[i] ^ 255; }
+    push(edits,ByteMutation("invert",at,inverted));
+    ok(edits)
+}
+
+fn fuzz_bytes(bytes original, int input, mut fn(bytes) -> result<unit> check) -> result<unit> {
+    for edit in byte_mutations(original,input)? {
+        if let err(reason) = check(edit.data) {
+            return err(f"{edit.kind} at byte {edit.at} failed ({reason})");
+        }
+    }
+    ok(())
+}

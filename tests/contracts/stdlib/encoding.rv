@@ -95,3 +95,56 @@ fn test_encoding_digests() -> result<unit> {
         ok(())
     })
 }
+
+// Decode whole quartets using the alphabet positions. The SDK streams
+// bits across symbols, so an extra or missing '=' follows a different path.
+fn quartet_reference(bytes raw) -> option<bytes> {
+    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let size = bytes.len(raw);
+    if size%4 != 0 { return none(); }
+    let mut decoded = list<int>();
+    for i in 0..size/4 {
+        let first = i*4;
+        let mut block = 0;
+        let mut padding = 0;
+        for j in 0..4 {
+            let byte = raw[first+j];
+            block *= 64;
+            if byte == 61 {
+                if j < 2 || first+4 != size { return none(); }
+                padding += 1;
+            } else {
+                if padding != 0 { return none(); }
+                block += bytes.find_byte(alphabet,0,byte)?;
+            }
+        }
+        // All bits omitted from the final block must be zero.
+        if padding == 2 && (block & 65535) != 0 || padding == 1 && (block & 255) != 0 {
+            return none();
+        }
+        push(decoded,block/65536);
+        if padding < 2 { push(decoded,block/256%256); }
+        if padding == 0 { push(decoded,block%256); }
+    }
+    bytes.from_octets(decoded)
+}
+
+fn check_base64_edit(bytes data) -> result<unit> {
+    let spelling = bytes.utf8_lossy(data);
+    let parsed = encoding.decode64(spelling);
+    if let some(expected) = quartet_reference(data) {
+        let got = parsed?;
+        if expected != got || bytes.len(got) > bytes.len(data)/4*3 ||
+            encoding.base64(got) != spelling { return err("base64 content, size or padding"); }
+    } else if is_ok(parsed) { return err("accepted malformed base64"); }
+    ok(())
+}
+
+fn test_mutated_base64() -> result<unit> {
+    trials(|n| {
+        let content = sample_bytes(n,n%65);
+        let data = encoding.bytes(encoding.base64(content));
+        if quartet_reference(data) != some(content) { return err("base64 seed"); }
+        fuzz_bytes(data,n,|edit| check_base64_edit(edit))
+    })
+}

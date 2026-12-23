@@ -378,6 +378,27 @@ which operands overflow a generic eight-bit addition. Each check requires
 the expected exit status and diagnostic. A crash, timeout or unexpected success fails the
 case. Valid controls must continue normally.
 
+## Mutate byte inputs
+
+```sh
+python3 tools/contracts.py compiler.scanner language.mutations stdlib.bytes stdlib.encoding --stage 2 --seed 8734546178 --from-draw 4294966890 --cases 4096 --timeout 900
+python3 tools/contracts.py stdlib.bytes --stage 2 --replay 18446744073709551615
+```
+
+Inside a `trials` callback, call `fuzz_bytes(original,n,|data| check(data))`.
+The [RustV helper](../tests/contracts/support.rv) inserts a delimiter,
+inserts malformed UTF-8 and appends arbitrary bytes. With a nonempty
+fixture it also truncates, deletes or repeats a span, flips a bit and
+inverts a span. Fixtures can contain up to 4,096 bytes. Each result
+adds at most 16 bytes. Check the unmodified fixture separately.
+
+A failure includes the edit and its byte offset in the original input.
+Replay the reported trial value to repeat the same edits in the same
+order. The report counts the trial once, even when it runs all eight
+edits. The scanner checks source ranges and Unicode columns. The byte
+and encoding tests check replacement characters and Base64 padding
+against independent decoders.
+
 ## Check CSV records
 
 ```sh
