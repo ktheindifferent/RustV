@@ -148,6 +148,39 @@ To boot the raw disk, replace `file=fat:build/esp` on the last line with `file=b
 
 For an automated run, `make check-os` uses GNU timeout, the same QEMU machine and no display window. Set `RUSTV_OVMF_CODE` and `RUSTV_OVMF_VARS` to change the firmware paths. The tests cover graphics, headless operation, archive linking, a raw GPT disk, the boot report and the freestanding memory and array operations. A normal image has no QEMU port writes. The test command adds `--emulator` and attaches a debug console and exit device. A trace of `EK` indicates that the adapter reached EFI entry and then the kernel call. The debug exit status is twice the low seven bits of the return value plus one.
 
+## Run periodic jobs
+
+Boot [Cadence](../examples/os/cadence.rv) to watch three jobs share a hardware timer and the [cooperative queue](#run-cooperative-jobs). Use the [QEMU command](#run-in-qemu) above after building the application.
+
+```sh
+make compiler-os
+mkdir -p build/esp/EFI/BOOT
+build/rustv-os --timer --paging --stack 65536 --workspace 4096 \
+  examples/os/cadence.rv -o build/esp/EFI/BOOT/BOOTX64.EFI
+```
+
+Each lane starts on the same clock. Jobs run every 50, 100 or 200 ms for 3.2 seconds. A tall bar indicates a completed turn. A short grey mark indicates a skipped period. Try changing the first period in `period`. Keep `SPAN` equal to 64 of the shortest periods so the chart still has 64, 32 and 16 slots.
+
+A timer kernel takes the usual three spans and a [tick](api/native.md#schedule-a-kernel-callback). For a small example, save this source as `build/wait.rv` and substitute it for `examples/os/cadence.rv` above. The program waits one second before stopping.
+
+```rustv
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.Tick tick) -> native.Alarm {
+    if tick.first { return native.wake_at(1000000000); }
+    if tick.now < tick.deadline { return native.timer_stop(1); }
+    native.timer_stop(0)
+}
+```
+
+Time zero is the first sample after firmware exit. All deadlines use that origin and nanoseconds. For periodic work use `native.periodic` with the previous scheduled time. That keeps the original phase after slow turns. In a queue, call `native.work_advance(queue,tick.now)` before dispatch. Use `native.work_stats` to find the next absolute deadline once the ready queue is empty.
+
+`--timer` implies `--acpi`. It accepts source kernels with optional `--pci` and `--paging`. It needs its own entry signature and cannot share `--serial` or `--ata`. The adapter reserves 96 bytes of stack and does not borrow space from the workspace. It reads an aligned System I/O [ACPI PM timer](https://uefi.org/specs/ACPI/6.6/04_ACPI_Hardware_Specification.html) identified by the [fixed ACPI description table](https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html). No firmware timers, interrupts or register writes are needed.
+
+The loop polls with interrupts disabled and consumes a CPU while waiting. It resamples long waits about every half second. Keep callbacks short. A 24-bit counter at 3,579,545 Hz reaches half a cycle in about 2.34 seconds. A delay that long can make the next reading ambiguous. An entire missed wrap is undetectable. This is elapsed time while running, with no calendar, suspend or preemption support.
+
+With `--emulator` the debug trace adds `T` after `K` on successful setup. Missing or unsupported hardware, inconsistent samples, an invalid response or a poll that exhausts 16,777,216 attempts stops with status 120. A setup or polling failure adds `C`. Tests cover QEMU with OVMF. Physical hardware remains unverified.
+
 ## Run an interactive serial monitor
 
 Use `--serial` when a kernel should accept commands after leaving firmware services. The [monitor](../examples/os/monitor.rv) can inspect memory totals, list the PCI snapshot and read an in-memory FAT volume. It runs without a display or a heap.
@@ -578,7 +611,7 @@ build/rustv-os examples/os/logbook.rv --resource build/log.txt --paging \
 
 For other drivers, keep each dispatch short. Store a state number or buffer offset in its value. Call `work_advance` with a monotonic tick, then `work_next` to select a job. A turn ends with `work_yield`, `work_wait` or `work_finish`. If nothing is ready, inspect `work_stats` for the next deadline. Pending signals are latched across turns. Use a mailbox for events that must stay distinct.
 
-These helpers operate on one owner's buffers. Serialize access from other CPUs and interrupt handlers yourself. The application supplies its clock and event source. The queue offers no preemption, CPU context switches or hardware timer setup.
+These helpers operate on one owner's buffers. Serialize access from other CPUs and interrupt handlers yourself. The application supplies its clock and event source. Use [timer callbacks](#run-periodic-jobs) to drive deadlines after firmware exit. Dispatch remains cooperative.
 
 ## Use four-level paging
 

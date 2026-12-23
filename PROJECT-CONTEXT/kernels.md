@@ -95,7 +95,7 @@ Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/initrd.
 
 `core/native_acpi.rv` reads borrowed ACPI tables. `core/native_tables.rv` uses `native.acpi_request` to validate one source and destination at a time. The collector in `examples/os/compile.rv` and the bounded copy loop in `core/uefi.rv` run after boot services exit and before page setup. The handoff uses the zero-filled 512 KiB reservation immediately before the memory map so that the existing boot header, named archive and page permissions stay compatible. The adapter permits at most 520 calls for two passes over up to 256 entries plus the root reads. A failed root or skipped child is recoverable. Only firmware ranges validated against the final map can be copied. Keep raw addresses out of the RustV pointer API.
 
-Run `python3 tools/contracts.py kernel.acpi stdlib.uefi --stage 2 --cases 256`. `make check-os` boots `tests/native_tables.rv` with a named archive under q35 and OVMF on one and four vCPUs. In the debug trace `A` means collection returned, even if no valid snapshot resulted. See [Capture firmware tables](../docs/kernels.md#capture-firmware-tables). Hardware beyond OVMF, processor startup and register access remain unverified.
+Run `python3 tools/contracts.py kernel.acpi stdlib.uefi --stage 2 --cases 256`. `make check-os` boots `tests/native_tables.rv` with a named archive under q35 and OVMF on one and four vCPUs. In the debug trace `A` means collection returned, even if no valid snapshot resulted. See [Capture firmware tables](../docs/kernels.md#capture-firmware-tables). The [timer adapter](#timed-callbacks) also uses the captured FADT. Hardware beyond OVMF and processor startup remain unverified.
 
 ## PCI configuration
 
@@ -147,6 +147,29 @@ remain unverified.
 `core/native_mailbox.rv` uses 48 header bytes and fixed slots. Peek validates the selected message. Release clears one head slot. Keep epochs distinct on reset. These helpers provide no synchronization. [The kernel guide](../docs/kernels.md#run-cooperative-jobs) explains `examples/os/logbook.rv`.
 
 Run `python3 tools/contracts.py kernel.work kernel.mailbox --stage 2 --cases 384` for generated ordering, signals, truncation, counter bounds and FIFO checks. `make check-os` runs `tests/native_work.rv` and the graphical and headless boot log cases in `tests/uefi_qemu.rv`.
+
+## Timed callbacks
+
+`core/native_time.rv` carries the division remainder across samples.
+`clock_wait` rounds up after subtracting that remainder. A half-cycle
+guard rejects ambiguous observed deltas but cannot identify lost whole
+wraps. `periodic` consumes at most one turn per call, preserving phase.
+Run `python3 tools/contracts.py kernel.clock kernel.work stdlib.uefi --stage 2 --cases 512 --timeout 720`.
+
+`rustv-os --timer` generates the checked adapter in
+`examples/os/compile.rv`. It pairs each successful timer observation
+with one response, including intermediate samples hidden from the kernel.
+`core/uefi_timer.rv` emits the polling loop in the existing loader page.
+R12 holds 64 bytes of private state above the stack arguments. R13 holds
+the port, R14 the boot record, R15 the mask, EBX the starting count and
+EBP the target distance. Preserve these across System V callbacks.
+The wait starts at the previous sample to charge callback time. Polling
+keeps interrupts disabled and is separate from serial and disk entries.
+
+Run `make check-os` for `tests/native_timer.rv` with paging and PCI
+and [Cadence](../docs/kernels.md#run-periodic-jobs) without paging.
+The test waits across multiple internal samples and compares elapsed
+time against raw counter ticks. Use the linked guide for limits.
 
 ## Serial handoff
 

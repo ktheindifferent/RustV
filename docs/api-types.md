@@ -2774,6 +2774,26 @@ A snapshot of a frame pool. `base` is a byte address. Reserved pages occupy `pag
 
 `int base` · `int pages` · `int free` · `int used`
 
+### `native.Clock`
+
+Read `int bits`, `int frequency`, the last `int count` and `int nanoseconds`. Keep this value for the next [counter observation](api/native.md#extend-a-hardware-counter). It also tracks the fractional remainder.
+
+### `native.Period`
+
+The absolute `int deadline` for the next firing and `int missed` additional elapsed intervals. See [periodic scheduling](api/native.md#extend-a-hardware-counter).
+
+### `native.PmTimer`
+
+A checked [ACPI timer descriptor](api/native.md#test-a-timer-handoff) with `int port`, `int bits` and `int frequency` in Hz.
+
+### `native.Tick`
+
+A [timer callback](api/native.md#schedule-a-kernel-callback) receives `bool first`, `bool ready`, `int now`, `int deadline`, `int late` and the raw masked `int count`. Times are nanoseconds since the first reading. A ready event is late by `now - deadline`.
+
+### `native.Alarm`
+
+A deadline or termination result built by `native.wake_at` or `native.timer_stop`. See [timer callbacks](api/native.md#schedule-a-kernel-callback).
+
 ### `native.WorkId`
 
 An identifier from `work_add`. Read `int slot`. The slot can be reused, so keep the full identifier across turns.

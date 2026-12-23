@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// An opt-in, read-only ACPI PM timer loop. Interrupts remain disabled.
+// No firmware calls, writes to timer registers or delay calibration.
+use std buffer as b;
+
+const TIMER = 0x1920;
+const TIMER_SETUP = 0x1980;
+const TIMER_READ = 0x1b00;
+const TIMER_CALL = 0x1b30;
+const TIMER_WAIT = 0x1ba0;
+const TIMER_ERROR = 0x1be0;
+const TIMER_STOP = 0x1bf0;
+
+fn _timer_start() -> int { TIMER }
+
+// Rebuild the three stack arguments across every call. The private
+// timer record sits above the outgoing slots, outside the boot workspace.
+fn _timer_invoke(_Block x, int entry) -> _Block {
+    _invoke(_emit(x,hex"488904244c8964240848c744241040000000"),entry)
+}
+
+fn _timer_init(int entry) -> _Block {
+    let mut x = _Block(TIMER,hex"4883ec604c8d642420"); // R12 = 64 bytes of state
+    x = _timer_invoke(_emit(x,hex"48c7c0ffffffff"),entry); // signal ~0 opens the device
+    x = _emit(x,hex"4889c148c1e9204883f901"); // high word = 1
+    x = _relative(x,hex"0f85",TIMER_ERROR);
+    _relative(x,hex"e9",TIMER_SETUP)
+}
+
+fn _timer_setup() -> _Block {
+    let mut x = _Block(TIMER_SETUP,hex"440fb7e84585ed"); // R13D = I/O port
+    x = _relative(x,hex"0f84",TIMER_ERROR);
+    x = _emit(x,hex"41f6c503"); // must be dword aligned
+    x = _relative(x,hex"0f85",TIMER_ERROR);
+    x = _emit(x,hex"c1e81041bfffffff0083f818"); // R15D = 24-bit mask
+    x = _relative(x,hex"0f84",TIMER_SETUP+64);
+    x = _relative(_emit(x,hex"83f820"),hex"0f85",TIMER_ERROR);
+    x = _emit(x,hex"41bfffffffff"); // 32-bit mask
+    _relative(x,hex"e9",TIMER_SETUP+64)
+}
+
+fn _timer_call(int entry) -> _Block {
+    let mut x = _timer_invoke(_Block(TIMER_CALL,hex"89c3"),entry); // EBX = last sample
+    x = _emit(x,hex"4883f87f"); // statuses 0..127 terminate normally
+    x = _relative(x,hex"0f86",TIMER_STOP);
+    x = _emit(x,hex"89c548c1e8204883f802"); // EBP = distance, high word = 2
+    x = _relative(x,hex"0f85",TIMER_ERROR);
+    x = _emit(x,hex"8d45ff3d4c4f1b00"); // require 1..1789772 ticks
+    x = _relative(x,hex"0f83",TIMER_ERROR);
+    _relative(x,hex"e9",TIMER_WAIT)
+}
+
+// Poll from the sample taken BEFORE the callback so execution time
+// counts towards its deadline. The budget detects a stalled counter.
+fn _timer_wait() -> _Block {
+    let mut x = _Block(TIMER_WAIT,hex"4489eabe00000001"); // DX, 2^24 attempts
+    let poll = _here(x);
+    x = _emit(x,hex"ed4421f889c129d94421f939e9"); // (IN EAX,DX - last) & mask
+    x = _relative(x,hex"0f83",TIMER_CALL);
+    x = _emit(x,hex"f390ffce"); // PAUSE, DEC ESI
+    x = _relative(x,hex"0f85",poll);
+    _relative(x,hex"e9",TIMER_ERROR)
+}
+
+fn _timer_parts(int entry, bool emulator) -> list<b.Patch> {
+    let start = _relative(_signal(_Block(TIMER_SETUP+64,b""),emulator,84),hex"e9",TIMER_READ);
+    let read = _relative(_Block(TIMER_READ,hex"4489eaed4421f8"),hex"e9",TIMER_CALL);
+    let fail = _emit(_signal(_Block(TIMER_ERROR,b""),emulator,67),hex"b878000000");
+    [_part(_timer_init(entry)), _part(_timer_setup()), _part(start), _part(read),
+        _part(_timer_call(entry)), _part(_timer_wait()), _part(_stop(fail,emulator)),
+        _part(_stop(_Block(TIMER_STOP,b""),emulator))]
+}

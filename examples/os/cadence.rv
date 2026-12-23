@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Cadence. Three periodic jobs share one clock and one caller-owned queue.
+// Every slot is drawn once. A short grey mark is a missed deadline.
+use native;
+
+const SPAN = 3200000000;
+const PAPER = 0x10171e;
+const CARD = 0x19252f;
+const INK = 0xe9f0ee;
+const MUTED = 0x94abbe;
+
+copy struct Panel(native.Surface screen, int x, int y, int scale);
+
+fn period(int lane) -> int { 50000000 << lane }
+
+fn accent(int lane) -> int {
+    if lane == 0 { return 0x69dfbd; }
+    if lane == 1 { return 0xffb878; }
+    0xbab0ff
+}
+
+fn panel(native.View boot) -> option<Panel> {
+    let some(s) = native.boot_surface(boot) else { return none(); };
+    let h = s.height/456;
+    let w = s.width/768;
+    let scale = if h < w { h } else { w };
+    if scale == 0 { return none(); }
+    some(Panel(s,(s.width-768*scale)/2,(s.height-456*scale)/2,scale))
+}
+
+fn bar(native.Buffer v, Panel p, int x, int y, int width, int height, int color) {
+    let s = p.scale;
+    native.surface_fill(v,p.screen,p.x+x*s,p.y+y*s,width*s,height*s,color);
+}
+
+fn label(native.Buffer v, Panel p, int x, int y, int size, int fg, int bg, native.View word) {
+    let s = p.scale;
+    if let some(c) = native.console(p.screen,p.x+x*s,p.y+y*s,(768-x)*s,9*s*size,s*size) {
+        native.console_write(v,native.console_colors(c,fg,bg),word);
+    }
+}
+
+fn number(native.Buffer v, Panel p, int x, int y, int color, int value) {
+    let s = p.scale;
+    if let some(c) = native.console(p.screen,p.x+x*s,p.y+y*s,36*s,18*s,2*s) {
+        native.console_number(v,native.console_colors(c,color,CARD),value,10,2);
+    }
+}
+
+fn backdrop(native.Buffer v, Panel p) {
+    native.surface_fill(v,p.screen,0,0,p.screen.width,p.screen.height,PAPER);
+    for i in 0..3 { bar(v,p,16+13*i,51-i*12,9,15+i*12,accent(i)); }
+    label(v,p,72,25,5,INK,PAPER,b"Cadence");
+    label(v,p,476,31,2,MUTED,PAPER,b"RUSTV / KERNEL CLOCK");
+    label(v,p,18,98,2,MUTED,PAPER,b"Period");
+    label(v,p,144,98,2,MUTED,PAPER,b"0");
+    label(v,p,336,98,2,MUTED,PAPER,b"1.6 s");
+    label(v,p,543,98,2,MUTED,PAPER,b"3.2 s");
+    label(v,p,620,98,2,MUTED,PAPER,b"Run");
+    label(v,p,680,98,2,MUTED,PAPER,b"Skip");
+    for i in 0..3 {
+        let y = 124+84*i;
+        bar(v,p,16,y,736,76,CARD);
+        bar(v,p,16,y,4,76,accent(i));
+        if i == 0 { label(v,p,36,y+28,2,INK,CARD,b" 50 ms"); }
+        if i == 1 { label(v,p,36,y+28,2,INK,CARD,b"100 ms"); }
+        if i == 2 { label(v,p,36,y+28,2,INK,CARD,b"200 ms"); }
+        let stride = 7 << i;
+        for j in 0..(64 >> i) {
+            bar(v,p,144+j*stride,y+34,stride-3,8,0x344553);
+        }
+        number(v,p,626,y+28,INK,0);
+        number(v,p,692,y+28,MUTED,0);
+    }
+    label(v,p,16,405,2,MUTED,PAPER,b"ACPI PM TIMER    /    3 579 545 HZ");
+    label(v,p,640,405,2,accent(0),PAPER,b"RUNNING ");
+}
+
+fn paint(native.Buffer v, Panel p, int lane, int first, int last, int count) {
+    let stride = 7 << lane;
+    let y = 124+84*lane;
+    let color = accent(lane);
+    for j in first..last {
+        bar(v,p,144+j*stride,y+32,stride-3,12,MUTED);
+    }
+    bar(v,p,144+last*stride,y+19,stride-3,38,color);
+    number(v,p,626,y+28,color,count);
+    number(v,p,692,y+28,MUTED,last+1-count);
+}
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.Tick tick) -> native.Alarm {
+    let some(bytes) = native.work_bytes(3) else { return native.timer_stop(1); };
+    if native.capacity(work) < bytes+24 { return native.timer_stop(2); }
+    let queue = native.region(work,0,bytes);
+    let counts = native.region(work,bytes,24);
+    let screen = panel(boot);
+    if tick.first {
+        if !native.work_init(queue,3,1,0) { return native.timer_stop(3); }
+        native.fill_u8(counts,0,24,0);
+        for i in 0..3 {
+            if native.work_add(queue,i,0,1) == none() { return native.timer_stop(4); }
+        }
+        if let some(p) = screen { backdrop(video,p); }
+    }
+    if !native.work_advance(queue,tick.now) { return native.timer_stop(5); }
+    while let some(call) = native.work_next(queue) {
+        let lane = call.tag;
+        let every = period(lane);
+        if call.value == 0 {
+            if !native.work_wait(queue,call,every,0,some(every)) { return native.timer_stop(6); }
+            continue;
+        }
+        if !call.timed_out || tick.now < call.value { return native.timer_stop(7); }
+        let time = if tick.now < SPAN { tick.now } else { SPAN };
+        let some(next) = native.periodic(call.value,every,time) else { return native.timer_stop(8); };
+        let first = call.value/every-1;
+        let total = native.u64(native.view(counts),lane*8)+1;
+        native.put_u64(counts,lane*8,total);
+        if let some(p) = screen {
+            paint(video,p,lane,first,first+next.missed,total);
+        }
+        if next.deadline > SPAN {
+            if !native.work_finish(queue,call) { return native.timer_stop(9); }
+        } else if !native.work_wait(queue,call,next.deadline,0,some(next.deadline)) {
+            return native.timer_stop(10);
+        }
+    }
+    let some(status) = native.work_stats(native.view(queue)) else { return native.timer_stop(11); };
+    if let some(deadline) = status.deadline { return native.wake_at(deadline); }
+    if tick.now < SPAN || status.waiting != 0 || status.running || status.ready != 0 {
+        return native.timer_stop(12);
+    }
+    if let some(p) = screen { label(video,p,640,405,2,accent(0),PAPER,b"COMPLETE"); }
+    native.timer_stop(0)
+}

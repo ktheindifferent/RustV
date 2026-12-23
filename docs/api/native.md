@@ -914,6 +914,95 @@ Post a nonzero mask to all live jobs, including the running job. Return the numb
 
 Process all deadlines up to and including the supplied tick. Preserve their original tick and wait order across large jumps. An equal tick is valid. A decreasing tick fails without mutation. Handle hardware counter wrap before calling.
 
+## Extend a hardware counter
+
+A counter rolls over. Sample it often enough that each step is strictly shorter than half a cycle. Carry the returned clock between observations. A one-third-second tick does not fit an integer number of nanoseconds, so the clock keeps the remainder for the next sample.
+
+```rustv
+use native;
+
+export fn cross_zero() -> bool {
+    let some(c) = native.clock_start(8,3,254,0) else { return false; };
+    let some(a) = native.clock_sample(c,255) else { return false; };
+    let some(b) = native.clock_sample(a,1) else { return false; };
+    let some(next) = native.periodic(100000000,100000000,b.nanoseconds) else { return false; };
+    return a.nanoseconds == 333333333 && native.clock_wait(a,1000000000) == some(2) &&
+        b.nanoseconds == 1000000000 && next.deadline == 1100000000 && next.missed == 9;
+}
+```
+
+### `native.clock_start`
+
+Start an unsigned 2–32 bit counter at a known count and an origin in nanoseconds. Supply an integer frequency between 1 and 1,000,000,000 Hz inclusive. An invalid width, frequency or sample returns `none()`.
+
+### `native.clock_sample`
+
+Extend a reading modulo the counter width. The floor of the total elapsed time since the origin is added to the origin. An out-of-range sample, an observed step of half a cycle or more, or a nanosecond overflow returns `none()`. A counter alone cannot distinguish an entire unobserved cycle from no movement.
+
+### `native.clock_wait`
+
+Convert an absolute deadline in nanoseconds to ticks. Zero means it is already due. Otherwise the result rounds up and is capped at one tick below half a cycle. Allow for time spent executing the caller. Resample before that limit and check the deadline again, especially on a long wait.
+
+### `native.periodic`
+
+Supply the scheduled deadline, a positive interval and the current time, all in one unit. An early call returns the unchanged deadline with zero misses. Once due, consume one firing and report the number of additional elapsed periods in `missed`. The next deadline is the first future point in the original schedule. A zero interval or overflow returns `none()`.
+
+## Schedule a kernel callback
+
+A [timer entry](../kernels.md#run-periodic-jobs) receives a ready event and returns one alarm. This example waits 10 ms from the first reading, then stops. The lower-level adapter functions below support handoff tests and custom linkers.
+
+```rustv
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.Tick tick) -> native.Alarm {
+    if tick.first { return native.wake_at(10000000); }
+    if tick.deadline != 10000000 || tick.now < tick.deadline { return native.timer_stop(1); }
+    native.timer_stop(0)
+}
+```
+
+### `native.wake_at`
+
+Request a callback at or after this absolute nanosecond deadline. A past deadline requests another turn once the hardware has advanced. Execution time counts toward the deadline.
+
+### `native.timer_stop`
+
+Request termination with status 0 through 127. The adapter rejects a value outside this range.
+
+## Test a timer handoff
+
+To exercise the driver without port access, pass a checked firmware table, a fresh 64-byte span and simulated counter observations. Feed the result of each step back through the same span.
+
+```rustv
+use native;
+
+export fn round_trip(native.View table, native.Buffer state) -> bool {
+    let some(pm) = native.pm_timer(table) else { return false; };
+    let some(start) = native.timer_open(state,table) else { return false; };
+    let some(first) = native.timer_sample(state,0) else { return false; };
+    let some(wait) = native.timer_control(state,first,native.wake_at(1000000)) else { return false; };
+    let some(tick) = native.timer_sample(state,wait & 0xffffffff) else { return false; };
+    return (start & 65535) == pm.port && tick.ready && tick.now >= 1000000 &&
+        native.timer_control(state,tick,native.timer_stop(0)) == some(0);
+}
+```
+
+### `native.pm_timer`
+
+Inspect an ACPI fixed description table such as `native.boot_table(boot,b"FACP",0)`. This only reads the supplied bytes. The firmware checksum, 4-byte timer length, width flag, reduced-hardware flag and aligned System I/O address are checked. A nonzero extended address takes priority. A malformed or unsupported populated description fails closed. A successful result reports the port, 24 or 32 counter bits and frequency of 3,579,545 Hz.
+
+### `native.timer_open`
+
+Initialize a private 64-byte handoff record from an ACPI description table. Return the [linker setup word](uefi.md#select-a-timer-entry). Invalid tables and short spans leave the destination unchanged.
+
+### `native.timer_sample`
+
+Accept a masked counter reading and produce one event. The first establishes time zero. Later readings set `ready` when the requested deadline is due. An early sample is internal to the adapter. Pair each accepted sample with one successful `timer_control` before sampling again.
+
+### `native.timer_control`
+
+Validate the event against the same handoff record and apply its alarm. Return a stop code or a request to poll for at most 1,789,772 ticks. An early sample should reissue `native.wake_at(tick.deadline)` without entering the kernel. A stopped record needs a fresh `timer_open`. Invalid status values and stale replies return `none()`.
+
 ## Pass messages through a bounded mailbox
 
 Store ordered payloads in fixed slots. One owner manages the mailbox. Copy or consume each borrowed payload before releasing its slot. A zero-length payload is a valid message.

@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+// Compare repeated sampling with elapsed ticks scaled only once.
+export fn test_kernel_clock_modular(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let bits = 2 + n % 31;
+    let cycle = 1 << bits;
+    let rate = 1 + ((n >> 6) % 1000000000);
+    let base = (n >> 24) % cycle;
+    let some(start) = native.clock_start(bits,rate,base,17) else { return violation(report,b"counter setup"); };
+    let mut c = start;
+    let mut ticks = 0;
+    for i in 0..31 {
+        // Bound the reference multiplication to 64 bits.
+        let inc = (n >> i) % (cycle / 2) % 500000000;
+        ticks += inc;
+        let count = (base + ticks) % cycle;
+        let some(next) = native.clock_sample(c,count) else { return violation(report,b"counter step"); };
+        if next.nanoseconds != 17 + ticks * 1000000000 / rate || next.bits != bits ||
+            next.count != count || next.frequency != rate || next.nanoseconds < c.nanoseconds ||
+            native.clock_sample(next,(count + cycle/2) % cycle) != none() ||
+            native.clock_wait(next,next.nanoseconds) != some(0) {
+            return violation(report,b"counter wrap or residue");
+        }
+        let target = next.nanoseconds + 1 + (n >> i) % 1000000000;
+        let some(wait) = native.clock_wait(next,target) else { return violation(report,b"counter deadline"); };
+        if wait == 0 || wait >= cycle/2 { return violation(report,b"ambiguous wait"); }
+        let some(after) = native.clock_sample(next,(count + wait) % cycle)
+            else { return violation(report,b"wait step"); };
+        let some(before) = native.clock_sample(next,(count + wait - 1) % cycle)
+            else { return violation(report,b"preceding step"); };
+        if before.nanoseconds >= target || (wait + 1 != cycle/2 && after.nanoseconds < target) {
+            return violation(report,b"round deadline up by fractional tick");
+        }
+        c = next;
+    }
+    return 0;
+}
+
+export fn test_kernel_clock_limits(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if native.clock_start(1,1,0,0) != none() || native.clock_start(33,1,0,0) != none() ||
+        native.clock_start(32,0,0,0) != none() || native.clock_start(32,1000000001,0,0) != none() ||
+        native.clock_start(8,1000,256,0) != none() { return violation(report,b"invalid clock"); }
+    let some(c) = native.clock_start(32,1,0xffffffff,0) else { return violation(report,b"slow clock"); };
+    let some(top) = native.clock_sample(c,0x7ffffffe) else { return violation(report,b"largest step"); };
+    if top.nanoseconds != 2147483647000000000 || native.clock_wait(c,~0) != some(2147483647) ||
+        native.clock_wait(c,2147483647000000000) != some(2147483647) ||
+        native.clock_sample(c,0x100000000) != none() || native.clock_sample(c,0xfffffffe) != none() {
+        return violation(report,b"wide timer range");
+    }
+    let some(fast) = native.clock_start(8,1000000000,255,~1) else { return violation(report,b"fast clock"); };
+    let some(last) = native.clock_sample(fast,0) else { return violation(report,b"last tick"); };
+    if last.nanoseconds != ~0 || native.clock_sample(last,1) != none() ||
+        native.clock_wait(fast,~0) != some(1) || native.clock_wait(fast,0) != some(0) ||
+        native.clock_sample(fast,1) != none() { return violation(report,b"counter overflow"); }
+    let some(thirds) = native.clock_start(8,3,250,0) else { return violation(report,b"thirds setup"); };
+    let some(one) = native.clock_sample(thirds,251) else { return violation(report,b"one third"); };
+    if native.clock_wait(one,1000000000) != some(2) || native.clock_wait(one,1000000001) != some(3) {
+        return violation(report,b"exact tick rounding");
+    }
+    return 0;
+}
+
+export fn test_kernel_clock_periods(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let first = 1 + n % 1000;
+    let step = 1 + (n >> 13) % 1000000000;
+    let now = n >> 1;
+    let some(p) = native.periodic(first,step,now) else { return violation(report,b"periodic deadline"); };
+    if p.deadline <= now || (p.deadline-first) % step != 0 ||
+        (now < first && (p.missed != 0 || p.deadline != first)) ||
+        (now >= first && (p.deadline - now > step || p.missed != (now-first)/step)) ||
+        native.periodic(first,0,now) != none() || native.periodic(first,step,~0) != none() ||
+        native.periodic(0,1,~0) != none() { return violation(report,b"drift or interval overflow"); }
+    let some(edge) = native.periodic(0,1,~1) else { return violation(report,b"last representable firing"); };
+    if edge.deadline != ~0 || edge.missed != ~1 { return violation(report,b"skipped ticks"); }
+    return 0;
+}
+
+fn finish_fadt(native.Buffer table) {
+    let view = native.view(table);
+    native.put_u8(table,9,0);
+    let mut sum = 0;
+    for i in 0..native.u32(view,4) { sum += native.u8(view,i); }
+    native.put_u8(table,9,(256-(sum%256))%256);
+}
+
+fn build_fadt(native.Buffer table, int length, bool wide) {
+    native.fill_u8(table,0,220,0);
+    native.copy(table,0,b"FACP",0,4);
+    native.put_u32(table,4,length);
+    native.put_u8(table,8,if length == 116 { 1 } else { 3 });
+    native.put_u32(table,76,0x408);
+    native.put_u8(table,91,4);
+    if wide { native.put_u32(table,112,256); }
+    if length == 220 {
+        native.put_u8(table,208,1);
+        native.put_u8(table,209,32);
+        native.put_u8(table,211,3);
+        native.put_u64(table,212,0x608);
+    }
+    finish_fadt(table);
+}
+
+export fn test_kernel_clock_firmware(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.little_endian() { return 0; }
+    let table = native.region(work,n%16,220);
+    let view = native.view(table);
+    let wide = (n & 1) != 0;
+    let bits = if wide { 32 } else { 24 };
+    for i in 0..2 {
+        let length = 116 + 104*i;
+        build_fadt(table,length,wide);
+        let some(t) = native.pm_timer(view) else { return violation(report,b"PM timer"); };
+        if t.port != 0x408+512*i || t.bits != bits || t.frequency != 3579545 ||
+            native.pm_timer(native.slice(view,0,n%length)) != none() {
+            return violation(report,b"timer resolution, address or length");
+        }
+        let offset = n%length;
+        native.put_u8(table,offset,native.u8(view,offset)^1);
+        if native.pm_timer(view) != none() { return violation(report,b"timer checksum"); }
+    }
+    for i in 0..15 {
+        build_fadt(table,220,wide);
+        if i == 0 { native.put_u8(table,1,66); }
+        if i == 1 { native.put_u32(table,4,115); }
+        if i == 2 { native.put_u8(table,91,0); }
+        if i == 3 { native.put_u32(table,112,1 << 20); }
+        if i == 4 { native.put_u32(table,4,209 + n%11); }
+        if i == 5 { native.put_u8(table,208,0); }
+        if i == 6 { native.put_u8(table,209,16); }
+        if i == 7 { native.put_u8(table,210,1); }
+        if i == 8 { native.put_u8(table,211,4); }
+        if i == 9 { native.put_u64(table,212,0x100000408); }
+        if i == 10 { native.put_u64(table,212,0x60a); }
+        if i > 10 {
+            native.put_u64(table,212,0);
+            if i == 11 { native.put_u32(table,76,0); }
+            if i == 12 { native.put_u32(table,76,0x10000); }
+            if i == 13 { native.put_u32(table,76,0x409); }
+            if i == 14 {
+                finish_fadt(table);
+                let some(t) = native.pm_timer(view) else { return violation(report,b"legacy fallback"); };
+                if t.port != 0x408 { return violation(report,b"zero extended address"); }
+                continue;
+            }
+        }
+        finish_fadt(table);
+        if native.pm_timer(view) != none() { return violation(report,b"invalid timer accepted"); }
+    }
+    return 0;
+}
+
+export fn test_kernel_clock_handoff(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.little_endian() { return 0; }
+    let table = native.region(work,0,220);
+    let wide = (n & 1) != 0;
+    let bits = if wide { 32 } else { 24 };
+    let cycle = 1 << bits;
+    build_fadt(table,220,wide);
+    let state = native.region(out,0,64);
+    if native.timer_open(native.region(out,0,n%64),native.view(table)) != none() || !guard(out,0) ||
+        native.timer_open(state,native.view(table)) != some((1 << 32) | (bits << 16) | 0x608) ||
+        native.timer_sample(state,cycle) != none() { return violation(report,b"timer state setup"); }
+    let some(first) = native.timer_sample(state,cycle-2) else { return violation(report,b"initial event"); };
+    if !first.first || !first.ready || first.now != 0 || first.late != 0 || first.deadline != 0 ||
+        native.timer_sample(state,cycle-1) != none() ||
+        native.timer_control(state,first,native.timer_stop(128)) != none() ||
+        native.timer_control(state,first,native.wake_at(1000000000)) != some((2 << 32) | 1789772) ||
+        native.timer_control(state,first,native.timer_stop(0)) != none() ||
+        native.timer_sample(state,cycle-3) != none() { return violation(report,b"wait, retry or replay"); }
+    let some(mid) = native.timer_sample(state,1789770) else { return violation(report,b"timer wrap"); };
+    if mid.first || mid.ready || mid.deadline != 1000000000 || mid.now != 499999860 || mid.late != 0 ||
+        native.timer_control(state,first,native.timer_stop(0)) != none() ||
+        native.timer_control(state,mid,native.wake_at(mid.deadline)) != some((2 << 32) | 1789772) {
+        return violation(report,b"resample long wait");
+    }
+    let some(end) = native.timer_sample(state,3579542) else { return violation(report,b"timer end"); };
+    if end.ready || native.timer_control(state,end,native.wake_at(end.deadline)) != some((2 << 32) | 1) {
+        return violation(report,b"last fractional tick");
+    }
+    let some(due) = native.timer_sample(state,3579543) else { return violation(report,b"scheduled event"); };
+    if !due.ready || due.now != 1000000000 || due.deadline != due.now || due.late != 0 ||
+        native.timer_control(state,due,native.wake_at(due.now)) != some((2 << 32) | 1) {
+        return violation(report,b"deadline or immediate turn");
+    }
+    let some(late) = native.timer_sample(state,3579544) else { return violation(report,b"delayed turn"); };
+    if !late.ready || late.late != 279 || late.now != 1000000279 ||
+        native.timer_control(state,late,native.timer_stop(127)) != some(127) ||
+        native.timer_sample(state,0) != none() || !guard(out,64) {
+        return violation(report,b"closure or output guard");
+    }
+    return 0;
+}

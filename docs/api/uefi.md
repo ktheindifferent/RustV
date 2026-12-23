@@ -158,6 +158,37 @@ fn main() -> result<unit> {
 
 Enable the [PCI inventory](../kernels.md#collect-pci-devices) on a linked kernel. Compatible with ordinary, paged and ACPI-enabled images. Reapplying this option is harmless. The adapter reserves 76 KiB in the boot record and copies up to 256 conventional configuration snapshots from [UEFI PCI I/O](https://uefi.org/specs/UEFI/2.10/14_Protocols_PCI_Bus_Support.html). Firmware may omit devices. Check [native.pci_inventory](native.md#inspect-a-pci-inventory) after handoff.
 
+## Select a timer entry
+
+Use [rustv-os --timer](../kernels.md#run-periodic-jobs) to check a source callback. This example constructs an image with two stub symbols to inspect the layout without booting the image.
+
+```rustv playground
+use std elf;
+use std pe;
+use std uefi;
+
+fn main() -> result<unit> {
+    let code = elf.Part(".text",6,16,hex"31c0c3b878000000c3",0);
+    let symbols = [elf.Symbol("collect",1,2,0,1,0,3),elf.Symbol("timer",1,2,0,1,3,6)];
+    let file = elf.relocatable64(62,true,[code],symbols,list<elf.Relocation>())?;
+    let app = uefi.link_acpi(file,"timer","collect","")?;
+    let timed = uefi.with_timer(app);
+    let image = pe.parse(uefi.application(timed,uefi.defaults(),b"")?)?;
+    if pe.header(image).image_size > 0 { print("timer image"); }
+    ok(())
+}
+```
+
+```text
+timer image
+```
+
+### `uefi.with_timer`
+
+Select ACPI PM timer polling for an entry compiled with the matching System V convention. This requires ACPI capture and is incompatible with the serial and ATA callbacks. Repeated selection is idempotent. The stack reservation is 96 bytes including the three outgoing arguments and a private 64-byte state span.
+
+The entry receives the usual framebuffer, boot record and workspace followed by an unsigned signal and a writable state span. On signal `~0`, call [native.timer_open](native.md#test-a-timer-handoff) and return the setup word with the port in bits 0–15, width in bits 16–31 and 1 in the upper 32 bits. Thereafter the signal is the raw counter. Return `native.timer_control` with status 0–127 or a positive tick distance in the low 32 bits and 2 in the high 32 bits. A missing timer, malformed setup or stalled poll stops with status 120.
+
 ## Select a serial entry
 
 Use [rustv-os --serial](../kernels.md#run-an-interactive-serial-monitor) to check a RustV callback at build time. At the lower level, mark a linked program as a serial handler before writing the image. This example builds a callback that immediately returns a stop word with zero output. It inspects the image without executing it.

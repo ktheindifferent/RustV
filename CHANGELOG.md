@@ -8,6 +8,7 @@
 
 ### Added
 
+- [Run periodic kernel jobs](docs/kernels.md#run-periodic-jobs) with `rustv-os --timer`. Extend wrapping counters, schedule absolute deadlines and count missed periods without accumulating drift. The Cadence example runs three cooperative jobs after firmware exit.
 - [Collect PCI devices](docs/kernels.md#collect-pci-devices) with `rustv-os --pci` or [uefi.with_pci](docs/api/uefi.md#include-pci-configuration-snapshots). The boot report shows device counts. [Native readers](docs/api/native.md#inspect-a-pci-inventory) decode headers, BARs, bridge windows, capability chains and MSI/MSI-X settings in borrowed snapshots.
 - [Capture ACPI tables](docs/kernels.md#capture-firmware-tables) with `rustv-os --acpi`. A RustV kernel can inspect processor IDs, interrupt routes and PCIe configuration windows after switching page tables. The [boot report](examples/os/boot_card.rv) displays the detected hardware counts.
 

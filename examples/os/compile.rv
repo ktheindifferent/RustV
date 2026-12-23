@@ -23,7 +23,7 @@ fn declarations(path file) -> result<list<packed.Layout>> {
     }
 }
 
-fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool serial, bool ata) -> result<uefi.Kernel> {
+fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool serial, bool ata, bool timer) -> result<uefi.Kernel> {
     // A RustV adapter makes the compiler type-check the entry contract.
     // No parsing of generated headers or dependence on argument names.
     let dir = fs.temporary()?;
@@ -32,8 +32,19 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
     let mut adapter_text = "use native;\n" +
         "export fn rustv_handoff(native.Buffer video, native.View boot, native.Buffer work) -> int {\n" +
         "    return kernel(video, boot, work);\n}\n";
-    // Invalid serial events or output stop with status 122 and no payload.
-    if serial && ata {
+    if timer {
+        adapter_text = "use native;\n" +
+            "export fn rustv_handoff(native.Buffer video, native.View boot, native.Buffer work, " +
+            "int signal, native.Buffer state) -> int {\n" +
+            "    if signal == ~0 {\n" +
+            "        let some(start) = native.timer_open(state,native.boot_table(boot,b\"FACP\",0)) else { return 120; };\n" +
+            "        return start;\n" +
+            "    }\n" +
+            "    let some(tick) = native.timer_sample(state,signal) else { return 120; };\n" +
+            "    let reply = if tick.ready { kernel(video,boot,work,tick) } else { native.wake_at(tick.deadline) };\n" +
+            "    let some(control) = native.timer_control(state,tick,reply) else { return 120; };\n" +
+            "    return control;\n}\n";
+    } else if serial && ata {
         adapter_text = "use native;\n" +
             "export fn rustv_handoff(native.Buffer video, native.View boot, native.Buffer work, " +
             "int task, native.View pair, int report, native.Buffer packet) -> int {\n" +
@@ -101,6 +112,9 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
     let build = process.start_program(compiler, arguments)?;
     while let some(line) = process.next_line(build)? { stderr(line); }
     if process.finish(build)? != 0 {
+        if timer {
+            return err("expected kernel(native.Buffer, native.View, native.Buffer, native.Tick) -> native.Alarm");
+        }
         if serial && ata {
             return err("expected kernel(native.Buffer, native.View, native.Buffer, native.IoEvent, native.View, native.Buffer) -> native.IoReply");
         }
@@ -128,9 +142,14 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
 }
 
 fn program(cli.Matches flags, list<path> files) -> result<uefi.Kernel> {
+    let timer = cli.has(flags, "timer");
+    if timer && (cli.has(flags,"serial") || cli.has(flags,"ata")) {
+        return err("--timer requires a dedicated callback without --serial or --ata");
+    }
     if list_len(files) == 1 {
         let ext = fs.extension(files[0]);
         if ext == some(path("a")) || ext == some(path("o")) {
+            if timer { return err("--timer requires RustV source input"); }
             if cli.has(flags, "acpi") { return err("--acpi requires RustV source input"); }
             if cli.has(flags, "serial") { return err("--serial requires RustV source input"); }
             if cli.has(flags, "ata") { return err("--ata requires RustV source input"); }
@@ -141,7 +160,8 @@ fn program(cli.Matches flags, list<path> files) -> result<uefi.Kernel> {
     }
     if cli.has(flags, "entry") { return err("use --entry only with an archive or object"); }
     let driver = option_unwrap_or(cli.get_path(flags, "compiler"), fs.join(fs.application_dir()?, "rustv1"));
-    compile(driver, files, cli.has(flags, "paging"), cli.has(flags, "acpi"), cli.has(flags, "serial"), cli.has(flags, "ata"))
+    compile(driver, files, cli.has(flags, "paging"), timer || cli.has(flags, "acpi"),
+        cli.has(flags, "serial"), cli.has(flags, "ata"), timer)
 }
 
 fn size(cli.Matches flags, text name, int fallback) -> result<int> {
@@ -222,7 +242,7 @@ fn run(cli.Matches flags) -> result<unit> {
             return err("--emit-layout requires one .rvp declaration and a .rv destination");
         }
         for key in ["volume-mib", "disk-id", "partition-id", "compiler", "resource", "file", "checksum",
-            "entry", "workspace", "stack", "map", "acpi", "pci", "paging", "serial", "ata", "emulator"] {
+            "entry", "workspace", "stack", "map", "timer", "acpi", "pci", "paging", "serial", "ata", "emulator"] {
             if cli.has(flags, key) { return err("kernel options cannot be combined with --emit-layout"); }
         }
         distinct(files[0], output)?;
@@ -235,7 +255,7 @@ fn run(cli.Matches flags) -> result<unit> {
         cli.has(flags, "partition-id")) { return err("disk options require .img output"); }
     if kind == "cpio" {
         if !cli.has(flags, "file") { return err("use --file NAME=PATH to build a .cpio archive"); }
-        for name in ["compiler", "entry", "workspace", "stack", "map", "paging", "acpi", "pci", "serial", "ata", "emulator", "input"] {
+        for name in ["compiler", "entry", "workspace", "stack", "map", "paging", "timer", "acpi", "pci", "serial", "ata", "emulator", "input"] {
             if cli.has(flags, name) { return err("kernel inputs and options require .efi or .img output"); }
         }
         let data = resource(flags, output)?;
@@ -253,6 +273,7 @@ fn run(cli.Matches flags) -> result<unit> {
     let payload = resource(flags, output)?;
     let mut kernel = program(flags, files)?;
     if cli.has(flags, "pci") { kernel = uefi.with_pci(kernel); }
+    if cli.has(flags, "timer") { kernel = uefi.with_timer(kernel); }
     if cli.has(flags, "serial") && !cli.has(flags, "ata") { kernel = uefi.with_serial(kernel); }
     if cli.has(flags, "ata") && !cli.has(flags, "serial") { kernel = uefi.with_ata(kernel); }
     let app = uefi.application(kernel, options, payload)?;
@@ -283,6 +304,7 @@ fn main() -> result<int> {
         cli.range(cli.number("workspace", "", "BYTES", "Zeroed work buffer, default 4194304"), 0, 67108864),
         cli.range(cli.number("stack", "", "BYTES", "Kernel stack, default 262144"), 65536, 8388608),
         cli.range(cli.number("map", "", "BYTES", "Memory map capacity, default 262144"), 4096, 4194304),
+        cli.flag("timer", "", "Run a source kernel on ACPI PM timer deadlines after firmware exit"),
         cli.flag("acpi", "", "Capture ACPI hardware tables before entering a source kernel"),
         cli.flag("pci", "", "Read PCI functions from UEFI before leaving boot services"),
         cli.flag("paging", "", "Experimental four-level page tables for source kernels on QEMU"),

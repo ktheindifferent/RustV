@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Three callbacks. The last wait requires multiple internal observations.
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.Tick tick) -> native.Alarm {
+    let some(info) = native.boot_info(boot) else { return native.timer_stop(1); };
+    if !tick.ready || native.capacity(video) != info.framebuffer_size ||
+        native.capacity(work) < 32 || tick.now < tick.deadline || tick.late != tick.now - tick.deadline {
+        return native.timer_stop(2);
+    }
+    let table = native.boot_table(boot,b"FACP",0);
+    let some(source) = native.pm_timer(table) else { return native.timer_stop(3); };
+    let data = native.view(work);
+    if tick.first {
+        if tick.now != 0 || tick.deadline != 0 || native.u64(data,0) != 0 ||
+            source.frequency != 3579545 || native.pci_inventory(boot) == none() {
+            return native.timer_stop(4);
+        }
+        native.put_u64(work,0,1);
+        native.put_u64(work,8,tick.count);
+        return native.wake_at(0);
+    }
+    let phase = native.u64(data,0);
+    if phase == 1 {
+        if tick.now == 0 || tick.deadline != 0 || tick.count == native.u64(data,8) {
+            return native.timer_stop(5);
+        }
+        native.put_u64(work,0,2);
+        native.put_u64(work,16,tick.now);
+        native.put_u64(work,24,tick.count);
+        return native.wake_at(tick.now + 1100000000);
+    }
+    if phase != 2 || tick.deadline != native.u64(data,16) + 1100000000 {
+        return native.timer_stop(6);
+    }
+    // Compare the observed interval with an independent subtraction in
+    // the timer's native units. The starting fraction can add one ns.
+    let cycle = 1 << source.bits;
+    let elapsed = (tick.count + cycle - native.u64(data,24)) % cycle;
+    let nanos = elapsed * 1000000000 / source.frequency;
+    let delta = tick.now - native.u64(data,16);
+    if delta < nanos || delta > nanos + 1 { return native.timer_stop(7); }
+    native.timer_stop(38)
+}

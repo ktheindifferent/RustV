@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Extend a wrapping counter without losing fractional nanoseconds.
+// Sample at least once per half cycle. Longer stalls can alias a full wrap.
+use native;
+
+copy struct Clock(int bits, int frequency, int count, int nanoseconds, private int fraction);
+copy struct Period(int deadline, int missed, private int step);
+copy struct PmTimer(int port, int bits, int frequency, private bool extended);
+copy struct Tick(bool first, bool ready, int now, int deadline, int late, int count, private int sequence);
+copy struct Alarm(private bool stop, private int value);
+
+fn clock_start(int bits, int frequency, int count, int origin) -> option<Clock> {
+    if bits < 2 || bits > 32 || frequency == 0 || frequency > 1000000000 || count >= (1 << bits) {
+        return none();
+    }
+    some(Clock(bits,frequency,count,origin,0))
+}
+
+fn _clock_valid(Clock c) -> bool {
+    c.bits >= 2 && c.bits <= 32 && c.frequency != 0 && c.frequency <= 1000000000 &&
+        c.fraction < c.frequency && c.count < (1 << c.bits)
+}
+
+fn clock_sample(Clock c, int count) -> option<Clock> {
+    if !_clock_valid(c) { return none(); }
+    let cycle = 1 << c.bits;
+    if count >= cycle { return none(); }
+    let distance = (count + cycle - c.count) & (cycle - 1);
+    if distance >= cycle / 2 { return none(); }
+    let scaled = distance * 1000000000 + c.fraction;
+    let elapsed = scaled / c.frequency;
+    if elapsed > ~c.nanoseconds { return none(); }
+    some(Clock(c.bits,c.frequency,count,c.nanoseconds + elapsed,scaled % c.frequency))
+}
+
+// Round up to the first tick at or after an absolute deadline. Far
+// deadlines require another sample before passing the half-cycle mark.
+fn clock_wait(Clock c, int deadline) -> option<int> {
+    if !_clock_valid(c) { return none(); }
+    if deadline <= c.nanoseconds { return some(0); }
+    let limit = (1 << (c.bits - 1)) - 1;
+    let remaining = deadline - c.nanoseconds;
+    if remaining > (limit * 1000000000 + c.fraction) / c.frequency { return some(limit); }
+    some((remaining * c.frequency - c.fraction + 999999999) / 1000000000)
+}
+
+// Keep the phase of the original schedule. Before the first deadline,
+// return it unchanged. At or after it, consume one firing and count skips.
+fn periodic(int deadline, int interval, int now) -> option<Period> {
+    if interval == 0 { return none(); }
+    if deadline > now { return some(Period(deadline,0,interval)); }
+    let delay = now - deadline;
+    let step = interval - delay % interval;
+    if step > ~now { return none(); }
+    some(Period(now+step,delay/interval,interval))
+}
+
+// ACPI FADT. Support only naturally aligned, 32-bit System I/O reads.
+// A populated extended address takes priority over the legacy field.
+fn pm_timer(native.View table) -> option<PmTimer> {
+    let some(h) = acpi_header(table) else { return none(); };
+    if !native.equal(native.slice(table,0,4),b"FACP") || h.length < 116 ||
+        native.u8(table,91) != 4 || (h.length > 208 && h.length < 220) { return none(); }
+    let flags = native.u32(table,112);
+    if (flags & (1 << 20)) != 0 { return none(); }
+    let bits = if (flags & 256) != 0 { 32 } else { 24 };
+    let mut port = native.u32(table,76);
+    let extended = h.length >= 220 && native.u64(table,212) != 0;
+    if extended {
+        let width = native.u8(table,209);
+        let access = native.u8(table,211);
+        if native.u8(table,208) != 1 || (width != 32 && width != bits) ||
+            native.u8(table,210) != 0 || (access != 0 && access != 3) { return none(); }
+        port = native.u64(table,212);
+    }
+    if port == 0 || port > 65532 || port % 4 != 0 { return none(); }
+    some(PmTimer(port,bits,3579545,extended))
+}
+
+fn wake_at(int deadline) -> Alarm { Alarm(false,deadline) }
+fn timer_stop(int status) -> Alarm { Alarm(true,status) }
+
+// The timer trampoline owns these 64 bytes across calls. No caller
+// pointers are retained. A sequence and pending bit reject stale replies.
+// Layout: magic, width, sample, ns, fraction, deadline, sequence, pending.
+fn timer_open(native.Buffer state, native.View table) -> option<int> {
+    let some(source) = pm_timer(table) else { return none(); };
+    if native.capacity(state) < 64 { return none(); }
+    native.fill_u8(state,0,64,0);
+    native.put_u64(state,8,source.bits);
+    native.copy(state,0,b"RVTIME01",0,8);
+    some((1 << 32) | (source.bits << 16) | source.port)
+}
+
+fn _timer_clock(native.View state) -> option<Clock> {
+    if native.length(state) < 64 || !native.equal(native.slice(state,0,8),b"RVTIME01") { return none(); }
+    let bits = native.u64(state,8);
+    if bits != 24 && bits != 32 { return none(); }
+    let c = Clock(bits,3579545,native.u64(state,16),native.u64(state,24),native.u64(state,32));
+    if !_clock_valid(c) { return none(); }
+    some(c)
+}
+
+fn timer_sample(native.Buffer state, int count) -> option<Tick> {
+    let data = native.view(state);
+    let some(c) = _timer_clock(data) else { return none(); };
+    let deadline = native.u64(data,40);
+    let seq = native.u64(data,48);
+    if seq == ~0 || native.u64(data,56) != 0 { return none(); }
+    let some(next) = (if seq == 0 { clock_start(c.bits,c.frequency,count,0) }
+        else { clock_sample(c,count) }) else { return none(); };
+    let now = next.nanoseconds;
+    native.put_u64(state,16,count);
+    native.put_u64(state,24,now);
+    native.put_u64(state,32,next.fraction);
+    native.put_u64(state,48,seq+1);
+    native.put_u64(state,56,1);
+    let late = if now >= deadline { now - deadline } else { 0 };
+    some(Tick(seq == 0,now >= deadline,now,deadline,late,count,seq+1))
+}
+
+fn timer_control(native.Buffer state, Tick event, Alarm reply) -> option<int> {
+    let data = native.view(state);
+    let some(c) = _timer_clock(data) else { return none(); };
+    if native.u64(data,56) != 1 || event.sequence != native.u64(data,48) ||
+        event.count != c.count || event.now != c.nanoseconds || event.deadline != native.u64(data,40) {
+        return none();
+    }
+    if reply.stop {
+        if reply.value > 127 { return none(); }
+        native.fill_u8(state,0,64,0);
+        return some(reply.value);
+    }
+    let some(distance) = clock_wait(c,reply.value) else { return none(); };
+    // Split long waits into half-second polls. Require a changing
+    // counter even for an immediately runnable job.
+    let delay = if distance > 1789772 { 1789772 } else if distance == 0 { 1 } else { distance };
+    native.put_u64(state,40,reply.value);
+    native.put_u64(state,56,0);
+    some((2 << 32) | delay)
+}

@@ -180,6 +180,23 @@ fn serial_monitor(net.Connection tty) -> result<unit> {
     ok(())
 }
 
+fn timer_checks(path sdk, path esp, path target, path log) -> result<unit> {
+    let timer = path("--timer");
+    let stack = path("--stack");
+    let small = path("65536");
+    let out = path("-o");
+    let probe = path("tests/native_timer.rv");
+    if command(sdk,[probe,timer,path("--pci"),path("--paging"),path("--emulator"),stack,small,out,target])? != 0 {
+        return err("timer callback compilation failed");
+    }
+    boot(esp,log,false,38,"EAPKT")?;
+    let demo = path("examples/os/cadence.rv");
+    if command(sdk,[demo,timer,path("--emulator"),stack,small,path("--workspace"),path("4096"),out,target])? != 0 {
+        return err("periodic work compilation failed");
+    }
+    boot(esp,log,true,0,"EAKT")
+}
+
 fn serial_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
     let options = [path("tests/native_serial.rv"),path("--serial"),path("--emulator"),
         path("--paging"),path("--pci"),path("--acpi"),path("--stack"),path("65536"),path("-o"),target];
@@ -808,6 +825,7 @@ fn main() -> result<unit> {
     packed_files(sdk, root.path, esp, target, log)?;
     nested_files(sdk, root.path, esp, target, log)?;
     boot_filesystem(sdk, root.path, esp, target, log)?;
+    timer_checks(sdk,esp,target,log)?;
     serial_checks(sdk,root.path,esp,target,log)?;
     ata_checks(sdk,root.path,esp,target,log)?;
     partition_checks(sdk,root.path,esp,target,log)?;

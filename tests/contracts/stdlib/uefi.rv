@@ -260,6 +260,21 @@ fn test_uefi_generated_table_entry() -> result<unit> {
             "serial override of paired kernel");
         test.expect(is_err(uefi.application(uefi.with_ata(combined),config,resource)),
             "ATA override of paired kernel");
+        // PM timer polling shares the first page with the inactive
+        // device callbacks. Only ACPI-enabled entries can select it.
+        let clock = uefi.with_timer(kernel);
+        test.equal(uefi.with_timer(clock),clock);
+        let timed = uefi.application(clock,config,resource)?;
+        let timed_pe = pe.parse(timed)?;
+        test.equal(pe.header(timed_pe).image_size,pe.header(exe).image_size);
+        test.equal(buf.len(timed),buf.len(file));
+        test.equal(timed[code_offset..],file[code_offset..]);
+        test.expect(is_some(buf.find(timed,hex"ed4421f889c129d94421f9")), "timer distance");
+        test.expect(is_some(buf.find(timed,hex"f390ffce")), "bounded wait");
+        test.expect(is_err(uefi.application(uefi.with_timer(base),config,resource)), "timer without ACPI");
+        for other in [terminal,storage,combined] {
+            test.expect(is_err(uefi.application(uefi.with_timer(other),config,resource)), "timer conflict");
+        }
         for conflict in ["main","collect","same","missing"] {
             test.expect(is_err(uefi.link_io(obj,"main","collect",conflict)),"bad paired setup");
         }
