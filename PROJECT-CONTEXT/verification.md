@@ -566,6 +566,12 @@ isolated impulses, then predicts the generated mix. Keep the separate
 PCM rotation and half-gain checks for exact sample values. The opposite
 host byte order and internal sample failures after format validation
 are unobserved in local coverage.
+Run `python3 tools/contracts.py kernel.masks kernel.formats kernel.frames --stage 2 --seed 7844581 --cases 1024`.
+`tests/contracts/kernel/masks.rv` models packed pixel words from the
+channel names. Use a different draw for unpacking so inverse mistakes
+cannot cancel. `rgb24`, `bgr24` and the four 32-bit aliases describe
+memory order. The big-endian cases in `sdl_pixel_masks` and
+`sdl_rgb_format` need a big-endian host for coverage.
 Run `python3 tools/contracts.py kernel --stage 2 --cases 256` after ABI
 changes. `make check-contracts CONTRACT_FLAGS=--require-all` also fails on
 helpers, compiler lines or branch outcomes missed by input trials. Keep the native

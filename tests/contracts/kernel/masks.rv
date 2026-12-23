@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+// Follow the channel letters and their widths in the public name.
+// For example the third field of bgra5551 is five bits of red with
+// one bit below it. The *24 names describe byte order in memory.
+fn check_pixel_word(native.View name, int id, int color, int raw, native.Buffer dst) -> bool {
+    let mut letters = 0;
+    while letters < native.length(name) && native.u8(name,letters) >= 97 { letters += 1; }
+    let mut digit = letters;
+    let mut remaining = (id & 255) * 8;
+    let bpp = if remaining == 16 { (id >> 8) & 255 } else { remaining };
+    let mut masks = array[0;4];
+    let mut bits = array[0;4];
+    let mut shifts = array[0;4];
+    let mut packed = 0;
+    let mut unpacked = 255;
+    for i in 0..letters {
+        let index = if (id & 255) == 3 && native.little_endian() { 2-i } else { i };
+        let lane = match native.u8(name,index) {
+            114 { 0 } 103 { 1 } 98 { 2 } 97 { 3 } _ { 4 }
+        };
+        let mut width = 8;
+        if (id & 255) != 3 {
+            width = native.u8(name,digit)-48;
+            digit += 1;
+            if width == 1 && digit < native.length(name) && native.u8(name,digit) == 48 {
+                width = 10;
+                digit += 1;
+            }
+        }
+        if width == 0 || width > remaining || width > 10 { return false; }
+        remaining -= width;
+        if lane == 4 { continue; }
+        let full = (1 << width) - 1;
+        bits[lane] = width;
+        shifts[lane] = remaining;
+        masks[lane] = full << remaining;
+        let byte_at = 8*(3-lane);
+        let byte = (color >> byte_at) & 255;
+        let code = if width == 10 { byte*4 + (byte+42)/85 } else { byte >> (8-width) };
+        packed = packed | (code << remaining);
+        // Expand the most significant bits of an independent input
+        // word, repeating a short field until it fills one byte.
+        let mut expanded = 0;
+        for bit in 0..8 {
+            let at = remaining + width - 1 - (bit%width);
+            expanded = (expanded << 1) | ((raw >> at) & 1);
+        }
+        if lane == 3 { unpacked -= 255; }
+        unpacked = unpacked | (expanded << byte_at);
+    }
+    let info = sdl_pixel_masks(id);
+    if remaining != 0 || !info.valid || info.bpp != bpp ||
+        info.red != masks[0] || info.green != masks[1] || info.blue != masks[2] || info.alpha != masks[3] ||
+        sdl_format_for_masks(bpp,masks[0],masks[1],masks[2],masks[3]) != id ||
+        !sdl_init_format(dst,id,info) { return false; }
+    let details = native.view(dst);
+    if native.u32(details,0) != id || native.u8(details,4) != bpp ||
+        native.u8(details,5) != (id & 255) || native.u16(details,6) != 0 { return false; }
+    for lane in 0..4 {
+        if native.u32(details,8+4*lane) != masks[lane] || native.u8(details,24+lane) != bits[lane] ||
+            native.u8(details,28+lane) != shifts[lane] { return false; }
+    }
+    return sdl_pack(details,color,true) == packed &&
+        sdl_pack(details,color,false) == (packed | masks[3]) && sdl_unpack(details,raw) == unpacked;
+}
+
+export fn test_kernel_pixel_words(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let names = array[
+        b"rgb332",b"xrgb4444",b"xbgr4444",b"xrgb1555",b"xbgr1555",
+        b"argb4444",b"rgba4444",b"abgr4444",b"bgra4444",
+        b"argb1555",b"rgba5551",b"abgr1555",b"bgra5551",
+        b"rgb565",b"bgr565",b"rgb24",b"bgr24",
+        b"xrgb8888",b"rgbx8888",b"xbgr8888",b"bgrx8888",
+        b"argb8888",b"rgba8888",b"abgr8888",b"bgra8888",
+        b"xrgb2101010",b"xbgr2101010",b"argb2101010",b"abgr2101010"
+    ];
+    let ids = array[
+        0x14110801,0x15120c02,0x15520c02,0x15130f02,0x15530f02,
+        0x15321002,0x15421002,0x15721002,0x15821002,
+        0x15331002,0x15441002,0x15731002,0x15841002,
+        0x15151002,0x15551002,0x17101803,0x17401803,
+        0x16161804,0x16261804,0x16561804,0x16661804,
+        0x16362004,0x16462004,0x16762004,0x16862004,
+        0x16172004,0x16572004,0x16372004,0x16772004
+    ];
+    let off = 1+n%16;
+    let dst = native.region(out,off,32);
+    let short = native.region(out,off,_draw(n,0)%32);
+    for i in 0..29 {
+        let name = names[i];
+        let id = ids[i];
+        native.fill_u8(dst,0,32,0xa5);
+        if sdl_rgb_format(name) != id || sdl_init_format(short,id,sdl_pixel_masks(id)) || !guard(dst,0) ||
+            !check_pixel_word(name,id,n & 0xffffffff,_draw(n,i+1),dst) ||
+            !guard(native.region(out,0,off),0) || !guard(native.region(out,off+32,32),0) {
+            return violation(report,name);
+        }
+    }
+    let words = 1 + n%64;
+    let left = native.region(work,0,4*words);
+    let right = native.region(work,256,4*words);
+    let at = _draw(n,30)%(4*words);
+    for i in 0..words { native.put_u32(left,4*i,_draw(n,31+i)); }
+    native.copy(right,0,native.view(left),0,4*words);
+    if !sdl_same_palette(native.view(left),native.view(right)) { return violation(report,b"identical palettes"); }
+    native.put_u8(right,at,native.u8(native.view(right),at) ^ (1 << (n%8)));
+    if sdl_same_palette(native.view(left),native.view(right)) || !guard(work,256+4*words) {
+        return violation(report,b"changed palette byte");
+    }
+    return 0;
+}
+
+export fn test_kernel_format_aliases(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let noisy = native.region(work,0,6);
+    native.copy(noisy,0,b"rgb24",0,5);
+    native.put_u8(noisy,5,n & 255);
+    if sdl_rgb_format(native.view(noisy)) != 0 || sdl_rgb_format(native.slice(native.view(noisy),0,4)) != 0 {
+        return violation(report,b"bounded format name");
+    }
+    let names = array[b"rgba32",b"argb32",b"bgra32",b"abgr32"];
+    let rgba = n & 0xffffffff;
+    let shifts = array[24,16,8,0];
+    let orders = array[2,3,5,6];
+    for i in 0..4 {
+        let format = sdl_rgb_format(names[i]);
+        let order = orders[i];
+        let array_id = 0x17002004 | (order << 20);
+        for id in array[format,array_id] {
+            let details = pixel_format(work,0,id);
+            if native.length(details) != 32 || !native.put_u32(out,0,sdl_pack(details,rgba,true)) {
+                return violation(report,b"array format layout");
+            }
+            for at in 0..4 {
+                let lane = match native.u8(names[i],at) {
+                    114 { 0 } 103 { 1 } 98 { 2 } _ { 3 }
+                };
+                if native.u8(native.view(out),at) != ((rgba >> shifts[lane]) & 255) {
+                    return violation(report,names[i]);
+                }
+            }
+            let alpha = sdl_alpha8888(details);
+            let first = i%2 != 0;
+            let shift = if first == native.little_endian() { 0 } else { 24 };
+            if alpha.shift != shift || alpha.mask != 255 << shift { return violation(report,b"alpha byte"); }
+        }
+        // An absent alpha channel can occupy any unused byte.
+        let spare = 8*i;
+        let rest = 0xffffffff ^ (255 << spare);
+        if !sdl_init_format(work,0,SdlMasks(32,rest,0,0,0,true)) { return violation(report,b"implicit alpha"); }
+        let a = sdl_alpha8888(native.view(work));
+        if a.shift != spare || a.mask != 255 << spare { return violation(report,b"alpha complement"); }
+    }
+    let wide = array[
+        b"rgb48",b"bgr48",b"rgba64",b"argb64",b"bgra64",b"abgr64",
+        b"rgb48_float",b"bgr48_float",b"rgba64_float",b"argb64_float",b"bgra64_float",b"abgr64_float",
+        b"rgb96_float",b"bgr96_float",b"rgba128_float",b"argb128_float",b"bgra128_float",b"abgr128_float"
+    ];
+    let wide_orders = array[1,4,2,3,5,6];
+    for i in 0..18 {
+        let step = if i < 12 { 2 } else { 4 };
+        let bytes = step * (if i%6 < 2 { 3 } else { 4 });
+        let order = wide_orders[i%6];
+        let storage = if i < 6 { 8 } else if i < 12 { 10 } else { 11 };
+        let id = 0x10000000 | (storage << 24) | (order << 20) | (bytes << 11) | bytes;
+        let fields = sdl_pixel_masks(id);
+        let space = if i < 6 { 0x120005a0 } else { 0x12000500 };
+        if sdl_rgb_format(wide[i]) != id || sdl_colorspace(id) != space ||
+            !fields.valid || fields.bpp != 8*bytes || (fields.red|fields.green|fields.blue|fields.alpha) != 0 {
+            return violation(report,wide[i]);
+        }
+    }
+    for id in array[0x32595559,0x59565955,0x55595659,0x30313050,0x47504a4d] {
+        let header = sdl_pixel_masks(id);
+        let p010 = id == 0x30313050;
+        let mjpeg = id == 0x47504a4d;
+        let space = if p010 { 0x12002600 } else if mjpeg { 0x120005a0 } else { 0x211018c6 };
+        if !header.valid || header.bpp != (if p010 || mjpeg { 0 } else { 32 }) ||
+            sdl_colorspace(id) != space { return violation(report,b"four-character codes"); }
+    }
+    if sdl_colorspace(0x16372004) != 0x12002600 || !guard(out,4) || !guard(work,32) {
+        return violation(report,b"HDR space or layout guard");
+    }
+    return 0;
+}
+
+export fn test_kernel_mask_limits(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    // Legacy indexed, missing-mask and RGB555 / RGB565 aliases.
+    let depths = array[1,2,4,8,12,15,16,32];
+    let defaults = array[0x11200100,0x1c200200,0x12200400,0x13000801,
+                         0x15120c02,0x15130f02,0x15151002,0x16161804];
+    for i in 0..8 {
+        if sdl_format_for_masks(depths[i],0,0,0,0) != defaults[i] { return violation(report,b"default format"); }
+    }
+    if sdl_format_for_masks(16,63,0x7c0,0xf800,0) != 0x15151002 ||
+        sdl_format_for_masks(30,0x3ff,0xffc00,0x3ff00000,0) != 0x16572004 ||
+        sdl_format_for_masks(30,0x3ff00000,0xffc00,0x3ff,0) != 0x16172004 ||
+        sdl_format_for_masks(30,0x3ff,0xffc00,0x3ff00000,0xc0000000) != 0 {
+        return violation(report,b"legacy masks and 30-bit alpha");
+    }
+    // Break one valid lane without selecting a different layout.
+    let damaged = (n & 0xffffffff) | (1 << 32);
+    for id in array[0x15120c02,0x15130f02,0x15321002,0x15421002,0x15441002,0x15151002,
+                    0x17101803,0x16362004,0x16462004,0x16372004] {
+        let masks = sdl_pixel_masks(id);
+        if sdl_format_for_masks(masks.bpp,damaged,masks.green,masks.blue,masks.alpha) != 0 ||
+            sdl_format_for_masks(masks.bpp,damaged,damaged,damaged,damaged) != 0 {
+            return violation(report,b"out-of-range channel mask");
+        }
+    }
+    for id in array[0x17002004,0x17201803,0x17201002,0x15051002,0x15101002,0x16ff2004] {
+        let invalid = sdl_pixel_masks(id);
+        if invalid.valid || sdl_init_format(out,id,invalid) || !guard(out,0) {
+            return violation(report,b"invalid channel order, size or packing");
+        }
+    }
+    let special = sdl_pixel_masks(0x16482004);
+    if !special.valid || special.red != 0xffc00000 || special.green != 0x3ff000 ||
+        special.blue != 0xffc || special.alpha != 3 { return violation(report,b"1010102 lanes"); }
+    // A custom seven-bit red field repeats its high bit into bit 0.
+    let red = n & 127;
+    if !sdl_init_format(work,0,SdlMasks(8,127,0,0,0,true)) ||
+        sdl_unpack(native.view(work),red) != (((2*red+red/64) << 24) | 0xffffff) ||
+        sdl_pack(native.view(work),red << 25,true) != red {
+        return violation(report,b"seven-bit channel expansion");
+    }
+    let details = pixel_format(work,0,0x16462004);
+    let lane = n%4;
+    native.put_u8(work,28+lane,32+_draw(n,0)%224);
+    let keep = 0xffffffff ^ (255 << (8*(3-lane)));
+    if sdl_pack(details,0xffffffff,true) != keep || sdl_unpack(details,0xffffffff) != keep {
+        return violation(report,b"invalid channel shift");
+    }
+    native.put_u8(work,28+lane,8*(3-lane));
+    native.put_u8(work,24+lane,if n%2 == 0 { 9 } else { 11+_draw(n,1)%245 });
+    if sdl_pack(details,0xffffffff,true) != keep || sdl_unpack(details,0xffffffff) != keep ||
+        !guard(work,32) { return violation(report,b"unsupported channel width"); }
+    return 0;
+}

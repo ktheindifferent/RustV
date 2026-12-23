@@ -426,6 +426,14 @@ Separate checks cover exact output lengths, invalid maps, silent speakers
 and a scratch buffer one byte too short. Run
 `python3 tools/contracts.py kernel.channels kernel.samples --stage 2 --seed 317582 --cases 1024`.
 
+The [pixel format tests](../tests/contracts/kernel/masks.rv) use the
+letters and widths in each of 29 names to calculate its channel masks.
+For example, the red field in `bgra5551` has five bits starting above
+the alpha bit. Independent pixel and color inputs check expansion and
+packing separately. Other cases cover byte-order aliases, float arrays,
+palette changes, invalid widths, short buffers and unaligned writes.
+Run `python3 tools/contracts.py kernel.masks kernel.formats kernel.frames --stage 2 --seed 7844581 --cases 1024`.
+
 The [serial editor model](../tests/contracts/kernel/serial_editor.rv)
 keeps one stack of characters on each side of the cursor. Each input
 selects 48 edits, including Unicode insertion, movement and deletion.
