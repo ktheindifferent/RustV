@@ -109,6 +109,21 @@ fn test_sensors_one_wire() -> result<unit> {
         test.equal(probe.high, 75f64);
         test.equal(probe.celsius, math.real(ticks) / 16f64 - 55f64);
         test.equal(s.ds18b20_wait(bits)?, 750000 / step);
+        let invalid_bits = [0,8,13,MAX_INT][n%4];
+        test.expect(is_err(s.ds18b20_wait(invalid_bits)),"invalid temperature resolution");
+        // Recompute the CRC so a configuration or range error cannot
+        // be masked by the checksum guard. Undefined bits are ignored.
+        let reserved = [1,2,4,8,16,128][draw(n,5)%6];
+        let broken = buf.join([sample[..4],encoding.uint_le(config^reserved,1)?,sample[5..8]],b"");
+        test.equal(s.ds18b20(sensor_wire(broken)?),err("invalid DS18B20 configuration"));
+        for (word,expected) in [(65536-880+step-1,-55f64),(2000+step-1,125f64)] {
+            let edge = sensor_wire(buf.concat(encoding.uint_le(word,2)?,sample[2..8]))?;
+            test.equal(s.ds18b20(edge)?.celsius,expected);
+        }
+        for word in [65536-881,2000+step] {
+            let edge = sensor_wire(buf.concat(encoding.uint_le(word,2)?,sample[2..8]))?;
+            test.equal(s.ds18b20(edge),err("temperature outside DS18B20 range"));
+        }
         test.expect(is_err(s.ds18b20(sensor_flip(sample, n % 72)?)), "scratchpad CRC");
         test.expect(is_err(s.ds18b20(sample[0..(n % 9)])), "short scratchpad");
         ok(())
@@ -158,30 +173,49 @@ fn test_sensors_compensation() -> result<unit> {
     trials(|n| {
         let bmp = s.bmp280_calibration(bank_bytes)?;
         let raw = 400000 + draw(n, 1) % 200000;
-        let packet = buf.concat(encoding.uint_be(16 * raw + n % 16, 3)?, hex"7eed0f");
+        // 0x80000 is the skipped channel marker. Either endpoint of
+        // the generated pair can land on it. Check the marker and
+        // compare the nearest actual readings on both sides.
+        let low = if raw == 0x80000 { raw-1 } else { raw };
+        let high = if raw == 0x7ffff { raw+2 } else { raw+1 };
+        let missing = buf.concat(encoding.uint_be(0x800000 + n % 16, 3)?, hex"7eed00");
+        let skipped = s.compensate(bmp, missing)?;
+        test.equal(skipped.pascals,none());
+        let packet = buf.concat(encoding.uint_be(16 * low + n % 16, 3)?, hex"7eed0f");
         let sample = s.compensate(bmp, packet)?;
         let pressure = option_ok_or(sample.pascals, "pressure absent")?;
         // More pressure ADC counts mean lower pressure for this calibration.
-        let next = buf.concat(encoding.uint_be(16 * (raw + 1), 3)?, hex"7eed00");
+        let next = buf.concat(encoding.uint_be(16 * high, 3)?, hex"7eed00");
         let less = option_ok_or(s.compensate(bmp, next)?.pascals, "next pressure absent")?;
         test.expect(pressure > less && pressure - less < 1f64, "pressure curve");
+        test.equal(sample.celsius, skipped.celsius);
         test.equal(sample.celsius, s.compensate(bmp, burst)?.celsius);
 
         // With all nonlinear terms zero the result has a closed form.
         // Select H4 and H5 independently across zero and pack their nibbles.
-        let a = draw(n, 2) % 257;
-        let b = draw(n, 3) % 257;
-        let h4 = (4096 + a - 128) & 4095;
-        let h5 = (4096 + b - 128) & 4095;
+        let bias = if n & 1 == 0 { 128 } else { 2048 };
+        let span = if bias == 128 { 257 } else { 4096 };
+        let a = draw(n, 2) % span;
+        let b = draw(n, 3) % span;
+        let h4 = (4096 + a - bias) & 4095;
+        let h5 = (4096 + b - bias) & 4095;
         let middle = (h4 & 15) | ((h5 & 15) << 4);
         let packed = option_ok_or(buf.from_octets([128, 0, 0, h4 >> 4, middle, h5 >> 4, 0]), "packing")?;
         let climate = s.bme280_calibration(buf.concat(bank_bytes, hex"0000"), packed)?;
-        let adc = draw(n, 4) % 32000;
-        let data = buf.concat(burst, encoding.uint_be(adc, 2)?);
-        let rh = option_ok_or(s.compensate(climate, data)?.humidity, "missing humidity")?;
-        let base = math.real(adc) - 64f64 * (math.real(a) - 128f64);
-        let expected = (base - (math.real(b) - 128f64) * 51622f64 / 16384f64) / 512f64;
-        test.expect(math.abs64(rh - math.max64(expected, 0f64)) < 1e-10f64, "signed humidity coefficients");
+        for adc in [draw(n, 4) % 65536, 0x7fff, 0x8000, 0x8001] {
+            let data = buf.concat(burst, encoding.uint_be(adc, 2)?);
+            let measured = s.compensate(climate, data)?;
+            if adc == 0x8000 {
+                test.equal(measured.humidity,none());
+                test.expect(is_some(measured.pascals), "missing humidity changed pressure");
+                continue;
+            }
+            let rh = option_ok_or(measured.humidity, "missing humidity")?;
+            let base = math.real(adc) - 64f64 * (math.real(a) - math.real(bias));
+            let expected = (base - (math.real(b) - math.real(bias)) * 51622f64 / 16384f64) / 512f64;
+            test.close64(rh,math.min64(100f64,math.max64(expected,0f64)),1e-10f64);
+            test.expect(rh >= 0f64 && rh <= 100f64,"humidity outside percent range");
+        }
         ok(())
     })
 }
@@ -198,6 +232,11 @@ fn test_sensors_forced_measurement() -> result<unit> {
         let ti = 1 + n % 5;
         let pi = draw(n, 1) % 6;
         let hi = draw(n, 2) % 6;
+        let invalid = [3,5,7,9,15,17,MAX_INT][draw(n,3)%7];
+        test.expect(is_err(s.bmp280_request(invalid,rates[pi])),"invalid temperature factor");
+        test.expect(is_err(s.bme280_request(rates[ti],invalid,rates[hi])),"invalid pressure factor");
+        test.expect(is_err(s.bme280_request(rates[ti],rates[pi],invalid)),"invalid humidity factor");
+        test.expect(is_err(s.bme280_request(0,rates[pi],rates[hi])),"missing temperature factor");
         let a = s.bmp280_request(rates[ti], rates[pi])?;
         let b = s.bme280_request(rates[ti], rates[pi], rates[hi])?;
         let trigger = encoding.uint_be(0xf401 | (ti << 5) | (pi << 2), 2)?;
@@ -208,6 +247,69 @@ fn test_sensors_forced_measurement() -> result<unit> {
         test.equal(a.wait_us, 1250 + 2300 * rates[ti] + costs[pi]);
         test.equal(b.wait_us, a.wait_us + costs[hi]);
         test.expect(a.select == hex"f7" && b.select == hex"f7" && a.size == 6 && b.size == 8, "read range");
+        ok(())
+    })
+}
+
+// Use a linear calibration with T1 = T2 = 16384 and P1 = 32768.
+// All remaining coefficients are zero. This keeps the expected values
+// independent of the compensation polynomials and their intermediate state.
+fn test_sensors_raw_channel_limits() -> result<unit> {
+    let trim = s.bmp280_calibration(hex"004000400000008000000000000000000000000000000000")?;
+    trials(|n| {
+        let edges = [0,1,0x7ffff,0x80000,0x80001,0xffffe,0xfffff];
+        let raw = draw(n,0)%1048576;
+        let other = draw(n,1)%1048576;
+        for value in [raw,edges[n%7],0x7ffff,0x80000,0x80001] {
+            for (pressure,temperature) in [(value,other),(other,value)] {
+                let p = encoding.uint_be(16*pressure+n%16,3)?;
+                let t = encoding.uint_be(16*temperature+5,3)?;
+                let reading = s.compensate(trim,buf.concat(p,t));
+                if temperature == 0x80000 {
+                    test.equal(reading,err("missing temperature for compensation"));
+                    continue;
+                }
+                let sample = reading?;
+                test.equal(sample.celsius,(math.real(temperature)-262144f64)/5120f64);
+                test.equal(sample.humidity,none());
+                if pressure == 0x80000 { test.equal(sample.pascals,none()); }
+                else {
+                    let expected = math.real(1048576-pressure)*6250f64/32768f64;
+                    test.equal(sample.pascals,some(expected));
+                }
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_sensors_calibration_limits() -> result<unit> {
+    let bank = hex"706b436718fc7d8e43d6d00b270b8c00f9ff8c3cf8c67017004b";
+    let humidity = hex"6a01001425031e";
+    let burst = hex"655ac07eed007530";
+    trials(|n| {
+        let missing = [hex"00",hex"ff"][n%2];
+        let erased = buf.join([for _ in 0..26 { missing }],b"");
+        let trim = s.bme280_calibration(bank,humidity)?;
+        test.expect(is_err(s.bme280_calibration(bank[..(n%26)],humidity)),"short pressure bank");
+        test.expect(is_err(s.bme280_calibration(bank,humidity[..(n%7)])),"short humidity bank");
+        test.expect(is_err(s.bme280_calibration(bank,erased[..7])),"erased humidity bank");
+        test.expect(is_err(s.bmp280_calibration(bank[..(n%24)])),"short BMP bank");
+        test.expect(is_err(s.bmp280_calibration(erased[..24])),"erased BMP bank");
+        let no_scale = buf.join([bank[..6],hex"0000",bank[8..]],b"");
+        test.equal(s.bme280_calibration(no_scale,humidity),err("missing pressure calibration"));
+        test.expect(is_err(s.compensate(trim,burst[..(n%8)])),"truncated burst");
+        test.expect(is_err(s.compensate(trim,buf.concat(burst,missing))),"long burst");
+        test.equal(s.compensate(trim,erased[..8]),err("empty measurement registers"));
+
+        // A high T2 and negative P2 make the pressure divisor negative
+        // near the top of the temperature ADC range. A separate bank
+        // with only P1 and P4 set produces negative pressure instead.
+        let bad_scale = s.bmp280_calibration(hex"0000ff7f0000008000800000000000000000000000000000")?;
+        let bad_value = s.bmp280_calibration(hex"000000000000008000000000ff7f00000000000000000000")?;
+        let hot = encoding.uint_be(16*(0xf0000+n%65536),3)?;
+        test.equal(s.compensate(bad_scale,buf.concat(burst[..3],hot)),err("invalid pressure scale"));
+        test.equal(s.compensate(bad_value,buf.concat(hot,burst[3..6])),err("invalid compensated pressure"));
         ok(())
     })
 }

@@ -285,6 +285,13 @@ the next rejected level and a split between surrogate escapes. List extra
 module suites explicitly in `EXTRA_MODULE_SUITES` in `tools/contracts.py`
 so utilities imported for test inputs do not inflate direct-call coverage.
 
+Run `python3 tools/contracts.py stdlib.sensors --stage 2 --replay 8082603314235940354`
+for a pressure pair starting at 0x7ffff and replay 91591 for 0x80000.
+The latter raw count marks a skipped channel. Compare the nearest
+actual readings on each side and check the missing value separately.
+Keep the independent linear calibration and recompute the scratchpad
+CRC before testing a bad DS18B20 configuration or temperature.
+
 Run `python3 tools/contracts.py stdlib.mqtt stdlib.mqtt_session --stage 2 --seed 231772 --cases 512 --sdk-coverage`.
 Map the extra suite to `mqtt` in `tools/contracts.py`. Prepare full
 queues before the trials. Reuse the immutable client in each trial,

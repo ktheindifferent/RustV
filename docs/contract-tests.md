@@ -158,6 +158,13 @@ RustV files, the Unicode tables, the RustV tests and `tests/contracts/kernel_hos
 includes uncommitted edits. It does not identify the compiler binary,
 generated SDK, Rust host code outside the test adapter or build flags.
 
+Run `python3 tools/contracts.py stdlib.sensors --stage 2 --seed 18446744073709551615 --cases 4096`
+to check [sensor readings](../tests/contracts/stdlib/sensors.rv) without
+hardware. A linear calibration gives exact reference values across the
+20-bit input range. The tests check skipped pressure and humidity
+readings, required temperature data, invalid calibration coefficients
+and the nearest temperature steps inside and outside the DS18B20 range.
+
 Run `python3 tools/contracts.py stdlib.mqtt stdlib.mqtt_session --stage 2 --seed 231772 --cases 512`
 to exercise [MQTT sessions](../tests/contracts/stdlib/mqtt_session.rv)
 without a network. The tests supply broker replies and timestamps,
