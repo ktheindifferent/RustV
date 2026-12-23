@@ -48,6 +48,12 @@ def render(api):
         parameters["csv", name] = "T:csv"
     for name in ("read_record", "write_record"):
         parameters["csv", name] = "T:csv+send"
+    # Snapshot values cross a worker boundary in both directions. Decode
+    # adapters on the caller thread only need the JSON representation.
+    for name in ("decode", "decode_at", "decode_bytes", "from_value"):
+        parameters["json", name] = "T:json"
+    for name in ("read_zstd", "store_zstd"):
+        parameters["json", name] = "T:json+send"
     parameters["core", "sorted_by"] = parameters["core", "sort_keys"]
     parameters["core", "sorted_with"] = parameters["core", "sort_with"]
     for module, path in rustv_sources():

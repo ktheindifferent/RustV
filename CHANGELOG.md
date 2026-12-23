@@ -229,6 +229,7 @@
 
 ### Fixed
 
+- [Explicit type arguments](docs/language.md#explicit-type-arguments) now work for `json.read_zstd`, `json.store_zstd` and stored JSON decoders. Generic wrappers that read or write a snapshot need `T: json + send` to move values between threads.
 - The [FAT reader](docs/api/fat.md#fatlist_dir) preserves a final code page 437 nonbreaking space in a short name, extension or boot label. Previously it could treat two different files as an ambiguous name. Trailing control bytes in short names now produce an error.
 - [CSV writers](docs/api/csv.md#csvencode_rows) preserve literal escape bytes inside quoted fields, including a final escape before the closing quote. This prevents a reader from dropping bytes or merging fields and records. [Record tests](docs/contract-tests.md#check-csv-records) check all four quoting modes, integer limits, aliases, malformed text and output block boundaries.
 - The API catalog and generated tests distinguish `json.keys` and `storage.keys` when both compile into the same module. Each operation now reports its own RustV source and test coverage.

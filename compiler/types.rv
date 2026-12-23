@@ -27,6 +27,27 @@ fn expected_type_token(list<text> tokens, int pos, text expected) -> ParsedType 
     return ParsedType("", pos + 1, text_join(["expected ", expected, ", got ", word], ""));
 }
 
+// An empty module denotes an option or result constructor. Results
+// allow the caller to omit the default error type. Standard functions
+// take their arity from the resolved declaration, including aliases.
+fn type_argument_issue(text owner, text name, int expected, int actual) -> text {
+    if expected == actual { return ""; }
+    if owner == "" {
+        if name == "ok" || name == "err" {
+            if actual == 2 { return ""; }
+            return name + " expects 1 or 2 type arguments, got " + int_text(actual);
+        }
+        return name + " expects 1 type argument, got " + int_text(actual);
+    }
+    let mut label = owner + "." + name;
+    if owner == "csv" { label = "typed CSV"; }
+    if (owner == "json" && (name == "decode" || name == "decode_at" || name == "decode_bytes"
+        || name == "from_value" || name == "decode_lines" || name == "next_record"))
+        || (owner == "http" && name == "read_json") { label = "JSON decoding"; }
+    let suffix = if expected == 1 { "" } else { "s" };
+    return label + " expects " + int_text(expected) + " type argument" + suffix + ", got " + int_text(actual);
+}
+
 fn builtin_type(text name) -> text {
     if name == "Self" { return "Self"; }
     if name == "unit" { return "()"; }

@@ -318,6 +318,24 @@ fn collection(words: &[String], bound: bool) -> bool {
     false
 }
 
+// Seed counterpart of type_argument_issue in compiler/types.rv.
+pub(super) fn rv_type_argument_issue(module: String, name: String, expected: u64, actual: u64) -> String {
+    if expected == actual { return String::new(); }
+    let label = match (module.as_str(), name.as_str()) {
+        ("", "ok" | "err") => {
+            if actual == 2 { return String::new(); }
+            return format!("{name} expects 1 or 2 type arguments, got {actual}");
+        }
+        ("", _) => name,
+        ("csv", _) => "typed CSV".into(),
+        ("json", "decode" | "decode_at" | "decode_bytes" | "from_value" | "decode_lines" | "next_record")
+        | ("http", "read_json") => "JSON decoding".into(),
+        _ => format!("{module}.{name}"),
+    };
+    let suffix = if expected == 1 { "" } else { "s" };
+    format!("{label} expects {expected} type argument{suffix}, got {actual}")
+}
+
 pub(super) fn rv_byte_expression(literal: String, hex: bool, native: bool) -> Option<String> {
     let input = if hex {
         let digits = &literal[1..literal.len() - 1];

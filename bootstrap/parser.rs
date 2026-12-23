@@ -25,6 +25,16 @@ mod syntax;
 #[cfg(rv_scanner)]
 use super::scanner as syntax;
 
+fn check_arity(module: &str, name: &str, expected: usize, actual: usize) -> Result<()> {
+    // Most explicit calls match their declarations. Only copy the names
+    // when resolving an alternative arity or explaining a mismatch.
+    if expected == actual { return Ok(()); }
+    let issue = syntax::rv_type_argument_issue(
+        module.to_owned(), name.to_owned(), expected as u64, actual as u64,
+    );
+    if issue.is_empty() { Ok(()) } else { Err(issue) }
+}
+
 // Keep angle brackets separate in the scanner, since list<list<int>> and
 // similar types need one closing token per argument list. Only an expression
 // with a left operand may combine them into a shift or a >= comparison.
@@ -2263,10 +2273,7 @@ impl Parser {
                 let Some((module, name, expected)) = super::semantic_types::explicit_parameters(target) else {
                     return Err("explicit types require a generic declaration, an option or result constructor, or a JSON decoder".into());
                 };
-                if n != expected {
-                    let suffix = if expected == 1 { "" } else { "s" };
-                    return Err(format!("{module}.{name} expects {expected} type argument{suffix}, got {n}"));
-                }
+                check_arity(module, name, expected, n)?;
             }
         }
         Ok(())
@@ -2285,15 +2292,10 @@ impl Parser {
             "rv_some" | "rv_none" | "rv_ok" | "rv_err" => {
                 let name = &target[3..];
                 let option = matches!(name, "some" | "none");
-                if option && n != 1 {
-                    return Err(format!("{name} expects 1 type argument, got {n}"));
-                }
-                if !option {
-                    if n > 2 { return Err(format!("{name} expects 1 or 2 type arguments, got {n}")); }
-                    if n == 1 {
-                        types.push("String".into());
-                        slots.push(self.declarations.typing.graph.atom("text"));
-                    }
+                check_arity("", name, 1, n)?;
+                if !option && n == 1 {
+                    types.push("String".into());
+                    slots.push(self.declarations.typing.graph.atom("text"));
                 }
                 self.expect("(")?;
                 let path = types.join(",");
@@ -2316,18 +2318,6 @@ impl Parser {
                     "ok" => format!("Result::<{path}>::Ok({value})"),
                     _ => format!("Result::<{path}>::Err({value})"),
                 });
-            }
-            "rustv_modules::csv::rv_decode" | "rustv_modules::csv::rv_decode_with"
-            | "rustv_modules::csv::rv_encode" | "rustv_modules::csv::rv_encode_with"
-            | "rustv_modules::csv::rv_columns" | "rustv_modules::csv::rv_read_record"
-            | "rustv_modules::csv::rv_write_record" => {
-                if n != 1 { return Err(format!("typed CSV expects 1 type argument, got {n}")); }
-            }
-            "rustv_modules::json::rv_decode" | "rustv_modules::json::rv_from_value"
-            | "rustv_modules::json::rv_decode_bytes" | "rustv_modules::json::rv_decode_at"
-            | "rustv_modules::json::rv_decode_lines" | "rustv_modules::json::rv_next_record"
-            | "rustv_modules::http::rv_read_json" => {
-                if n != 1 { return Err(format!("JSON decoding expects 1 type argument, got {n}")); }
             }
             _ => self.check_function_types(pos, &target, n)?,
         }

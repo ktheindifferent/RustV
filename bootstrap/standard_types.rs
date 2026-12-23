@@ -267,14 +267,7 @@ fn find_signature(module: &str, name: &str) -> Option<&'static Signature> {
 
 impl Signature {
     fn header(&'static self) -> &'static Header {
-        self.parsed.get_or_init(|| {
-            let mut header = parse(self.types);
-            if header.variables == 1 && (self.module == "json"
-                || self.module == "http" && self.name == "read_json") {
-                header.bounds.push((0, "json".into()));
-            }
-            header
-        })
+        self.parsed.get_or_init(|| parse(self.types))
     }
 }
 

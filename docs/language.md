@@ -1050,6 +1050,8 @@ comes from the arguments and the second must be `int`. Provide a slot for every 
 | `graph.directed::<text>([])` with `use std graph;` | `graph.Graph<text>` |
 | `iter.zip::<_, text>(numbers, labels)` with `use std iter;` | A stream of pairs. The first type comes from `numbers`. |
 | `json.decode::<Config>(raw)` or `json.from_value::<Config>(value)` | `result<Config>` |
+| `json.read_zstd::<Config>(file, 4096, 16384)` | `result<Config>` in the full SDK |
+| `json.store_zstd::<Config>(file, value, 4096, 16384)` | `result<unit>` in the full SDK |
 
 These forms work with user declarations across local modules, including
 generic record and enum constructors. Library functions defined in RustV
