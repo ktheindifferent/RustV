@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import contracts
 import contract_coverage
 import contract_kernels
+import contract_sites
 import stdlib_progress
 
 report = contracts.catalog()
@@ -120,6 +121,71 @@ for markers in ([2, 1, 7, None], [1, 1, 7, None], [1, 2, None], [1, 2, 7], [None
                 [1, 2, 1 << 64, None], ["bad"], ["01", 2, 7, None]):
     row = traced(markers)
     assert not row["passed"] and row["trial"] is None and "input" in row["detail"].lower(), row
+
+def verify_sdk_coverage():
+    # The driver emits two statements on line 2 and two outcomes there.
+    # Re-embedding the same module must not increase the denominator.
+    with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+        work = Path(tmp)
+        (work / "core").mkdir()
+        path = "core/demo.rv"
+        (work / path).write_text("fn choose(bool first) -> int {\n    if first { return 8; }\n    9\n}\n",
+                                 encoding="utf-8")
+        output = work / "demo.rs"
+        args = [ROOT / "build/rustv0", "emit-module", path, "-o", output]
+        for selected in ("", "core/other.rv", path):
+            env = dict(os.environ, RUSTV_CONTRACT_SDK=selected)
+            subprocess.run(args, cwd=work, env=env, check=True, timeout=45)
+            code = output.read_text(encoding="utf-8")
+            assert ("static SDK_SITES:" in code) == (selected == path)
+        measure = contract_coverage.Measurement(None)
+        coverage = measure.sites = contract_sites.SdkCoverage([path])
+        coverage.register(code + "\n" + code)
+        names = {"sample.choose": path + "/choose"}
+        coverage.index(work, contract_coverage.declaration_lines, names)
+        before = coverage.report()
+        assert before["missed"] == ["sample.choose"] and before["lines"] == before["branches"] == 2
+        assert before["hit"] == before["taken"] == 0
+        log = b"""RustV SDK site 1 core/demo.rv:2
+RustV SDK site 1 core/demo.rv:2:5:if:0
+RustV trial 7
+RustV SDK site 2 core/demo.rv:2
+RustV SDK site 2 core/demo.rv:2:5:if:1
+RustV SDK site 1 core/demo.rv:3
+RustV trials done
+ok  test_foo
+RustV trial 9
+RustV SDK site 2 core/demo.rv:3
+"""
+        results, detail = contracts.read_results(BytesIO(log), measure)
+        assert results["test_foo"]["passed"] and "Last input 9" in detail
+        after = coverage.report()
+        row, = after["functions"]
+        assert row["start"] == 1 and after["lines"] == after["branches"] == 2
+        assert after["missed"] == [] and after["hit"] == after["taken"] == 2
+        assert after["trial_taken"] == after["trial_lines"] == 1
+        assert row["example_lines"] == [3] and row["uncovered"] == row["unobserved"] == []
+        assert row["example_outcomes"] == [dict(line=2, column=5, label="if true", block=0, arm=0)]
+        for bad in ("2 core/demo.rv:42", "3 core/demo.rv:2", "2 core/demo.rv:2:5:if:2"):
+            try:
+                contracts.read_results(BytesIO((contract_sites.MARK + bad + "\n").encode()), measure)
+                raise AssertionError(bad)
+            except ValueError as exc:
+                assert "Unknown SDK coverage marker" in str(exc)
+        for table in ("", code.replace("[&str; 5]", "[&str; 4]"), code.replace("demo.rv:", "other.rv:")):
+            try:
+                incomplete = contract_sites.SdkCoverage([path])
+                incomplete.register(table)
+                incomplete.index(work, contract_coverage.declaration_lines, names)
+                raise AssertionError(table)
+            except ValueError as exc:
+                assert "SDK" in str(exc)
+        command = contracts.replay_command("stdlib.sample", Namespace(stage=1, seed=1, sdk_coverage=True,
+                                                                       timeout=60), "7", True)
+        assert command.endswith("--sdk-coverage --replay 7")
+
+
+verify_sdk_coverage()
 
 # Only probe the current output, including specialized scalar code. For
 # boxed async functions the body runs when polled, after construction.

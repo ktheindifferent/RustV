@@ -262,6 +262,28 @@ def export(work):
         assert page.read_text(encoding="utf-8") == html
     if "--browser" in sys.argv:
         (work / "trials.html").write_text(html, encoding="utf-8")
+    # The SDK and compiler can both report the same numeric block IDs.
+    # Keep the two inventories and their trial evidence independent.
+    entry = dict(sample, name="bytes.len", source="core/bytes.rv")
+    sdk = dict(coverage, functions=[entry])
+    detailed = dict(focused, stdlib=1, lantern_exports=0, sdk_coverage=sdk,
+                    library=dict(public=1, executed=1, helpers=0, observed=0, missing=[], untouched=[]),
+                    lantern=dict(public=0, executed=0, missing=[]))
+    source.write_text(json.dumps(detailed), encoding="utf-8")
+    subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
+    html = page.read_text(encoding="utf-8")
+    assert "SDK coverage by function" in html and "data-sdk-coverage='true'" in html
+    for prefix in ("path", "sdk-path"):
+        assert html.count(f"id='{prefix}-search'") == 1
+    for bad in (dict(lines=4), dict(trial_taken=2), dict(trial_lines=0), dict(functions=[sample]),
+                dict(functions=[entry, entry]), dict(functions=[dict(entry, source="compiler/bytes.rv")]),
+                dict(functions=[dict(entry, example_lines=[11])])):
+        source.write_text(json.dumps(dict(detailed, sdk_coverage={**sdk, **bad})), encoding="utf-8")
+        failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        assert failed.returncode and b"Invalid SDK coverage" in failed.stderr, failed
+        assert page.read_text(encoding="utf-8") == html
+    if "--browser" in sys.argv:
+        (work / "sdk.html").write_text(html, encoding="utf-8")
     verify_full_trial_gate(work, source, page)
     # A previous report can predate both new inventory counts.
     fixture.pop("coverage")
@@ -413,7 +435,8 @@ def exercise(work, server):
                     dict(seed="1e9"), dict(seed=str(1 << 64)), dict(replay="-1"),
                     dict(from_draw="0"), dict(replay=None, from_draw=LIMIT, trials=2),
                     dict(replay=None, from_draw=str(1 << 64)), dict(replay=None, from_draw="-1"),
-                    dict(replay=""), dict(seed=42), dict(measure="yes"), dict(suites=["../bytes"]),
+                    dict(replay=""), dict(seed=42), dict(measure="yes"), dict(sdk_coverage=1),
+                    dict(suites=["../bytes"]),
                     dict(suites=["--help"]), dict(suites=["stdlib.bytes"] * 2), dict(extra=True),
                     dict(require_all=True), dict(require_all="true", suites=[])):
         request("POST", "/run", 400, {**plan, **invalid})
@@ -482,6 +505,20 @@ def exercise(work, server):
     assert (work / "build/contracts/index.html").read_text(encoding="utf-8") == offline
     assert (work / "build/contracts/last.json").read_bytes() == saved_window
     request("GET", "/view?3", 404)
+    # A valid report without the requested SDK detail is also stale.
+    request("POST", "/run", 202, {**window, "sdk_coverage": True})
+    deadline = time.monotonic() + 30
+    while True:
+        state = json.loads(request("GET", "/state", 200))
+        if not state["running"]:
+            break
+        assert time.monotonic() < deadline
+        time.sleep(0.1)
+    assert "--sdk-coverage" in json.loads((work / "arguments.json").read_text(encoding="utf-8"))
+    assert state["generation"] == 4 and "Unexpected SDK coverage" in state["error"], state
+    assert (work / "build/contracts/last.json").read_bytes() == saved_window
+    assert (work / "build/contracts/index.html").read_text(encoding="utf-8") == offline
+    request("GET", "/view?3", 404)
     if "--browser" in sys.argv:
         subprocess.run(["node", ROOT / "tests/test_lab_browser.cjs"], cwd=work,
                        input=origin + "/#" + key, text=True, check=True, timeout=180)
@@ -502,6 +539,7 @@ if "--list" in sys.argv:
 if "--require-all" not in sys.argv:
     os.execv(sys.executable, [sys.executable, {str(ROOT / "tools/contracts.py")!r}, *sys.argv[1:]])
 assert "--measure-stdlib" not in sys.argv and "stdlib.bytes" not in sys.argv
+Path("arguments.json").write_text(json.dumps(sys.argv[1:]), encoding="utf-8")
 report = json.loads(Path("build/contracts/last.json").read_text(encoding="utf-8"))
 assert all(s["passed"] for s in report["suites"])
 assert "--replay" not in sys.argv and sys.argv[sys.argv.index("--from-draw") + 1] in ("{LIMIT}", "000")

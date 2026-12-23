@@ -262,9 +262,9 @@ document.addEventListener('DOMContentLoaded', () => {
       return {...row.dataset, row, panel, box: row.querySelector('input'),
               calls, gaps: !!panel.querySelector('.call-gap'), search: [row.dataset.name, ...terms].join(' ').toLowerCase()};
     });
-    const query = $('#path-search'), status = $('#path-status');
-    if (query && status) {
-      const entries = all('.path-row').map(row => ({
+    for (const section of all('.by-function')) {
+      const query = section.querySelector('input'), status = section.querySelector('select');
+      const entries = [...section.querySelectorAll('.path-row')].map(row => ({
         row, search: (row.dataset.key + ' ' + row.querySelector('.path-counts code').textContent).toLowerCase()
       }));
       const apply = () => {
@@ -276,8 +276,8 @@ document.addEventListener('DOMContentLoaded', () => {
           row.hidden = !search.includes(term) || !matches;
           if (!row.hidden) count++;
         }
-        $('#path-count').textContent = count + ' of ' + entries.length;
-        $('.paths').scrollTop = 0;
+        section.querySelector('output').textContent = count + ' of ' + entries.length;
+        section.querySelector('.paths').scrollTop = 0;
       };
       query.oninput = status.onchange = apply;
     }
@@ -314,6 +314,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function configuration(suites) {
     const plan = {suites, seed: $('#seed').value, stage: Number($('#stage').value),
       trials: Number($('#trials').value), replay: $('#input').value || null, measure: $('#measure').checked};
+    if ($('#sdk-coverage').checked) plan.sdk_coverage = plan.measure = true;
     if ($('#from-draw').value) plan.from_draw = $('#from-draw').value;
     if (plan.trials > 10000 || plan.trials < 1 || !Number.isInteger(plan.trials)) {
       throw new Error('Choose 1 to 10,000 generated trials.');
@@ -323,6 +324,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function recorded(trial, full = false) {
     const data = $('#snapshot').dataset;
     return check({suites: full ? [] : [active], require_all: full, seed: data.seed, stage: Number(data.stage),
+      ...(data.sdkCoverage === 'true' ? {sdk_coverage: true} : {}),
       ...(trial === undefined && data.fromDraw ? {from_draw: data.fromDraw} : {}),
       trials: Number(data.trials), replay: trial ?? (data.replay || null), measure: data.measure === 'true'});
   }
@@ -331,7 +333,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 3600) throw new Error('Invalid run timeout.');
     return copy(['python3 tools/contracts.py', ...plan.suites, '--stage', plan.stage, '--seed', plan.seed,
       '--timeout', timeout,
-      ...(plan.require_all ? ['--require-all'] : plan.measure ? ['--measure-stdlib'] : []),
+      ...(plan.require_all ? ['--require-all'] : []),
+      ...(plan.sdk_coverage ? ['--sdk-coverage'] : plan.measure && !plan.require_all ? ['--measure-stdlib'] : []),
       ...(plan.from_draw == null ? [] : ['--from-draw', plan.from_draw]),
       ...(plan.replay === null ? ['--cases', plan.trials] : ['--replay', plan.replay])].join(' '));
   }
@@ -409,6 +412,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
   $('#guide').onclick = () => $('#help').showModal();
   $('#configure').onclick = () => settings($('#settings-panel').hidden);
+  $('#sdk-coverage').onchange = () => {
+    if ($('#sdk-coverage').checked) $('#measure').checked = true;
+  };
+  $('#measure').onchange = () => {
+    if (!$('#measure').checked) $('#sdk-coverage').checked = false;
+  };
   $('#open-live').onclick = () => copy('make test-lab');
   $('#start').onclick = () => run(Array.from(selected));
   $('#failed').onclick = () => run(failures());
@@ -462,6 +471,7 @@ document.addEventListener('DOMContentLoaded', () => {
       $('#from-draw').value = next.dataset.first;
       $('#input').value = '';
       $('#measure').checked = data.measure === 'true';
+      $('#sdk-coverage').checked = data.sdkCoverage === 'true';
       settings(true);
       $('#from-draw').focus();
       return;

@@ -54,6 +54,61 @@ pub(super) struct Coverage {
     pub complete: bool,
 }
 
+// SDK modules are emitted separately and can share a source. Give a
+// probe the same label in every copy. Only the private contract build
+// selects core inputs, never the surrounding host or the test harness.
+pub(super) fn begin(coverage: Option<&Coverage>, file: &Path) -> Option<(usize, Vec<Probe>)> {
+    if let Some(c) = coverage {
+        return c.files.contains_key(file).then(|| (c.count, Vec::new()));
+    }
+    let path = file.to_str()?;
+    let stem = path.strip_prefix("core/")?.strip_suffix(".rv")?;
+    if stem.is_empty() || !stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return None;
+    }
+    let inputs = std::env::var("RUSTV_CONTRACT_SDK").ok()?;
+    inputs.split_ascii_whitespace().any(|name| name == path).then(|| (0, Vec::new()))
+}
+
+fn location(source: &str, starts: &[usize], breaks: &[usize], probe: &Probe) -> (usize, usize) {
+    let offset = starts.get(probe.pos).copied().unwrap_or(source.len());
+    let line = 1 + breaks.partition_point(|&i| i < offset);
+    if probe.branch.is_none() {
+        return (line, 0);
+    }
+    let start = if line == 1 { 0 } else { breaks[line - 2] + 1 };
+    (line, source[start..offset].chars().count() + 1)
+}
+
+pub(super) fn sdk_module(
+    file: &Path,
+    source: &str,
+    starts: &[usize],
+    positions: Vec<Probe>,
+    mut items: String,
+) -> String {
+    let breaks: Vec<_> = source.match_indices('\n').map(|(i, _)| i).collect();
+    let labels: Vec<_> = positions.iter().map(|probe| {
+        let (line, column) = location(source, starts, &breaks, probe);
+        let path = file.display();
+        match probe.branch {
+            Some((kind, arm)) => format!("{path}:{line}:{column}:{kind}:{arm}"),
+            None => format!("{path}:{line}"),
+        }
+    }).collect();
+    // The runner reads the generated table before compiling the isolated
+    // SDK. A branch that never runs must still appear in the denominator.
+    writeln!(items, r#"
+#[inline(never)]
+fn __rustv_hit(id: usize) {{
+    use ::std::sync::atomic::AtomicU8;
+    static SEEN: [AtomicU8; {n}] = [const {{ AtomicU8::new(0) }}; {n}];
+    static SDK_SITES: [&str; {n}] = {labels:?};
+    ::rustv_std::prelude::contract_probes::site(&SEEN[id], SDK_SITES[id]);
+}}"#, n = labels.len()).unwrap();
+    items
+}
+
 impl Coverage {
     pub(super) fn new(
         sources: &[PathBuf],
@@ -112,12 +167,6 @@ impl Coverage {
         Ok(())
     }
 
-    pub(super) fn begin(&self, file: &Path) -> Option<(usize, Vec<Probe>)> {
-        self.files
-            .contains_key(file)
-            .then(|| (self.count, Vec::new()))
-    }
-
     pub(super) fn register(
         &mut self,
         file: &Path,
@@ -127,18 +176,12 @@ impl Coverage {
     ) {
         let entry = self.files.get_mut(file).unwrap();
         let breaks: Vec<_> = source.match_indices('\n').map(|(i, _)| i).collect();
-        for Probe { pos, branch } in positions {
-            let offset = starts.get(pos).copied().unwrap_or(source.len());
-            let line = 1 + breaks.partition_point(|&i| i < offset);
+        for probe in &positions {
+            let (line, column) = location(source, starts, &breaks, probe);
+            let Probe { pos, branch } = *probe;
             if let Some((kind, arm)) = branch {
-                let decision = entry.decisions.entry(pos).or_insert_with(|| {
-                    let start = if line == 1 { 0 } else { breaks[line - 2] + 1 };
-                    Decision {
-                        line,
-                        column: source[start..offset].chars().count() + 1,
-                        kind,
-                        arms: Vec::new(),
-                    }
+                let decision = entry.decisions.entry(pos).or_insert_with(|| Decision {
+                    line, column, kind, arms: Vec::new(),
                 });
                 if decision.arms.len() <= arm {
                     decision.arms.resize_with(arm + 1, Line::default);

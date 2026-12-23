@@ -50,6 +50,9 @@ draw, on replays and on reports with more than 10,000 trials.
 
 Select **Measure standard library and Lantern execution** to build a
 separate SDK with runtime probes. Allow time for the first Cargo build.
+For finer detail, choose **Include SDK lines and branch outcomes by function**.
+This also enables entry measurement. The extra results appear under
+**SDK coverage by function** in both the live and offline views.
 
 Choose **Configure** and **Run full check** to run every suite with
 measurement and the requirements of `--require-all`. This uses your stage,
@@ -86,7 +89,8 @@ includes its name. **Source only** means there is no recorded hit in
 that test. The location is a starting point for review. A test may
 enter the function at a different call site.
 
-Expand **Compiler coverage by function** to search by name or source file.
+Search **Compiler coverage by function** or **SDK coverage by function**
+by name or source file. Each section has its own filters.
 The list shows partial coverage first, then untouched and complete functions.
 A complete function has hits on every measured line and branch outcome in
 this run. Choose **Show coverage gaps** for the uncovered lines and
@@ -440,6 +444,36 @@ under `build/contracts/probe`. The normal SDK stays unchanged. The first run
 can use several gigabytes of disk space. Later runs reuse the Cargo cache.
 Each run copies its compiled dependencies before testing, so a second
 build can replace its own artifacts while the first run finishes.
+
+### Inspect SDK lines and branches
+
+```sh
+python3 tools/contracts.py stdlib.ui_view --stage 2 --sdk-coverage --replay 255
+make check-contracts CONTRACT_FLAGS="--require-all --sdk-coverage"
+```
+
+The first command measures one input. The second saves a full offline
+report. Expand **SDK coverage by function**, search for `ui.view_scroll`
+or `ui_view.rv`, and open **Show coverage gaps** on a partial result.
+Check the source location and the outcome that was missed. Choose the
+function name to find related tests and copy a command to rerun them.
+
+`--sdk-coverage` includes `--measure-stdlib`. The JSON `sdk_coverage`
+object contains totals and a `functions` list. Each entry reports the
+executable lines and outcomes of `if`, `?` and `match`. Check `hit` and
+`taken` for the run as a whole and `trial_lines` and `trial_taken`
+for the portion reached during input trials. Several probes on the
+same source line count as one line. Repeated calls and embedded copies
+of a module also count once.
+
+These figures cover RustV code in the measured native SDK and Lantern.
+A platform helper may be exercised only by a separate source test and
+still appear untouched in the SDK. Kernel tests also run separately.
+Missing SDK lines and outcomes do not fail `--require-all`. Use them
+to find inputs to add. The full check still requires the compiler
+lines and outcomes, body entries and named calls described below.
+
+### Interpret function entries
 
 Each hit means a test entered that function at least once, directly or
 through another function. The report separates tracked public entries from

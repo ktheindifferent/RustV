@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 
 import cargo_build
+import contract_sites
 import docs_api
 import prepare_libgit2
 
@@ -45,15 +46,25 @@ def trial_environment(args):
     return env
 
 
-def definitions(path):
-    """List source bodies, including distinct read, write and flush methods."""
+def declaration_lines(path):
+    """Keep methods distinct and preserve line numbers through quoted text."""
     owner = ""
-    code = NON_CODE.sub('""', path.read_text(encoding="utf-8"))
-    for trait, impl, end, name in DEFINITION.findall(code):
+    code = NON_CODE.sub(lambda m: '""' + "\n" * m[0].count("\n"), path.read_text(encoding="utf-8"))
+    last, line = 0, 1
+    for match in DEFINITION.finditer(code):
+        trait, impl, end, name = match.groups("")
         if name:
-            yield f"{owner}.{name}" if owner else name
+            line += code.count("\n", last, match.start())
+            last = match.start()
+            yield (f"{owner}.{name}" if owner else name), line
         else:
             owner = trait or impl
+
+
+def definitions(path):
+    """List source bodies, including distinct read, write and flush methods."""
+    for name, _ in declaration_lines(path):
+        yield name
 
 
 def sdk_symbols(path):
@@ -86,15 +97,19 @@ def inputs(root=ROOT):
         yield root / target, sources
 
 
-def emit_modules(root, targets):
+def emit_modules(root, targets, sites=None):
     """Generate SDK code from the frozen inputs, even after a body-only edit."""
     # A fresh directory prevents reuse of either the normal SDK files or
     # their Make timestamp sidecars. The snapshot has no bootstrap sources.
     build = root / "build"
     build.mkdir()
     shutil.copy2(BUILD / "rustv0", build / "rustv0")
+    env = os.environ.copy()
+    env.pop("RUSTV_CONTRACT_SDK", None)
+    if sites is not None:
+        env["RUSTV_CONTRACT_SDK"] = " ".join(sorted(sites.files))
     subprocess.run(["make", "--no-print-directory", "-o", "build/rustv0",
-                    *(target.relative_to(root) for target in targets)], cwd=root, check=True)
+                    *(target.relative_to(root) for target in targets)], cwd=root, env=env, check=True)
 
 
 def instrument(generated, names):
@@ -163,7 +178,7 @@ def lantern_functions(root=ROOT):
 
 
 class Measurement:
-    def __init__(self, sdk, root=ROOT):
+    def __init__(self, sdk, root=ROOT, detailed=False):
         self.sdk = sdk
         self.root = root
         self.origins = {}
@@ -173,6 +188,8 @@ class Measurement:
         self.hits = set()
         self.source_hits = set()
         self.trial_probes = False
+        self.detailed = detailed
+        self.sites = None
 
     def generate(self):
         public_sources = {path.relative_to(ROOT).as_posix(): module
@@ -197,25 +214,29 @@ class Measurement:
 
         modules = list(inputs(self.root))
         lantern = self.root / "build/lantern.rs"
-        emit_modules(self.root, [output for output, sources in modules if sources] + [lantern])
+        # stdlib/modules/text_values.rs calls the text module embedded in
+        # unicode_text.rs. It also includes the shared decimal helpers.
+        inputs_text = [path for path, mod in public_sources.items() if mod == "text"]
+        inputs_text.extend(["core/byte_search.rv", "core/decimal.rv", "core/decimal_shortest.rv"])
+        if self.detailed:
+            files = {path for output, sources in modules for path in sources}
+            files.update(inputs_text)
+            files.update(path.relative_to(self.root).as_posix() for path in docs_api.lantern_sources(self.root))
+            self.sites = contract_sites.SdkCoverage(files)
+        emit_modules(self.root, [output for output, sources in modules if sources] + [lantern], self.sites)
         for output, sources in modules:
             names = symbols(sources)
             dest = self.sdk / output.name
             if names:
                 code = instrument(output.read_text(encoding="utf-8"), names)
                 if output.name == "unicode_text.rs":
-                    # stdlib/modules/text_values.rs calls the text module
-                    # embedded in unicode_text.rs. Its wrap and _word have
-                    # namesakes in the outer Unicode module.
-                    inputs_text = [path for path, mod in public_sources.items() if mod == "text"]
-                    # Shared helpers in bootstrap/synchronous.rs belong to
-                    # both this embedded module and other generated outputs.
-                    inputs_text.extend(["core/byte_search.rv", "core/decimal.rv",
-                                        "core/decimal_shortest.rv"])
+                    # wrap and _word have namesakes in the outer Unicode module.
                     start = code.index("pub mod text {")
                     end = code.index(f"pub use self::source_{len(inputs_text)-1}::", start)
                     embedded = symbols(inputs_text)
                     code = code[:start] + instrument(code[start:end], embedded) + code[end:]
+                if self.sites is not None:
+                    self.sites.register(code)
                 dest.write_text(code, encoding="utf-8")
             else:
                 # Optional ports and the pinned SDL adapter have no SDK
@@ -225,6 +246,13 @@ class Measurement:
             raise ValueError("No native probe for " + ", ".join(sorted(missing)))
         self.helpers = entries - self.public
         code = lantern.read_text(encoding="utf-8")
+        if self.sites is not None:
+            self.sites.register(code)
+            names = self.origins.copy()
+            for file in docs_api.lantern_sources(self.root):
+                for name in definitions(file):
+                    names["lantern." + name] = f"core/{file.name}/{name}"
+            self.sites.index(self.root, declaration_lines, names)
         (self.sdk / "lantern.rs").write_text(instrument(code, self.lantern), encoding="utf-8")
 
     def lantern_report(self):
@@ -311,10 +339,10 @@ def compile_sdk(sdk, stage):
 
 
 @contextmanager
-def measure(stage, root):
+def measure(stage, root, detailed=False):
     CACHE.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=CACHE) as directory:
-        result = Measurement(Path(directory), root)
+        result = Measurement(Path(directory), root, detailed)
         result.generate()
         # Cargo releases its own lock before we can copy its outputs. Keep
         # writers out until this SDK is independent, then run tests in parallel.

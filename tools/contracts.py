@@ -18,6 +18,7 @@ import tempfile
 import time
 
 import contract_coverage
+import contract_sites
 import contract_kernels
 import docs_api
 
@@ -558,6 +559,9 @@ def read_results(log, measurement=None, traces=None, expected=None):
     problem = ""
     entries = set()
     sampled = set()
+    # The slice adapter records entry hits only.
+    sites = getattr(measurement, "sites", None)
+    sdk_hits, sdk_trials = set(), set()
     for raw in log:
         line = raw.decode("utf-8", "replace").rstrip("\r\n")
         if line.startswith("RustV line coverage"):
@@ -566,6 +570,9 @@ def read_results(log, measurement=None, traces=None, expected=None):
             break
         if traces is not None and line.startswith(("covered  ", "sampled  ")):
             traces.append(line)
+            continue
+        if sites is not None and line.startswith(contract_sites.MARK):
+            sites.record(line.removeprefix(contract_sites.MARK), trial is not None, sdk_hits, sdk_trials)
             continue
         if measurement is not None and line.startswith(contract_coverage.MARK):
             key = line.removeprefix(contract_coverage.MARK)
@@ -613,6 +620,8 @@ def read_results(log, measurement=None, traces=None, expected=None):
             results[status[2]] = dict(passed=ok, trial=None if ok else trial, inputs=inputs,
                                       detail="" if ok else (details + line)[-4096:])
             if measurement is not None:
+                if sites is not None:
+                    sites.finish(sdk_hits, sdk_trials)
                 measurement.hits.update(entries)
                 results[status[2]]["hits"] = sorted(entries)
                 results[status[2]]["trial_hits"] = sorted(sampled)
@@ -852,6 +861,8 @@ def replay_command(suite, args, trial, measured):
     # A focused replay can use the same SDK without requiring coverage
     # from suites that aren't being run.
     mode = " --measure-stdlib" if measured else ""
+    if getattr(args, "sdk_coverage", False):
+        mode = " --sdk-coverage"
     return (f"python3 tools/contracts.py {suite} --stage {args.stage} --seed {args.seed} "
             f"--timeout {args.timeout}{mode} --replay {trial}")
 
@@ -923,6 +934,12 @@ def execute(report, args, measurement, root=ROOT):
         lantern = report["lantern"] = measurement.lantern_report()
         sources = report["sources"] = source_coverage(root, suites, measurement)
         calls = report["trial_calls"] = trial_calls(suites)
+        if measurement.sites is not None:
+            paths = report["sdk_coverage"] = measurement.sites.report()
+            if not args.json:
+                print("SDK lines {hit}/{lines}, branches {taken}/{branches}".format(**paths))
+                print("During SDK input trials {trial_lines}/{lines} lines, "
+                      "{trial_taken}/{branches} outcomes".format(**paths))
         if args.strict and (library["missing"] or lantern["missing"]):
             success = False
         if not args.json:
@@ -960,6 +977,9 @@ def main():
                              "and each named entry in a test that references it")
     parser.add_argument("--measure-stdlib", action="store_true",
                         help="build an isolated SDK with RustV function entry probes")
+    parser.add_argument("--sdk-coverage", action="store_true",
+                        help="include --measure-stdlib and record lines and branch outcomes "
+                             "by function in the private SDK and Lantern")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--report", type=Path, help="write a new JSON file and keep console progress")
     parser.add_argument("--stage", choices=(0, 1, 2), type=int, default=1)
@@ -973,6 +993,8 @@ def main():
     args = parser.parse_args()
     if args.require_all:
         args.strict = args.measure_stdlib = True
+    if args.sdk_coverage:
+        args.measure_stdlib = True
     if not 0 <= args.seed <= MAX_INT or args.replay is not None and not 0 <= args.replay <= MAX_INT:
         parser.error("seed and replay input must fit unsigned 64-bit integers")
     if not 1 <= args.cases <= 100000 or not 1 <= args.timeout <= 3600:
@@ -1024,7 +1046,7 @@ def run(args, parser, root):
     else:
         context = nullcontext()
         if args.measure_stdlib:
-            context = contract_coverage.measure(args.stage, root)
+            context = contract_coverage.measure(args.stage, root, args.sdk_coverage)
         with context as measurement:
             success &= execute(report, args, measurement, root)
     if args.report:

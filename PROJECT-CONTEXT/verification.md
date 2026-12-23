@@ -412,6 +412,18 @@ Lantern from the snapshot before inserting probes. Only uninstrumented
 ports and the SDL adapter reuse normal build outputs. The kernel tests
 compile their slice sources separately.
 
+Use `python3 tools/contracts.py compiler.cursors stdlib.ui_view --stage 2 --sdk-coverage --cases 128`
+and `make check-contracts CONTRACT_FLAGS="--require-all --sdk-coverage"`.
+`tools/contract_coverage.py` sets `RUSTV_CONTRACT_SDK` only when emitting
+the private SDK. `bootstrap/test_coverage.rs` labels each line or decision
+by source location. `tools/contract_sites.py` unions the generated tables
+across embedded module copies before any tests run. This keeps unvisited
+outcomes in the total. Keep direct source tests and kernels separate
+because they run in other builds. The extra SDK figures are informational.
+Rebuild stage 0 after changing the emitter. Check ordinary LCOV with
+`python3 tests/test_coverage.py` and live, saved and older results with
+`python3 tests/test_lab.py --browser`.
+
 When changing the files embedded by `bootstrap/synchronous.rs`, update
 the shared input list in `tools/contract_coverage.py` for the text module
 inside `build/unicode_text.rs`. The SDK calls those definitions directly.

@@ -307,7 +307,7 @@ fn line_locations(text heading, list<int> lines) -> text {
     f"<p><b>{heading}</b> {numbers}</p>"
 }
 
-fn compiler_locations(FunctionCoverage item) -> text {
+fn function_locations(FunctionCoverage item) -> text {
     let mut summary = f"<code>{escape(item.source)}:{item.start}</code>";
     summary += f"<span>{item.hit}/{item.lines} lines</span>";
     if item.branches > 0 { summary += f"<span>{item.taken}/{item.branches} outcomes</span>"; }
@@ -334,7 +334,10 @@ fn compiler_locations(FunctionCoverage item) -> text {
     "<div class='path-info'><div class='path-counts'>" + summary + "</div>" + detail + "</div>"
 }
 
-fn compiler_summary(Coverage cov) -> text {
+fn coverage_summary(Coverage cov, bool sdk) -> text {
+    let area = if sdk { "SDK" } else { "Compiler" };
+    let filter_name = if sdk { "SDK" } else { "compiler" };
+    let prefix = if sdk { "sdk-path" } else { "path" };
     let some(items) = cov.functions else { return ""; };
     if list_len(items) == 0 { return ""; }
     let mut partial = list<text>();
@@ -350,13 +353,13 @@ fn compiler_summary(Coverage cov) -> text {
         if extra { outside += 1; }
         let flag = if extra { " data-outside" } else { "" };
         let row = f"<div class='path-row' data-state='{state}' data-key='{escape(item.name)}'{flag}><div class='chips'>" +
-            function_chip(item.name,false) + "</div>" + compiler_locations(item) + "</div>";
+            function_chip(item.name,false) + "</div>" + function_locations(item) + "</div>";
         if state == "untouched" { push(absent,row); }
         else if state == "partial" { push(partial,row); }
         else { push(complete,row); }
     }
     let tone = if list_len(complete) == list_len(items) { "helpers" } else { "incomplete" };
-    let summary = f"Compiler coverage by function · {list_len(complete)} complete";
+    let summary = f"{area} coverage by function · {list_len(complete)} complete";
     let gaps = if tone == "helpers" { "" } else { f" · {list_len(partial)} partial · {list_len(absent)} untouched" };
     let mut sampled = "";
     if let some(n) = cov.trial_lines {
@@ -368,14 +371,17 @@ fn compiler_summary(Coverage cov) -> text {
     let filter = if is_some(cov.trial_lines) || outside > 0 {
         f"<option value='outside'>Outside trials only ({outside})</option>"
     } else { "" };
+    let scope = if sdk {
+        "Counts cover the measured SDK and Lantern. Direct source tests and kernels run separately. SDK gaps do not fail the full check."
+    } else { "Line and outcome counts include all tests in this run." };
     f"<details class='gaps by-function {tone}'><summary>{summary}{gaps}</summary>" + sampled +
-        "<p>Line and outcome counts include all tests in this run. Locations use the recorded source version.</p>" +
-        "<div class='path-filters'><input id='path-search' type='search' placeholder='Find a function or file' aria-label='Find compiler function or file'>" +
-        "<select id='path-status' aria-label='Compiler coverage status'><option value='all'>All functions</option>" +
+        f"<p>{scope} Locations use the recorded source version.</p>" +
+        f"<div class='path-filters'><input id='{prefix}-search' type='search' placeholder='Find a function or file' aria-label='Find {filter_name} function or file'>" +
+        f"<select id='{prefix}-status' aria-label='{area} coverage status'><option value='all'>All functions</option>" +
         "<option value='partial'>Partial</option><option value='untouched'>Untouched</option><option value='complete'>Complete</option>" +
         filter + "</select>" +
-        f"<output id='path-count'>{list_len(items)} of {list_len(items)}</output></div>" +
-        "<div class='paths' tabindex='0' role='region' aria-label='Compiler functions'>" +
+        f"<output id='{prefix}-count'>{list_len(items)} of {list_len(items)}</output></div>" +
+        f"<div class='paths' tabindex='0' role='region' aria-label='{area} functions'>" +
         text_join(partial,"") + text_join(absent,"") + text_join(complete,"") + "</div></details>"
 }
 
@@ -417,7 +423,8 @@ fn render(Report catalog, list<Report> history, int index) -> text {
     let replay = escape(option_unwrap_or(shown.replay,""));
     let start = escape(option_unwrap_or(shown.from_draw,""));
     let measured = if is_some(shown.library) { "true" } else { "false" };
-    push(out,f"<div id='snapshot' data-measure='{measured}' data-stage='{shown.stage}' data-seed='{escape(shown.seed)}' " +
+    let detailed = if is_some(shown.sdk_coverage) { "true" } else { "false" };
+    push(out,f"<div id='snapshot' data-sdk-coverage='{detailed}' data-measure='{measured}' data-stage='{shown.stage}' data-seed='{escape(shown.seed)}' " +
         f"data-timeout='{option_unwrap_or(shown.timeout,180)}' data-trials='{shown.trials}' data-replay='{replay}' data-from-draw='{start}' " +
         f"data-version='{escape(option_unwrap_or(shown.version,""))}'>");
     push(out,"<div class='run-info'><div class='summary'>"+summary(shown));
@@ -454,8 +461,9 @@ fn render(Report catalog, list<Report> history, int index) -> text {
     }
     let mut missing = shown.missing;
     let mut untouched = list<text>();
+    if let some(paths) = shown.sdk_coverage { push(out,coverage_summary(paths,true)); }
     if let some(cov) = shown.coverage {
-        push(out,compiler_summary(cov));
+        push(out,coverage_summary(cov,false));
         if is_none(cov.functions) {
             for name in cov.missed { push(missing,"No measured hit in compiler."+name); }
         }

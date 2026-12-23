@@ -670,7 +670,7 @@ fn compile_file(
         runtime_function: String::new(),
         error_sites: Vec::new(),
         #[cfg(not(target_arch = "wasm32"))]
-        probes: libraries.coverage.as_ref().and_then(|c| c.begin(input)),
+        probes: test_coverage::begin(libraries.coverage.as_ref(), input),
         #[cfg(target_arch = "wasm32")]
         probes: None,
         assets: std::mem::take(&mut libraries.assets),
@@ -858,9 +858,14 @@ fn compile_file(
         None => items,
     };
     #[cfg(not(target_arch = "wasm32"))]
-    if let (Some(coverage), Some((_, positions))) = (&mut libraries.coverage, parser.probes) {
-        coverage.register(input, source, &starts, positions);
-    }
+    let items = match (&mut libraries.coverage, parser.probes) {
+        (Some(coverage), Some((_, positions))) => {
+            coverage.register(input, source, &starts, positions);
+            items
+        }
+        (None, Some((_, positions))) => test_coverage::sdk_module(input, source, &starts, positions, items),
+        _ => items,
+    };
     #[cfg(not(target_arch = "wasm32"))]
     let items = match parser.assertion_sites {
         Some(sites) if !sites.is_empty() => testing::with_sites(items, input, source, &starts, sites),

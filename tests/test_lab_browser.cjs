@@ -97,6 +97,23 @@ async function test(browser) {
     assert.match(await page.textContent("#function-suites .path-info"), /Lines reached only outside input trials 10/);
     await page.keyboard.press("Escape");
 
+    await page.goto(pathToFileURL("sdk.html").href);
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+        value: {writeText: async command => { window.copied = command; }}
+    }));
+    for (const section of await page.locator(".by-function > summary").all()) await section.click();
+    await page.fill("#path-search", "absent");
+    await page.fill("#sdk-path-search", "BYTES.RV");
+    await page.selectOption("#sdk-path-status", "outside");
+    assert.equal(await page.textContent("#path-count"), "0 of 1");
+    assert.equal(await page.textContent("#sdk-path-count"), "1 of 1");
+    await page.click(".path-row:visible .lookup");
+    assert.equal(await page.textContent("#function-name"), "bytes.len");
+    assert.match(await page.textContent("#function-suites .path-info"), /core\/bytes\.rv:8/);
+    await page.keyboard.press("Escape");
+    await page.click(".copy:visible");
+    assert.match(await page.evaluate(() => window.copied), / --sdk-coverage /);
+
     // The live runner has since renamed the suite. An old report may
     // still show its hits, but cannot select it or launch an empty plan.
     await page.goto(fs.readFileSync(0, "utf8"));
@@ -120,6 +137,11 @@ async function test(browser) {
     await page.fill("#input", "0");
     await page.click("#verify");
     assert.match(await page.textContent("#alert"), /Clear either/);
+    await page.uncheck("#measure");
+    await page.check("#sdk-coverage");
+    assert.equal(await page.isChecked("#measure"), true);
+    await page.uncheck("#measure");
+    assert.equal(await page.isChecked("#sdk-coverage"), false);
     await page.check("#measure");
     await page.click("#configure");
     await page.selectOption("#history", "2");

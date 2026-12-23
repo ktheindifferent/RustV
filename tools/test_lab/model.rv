@@ -36,9 +36,9 @@ json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<tex
                           option<int> kernels, option<Library> kernel,
                           option<int> lantern_exports, option<Entries> lantern, option<Sources> sources,
                           option<FullCheck> full_check, option<int> timeout, option<TrialCalls> trial_calls,
-                          option<text> source_id, option<text> from_draw);
+                          option<text> source_id, option<text> from_draw, option<Coverage> sdk_coverage);
 json strict struct Plan(list<text> suites, int stage, text seed, int trials, option<text> replay, bool measure,
-                        option<bool> require_all, option<text> from_draw);
+                        option<bool> require_all, option<text> from_draw, option<bool> sdk_coverage);
 
 fn valid_entries(Library lib, int count) -> bool {
     lib.public == count && lib.public <= 1000000000 && lib.executed <= lib.public &&
@@ -168,7 +168,7 @@ fn entry_count(Report report) -> int {
 
 // Only newer drivers record source locations. If available they must
 // account for the same lines and outcomes as the report totals.
-fn valid_functions(Coverage cov, int count) -> bool {
+fn valid_functions(Coverage cov, int count, bool sdk) -> bool {
     let sampled = is_some(cov.trial_lines);
     let outcomes = is_some(cov.trial_taken);
     if outcomes && !sampled { return false; }
@@ -183,8 +183,13 @@ fn valid_functions(Coverage cov, int count) -> bool {
     let mut trial_lines = 0;
     let mut trial_taken = 0;
     for item in items {
-        if !text.starts_with(item.name,"compiler.") || set_contains(names,item.name) ||
-           !text.starts_with(item.source,"compiler/") || !text.ends_with(item.source,".rv") ||
+        if sdk {
+            if !text.starts_with(item.source,"core/") || list_len(text_split(item.source,"/")) != 2 ||
+               item.name == "" || text.starts_with(item.name,"compiler.") || item.lines == 0 { return false; }
+        } else if !text.starts_with(item.name,"compiler.") || !text.starts_with(item.source,"compiler/") {
+            return false;
+        }
+        if set_contains(names,item.name) || !text.ends_with(item.source,".rv") ||
            item.start == 0 || item.lines > cov.lines || item.hit > item.lines ||
            item.branches > cov.branches || item.taken > item.branches ||
            option_unwrap_or(item.trial_lines,0) > item.hit ||
@@ -229,8 +234,9 @@ fn valid_functions(Coverage cov, int count) -> bool {
         branches += item.branches;
         taken += item.taken;
     }
+    let prefix = if sdk { "" } else { "compiler." };
     if set_len(missed) != list_len(cov.missed) ||
-       missed != set_from([for name in cov.missed { "compiler."+name }]) { return false; }
+       missed != set_from([for name in cov.missed { prefix+name }]) { return false; }
     lines == cov.lines && hits == cov.hit && branches == cov.branches && taken == cov.taken &&
         trial_lines == option_unwrap_or(cov.trial_lines,0) && trial_taken == option_unwrap_or(cov.trial_taken,0)
 }
@@ -261,7 +267,7 @@ fn read_report(path file) -> result<Report> {
         // A saved report can come from another checkout. Validate before
         // subtracting unexecuted lines or computing integer percentages.
         if cov.hit > cov.lines || cov.taken > cov.branches ||
-           cov.lines > 1000000000 || cov.branches > 1000000000 || !valid_functions(cov,report.compiler) {
+           cov.lines > 1000000000 || cov.branches > 1000000000 || !valid_functions(cov,report.compiler,false) {
             return err("Invalid compiler coverage.");
         }
     }
@@ -275,6 +281,18 @@ fn read_report(path file) -> result<Report> {
         if report.lantern_exports != some(light.public) || light.public > 1000000000 ||
            light.executed > light.public || light.public - light.executed != list_len(light.missing) {
             return err("Invalid Lantern coverage.");
+        }
+    }
+    if let some(paths) = report.sdk_coverage {
+        let some(lib) = report.library else { return err("Missing SDK entries."); };
+        let some(light) = report.lantern else { return err("Missing Lantern entries."); };
+        let some(items) = paths.functions else { return err("Missing SDK functions."); };
+        let count = list_len(items);
+        if count == 0 || count < lib.public + light.public || count > lib.public + lib.helpers + light.public ||
+           paths.hit > paths.lines || paths.taken > paths.branches ||
+           paths.lines > 1000000000 || paths.branches > 1000000000 ||
+           is_none(paths.trial_taken) || !valid_functions(paths,count,true) {
+            return err("Invalid SDK coverage.");
         }
     }
     if let some(src) = report.sources {
@@ -379,7 +397,8 @@ fn command(Plan plan, path file) -> list<path> {
     if let some(input) = plan.replay { push(argv,path("--replay")); push(argv,path(input)); }
     if let some(start) = plan.from_draw { push(argv,path("--from-draw")); push(argv,path(start)); }
     if plan.require_all == some(true) { push(argv,path("--require-all")); }
-    else if plan.measure { push(argv,path("--measure-stdlib")); }
+    if plan.sdk_coverage == some(true) { push(argv,path("--sdk-coverage")); }
+    else if plan.measure && plan.require_all != some(true) { push(argv,path("--measure-stdlib")); }
     for name in plan.suites { push(argv,path(name)); }
     argv
 }
