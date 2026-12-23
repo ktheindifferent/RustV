@@ -698,6 +698,18 @@ Fixed assertions outside properties still run. You can also use
 to run a self-contained module directly. Add `compiler/*.rv` when testing
 compiler code.
 
+## Check token offsets
+
+```sh
+python3 tools/contracts.py compiler.scanner --stage 2 --from-draw 0 --seed 1720418 --cases 256
+```
+
+The [scanner tests](../tests/contracts/compiler/scanner.rv) record the
+expected byte ranges while building the input. They check that an
+invalid byte inside a line comment leaves the next token intact. Outside
+a comment, a truncated character or an unexpected byte must stop the
+scan at that byte, even if another token follows.
+
 ## Check type parsing
 
 ```sh

@@ -403,6 +403,11 @@ settings. To reproduce the final index use
 The generated input is zero. For a generated-only coverage check run
 `python3 tools/contracts.py --require-all --from-draw 0 --cases 128 --seed 1477271 --timeout 720`.
 Use the default run as well so the boundary checks remain covered.
+Seed 1720418 with 256 generated draws missed the scanner's Unicode
+whitespace path. `tests/contracts/compiler/scanner.rv` writes separators
+and comments into a token stream and records the byte ranges before
+calling the scanner. Recheck with
+`python3 tools/contracts.py compiler --stage 2 --from-draw 0 --seed 1720418 --cases 256 --timeout 720`.
 The generated-only run previously missed version reporting, hex color
 parsing and FAT32 free-space hints. Keep `stdlib.cli` version messages
 bounded and verify the exact text before reporting. `stdlib.fat_info`

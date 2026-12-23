@@ -76,3 +76,43 @@ fn test_scanner_numeric_boundaries() -> result<unit> {
         ok(())
     })
 }
+
+// Build an offset table while writing the source. Every draw includes
+// ASCII space and tab, a multibyte separator and a comment with bytes
+// that would terminate scanning outside a comment.
+fn test_scanner_mixed_trivia() -> result<unit> {
+    let separators = [hex"c285",hex"c2a0",hex"e19a80",hex"e28089",hex"e280a8",hex"e280af",hex"e38080"];
+    trials(|n| {
+        let space = separators[n%list_len(separators)];
+        let gap = bytes.join([b" \t",space,hex"0b0c0d0a"],b"");
+        let digits = encoding.bytes(int_text(n));
+        let comment = bytes.join([b"//",digits,hex"ff222f2f0d0a",gap],b"");
+        let words = [b"value",b"+=",digits,b"..=",b"limit"];
+        let mut data = gap;
+        let mut wanted = list<(int,int)>();
+        for i, word in words {
+            let start = bytes.len(data);
+            push(wanted,(start,start+bytes.len(word)));
+            let between = if i > 0 && draw(n,i) & 1 == 0 { gap } else { comment };
+            data = bytes.join([data,word,between],b"");
+        }
+        let mut seen = list<(int,int)>();
+        for span in scan_tokens(data) { push(seen,(span.start,span.end)); }
+        test.equal(seen,wanted);
+        test.equal(list_len(scan_tokens(bytes.concat(data,b"// final"))),list_len(words));
+
+        let pos = bytes.len(data);
+        let truncated = space[..1+draw(n,6)%(bytes.len(space)-1)];
+        for bad in [truncated,hex"80",hex"c0a0",hex"e2808b",hex"efbbbf",hex"ff"] {
+            // A bad scalar produces just one empty span. Additional
+            // input must never turn that span into a valid token.
+            for suffix in [b"",b"extra"] {
+                let tokens = scan_tokens(bytes.join([data,bad,suffix],b""));
+                test.equal(list_len(tokens),list_len(words)+1);
+                let stop = tokens[list_len(words)];
+                test.equal((stop.start,stop.end),(pos,pos));
+            }
+        }
+        ok(())
+    })
+}
