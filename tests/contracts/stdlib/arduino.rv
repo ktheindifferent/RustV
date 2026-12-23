@@ -444,3 +444,60 @@ fn test_arduino_array_diagnostics() -> result<unit> {
     test.equal(a.compile(a.Board::Uno, empty)?.static_ram, 2);
     ok(())
 }
+
+// Decode the unsigned bound loaded into r19:r18 before CP/CPC. A direct
+// index must stop on failure. array_get must return an absent value.
+fn arduino_limits(bytes flash) -> result<list<(int, bool)>> {
+    let mut limits = list<(int, bool)>();
+    let size = buf.len(flash);
+    if size < 12 || size % 2 != 0 { return err("partial AVR program"); }
+    for word in 2..size / 2 - 1 {
+        let at = 2 * word;
+        if flash[at..at+4] != hex"82179307" { continue; }
+        if size - at < 10 { return err("partial AVR range check"); }
+        let lo = option_ok_or(encoding.read_uint_le(flash,at-4,2),"low bound")?;
+        let hi = option_ok_or(encoding.read_uint_le(flash,at-2,2),"high bound")?;
+        test.equal((lo & 0xf0f0,hi & 0xf0f0),(0xe020,0xe030));
+        let bound = (lo & 15) | ((lo >> 4) & 240) | ((hi & 15) << 8) | ((hi & 0xf00) << 4);
+        let stop = flash[at+4..at+8] == hex"08f0ffcf";
+        if !stop {
+            // BRLO over the zero payload and absent flag, then a JMP.
+            if size - at < 16 { return err("partial optional read"); }
+            test.equal(flash[at+4..at+12],hex"28f080e090e040e0");
+            test.equal(flash[at+12..at+14],hex"0c94");
+        }
+        push(limits,(bound,stop));
+    }
+    ok(limits)
+}
+
+fn test_arduino_index_limits() -> result<unit> {
+    let header = "host fn eeprom_read(int address) -> u16; host fn eeprom_update(int address, u16 value); " +
+        "fn cycle() {} fn setup() { ";
+    trials(|n| {
+        let (board,capacity) = [(a.Board::Uno,1024),(a.Board::Nano,1024),
+            (a.Board::Duemilanove168,512),(a.Board::Mega2560,4096)][n % 4];
+        let info = a.profile(board);
+        test.equal(info.eeprom,capacity);
+        let count = if n <= 256 { n } else { draw(n,0) % ((info.ram - 24) / 2) };
+        let index = [0,count,count + 1,65535,capacity - 1,capacity][draw(n,1) % 6];
+        let body = header + f"let mut data = array[9u16; {count}]; let i: int = {index}; " +
+            "let sample = data[i]; let probe = array_get(data,i); data[i] += sample; " +
+            "let previous = eeprom_read(i); eeprom_update(i,previous); }";
+        let program = a.compile(board,body)?;
+        test.equal(program.static_ram,2 * count + 9);
+        test.expect(program.static_ram + program.stack <= info.ram,"index storage exceeds SRAM");
+        test.equal(arduino_limits(program.flash)?,[(count,true),(count,false),(count,true),
+            (capacity,true),(capacity,true)]);
+
+        let prefix = header + f"let data = array[0u16; {count}]; let x = data[";
+        test.expect(is_err(a.compile(board,prefix + int_text(count) + "]; }")),"one past array");
+        if count > 0 {
+            test.expect(is_ok(a.compile(board,prefix + int_text(count - 1) + "]; }")),"last array slot");
+        }
+        let write = header + "eeprom_update(";
+        test.expect(is_ok(a.compile(board,write + int_text(capacity - 1) + ",0u16); }")),"last EEPROM byte");
+        test.expect(is_err(a.compile(board,write + int_text(capacity) + ",0u16); }")),"one past EEPROM");
+        ok(())
+    })
+}
