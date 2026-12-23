@@ -111,3 +111,110 @@ fn overlay(image base, image layer, i64 x, i64 y) -> result<image> {
         })
     })
 }
+
+host fn dimensions(int width, int height) -> result<unit>;
+host fn shape(image source) -> result<(int, int)>;
+host fn rebuild(image source, int width, int height,
+                fn(native.View, native.Buffer, int, int) -> unit draw) -> result<image>;
+
+fn _min(int a, int b) -> int { if a < b { a } else { b } }
+fn _max(int a, int b) -> int { if a > b { a } else { b } }
+
+// Accumulate premultiplied channels without dividing. Even when an entire
+// 64-megapixel image forms a single block, each total fits in 42 bits.
+copy struct _Sum(int red, int green, int blue, int alpha);
+
+fn _sample(native.View data, int index) -> _Sum {
+    let p = _word(native.u32(data, index * 4));
+    let a = p & 255;
+    _Sum((p >> 24) * a, ((p >> 16) & 255) * a, ((p >> 8) & 255) * a, a)
+}
+
+fn _add(_Sum x, _Sum y) -> _Sum {
+    _Sum(x.red + y.red, x.green + y.green, x.blue + y.blue, x.alpha + y.alpha)
+}
+
+fn _remove(_Sum x, _Sum y) -> _Sum {
+    _Sum(x.red - y.red, x.green - y.green, x.blue - y.blue, x.alpha - y.alpha)
+}
+
+fn _average(_Sum total, int count) -> int {
+    let weight = total.alpha;
+    let a = (weight + count / 2) / count;
+    if a == 0 { return 0; }
+    let r = (total.red + weight / 2) / weight;
+    let g = (total.green + weight / 2) / weight;
+    let b = (total.blue + weight / 2) / weight;
+    _word((r << 24) | (g << 16) | (b << 8) | a)
+}
+
+fn pixelate(image source, int block) -> result<image> {
+    if block == 0 { return err("expected a positive pixel block size"); }
+    if block == 1 {
+        shape(source)?;
+        return ok(source);
+    }
+    edit(source, |out, w, h| {
+        let data = native.view(out);
+        let side = _min(block, _max(w, h));
+        let mut top = 0;
+        while top < h {
+            let bottom = _min(top + side, h);
+            let mut left = 0;
+            while left < w {
+                let right = _min(left + side, w);
+                let mut sum = _Sum(0, 0, 0, 0);
+                for y in top..bottom {
+                    for x in left..right {
+                        sum = _add(sum, _sample(data, y * w + x));
+                    }
+                }
+                let pixel = _average(sum, (right - left) * (bottom - top));
+                for y in top..bottom {
+                    native.fill_u32(out, 4 * (y * w + left), right - left, pixel);
+                }
+                left = right;
+            }
+            top = bottom;
+        }
+        ok(())
+    })
+}
+
+fn _coverage(int pos, int radius, int size) -> int {
+    1 + _min(pos, radius) + _min(size - 1 - pos, radius)
+}
+
+// Each row adds at most one new sample per column and retires at most
+// one. A second sliding sum walks the columns, including partial edges.
+fn blur(image source, int radius) -> result<image> {
+    let (width, height) = shape(source)?;
+    if radius == 0 { return ok(source); }
+    let r = _min(radius, _max(width, height));
+    rebuild(source, width, height, |data, out, w, h| {
+        let zero = _Sum(0, 0, 0, 0);
+        let mut columns = [zero; w];
+        for y in 0.._min(r, h) {
+            for x in 0..w {
+                columns[x] = _add(columns[x], _sample(data, y * w + x));
+            }
+        }
+        for y in 0..h {
+            let mut sum = zero;
+            for x in 0..w {
+                let mut part = columns[x];
+                if y > r { part = _remove(part, _sample(data, (y - r - 1) * w + x)); }
+                if y + r < h { part = _add(part, _sample(data, (y + r) * w + x)); }
+                columns[x] = part;
+                if x < r { sum = _add(sum, part); }
+            }
+            let rows = _coverage(y, r, h);
+            for x in 0..w {
+                if x > r { sum = _remove(sum, columns[x - r - 1]); }
+                if x + r < w { sum = _add(sum, columns[x + r]); }
+                let pixel = _average(sum, rows * _coverage(x, r, w));
+                native.put_u32(out, 4 * (y * w + x), pixel);
+            }
+        }
+    })
+}
