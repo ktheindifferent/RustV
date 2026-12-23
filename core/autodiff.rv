@@ -1,0 +1,505 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Reverse-mode differentiation over a bounded, ordered tensor graph.
+// The graph holds names and operations. Each trace owns one forward pass.
+use std tensor;
+use std math;
+use std random;
+use std text;
+
+copy enum _Op {
+    Input, Add, Subtract, Multiply, Divide, Matmul, Relu, Sigmoid, Tanh, Exp, Log, Sqrt,
+    Detach, Reshape, Permute, Gather, Concat, Sum, Mean, Softmax, LogSoftmax, LayerNorm,
+    Convolution, Pool, Attention, Dropout, CrossEntropy, Squared
+}
+
+eq struct _Node(text name, _Op op, list<text> sources, list<int> args, f64 scalar, int index);
+eq struct Graph(private list<_Node> nodes, private map<text, _Op> names);
+eq struct Trace(private list<_Node> nodes, private map<text, tensor.Tensor> saved,
+    private tensor.Tensor output, private option<int> seed);
+eq struct Gradients(private Trace trace, private map<text, tensor.Tensor> slopes);
+eq struct Adam(private map<text, tensor.Tensor> weights, private map<text, tensor.Tensor> first,
+    private map<text, tensor.Tensor> second, private int steps);
+
+fn _add(mut Graph plan, text name, _Op op, list<text> sources, list<int> args, f64 scalar) -> result<Graph> {
+    let index = list_len(plan.nodes);
+    if index >= 4096 || list_len(sources) > 256 { return err("gradient graph limit exceeded"); }
+    if name == "" || text.byte_len(name) > 255 || is_some(map_get(plan.names, name)) {
+        return err("expected a unique graph name of 1 to 255 bytes");
+    }
+    for source in sources {
+        if !is_some(map_get(plan.names, source)) { return err(f"unknown graph input {source}"); }
+    }
+    put(plan.names, name, op);
+    push(plan.nodes, _Node(name, op, sources, args, scalar, index));
+    ok(plan)
+}
+
+fn graph(list<text> inputs) -> result<Graph> {
+    if list_len(inputs) == 0 { return err("a graph needs inputs"); }
+    let mut plan = Graph(list<_Node>(), map<text, _Op>());
+    for name in inputs {
+        plan = _add(plan, name, _Op::Input, list<text>(), list<int>(), 0f64)?;
+    }
+    ok(plan)
+}
+
+fn add(Graph plan, text name, text left, text right) -> result<Graph> {
+    _add(plan, name, _Op::Add, [left, right], list<int>(), 0f64)
+}
+
+fn subtract(Graph plan, text name, text left, text right) -> result<Graph> {
+    _add(plan, name, _Op::Subtract, [left, right], list<int>(), 0f64)
+}
+
+fn multiply(Graph plan, text name, text left, text right) -> result<Graph> {
+    _add(plan, name, _Op::Multiply, [left, right], list<int>(), 0f64)
+}
+
+fn divide(Graph plan, text name, text left, text right) -> result<Graph> {
+    _add(plan, name, _Op::Divide, [left, right], list<int>(), 0f64)
+}
+
+fn matmul(Graph plan, text name, text left, text right) -> result<Graph> {
+    _add(plan, name, _Op::Matmul, [left, right], list<int>(), 0f64)
+}
+
+fn relu(Graph plan, text name, text input) -> result<Graph> {
+    _add(plan, name, _Op::Relu, [input], list<int>(), 0f64)
+}
+
+fn sigmoid(Graph plan, text name, text input) -> result<Graph> {
+    _add(plan, name, _Op::Sigmoid, [input], list<int>(), 0f64)
+}
+
+fn tanh(Graph plan, text name, text input) -> result<Graph> {
+    _add(plan, name, _Op::Tanh, [input], list<int>(), 0f64)
+}
+
+fn exp(Graph plan, text name, text input) -> result<Graph> {
+    _add(plan, name, _Op::Exp, [input], list<int>(), 0f64)
+}
+
+fn log(Graph plan, text name, text input) -> result<Graph> {
+    _add(plan, name, _Op::Log, [input], list<int>(), 0f64)
+}
+
+fn square_root(Graph plan, text name, text input) -> result<Graph> {
+    _add(plan, name, _Op::Sqrt, [input], list<int>(), 0f64)
+}
+
+fn detach(Graph plan, text name, text input) -> result<Graph> {
+    _add(plan, name, _Op::Detach, [input], list<int>(), 0f64)
+}
+
+fn reshape(Graph plan, text name, text input, list<int> shape) -> result<Graph> {
+    if list_len(shape) > 32 { return err("tensor rank exceeds 32"); }
+    let mut inferred = false;
+    let mut size = 1;
+    for d in shape {
+        if d == 0 {
+            if inferred { return err("only one dimension may be inferred"); }
+            inferred = true;
+        } else {
+            if d > 16777216 / size { return err("reshape exceeds tensor size limit"); }
+            size *= d;
+        }
+    }
+    _add(plan, name, _Op::Reshape, [input], shape, 0f64)
+}
+
+fn permute(Graph plan, text name, text input, list<int> axes) -> result<Graph> {
+    if list_len(axes) > 32 || set_len(set_from(axes)) != list_len(axes) {
+        return err("invalid tensor permutation");
+    }
+    for axis in axes {
+        if axis >= list_len(axes) { return err("invalid tensor axis"); }
+    }
+    _add(plan, name, _Op::Permute, [input], axes, 0f64)
+}
+
+fn gather(Graph plan, text name, text input, int axis, list<int> indices) -> result<Graph> {
+    if axis >= 32 || list_len(indices) == 0 || list_len(indices) > 16777216 {
+        return err("invalid gather request");
+    }
+    let mut args = [axis];
+    list_extend(args, indices);
+    _add(plan, name, _Op::Gather, [input], args, 0f64)
+}
+
+fn concat(Graph plan, text name, list<text> sources, int axis) -> result<Graph> {
+    if list_len(sources) == 0 || axis >= 32 { return err("invalid concat request"); }
+    _add(plan, name, _Op::Concat, sources, [axis], 0f64)
+}
+
+fn sum(Graph plan, text name, text input, int axis) -> result<Graph> {
+    _add(plan, name, _Op::Sum, [input], [axis], 0f64)
+}
+
+fn mean(Graph plan, text name, text input, int axis) -> result<Graph> {
+    _add(plan, name, _Op::Mean, [input], [axis], 0f64)
+}
+
+fn softmax(Graph plan, text name, text input, int axis) -> result<Graph> {
+    _add(plan, name, _Op::Softmax, [input], [axis], 0f64)
+}
+
+fn log_softmax(Graph plan, text name, text input, int axis) -> result<Graph> {
+    _add(plan, name, _Op::LogSoftmax, [input], [axis], 0f64)
+}
+
+fn layer_norm(Graph plan, text name, text input, f64 epsilon) -> result<Graph> {
+    if !math.finite64(epsilon) || epsilon <= 0f64 { return err("invalid layer norm epsilon"); }
+    _add(plan, name, _Op::LayerNorm, [input], list<int>(), epsilon)
+}
+
+fn conv2d(Graph plan, text name, text input, text filters, int stride, int padding) -> result<Graph> {
+    if stride == 0 || padding > 16777216 { return err("invalid convolution options"); }
+    _add(plan, name, _Op::Convolution, [input, filters], [stride, padding], 0f64)
+}
+
+fn max_pool2d(Graph plan, text name, text input, int window, int stride) -> result<Graph> {
+    if window == 0 || stride == 0 { return err("invalid pooling options"); }
+    _add(plan, name, _Op::Pool, [input], [window, stride], 0f64)
+}
+
+fn attention(Graph plan, text name, text query, text key, text value, bool causal) -> result<Graph> {
+    _add(plan, name, _Op::Attention, [query, key, value], [if causal { 1 } else { 0 }], 0f64)
+}
+
+fn dropout(Graph plan, text name, text input, f64 probability) -> result<Graph> {
+    if !math.finite64(probability) || probability < 0f64 || probability >= 1f64 {
+        return err("dropout requires a probability in [0, 1)");
+    }
+    _add(plan, name, _Op::Dropout, [input], list<int>(), probability)
+}
+
+fn cross_entropy(Graph plan, text name, text logits, text targets) -> result<Graph> {
+    _add(plan, name, _Op::CrossEntropy, [logits, targets], list<int>(), 0f64)
+}
+
+fn mean_squared_error(Graph plan, text name, text prediction, text targets) -> result<Graph> {
+    _add(plan, name, _Op::Squared, [prediction, targets], list<int>(), 0f64)
+}
+
+fn _sigmoid(f64 value) -> f64 {
+    if value < 0f64 {
+        let e = math.exp64(value);
+        return e / (1f64 + e);
+    }
+    1f64 / (1f64 + math.exp64(-value))
+}
+
+fn _tanh(f64 value) -> f64 {
+    let z = math.exp_m1_64(-2f64 * math.abs64(value));
+    let magnitude = -z / (2f64 + z);
+    if value < 0f64 { -magnitude } else { magnitude }
+}
+
+fn _mask(_Node step, tensor.Tensor input, option<int> seed) -> result<tensor.Tensor> {
+    let some(key) = seed else { return ok(input); };
+    if step.scalar == 0f64 { return ok(input); }
+    let scale = 1f64 / (1f64 - step.scalar);
+    let mut data = list<f64>();
+    for i, value in tensor.data(input) {
+        // Reserve exactly one tensor's worth of draws per graph node.
+        let draw = random.int_at(key, step.index * 16777216 + i);
+        let unit = math.real(draw >> 11) / 9007199254740992f64;
+        push(data, if unit < step.scalar { 0f64 } else { value * scale });
+    }
+    tensor.create(tensor.shape(input), data)
+}
+
+fn _loss(_Op op, tensor.Tensor x, tensor.Tensor y) -> result<tensor.Tensor> {
+    let dims = tensor.shape(x);
+    if dims != tensor.shape(y) { return err("target shape mismatch"); }
+    let count = tensor.size(x);
+    let expected = tensor.data(y);
+    let mut total = 0f64;
+    if op == _Op::Squared {
+        for i, value in tensor.data(x) {
+            let error = value - expected[i];
+            total += (error / math.real(count)) * error;
+        }
+    } else {
+        let some(width) = list_last(dims) else { return err("missing classes"); };
+        if width < 2 { return err("at least two classes are required"); }
+        let logs = tensor.data(tensor.log_softmax(x, tensor.rank(x) - 1)?);
+        let rows = count / width;
+        for row in 0..rows {
+            let mut mass = 0f64;
+            for j in 0..width {
+                let i = row * width + j;
+                let p = expected[i];
+                if p < 0f64 || p > 1f64 { return err("invalid target probability"); }
+                mass += p;
+                total -= (p * logs[i]) / math.real(rows);
+            }
+            if math.abs64(1f64 - mass) > 1e-8f64 { return err("target probabilities must sum to one"); }
+        }
+    }
+    tensor.filled(list<int>(), total)
+}
+
+fn _apply(_Node step, list<tensor.Tensor> args, option<int> seed) -> result<tensor.Tensor> {
+    let x = args[0];
+    let opts = step.args;
+    match step.op {
+        _Op::Input { err("expected an operation") }
+        _Op::Add { tensor.add(x, args[1]) }
+        _Op::Subtract { tensor.subtract(x, args[1]) }
+        _Op::Multiply { tensor.multiply(x, args[1]) }
+        _Op::Divide { tensor.divide(x, args[1]) }
+        _Op::Matmul { tensor.matmul(x, args[1]) }
+        _Op::Relu { tensor.map_values(x, |v| math.max64(0f64, v)) }
+        _Op::Sigmoid { tensor.map_values(x, |v| _sigmoid(v)) }
+        _Op::Tanh { tensor.map_values(x, |v| _tanh(v)) }
+        _Op::Exp { tensor.map_values(x, |v| math.exp64(v)) }
+        _Op::Log { tensor.map_values(x, |v| math.ln64(v)) }
+        _Op::Sqrt { tensor.map_values(x, |v| math.sqrt64(v)) }
+        _Op::Detach { ok(x) }
+        _Op::Reshape {
+            let mut dims = opts;
+            let mut product = 1;
+            for d in dims {
+                if d != 0 { product *= d; }
+            }
+            for i, d in opts {
+                if d == 0 { dims[i] = tensor.size(x) / product; }
+            }
+            tensor.reshape(x, dims)
+        }
+        _Op::Permute { tensor.permute(x, opts) }
+        _Op::Gather { tensor.gather(x, opts[0], opts[1..]) }
+        _Op::Concat { tensor.concat(args, opts[0]) }
+        _Op::Sum { tensor.sum(x, opts[0]) }
+        _Op::Mean { tensor.mean(x, opts[0]) }
+        _Op::Softmax { tensor.softmax(x, opts[0]) }
+        _Op::LogSoftmax { tensor.log_softmax(x, opts[0]) }
+        _Op::LayerNorm { tensor.layer_norm(x, step.scalar) }
+        _Op::Convolution { tensor.conv2d(x, args[1], opts[0], opts[1]) }
+        _Op::Pool { tensor.max_pool2d(x, opts[0], opts[1]) }
+        _Op::Attention { tensor.attention(x, args[1], args[2], opts[0] == 1) }
+        _Op::Dropout { _mask(step, x, seed) }
+        _Op::CrossEntropy { _loss(step.op, x, args[1]) }
+        _Op::Squared { _loss(step.op, x, args[1]) }
+    }
+}
+
+fn _args(_Node step, map<text, tensor.Tensor> values) -> result<list<tensor.Tensor>> {
+    let mut items = list<tensor.Tensor>();
+    for source in step.sources {
+        let some(item) = map_get(values, source) else { return err(f"missing input {source}"); };
+        push(items, item);
+    }
+    ok(items)
+}
+
+fn _run(Graph plan, map<text, tensor.Tensor> inputs, text target, option<int> seed) -> result<Trace> {
+    if !is_some(map_get(plan.names, target)) { return err(f"unknown graph output {target}"); }
+    for name in map_keys(inputs) {
+        if map_get(plan.names, name) != some(_Op::Input) { return err(f"unexpected graph input {name}"); }
+    }
+    // Mark just the dependencies needed for this result. Prediction can
+    // skip a loss branch entirely, with no target tensors supplied.
+    let mut needed = set<text>();
+    set_insert(needed, target);
+    for i in 0..list_len(plan.nodes) {
+        let node = plan.nodes[list_len(plan.nodes) - 1 - i];
+        if set_contains(needed, node.name) {
+            for source in node.sources { set_insert(needed, source); }
+        }
+    }
+    let mut saved = map<text, tensor.Tensor>();
+    let mut visited = list<_Node>();
+    let mut count = 0;
+    for node in plan.nodes {
+        if !set_contains(needed, node.name) { continue; }
+        let name = node.name;
+        let x = if node.op == _Op::Input {
+            option_ok_or(map_get(inputs, name), f"missing input {name}")?
+        } else {
+            _apply(node, _args(node, saved)?, seed)?
+        };
+        count += tensor.size(x);
+        if count > 33554432 { return err("gradient trace exceeds 33554432 elements"); }
+        put(saved, name, x);
+        push(visited, node);
+    }
+    let value = option_ok_or(map_get(saved, target), "missing output")?;
+    ok(Trace(visited, saved, value, seed))
+}
+
+fn run(Graph plan, map<text, tensor.Tensor> inputs, text target) -> result<Trace> {
+    _run(plan, inputs, target, none())
+}
+
+fn train(Graph plan, map<text, tensor.Tensor> inputs, text target, int seed) -> result<Trace> {
+    _run(plan, inputs, target, some(seed))
+}
+
+fn output(Trace trace) -> tensor.Tensor { trace.output }
+
+fn value(Trace trace, text name) -> result<tensor.Tensor> {
+    option_ok_or(map_get(trace.saved, name), f"value {name} was not recorded")
+}
+
+fn backward(Trace trace, tensor.Tensor upstream) -> result<Gradients> {
+    if tensor.shape(upstream) != tensor.shape(trace.output) { return err("upstream shape mismatch"); }
+    let last = list_len(trace.nodes) - 1;
+    let mut slopes = map<text, tensor.Tensor>();
+    put(slopes, trace.nodes[last].name, upstream);
+    for i in 0..list_len(trace.nodes) {
+        let node = trace.nodes[last - i];
+        // Stop at a detached edge. Multiplying an ancestor's undefined
+        // derivative by zero can otherwise poison an unrelated path.
+        if node.op == _Op::Input || node.op == _Op::Detach { continue; }
+        let some(grad) = map_get(slopes, node.name) else { continue; };
+        let inputs = _args(node, trace.saved)?;
+        let parts = _pull(node, inputs, value(trace, node.name)?, grad, trace.seed)?;
+        // A source can occur on multiple edges, including both operands.
+        for j, name in node.sources {
+            if let some(prior) = map_get(slopes, name) {
+                put(slopes, name, tensor.add(prior, parts[j])?);
+            } else {
+                put(slopes, name, parts[j]);
+            }
+        }
+    }
+    ok(Gradients(trace, slopes))
+}
+
+fn gradients(Trace trace) -> result<Gradients> {
+    if tensor.rank(trace.output) != 0 { return err("a non-scalar result requires an upstream tensor"); }
+    backward(trace, tensor.filled(list<int>(), 1f64)?)
+}
+
+fn gradient(Gradients derivatives, text name) -> result<tensor.Tensor> {
+    if let some(slope) = map_get(derivatives.slopes, name) { return ok(slope); }
+    // A recorded value reached only through detach has zero derivative.
+    tensor.filled(tensor.shape(value(derivatives.trace, name)?), 0f64)
+}
+
+fn _weights(map<text, tensor.Tensor> weights) -> result<unit> {
+    if map_len(weights) == 0 || map_len(weights) > 4096 { return err("expected 1 to 4096 parameters"); }
+    let mut count = 0;
+    for name, item in weights {
+        if name == "" || text.byte_len(name) > 255 { return err("invalid parameter name"); }
+        count += tensor.size(item);
+        if count > 16777216 { return err("optimizer exceeds 16777216 parameter elements"); }
+    }
+    ok(())
+}
+
+fn adam(map<text, tensor.Tensor> weights) -> result<Adam> {
+    _weights(weights)?;
+    let mut zeros = map<text, tensor.Tensor>();
+    for name, item in weights { put(zeros, name, tensor.filled(tensor.shape(item), 0f64)?); }
+    ok(Adam(weights, zeros, zeros, 0))
+}
+
+fn parameters(Adam state) -> map<text, tensor.Tensor> { state.weights }
+
+fn updates(Adam state) -> int { state.steps }
+
+// A clipped global L2 norm, scaled by its largest term before squaring.
+fn _scale(list<text> names, Gradients derivatives, f64 clip) -> result<f64> {
+    if clip == 0f64 { return ok(1f64); }
+    let mut peak = 0f64;
+    for name in names {
+        for v in tensor.data(gradient(derivatives, name)?) { peak = math.max64(peak, math.abs64(v)); }
+    }
+    if peak == 0f64 { return ok(1f64); }
+    let mut total = 0f64;
+    for name in names {
+        for v in tensor.data(gradient(derivatives, name)?) {
+            let relative = v / peak;
+            total += relative * relative;
+        }
+    }
+    ok(math.min64(1f64, clip / peak / math.sqrt64(total)))
+}
+
+fn step(mut Adam state, Gradients derivatives, f64 rate, f64 clip) -> result<Adam> {
+    if !math.finite64(rate) || rate <= 0f64 || !math.finite64(clip) || clip < 0f64 {
+        return err("expected positive learning rate and nonnegative gradient limit");
+    }
+    if state.steps >= 9007199254740991 { return err("optimizer step counter exhausted"); }
+    let mut inputs = set<text>();
+    for node in derivatives.trace.nodes {
+        if node.op == _Op::Input { set_insert(inputs, node.name); }
+    }
+    let mut names = map_keys(state.weights);
+    list_sort(names);
+    for name in names {
+        if !set_contains(inputs, name) { return err(f"parameter {name} is not a recorded input"); }
+        if map_get(state.weights, name) != map_get(derivatives.trace.saved, name) {
+            return err(f"gradient for {name} came from different parameters");
+        }
+    }
+    let scale = _scale(names, derivatives, clip)?;
+    state.steps += 1;
+    let count = math.real(state.steps);
+    let first_scale = 1f64 - math.pow64(0.9f64, count);
+    let second_scale = 1f64 - math.pow64(0.999f64, count);
+    for name in names {
+        let shape = tensor.shape(value(derivatives.trace, name)?);
+        let mut w = tensor.data(value(derivatives.trace, name)?);
+        let mut m = tensor.data(option_ok_or(map_get(state.first, name), "missing first moment")?);
+        let mut v = tensor.data(option_ok_or(map_get(state.second, name), "missing second moment")?);
+        for i, raw in tensor.data(gradient(derivatives, name)?) {
+            let g = raw * scale;
+            m[i] = 0.9f64 * m[i] + 0.1f64 * g;
+            v[i] = 0.999f64 * v[i] + 0.001f64 * g * g;
+            let correction = (m[i] / first_scale) / (math.sqrt64(v[i] / second_scale) + 1e-8f64);
+            w[i] -= rate * correction;
+        }
+        put(state.weights, name, tensor.create(shape, w)?);
+        put(state.first, name, tensor.create(shape, m)?);
+        put(state.second, name, tensor.create(shape, v)?);
+    }
+    ok(state)
+}
+
+// Named tensors keep the optimizer independent of the container format.
+fn checkpoint(Adam state) -> result<map<text, tensor.Tensor>> {
+    let mut saved = map<text, tensor.Tensor>();
+    put(saved, "adam/step", tensor.filled(list<int>(), math.real(state.steps))?);
+    for name, item in state.weights { put(saved, "value/" + name, item); }
+    for name, item in state.first { put(saved, "first/" + name, item); }
+    for name, item in state.second { put(saved, "second/" + name, item); }
+    ok(saved)
+}
+
+fn resume(map<text, tensor.Tensor> saved) -> result<Adam> {
+    let counter = option_ok_or(map_get(saved, "adam/step"), "missing optimizer step")?;
+    if tensor.rank(counter) != 0 { return err("expected scalar optimizer step"); }
+    let number = tensor.data(counter)[0];
+    let some(steps) = math.floor_int(number) else { return err("invalid optimizer step"); };
+    if steps > 9007199254740991 || math.real(steps) != number { return err("invalid optimizer step"); }
+    let mut weights = map<text, tensor.Tensor>();
+    let mut first = map<text, tensor.Tensor>();
+    let mut second = map<text, tensor.Tensor>();
+    for key, item in saved {
+        if let some(name) = text.strip_prefix(key, "value/") {
+            let m = option_ok_or(map_get(saved, "first/" + name), "missing first moment")?;
+            let v = option_ok_or(map_get(saved, "second/" + name), "missing second moment")?;
+            if tensor.shape(m) != tensor.shape(item) || tensor.shape(v) != tensor.shape(item) {
+                return err("invalid moment shape");
+            }
+            for x in tensor.data(v) {
+                if x < 0f64 || steps == 0 && x != 0f64 { return err("invalid second moment"); }
+            }
+            if steps == 0 {
+                for x in tensor.data(m) {
+                    if x != 0f64 { return err("invalid initial first moment"); }
+                }
+            }
+            put(weights, name, item);
+            put(first, name, m);
+            put(second, name, v);
+        }
+    }
+    if map_len(saved) != 3 * map_len(weights) + 1 { return err("unexpected optimizer key"); }
+    _weights(weights)?;
+    ok(Adam(weights, first, second, steps))
+}

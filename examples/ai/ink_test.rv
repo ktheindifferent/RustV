@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use local ink;
+use std random;
+use std math;
+use std tensor as t;
+
+fn test_ink_model() -> result<unit> {
+    let weights = ink.load(embed_bytes("ink.safetensors"))?;
+    let graph = ink.network()?;
+    let mut clean = list<f64>();
+    let mut expected = list<int>();
+    for label in 0..4 {
+        for y in 2..6 {
+            for x in 2..6 {
+                list_extend(clean, ink.mark(label, x, y));
+                push(expected, label);
+            }
+        }
+    }
+    let result = ink.predict(graph, weights, t.create([64, 8, 8, 1], clean)?)?;
+    let labels = t.argmax(result, 1)?;
+    let mut right = 0;
+    for i, label in labels {
+        if label == expected[i] { right += 1; }
+    }
+    print(f"Clean {right} / 64");
+    if right != 64 { return err("clean mark misclassified"); }
+    if is_ok(ink.load(b"")) || is_ok(ink.load(b"not a model")) { return err("bad model accepted"); }
+    ok(())
+}
+
+fn test_ink_damaged_marks() -> result<unit> {
+    let weights = ink.load(embed_bytes("ink.safetensors"))?;
+    let graph = ink.network()?;
+    let mut samples = list<f64>();
+    let mut labels = list<int>();
+    for version in 0..16 {
+        for label in 0..4 {
+            for y in 2..6 {
+                for x in 2..6 {
+                    if (x + y) % 4 != 0 { continue; }
+                    let glyph = ink.mark(label, x, y);
+                    let mut strokes = list<int>();
+                    for i, v in glyph { if v > 0f64 { push(strokes, i); } }
+                    let hole = strokes[version % list_len(strokes)];
+                    for i, v in glyph {
+                        let noise = math.widen(random.unit_at(80777, list_len(samples))) * 0.20f64;
+                        push(samples, if i == hole || v == 0f64 { noise } else { 1f64 - noise });
+                    }
+                    push(labels, label);
+                }
+            }
+        }
+    }
+    let images = t.create([list_len(labels), 8, 8, 1], samples)?;
+    let guesses = t.argmax(ink.predict(graph, weights, images)?, 1)?;
+    let mut correct = 0;
+    for i, guess in guesses { if guess == labels[i] { correct += 1; } }
+    print(f"Missing ink {correct} / {list_len(labels)}");
+    if correct < 224 { return err("too many damaged marks misclassified"); }
+    ok(())
+}

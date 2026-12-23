@@ -58,8 +58,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("file_time", calendar, "emit-sync")
     for name in ("file_identity", "tree_walk"):
         translate(name, [ROOT / "core" / (name + ".rv")], "emit-sync")
-    for name in ("algorithms", "arduino", "binary", "buffer", "cli", "collections", "csv_file", "cuid", "devices", "disk", "docopt", "editing", "elf", "encoding", "fat", "firmware", "forms", "fs", "geo", "glob", "graph", "grid", "history", "html", "ids", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "music", "navigation", "neural", "numeric", "object_id", "option", "parallel", "pcm", "pe", "physics", "random", "random_native", "ranges",
-                 "regex", "resample", "result", "seq", "source", "stats", "stats_table", "streams", "task", "tensor", "terminal", "test", "time", "toml", "tween", "uefi", "ui", "unicode", "url", "url_scope", "uuid", "uuid_native", "webapp", "wire"):
+    for name in ("algorithms", "arduino", "autodiff", "binary", "buffer", "cli", "collections", "csv_file", "cuid", "devices", "disk", "docopt", "editing", "elf", "encoding", "fat", "firmware", "forms", "fs", "geo", "glob", "graph", "grid", "history", "html", "ids", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "music", "navigation", "neural", "numeric", "object_id", "option", "parallel", "pcm", "pe", "physics", "random", "random_native", "ranges",
+                 "regex", "resample", "result", "safetensors", "seq", "source", "stats", "stats_table", "streams", "task", "tensor", "terminal", "test", "time", "toml", "tween", "uefi", "ui", "unicode", "url", "url_scope", "uuid", "uuid_native", "webapp", "wire"):
         sources = [ROOT / "core" / (name + ".rv")]
         if name == "cli":
             sources.extend(sorted((ROOT / "core").glob("cli_*.rv")))
@@ -71,6 +71,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.extend(calendar)
         if name == "random":
             sources.append(ROOT / "core/random_host.rv")
+        if name == "autodiff":
+            sources.append(ROOT / "core/autodiff_ops.rv")
         if name == "initrd":
             sources.append(ROOT / "core/cpio.rv")
         if name == "physics":
@@ -412,11 +414,13 @@ def main():
         install_importer(sdk, host)
         for name in ("native_pack.py", "native_pack.rv", "native_libraries.py", "native_test.rv"):
             shutil.copy2(ROOT / "tools" / name, sdk / name)
-        for folder in ("arduino", "iot", "os", "web"):
+        for folder in ("ai", "arduino", "iot", "os", "web"):
             destination = sdk / "examples" / folder
             destination.mkdir(parents=True)
             for source in (ROOT / "examples" / folder).glob("*.rv"):
                 shutil.copy2(source, destination)
+        for asset in ("ink.safetensors", "ink_pad.json"):
+            shutil.copy2(ROOT / "examples/ai" / asset, sdk / "examples/ai")
         shutil.copy2(ROOT / "examples/shape_classifier.rv", sdk / "examples")
         shutil.copy2(ROOT / "LICENSE", sdk)
         shutil.copy2(ROOT / "core/LICENSE.color.txt", sdk)

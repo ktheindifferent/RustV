@@ -1,0 +1,362 @@
+# Differentiate a tensor computation
+
+Use `std autodiff` for a computation that combines several [tensor operations](tensor.md). Give each operation a name and refer to it later by that name. A graph contains no weights or input data. One graph can serve different batches, and a recorded forward pass can supply several derivatives. For a complete application see [Ink Lab](../learning.md).
+
+## Differentiate a shared input
+
+The graph below squares each entry of a vector. Adding a detached copy doubles the forward result. Only the original square contributes to the derivative. Both occurrences of `x` in the product receive a contribution.
+
+```rustv playground
+use std autodiff as ad;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let mut g = ad.graph(["x"])?;
+    g = ad.multiply(g, "square", "x", "x")?;
+    g = ad.detach(g, "fixed", "square")?;
+    g = ad.add(g, "twice", "square", "fixed")?;
+    g = ad.sum(g, "total", "twice", 0)?;
+    let input = map["x" => t.create([2], [2f64, -3f64])?];
+    let pass = ad.run(g, input, "total")?;
+    let y = t.data(ad.output(pass))[0];
+    let square = ad.value(pass, "square")?;
+    let grad = t.data(ad.gradient(ad.gradients(pass)?, "x")?);
+    print(f"sum {y:.1} from {t.size(square)} squares");
+    print(f"gradient {grad[0]:.1} {grad[1]:.1}");
+
+    let vector = ad.run(g, input, "square")?;
+    let weighted = ad.backward(vector, t.create([2], [0.5f64, 0f64])?)?;
+    let dx = t.data(ad.gradient(weighted, "x")?);
+    print(f"weighted {dx[0]:.1} {dx[1]:.1}");
+    ok(())
+}
+```
+
+```text
+sum 26.0 from 2 squares
+gradient 4.0 -6.0
+weighted 2.0 0.0
+```
+
+### `autodiff.graph`
+
+Start with at least one input. Names are unique, nonempty and at most 255 UTF-8 bytes. Each operation returns the extended graph. Its inputs must already exist, which prevents cycles. The graph can contain 4,096 names including inputs.
+
+### `autodiff.multiply`
+
+Multiply element by element, broadcasting trailing dimensions as needed. Reusing a source on several edges adds the derivatives from each edge.
+
+### `autodiff.detach`
+
+Pass the value through and stop differentiation on this edge. A recorded value reached only through detached edges has zero derivative. Other paths to the same input still contribute.
+
+### `autodiff.add`
+
+Add tensors with broadcasting. For example, adding a vector of offsets to the last axis of a batch sums its gradient over all the other axes.
+
+### `autodiff.sum`
+
+Sum along one zero-based axis, removing that axis. Its derivative repeats the upstream value along the removed dimension.
+
+### `autodiff.run`
+
+Evaluate only the dependencies of the requested target. Supply tensors by input name. Unused declared inputs can be omitted. Unknown keys, missing dependencies, incompatible shapes and nonfinite values fail the pass. A trace can hold up to 33,554,432 logical tensor elements. Dropout passes inputs through in this mode.
+
+### `autodiff.output`
+
+Read the requested result from a trace.
+
+### `autodiff.value`
+
+Look up a recorded input or intermediate by name. A branch skipped during evaluation has no recorded value.
+
+### `autodiff.gradients`
+
+Start backpropagation from a scalar with upstream weight one. A scalar has an empty shape. For a result with axes, supply a seed to `backward`.
+
+### `autodiff.backward`
+
+Compute a vector-Jacobian product. Supply a tensor of the exact output shape. The result describes the derivative of the sum of output elements multiplied by their corresponding seed elements. Use a single nonzero weight to inspect one output.
+
+### `autodiff.gradient`
+
+Read the accumulated derivative for a recorded name. The shape matches its forward value. A missing name returns an error.
+
+## Transform features
+
+Combine differentiable arithmetic and activation functions. Each node checks for nonfinite results. A domain error in a derivative can fail the backward pass even if the forward pass succeeded.
+
+```rustv playground
+use std autodiff as ad;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let mut g = ad.graph(["x", "scale"])?;
+    g = ad.square_root(g, "root", "x")?;
+    g = ad.log(g, "logarithm", "root")?;
+    g = ad.exp(g, "restored", "logarithm")?;
+    g = ad.divide(g, "scaled", "restored", "scale")?;
+    g = ad.subtract(g, "shift", "scaled", "scale")?;
+    g = ad.relu(g, "positive", "shift")?;
+    g = ad.sigmoid(g, "gate", "positive")?;
+    g = ad.tanh(g, "bounded", "gate")?;
+    let pass = ad.run(g, map["x" => t.create([2], [1f64, 4f64])?,
+        "scale" => t.filled(list<int>(), 1f64)?], "bounded")?;
+    let data = t.data(ad.output(pass));
+    print(f"{data[0]:.3} {data[1]:.3}");
+    ok(())
+}
+```
+
+```text
+0.462 0.624
+```
+
+### `autodiff.square_root`
+
+Take the square root element by element. At zero the derivative is singular. A nonzero upstream weight there fails the backward pass. An upstream weight of zero skips that element. Add a small positive constant before taking a root when a finite derivative at zero is required.
+
+### `autodiff.log`
+
+Take the natural logarithm. Inputs must be positive.
+
+### `autodiff.exp`
+
+Raise the natural base to each input. An overflow returns an error.
+
+### `autodiff.divide`
+
+Divide the left input by the right with broadcasting. A zero divisor fails the pass.
+
+### `autodiff.subtract`
+
+Subtract the right input from the left with broadcasting.
+
+### `autodiff.relu`
+
+Return the positive part. The derivative at zero is defined as zero.
+
+### `autodiff.sigmoid`
+
+Apply the logistic function using separate branches for negative and nonnegative inputs.
+
+### `autodiff.tanh`
+
+Apply the hyperbolic tangent. The derivative is one minus the squared output.
+
+## Select and normalize channels
+
+Rearrange a batch, select the same channel twice and normalize the feature axis. The gradient for a repeated index receives the sum of the corresponding output gradients.
+
+```rustv playground
+use std autodiff as ad;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let mut g = ad.graph(["x"])?;
+    g = ad.reshape(g, "rows", "x", [0, 2])?;
+    g = ad.permute(g, "cols", "rows", [1, 0])?;
+    g = ad.gather(g, "picked", "cols", 0, [0, 1, 0])?;
+    g = ad.concat(g, "joined", ["picked", "cols"], 0)?;
+    g = ad.layer_norm(g, "norm", "joined", 0.001f64)?;
+    g = ad.mean(g, "average", "norm", 0)?;
+    let x = t.create([4], [1f64, 2f64, 3f64, 4f64])?;
+    let pass = ad.run(g, map["x" => x], "average")?;
+    let data = t.data(ad.output(pass));
+    print(f"{data[0]:.2} {data[1]:.2}");
+    ok(())
+}
+```
+
+```text
+-1.00 1.00
+```
+
+### `autodiff.reshape`
+
+Keep the element count. One zero can stand for an inferred dimension, which is useful for variable batch sizes. A nonintegral inferred size fails.
+
+### `autodiff.permute`
+
+Supply every axis exactly once. The reverse pass applies the inverse order.
+
+### `autodiff.gather`
+
+Select indices along one axis, preserving order and repetitions. The index list belongs to the graph.
+
+### `autodiff.concat`
+
+Join one through 256 sources along one axis. All other dimensions must match. Backpropagation splits the gradient at the original boundaries.
+
+### `autodiff.layer_norm`
+
+Normalize each row of the final axis using the population variance and a positive finite epsilon. To learn a gain and bias, follow with `multiply` and `add`.
+
+### `autodiff.mean`
+
+Average over an axis, removing it. The reverse pass divides the gradient by the original axis length.
+
+## Classify a tiny image
+
+Find the strongest response in a two-by-two image. Map that one number to two scores and measure the loss for a label of class zero. An inference pass can skip the entire loss branch.
+
+```rustv playground
+use std autodiff as ad;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let mut g = ad.graph(["image", "kernel", "weights", "label"])?;
+    g = ad.conv2d(g, "response", "image", "kernel", 1, 0)?;
+    g = ad.max_pool2d(g, "peak", "response", 2, 2)?;
+    g = ad.reshape(g, "feature", "peak", [0, 1])?;
+    g = ad.matmul(g, "scores", "feature", "weights")?;
+    g = ad.softmax(g, "probability", "scores", 1)?;
+    g = ad.log_softmax(g, "logp", "scores", 1)?;
+    g = ad.cross_entropy(g, "loss", "scores", "label")?;
+    let mut inputs = map[
+        "image" => t.create([1, 2, 2, 1], [0f64, 1f64, 2f64, 0f64])?,
+        "kernel" => t.filled([1, 1, 1, 1], 1f64)?,
+        "weights" => t.from_rows([[1f64, 0f64]])?];
+    let p = t.data(ad.output(ad.run(g, inputs, "probability")?))[0];
+    let logp = t.data(ad.output(ad.run(g, inputs, "logp")?))[0];
+    put(inputs, "label", t.from_rows([[1f64, 0f64]])?);
+    let batch = ad.run(g, inputs, "loss")?;
+    let loss = t.data(ad.output(batch))[0];
+    let dw = t.data(ad.gradient(ad.gradients(batch)?, "kernel")?)[0];
+    print(f"p {p:.3} log p {logp:.3}");
+    print(f"loss {loss:.3} filter gradient {dw:.3}");
+    ok(())
+}
+```
+
+```text
+p 0.881 log p -0.127
+loss 0.127 filter gradient -0.238
+```
+
+### `autodiff.conv2d`
+
+Cross-correlate channels-last images `[batch, height, width, channels]` with filters `[height, width, input channels, output channels]`. Pass a positive stride and a symmetric zero padding. Incomplete trailing windows are skipped. Both images and filters receive gradients.
+
+### `autodiff.max_pool2d`
+
+Slide a square window with a positive stride. Keep the largest value in each channel. The first maximum in row-major order receives the derivative. Gradients from overlapping windows add.
+
+### `autodiff.matmul`
+
+Multiply the final two axes as matrices and broadcast leading dimensions. A shared matrix receives gradients from all batches in which it appears.
+
+### `autodiff.softmax`
+
+Convert scores to probabilities on one axis. Subtracting the maximum before exponentiating avoids overflow for large finite logits.
+
+### `autodiff.log_softmax`
+
+Compute log probabilities directly on an axis. This avoids taking the logarithm of a probability rounded to zero.
+
+### `autodiff.cross_entropy`
+
+Take **raw scores** and target probabilities of the same shape with at least two classes on the last axis. Each target row must sum to one within `1e-8`. Return the average negative log likelihood over rows as a scalar. A one-hot vector selects one class. Soft targets can distribute the label across classes.
+
+## Attend to earlier tokens
+
+Equal keys give equal attention weights to all visible tokens. With a causal mask the first result only sees the first token. The second averages both. A training pass can randomly omit features and reproduce that choice with the same seed.
+
+```rustv playground
+use std autodiff as ad;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let mut g = ad.graph(["q", "v"])?;
+    g = ad.attention(g, "context", "q", "q", "v", true)?;
+    g = ad.dropout(g, "features", "context", 0.5f64)?;
+    let inputs = map["q" => t.filled([1, 2, 1], 1f64)?,
+        "v" => t.create([1, 2, 1], [2f64, 6f64])?];
+    let context = t.data(ad.output(ad.run(g, inputs, "features")?));
+    let first = ad.train(g, inputs, "features", 7)?;
+    let repeat = ad.train(g, inputs, "features", 7)?;
+    print(f"context {context[0]:.1} {context[1]:.1}");
+    print(f"same mask {ad.output(first) == ad.output(repeat)}");
+    ok(())
+}
+```
+
+```text
+context 2.0 4.0
+same mask true
+```
+
+### `autodiff.attention`
+
+Compute scaled dot-product attention over the last two dimensions. Query and key must share a feature width, key and value a sequence length, and all three their leading dimensions. Causal attention requires equal query and key lengths and excludes later keys from both passes. The reverse pass recomputes one row of probabilities at a time.
+
+### `autodiff.dropout`
+
+During training, omit each element with probability `p` in `[0, 1)` and scale the retained elements by `1 / (1 - p)`. Backpropagation uses the same mask. Inference returns the input unchanged.
+
+### `autodiff.train`
+
+Record a training pass for the requested target. Choose a different seed for each step to vary the dropout mask. The seed and graph determine the mask. Parameter updates are a separate operation.
+
+## Fit one weight and resume
+
+The optimizer holds only the trainable inputs. Merge those with the batch before each pass. This example fits a weight to a single measurement and checks that a restored optimizer produces exactly the same next update.
+
+```rustv playground
+use std autodiff as ad;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let mut g = ad.graph(["w", "x", "y"])?;
+    g = ad.multiply(g, "prediction", "w", "x")?;
+    g = ad.mean_squared_error(g, "loss", "prediction", "y")?;
+    let mut model = ad.adam(map["w" => t.filled([1], 0f64)?])?;
+    for i in 0..3 {
+        let mut batch = ad.parameters(model);
+        put(batch, "x", t.filled([1], 2f64)?);
+        put(batch, "y", t.filled([1], 4f64)?);
+        let pass = ad.train(g, batch, "loss", i)?;
+        let d = ad.gradients(pass)?;
+        let restored = ad.resume(ad.checkpoint(model)?)?;
+        model = ad.step(model, d, 0.1f64, 1f64)?;
+        let same = model == ad.step(restored, d, 0.1f64, 1f64)?;
+        let loss = t.data(ad.output(pass))[0];
+        print(f"step {ad.updates(model)} loss {loss:.2} replay {same}");
+    }
+    ok(())
+}
+```
+
+```text
+step 1 loss 16.00 replay true
+step 2 loss 14.44 replay true
+step 3 loss 12.96 replay true
+```
+
+### `autodiff.mean_squared_error`
+
+Return the mean squared difference over every element of two identically shaped tensors. The result is a scalar.
+
+### `autodiff.adam`
+
+Start an optimizer with 1 to 4,096 named parameters and up to 16,777,216 parameter elements in total. Both moments and the step counter start at zero.
+
+### `autodiff.parameters`
+
+Read the current map of weights. For inference, this is the only part of an optimizer that the graph needs.
+
+### `autodiff.step`
+
+Apply one Adam update with bias correction, decay factors 0.9 and 0.999 and epsilon `1e-8`. Supply a positive learning rate. A positive final argument clips the global L2 norm over trainable parameters before updating moments. Zero disables clipping. Every parameter must match a recorded input in name, shape and value, so gradients from different weights are rejected.
+
+### `autodiff.updates`
+
+Read the number of completed steps. The exact counter limit is 9,007,199,254,740,991.
+
+### `autodiff.checkpoint`
+
+Export the scalar `adam/step` and each `value/`, `first/` and `second/` tensor keyed by parameter name. Use [SafeTensors](safetensors.md) with `F64` to preserve values exactly. Store the graph definition, batch order and seed policy separately.
+
+### `autodiff.resume`
+
+Restore the weights, moments and step counter together. Missing or additional entries, incompatible shapes, a negative second moment or a fractional step fail validation.

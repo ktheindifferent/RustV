@@ -98,6 +98,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 
 - [`core` · Use built-in values and collections](api/core.md)
 - [`algorithms` · Search, sort and enumerate choices](api/algorithms.md)
+- [`autodiff` · Differentiate a tensor computation](api/autodiff.md)
 - [`collections` · Work with maps, stacks and queues](api/collections.md)
 - [`error` · Explain failures with error chains](api/error.md)
 - [`graph` · Search and order graphs](api/graph.md)
@@ -115,6 +116,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`random` · Draw random values](api/random.md)
 - [`ranges` · Work with spans and coverage](api/ranges.md)
 - [`result` · Handle success and failure](api/result.md)
+- [`safetensors` · Exchange model weights](api/safetensors.md)
 - [`seq` · Transform lists in order](api/seq.md)
 - [`task` · Coordinate concurrent work](api/task.md)
 - [`tensor` · Compute with tensors](api/tensor.md)

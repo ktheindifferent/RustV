@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Train a tiny convolutional classifier and verify the exported weights.
+use local ink;
+use std autodiff as ad;
+use std safetensors as st;
+use std tensor as t;
+use std neural;
+use std random;
+use std math;
+use std fs;
+use std io;
+
+fn dataset(bool holdout, int seed) -> result<(t.Tensor, list<int>)> {
+    let mut data = list<f64>();
+    let mut labels = list<int>();
+    for label in 0..4 {
+        for y in 2..6 {
+            for x in 2..6 {
+                // Keep four of the sixteen possible centers out of every training batch.
+                if ((x + y) % 4 == 0) != holdout { continue; }
+                for value in ink.mark(label, x, y) {
+                    let noise = math.widen(random.unit_at(seed, list_len(data))) * 0.12f64;
+                    push(data, if value == 0f64 { noise } else { 1f64 - noise });
+                }
+                push(labels, label);
+            }
+        }
+    }
+    ok((t.create([list_len(labels), 8, 8, 1], data)?, labels))
+}
+
+fn kernel_weights(int size, int seed, f64 scale) -> list<f64> {
+    [for i in 0..size { (math.widen(random.unit_at(seed, i)) - 0.5f64) * scale }]
+}
+
+fn initial() -> result<ad.Adam> {
+    ad.adam(map[
+        "filters" => t.create([3,3,1,8], kernel_weights(72, 246, 1.5f64))?,
+        "offset" => t.filled([8], 0.02f64)?,
+        "weights" => t.create([16,4], kernel_weights(64, 544, 0.5f64))?,
+        "bias" => t.filled([4], 0f64)?
+    ])
+}
+
+fn update(ad.Graph graph, ad.Adam state) -> result<ad.Adam> {
+    let step = ad.updates(state);
+    let (images, labels) = dataset(false, 1337 + step)?;
+    let mut inputs = ad.parameters(state);
+    put(inputs, "pixels", images);
+    put(inputs, "targets", neural.one_hot(labels, 4)?);
+    let trace = ad.train(graph, inputs, "loss", step)?;
+    if step % 10 == 0 {
+        let loss = t.data(ad.output(trace))[0];
+        io.write_line(f"Step {step}   loss {loss:.5}")?;
+    }
+    ad.step(state, ad.gradients(trace)?, 0.025f64, 1f64)
+}
+
+fn assess(ad.Graph graph, map<text, t.Tensor> weights) -> result<unit> {
+    let mut hits = 0;
+    let mut total = 0;
+    for i in 0..4 {
+        let (images, labels) = dataset(true, 7901 + i)?;
+        let predicted = t.argmax(ink.predict(graph, weights, images)?, 1)?;
+        for j, label in labels {
+            if predicted[j] == label { hits += 1; }
+            total += 1;
+        }
+    }
+    io.write_line(f"Held-out centers   {hits} / {total}")?;
+    if hits != total { return err("check the learned weights"); }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    if list_len(args()) > 1 { return err("usage: learn_ink [MODEL.safetensors]"); }
+    let graph = ink.network()?;
+    let mut state = initial()?;
+    for _ in 0..30 { state = update(graph, state)?; }
+    // Keep full precision for a training checkpoint, including Adam's
+    // moments. The step count determines the next batch's noise.
+    let saved = st.encode(ad.checkpoint(state)?, "F64", map["model" => "ink-adam-v1"])?;
+    let restored = ad.resume(st.tensors(st.parse(saved)?)?)?;
+    if state != restored { return err("checkpoint changed the optimizer"); }
+    state = restored;
+    for _ in 0..30 { state = update(graph, state)?; }
+    let data = st.encode(ad.parameters(state), "F32", map["model" => "ink-8x8-v1"])?;
+    assess(graph, ink.load(data)?)?;
+    if let some(file) = list_first(args()) {
+        let writer = io.stage(file)?;
+        io.write(writer, data)?;
+        io.commit(writer)?;
+        if fs.read_regular_bounded(file, 4096)? != data { return err("saved model changed"); }
+    }
+    ok(())
+}

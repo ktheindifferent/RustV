@@ -54,6 +54,8 @@ pub mod math;
 pub mod matrix;
 pub mod fat;
 pub mod physics;
+pub mod safetensors;
+pub mod autodiff;
 pub mod initrd;
 pub mod disk;
 pub mod buffer;

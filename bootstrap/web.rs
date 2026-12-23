@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const USAGE: &str = "usage: rustv1 web [--playground] [--console | --controls TEXT] [--replay FILE.json] PROJECT -o APP.html [-- ARG...] | rustv1 web [--console] PROJECT -o APP.wasm";
-pub(super) const MODULES: &[&str] = &["algorithms", "arduino", "binary", "buffer", "bytes", "collections", "color", "csv", "devices", "disk", "editing", "elf", "encoding", "error", "fat", "firmware", "forms", "geo", "graph", "grid", "history", "html", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "music", "navigation", "neural", "numeric", "option", "pcm", "pe", "physics", "random", "ranges", "raster",
-                           "resample", "result", "sdl", "seq", "source", "stats", "storage", "tensor", "text", "tween", "uefi", "ui", "unicode", "url", "webapp", "wire"];
+pub(super) const MODULES: &[&str] = &["algorithms", "arduino", "autodiff", "binary", "buffer", "bytes", "collections", "color", "csv", "devices", "disk", "editing", "elf", "encoding", "error", "fat", "firmware", "forms", "geo", "graph", "grid", "history", "html", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "music", "navigation", "neural", "numeric", "option", "pcm", "pe", "physics", "random", "ranges", "raster",
+                           "resample", "result", "safetensors", "sdl", "seq", "source", "stats", "storage", "tensor", "text", "tween", "uefi", "ui", "unicode", "url", "webapp", "wire"];
 const ENTRY: &str = include_str!("../web/entry.rs");
 
 // The seed compiler is dependency-free. Only the Base64 alphabet enters the

@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Common graph and mark generator for the trainer and the Lantern pad.
+module ink;
+use std autodiff as ad;
+use std safetensors as st;
+use std tensor as t;
+
+pub fn labels() -> list<text> { ["Plus", "Cross", "Box", "Diamond"] }
+
+pub fn mark(int label, int cx, int cy) -> list<f64> {
+    let mut cells = list<f64>();
+    for row in 0..8 {
+        let y = if cy > row { cy - row } else { row - cy };
+        for col in 0..8 {
+            let x = if cx > col { cx - col } else { col - cx };
+            let on = if label == 0 { x == 0 || y == 0 }
+                else if label == 1 { x == y }
+                else if label == 2 { x == 2 || y == 2 }
+                else { x + y == 2 };
+            push(cells, if on && x <= 2 && y <= 2 { 1f64 } else { 0f64 });
+        }
+    }
+    cells
+}
+
+pub fn network() -> result<ad.Graph> {
+    let mut g = ad.graph(["pixels", "filters", "offset", "weights", "bias", "targets"])?;
+    g = ad.conv2d(g, "maps", "pixels", "filters", 1, 0)?;
+    g = ad.add(g, "shift", "maps", "offset")?;
+    g = ad.relu(g, "light", "shift")?;
+    g = ad.max_pool2d(g, "pooled", "light", 6, 6)?;
+    g = ad.reshape(g, "flat", "pooled", [0, 8])?;
+    g = ad.mean(g, "row", "light", 1)?;
+    g = ad.mean(g, "average", "row", 1)?;
+    g = ad.concat(g, "features", ["flat", "average"], 1)?;
+    g = ad.matmul(g, "mix", "features", "weights")?;
+    g = ad.add(g, "scores", "mix", "bias")?;
+    g = ad.softmax(g, "probability", "scores", 1)?;
+    ad.cross_entropy(g, "loss", "scores", "targets")
+}
+
+pub fn load(bytes data) -> result<map<text, t.Tensor>> {
+    let model = st.parse(data)?;
+    if map_get(st.metadata(model), "model") != some("ink-8x8-v1") || list_len(st.entries(model)) != 4 {
+        return err("expected the ink-8x8-v1 model");
+    }
+    let shapes = map["filters" => [3,3,1,8], "offset" => [8], "weights" => [16,4], "bias" => [4]];
+    for item in st.entries(model) {
+        if map_get(shapes, item.name) != some(item.shape) || item.dtype != "F32" {
+            return err("unexpected model weights");
+        }
+    }
+    st.tensors(model)
+}
+
+pub fn predict(ad.Graph graph, mut map<text, t.Tensor> weights, t.Tensor pixels) -> result<t.Tensor> {
+    put(weights, "pixels", pixels);
+    ok(ad.output(ad.run(graph, weights, "probability")?))
+}

@@ -1,0 +1,450 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A bounded SafeTensors reader and writer. Parse the restricted JSON
+// header directly so duplicate keys survive long enough to reject them.
+use std bytes as buf;
+use std encoding;
+use std math;
+use std tensor;
+use std text;
+
+const _MAX_HEADER = 4194304;
+const _MAX_DATA = 268435456;
+const _MAX_ENTRIES = 16384;
+
+eq struct Source(text name, text dtype, list<int> shape, bytes data);
+eq struct Entry(text name, text dtype, list<int> shape, int offset, int size, int count);
+eq struct Archive(private bytes storage, private int start, private list<Entry> items,
+    private map<text, int> lookup, private map<text, text> attributes);
+
+fn _width(text dtype) -> int {
+    if dtype == "F64" || dtype == "I64" || dtype == "U64" { return 8; }
+    if dtype == "F32" || dtype == "I32" || dtype == "U32" { return 4; }
+    if dtype == "F16" || dtype == "BF16" || dtype == "I16" || dtype == "U16" { return 2; }
+    if dtype == "I8" || dtype == "U8" || dtype == "BOOL" { return 1; }
+    0
+}
+
+fn _entry(text name, text dtype, list<int> shape, int offset, int size) -> result<Entry> {
+    if name == "__metadata__" || text.byte_len(name) > 4096 { return err("invalid tensor name"); }
+    let width = _width(dtype);
+    if width == 0 { return err("unsupported tensor data type"); }
+    if list_len(shape) > 32 || size > _MAX_DATA || offset > _MAX_DATA - size {
+        return err("tensor file limit exceeded");
+    }
+    let mut count = 1;
+    for d in shape {
+        if d > 0x7fffffff { return err("tensor dimension limit exceeded"); }
+        if d == 0 { count = 0; }
+    }
+    if count != 0 {
+        for d in shape {
+            if d > _MAX_DATA / width / count { return err("tensor byte count overflow"); }
+            count *= d;
+        }
+    }
+    if count * width != size { return err("shape and byte range disagree"); }
+    ok(Entry(name, dtype, shape, offset, size, count))
+}
+
+fn _peek(bytes data, int at) -> int {
+    if at < buf.len(data) { data[at] } else { 256 }
+}
+
+fn _space(bytes data, mut int at) -> int {
+    while at < buf.len(data) {
+        let c = data[at];
+        if c != 32 && c != 9 && c != 10 && c != 13 { break; }
+        at += 1;
+    }
+    at
+}
+
+fn _expect(bytes data, int at, int byte) -> result<int> {
+    if _peek(data, at) != byte { return err(f"invalid tensor header at byte {at}"); }
+    ok(_space(data, at + 1))
+}
+
+fn _hex4(bytes data, int at) -> result<int> {
+    let mut value = 0;
+    for i in at..at + 4 {
+        let c = _peek(data, i);
+        value *= 16;
+        if c >= 48 && c <= 57 { value += c - 48; }
+        else if c >= 65 && c <= 70 { value += c - 55; }
+        else if c >= 97 && c <= 102 { value += c - 87; }
+        else { return err("invalid unicode escape"); }
+    }
+    ok(value)
+}
+
+fn _escape(bytes data, int at) -> result<(text, int)> {
+    let c = _peek(data, at);
+    let mut next = at + 1;
+    let mut scalar = c;
+    if c == 98 { scalar = 8; }
+    else if c == 102 { scalar = 12; }
+    else if c == 110 { scalar = 10; }
+    else if c == 114 { scalar = 13; }
+    else if c == 116 { scalar = 9; }
+    else if c == 117 {
+        scalar = _hex4(data, next)?;
+        next += 4;
+        if scalar >= 0xd800 && scalar <= 0xdbff {
+            if _peek(data, next) != 92 || _peek(data, next + 1) != 117 {
+                return err("missing low surrogate");
+            }
+            let low = _hex4(data, next + 2)?;
+            if low < 0xdc00 || low > 0xdfff { return err("invalid low surrogate"); }
+            scalar = 65536 + (scalar - 0xd800) * 1024 + low - 0xdc00;
+            next += 6;
+        }
+    } else if c != 34 && c != 47 && c != 92 { return err("invalid string escape"); }
+    let value = option_ok_or(text.from_codepoint(scalar), "invalid Unicode scalar")?;
+    ok((value, next))
+}
+
+fn _string(bytes data, int at, int limit) -> result<(text, int)> {
+    if _peek(data, at) != 34 { return err("expected a JSON string"); }
+    let mut parts = list<text>();
+    let mut first = at + 1;
+    let mut i = first;
+    while i < buf.len(data) {
+        let c = data[i];
+        if i - at > limit * 6 + 1 || c < 32 { return err("invalid JSON string"); }
+        if c == 34 || c == 92 {
+            if first < i { push(parts, encoding.text(data[first..i])?); }
+            if c == 34 {
+                let result = text_join(parts, "");
+                if text.byte_len(result) > limit { return err("tensor header string too long"); }
+                return ok((result, _space(data, i + 1)));
+            }
+            let (value, next) = _escape(data, i + 1)?;
+            push(parts, value);
+            i = next;
+            first = next;
+        } else { i += 1; }
+    }
+    err("unterminated tensor header string")
+}
+
+fn _numbers(bytes data, int at, int limit) -> result<(list<int>, int)> {
+    let mut i = _expect(data, at, 91)?;
+    let mut values = list<int>();
+    while _peek(data, i) != 93 {
+        if list_len(values) != 0 { i = _expect(data, i, 44)?; }
+        if list_len(values) == limit { return err("too many dimensions or offsets"); }
+        let start = i;
+        let mut value = 0;
+        while i < buf.len(data) && data[i] >= 48 && data[i] <= 57 {
+            let digit = data[i] - 48;
+            if value > (~0 - digit) / 10 { return err("tensor header integer overflow"); }
+            value = value * 10 + digit;
+            i += 1;
+        }
+        if i == start || i - start > 1 && data[start] == 48 { return err("expected a natural number"); }
+        push(values, value);
+        i = _space(data, i);
+    }
+    ok((values, _space(data, i + 1)))
+}
+
+fn _fields(bytes header, int at, text name) -> result<(Entry, int)> {
+    let mut i = _expect(header, at, 123)?;
+    let mut dtype: option<text> = none();
+    let mut shape: option<list<int>> = none();
+    let mut offsets: option<list<int>> = none();
+    for field in 0..3 {
+        if field != 0 { i = _expect(header, i, 44)?; }
+        let (key, colon) = _string(header, i, 16)?;
+        let pos = _expect(header, colon, 58)?;
+        if key == "dtype" && dtype == none() {
+            let (value, end) = _string(header, pos, 8)?;
+            dtype = some(value);
+            i = end;
+        } else if key == "shape" && shape == none() {
+            let (value, end) = _numbers(header, pos, 32)?;
+            shape = some(value);
+            i = end;
+        } else if key == "data_offsets" && offsets == none() {
+            let (value, end) = _numbers(header, pos, 2)?;
+            offsets = some(value);
+            i = end;
+        } else { return err("unknown or duplicate tensor field"); }
+    }
+    let next = _expect(header, i, 125)?;
+    let kind = option_ok_or(dtype, "missing tensor data type")?;
+    let dims = option_ok_or(shape, "missing tensor shape")?;
+    let bounds = option_ok_or(offsets, "missing tensor range")?;
+    if list_len(bounds) != 2 || bounds[1] < bounds[0] { return err("invalid tensor range"); }
+    ok((_entry(name, kind, dims, bounds[0], bounds[1] - bounds[0])?, next))
+}
+
+fn _attributes(bytes header, int at) -> result<(map<text, text>, int)> {
+    let mut i = _expect(header, at, 123)?;
+    let mut fields = map<text, text>();
+    while _peek(header, i) != 125 {
+        if map_len(fields) >= 4096 { return err("too many metadata fields"); }
+        if map_len(fields) != 0 { i = _expect(header, i, 44)?; }
+        let (name, colon) = _string(header, i, 4096)?;
+        if is_some(map_get(fields, name)) { return err("duplicate metadata key"); }
+        let (value, end) = _string(header, _expect(header, colon, 58)?, 65536)?;
+        put(fields, name, value);
+        i = end;
+    }
+    ok((fields, _space(header, i + 1)))
+}
+
+fn parse(bytes file) -> result<Archive> {
+    let length = buf.len(file);
+    let size = option_ok_or(encoding.read_uint_le(file, 0, 8), "missing tensor header size")?;
+    if size < 2 || size > _MAX_HEADER || size > length - 8 || length - 8 - size > _MAX_DATA {
+        return err("invalid tensor file size");
+    }
+    let header = file[8..8 + size];
+    let mut i = _expect(header, 0, 123)?;
+    let mut attrs = map<text, text>();
+    let mut names = set<text>();
+    let mut items = list<Entry>();
+    while _peek(header, i) != 125 {
+        if set_len(names) != 0 { i = _expect(header, i, 44)?; }
+        let (name, colon) = _string(header, i, 4096)?;
+        if set_contains(names, name) { return err("duplicate tensor header key"); }
+        set_insert(names, name);
+        let start = _expect(header, colon, 58)?;
+        if name == "__metadata__" {
+            let (fields, end) = _attributes(header, start)?;
+            attrs = fields;
+            i = end;
+        } else {
+            if list_len(items) == _MAX_ENTRIES { return err("too many tensors"); }
+            let (item, end) = _fields(header, start, name)?;
+            push(items, item);
+            i = end;
+        }
+    }
+    if _space(header, i + 1) != size { return err("trailing tensor header data"); }
+    // Empty tensors occupy no bytes and precede any nonempty tensor
+    // at the same offset. JSON member order does not affect ownership.
+    let ordered = sorted_by(items, |item| (item.offset, item.size, item.name));
+    let mut index = map<text, int>();
+    let mut cursor = 0;
+    for pos, item in ordered {
+        if item.offset != cursor { return err("gap or overlap in tensor ranges"); }
+        cursor += item.size;
+        put(index, item.name, pos);
+    }
+    if cursor != length - 8 - size { return err("unindexed or missing tensor data"); }
+    ok(Archive(file, 8 + size, ordered, index, attrs))
+}
+
+fn entries(Archive archive) -> list<Entry> { archive.items }
+
+fn metadata(Archive archive) -> map<text, text> { archive.attributes }
+
+fn stat(Archive archive, text name) -> option<Entry> {
+    let some(i) = map_get(archive.lookup, name) else { return none(); };
+    some(archive.items[i])
+}
+
+fn raw(Archive archive, text name) -> result<bytes> {
+    let item = option_ok_or(stat(archive, name), "unknown tensor")?;
+    let first = archive.start + item.offset;
+    ok(archive.storage[first..first + item.size])
+}
+
+fn _number(int bits, text dtype, int width) -> result<f64> {
+    if dtype == "F64" { return ok(math.from_bits64(bits)); }
+    if dtype == "F32" { return ok(math.widen(math.from_bits(bits))); }
+    if dtype == "F16" { return ok(math.widen(math.from_half_bits(bits))); }
+    if dtype == "BF16" { return ok(math.widen(math.from_bfloat_bits(bits))); }
+    if dtype == "BOOL" && bits > 1 { return err("expected a boolean byte"); }
+    if text.starts_with(dtype, "I") && bits >> (width * 8 - 1) == 1 {
+        let sign = 1 << (width * 8 - 1);
+        let magnitude = sign - (bits - sign);
+        if magnitude > 9007199254740992 { return err("integer exceeds exact conversion limit"); }
+        return ok(-math.real(magnitude));
+    }
+    if bits > 9007199254740992 { return err("integer exceeds exact conversion limit"); }
+    ok(math.real(bits))
+}
+
+fn _read(Archive archive, Entry item, list<int> shape, int first, int count) -> result<tensor.Tensor> {
+    if count == 0 || count > 16777216 { return err("invalid dense tensor size"); }
+    let width = _width(item.dtype);
+    let start = archive.start + item.offset + first * width;
+    let mut data = list<f64>();
+    for i in 0..count {
+        let mut word = 0;
+        for j in 0..width { word |= archive.storage[start + i * width + j] << (j * 8); }
+        push(data, _number(word, item.dtype, width)?);
+    }
+    tensor.create(shape, data)
+}
+
+fn read(Archive archive, text name) -> result<tensor.Tensor> {
+    let item = option_ok_or(stat(archive, name), "unknown tensor")?;
+    _read(archive, item, item.shape, 0, item.count)
+}
+
+fn read_slice(Archive archive, text name, int start, int end) -> result<tensor.Tensor> {
+    let item = option_ok_or(stat(archive, name), "unknown tensor")?;
+    let mut dims = item.shape;
+    if list_len(dims) == 0 || end <= start || end > dims[0] {
+        return err("invalid leading tensor slice");
+    }
+    let row = item.count / dims[0];
+    dims[0] = end - start;
+    _read(archive, item, dims, start * row, (end - start) * row)
+}
+
+fn tensors(Archive archive) -> result<map<text, tensor.Tensor>> {
+    let mut count = 0;
+    for item in archive.items {
+        count += item.count;
+        if count > 33554432 { return err("dense tensors exceed 33554432 total values"); }
+    }
+    let mut result = map<text, tensor.Tensor>();
+    for item in archive.items { put(result, item.name, read(archive, item.name)?); }
+    ok(result)
+}
+
+fn _quote(text value) -> result<text> {
+    let digits = b"0123456789abcdef";
+    let mut out = [34];
+    for c in text.codepoints(value) {
+        if c == 34 || c == 92 {
+            push(out, 92);
+            push(out, c);
+        } else if c < 32 {
+            list_extend(out, [92, 117, 48, 48, digits[c / 16], digits[c % 16]]);
+        } else { push(out, c); }
+    }
+    push(out, 34);
+    option_ok_or(text.from_codepoints(out), "invalid header string")
+}
+
+fn _meta(map<text, text> values) -> result<text> {
+    if map_len(values) > 4096 { return err("too many metadata fields"); }
+    let mut keys = map_keys(values);
+    list_sort(keys);
+    let mut parts = list<text>();
+    let mut size = 0;
+    for name in keys {
+        let value = option_ok_or(map_get(values, name), "missing metadata")?;
+        if text.byte_len(name) > 4096 || text.byte_len(value) > 65536 {
+            return err("metadata string too long");
+        }
+        let part = _quote(name)? + ":" + _quote(value)?;
+        size += text.byte_len(part);
+        if size > _MAX_HEADER { return err("metadata too large"); }
+        push(parts, part);
+    }
+    ok("\"__metadata__\":{" + text_join(parts, ",") + "}")
+}
+
+fn build(list<Source> sources, map<text, text> attributes) -> result<bytes> {
+    if list_len(sources) > _MAX_ENTRIES { return err("too many tensors"); }
+    let mut names = set<text>();
+    let mut entries = list<Entry>();
+    let mut size = 0;
+    for item in sources {
+        let entry = _entry(item.name, item.dtype, item.shape, size, buf.len(item.data))?;
+        if set_contains(names, item.name) { return err("duplicate tensor name"); }
+        set_insert(names, item.name);
+        size += entry.size;
+        push(entries, entry);
+    }
+    let mut parts = list<text>();
+    let mut header_size = 2;
+    if map_len(attributes) > 0 {
+        let meta = _meta(attributes)?;
+        header_size += text.byte_len(meta);
+        push(parts, meta);
+    }
+    // Keep larger words naturally aligned and make the order independent
+    // of the caller's insertion order and map implementation.
+    let order = sorted_by([for i in 0..list_len(entries) { i }],
+        |i| (8 - _width(entries[i].dtype), entries[i].name));
+    let mut offset = 0;
+    for i in order {
+        let item = entries[i];
+        let end = offset + item.size;
+        let dims = text_join([for d in item.shape { f"{d}" }], ",");
+        let part = _quote(item.name)? + ":{\"dtype\":\"" + item.dtype + "\",\"shape\":[" +
+            dims + "],\"data_offsets\":[" + f"{offset},{end}" + "]}";
+        if list_len(parts) != 0 { header_size += 1; }
+        header_size += text.byte_len(part);
+        if header_size > _MAX_HEADER { return err("tensor header too large"); }
+        push(parts, part);
+        offset = end;
+    }
+    let mut header = "{" + text_join(parts, ",") + "}";
+    if header_size > _MAX_HEADER { return err("tensor header too large"); }
+    while text.byte_len(header) % 8 != 0 { header = header + " "; }
+    let mut blocks = [encoding.u64_le(text.byte_len(header)), encoding.bytes(header)];
+    for i in order { push(blocks, sources[i].data); }
+    ok(buf.join(blocks, b""))
+}
+
+fn _float(text dtype) -> result<int> {
+    if dtype != "F64" && dtype != "F32" && dtype != "F16" && dtype != "BF16" {
+        return err("expected F64, F32, F16 or BF16");
+    }
+    ok(_width(dtype))
+}
+
+// Round directly from the binary64 significand. Passing through binary32
+// first can turn a value just above a halfway point into an exact tie.
+fn _narrow16(int bits, int bias, int fraction) -> result<int> {
+    let sign = (bits >> 48) & 0x8000;
+    let exponent = (bits >> 52) & 2047;
+    let first = 1024 - bias;
+    if exponent + fraction + 1 < first { return ok(sign); }
+    let mantissa = (1 << 52) | (bits & 0x000fffffffffffff);
+    let mut shift = 52 - fraction;
+    let mut base = 0;
+    if exponent < first { shift += first - exponent; }
+    else { base = (exponent - first) << fraction; }
+    let half = 1 << (shift - 1);
+    let rounded = (mantissa + half - 1 + ((mantissa >> shift) & 1)) >> shift;
+    if base + rounded >= ((2 * bias + 1) << fraction) { return err("16-bit tensor overflow"); }
+    ok(sign | (base + rounded))
+}
+
+fn source(text name, tensor.Tensor input, text dtype) -> result<Source> {
+    let width = _float(dtype)?;
+    let shape = tensor.shape(input);
+    let _ = _entry(name, dtype, shape, 0, tensor.size(input) * width)?;
+    let mut chunks = list<bytes>();
+    let mut octets = list<int>();
+    for value in tensor.data(input) {
+        let mut word = math.bits64(value);
+        if dtype == "F16" { word = _narrow16(word, 15, 10)?; }
+        else if dtype == "BF16" { word = _narrow16(word, 127, 7)?; }
+        else if dtype == "F32" {
+            let x = math.narrow(value);
+            if !math.finite(x) { return err("value outside F32 range"); }
+            word = math.bits(x);
+        }
+        for i in 0..width { push(octets, (word >> (8 * i)) & 255); }
+        if list_len(octets) == 8192 {
+            push(chunks, option_ok_or(buf.from_octets(octets), "invalid tensor bytes")?);
+            octets = list<int>();
+        }
+    }
+    if list_len(octets) != 0 { push(chunks, option_ok_or(buf.from_octets(octets), "invalid tensor bytes")?); }
+    ok(Source(name, dtype, shape, buf.join(chunks, b"")))
+}
+
+fn encode(map<text, tensor.Tensor> values, text dtype, map<text, text> attributes) -> result<bytes> {
+    if map_len(values) > _MAX_ENTRIES { return err("too many tensors"); }
+    let width = _float(dtype)?;
+    let mut size = 0;
+    for name, item in values {
+        let entry = _entry(name, dtype, tensor.shape(item), size, tensor.size(item) * width)?;
+        size += entry.size;
+    }
+    let mut sources = list<Source>();
+    for name, item in values { push(sources, source(name, item, dtype)?); }
+    build(sources, attributes)
+}

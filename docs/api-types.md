@@ -682,6 +682,22 @@ Totals for the reachable files and directories, including the root. `bytes_used`
 
 `int files` · `int directories` · `int bytes_used` · `int allocated` · `int free` · `int bad` · `int lost`
 
+### `autodiff.Graph`
+
+An ordered [graph of tensor operations](api/autodiff.md). Begin with `autodiff.graph` and give each result a unique name.
+
+### `autodiff.Trace`
+
+The values needed for differentiation, including the requested output and information to reproduce training masks. Use `autodiff.run` or `autodiff.train`.
+
+### `autodiff.Gradients`
+
+The derivatives of a scalar loss or a seeded output with respect to recorded values. Look up an individual derivative with `autodiff.gradient`.
+
+### `autodiff.Adam`
+
+Current parameters, two moment estimates per weight and a count of completed updates. Construct with `autodiff.adam` or restore with `autodiff.resume`.
+
 ### `neural.Network`
 
 A [dense predictor](api/neural.md) with validated widths, activation and finite parameters. Use `neural.initialize`, `neural.from_parameters` or `neural.decode`.
@@ -705,6 +721,22 @@ A network, two Adam moment vectors and a step counter. Use [checkpoints](api/neu
 ### `neural.Scaler`
 
 Per-feature training means and population standard deviations. Use `neural.fit_scaler` before processing held-out rows.
+
+### `safetensors.Source`
+
+One [model entry](api/safetensors.md) ready to write. Pass a shape and a little-endian payload or use `safetensors.source` for a floating-point tensor.
+
+`text name` · `text dtype` · `list<int> shape` · `bytes data`
+
+### `safetensors.Entry`
+
+A directory entry. Offset and size count payload bytes. Count measures elements.
+
+`text name` · `text dtype` · `list<int> shape` · `int offset` · `int size` · `int count`
+
+### `safetensors.Archive`
+
+A checked directory, text metadata and the original file bytes. Use `safetensors.parse` and then `safetensors.read` or `safetensors.read_slice`.
 
 ### `tensor.Tensor`
 

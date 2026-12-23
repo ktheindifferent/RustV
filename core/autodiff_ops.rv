@@ -1,0 +1,401 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Vector-Jacobian products for the operations in autodiff.rv.
+use std tensor;
+use std math;
+
+// Project a flat output position into a smaller, trailing-aligned shape.
+// Repeated projections accumulate in the same gradient element.
+fn _project(mut int index, list<int> out, list<int> dims) -> int {
+    let mut pos = 0;
+    let mut stride = 1;
+    for i in 0..list_len(dims) {
+        let width = out[list_len(out) - 1 - i];
+        let dim = dims[list_len(dims) - 1 - i];
+        if dim != 1 { pos += index % width * stride; }
+        stride *= dim;
+        index /= width;
+    }
+    pos
+}
+
+fn _zeros(int count) -> list<f64> { [for _ in 0..count { 0f64 }] }
+
+fn _binary(_Op op, tensor.Tensor x, tensor.Tensor y, tensor.Tensor z,
+    tensor.Tensor upstream) -> result<list<tensor.Tensor>> {
+    let sx = tensor.shape(x);
+    let sy = tensor.shape(y);
+    let dims = tensor.shape(z);
+    let a = tensor.data(x);
+    let b = tensor.data(y);
+    let out = tensor.data(z);
+    let same_x = sx == dims;
+    let same_y = sy == dims;
+    let mut dx = _zeros(list_len(a));
+    let mut dy = _zeros(list_len(b));
+    for i, g in tensor.data(upstream) {
+        let left = if same_x { i } else { _project(i, dims, sx) };
+        let right = if same_y { i } else { _project(i, dims, sy) };
+        if op == _Op::Multiply {
+            dx[left] += g * b[right];
+            dy[right] += g * a[left];
+        } else if op == _Op::Divide {
+            dx[left] += g / b[right];
+            dy[right] -= g * out[i] / b[right];
+        } else {
+            dx[left] += g;
+            dy[right] += if op == _Op::Add { g } else { -g };
+        }
+    }
+    ok([tensor.create(sx, dx)?, tensor.create(sy, dy)?])
+}
+
+fn _matmul(tensor.Tensor x, tensor.Tensor y, tensor.Tensor upstream) -> result<list<tensor.Tensor>> {
+    let sx = tensor.shape(x);
+    let sy = tensor.shape(y);
+    let dims = tensor.shape(upstream);
+    let left = sx[..list_len(sx) - 2];
+    let right = sy[..list_len(sy) - 2];
+    let batch = dims[..list_len(dims) - 2];
+    let rows = sx[list_len(sx) - 2];
+    let inner = sx[list_len(sx) - 1];
+    let cols = sy[list_len(sy) - 1];
+    let a = tensor.data(x);
+    let b = tensor.data(y);
+    let grad = tensor.data(upstream);
+    let mut dx = _zeros(list_len(a));
+    let mut dy = _zeros(list_len(b));
+    for group in 0..list_len(grad) / (rows * cols) {
+        let first = _project(group, batch, left) * rows * inner;
+        let second = _project(group, batch, right) * inner * cols;
+        for row in 0..rows {
+            for col in 0..cols {
+                let g = grad[(group * rows + row) * cols + col];
+                for k in 0..inner {
+                    let i = first + row * inner + k;
+                    let j = second + k * cols + col;
+                    dx[i] += b[j] * g;
+                    dy[j] += a[i] * g;
+                }
+            }
+        }
+    }
+    ok([tensor.create(sx, dx)?, tensor.create(sy, dy)?])
+}
+
+fn _unary(_Op op, tensor.Tensor x, tensor.Tensor y, tensor.Tensor upstream) -> result<tensor.Tensor> {
+    let inputs = tensor.data(x);
+    let outputs = tensor.data(y);
+    let mut data = tensor.data(upstream);
+    for i, v in outputs {
+        if data[i] == 0f64 { continue; }
+        let slope = if op == _Op::Relu {
+            if v > 0f64 { 1f64 } else { 0f64 }
+        } else if op == _Op::Sigmoid { v * (1f64 - v) }
+        else if op == _Op::Tanh { 1f64 - v * v }
+        else if op == _Op::Exp { v }
+        else if op == _Op::Log { 1f64 / inputs[i] }
+        else if op == _Op::Sqrt { 0.5f64 / v }
+        else { 0f64 };
+        data[i] *= slope;
+    }
+    tensor.create(tensor.shape(x), data)
+}
+
+fn _inner(list<int> dims, int axis) -> int {
+    let mut size = 1;
+    for i in axis + 1..list_len(dims) { size *= dims[i]; }
+    size
+}
+
+fn _gather(list<int> dims, list<int> args, tensor.Tensor upstream) -> result<tensor.Tensor> {
+    let axis = args[0];
+    let n = list_len(args) - 1;
+    let inner = _inner(dims, axis);
+    let rows = tensor.size(upstream) / (inner * n);
+    let mut out = _zeros(rows * inner * dims[axis]);
+    let grad = tensor.data(upstream);
+    for row in 0..rows {
+        for j in 0..n {
+            let start = (row * dims[axis] + args[j + 1]) * inner;
+            for k in 0..inner {
+                out[start + k] += grad[(row * n + j) * inner + k];
+            }
+        }
+    }
+    tensor.create(dims, out)
+}
+
+fn _reduce(list<int> dims, int axis, bool average, tensor.Tensor upstream) -> result<tensor.Tensor> {
+    let width = dims[axis];
+    let mut singleton = dims;
+    singleton[axis] = 1;
+    let expanded = tensor.broadcast(tensor.reshape(upstream, singleton)?, dims)?;
+    if !average { return ok(expanded); }
+    let k = math.real(width);
+    tensor.map_values(expanded, |v| v / k)
+}
+
+fn _softmax(tensor.Tensor y, int axis, bool log_prob, tensor.Tensor upstream) -> result<tensor.Tensor> {
+    let dims = tensor.shape(y);
+    let inner = _inner(dims, axis);
+    let width = dims[axis];
+    let values = tensor.data(y);
+    let mut grad = tensor.data(upstream);
+    for row in 0..list_len(values) / width {
+        let start = row / inner * width * inner + row % inner;
+        let mut sum = 0f64;
+        for j in 0..width {
+            let i = start + j * inner;
+            sum += if log_prob { grad[i] } else { grad[i] * values[i] };
+        }
+        for j in 0..width {
+            let i = start + j * inner;
+            if log_prob { grad[i] -= math.exp64(values[i]) * sum; }
+            else { grad[i] = values[i] * (grad[i] - sum); }
+        }
+    }
+    tensor.create(dims, grad)
+}
+
+fn _norm(tensor.Tensor x, tensor.Tensor y, f64 epsilon, tensor.Tensor upstream) -> result<tensor.Tensor> {
+    let dims = tensor.shape(x);
+    let width = dims[list_len(dims) - 1];
+    let n = math.real(width);
+    let input = tensor.data(x);
+    let output = tensor.data(y);
+    let mut grad = tensor.data(upstream);
+    for row in 0..list_len(input) / width {
+        let at = row * width;
+        // Reproduce the scaled variance used in tensor.layer_norm.
+        let mut scale = math.sqrt64(epsilon);
+        for j in at..at + width { scale = math.max64(scale, math.abs64(input[j])); }
+        let mut center = 0f64;
+        let mut mean = 0f64;
+        let mut projection = 0f64;
+        for j in at..at + width {
+            center += input[j] / scale;
+            mean += grad[j] / n;
+            projection += output[j] * (grad[j] / n);
+        }
+        center /= n;
+        let mut squares = 0f64;
+        for j in at..at + width {
+            let delta = input[j] / scale - center;
+            squares += delta * delta;
+        }
+        let deviation = math.sqrt64(squares / n + epsilon / scale / scale);
+        let inverse = if deviation == 0f64 { 1f64 / math.sqrt64(epsilon) }
+            else { (1f64 / scale) / deviation };
+        for j in at..at + width {
+            grad[j] = inverse * (grad[j] - mean - output[j] * projection);
+        }
+    }
+    tensor.create(dims, grad)
+}
+
+fn _conv(tensor.Tensor x, tensor.Tensor filters, int stride, int padding,
+    tensor.Tensor upstream) -> result<list<tensor.Tensor>> {
+    let dims = tensor.shape(x);
+    let filter = tensor.shape(filters);
+    let out = tensor.shape(upstream);
+    let data = tensor.data(x);
+    let weights = tensor.data(filters);
+    let grad = tensor.data(upstream);
+    let mut dx = _zeros(list_len(data));
+    let mut dw = _zeros(list_len(weights));
+    let h = dims[1];
+    let w = dims[2];
+    let channels = dims[3];
+    let outputs = out[3];
+    for batch in 0..dims[0] {
+        for row in 0..out[1] {
+            for col in 0..out[2] {
+                let start = ((batch * out[1] + row) * out[2] + col) * outputs;
+                for dy in 0..filter[0] {
+                    let py = row * stride + dy;
+                    if py < padding || py >= h + padding { continue; }
+                    for dx_col in 0..filter[1] {
+                        let px = col * stride + dx_col;
+                        if px < padding || px >= w + padding { continue; }
+                        let at = ((batch * h + py - padding) * w + px - padding) * channels;
+                        let offset = (dy * filter[1] + dx_col) * channels;
+                        for c in 0..channels {
+                            let i = at + c;
+                            for o in 0..outputs {
+                                let j = (offset + c) * outputs + o;
+                                let g = grad[start + o];
+                                dx[i] += g * weights[j];
+                                dw[j] += g * data[i];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ok([tensor.create(dims, dx)?, tensor.create(filter, dw)?])
+}
+
+fn _pool(tensor.Tensor x, int window, int stride, tensor.Tensor upstream) -> result<tensor.Tensor> {
+    let dims = tensor.shape(x);
+    let out = tensor.shape(upstream);
+    let values = tensor.data(x);
+    let grad = tensor.data(upstream);
+    let mut dx = _zeros(list_len(values));
+    for batch in 0..dims[0] {
+        for row in 0..out[1] {
+            for col in 0..out[2] {
+                for c in 0..dims[3] {
+                    let start = ((batch * dims[1] + row * stride) * dims[2] + col * stride) * dims[3] + c;
+                    let mut best = start;
+                    for y in 0..window {
+                        for j in 0..window {
+                            let pos = start + (y * dims[2] + j) * dims[3];
+                            if values[pos] > values[best] { best = pos; }
+                        }
+                    }
+                    // Route ties to the first maximum in row-major order.
+                    dx[best] += grad[((batch * out[1] + row) * out[2] + col) * out[3] + c];
+                }
+            }
+        }
+    }
+    tensor.create(dims, dx)
+}
+
+// Recompute a single distribution per query row. A masked key never
+// participates in a score, normalization or derivative.
+fn _attention(list<tensor.Tensor> args, bool causal, tensor.Tensor upstream) -> result<list<tensor.Tensor>> {
+    let sq = tensor.shape(args[0]);
+    let sk = tensor.shape(args[1]);
+    let sv = tensor.shape(args[2]);
+    let n = list_len(sq);
+    let rows = sq[n - 2];
+    let steps = sk[n - 2];
+    let depth = sq[n - 1];
+    let channels = sv[n - 1];
+    let scale = 1f64 / math.sqrt64(math.real(depth));
+    let q = tensor.data(args[0]);
+    let k = tensor.data(args[1]);
+    let v = tensor.data(args[2]);
+    let grad = tensor.data(upstream);
+    let mut dq = _zeros(list_len(q));
+    let mut dk = _zeros(list_len(k));
+    let mut dv = _zeros(list_len(v));
+    for group in 0..list_len(q) / (rows * depth) {
+        for row in 0..rows {
+            let count = if causal { row + 1 } else { steps };
+            let first = (group * rows + row) * depth;
+            let start = (group * rows + row) * channels;
+            let mut weights = list<f64>();
+            let mut slopes = list<f64>();
+            let mut high = 0f64;
+            for t in 0..count {
+                let mut score = 0f64;
+                for i in 0..depth { score += q[first + i] * k[(group * steps + t) * depth + i]; }
+                score *= scale;
+                if t == 0 || score > high { high = score; }
+                push(weights, score);
+            }
+            let mut total = 0f64;
+            for t in 0..count {
+                weights[t] = math.exp64(weights[t] - high);
+                total += weights[t];
+            }
+            let mut mean = 0f64;
+            for t in 0..count {
+                let target = (group * steps + t) * channels;
+                weights[t] /= total;
+                let mut dot = 0f64;
+                for i in 0..channels {
+                    dv[target + i] += grad[start + i] * weights[t];
+                    dot += grad[start + i] * v[target + i];
+                }
+                mean += dot * weights[t];
+                push(slopes, dot);
+            }
+            for t in 0..count {
+                let g = weights[t] * (slopes[t] - mean) * scale;
+                let other = (group * steps + t) * depth;
+                for i in 0..depth {
+                    dq[first + i] += g * k[other + i];
+                    dk[other + i] += g * q[first + i];
+                }
+            }
+        }
+    }
+    ok([tensor.create(sq, dq)?, tensor.create(sk, dk)?, tensor.create(sv, dv)?])
+}
+
+fn _objective(_Op op, tensor.Tensor x, tensor.Tensor y, tensor.Tensor upstream) -> result<list<tensor.Tensor>> {
+    let dims = tensor.shape(x);
+    let a = tensor.data(x);
+    let b = tensor.data(y);
+    let scale = tensor.data(upstream)[0];
+    let mut dx = list<f64>();
+    let mut dy = list<f64>();
+    if op == _Op::Squared {
+        let factor = scale / math.real(list_len(a));
+        for i in 0..list_len(a) {
+            let change = (a[i] - b[i]) * factor * 2f64;
+            push(dx, change);
+            push(dy, -change);
+        }
+    } else {
+        let width = dims[list_len(dims) - 1];
+        let rows = list_len(a) / width;
+        let factor = scale / math.real(rows);
+        let logs = tensor.data(tensor.log_softmax(x, list_len(dims) - 1)?);
+        for row in 0..rows {
+            let mut mass = 0f64;
+            for j in 0..width { mass += b[row * width + j]; }
+            for j in 0..width {
+                let i = row * width + j;
+                push(dx, (mass * math.exp64(logs[i]) - b[i]) * factor);
+                push(dy, -logs[i] * factor);
+            }
+        }
+    }
+    ok([tensor.create(dims, dx)?, tensor.create(dims, dy)?])
+}
+
+fn _pull(_Node node, list<tensor.Tensor> args, tensor.Tensor out,
+    tensor.Tensor upstream, option<int> seed) -> result<list<tensor.Tensor>> {
+    let x = args[0];
+    let op = node.op;
+    let opts = node.args;
+    if op == _Op::Add || op == _Op::Subtract || op == _Op::Multiply || op == _Op::Divide {
+        return _binary(op, x, args[1], out, upstream);
+    }
+    if op == _Op::Matmul { return _matmul(x, args[1], upstream); }
+    if op == _Op::Reshape { return ok([tensor.reshape(upstream, tensor.shape(x))?]); }
+    if op == _Op::Permute {
+        let mut order = opts;
+        for i, axis in opts { order[axis] = i; }
+        return ok([tensor.permute(upstream, order)?]);
+    }
+    if op == _Op::Gather { return ok([_gather(tensor.shape(x), opts, upstream)?]); }
+    if op == _Op::Concat {
+        let mut start = 0;
+        let mut pieces = list<tensor.Tensor>();
+        for part in args {
+            let end = start + tensor.shape(part)[opts[0]];
+            push(pieces, tensor.slice(upstream, opts[0], start, end)?);
+            start = end;
+        }
+        return ok(pieces);
+    }
+    if op == _Op::Sum || op == _Op::Mean {
+        return ok([_reduce(tensor.shape(x), opts[0], op == _Op::Mean, upstream)?]);
+    }
+    if op == _Op::Softmax || op == _Op::LogSoftmax {
+        return ok([_softmax(out, opts[0], op == _Op::LogSoftmax, upstream)?]);
+    }
+    if op == _Op::LayerNorm { return ok([_norm(x, out, node.scalar, upstream)?]); }
+    if op == _Op::Convolution { return _conv(x, args[1], opts[0], opts[1], upstream); }
+    if op == _Op::Pool { return ok([_pool(x, opts[0], opts[1], upstream)?]); }
+    if op == _Op::Attention { return _attention(args, opts[0] == 1, upstream); }
+    if op == _Op::Dropout { return ok([_mask(node, upstream, seed)?]); }
+    if op == _Op::CrossEntropy || op == _Op::Squared { return _objective(op, x, args[1], upstream); }
+    ok([_unary(op, x, out, upstream)?])
+}

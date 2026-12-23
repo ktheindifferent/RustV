@@ -203,6 +203,8 @@ embedded_modules! {
     "matrix" => include_str!("../stdlib/modules/matrix_types.rs"),
     "initrd" => include_str!("../stdlib/modules/initrd_types.rs"),
     "physics" => include_str!("../stdlib/modules/physics_types.rs"),
+    "autodiff" => include_str!("../stdlib/modules/autodiff_types.rs"),
+    "safetensors" => include_str!("../stdlib/modules/safetensors_types.rs"),
     "fat" => include_str!("../stdlib/modules/fat_types.rs"),
     "disk" => include_str!("../stdlib/modules/disk_types.rs"),
     "buffer" => include_str!("../stdlib/modules/buffer_types.rs"),
@@ -277,6 +279,9 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 inputs.push((Path::new("core/byte_runs.rv"), include_str!("../core/byte_runs.rv")));
                 inputs.push((Path::new("core/byte_segments.rv"), include_str!("../core/byte_segments.rv")));
                 inputs.push((Path::new("core/utf8_decode.rv"), include_str!("../core/utf8_decode.rv")));
+            }
+            if name == "autodiff" {
+                inputs.push((Path::new("core/autodiff_ops.rv"), include_str!("../core/autodiff_ops.rv")));
             }
             if name == "initrd" {
                 inputs.push((Path::new("core/cpio.rv"), include_str!("../core/cpio.rv")));

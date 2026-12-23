@@ -10,6 +10,14 @@ Keep public implementations and tests in RustV. The [library guide](library.md#a
 
 Run `make compiler build/rustv2`, `python3 tools/contracts.py stdlib.tensor stdlib.neural` and `build/rustv1 run examples/shape_classifier.rv -- build/marks.rvn`. The contracts include numerical derivatives, a resumed short batch, truncated files, index extremes and an independent batched product. The classifier uses held-out noise on the same set of stroke positions. Use `python3 tests/module_targets.py` and `make docs && node tests/docs_api.cjs` for embedded and playground coverage.
 
+## Differentiable graphs and weight exchange
+
+`core/autodiff.rv` records only a requested target’s dependencies. `core/autodiff_ops.rv` implements the reverse rules and is included in the same module. Keep the parts below the browser source size limit. A shared input gets contributions from every path. Inverted dropout replays its mask, and attention recomputes each score row. Adam compares parameter values with the trace and clips the joint gradient before updating either moment.
+
+`core/safetensors.rv` parses the restricted JSON directory directly to detect duplicate names before any map can overwrite one. Validate byte ranges independently of member order. Raw inspection permits empty entries and nonfinite bit patterns. Converting to a tensor enforces dense, finite values. Round binary64 directly to the two 16-bit formats to preserve ties around a binary32 rounding boundary.
+
+Run `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors` for central differences, masked attention, deterministic replay, optimizer restart, malformed files and conversion edges. [Ink Lab](../docs/learning.md) uses the same RustV graph for training and interactive inference. Regenerate the original `examples/ai/ink.safetensors` with the guide’s trainer and verify the two `ink_test.rv` cases. Its JSON replay exercises the sample buttons, drawing and undo.
+
 ## Weighted navigation
 
 `core/navigation.rv` indexes a heap by cell so a better route can move an existing entry up. A* and multi-goal fields search backwards. Charge the cost of the cell the actor enters on the forward journey. The forward budget search charges its neighbor instead. Sight lines compare rational crossing times and test both side cells at a corner. Clearance is a horizontal and vertical pass over the wall mask, including the exterior.

@@ -28,6 +28,8 @@ COMPILER_SOURCES += core/iter.rv stdlib/modules/iter_types.rs
 COMPILER_SOURCES += core/matrix.rv stdlib/modules/matrix_types.rs
 COMPILER_SOURCES += core/initrd.rv core/cpio.rv stdlib/modules/initrd_types.rs
 COMPILER_SOURCES += core/physics.rv core/physics_contacts.rv core/physics_solver.rv stdlib/modules/physics_types.rs
+COMPILER_SOURCES += core/autodiff.rv core/autodiff_ops.rv stdlib/modules/autodiff_types.rs
+COMPILER_SOURCES += core/safetensors.rv stdlib/modules/safetensors_types.rs
 COMPILER_SOURCES += core/fat.rv stdlib/modules/fat_types.rs
 COMPILER_SOURCES += core/disk.rv stdlib/modules/disk_types.rs
 COMPILER_SOURCES += core/buffer.rv stdlib/modules/buffer_types.rs
@@ -72,7 +74,7 @@ STAGE1 := build/scanner.rs
 STAGE2 := build/scanner-stage2.rs
 LIBRARIES := librustv_std.rlib librustv_modules.rlib librustv_audio.rlib librustv_parquet.rlib
 SDK_LIBS := $(LIBRARIES) librustv_lantern.rlib librustv_visual_check.rmeta librustv_visual_check.rlib
-SDK_GUIDES := core/LICENSE.color.txt core/LICENSE.unicode.txt stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) $(sort $(wildcard docs/*.md docs/api/*.md docs/assets/*.png docs/tutorials/*.rv docs/tutorials/*/* docs/tutorials/*.json examples/*.rv examples/arduino/*.rv examples/os/*.rv examples/iot/*.rv examples/web/*.rv examples/embedded/*.rv examples/embedded/*.rs examples/embedded/*.c examples/lantern/*.rv examples/lantern/*.json))
+SDK_GUIDES := core/LICENSE.color.txt core/LICENSE.unicode.txt stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) $(sort $(wildcard docs/*.md docs/api/*.md docs/assets/*.png docs/tutorials/*.rv docs/tutorials/*/* docs/tutorials/*.json examples/*.rv examples/ai/*.rv examples/ai/*.safetensors examples/ai/*.json examples/arduino/*.rv examples/os/*.rv examples/iot/*.rv examples/web/*.rv examples/embedded/*.rv examples/embedded/*.rs examples/embedded/*.c examples/lantern/*.rv examples/lantern/*.json))
 STD_FLAGS := --extern rustv_std=build/librustv_std.rlib -L build -L build/stdlib-deps
 GITBOX_PORT_FILES := $(wildcard ports/gitbox/*.rv ports/gitbox/examples/*.rv ports/gitbox/gui/*.rv ports/gitbox/gui/*.desktop ports/gitbox/gui/icons/hicolor/*/apps/*.png ports/gitbox/storage/*.rs ports/gitbox/storage/*.rv ports/gitbox/compat/src/*.rs ports/gitbox/compat/tests/*.rs) ports/gitbox/compat/build.rs ports/gitbox/compat/Cargo.toml ports/gitbox/compat/Cargo.lock ports/gitbox/compat/README.md ports/gitbox/LICENSE stdlib/packages/gitbox_storage/Cargo.toml
 # Track only the bootstrap files included by stdlib/lib.rs and runtime.rs.
@@ -90,7 +92,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino binary buffer cli collections csv_file cuid devices disk docopt editing elf encoding fat firmware forms fs geo glob graph grid history html http ids initrd io iter json layout math matrix mqtt music navigation neural numeric object_id option parallel pcm pe physics random random_native ranges regex resample result seq source stats stats_table streams task tensor terminal test time toml tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino autodiff binary buffer cli collections csv_file cuid devices disk docopt editing elf encoding fat firmware forms fs geo glob graph grid history html http ids initrd io iter json layout math matrix mqtt music navigation neural numeric object_id option parallel pcm pe physics random random_native ranges regex resample result safetensors seq source stats stats_table streams task tensor terminal test time toml tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -222,6 +224,7 @@ build/source.rs: compiler/scanner.rv compiler/integers.rv compiler/escapes.rv
 build/arduino.rs: core/arduino_avr.rv
 build/physics.rs: core/physics_contacts.rv core/physics_solver.rv
 build/initrd.rs: core/cpio.rv
+build/autodiff.rs: core/autodiff_ops.rv
 build/random.rs: core/random_host.rv
 
 SEEDED_SOURCES := core/random_draw.rv core/seeded.rv
@@ -527,6 +530,10 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/fat.rs build/fat-stage2.rs
 	build/rustv2 emit-module core/physics.rv core/physics_contacts.rv core/physics_solver.rv -o build/physics-stage2.rs
 	cmp build/physics.rs build/physics-stage2.rs
+	build/rustv2 emit-module core/safetensors.rv -o build/safetensors-stage2.rs
+	cmp build/safetensors.rs build/safetensors-stage2.rs
+	build/rustv2 emit-module core/autodiff.rv core/autodiff_ops.rv -o build/autodiff-stage2.rs
+	cmp build/autodiff.rs build/autodiff-stage2.rs
 	build/rustv2 emit-module core/initrd.rv core/cpio.rv -o build/initrd-stage2.rs
 	cmp build/initrd.rs build/initrd-stage2.rs
 	build/rustv2 emit-module core/disk.rv -o build/disk-stage2.rs
@@ -962,6 +969,9 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/validation.py
 	python3 tests/matrix.py
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/tensor.rv tests/contracts/stdlib/neural.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/autodiff.rv tests/contracts/stdlib/safetensors.rv
+	build/rustv1 check --fast examples/ai/ink.rv examples/ai/learn_ink.rv
+	build/rustv1 test examples/ai/ink.rv examples/ai/ink_test.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/navigation.rv tests/contracts/stdlib/layout.rv tests/contracts/stdlib/forms.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/ui.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/devices.rv tests/contracts/stdlib/wire.rv tests/contracts/stdlib/mqtt.rv

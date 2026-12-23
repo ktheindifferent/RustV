@@ -74,6 +74,10 @@ pub mod matrix;
 pub mod fat;
 #[path = "../stdlib/modules/physics.rs"]
 pub mod physics;
+#[path = "../stdlib/modules/safetensors.rs"]
+pub mod safetensors;
+#[path = "../stdlib/modules/autodiff.rs"]
+pub mod autodiff;
 #[path = "../stdlib/modules/initrd.rs"]
 pub mod initrd;
 #[path = "../stdlib/modules/disk.rs"]

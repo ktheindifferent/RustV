@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Draw on a grid and run a trained RustV model only when the ink changes.
+use local ink;
+use lantern as art;
+use std autodiff as ad;
+use std tensor as t;
+use std math;
+
+const BACK = 0x10181f;
+const PAPER = 0xf1f3ed;
+const MUTED = 0x9caebc;
+const LIME = 0xc4f781;
+const CARD = 0x1d2a35;
+
+struct Model(ad.Graph graph, map<text, t.Tensor> data);
+struct Pad(list<f64> cells, list<list<f64>> history, option<int> last, bool erase,
+    list<f64> scores, option<int> best);
+
+fn recognize(mut Pad state, Model model) -> result<Pad> {
+    let mut marked = false;
+    for value in state.cells {
+        if value != 0f64 { marked = true; }
+    }
+    if !marked {
+        state.scores = [0f64, 0f64, 0f64, 0f64];
+        state.best = none();
+    } else {
+        let input = t.create([1,8,8,1], state.cells)?;
+        let scores = ink.predict(model.graph, model.data, input)?;
+        state.scores = t.data(scores);
+        state.best = some(t.argmax(scores, 1)?[0]);
+    }
+    ok(state)
+}
+
+fn cell(f32 x, f32 y) -> option<int> {
+    if x < 36.0 || y < 104.0 || x >= 404.0 || y >= 472.0 { return none(); }
+    let some(col) = math.floor_int(math.widen((x - 36.0) / 46.0)) else { return none(); };
+    let some(row) = math.floor_int(math.widen((y - 104.0) / 46.0)) else { return none(); };
+    if col >= 8 || row >= 8 { return none(); }
+    some(row * 8 + col)
+}
+
+fn save(mut Pad state) -> Pad {
+    if list_len(state.history) == 32 { list_remove(state.history, 0); }
+    push(state.history, state.cells);
+    state.last = none();
+    state
+}
+
+// Draw the whole segment even if a fast drag skips some updates.
+fn stroke(mut Pad state, int to) -> Pad {
+    let from = option_unwrap_or(state.last, to);
+    let value = if state.erase { 0f64 } else { 1f64 };
+    let dx = math.abs_diff(from % 8, to % 8);
+    let dy = math.abs_diff(from / 8, to / 8);
+    let steps = if dx == 0 && dy == 0 { 1 } else if dx > dy { dx } else { dy };
+    for i in 0..steps + 1 {
+        let x = ((from % 8) * (steps - i) + (to % 8) * i + steps / 2) / steps;
+        let y = ((from / 8) * (steps - i) + (to / 8) * i + steps / 2) / steps;
+        state.cells[y * 8 + x] = value;
+    }
+    state.last = some(to);
+    state
+}
+
+fn inside(f32 x, f32 y, f32 left, f32 top, f32 width, f32 height) -> bool {
+    x >= left && y >= top && x < left + width && y < top + height
+}
+
+fn update(art.Input e, Pad old, Model model) -> result<Pad> {
+    let mut state = old;
+    let x = if e.clicked { e.click_x } else { e.mouse_x };
+    let y = if e.clicked { e.click_y } else { e.mouse_y };
+    let press = e.clicked || e.left_pressed;
+    let mut example = none::<int>();
+    for i in 0..4 {
+        if press && inside(x, y, 454.0 + 88.0 * math.from_int(i), 115.0, 76.0, 70.0) {
+            example = some(i);
+        }
+    }
+    if let some(label) = example {
+        state = save(state);
+        state.cells = ink.mark(label, 3, 3);
+    } else if art.pressed(e, "Z") || press && inside(x, y, 454.0, 492.0, 162.0, 48.0) {
+        if list_len(state.history) != 0 {
+            state.cells = list_remove(state.history, list_len(state.history) - 1);
+            state.last = none();
+        }
+    } else if art.pressed(e, "C") || art.pressed(e, "Backspace") ||
+        press && inside(x, y, 632.0, 492.0, 162.0, 48.0) {
+        if is_some(state.best) {
+            state = save(state);
+            state.cells = [for _ in 0..64 { 0f64 }];
+        }
+    } else if press || e.right_pressed {
+        if let some(pos) = cell(x, y) {
+            state = save(state);
+            state.erase = e.right_pressed || state.cells[pos] != 0f64;
+            state = stroke(state, pos);
+        }
+    }
+    if is_some(state.last) && (e.left || e.right || e.left_released || e.right_released) {
+        if let some(end) = cell(e.mouse_x, e.mouse_y) {
+            state = stroke(state, end);
+        } else { state.last = none(); }
+    }
+    if !e.left && !e.right || e.focus_lost { state.last = none(); }
+    if old.cells != state.cells { return recognize(state, model); }
+    ok(state)
+}
+
+fn icon(art.Frame p, f32 x, f32 y, int label, int color) -> result<unit> {
+    for i, value in ink.mark(label, 2, 2) {
+        if value > 0f64 {
+            art.rounded_rect(p, x + math.from_int(i % 8) * 8.0, y + math.from_int(i / 8) * 8.0,
+                7, 7, 2, color)?;
+        }
+    }
+    ok(())
+}
+
+fn percentage(art.Frame p, f32 top, f64 score, int color) -> result<unit> {
+    let digits = f"{score * 100f64:.1}";
+    let width = art.measure(digits, 2)?.x;
+    art.text(p, 782.0 - width, top, 2, digits, color)?;
+    // The small pixel typeface omits %. Keep the symbol on the same grid.
+    for y, row in [24, 25, 2, 4, 8, 19, 3] {
+        for x in 0..5 {
+            if row & (16 >> x) != 0 {
+                art.rect(p, 784.0 + math.from_int(x * 2), top + math.from_int(y * 2), 2, 2, color)?;
+            }
+        }
+    }
+    ok(())
+}
+
+fn draw(art.Frame p, art.Input e, Pad state) -> result<unit> {
+    let palette = [LIME, 0xa8b9ff, 0xff937b, 0x74dfd3];
+    let labels = ink.labels();
+    let color = if let some(best) = state.best { palette[best] } else { PAPER };
+    let label = if let some(best) = state.best { labels[best] } else { "No mark" };
+    art.clear(p, BACK);
+    icon(p, 26.0, 22.0, 3, LIME)?;
+    art.text(p, 83.0, 27.0, 4, "INK LAB", PAPER)?;
+    art.rounded_rect(p, 570.0, 24.0, 224, 32, 16, CARD)?;
+    art.circle(p, 590.0, 40.0, 4.0, LIME)?;
+    art.text(p, 604.0, 33.0, 2, "On-device model", PAPER)?;
+    art.rounded_rect(p, 18.0, 86.0, 404, 404, 24, CARD)?;
+    let hover = cell(e.mouse_x, e.mouse_y);
+    for i, value in state.cells {
+        let px = 38.0 + math.from_int(i % 8) * 46.0;
+        let py = 106.0 + math.from_int(i / 8) * 46.0;
+        let shade = if value != 0f64 { color } else if hover == some(i) { 0x43596d } else { 0x2a3a48 };
+        art.rounded_rect(p, px, py, 42, 42, 7, shade)?;
+        if hover == some(i) { art.rounded_outline(p, px, py, 42, 42, 7, PAPER)?; }
+    }
+    art.text(p, 26.0, 510.0, 2, "Drag to draw or erase", PAPER)?;
+    art.text(p, 26.0, 534.0, 1, "START ON AN INKED CELL TO ERASE A STROKE", MUTED)?;
+    art.text(p, 454.0, 87.0, 2, "Try a mark", PAPER)?;
+    for i in 0..4 {
+        let left = 454.0 + 88.0 * math.from_int(i);
+        let over = inside(e.mouse_x, e.mouse_y, left, 115.0, 76.0, 70.0);
+        art.rounded_rect(p, left, 115.0, 76, 70, 14, if over { 0x334658 } else { CARD })?;
+        icon(p, left + 18.0, 130.0, i, palette[i])?;
+        if state.best == some(i) { art.rounded_outline(p, left, 115.0, 76, 70, 14, palette[i])?; }
+    }
+    art.text(p, 454.0, 218.0, 2, "Best match", MUTED)?;
+    art.text(p, 454.0, 248.0, 4, label, color)?;
+    for i, score in state.scores {
+        let top = 305.0 + math.from_int(i) * 42.0;
+        let amount = option_unwrap_or(math.floor_int(score * 340f64 + 0.5f64), 0);
+        art.text(p, 454.0, top, 2, labels[i], PAPER)?;
+        percentage(p, top, score, palette[i])?;
+        art.rounded_rect(p, 454.0, top + 21.0, 340, 6, 3, CARD)?;
+        if amount >= 6 { art.rounded_rect(p, 454.0, top + 21.0, amount, 6, 3, palette[i])?; }
+        else if amount > 0 { art.rect(p, 454.0, top + 21.0, amount, 6, palette[i])?; }
+    }
+    let undo = inside(e.mouse_x, e.mouse_y, 454.0, 492.0, 162.0, 48.0);
+    let clear = inside(e.mouse_x, e.mouse_y, 632.0, 492.0, 162.0, 48.0);
+    art.rounded_rect(p, 454.0, 492.0, 162, 48, 12, if undo { 0x374b5a } else { CARD })?;
+    art.rounded_rect(p, 632.0, 492.0, 162, 48, 12, if clear { 0xd6fba6 } else { LIME })?;
+    art.text(p, 482.0, 509.0, 2, "Undo [Z]", if list_len(state.history) == 0 { MUTED } else { PAPER })?;
+    art.text(p, 660.0, 509.0, 2, "Clear [C]", BACK)?;
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let model = Model(ink.network()?, ink.load(embed_bytes("ink.safetensors"))?);
+    let initial = Pad(ink.mark(3, 3, 3), list<list<f64>>(), none(), false, list<f64>(), none());
+    let mut window = art.window("Ink Lab", 824, 566);
+    window.fps = 30;
+    window.scale = 1;
+    art.run(window, recognize(initial, model)?, |p, e, old| {
+        if art.pressed(e, "Escape") { return ok(none()); }
+        let state = update(e, old, model)?;
+        draw(p, e, state)?;
+        ok(some(state))
+    })
+}

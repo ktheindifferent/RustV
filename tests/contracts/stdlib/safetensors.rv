@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std safetensors as st;
+use std tensor as t;
+use std math;
+use std bytes as buf;
+use std encoding;
+
+fn st_header(text value, bytes body) -> bytes {
+    let header = encoding.bytes(value);
+    buf.join([encoding.u64_le(buf.len(header)), header, body], b"")
+}
+
+fn test_safetensors_directory() -> result<unit> {
+    let raw = st.Source("labels", "U8", [3], hex"000102");
+    let empty = st.Source("empty", "F32", [2, 0, 3], b"");
+    let scalar = st.source("bias", t.filled(list<int>(), 0.25f64)?, "F64")?;
+    let matrix = t.create([2, 2], [1f64, -2f64, 0.125f64, 12f64])?;
+    let name = "Ω\"🙂\\\n";
+    let weights = st.source(name, matrix, "F32")?;
+    let meta = map["layers" => "two", "🙂\0" => "a\\b\"c\n\t"];
+    let data = st.build([empty, raw, scalar, weights], meta)?;
+    if st.build([scalar, weights, raw, empty], meta)? != data { return err("file order changed"); }
+    let model = st.parse(data)?;
+    let items = st.entries(model);
+    let some(info) = st.stat(model, name) else { return err("missing tensor"); };
+    if list_len(items) != 4 || items[0].name != "bias" || items[1].name != "empty" ||
+        items[2] != info || info.dtype != "F32" || info.shape != [2,2] || info.size != 16 ||
+        info.offset != 8 || info.count != 4 || st.metadata(model) != meta ||
+        st.raw(model, "labels")? != raw.data || st.raw(model, "empty")? != b"" ||
+        st.read(model, name)? != matrix || st.read(model, "labels")? != t.create([3], [0f64,1f64,2f64])? ||
+        st.read_slice(model, name, 1, 2)? != t.slice(matrix, 0, 1, 2)? || st.stat(model, "other") != none() {
+        return err("incorrect directory or tensor values");
+    }
+    if is_ok(st.read(model, "empty")) || is_ok(st.read(model, "none")) || is_ok(st.tensors(model)) ||
+        is_ok(st.raw(model, "missing")) || is_ok(st.read_slice(model, "bias", 0, 1)) ||
+        is_ok(st.read_slice(model, name, 1, 1)) || is_ok(st.read_slice(model, name, 1, ~0)) {
+        return err("read invalid range or empty tensor");
+    }
+    for n in 0..buf.len(data) {
+        if is_ok(st.parse(data[..n])) { return err(f"truncated file at {n}"); }
+    }
+    ok(())
+}
+
+fn test_safetensors_values() -> result<unit> {
+    let x = t.create([2,2], [-1.5f64, 0.5f64, 1024f64, -0f64])?;
+    let values = map["x" => x, "y" => t.filled(list<int>(), 0.75f64)?];
+    let meta = map<text, text>();
+    for dtype in ["F16", "BF16", "F32", "F64"] {
+        let data = st.encode(values, dtype, meta)?;
+        let model = st.parse(data)?;
+        if st.tensors(model)? != values || st.raw(model, "x")? != st.source("x", x, dtype)?.data {
+            return err(f"round trip {dtype}");
+        }
+    }
+    // Exact halfway and adjacent binary64 values. Rounding via f32 first
+    // would map all three inputs to the same binary16 value.
+    let halfway = 0x3ff0020000000000;
+    let near = t.create([3], [math.from_bits64(halfway - 1), math.from_bits64(halfway),
+        math.from_bits64(halfway + 1)])?;
+    if st.source("near", near, "F16")?.data != hex"003c003c013c" ||
+        is_ok(st.source("x", x, "I16")) ||
+        is_ok(st.source("x", t.filled([1], 65520f64)?, "F16")) ||
+        is_ok(st.source("x", t.filled([1], 1e300f64)?, "F32")) ||
+        is_ok(st.source("x", t.filled([1], 1e300f64)?, "BF16")) {
+        return err("numeric conversion bounds");
+    }
+    let packed = st.build([st.Source("signed", "I16", [3], hex"0080ffff0100"),
+        st.Source("wide", "U64", [1], hex"0100000000002000"), st.Source("flags", "BOOL", [2], hex"0100"),
+        st.Source("bad", "BOOL", [1], hex"02"), st.Source("nan", "F32", [1], hex"0000c07f")], meta)?;
+    let archive = st.parse(packed)?;
+    if t.data(st.read(archive, "signed")?) != [-32768f64, -1f64, 1f64] ||
+        t.data(st.read(archive, "flags")?) != [1f64, 0f64] || is_ok(st.read(archive, "bad")) ||
+        is_ok(st.read(archive, "nan")) || is_ok(st.read(archive, "wide")) ||
+        st.raw(archive, "wide")? != hex"0100000000002000" { return err("non-float conversion"); }
+    ok(())
+}
+
+fn test_safetensors_json() -> result<unit> {
+    let escaped = "{ \"\\ud83d\\ude42\" : { \"shape\" : [ 1 ], \"data_offsets\":[0,1], \"dtype\":\"I8\" }," +
+        "\"__metadata__\":{\"\\u00a3\":\"\\t\\n\\r\\b\\f\\/\\\\\\\"\"}}   ";
+    let archive = st.parse(st_header(escaped, hex"ff"))?;
+    if t.data(st.read(archive, "🙂")?)[0] != -1f64 ||
+        map_get(st.metadata(archive), "£") != some("\t\n\r" + encoding.text(hex"080c")? + "/\\\"") {
+        return err("escaped tensor header");
+    }
+    let item = "{\"dtype\":\"U8\",\"shape\":[1],\"data_offsets\":[0,1]}";
+    let scalar = "{\"dtype\":\"U8\",\"shape\":[],\"data_offsets\":[1,2]}";
+    let ordered = st.parse(st_header("{\"b\":" + scalar + ",\"a\":" + item + "}", hex"0708"))?;
+    if st.raw(ordered, "a")? != hex"07" || st.raw(ordered, "b")? != hex"08" {
+        return err("out of order entries");
+    }
+    for malformed in ["", "[]", " {}", "{}{}", "{\"a\":", "{\"a\":1,}",
+        "{\"__metadata__\":{\"key\":2}}", "{\"__metadata__\":{\"x\":\"1\",\"\\u0078\":\"2\"}}",
+        "{\"__metadata__\":{},\"__metadata__\":{}}", "{\"__metadata__\":{\"x\":\"\\ud800\"}}",
+        "{\"__metadata__\":{\"x\":\"\\udff0\"}}", "{\"__metadata__\":{\"x\":\"\\q\"}}",
+        "{\"a\":{\"dtype\":\"F32\",\"shape\":[0],\"shape\":[0]}}",
+        "{\"a\":{\"dtype\":\"X\",\"shape\":[0],\"data_offsets\":[0,0]}}"] {
+        if is_ok(st.parse(st_header(malformed, b""))) { return err("invalid tensor JSON"); }
+    }
+    for bad in ["{\"a\":" + item + ",\"\\u0061\":" + scalar + "}", "{\"a\":" + item + ",\"a\":" + scalar + "}",
+        "{\"a\":" + item + ",\"z\":" + item + "}", "{\"a\":" + scalar + "}", "{\"a\":" + item + "}"] {
+        if is_ok(st.parse(st_header(bad, hex"0102"))) { return err("duplicate, overlap, gap or extra data"); }
+    }
+    ok(())
+}
+
+fn test_safetensors_reject_invalid() -> result<unit> {
+    let ok_item = st.Source("x", "U8", [1], b"a");
+    let meta = map<text, text>();
+    if is_ok(st.build([ok_item, ok_item], meta)) || is_ok(st.parse(encoding.u64_le(~0))) ||
+        is_ok(st.parse(buf.concat(encoding.u64_le(4194305), b"{}"))) ||
+        is_ok(st.parse(buf.concat(encoding.u64_le(8), hex"7b22ff223a7b7d7d"))) {
+        return err("duplicate or malformed header");
+    }
+    for item in [st.Source("x", "F16", [0], b"x"), st.Source("__metadata__", "U8", [0], b""),
+        st.Source("x", "F32", [65536, 65536], b""), st.Source("x", "F64", [~0], b"")] {
+        if is_ok(st.build([item], meta)) { return err("invalid writer inputs"); }
+    }
+    for dims in ["1e0", "1.0", "01", "-1", "1,", "1 1", "18446744073709551616", "1,0"] {
+        let bad = "{\"x\":{\"dtype\":\"U8\",\"shape\":[" + dims + "],\"data_offsets\":[0,1]}}";
+        if is_ok(st.parse(st_header(bad, b"x"))) { return err("malformed dimension"); }
+    }
+    ok(())
+}
+
+fn test_safetensors_generated_archive() -> result<unit> {
+    trials(|n| {
+        let dtype = ["F64", "F32", "F16", "BF16"][n % 4];
+        let rows = 1 + draw(n, 1) % 9;
+        let cols = 1 + draw(n, 2) % 7;
+        let label = "v/" + sample_text(n);
+        let meta = map[sample_text(draw(n, 3)) => sample_text(draw(n, 4))];
+        // Small signed multiples of 1/8 are exact even for bfloat16.
+        let mut values = list<f64>();
+        for i in 0..rows*cols { push(values, math.real(draw(n, i) % 256) / 8f64 - 16f64); }
+        let data = t.create([rows, cols], values)?;
+        let part = st.source(label, data, dtype)?;
+        let packed = st.encode(map[label => data], dtype, meta)?;
+        let archive = st.parse(packed)?;
+        let entry = option_ok_or(st.stat(archive, label), "missing generated entry")?;
+        let start = draw(n, 5) % rows;
+        let end = start + 1 + draw(n, 6) % (rows - start);
+        if st.entries(archive) != [entry] || entry.shape != [rows, cols] || entry.dtype != dtype ||
+            entry.count != rows*cols || entry.size != buf.len(part.data) || entry.offset != 0 ||
+            st.metadata(archive) != meta || st.raw(archive, label)? != part.data ||
+            st.read(archive, label)? != data || st.tensors(archive)? != map[label => data] ||
+            st.read_slice(archive, label, start, end)? != t.slice(data, 0, start, end)? {
+            return err("generated tensor archive changed");
+        }
+        let raw = st.Source("mask", "U8", [rows], sample_bytes(n, rows));
+        let joined = st.build([part, raw], meta)?;
+        if st.raw(st.parse(joined)?, "mask")? != raw.data ||
+            is_ok(st.parse(joined[..draw(n, 7) % buf.len(joined)])) ||
+            is_ok(st.read_slice(archive, label, start, rows + 1)) {
+            return err("byte region or range check");
+        }
+        ok(())
+    })
+}

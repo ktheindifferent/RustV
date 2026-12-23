@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std autodiff as ad;
+use std tensor as t;
+use std math;
+
+fn ad_values(list<int> dims, int seed) -> result<t.Tensor> {
+    let mut count = 1;
+    for d in dims { count *= d; }
+    let mut data = list<f64>();
+    for i in 0..count { push(data, math.real((i * 37 + seed) % 113) / 53f64 - 1f64); }
+    t.create(dims, data)
+}
+
+fn ad_sample(ad.Graph graph, map<text, t.Tensor> inputs, text target, text variable, int index,
+    f64 delta, list<f64> weights) -> result<f64> {
+    let mut values = inputs;
+    let x = option_ok_or(map_get(inputs, variable), "missing test value")?;
+    let mut changed = t.data(x);
+    changed[index] += delta;
+    put(values, variable, t.create(t.shape(x), changed)?);
+    let forward = ad.run(graph, values, target)?;
+    let mut total = 0f64;
+    for i, value in t.data(ad.output(forward)) { total += weights[i] * value; }
+    ok(total)
+}
+
+fn ad_check(ad.Graph graph, map<text, t.Tensor> inputs, text name, list<text> variables) -> result<unit> {
+    let trace = ad.run(graph, inputs, name)?;
+    let out = ad.output(trace);
+    let seed = ad_values(t.shape(out), 41)?;
+    let grads = ad.backward(trace, seed)?;
+    let h = 1e-5f64;
+    for key in variables {
+        let g = ad.gradient(grads, key)?;
+        if t.shape(g) != t.shape(ad.value(trace, key)?) { return err(f"wrong shape for {key}"); }
+        for i, exact in t.data(g) {
+            let high = ad_sample(graph, inputs, name, key, i, h, t.data(seed))?;
+            let low = ad_sample(graph, inputs, name, key, i, -h, t.data(seed))?;
+            let estimate = (high - low) / (2f64 * h);
+            if !math.finite64(estimate) || math.abs64(estimate - exact) > 0.000002f64 * (1f64 + math.abs64(exact)) {
+                return err(f"{name} derivative for {key} at {i}, got {exact}, expected {estimate}");
+            }
+        }
+    }
+    ok(())
+}
+
+fn test_autodiff_arithmetic() -> result<unit> {
+    let mut g = ad.graph(["x", "y", "s"])?;
+    g = ad.add(g, "base", "x", "s")?;
+    g = ad.divide(g, "ratio", "base", "y")?;
+    g = ad.subtract(g, "difference", "ratio", "x")?;
+    g = ad.multiply(g, "square", "difference", "difference")?;
+    g = ad.sum(g, "total", "square", 1)?;
+    g = ad.mean(g, "answer", "total", 0)?;
+    let inputs = map["x" => ad_values([2, 1], 2)?, "y" => t.create([3], [0.25f64, 1f64, -2f64])?,
+        "s" => t.filled(list<int>(), 0.5f64)?];
+    ad_check(g, inputs, "answer", ["x", "y", "s"])?;
+    let pass = ad.run(g, inputs, "square")?;
+    if is_ok(ad.gradients(pass)) || is_ok(ad.backward(pass, t.filled([3, 2], 1f64)?)) ||
+        is_ok(ad.value(pass, "total")) { return err("unrecorded result or gradient shape"); }
+    let detached = ad.detach(g, "fixed", "answer")?;
+    let gradients = ad.gradients(ad.run(detached, inputs, "fixed")?)?;
+    if ad.gradient(gradients, "y")? != t.filled([3], 0f64)? ||
+        is_ok(ad.gradient(gradients, "unknown")) { return err("detached input"); }
+    ok(())
+}
+
+fn test_autodiff_activations() -> result<unit> {
+    let mut g = ad.graph(["x"])?;
+    g = ad.exp(g, "positive", "x")?;
+    g = ad.square_root(g, "root", "positive")?;
+    g = ad.log(g, "half", "root")?;
+    g = ad.relu(g, "nonnegative", "half")?;
+    g = ad.sigmoid(g, "gate", "x")?;
+    g = ad.tanh(g, "smooth", "x")?;
+    g = ad.concat(g, "combined", ["nonnegative", "gate", "smooth", "gate"], 0)?;
+    g = ad.reshape(g, "batch", "combined", [0, 2, 3])?;
+    g = ad.permute(g, "transposed", "batch", [1, 2, 0])?;
+    g = ad.gather(g, "result", "transposed", 1, [2, 0, 2, 1])?;
+    let x = ad_values([6], 1)?;
+    ad_check(g, map["x" => x], "result", ["x"])?;
+    let shifted = ad.run(g, map["x" => t.create([3], [-1000f64, 0f64, 1000f64])?], "gate")?;
+    if t.data(ad.output(shifted)) != [0f64, 0.5f64, 1f64] { return err("unstable sigmoid"); }
+    ok(())
+}
+
+fn test_autodiff_batched_product() -> result<unit> {
+    let mut g = ad.graph(["a", "b", "targets"])?;
+    g = ad.matmul(g, "output", "a", "b")?;
+    g = ad.layer_norm(g, "norm", "output", 0.002f64)?;
+    g = ad.softmax(g, "distribution", "norm", 0)?;
+    g = ad.log_softmax(g, "logs", "distribution", 2)?;
+    g = ad.mean_squared_error(g, "mse", "logs", "targets")?;
+    let inputs = map["a" => ad_values([2, 1, 2, 2], 7)?, "b" => ad_values([2, 2, 3], 78)?,
+        "targets" => ad_values([2, 2, 2, 3], 48)?];
+    ad_check(g, inputs, "mse", ["a", "b", "targets"])?;
+    let flat = ad.graph(["x"])?;
+    let norm = ad.layer_norm(flat, "z", "x", 0.001f64)?;
+    ad_check(norm, map["x" => t.filled([2, 3], 7f64)?], "z", ["x"])
+}
+
+fn test_autodiff_attention() -> result<unit> {
+    for mask in [false, true] {
+        let keys = if mask { 3 } else { 2 };
+        let mut g = ad.graph(["q", "k", "v"])?;
+        g = ad.attention(g, "out", "q", "k", "v", mask)?;
+        let feeds = map["q" => ad_values([2, 3, 2], 2)?, "k" => ad_values([2, keys, 2], 23)?,
+            "v" => ad_values([2, keys, 3], 31)?];
+        ad_check(g, feeds, "out", ["q", "k", "v"])?;
+        if mask {
+            let seed = t.create([1, 2, 1], [1f64, 0f64])?;
+            let x = t.create([1, 2, 1], [1f64, 2f64])?;
+            let trace = ad.run(g, map["q" => x, "k" => x, "v" => x], "out")?;
+            let grads = ad.backward(trace, seed)?;
+            if ad.gradient(grads, "v")? != seed || ad.gradient(grads, "k")? != t.filled([1, 2, 1], 0f64)? {
+                return err("gradient crossed causal mask");
+            }
+        }
+    }
+    ok(())
+}
+
+fn test_autodiff_images() -> result<unit> {
+    let mut g = ad.graph(["pixels", "filters", "bias", "labels"])?;
+    g = ad.conv2d(g, "map", "pixels", "filters", 2, 1)?;
+    g = ad.add(g, "features", "map", "bias")?;
+    g = ad.cross_entropy(g, "loss", "features", "labels")?;
+    let mut data = map["pixels" => ad_values([2, 3, 4, 2], 17)?,
+        "filters" => ad_values([2, 3, 2, 2], 29)?, "bias" => ad_values([2], 8)?];
+    let output = ad.output(ad.run(g, data, "features")?);
+    if t.shape(output) != [2, 2, 2, 2] { return err("convolution shape"); }
+    put(data, "labels", t.filled(t.shape(output), 0.5f64)?);
+    ad_check(g, data, "loss", ["pixels", "filters", "bias"])?;
+    let pool = ad.max_pool2d(g, "pool", "pixels", 2, 1)?;
+    ad_check(pool, data, "pool", ["pixels"])?;
+    let tied = t.filled([1, 3, 3, 1], 2f64)?;
+    let summed = ad.reshape(pool, "flat", "pool", [0])?;
+    let loss = ad.sum(summed, "all", "flat", 0)?;
+    let pass = ad.run(loss, map["pixels" => tied], "all")?;
+    if t.data(ad.gradient(ad.gradients(pass)?, "pixels")?) !=
+        [1f64, 1f64, 0f64, 1f64, 1f64, 0f64, 0f64, 0f64, 0f64] {
+        return err("pooling tie order");
+    }
+    ok(())
+}
+
+fn test_autodiff_dropout() -> result<unit> {
+    let g = ad.dropout(ad.graph(["x"])?, "y", "x", 0.5f64)?;
+    let x = t.filled([32], 1f64)?;
+    let inputs = map["x" => x];
+    let a = ad.train(g, inputs, "y", 77)?;
+    let b = ad.train(g, inputs, "y", 78)?;
+    if ad.output(a) == ad.output(b) || a != ad.train(g, inputs, "y", 77)? ||
+        ad.output(ad.run(g, inputs, "y")?) != x ||
+        ad.gradient(ad.backward(a, x)?, "x")? != ad.output(a) {
+        return err("dropout masks or inference");
+    }
+    for v in t.data(ad.output(a)) {
+        if v != 0f64 && v != 2f64 { return err("dropout scaling"); }
+    }
+    ok(())
+}
+
+fn test_autodiff_optimizer() -> result<unit> {
+    let mut g = ad.graph(["w", "bias", "x", "y"])?;
+    g = ad.matmul(g, "linear", "x", "w")?;
+    g = ad.add(g, "prediction", "linear", "bias")?;
+    g = ad.mean_squared_error(g, "loss", "prediction", "y")?;
+    let x = t.create([3, 1], [-1f64, 0f64, 1f64])?;
+    let y = t.create([3, 1], [-1f64, 1f64, 3f64])?;
+    let initial = map["w" => t.filled([1, 1], 0f64)?, "bias" => t.filled([1], 0f64)?];
+    let mut state = ad.adam(initial)?;
+    if ad.updates(state) != 0 || ad.resume(ad.checkpoint(state)?)? != state {
+        return err("initial checkpoint");
+    }
+    let mut last = 0f64;
+    for i in 0..160 {
+        let mut inputs = ad.parameters(state);
+        put(inputs, "x", x);
+        put(inputs, "y", y);
+        let pass = ad.train(g, inputs, "loss", i)?;
+        let derivatives = ad.gradients(pass)?;
+        let next = ad.step(state, derivatives, 0.05f64, 1f64)?;
+        last = t.data(ad.output(pass))[0];
+        if i == 0 {
+            let saved = ad.checkpoint(next)?;
+            let moment = option_ok_or(map_get(saved, "first/w"), "first weight moment")?;
+            if math.abs64(t.data(moment)[0] + 0.08f64) > 1e-10f64 ||
+                is_ok(ad.step(next, derivatives, 0.1f64, 1f64)) ||
+                is_ok(ad.step(state, derivatives, 0f64, 0f64)) ||
+                is_ok(ad.step(state, derivatives, 1f64, -1f64)) { return err("invalid optimizer update"); }
+        }
+        if i % 31 == 0 {
+            let copy = ad.resume(ad.checkpoint(state)?)?;
+            if copy != state || ad.step(copy, derivatives, 0.05f64, 1f64)? != next {
+                return err("resumed optimizer changed the next update");
+            }
+        }
+        state = next;
+    }
+    if last > 0.00001f64 || ad.updates(state) != 160 { return err(f"failed to converge, loss {last}"); }
+    let original = ad.checkpoint(state)?;
+    for key in ["first/bias", "second/w", "value/w", "other"] {
+        let mut bad = original;
+        put(bad, key, t.filled([3, 4], 0f64)?);
+        if is_ok(ad.resume(bad)) { return err("bad state shape or extra name"); }
+    }
+    for count in [-1f64, 0f64, 1.5f64, 9007199254740992f64] {
+        let mut bad = original;
+        put(bad, "adam/step", t.filled(list<int>(), count)?);
+        if is_ok(ad.resume(bad)) { return err("invalid completed steps"); }
+    }
+    let mut corrupt = original;
+    put(corrupt, "second/bias", t.filled([1], -1f64)?);
+    if is_ok(ad.resume(corrupt)) || is_ok(ad.resume(initial)) || is_ok(ad.adam(map<text, t.Tensor>())) {
+        return err("invalid optimizer state");
+    }
+    ok(())
+}
+
+fn test_autodiff_invalid() -> result<unit> {
+    let g = ad.graph(["x", "y"])?;
+    let x = ad_values([2, 2], 4)?;
+    if is_ok(ad.graph(["x", "x"])) || is_ok(ad.graph([""])) || is_ok(ad.graph(list<text>())) ||
+        is_ok(ad.add(g, "x", "x", "y")) || is_ok(ad.multiply(g, "z", "x", "missing")) ||
+        is_ok(ad.reshape(g, "z", "x", [0, 0])) || is_ok(ad.reshape(g, "z", "x", [~0])) ||
+        is_ok(ad.gather(g, "z", "x", 0, list<int>())) || is_ok(ad.permute(g, "z", "x", [1, 1])) ||
+        is_ok(ad.conv2d(g, "z", "x", "y", 0, ~0)) || is_ok(ad.max_pool2d(g, "z", "x", 1, 0)) ||
+        is_ok(ad.layer_norm(g, "z", "x", 0f64)) || is_ok(ad.dropout(g, "z", "x", 1f64)) {
+        return err("malformed graph");
+    }
+    let ce = ad.cross_entropy(g, "ce", "x", "y")?;
+    if is_ok(ad.run(ce, map["x" => x], "ce")) || is_ok(ad.run(g, map["x" => x], "z")) ||
+        is_ok(ad.run(ce, map["ce" => x], "ce")) ||
+        is_ok(ad.run(ce, map["x" => x, "y" => t.filled([2, 2], 1f64)?], "ce")) ||
+        is_ok(ad.run(ce, map["x" => x, "y" => t.filled([2], 0.5f64)?], "ce")) ||
+        is_ok(ad.run(ad.log(g, "ln", "x")?, map["x" => x], "ln")) ||
+        is_ok(ad.run(ad.exp(g, "e", "x")?, map["x" => t.filled([1], 9999f64)?], "e")) {
+        return err("invalid forward pass");
+    }
+    ok(())
+}
+
+fn test_autodiff_detached_singularity() -> result<unit> {
+    let mut g = ad.graph(["x", "unused"])?;
+    g = ad.square_root(g, "root", "x")?;
+    g = ad.detach(g, "constant", "root")?;
+    g = ad.add(g, "sum", "x", "constant")?;
+    let inputs = map["x" => t.create([2], [0f64, 4f64])?];
+    let ones = t.filled([2], 1f64)?;
+    let zeros = t.filled([2], 0f64)?;
+    let d = ad.backward(ad.run(g, inputs, "sum")?, ones)?;
+    if ad.gradient(d, "x")? != ones || ad.gradient(d, "root")? != zeros ||
+        ad.gradient(d, "constant")? != ones || is_ok(ad.gradient(d, "unused")) {
+        return err("gradient leaked through a detached edge");
+    }
+    let fixed = ad.backward(ad.run(g, inputs, "constant")?, ones)?;
+    if ad.gradient(fixed, "x")? != zeros { return err("detached input"); }
+    let root = ad.run(g, inputs, "root")?;
+    let selected = ad.backward(root, t.create([2], [0f64, 1f64])?)?;
+    if ad.gradient(selected, "x")? != t.create([2], [0f64, 0.25f64])? ||
+        is_ok(ad.backward(root, ones)) { return err("selected singular derivative"); }
+    ok(())
+}
+
+// Check composite derivatives on a shared path using a central difference.
+// The same features feed the query, key and value projections.
+fn test_autodiff_generated_attention() -> result<unit> {
+    trials(|n| {
+        let mut g = ad.graph(["x", "w", "target"])?;
+        g = ad.matmul(g, "h", "x", "w")?;
+        g = ad.layer_norm(g, "z", "h", 0.25f64)?;
+        g = ad.sigmoid(g, "query", "z")?;
+        g = ad.tanh(g, "key", "z")?;
+        g = ad.attention(g, "context", "query", "key", "z", n % 2 == 1)?;
+        g = ad.add(g, "skip", "context", "h")?;
+        g = ad.permute(g, "transposed", "skip", [1, 0])?;
+        g = ad.concat(g, "both", ["transposed", "skip"], 1)?;
+        g = ad.gather(g, "picked", "both", 1, [n % 4, draw(n, 0) % 4, n % 4])?;
+        g = ad.log_softmax(g, "log", "picked", 1)?;
+        g = ad.softmax(g, "p", "log", 1)?;
+        g = ad.mean_squared_error(g, "loss", "p", "target")?;
+        let inputs = map["x" => ad_values([2, 2], draw(n, 1) % 113)?,
+            "w" => ad_values([2, 2], draw(n, 2) % 113)?,
+            "target" => ad_values([2, 3], draw(n, 3) % 113)?];
+        ad_check(g, inputs, "loss", ["w"])
+    })
+}
+
+fn test_autodiff_generated_training() -> result<unit> {
+    trials(|n| {
+        let mut g = ad.graph(["image", "kernel", "labels", "s"])?;
+        g = ad.conv2d(g, "channels", "image", "kernel", 1, 0)?;
+        g = ad.relu(g, "active", "channels")?;
+        g = ad.max_pool2d(g, "pooled", "active", 2, 1)?;
+        g = ad.reshape(g, "flat", "pooled", [1, 2])?;
+        g = ad.dropout(g, "kept", "flat", 0.25f64)?;
+        // log(sqrt(exp(x))) = x / 2. The residual must cancel in both passes.
+        g = ad.exp(g, "positive", "kept")?;
+        g = ad.square_root(g, "root", "positive")?;
+        g = ad.log(g, "half", "root")?;
+        g = ad.multiply(g, "scaled", "half", "s")?;
+        g = ad.subtract(g, "residual", "scaled", "kept")?;
+        g = ad.sum(g, "total", "residual", 0)?;
+        g = ad.mean(g, "error", "total", 0)?;
+        g = ad.detach(g, "constant", "s")?;
+        g = ad.divide(g, "logits", "kept", "constant")?;
+        g = ad.cross_entropy(g, "cost", "logits", "labels")?;
+        g = ad.add(g, "loss", "cost", "error")?;
+        let kernel = ad_values([1, 1, 1, 2], n % 113)?;
+        let model = ad.adam(map["kernel" => kernel])?;
+        let mut inputs = ad.parameters(model);
+        put(inputs, "image", ad_values([1, 2, 2, 1], draw(n, 1) % 113)?);
+        put(inputs, "labels", t.filled([1, 2], 0.5f64)?);
+        put(inputs, "s", t.filled(list<int>(), 2f64)?);
+        let pass = ad.train(g, inputs, "loss", n)?;
+        let errors = ad.gradients(ad.train(g, inputs, "error", n)?)?;
+        if math.abs64(t.data(ad.value(pass, "error")?)[0]) > 1e-12f64 ||
+            math.abs64(t.data(ad.output(pass))[0] - t.data(ad.value(pass, "cost")?)[0]) > 1e-12f64 {
+            return err("composite identity changed the loss");
+        }
+        for d in t.data(ad.gradient(errors, "kernel")?) {
+            if math.abs64(d) > 1e-12f64 { return err("residual did not cancel"); }
+        }
+        let grads = ad.gradients(pass)?;
+        let next = ad.step(model, grads, 0.002f64, 0.1f64)?;
+        let restored = ad.resume(ad.checkpoint(next)?)?;
+        if ad.updates(restored) != 1 || restored != next ||
+            ad.parameters(model) != map["kernel" => kernel] { return err("checkpoint round trip"); }
+        ok(())
+    })
+}
