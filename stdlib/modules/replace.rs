@@ -81,38 +81,41 @@ pub fn rv_replace_records(
 ) -> TaskFuture<Result<u64, String>> {
     Box::pin(worker(move || {
         output.with_writer(|sink| {
-            let separator = u8::try_from(separator).map_err(|_| "expected a byte delimiter")?;
+            // Validate after acquiring the staged writer so every alias is
+            // invalidated on failure, even when the reader is also closed.
+            engine::rv__separator(separator)?;
             input.with_reader(|source| {
-                let mut writer = BufWriter::new(sink);
-                let program = pattern.p_engine;
-                let plan = engine::rv__template(program.clone(), replacement, literal);
                 let mut record = Vec::new();
-                let mut count = 0u64;
-                loop {
-                    record.clear();
-                    if source.read_until(separator, &mut record)? == 0 {
-                        break;
-                    }
-                    let terminated = record.last() == Some(&separator);
-                    if terminated {
-                        record.pop();
-                    }
-                    let result = engine::rv__rewrite(
-                        program.clone(),
-                        Arc::from(record.as_slice()),
-                        plan.clone(),
-                        limit,
-                        u64::MAX,
-                    )
-                    .ok_or_else(|| std::io::Error::other("regex replacement too large"))?;
-                    writer.write_all(&result)?;
-                    if terminated {
-                        writer.write_all(&[separator])?;
-                    }
-                    count = count.saturating_add(1);
-                }
+                let mut writer = BufWriter::new(sink);
+                let records = engine::rv_replace_records(
+                    pattern,
+                    |end| {
+                        record.clear();
+                        if source
+                            .read_until(end, &mut record)
+                            .map_err(|e| e.to_string())?
+                            == 0
+                        {
+                            return Ok(None);
+                        }
+                        let data = record.strip_suffix(&[end]);
+                        Ok(Some((Arc::from(data.unwrap_or(&record)), data.is_some())))
+                    },
+                    |data, end| {
+                        writer.write_all(&data).map_err(|e| e.to_string())?;
+                        if let Some(byte) = end {
+                            writer.write_all(&[byte]).map_err(|e| e.to_string())?;
+                        }
+                        Ok(())
+                    },
+                    separator,
+                    replacement,
+                    limit,
+                    literal,
+                )
+                .map_err(std::io::Error::other)?;
                 writer.flush()?;
-                Ok(count)
+                Ok(records)
             })
         })
     }))

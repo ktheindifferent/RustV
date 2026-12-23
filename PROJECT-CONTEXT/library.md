@@ -959,8 +959,13 @@ the compact names, ranges, word and folding data with
 UTF-8 sequence so repeated invalid `${` prefixes take linear work.
 `regex_rewrite.rv` binds names once per stream, resets the limit for each
 record and checks the browser byte budget before copying each span.
-`regex_text.rs` adapts text storage. `replace.rs` owns blocking I/O.
-Preserve its reader and writer locks across the stream.
+`regex_text.rs` adapts text storage. `replace.rs` lends the synchronous
+RustV loop a reader and writer callback. Hold both locks for the entire
+stream. Validate the delimiter under the writer lock before opening the
+reader so an invalid delimiter also discards staged output. Keep the
+public `io.Reader` and `io.Writer` types in `tools/docs_api.py`.
+Run `python3 tests/streams.py` and
+`python3 tools/contracts.py stdlib.regex --stage 2`.
 
 The [timestamp example](../docs/standard.md#examples) uses the native
 clock and the RustV matcher and date formatter. Keep the optional Rust

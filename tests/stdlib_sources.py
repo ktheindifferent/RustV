@@ -63,8 +63,9 @@ def main():
     assert len(functions["storage"]["rustv"]) == 8
     assert not any(item["name"] == "storage.Save" for item in api)
     assert "fs.watch_paths" in functions["fs"]["rustv"]
-    assert len(functions["regex"]["rustv"]) == 10
-    assert functions["regex"]["other"] == ["regex.replace_records"]
+    assert len(functions["regex"]["rustv"]) == 11 and not functions["regex"]["other"]
+    replace = next(item for item in api if item["name"] == "regex.replace_records")
+    assert replace["types"][1:3] == ["io.Reader", "io.Writer"]
     assert not {"regex.Pattern", "regex.BytePattern", "regex.Match"} & {item["name"] for item in api}
     assert not functions["archive"]["other"]
     assert len(functions["archive"]["rustv"]) == 5

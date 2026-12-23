@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std regex;
+use std fs;
+use std io;
 use std bytes;
 use std text;
 use std test;
@@ -327,6 +329,59 @@ fn test_regex_counted_runs() -> result<unit> {
             test.equal((hit.start,hit.end,hit.text),(at,at+text.byte_len(word),word));
         }
         test.equal(regex.replace(rule,input,"[${item}]$$",limit,false),output);
+        ok(())
+    })
+}
+
+fn test_regex_record_stream() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"stream");
+    let dest = fs.join(temp.path,"result");
+    let pattern = regex.compile_bytes("(?P<x>a+)",true,false,false)?;
+    io.with_writer(file, |out| io.write(out,b"untouched"))?;
+    io.with_writer(dest, |out| io.write(out,b"old"))?;
+    let closed = io.open(file)?;
+    io.close(closed)?;
+    let failed = io.stage(dest)?;
+    let invalid = regex.replace_records(pattern,closed,failed,256,b"",0,false);
+    test.equal(invalid, err("expected a byte delimiter"));
+    test.expect(is_err(io.commit(failed)), "invalid delimiter invalidates staged output");
+    test.equal(io.read_all(io.open(dest)?,16)?,b"old");
+    let staged = io.stage(dest)?;
+    test.expect(is_err(regex.replace_records(pattern,closed,staged,10,b"",0,false)), "closed input");
+    test.expect(is_err(io.commit(staged)), "failed read invalidates staged output");
+    trials(|n| {
+        let sep = [0,10,13,255][n%4];
+        let delimiter = option_ok_or(bytes.from_octets([sep]), "delimiter")?;
+        let fields = [b"",b"aAA",b"a-a-a",b"no match",hex"8061c3",b"AAa1aa"];
+        let size = draw(n,1)%14;
+        let terminated = n & 4 == 0;
+        let limit = draw(n,2)%4;
+        let literal = n & 8 == 0;
+        let template = b"<$x>$$";
+        let mut parts = list<bytes>();
+        let mut expected = list<bytes>();
+        for i in 0..size {
+            let field = fields[draw(n,i+3)%list_len(fields)];
+            push(parts, field);
+            push(expected, regex.replace_bytes(pattern,field,template,limit,literal));
+        }
+        let has_end = size > 0 && (terminated || parts[size-1] == b"");
+        if has_end {
+            push(parts,b"");
+            push(expected,b"");
+        }
+        io.with_writer(file, |out| io.write(out,bytes.join(parts,delimiter)))?;
+        let reader = io.open(file)?;
+        let writer = io.stage(dest)?;
+        let count = regex.replace_records(pattern,reader,writer,sep,template,limit,literal)?;
+        test.equal(count,size);
+        test.equal(io.read_all(reader,1)?,b"");
+        io.close(reader)?;
+        io.write(writer,b"!")?;
+        io.commit(writer)?;
+        let output = bytes.concat(bytes.join(expected,delimiter),b"!");
+        test.equal(io.read_all(io.open(dest)?,1024)?,output);
         ok(())
     })
 }

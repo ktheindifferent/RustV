@@ -89,3 +89,28 @@ fn replace_bytes(BytePattern pattern, bytes input, bytes replacement, int limit,
     let plan = _template(pattern.engine, replacement, literal);
     option_unwrap_or(_rewrite(pattern.engine, input, plan, limit, ~0), b"")
 }
+
+fn _separator(int value) -> result<u8> {
+    let some(end) = to_u8(value) else { return err("expected a byte delimiter"); };
+    ok(end)
+}
+
+// Hold both cursors throughout this loop. The reader reports whether it
+// saw the delimiter so an unterminated last record stays unterminated.
+// A delimiter by itself ends an empty record, even at EOF.
+fn replace_records(BytePattern pattern, mut fn(u8) -> result<option<(bytes, bool)>> input,
+                   mut fn(bytes, option<u8>) -> result<unit> output, int separator,
+                   bytes replacement, int limit, bool literal) -> result<int> {
+    let end = _separator(separator)?;
+    let plan = _template(pattern.engine, replacement, literal);
+    let mut count = 0;
+    loop {
+        let some(record) = input(end)? else { break; };
+        let (data, terminated) = record;
+        let some(value) = _rewrite(pattern.engine, data, plan, limit, ~0)
+            else { return err("regex replacement too large"); };
+        output(value, if terminated { some(end) } else { none() })?;
+        if count != ~0 { count += 1; }
+    }
+    ok(count)
+}

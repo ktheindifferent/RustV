@@ -230,6 +230,10 @@ def rustv_exports(source, group=None, records=None):
             # A mutable value parameter is still passed by value, but a
             # stateful callback borrows captures across invocations.
             types.append(typ if typ.startswith("mut fn(") else typ.removeprefix("mut "))
+        # The worker lends the synchronous matcher two callbacks while
+        # the caller passes normal I/O handles to the public operation.
+        if group == "regex" and match[2] == "replace_records":
+            types[1:3] = ["io.Reader", "io.Writer"]
         if match[1] != "fn":
             result = match[2]
             # The presence of a private field removes the constructor.

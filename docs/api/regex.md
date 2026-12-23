@@ -166,4 +166,4 @@ fn main() -> result<unit> {
 
 ### `regex.replace_records`
 
-Stream replacements between a reader and writer, resetting the limit for each record. The separator must fit in one byte. Delimiters and an unterminated last record are preserved. The result counts records processed, including those without matches, or reports an I/O error.
+Stream replacements between a reader and writer, resetting the limit for each record. The separator must fit in one byte. Delimiters and an unterminated last record are preserved. Adjacent delimiters include an empty record. A final delimiter adds no further record. A failed call discards the staged output for every alias, including when the delimiter exceeds 255. The result counts records processed, including those without matches, or reports an I/O error.
