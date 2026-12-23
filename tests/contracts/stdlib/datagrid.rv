@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std datagrid as d;
+use std layout as l;
+use std ui;
+use std test;
+
+fn table_fixture(int count) -> result<d.Grid> {
+    d.create(l.Rect(3, 5, 156, 104), 20, [
+        d.Column("Name", l.fixed(60), true), d.Column("Value", l.flex(40,1), true),
+        d.Column("Unit", l.fixed(30), false)
+    ], count)
+}
+
+fn table_key(ui.Key k, bool extend, bool shortcut) -> ui.Event {
+    let mut e = ui.key(k);
+    e.shift = extend;
+    e.word = shortcut;
+    e
+}
+
+fn test_table_geometry() -> result<unit> {
+    let g = table_fixture(10)?;
+    test.equal(list_len(d.columns(g)), 3);
+    test.equal(d.headers(g), [l.Rect(3,5,60,20),l.Rect(63,5,50,20),l.Rect(113,5,30,20)]);
+    test.equal(d.bounds(g, d.Cell(3,2)), some(l.Rect(113,85,30,20)));
+    test.equal(d.window(g).capacity, 4);
+    test.equal(d.window(g).end, 4);
+    test.equal(d.window(g).track, l.Rect(143,25,16,80));
+    test.equal(d.window(g).thumb, l.Rect(143,25,16,32));
+    test.expect(is_err(d.create(l.Rect(0,0,34,100),20,[],0)), "empty heading");
+    let fields = d.columns(g);
+    for box in [l.Rect(0,0,145,100), l.Rect(~0,0,200,100), l.Rect(0,~0,200,100),
+        l.Rect(0,0,200,39), l.Rect(0,0,16,100)] {
+        test.expect(is_err(d.create(box,20,fields,0)), "invalid grid footprint");
+    }
+    test.expect(is_err(d.resize(g,d.window(g).bounds,~0,10)), "huge rows");
+    test.expect(is_err(d.create(d.window(g).bounds,20,[d.Column("",l.fixed(0),false)],0)), "zero width");
+    test.expect(is_err(d.create(d.window(g).bounds,20,[fields[0]; 257],0)), "column limit");
+    test.expect(is_err(d.select(g,d.Cell(10,0),false)), "past end");
+    test.expect(is_err(d.select(g,d.Cell(0,3),false)), "past right");
+    test.equal(d.bounds(g,d.Cell(~0,1)),none());
+    test.equal(d.bounds(g,d.Cell(1,3)),none());
+    test.equal(d.hit(g,5,24),none());
+    test.equal(d.hit(g,5,105),none());
+    test.equal(d.hit(g,143,42),none());
+    test.equal(d.hit(g,~0,~0),none());
+    test.equal(d.hit(g,63,25),some(d.Cell(0,1)));
+    test.equal(d.hit(g,142,104),some(d.Cell(3,2)));
+    let empty = d.focus(table_fixture(0)?,true);
+    test.equal(d.window(empty).thumb,d.window(empty).track);
+    test.equal(d.hit(empty,5,28),none());
+    test.equal(d.page(empty,true,false),empty);
+    test.equal(d.step(empty,ui.key(ui.Key::All)),empty);
+    ok(())
+}
+
+fn test_table_pick_and_order() -> result<unit> {
+    let g = table_fixture(20)?;
+    let press = ui.pointer(10,7,true,true,false);
+    let click = ui.pointer(10,7,true,false,true);
+    let outside = ui.pointer(67,7,false,false,true);
+    let sorting = d.step(g,press);
+    test.expect(d.focused(sorting) && d.captured(sorting), "heading captured");
+    test.equal(d.sorting(d.step(sorting,outside)),none());
+    let back = d.step(sorting,ui.pointer(10,7,false,false,true));
+    test.equal(d.sorting(back),some(d.Sort(0,false)));
+    test.equal(d.sorting(d.step(back,click)),some(d.Sort(0,true)));
+    test.equal(d.sorting(d.step(d.step(back,click),click)),none());
+    test.equal(d.sorting(d.step(back,ui.pointer(90,15,true,false,true))),some(d.Sort(1,false)));
+    test.equal(d.sorting(d.step(back,ui.pointer(125,15,true,false,true))),d.sorting(back));
+    test.expect(is_err(d.sort(g,some(d.Sort(2,true)))) && is_err(d.sort(g,some(d.Sort(3,true)))), "disabled");
+    let chosen = d.select(d.focus(g,true),d.Cell(19,1),false)?;
+    let key = d.step(chosen,table_key(ui.Key::Space,false,true));
+    test.equal(d.sorting(key),some(d.Sort(1,false)));
+    test.equal(d.window(key).first,0);
+    test.equal(d.active(key),none());
+    test.equal(d.selected(d.sort(chosen,none())?),d.selected(chosen));
+    test.equal(d.order(["é","b","a","b","Ω","a"],true),[4,0,1,3,2,5]);
+    test.equal(d.order([~0,1,~0,0,9,0],false),[3,5,1,4,0,2]);
+    test.equal(d.order(list<text>(),false),list<int>());
+    test.equal(d.order([0,0,0],true),[0,1,2]);
+    ok(())
+}
+
+fn test_table_selection_and_focus() -> result<unit> {
+    let base = table_fixture(20)?;
+    test.equal(d.step(base,ui.key(ui.Key::End)),base);
+    let anchor = d.step(base,ui.pointer(120,75,true,true,false));
+    let edge = d.step(anchor,ui.pointer(10,50,false,true,false));
+    let finished = d.step(edge,ui.pointer(62,26,false,false,true));
+    test.equal(d.hovered(edge),some(d.Cell(1,0)));
+    test.expect(d.captured(edge) && !d.captured(finished), "drag release");
+    let area = option_ok_or(d.selected(finished),"missing rectangle")?;
+    test.equal(area.first_row,0);
+    test.equal(area.end_row,3);
+    test.equal(area.first_column,0);
+    test.equal(area.end_column,3);
+    test.expect(d.includes(area,d.Cell(2,2)) && !d.includes(area,d.Cell(3,0)), "half-open region");
+    let chosen = d.step(finished,ui.key(ui.Key::Enter));
+    test.equal(d.opened(chosen),some(d.Cell(0,0)));
+    test.equal(d.opened(d.step(chosen,ui.key(ui.Key::Idle))),none());
+    let away = d.step(chosen,ui.pointer(0,0,true,false,true));
+    test.expect(!d.focused(away) && is_some(d.active(away)), "blur keeps selection");
+    let cancel = d.step(anchor,ui.key(ui.Key::Escape));
+    test.expect(!d.captured(cancel) && is_none(d.selected(cancel)), "escape drops drag");
+    test.expect(!d.captured(d.step(anchor,ui.pointer(4,37,false,false,false))), "lost release");
+    let right = d.step(finished,ui.key(ui.Key::Right));
+    let column = d.step(right,table_key(ui.Key::Down,true,true));
+    test.equal(d.active(column),some(d.Cell(19,1)));
+    test.equal(d.window(column).first,16);
+    test.expect(is_none(d.bounds(column,d.Cell(0,0))), "clipped first row");
+    let region = option_ok_or(d.selected(column),"missing column")?;
+    test.expect(d.includes(region,d.Cell(16,1)) && !d.includes(region,d.Cell(9,2)),"extended");
+    let shrunk = d.resize(column,l.Rect(0,0,157,60),20,16)?;
+    test.expect(!d.captured(shrunk) && is_none(d.active(shrunk)), "truncated range");
+    test.equal(d.window(shrunk).first,14);
+    test.equal(d.active(d.resize(column,l.Rect(0,0,165,60),20,24)?),d.active(column));
+    let last = d.step(column,ui.key(ui.Key::End));
+    test.expect(!d.focused(d.step(last,ui.key(ui.Key::Tab))), "leave grid on last cell");
+    let first = d.step(last, table_key(ui.Key::Home,false,true));
+    test.equal(d.active(first),some(d.Cell(0,0)));
+    test.expect(!d.focused(d.step(first,table_key(ui.Key::Tab,true,false))), "leave on first cell");
+    let next = d.step(d.step(first,ui.key(ui.Key::End)),ui.key(ui.Key::Tab));
+    test.equal(d.active(next),some(d.Cell(1,0)));
+    test.equal(d.active(d.step(next,table_key(ui.Key::Tab,true,false))),some(d.Cell(0,2)));
+    test.equal(d.active(d.page(next,true,false)),some(d.Cell(5,0)));
+    test.equal(d.active(d.page(next,false,false)),some(d.Cell(0,0)));
+    test.equal(d.active(d.clear(column)),none());
+    ok(())
+}
+
+fn test_table_scrollbar() -> result<unit> {
+    let g = table_fixture(10)?;
+    let down = d.step(g,ui.pointer(150,80,true,false,true));
+    test.equal(d.window(down).first,4);
+    let up = d.step(down,ui.pointer(150,26,true,false,true));
+    test.equal(d.window(up).first,0);
+    let grabbed = d.step(g,ui.pointer(150,28,true,true,false));
+    test.expect(d.captured(grabbed), "thumb captured");
+    test.equal(d.window(d.step(grabbed,ui.pointer(0,52,false,true,false))).first,3);
+    let bottom = d.step(grabbed,ui.pointer(0,~0,false,false,true));
+    test.equal(d.window(bottom).first,6);
+    test.expect(!d.captured(bottom), "release outside track");
+    test.equal(d.window(d.scroll(bottom,false,~0)).first,0);
+    test.equal(d.window(d.scroll(bottom,true,~0)).first,6);
+    test.equal(d.window(d.offset(bottom,~0)).first,6);
+    let big = d.offset(table_fixture(~0)?,123456789);
+    let clicked = d.step(big,ui.pointer(149,27,true,false,true));
+    test.equal(d.window(clicked).first,123456789);
+    let end = d.step(big,ui.pointer(150,26,true,true,false));
+    let moved = d.step(end,ui.pointer(150,99,false,false,true));
+    test.equal(d.window(moved).end,~0);
+    test.equal(d.hit(moved,69,104),some(d.Cell(~0 - 1,1)));
+    let whole = d.step(moved,ui.key(ui.Key::All));
+    let all = option_ok_or(d.selected(whole),"missing selection")?;
+    test.equal(all.end_row,~0);
+    test.equal(all.first_row,0);
+    test.equal(d.active(d.page(whole,true,true)),some(d.Cell(~0 - 1,2)));
+    let smallest = d.create(l.Rect(~0 - 17,~0 - 4,17,4),2,[d.Column("",l.fixed(1),false)],~0)?;
+    test.equal(d.window(smallest).thumb.height,1);
+    test.equal(d.hit(smallest,~0 - 17,~0 - 1),some(d.Cell(0,0)));
+    ok(())
+}
+
+fn test_table_pixel_map() -> result<unit> {
+    trials(|n| {
+        let count = draw(n,0) % 39;
+        let first = draw(n,1) % 47;
+        let g = d.offset(table_fixture(count)?,first);
+        let view = d.window(g);
+        test.expect(view.first <= first && view.end <= count && view.end - view.first <= 4,"bounded view");
+        for i in 0..24 {
+            let x = draw(n,2*i+2) % 165;
+            let y = draw(n,2*i+3) % 111;
+            let cell = d.hit(g,x,y);
+            if x < 3 || x >= 143 || y < 25 || y >= 105 || (y - 25) / 20 + view.first >= count {
+                test.expect(is_none(cell),"outside data");
+            } else {
+                let col = if x < 63 { 0 } else if x < 113 { 1 } else { 2 };
+                let wanted = d.Cell(view.first + (y - 25) / 20,col);
+                test.equal(cell,some(wanted));
+                let box = option_ok_or(d.bounds(g,wanted),"cell outside viewport")?;
+                test.expect(l.contains(box,x,y), "hit box");
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_table_deep_scroll() -> result<unit> {
+    trials(|n| {
+        let count = if n < 5 { ~n } else { n };
+        let g = d.offset(table_fixture(count)?,draw(n,0));
+        let view = d.window(g);
+        test.expect(view.end - view.first == 4 && view.end <= count, "four complete rows");
+        test.expect(view.thumb.y >= 25 && view.thumb.y + view.thumb.height <= 105, "thumb extent");
+        let click = ui.pointer(154,view.thumb.y,true,true,false);
+        let pressed = d.step(g,click);
+        let released = d.step(pressed,ui.pointer(154,view.thumb.y,false,false,true));
+        test.equal(d.window(released),view);
+        let target = draw(n,1) % count;
+        let r = d.select(g,d.Cell(target,1),false)?;
+        let box = option_ok_or(d.bounds(r,d.Cell(target,1)),"target hidden")?;
+        test.equal(d.hit(r,box.x,box.y),some(d.Cell(target,1)));
+        // Drag from a known endpoint. Sample every track position and
+        // verify monotonicity without reproducing the scaling formula.
+        let base = d.step(d.offset(g,0),ui.pointer(154,25,true,true,false));
+        let mut last = 0;
+        for y in 25..106 {
+            let scrolled = d.step(base,ui.pointer(154,y,false,true,false));
+            let a = d.window(scrolled);
+            test.expect(a.first >= last && a.end <= count,"monotone drag");
+            last = a.first;
+        }
+        test.equal(last,count - 4);
+        ok(())
+    })
+}
+
+fn test_table_stable_permutations() -> result<unit> {
+    trials(|n| {
+        let keys = [for i in 0..(n%23) { draw(n,i)%7 }];
+        for desc in [true,false] {
+            let indices = d.order(keys,desc);
+            test.equal(list_len(keys), list_len(indices));
+            for i, index in indices {
+                let mut rank = 0;
+                for j, key in keys {
+                    if (key == keys[index] && j < index) || (desc && key > keys[index]) ||
+                        (!desc && key < keys[index]) { rank += 1; }
+                }
+                test.equal(rank,i);
+            }
+        }
+        ok(())
+    })
+}

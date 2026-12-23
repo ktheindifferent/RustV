@@ -34,6 +34,7 @@ COMPILER_SOURCES += core/multipart.rv stdlib/modules/multipart_types.rs
 COMPILER_SOURCES += core/sse.rv stdlib/modules/sse_types.rs
 COMPILER_SOURCES += core/packed.rv stdlib/modules/packed_types.rs
 COMPILER_SOURCES += core/sensors.rv stdlib/modules/sensors_types.rs
+COMPILER_SOURCES += core/datagrid.rv stdlib/modules/datagrid_types.rs
 COMPILER_SOURCES += core/fat.rv stdlib/modules/fat_types.rs
 COMPILER_SOURCES += core/disk.rv stdlib/modules/disk_types.rs
 COMPILER_SOURCES += core/buffer.rv stdlib/modules/buffer_types.rs
@@ -96,7 +97,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino autodiff binary buffer cli collections csv_file cuid devices disk docopt editing elf encoding fat firmware forms fs geo glob graph grid history html http ids initrd io iter json layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel pcm pe physics random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams task tensor terminal test time toml tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt editing elf encoding fat firmware forms fs geo glob graph grid history html http ids initrd io iter json layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel pcm pe physics random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams task tensor terminal test time toml tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -548,6 +549,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/packed.rs build/packed-stage2.rs
 	build/rustv2 emit-module core/sensors.rv -o build/sensors-stage2.rs
 	cmp build/sensors.rs build/sensors-stage2.rs
+	build/rustv2 emit-module core/datagrid.rv -o build/datagrid-stage2.rs
+	cmp build/datagrid.rs build/datagrid-stage2.rs
 	build/rustv2 emit-module core/sse.rv -o build/sse-stage2.rs
 	cmp build/sse.rs build/sse-stage2.rs
 	build/rustv2 emit-module core/multipart.rv -o build/multipart-stage2.rs
@@ -998,7 +1001,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/rustv1 check --fast examples/ai/ink.rv examples/ai/learn_ink.rv
 	build/rustv1 test examples/ai/ink.rv examples/ai/ink_test.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/navigation.rv tests/contracts/stdlib/layout.rv tests/contracts/stdlib/forms.rv
-	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/ui.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/ui.rv tests/contracts/stdlib/datagrid.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/devices.rv tests/contracts/stdlib/wire.rv tests/contracts/stdlib/mqtt.rv tests/contracts/stdlib/sensors.rv
 	build/rustv1 check --fast examples/iot/climate_log.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/source.rv tests/contracts/stdlib/firmware.rv tests/contracts/stdlib/arduino.rv

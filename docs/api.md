@@ -189,6 +189,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`engine` · Draw and handle input in a LanternEngine host](api/engine.md)
 - [`geo` · Move a map and find a tile](api/geo.md)
 - [`lantern` · Draw frames and build interactive programs](api/lantern.md)
+- [`datagrid` · Browse a virtual table](api/datagrid.md)
 - [`layout` · Lay out a responsive view](api/layout.md)
 - [`music` · Write and transpose a melody](api/music.md)
 - [`pcm` · Process audio samples](api/pcm.md)

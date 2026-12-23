@@ -346,6 +346,30 @@ The clamped `int offset`, `int maximum`, half-open visible range `int first` to 
 
 The source `int index`, visible `layout.Rect bounds` and `int clipped` pixels to skip at the top of this item.
 
+### `datagrid.Grid`
+
+The state of a [virtual table](api/datagrid.md). Keeps column definitions and geometry, row count, scroll position, sort request, selection, focus and pointer state. The application owns the data.
+
+### `datagrid.Column`
+
+One `text title`, a `layout.Track size` and a `bool sortable` flag. Display order is declaration order.
+
+### `datagrid.Cell`
+
+An `int row` and `int column` in the currently displayed sequence. Both start at zero.
+
+### `datagrid.Region`
+
+A rectangular selection. Rows run from `int first_row` up to `int end_row` and columns from `int first_column` up to `int end_column`. End positions are exclusive.
+
+### `datagrid.Window`
+
+The outer `layout.Rect bounds`, row `int height`, number of complete body rows `int capacity`, source `int count` and visible interval from `int first` up to `int end` (exclusive). Scrollbar rectangles `layout.Rect track` and `layout.Rect thumb` use the same pixel coordinates as the headers.
+
+### `datagrid.Sort`
+
+A request to sort by `int column` in ascending or `bool descending` order. The application chooses the comparison keys.
+
 ### `ui.Role`
 
 Choose a form `Field`, ordinary `Action` button, validating `Submit` button or `Reset` button. Qualify the name as in `ui.Role::Field`.

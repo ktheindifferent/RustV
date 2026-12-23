@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const USAGE: &str = "usage: rustv1 web [--playground] [--console | --controls TEXT] [--replay FILE.json] PROJECT -o APP.html [-- ARG...] | rustv1 web [--console] PROJECT -o APP.wasm";
-pub(super) const MODULES: &[&str] = &["algorithms", "arduino", "autodiff", "binary", "buffer", "bytes", "collections", "color", "csv", "devices", "disk", "editing", "elf", "encoding", "error", "fat", "firmware", "forms", "geo", "graph", "grid", "history", "html", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "option", "packed", "pcm", "pe", "physics", "random", "ranges", "raster",
+pub(super) const MODULES: &[&str] = &["algorithms", "arduino", "autodiff", "binary", "buffer", "bytes", "collections", "color", "csv", "datagrid", "devices", "disk", "editing", "elf", "encoding", "error", "fat", "firmware", "forms", "geo", "graph", "grid", "history", "html", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "option", "packed", "pcm", "pe", "physics", "random", "ranges", "raster",
                            "resample", "result", "safetensors", "sdl", "sensors", "seq", "source", "sse", "stats", "storage", "tensor", "text", "tween", "uefi", "ui", "unicode", "url", "webapp", "wire"];
 const ENTRY: &str = include_str!("../web/entry.rs");
 

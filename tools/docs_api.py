@@ -117,13 +117,14 @@ def module_sources(source, directory):
         yield with_includes(path.read_text(), directory), selected
 
 
-RUSTV_MODULES = ("algorithms", "archive", "arduino", "audio", "autodiff", "binary", "buffer", "bytes", "cli", "collections", "color", "csv", "devices", "disk", "docopt", "editing", "elf", "encoding", "fat", "firmware", "forms", "fs", "geo", "glob", "graph", "grid", "history", "html", "http", "ids", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "option", "packed", "parallel", "pcm", "pe", "physics", "qr", "random", "ranges", "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "streams", "task", "tensor", "terminal", "test", "time", "toml", "text", "tween", "uefi", "ui", "unicode", "url", "uuid", "wav", "webapp", "wire", "xml")
+RUSTV_MODULES = ("algorithms", "archive", "arduino", "audio", "autodiff", "binary", "buffer", "bytes", "cli", "collections", "color", "csv", "datagrid", "devices", "disk", "docopt", "editing", "elf", "encoding", "fat", "firmware", "forms", "fs", "geo", "glob", "graph", "grid", "history", "html", "http", "ids", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "option", "packed", "parallel", "pcm", "pe", "physics", "qr", "random", "ranges", "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "streams", "task", "tensor", "terminal", "test", "time", "toml", "text", "tween", "uefi", "ui", "unicode", "url", "uuid", "wav", "webapp", "wire", "xml")
 
 
 # These RustV records replace read-only host results. Keep their fields
 # in the editor without exporting unchecked positional constructors.
 READ_ONLY = {"bytes": ("SplitPair", "AsciiRun", "AsciiRuns"), "cli": ("Diagnostic",), "csv": ("Dialect",),
              "color": ("Components", "Named", "Iteration", "Palette"), "navigation": ("Route",), "safetensors": ("Entry",), "physics": ("Body", "Contact", "Event", "Hit"), "forms": ("Field", "Issue",), "layout": ("Scroll", "Row",), "ui": ("Control", "Event", "Line",), "webapp": ("Match", "ByteRange",), "devices": ("Poll", "Press", "Rotation", "Summary",), "wire": ("Batch",), "mqtt": ("Packet", "Batch", "Step",), "source": ("Token", "Section",), "firmware": ("Uf2",), "arduino": ("Profile", "Pin", "Serial", "Program",), "elf": ("Member", "Header", "Section", "Segment", "Plan",), "pe": ("Region", "Header",), "uefi": ("Summary",), "disk": ("Legacy", "Header",), "fat": ("Geometry", "Entry", "Report",), "neural": ("Gradient",), "seq": ("Partition",),
+             "datagrid": ("Window", "Region"),
              "sensors": ("Plan", "Climate", "Probe", "Environment"),
              "packed": ("Field",), "multipart": ("Batch", "Piece"), "sse": ("Batch",), "regex": ("Match",),
              "terminal": ("Colors", "Size"), "text": ("SplitPair",),

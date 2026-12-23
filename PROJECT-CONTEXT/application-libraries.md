@@ -40,6 +40,14 @@ Run `python3 tools/contracts.py stdlib.forms stdlib.layout` for malformed submis
 
 Run `python3 tools/contracts.py stdlib.ui`. Build the [Lantern SDK](lantern.md), test `examples/lantern/print_studio.rv`, then run it with `RUSTV_LANTERN_REPLAY=examples/lantern/print_studio.json` and a fresh `RUSTV_LANTERN_PREVIEW_FILE`. Expect `Saved Morning ferry / 12 prints` in isolated storage. Use the [web export](../docs/lantern.md#build-a-form-with-a-live-preview) to check the same recording. Rebuild the frontend before regenerating capabilities when a new helper imports a new standard module.
 
+## Virtual tables
+
+`core/datagrid.rv` stores row indices and the geometry of one heading per column. Keep the scroll range in rows. Multiplying the full count by a stride would exclude large virtual sources. `window` bounds the last page before adding the first index. The scrollbar uses a full-width quotient and keeps the original row on a press and release at the same pixel. `order` sorts indices with an explicit tie break in either direction.
+
+`native/lantern/table.rv` shares the event conversion and fixed character grid in `native/lantern/panel.rv`. It checks row and column counts before painting. [Signal Desk](../docs/lantern.md#inspect-rows-in-a-virtual-table) keeps the displayed row index separate from the pinned record ID. Give one widget at a time keyboard traversal.
+
+Run `python3 tools/contracts.py stdlib.datagrid stdlib.ui stdlib.layout`. On the [Lantern SDK](lantern.md), run `build/lantern-local/rustv1 test examples/lantern/signal_desk.rv`. Set `RUSTV_LANTERN_REPLAY=examples/lantern/signal_desk.json` and a fresh `RUSTV_LANTERN_PREVIEW_FILE`. The last frame shows six selected cells across rows 93 to 95 and Reed Cove at 04:00. Check the same recording in both web exports.
+
 ## Sensor and protocol state
 
 Embedded MQTT imports `encoding`. `core/encoding.rv` supplies conversions

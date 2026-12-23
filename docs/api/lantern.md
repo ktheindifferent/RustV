@@ -2835,6 +2835,42 @@ Build a palette from control background, text, secondary text, border, hover, ac
 
 Draw every control in order with the built-in comfortable face. Field bounds include the caption, input and a line for a hint or warning. Reserve at least 56 by 54 logical pixels for fields and 24 by 22 for buttons. Each side can be at most 8,192 with right and bottom edges at most 16,384. Use wider boxes for longer labels. Choice controls cycle forward when clicked, or backward on the left third. Text uses fixed-width scalar positions. For a custom font or complex shaping, pair `ui.step` with your own drawing and hit testing.
 
+## Browse a table
+
+This example can navigate one million virtual records. Click a cell and press Page Down, drag the scrollbar, or hold Shift while moving with the arrow keys. Only visible rows need display strings. See the [data grid guide](datagrid.md) for keyboard commands and ordering.
+
+```rustv playground
+use lantern;
+use std datagrid as d;
+use std layout as l;
+
+fn update(lantern.Frame page, lantern.Input e, d.Grid old) -> result<option<d.Grid>> {
+    if lantern.pressed(e,"Escape") { return ok(none()); }
+    let grid = lantern.table_input(old,e);
+    let view = d.window(grid);
+    let rows = [for i in view.first..view.end {
+        [int_text(i),int_text(10 + i % 30)]
+    }];
+    lantern.clear(page,0x172f38);
+    lantern.draw_table(page,grid,rows,lantern.panel_style(true))?;
+    ok(some(grid))
+}
+
+fn main() -> result<unit> {
+    let columns = [d.Column("Reading",l.flex(96,1),false),d.Column("Depth",l.flex(96,1),false)];
+    let grid = d.create(l.Rect(16,16,260,224),28,columns,1000000)?;
+    lantern.run(lantern.window("Stream",292,256),d.focus(grid,true),update)
+}
+```
+
+### `lantern.table_input`
+
+Pass a grid and the current input snapshot once per frame. Convert the panel key bindings, pointer state and Page Up or Page Down to table actions. The platform shortcut key sets the word flag. Use the resulting sort request and viewport to choose rows before drawing. When a table shares a window with a form, deliver traversal keys only to the focused widget. See [Signal Desk](../../examples/lantern/signal_desk.rv).
+
+### `lantern.draw_table`
+
+Supply exactly one list of strings per visible row, one string per column and a panel palette. Validate the data shape and drawing bounds before painting. Use rows at least 22 pixels high and columns at least 19 pixels wide, or 33 for sortable headings. The table fits within 8192 by 8192 logical pixels with both far edges at or below 16384. The built-in face crops each line to whole glyphs. The active cell, selection and hovered cell share the input geometry.
+
 ## Choose from a menu
 
 Use the arrows, W and S or a gamepad to move. Press Return or Space

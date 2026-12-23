@@ -78,6 +78,8 @@ pub mod fat;
 pub mod packed;
 #[path = "../stdlib/modules/sensors.rs"]
 pub mod sensors;
+#[path = "../stdlib/modules/datagrid.rs"]
+pub mod datagrid;
 #[path = "../stdlib/modules/sse.rs"]
 pub mod sse;
 #[path = "../stdlib/modules/multipart.rs"]

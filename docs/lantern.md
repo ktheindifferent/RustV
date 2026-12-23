@@ -524,6 +524,23 @@ fn main() -> result<unit> {
 
 This short timer resumes automatically. In Tea Break, `update` remembers a pause after `focus_lost` and waits for a fresh tap, Space, P or the south button. The example replay also tests losing and regaining focus between two frames.
 
+## Inspect rows in a virtual table
+
+[Signal Desk](../examples/lantern/signal_desk.rv) generates 24 hourly samples for each of six fictional stations. Filter by station, toggle the temperature threshold or click a heading to sort. A second click reverses the order. A third restores the original sequence. The sidebar follows the active cell until you press Enter or click Toggle pin. The pinned reading keeps its station and hour when you filter or reorder the table.
+
+![Signal Desk showing six selected cells and an hourly chart for Reed Cove](assets/signal-desk.png)
+
+Run the app with a Lantern SDK. For an offline web page with a replay, add the Lantern Web component.
+
+```sh
+rustv run examples/lantern/signal_desk.rv
+rustv web --replay examples/lantern/signal_desk.json examples/lantern/signal_desk.rv -o signal-desk.html
+```
+
+Drag across several cells or extend the selection with Shift and the arrow keys. Press Ctrl+C or Command+C on a clipboard-enabled desktop to copy CSV. Focus a cell and press Control+Space to request a sort. Tab traverses cells in order and passes focus back to the form at the last cell. Use Ctrl+End to jump there. Reset filters restores source order and removes the pin.
+
+The [grid](api/datagrid.md) stores display positions. Signal Desk keeps a separate list of record IDs and rebuilds it only when sorting or filtering changes. The [renderer](api/lantern.md#browse-a-table) receives nine rows even near the end of the data. For a remote source, request the visible interval from your service and keep an independent limit on clipboard exports.
+
 ## Build a form with a live preview
 
 [Print Studio](../examples/lantern/print_studio.rv) uses the seven field types from [forms](api/forms.md). A [panel](api/ui.md) keeps a selection and a focused field. The [Lantern adapter](api/lantern.md#edit-a-form-in-a-window) handles input and draws the controls. The application draws a print proof from the same form on each frame.

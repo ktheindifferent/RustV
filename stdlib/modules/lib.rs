@@ -55,6 +55,7 @@ pub mod matrix;
 pub mod fat;
 pub mod packed;
 pub mod sensors;
+pub mod datagrid;
 pub mod sse;
 pub mod multipart;
 pub mod physics;

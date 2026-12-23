@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Use the panel font and the same logical pixels for drawing and input.
+use lantern;
+use std datagrid;
+use std layout;
+use std math;
+use std ui;
+
+fn table_input(datagrid.Grid previous, lantern.Input e) -> datagrid.Grid {
+    let event = _panel_event(e);
+    let state = datagrid.step(previous, event);
+    if datagrid.focused(state) && !datagrid.captured(state) && event.key == ui.Key::Idle {
+        if lantern.pressed(e, "PageUp") || lantern.repeated(e, "PageUp") {
+            return datagrid.page(state, false, event.shift);
+        }
+        if lantern.pressed(e, "PageDown") || lantern.repeated(e, "PageDown") {
+            return datagrid.page(state, true, event.shift);
+        }
+    }
+    state
+}
+
+fn _grid_heading(lantern.Frame page, layout.Rect r, datagrid.Column field, int index,
+    option<datagrid.Sort> order, PanelStyle style) -> result<unit> {
+    let x = math.from_int(r.x);
+    let y = math.from_int(r.y);
+    let top = math.from_int((r.height - 17) / 2);
+    let mut width = r.width - 12;
+    if field.sortable {
+        width -= 14;
+        let right = x + math.from_int(r.width - 11);
+        let middle = y + math.from_int(r.height / 2);
+        if let some(by) = order {
+            if by.column == index {
+                let dy = if by.descending { 2.0 } else { -2.0 };
+                lantern.line(page, right - 4.0, middle - dy, right, middle + dy, style.accent)?;
+                lantern.line(page, right, middle + dy, right + 4.0, middle - dy, style.accent)?;
+            } else { lantern.rect(page, right - 2.0, middle, 5, 1, style.muted)?; }
+        } else { lantern.rect(page, right - 2.0, middle, 5, 1, style.muted)?; }
+    }
+    lantern.rect(page, x + math.from_int(r.width - 1), y + 5.0, 1, r.height - 10, style.border)?;
+    _panel_text(page, x + 6.0, y + top, field.title, style.ink, width, false)
+}
+
+// Check the entire window before drawing. The caller supplies exactly the
+// visible rows, with a display string per column, in current display order.
+fn draw_table(lantern.Frame page, datagrid.Grid g, list<list<text>> rows, PanelStyle style) -> result<unit> {
+    let view = datagrid.window(g);
+    let r = view.bounds;
+    let boxes = datagrid.headers(g);
+    let fields = datagrid.columns(g);
+    if r.width > 8192 || r.height > 8192 || r.x + r.width > 16384 || r.y + r.height > 16384 ||
+        view.height < 22 { return err("grid needs rows at least 22 pixels high within the drawing area"); }
+    for i, head in boxes {
+        let minimum = if fields[i].sortable { 33 } else { 19 };
+        if head.width < minimum {
+            return err("grid column too narrow");
+        }
+    }
+    if list_len(rows) != view.end - view.first { return err("expected one record per visible row"); }
+    for row in rows {
+        if list_len(row) != list_len(boxes) { return err("expected one value per column"); }
+    }
+    let x = math.from_int(r.x);
+    let y = math.from_int(r.y);
+    lantern.rect(page, x, y, r.width, r.height, style.surface)?;
+    lantern.rect(page, x, y, r.width, view.height, style.hover)?;
+    for i, head in boxes {
+        _grid_heading(page, head, fields[i], i, datagrid.sorting(g), style)?;
+    }
+    let selection = datagrid.selected(g);
+    let hover = datagrid.hovered(g);
+    let cursor = datagrid.active(g);
+    let top = math.from_int((view.height - 17) / 2);
+    let focus = datagrid.focused(g);
+    for i, row in rows {
+        let dy = y + math.from_int((i + 1) * view.height);
+        for j, label in row {
+            let cell = datagrid.Cell(view.first + i, j);
+            let col = boxes[j];
+            let dx = math.from_int(col.x);
+            let mut fill = if hover == some(cell) { style.hover } else { style.surface };
+            if let some(area) = selection {
+                if datagrid.includes(area, cell) { fill = style.selection; }
+            }
+            if fill != style.surface { lantern.rect(page, dx, dy, col.width, view.height, fill)?; }
+            _panel_text(page, dx + 6.0, dy + top, label, style.ink, col.width - 12, false)?;
+            if focus && cursor == some(cell) {
+                lantern.outline(page, dx + 1.0, dy + 1.0, col.width - 2, view.height - 2, style.accent)?;
+            }
+        }
+        lantern.rect(page, x, dy + math.from_int(view.height - 1), r.width - 16, 1, style.border)?;
+    }
+    let track = view.track;
+    let thumb = view.thumb;
+    lantern.rect(page, math.from_int(track.x), math.from_int(track.y), track.width, track.height, style.hover)?;
+    if thumb.height < track.height {
+        lantern.rounded_rect(page, math.from_int(thumb.x + 3), math.from_int(thumb.y + 2),
+            thumb.width - 6, thumb.height - 4, 4, if focus { style.accent } else { style.muted })?;
+    }
+    lantern.outline(page, x, y, r.width, r.height, if focus { style.accent } else { style.border })
+}

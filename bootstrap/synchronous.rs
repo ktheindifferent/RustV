@@ -241,6 +241,7 @@ embedded_modules! {
     "sse" => include_str!("../stdlib/modules/sse_types.rs"),
     "packed" => include_str!("../stdlib/modules/packed_types.rs"),
     "sensors" => include_str!("../stdlib/modules/sensors_types.rs"),
+    "datagrid" => include_str!("../stdlib/modules/datagrid_types.rs"),
     "fat" => include_str!("../stdlib/modules/fat_types.rs"),
     "disk" => include_str!("../stdlib/modules/disk_types.rs"),
     "buffer" => include_str!("../stdlib/modules/buffer_types.rs"),

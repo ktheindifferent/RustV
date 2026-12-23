@@ -1,0 +1,308 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the rows in the application. Only header geometry, indices and
+// interaction state survive a frame, even on a 64-bit virtual data source.
+use std layout;
+use std math;
+use std ui;
+
+eq struct Column(text title, layout.Track size, bool sortable);
+copy struct Cell(int row, int column);
+copy struct Sort(int column, bool descending);
+copy struct Region(int first_row, int end_row, int first_column, int end_column);
+copy struct Window(layout.Rect bounds, int height, int capacity, int count, int first, int end,
+    layout.Rect track, layout.Rect thumb);
+eq struct Grid(private list<Column> fields, private list<layout.Rect> boxes, private layout.Rect bounds,
+    private int height, private int capacity, private int count, private int first,
+    private option<Sort> sorting, private option<Cell> anchor, private option<Cell> cursor,
+    private bool focus, private option<Cell> hover, private option<Cell> action,
+    private option<int> pressed, private bool drag, private option<int> grab, private int origin);
+
+fn create(layout.Rect bounds, int height, list<Column> fields, int count) -> result<Grid> {
+    if !layout.valid(bounds) || bounds.width < 17 || height < 2 || height > bounds.height / 2 {
+        return err("grid needs a heading, a row and a scrollbar");
+    }
+    if list_len(fields) == 0 || list_len(fields) > 256 { return err("grid needs 1 to 256 columns"); }
+    let header = layout.Rect(bounds.x, bounds.y, bounds.width - 16, height);
+    let boxes = layout.columns(header, [for item in fields { item.size }], 0)?;
+    for box in boxes {
+        if box.width == 0 { return err("grid column has zero width"); }
+    }
+    ok(Grid(fields, boxes, bounds, height, bounds.height / height - 1, count, 0,
+        none(), none(), none(), false, none(), none(), none(), false, none(), 0))
+}
+
+fn columns(Grid g) -> list<Column> { g.fields }
+fn headers(Grid g) -> list<layout.Rect> { g.boxes }
+fn focused(Grid g) -> bool { g.focus }
+fn hovered(Grid g) -> option<Cell> { g.hover }
+fn active(Grid g) -> option<Cell> { g.cursor }
+fn opened(Grid g) -> option<Cell> { g.action }
+fn sorting(Grid g) -> option<Sort> { g.sorting }
+fn captured(Grid g) -> bool { g.drag || is_some(g.pressed) || is_some(g.grab) }
+
+fn _min(int a, int b) -> int { if a < b { a } else { b } }
+fn _max(int a, int b) -> int { if a > b { a } else { b } }
+fn _last(Grid g) -> int { math.saturating_sub(g.count, g.capacity) }
+
+fn selected(Grid g) -> option<Region> {
+    let a = g.anchor?;
+    let b = g.cursor?;
+    some(Region(_min(a.row, b.row), _max(a.row, b.row) + 1,
+        _min(a.column, b.column), _max(a.column, b.column) + 1))
+}
+
+fn includes(Region area, Cell cell) -> bool {
+    cell.row >= area.first_row && cell.row < area.end_row &&
+        cell.column >= area.first_column && cell.column < area.end_column
+}
+
+// Round the mapping between two closed intervals. The remainder fits in
+// one word even when the product uses two. Endpoints must stay reachable.
+fn _scale(int value, int span, int total) -> int {
+    if total == 0 { return 0; }
+    let q = option_unwrap_or(math.mul_div(value, span, total), 0);
+    let rest = math.wrapping_sub(math.wrapping_mul(value, span), math.wrapping_mul(q, total));
+    if rest >= total - total / 2 { q + 1 } else { q }
+}
+
+fn window(Grid g) -> Window {
+    let box = g.bounds;
+    let track = layout.Rect(box.x + (box.width - 16), box.y + g.height, 16, g.capacity * g.height);
+    let mut size = track.height;
+    let mut offset = 0;
+    if g.count > g.capacity {
+        let minimum = _min(track.height - 1, 18);
+        size = _min(track.height - 1, _max(minimum, _scale(g.capacity, track.height, g.count)));
+        offset = _scale(g.first, track.height - size, _last(g));
+    }
+    let thumb = layout.Rect(track.x, track.y + offset, track.width, size);
+    Window(box, g.height, g.capacity, g.count, g.first,
+        g.first + _min(g.count - g.first, g.capacity), track, thumb)
+}
+
+fn bounds(Grid g, Cell cell) -> option<layout.Rect> {
+    if cell.row >= g.count || cell.row < g.first || cell.row - g.first >= g.capacity ||
+        cell.column >= list_len(g.fields) { return none(); }
+    let head = g.boxes[cell.column];
+    some(layout.Rect(head.x, head.y + (cell.row - g.first + 1) * g.height, head.width, head.height))
+}
+
+fn hit(Grid g, int x, int y) -> option<Cell> {
+    if !layout.contains(g.bounds, x, y) { return none(); }
+    let row = (y - g.bounds.y) / g.height;
+    if row == 0 || row > g.capacity || row > g.count - g.first { return none(); }
+    let column = layout.hit(g.boxes, x, g.bounds.y)?;
+    some(Cell(g.first + (row - 1), column))
+}
+
+fn _cancel(mut Grid g) -> Grid {
+    g.pressed = none();
+    g.drag = false;
+    g.grab = none();
+    g.origin = 0;
+    g.action = none();
+    g.hover = none();
+    g
+}
+
+fn focus(mut Grid g, bool enabled) -> Grid {
+    g.focus = enabled;
+    _cancel(g)
+}
+
+fn _choose(mut Grid g, Cell cell, bool extend) -> Grid {
+    if !extend || is_none(g.anchor) { g.anchor = some(cell); }
+    g.cursor = some(cell);
+    if cell.row < g.first {
+        g.first = cell.row;
+    } else if cell.row - g.first >= g.capacity {
+        g.first = cell.row - (g.capacity - 1);
+    }
+    g
+}
+
+fn select(Grid g, Cell cell, bool extend) -> result<Grid> {
+    if cell.row >= g.count || cell.column >= list_len(g.fields) { return err("cell outside grid"); }
+    ok(_choose(_cancel(g), cell, extend))
+}
+
+fn clear(mut Grid g) -> Grid {
+    g.anchor = none();
+    g.cursor = none();
+    _cancel(g)
+}
+
+fn resize(mut Grid g, layout.Rect area, int height, int count) -> result<Grid> {
+    let fresh = create(area, height, g.fields, count)?;
+    g.bounds = area;
+    g.boxes = fresh.boxes;
+    g.height = height;
+    g.capacity = fresh.capacity;
+    g.count = count;
+    g.first = _min(g.first, _last(g));
+    if let some(area) = selected(g) {
+        if area.end_row > count { return ok(clear(g)); }
+    }
+    ok(_cancel(g))
+}
+
+fn offset(mut Grid g, int first) -> Grid {
+    g.first = _min(_last(g), first);
+    _cancel(g)
+}
+
+fn scroll(Grid g, bool down, int rows) -> Grid {
+    offset(g, if down { math.saturating_add(g.first, rows) } else { math.saturating_sub(g.first, rows) })
+}
+
+fn sort(mut Grid g, option<Sort> order) -> result<Grid> {
+    if let some(key) = order {
+        if key.column >= list_len(g.fields) || !g.fields[key.column].sortable {
+            return err("unsortable grid column");
+        }
+    }
+    if order == g.sorting { return ok(_cancel(g)); }
+    g.sorting = order;
+    g.first = 0;
+    ok(clear(g))
+}
+
+// Keep equal keys in input order both ways, independent of sort stability.
+fn order<T: ord>(list<T> keys, bool descending) -> list<int> {
+    let mut pairs = [for i, key in keys { (key, if descending { ~i } else { i }) }];
+    list_sort(pairs);
+    if descending { list_reverse(pairs); }
+    [for (_, index) in pairs { if descending { ~index } else { index } }]
+}
+
+fn _start(Grid g) -> Cell { option_unwrap_or(g.cursor, Cell(g.first, 0)) }
+
+fn page(Grid g, bool forward, bool extend) -> Grid {
+    if g.count == 0 { return _cancel(g); }
+    let from = _start(g);
+    let row = if forward {
+        _min(g.count - 1, math.saturating_add(from.row, g.capacity))
+    } else { math.saturating_sub(from.row, g.capacity) };
+    _choose(scroll(g, forward, g.capacity), Cell(row, from.column), extend)
+}
+
+fn _keyboard(mut Grid g, ui.Event e) -> Grid {
+    let key = e.key;
+    if key == ui.Key::Escape { return clear(g); }
+    if g.count == 0 { return g; }
+    let last = list_len(g.fields) - 1;
+    let mut cell = _start(g);
+    if key == ui.Key::All {
+        g.anchor = some(Cell(0,0));
+        return _choose(g, Cell(g.count - 1, last), true);
+    }
+    if key == ui.Key::Space && e.word && g.fields[cell.column].sortable {
+        return _heading(g, cell.column);
+    }
+    if key == ui.Key::Enter || key == ui.Key::Space {
+        if let some(at) = g.cursor {
+            g = _choose(g, at, true);
+            g.action = some(at);
+            return g;
+        }
+        return _choose(g, cell, false);
+    }
+    if key == ui.Key::Tab {
+        if is_none(g.cursor) {
+            if e.shift { cell = Cell(window(g).end - 1, last); }
+        } else if e.shift {
+            if cell.column > 0 { cell.column -= 1; }
+            else if cell.row > 0 { cell = Cell(cell.row - 1, last); }
+            else { return focus(g, false); }
+        } else if cell.column < last { cell.column += 1; }
+        else if cell.row < g.count - 1 { cell = Cell(cell.row + 1, 0); }
+        else { return focus(g, false); }
+        return _choose(g, cell, false);
+    }
+    if key == ui.Key::Home {
+        cell.column = 0;
+        if e.word { cell.row = 0; }
+    } else if key == ui.Key::End {
+        cell.column = last;
+        if e.word { cell.row = g.count - 1; }
+    } else if key == ui.Key::Left {
+        cell.column = if e.word { 0 } else { math.saturating_sub(cell.column, 1) };
+    } else if key == ui.Key::Right {
+        cell.column = if e.word { last } else { _min(last, cell.column + 1) };
+    } else if key == ui.Key::Up {
+        cell.row = if e.word { 0 } else { math.saturating_sub(cell.row, 1) };
+    } else if key == ui.Key::Down {
+        cell.row = if e.word { g.count - 1 } else { _min(g.count - 1, cell.row + 1) };
+    } else { return g; }
+    _choose(g, cell, e.shift)
+}
+
+fn _heading(mut Grid g, int column) -> Grid {
+    let mut next = some(Sort(column, false));
+    if let some(by) = g.sorting {
+        if by.column == column {
+            next = if by.descending { none() } else { some(Sort(column, true)) };
+        }
+    }
+    g.sorting = next;
+    g.first = 0;
+    clear(g)
+}
+
+fn _move_thumb(mut Grid g, Window view, int grab, int y) -> Grid {
+    let travel = view.track.height - view.thumb.height;
+    let distance = math.saturating_sub(y, view.track.y + grab);
+    // Avoid snapping to the nearest representable row on a press and
+    // release at the same pixel, especially for very large data sources.
+    let start = _scale(g.origin, travel, _last(g));
+    g.first = if distance == start { g.origin } else { _scale(_min(travel, distance), _last(g), travel) };
+    g
+}
+
+fn step(mut Grid g, ui.Event e) -> Grid {
+    g.action = none();
+    if e.pointer {
+        let inside = e.inside && layout.contains(g.bounds, e.x, e.y);
+        let view = window(g);
+        let head = if inside { layout.hit(g.boxes, e.x, e.y) } else { none() };
+        let cell = if inside { hit(g, e.x, e.y) } else { none() };
+        if e.pressed {
+            g = focus(g, inside);
+            if !inside { return g; }
+            if let some(index) = head {
+                if g.fields[index].sortable { g.pressed = some(index); }
+            } else if let some(at) = cell {
+                g = _choose(g, at, e.shift);
+                g.drag = true;
+            } else if layout.contains(view.track, e.x, e.y) && g.count > g.capacity {
+                if layout.contains(view.thumb, e.x, e.y) {
+                    g.grab = some(e.y - view.thumb.y);
+                    g.origin = g.first;
+                } else {
+                    g = scroll(g, e.y > view.thumb.y, g.capacity);
+                }
+            }
+        } else if !e.down && !e.released && captured(g) {
+            // A missing release (for example, window blur) cancels capture.
+            g = _cancel(g);
+        }
+        if e.down || e.released {
+            if let some(grab) = g.grab {
+                g = _move_thumb(g, view, grab, e.y);
+            } else if g.drag {
+                if let some(at) = cell { g = _choose(g, at, true); }
+            }
+        }
+        if e.released {
+            if let some(pressed) = g.pressed {
+                if head == some(pressed) { g = _heading(g, pressed); }
+            }
+            g = _cancel(g);
+        }
+    }
+    if g.focus && (!captured(g) || e.key == ui.Key::Escape) {
+        g = _keyboard(g, e);
+    }
+    if e.pointer { g.hover = if e.inside { hit(g, e.x, e.y) } else { none() }; }
+    g
+}

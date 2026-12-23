@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Simulated measurements keep the entire example usable offline.
+use lantern as art;
+use std csv;
+use std datagrid as table;
+use std forms;
+use std layout as l;
+use std math;
+use std text;
+use std ui;
+
+const INK = 0x142f36;
+const MUTED = 0x4c666b;
+const GREEN = 0x00685e;
+const MINT = 0xb7f1d6;
+const PAPER = 0xf3f6f2;
+const AMBER = 0xfab857;
+
+struct Desk(ui.Panel search, table.Grid grid, list<int> order, option<int> pinned, text status);
+
+fn station(int id) -> text {
+    let names = ["River Point", "Cloud Bank", "Pine Harbor", "West Pier", "Reed Cove", "South Hill"];
+    names[id % 6]
+}
+
+fn hour(int id) -> int { id / 6 }
+fn temperature(int id) -> int {
+    let t = hour(id);
+    let sun = if t < 14 { t } else { 28 - t };
+    103 + (id % 6) * 15 + sun * 8 + (id * 7) % 13
+}
+fn humidity(int id) -> int { 104 - temperature(id) / 5 + (id * 11) % 7 }
+fn wind(int id) -> int { 4 + id * 29 % 24 }
+fn decimal(int value) -> text { int_text(value / 10) + "." + int_text(value % 10) }
+fn reading(int id) -> list<text> {
+    let h = hour(id);
+    [station(id), f"{h:02}:00", decimal(temperature(id)), int_text(humidity(id)) + "%",
+        int_text(wind(id))]
+}
+
+fn records(text query, bool warm, option<table.Sort> order) -> list<int> {
+    let needle = text.ascii_lower(text.trim(query));
+    let mut ids = list<int>();
+    for i in 0..6 {
+        if text_contains(text.ascii_lower(station(i)),needle) { push(ids,i); }
+    }
+    let mut rows = list<int>();
+    for h in 0..24 {
+        for i in ids {
+            let id = 6*h + i;
+            if !warm || temperature(id) >= 220 { push(rows,id); }
+        }
+    }
+    let some(key) = order else { return rows; };
+    let indices = if key.column == 0 {
+        table.order([for id in rows { station(id) }],key.descending)
+    } else {
+        let keys = [for id in rows {
+            if key.column == 1 { hour(id) } else if key.column == 2 { temperature(id) }
+            else if key.column == 3 { humidity(id) } else { wind(id) }
+        }];
+        table.order(keys,key.descending)
+    };
+    [for i in indices { rows[i] }]
+}
+
+fn export_rows(Desk s) -> text {
+    let some(range) = table.selected(s.grid) else { return ""; };
+    let lines = [for i in range.first_row..range.end_row {
+        let row = reading(s.order[i]);
+        csv.row(row[range.first_column..range.end_column])
+    }];
+    text_join(lines,"\r\n")
+}
+
+fn initial() -> result<Desk> {
+    let data = forms.create([forms.input("name","Station filter","",20),
+        forms.toggle("warm","22 C or warmer",false)])?;
+    let mut items = ui.fields(data,[l.Rect(24,86,234,61),l.Rect(274,86,174,61)])?;
+    push(items,ui.reset("clear","Reset filters",l.Rect(464,96,138,40)));
+    push(items,ui.button("pin","Toggle pin",l.Rect(794,96,158,40)));
+    let search = ui.panel(data,items)?;
+    let grid = table.create(l.Rect(24,166,578,310),31,[
+        table.Column("Station",l.flex(145,1),true),
+        table.Column("Time",l.fixed(84),true),
+        table.Column("Temp C",l.fixed(92),true),
+        table.Column("Humidity",l.fixed(106),true),
+        table.Column("Wind km/h",l.fixed(104),true)
+    ],144)?;
+    let start = table.focus(table.select(grid,table.Cell(3,0),false)?,true);
+    ok(Desk(search,start,records("",false,none()),none(),""))
+}
+
+fn toggle_pin(mut Desk s) -> Desk {
+    if is_some(s.pinned) {
+        s.pinned = none();
+        s.status = "Following the active cell";
+    } else if let some(cell) = table.active(s.grid) {
+        s.pinned = some(s.order[cell.row]);
+        s.status = "Detail pinned";
+    } else { s.status = "Choose a cell to pin"; }
+    s
+}
+
+// Traverse both widgets with the keyboard. Only the widget that had
+// focus at the start of the frame receives a Tab key.
+fn interact(mut Desk s, art.Input e) -> result<Desk> {
+    let old = ui.model(s.search);
+    let sort = table.sorting(s.grid);
+    let tab = art.pressed(e,"Tab");
+    let back = art.down(e,"LeftShift") || art.down(e,"RightShift");
+    let focus = ui.focused(s.search);
+    let crossing = tab && ((focus == some("pin") && !back) || (focus == some("name") && back));
+    if crossing {
+        s.search = ui.focus(s.search,none())?;
+        s.grid = table.focus(s.grid,true);
+        let view = table.window(s.grid);
+        if view.count > 0 {
+            let cell = if back { table.Cell(view.end - 1,4) } else { table.Cell(view.first,0) };
+            s.grid = table.select(s.grid,cell,false)?;
+        }
+    } else if tab && table.focused(s.grid) {
+        s.grid = art.table_input(s.grid,e);
+        if !table.focused(s.grid) || table.window(s.grid).count == 0 {
+            s.grid = table.focus(s.grid,false);
+            s.search = ui.focus(s.search,some(if back { "pin" } else { "name" }))?;
+        }
+    } else {
+        s.grid = art.table_input(s.grid,e);
+        s.search = art.panel_input(s.search,e)?;
+    }
+    let data = ui.model(s.search);
+    let name = forms.value(data,"name")?;
+    let warm = forms.checked(data,"warm")?;
+    if ui.action(s.search) == some("clear") {
+        s.grid = table.sort(table.clear(s.grid),none())?;
+        s.grid = table.offset(s.grid,0);
+        s.pinned = none();
+        s.status = "";
+    }
+    if sort != table.sorting(s.grid) || name != forms.value(old,"name")? || warm != forms.checked(old,"warm")? {
+        s.order = records(name,warm,table.sorting(s.grid));
+        let window = table.window(s.grid);
+        s.grid = table.resize(table.clear(s.grid),window.bounds,window.height,list_len(s.order))?;
+        s.grid = table.offset(s.grid,0);
+        if table.focused(s.grid) && list_len(s.order) > 0 {
+            let mut col = 0;
+            if let some(by) = table.sorting(s.grid) { col = by.column; }
+            s.grid = table.select(s.grid,table.Cell(0,col),false)?;
+        }
+        s.status = "";
+    }
+    if is_some(table.opened(s.grid)) || ui.action(s.search) == some("pin") { s = toggle_pin(s); }
+    if table.focused(s.grid) && art.pressed(e,"C") &&
+        (art.down(e,"LeftCtrl") || art.down(e,"RightCtrl") || art.down(e,"LeftGui") || art.down(e,"RightGui")) {
+        let value = export_rows(s);
+        if value != "" && art.copy_selection(e,value)? { s.status = "Copied selection as CSV"; }
+    }
+    ok(s)
+}
+
+fn label(art.Frame p, f32 x, f32 y, text value, int color) -> result<unit> {
+    art.label(p,x,y,value,color,art.typeface("comfortable",1))
+}
+
+// A small signal mast at dusk, using the same primitives as a game.
+fn shore(art.Frame p, int id) -> result<unit> {
+    let late = hour(id) < 6 || hour(id) >= 19;
+    let sky = if late { 0x325267 } else { 0x90d4c6 };
+    let sun = if late { 0xe9f6da } else { 0xffd087 };
+    art.rounded_rect(p,646.0,183.0,288,93,6,sky)?;
+    art.circle(p,874.0,213.0,22.0,sun)?;
+    if late {
+        art.circle(p,881.0,206.0,20.0,sky)?;
+        for i in 0..19 {
+            art.rect(p,654.0 + math.from_int(i*79%268),190.0 + math.from_int(i*23%35),2,2,0xadd3d1)?;
+        }
+    }
+    for i in 0..72 {
+        let x = 646.0 + math.from_int(i*4);
+        let hill = if i < 36 { 31 - i * 3 / 4 } else { i / 3 - 5 };
+        let rise = hill + ((i/4 + id%6)*7)%6;
+        art.rect(p,x,253.0 - math.from_int(rise),4,rise,0x276267)?;
+        let land = if i < 32 { 22 - i*2/3 } else { 1 + (i-32)/6 };
+        art.rect(p,x,253.0 - math.from_int(land),4,land,0x123e47)?;
+    }
+    art.rect(p,646.0,253.0,288,17,0x4b9291)?;
+    art.rect(p,652.0,270.0,276,6,0x4b9291)?;
+    for i in 0..25 {
+        art.rect(p,652.0 + math.from_int(i*47%262),256.0 + math.from_int(i*31%15),
+            4+i*11%14,1,0x9bd6c5)?;
+    }
+    for i in 0..4 {
+        art.rect(p,859.0 + math.from_int(i%2*5),254.0 + math.from_int(i*5),29 - i*4,2,sun)?;
+    }
+    art.line_thick(p,705.0,247.0,716.0,194.0,2.3,INK)?;
+    art.line_thick(p,727.0,247.0,716.0,194.0,2.3,INK)?;
+    for i in 0..4 {
+        let y = 210.0 + math.from_int(i*9);
+        let side = 4.0 + math.from_int(i*2);
+        art.line(p,716.0-side,y,716.0+side+1.0,y+9.0,INK)?;
+        art.line(p,716.0+side,y,716.0-side-1.0,y+9.0,INK)?;
+    }
+    art.rect(p,705.0,211.0,22,3,INK)?;
+    art.circle(p,716.0,195.0,4.0,0xff856a)?;
+    ok(())
+}
+
+fn detail(art.Frame p, Desk s) -> result<unit> {
+    let mut chosen = s.pinned;
+    if is_none(chosen) {
+        if let some(cell) = table.active(s.grid) { chosen = some(s.order[cell.row]); }
+    }
+    art.rounded_rect(p,628.0,166.0,324,310,12,INK)?;
+    if is_some(s.pinned) {
+        label(p,629.0,107.0,"PINNED READING",GREEN)?;
+        art.circle(p,755.0,115.0,5.0,AMBER)?;
+    } else { label(p,629.0,107.0,"LIVE SELECTION",MUTED)?; }
+    shore(p,option_unwrap_or(chosen,10))?;
+    let some(id) = chosen else {
+        art.text(p,649.0,314.0,2,"NO SELECTION",MINT)?;
+        label(p,650.0,354.0,"Choose a reading in the table.",0xf0f7f3)?;
+        label(p,650.0,384.0,"Pin it to compare other rows.",0xf0f7f3)?;
+        return ok(());
+    };
+    let cells = reading(id);
+    art.text(p,648.0,288.0,2,cells[0],0xffffff)?;
+    label(p,890.0,288.0,cells[1],MINT)?;
+    label(p,648.0,320.0,"TEMP C",MINT)?;
+    label(p,758.0,320.0,"RH %",MINT)?;
+    label(p,840.0,320.0,"WIND KM/H",MINT)?;
+    art.text(p,648.0,342.0,2,cells[2],0xffffff)?;
+    art.text(p,758.0,342.0,2,int_text(humidity(id)),0xffffff)?;
+    art.text(p,840.0,342.0,2,cells[4],0xffffff)?;
+    art.rect(p,648.0,374.0,282,1,0x466064)?;
+    label(p,648.0,383.0,"24 HOUR TEMPERATURE",MINT)?;
+    for h in 0..24 {
+        let bar = (temperature(id%6 + h*6) - 75) / 4;
+        let color = if h == hour(id) { AMBER } else { 0x68bba8 };
+        art.rounded_rect(p,648.0 + math.from_int(h*12),459.0 - math.from_int(bar),7,bar,2,color)?;
+    }
+    ok(())
+}
+
+fn frame(art.Frame p, art.Input event, Desk old) -> result<option<Desk>> {
+    let s = interact(old,event)?;
+    let view = table.window(s.grid);
+    art.clear(p,PAPER);
+    art.rect(p,0.0,0.0,976,66,INK)?;
+    for i in 0..3 {
+        art.rounded_rect(p,25.0 + math.from_int(i*10),36.0 - math.from_int(8*i),6,10 + 8*i,
+            2,if i == 2 { AMBER } else { MINT })?;
+    }
+    art.text(p,70.0,24.0,2,"SIGNAL DESK",0xffffff)?;
+    label(p,265.0,24.0,"COASTAL OBSERVATIONS",MINT)?;
+    label(p,727.0,24.0,"6 STATIONS    /    DEMO DATA",MINT)?;
+    let style = art.PanelStyle(0xffffff, INK, MUTED, 0xc4d3cf, 0xe2ede6,
+        GREEN, 0xffffff, 0xa43227, 0xb6e7d5);
+    art.draw_panel(p,s.search,style)?;
+    let rows = [for i in view.first..view.end { reading(s.order[i]) }];
+    art.draw_table(p,s.grid,rows,style)?;
+    if view.count == 0 { label(p,60.0,244.0,"No matching stations. Try Reset filters.",MUTED)?; }
+    detail(p,s)?;
+    let count = view.count;
+    let first = if count == 0 { 0 } else { view.first + 1 };
+    let end = view.end;
+    label(p,24.0,485.0,f"Rows {first} - {end} of {count}",GREEN)?;
+    if let some(region) = table.selected(s.grid) {
+        let size = (region.end_row - region.first_row) * (region.end_column - region.first_column);
+        label(p,255.0,485.0,f"Selected cells   {size}",MUTED)?;
+    }
+    label(p,630.0,485.0,s.status,GREEN)?;
+    art.rect(p,24.0,506.0,928,1,0xc4d3cf)?;
+    label(p,24.0,512.0,"Shift + arrows   Select range     Ctrl + C   Copy CSV     Enter   Pin     Ctrl + Space   Sort column",MUTED)?;
+    ok(some(s))
+}
+
+fn test_signal_desk_orders() -> result<unit> {
+    let initial_rows = records("",false,none());
+    let pine = records("  PINE ",false,some(table.Sort(1,true)));
+    let warm = records("",true,some(table.Sort(2,true)));
+    if list_len(initial_rows) != 144 || initial_rows[143] != 143 || list_len(pine) != 24 ||
+        pine[0] != 140 || pine[23] != 2 || list_len(warm) == 0 { return err("filter or time order"); }
+    for i, id in warm {
+        if temperature(id) < 220 || (i > 0 && temperature(id) > temperature(warm[i-1])) {
+            return err("temperature order");
+        }
+    }
+    let mut desk = initial()?;
+    desk.grid = table.select(desk.grid,table.Cell(4,2),true)?;
+    if export_rows(desk) != "West Pier,00:00,15.6\r\nReed Cove,00:00,16.5" { return err(export_rows(desk)); }
+    desk = toggle_pin(desk);
+    if desk.pinned != some(4) || toggle_pin(desk).pinned != none() { return err("pinned row"); }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let mut window = art.window("Signal Desk",976,536);
+    window.fps = 30;
+    window.scale = 1;
+    window.text_input = true;
+    art.run(window,initial()?,frame)
+}
