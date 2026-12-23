@@ -74,6 +74,17 @@ const run = (source, args = [], stdin = "") => execute({binary, source, args, st
 {
     const checked = run(fs.readFileSync(path.join(__dirname, "toml_queries.rv"), "utf8"));
     assert.equal(checked.status, 0, checked.error || checked.stderr);
+    const patch = run(`use std toml;
+        use std json;
+        use std text;
+        fn main() -> result<unit> {
+            let value = json.value(text.repeat("a",40000))?;
+            let err(message) = toml.edit_table("",list<text>(),"a",["x","y","z","q"],
+                [value,value,value,value],true) else { return err("unbounded patch"); };
+            print(message);
+            ok(())
+        }`);
+    assert.equal(patch.stdout, "TOML patch values exceed the playground limit\n", patch.error || patch.stderr);
     const limits = run(`use std toml;
         fn main() -> result<unit> {
             let root = toml.query(".")?;

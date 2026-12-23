@@ -4,6 +4,44 @@ use std toml;
 use std text;
 use std test;
 
+fn test_toml_named_tables() -> result<unit> {
+    let root = toml.query(".")?;
+    let empty = list<text>();
+    let off = json.parse("false")?;
+    let null = json.parse("null")?;
+    trials(|n| {
+        let id = int_text(n);
+        let tag = "job." + id;
+        let key = toml.key(toml.query("jobs")?,tag)?;
+        let input = "[jobs.\"" + tag + "\"] # header\nmode  =  'old'  # keep\nremove = 4\n";
+        let prefix = "# app\nkeep = \"" + id + "\"\n";
+        let edits = [json.value(id)?,null,off];
+        let patched = toml.edit_table(prefix + input,["jobs"],tag,["mode","remove","extra"],edits,false)?;
+        test.expect(text.starts_with(patched,prefix + "[jobs.\"" + tag +
+            "\"] # header\nmode  =  \"" + id + "\"  # keep\n"),"value decoration");
+        let doc = toml.document(patched)?;
+        test.equal(toml.get_json(doc,key)?,some("{\"mode\":\"" + id + "\",\"extra\":false}"));
+        let replaced = toml.edit_table(patched,["jobs"],tag,["only"],[off],true)?;
+        test.equal(toml.get_json(toml.document(replaced)?,key)?,some("{\"only\":false}"));
+        let restored = toml.restore_entry(replaced,input,"jobs",tag)?;
+        test.equal(toml.get_json(toml.document(restored)?,key)?,some("{\"mode\":\"old\",\"remove\":4}"));
+        test.expect(text.starts_with(restored,prefix),"preserve unrelated update");
+        test.equal(toml.restore_entry(restored,input,"jobs",tag)?,restored);
+        let created = toml.edit_table(prefix,["jobs"],tag,["only","only"],[off,json.value(id)?],false)?;
+        test.equal(toml.get_text(toml.document(created)?,toml.key(key,"only")?),some(id));
+        test.equal(toml.restore_entry(created,prefix,"jobs",tag)?,prefix);
+        let dotted = "a.b.id = " + int_text(n%97) + "\na.c = 2";
+        let relative = "[a]\nb = false";
+        test.equal(toml.restore_entry(relative,dotted,"a","b")?,"[a]\nb.id = " + int_text(n%97) + "\n");
+        let absolute = toml.restore_entry(dotted,relative,"a","b")?;
+        test.equal(toml.get_json(toml.document(absolute)?,root)?,some("{\"a\":{\"c\":2,\"b\":false}}"));
+        test.expect(is_err(toml.edit_table(prefix,empty,"keep",["extra"],[off],false)), "scalar table");
+        test.expect(is_err(toml.edit_table(prefix,["keep"],tag,["extra"],[off],true)), "scalar parent");
+        test.expect(is_err(toml.edit_table("",empty,"a",empty,[off],false)), "mismatched lengths");
+        ok(())
+    })
+}
+
 fn test_toml_paths() -> result<unit> {
     let doc = toml.document("[meta]\n'items.list' = ['A','B','C']\n")?;
     let query = toml.key(toml.query("meta")?, "items.list")?;

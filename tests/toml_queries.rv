@@ -3,6 +3,25 @@ use std toml;
 use std json;
 use std text;
 
+fn verify_tables() -> result<unit> {
+    let original = "# top\n[server.'local.test']\nport  =  8000  # keep\nremove = true\n";
+    let path = ["server","local.test"];
+    let keys = ["port","remove","features"];
+    let values = [json.parse("3000")?,json.parse("null")?,json.parse("[\"fast\",true]")?];
+    let changed = toml.edit_table(original,["server"],"local.test",keys,values,false)?;
+    if !toml.is_table_at(changed,path)? || !text_contains(changed,"port  =  3000  # keep") {
+        return err("named table edit");
+    }
+    let updated = changed + "[other]\ncount = 1\n";
+    let restored = toml.restore_entry(updated,original,"server","local.test")?;
+    if restored != original + "[other]\ncount = 1\n" { return err("restore changed another table"); }
+    let scalar = toml.restore_entry("[a]\nb=3","a.b = 1","a","b")?;
+    if scalar != "[a]\nb = 1\n" || toml.restore_entry(scalar,"a.b = 1","a","b")? != scalar {
+        return err("restore a final assignment without newline");
+    }
+    ok(())
+}
+
 fn verify_edits() -> result<unit> {
     let raw = "\u{feff}# 雪\r\nb  =  'old' # keep\r\narr = {t.a=1,u=2,t.b=[3,4],}\r\n[[job]]\r\nid = 9";
     let doc = toml.document(raw)?;
@@ -44,6 +63,7 @@ fn verify_edits() -> result<unit> {
 
 fn main() -> result<unit> {
     verify_edits()?;
+    verify_tables()?;
     let doc = toml.document("[group]\n'a.b' = [{ 'λ' = 'one' }, { 'λ' = 'two' }]\n'' = 'empty'\n")?;
     let group = toml.query("group")?;
     let items = toml.key(group, "a.b")?;

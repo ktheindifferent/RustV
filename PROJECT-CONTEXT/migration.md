@@ -132,7 +132,11 @@ Unicode scalar coordinates, then parses each new document. A dotted name
 can span several nonadjacent members. The SDK and browser share
 `core/calendar.rv`, CSV's RustV binary64 printer and the target index
 limit. Keep the source lists in Makefile and `tools/build_portable_sdk.py`
-in sync. Named table patching and restoration still use `toml_edit`.
+in sync. `toml_tables.rv` applies field changes together in the original
+coordinates. Restoration copies a child's assignments and absolute
+headers, adjusting dotted prefixes when the parent changed form. The
+Rust import tool and transitive dependencies still need `toml_edit` in
+the mirror. Keep it out of the SDK binding list and the playground.
 Generic codecs and dynamic parsing use `toml`. `nom` remains via
 `cexpr` and `av1-grain`.
 
@@ -142,7 +146,9 @@ for signed integer endpoints, 80-level collection and dotted key limits,
 128-step queries, calendar boundaries and edits that preserve surrounding
 comments, line endings and earlier document snapshots.
 `tests/docs_worker.cjs` checks the query client and both sides of
-the 32-bit subscript limit in the playground.
+the 32-bit subscript limit in the playground. Run
+`python3 tests/gitbox_mcp_registration.py PATH_TO_GITBOX` for rollback
+after concurrent configuration changes.
 
 ### Terminal
 

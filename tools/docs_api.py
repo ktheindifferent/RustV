@@ -136,6 +136,7 @@ def rustv_sources():
     yield "json", ROOT / "core/json_path.rv"
     yield "toml", ROOT / "core/toml_document.rv"
     yield "toml", ROOT / "core/toml_edit.rv"
+    yield "toml", ROOT / "core/toml_tables.rv"
     yield "math", ROOT / "core/math_text.rv"
     yield "text", ROOT / "core/text_case.rv"
     yield "text", ROOT / "core/text_views.rv"

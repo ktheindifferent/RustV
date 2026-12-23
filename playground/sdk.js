@@ -336,6 +336,9 @@ function sdkBindings(vm, def) {
 
     const doc = handle("toml.Document"), query = handle("toml.Query"), json = handle("json.Value");
     fallible("toml.document", "text", doc);
+    fallible("toml.is_table_at", "text list<text>");
+    fallible("toml.edit_table", "text list<text> text list<text> list<json.Value> bool");
+    fallible("toml.restore_entry", "text text text text");
     fallible("toml.query", "text", query);
     fallible("toml.key", "toml.Query text", query);
     fallible("toml.index", "toml.Query int", query);

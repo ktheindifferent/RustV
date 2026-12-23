@@ -123,6 +123,10 @@ mod sdl;
 mod json {
     pub type Value = serde_json::Value;
 
+    pub async fn rv_is_null(value: Value) -> bool {
+        value.is_null()
+    }
+
     pub async fn rv_encode(value: Value) -> String {
         value.to_string()
     }

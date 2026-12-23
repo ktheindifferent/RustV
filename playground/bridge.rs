@@ -815,6 +815,40 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
             &string(a)?.parse::<f64>().map_err(|e| e.to_string())?
         )
         .map_err(|e| e.to_string())?)),
+        "toml.is_table_at" => Ok(json!(
+            settings::rv_is_table_at(text(a)?, RvList::new(strings(b)?)).await?
+        )),
+        "toml.edit_table" => {
+            let items = v[5].as_array().ok_or("expected JSON values")?;
+            if items.len() > MAX_ITEMS {
+                return Err("too many TOML fields".into());
+            }
+            // Several handles may refer to the same large object. Bound the
+            // expanded payload before copying each value into the SDK list.
+            let mut remaining = MAX_TEXT;
+            let mut values = Vec::with_capacity(items.len());
+            for item in items {
+                let value = handle!(item, Json);
+                remaining = remaining
+                    .checked_sub(value.to_string().len())
+                    .ok_or("TOML patch values exceed the playground limit")?;
+                values.push((*value).clone());
+            }
+            Ok(json!(
+                settings::rv_edit_table(
+                    text(a)?,
+                    RvList::new(strings(b)?),
+                    text(c)?,
+                    RvList::new(strings(&v[4])?),
+                    RvList::new(values),
+                    flag(&v[6])?,
+                )
+                .await?
+            ))
+        }
+        "toml.restore_entry" => Ok(json!(
+            settings::rv_restore_entry(text(a)?, text(b)?, text(c)?, text(&v[4])?).await?
+        )),
         "toml.document" => save(Object::Document(settings::rv_document(text(a)?).await?)),
         "toml.query" => save(Object::Query(settings::rv_query(text(a)?).await?)),
         "toml.key" => save(Object::Query(

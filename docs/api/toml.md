@@ -144,7 +144,7 @@ Return the whole document as TOML text. Untouched source keeps its line endings,
 
 Use the text-level table operations to update only selected settings. Here the second edit restores the old value of `jobs` while keeping the newly added `verbose` key.
 
-```rustv
+```rustv playground
 use std toml;
 use std json;
 
@@ -160,13 +160,20 @@ fn main() -> result<unit> {
 }
 ```
 
+```text
+[build]
+jobs = 2
+verbose = true
+
+```
+
 ### `toml.is_table_at`
 
 Check whether a list of literal keys identifies a regular table. Inline tables and missing keys return false. Invalid source returns an error.
 
 ### `toml.edit_table`
 
-Patch a named child table using parallel lists of keys and JSON values. Set `replace` to start with an empty table. Null deletes a field. Mismatched lengths and incompatible parents return errors.
+Patch a named child table using parallel lists of keys and JSON values. Set `replace` to start with an empty table. Null deletes a field. A patch creates a missing named table. Deleting the last field of a table defined only by dotted assignments can remove that table. Mismatched lengths and incompatible parents return errors. The playground accepts up to 131,072 bytes of compact JSON across the supplied values.
 
 ### `toml.restore_entry`
 

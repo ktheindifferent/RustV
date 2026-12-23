@@ -235,7 +235,7 @@ build/seeded.rs: $(SEEDED_SOURCES) build/rustv0 Makefile
 
 UTC_SOURCES := core/calendar.rv core/utc.rv
 build/time.rs: $(UTC_SOURCES)
-TOML_SOURCES := core/calendar.rv core/toml_scalars.rv core/toml_input.rv core/toml_document.rv core/toml_edit.rv
+TOML_SOURCES := core/calendar.rv core/toml_scalars.rv core/toml_input.rv core/toml_document.rv core/toml_edit.rv core/toml_tables.rv
 build/toml.rs: $(TOML_SOURCES)
 build/file_time.rs: $(UTC_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(UTC_SOURCES))

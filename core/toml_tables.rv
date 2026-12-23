@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Named table patches operate on whole assignments and child sections.
+// An empty replacement denotes deletion. Every TOML token is nonempty.
+use std json;
+
+struct _Fields(list<text> order, map<text, text> changes);
+
+fn _fields(list<text> keys, list<json.Value> values) -> result<_Fields> {
+    let mut order = list<text>();
+    let mut changes = map<text, text>();
+    for i, key in keys {
+        let value = values[i];
+        let token = if json.is_null(value) { "" } else { _inline(value)? };
+        if !map_contains(changes, key) { push(order, key); }
+        put(changes, key, token);
+    }
+    ok(_Fields(order, changes))
+}
+
+// Changes refer to the original source, including the insertion point.
+// Insertions can fall immediately before or after a removed statement.
+fn _rewrite(Document doc, map<int, (int, text)> changes, int insert, text block) -> result<text> {
+    let mut out = "";
+    let mut at = 0;
+    let mut pending = block != "";
+    for first, change in changes {
+        if pending && insert <= first {
+            text_append(out, _piece(doc.source, at, insert));
+            text_append(out, block);
+            at = insert;
+            pending = false;
+        }
+        let (last, value) = change;
+        text_append(out, _piece(doc.source, at, first));
+        text_append(out, value);
+        at = last;
+    }
+    if pending {
+        text_append(out, _piece(doc.source, at, insert));
+        text_append(out, block);
+        at = insert;
+    }
+    text_append(out, _piece(doc.source, at, list_len(doc.source)));
+    document(out)?;
+    ok(out)
+}
+
+// Skip deleted lines at the insertion point. In particular, removing
+// the last line without a newline must not introduce an extra blank line.
+fn _anchor(Document doc, map<int, (int, text)> changes, mut int at) -> int {
+    let mut i = list_len(doc.rows);
+    while i != 0 {
+        i -= 1;
+        let row = doc.rows[i];
+        if row.end > at { continue; }
+        if row.end != at || !map_contains(changes, row.lead) { break; }
+        at = row.lead;
+    }
+    at
+}
+
+fn _start_block(Document doc, int at, bool section) -> text {
+    if at == 0 || (at == 1 && doc.source[0] == 0xfeff) { return ""; }
+    let eol = _line_end(doc, at);
+    let prefix = if doc.source[at - 1] == 10 { "" } else { eol };
+    if section { prefix + eol } else { prefix }
+}
+
+fn _last_row(Document doc) -> int {
+    let count = list_len(doc.rows);
+    if count == 0 { list_len(doc.source) } else { doc.rows[count - 1].end }
+}
+
+fn _field_lines(_Fields fields, text prefix, text eol) -> text {
+    let mut body = "";
+    for name in fields.order {
+        let some(value) = map_get(fields.changes, name) else { continue; };
+        if value != "" {
+            text_append(body, prefix + _key_text(name) + " = " + value + eol);
+        }
+    }
+    body
+}
+
+fn _new_table(Document doc, list<text> path, int first, int old, _Fields fields) -> result<text> {
+    let mut cuts = map<int, (int, text)>();
+    let mut at = _last_row(doc);
+    if old != 0 {
+        // Keep an existing header in place, including its spelling and
+        // attached comments. A scalar assignment cannot act as a header.
+        let named = doc.nodes[old].kind == TABLE;
+        for row in doc.rows {
+            if named && row.item == old {
+                at = row.end;
+            } else if _below(doc, row.item, old) {
+                put(cuts, row.lead, (row.end, ""));
+            }
+        }
+        if named {
+            let fields_text = _field_lines(fields, "", _line_end(doc, at));
+            let body = if fields_text == "" { "" } else { _start_block(doc, at, false) + fields_text };
+            return _rewrite(doc, cuts, at, body);
+        }
+    }
+    at = _anchor(doc, cuts, at);
+    let eol = _line_end(doc, at);
+    let mut block = _start_block(doc, at, true);
+    let mut name = "";
+    for i, key in path {
+        if i > 0 { text_append(name, "."); }
+        text_append(name, _key_text(key));
+        if i >= first {
+            if i != first { text_append(block, eol); }
+            text_append(block, "[" + name + "]" + eol);
+        }
+    }
+    text_append(block, _field_lines(fields, "", eol));
+    _rewrite(doc, cuts, at, block)
+}
+
+fn _update_table(Document doc, int table, _Fields fields) -> result<text> {
+    let mut changes = map<int, (int, text)>();
+    let mut kept = set<text>();
+    for row in doc.rows {
+        if row.item == table { continue; }
+        // A direct scalar keeps the source around its value. A child
+        // table may have several headers, each with its own assignments.
+        let mut id = row.item;
+        while id != 0 && doc.nodes[id].parent != table { id = doc.nodes[id].parent; }
+        if id == 0 { continue; }
+        let child = doc.nodes[id];
+        let some(value) = map_get(fields.changes, child.key) else { continue; };
+        if value != "" && id == row.item && !row.header {
+            put(changes, child.start, (child.end, value));
+            set_insert(kept, child.key);
+        } else {
+            put(changes, row.lead, (row.end, ""));
+        }
+    }
+    let mut owner = table;
+    let mut prefix = "";
+    while doc.nodes[owner].kind != TABLE {
+        prefix = _key_text(doc.nodes[owner].key) + "." + prefix;
+        owner = doc.nodes[owner].parent;
+    }
+    let mut missing = list<text>();
+    for key in fields.order {
+        if !set_contains(kept, key) { push(missing, key); }
+    }
+    let at = _anchor(doc, changes, _line_position(doc, owner));
+    let body = _field_lines(_Fields(missing, fields.changes), prefix, _line_end(doc, at));
+    let block = if body == "" { "" } else { _start_block(doc, at, false) + body };
+    _rewrite(doc, changes, at, block)
+}
+
+fn edit_table(text raw, mut list<text> parent, text key, list<text> keys,
+              list<json.Value> values, bool replace) -> result<text> {
+    if list_len(keys) != list_len(values) { return err("field names and values differ in length"); }
+    let doc = document(raw)?;
+    let mut table = 0;
+    let depth = list_len(parent);
+    let mut first = depth;
+    for i, name in parent {
+        let some(next) = map_get(doc.names, (table, name)) else {
+            first = i;
+            break;
+        };
+        if !_table(doc.nodes[next].kind) { return err("parent is not a TOML table"); }
+        table = next;
+    }
+    let mut dest = 0;
+    if first == depth {
+        dest = option_unwrap_or(map_get(doc.names, (table, key)), 0);
+    }
+    if dest != 0 && !replace && !_table(doc.nodes[dest].kind) { return err("expected a TOML table"); }
+    let fields = _fields(keys, values)?;
+    if replace || dest == 0 {
+        push(parent, key);
+        return _new_table(doc, parent, first, dest, fields);
+    }
+    _update_table(doc, dest, fields)
+}
+
+// A child assignment can be relative to [parent] or dotted from the root.
+// Translate only that prefix when the source and destination use different
+// forms. Headers always carry absolute names and can be copied as written.
+fn _restored_rows(Document before, int child, text parent, bool named) -> result<text> {
+    let mut fields = "";
+    let mut sections = "";
+    for row in before.rows {
+        if !_below(before, row.item, child) { continue; }
+        let mut start = row.start;
+        let direct = !row.header && !_below(before, row.owner, child);
+        if direct {
+            text_append(fields, _piece(before.source, row.lead, start));
+            if named && row.owner == 0 {
+                let some((name, after)) = _name(before.source, start) else {
+                    return err("expected a dotted assignment");
+                };
+                start = _space(before.source, _space(before.source, after) + 1);
+            } else if !named && row.owner != 0 {
+                text_append(fields, _key_text(parent) + ".");
+            }
+            text_append(fields, _piece(before.source, start, row.end));
+            if before.source[row.end - 1] != 10 { text_append(fields, _line_end(before, 0)); }
+        } else {
+            text_append(sections, _piece(before.source, row.lead, row.end));
+            if before.source[row.end - 1] != 10 { text_append(sections, _line_end(before, 0)); }
+        }
+    }
+    ok(fields + sections)
+}
+
+fn restore_entry(text raw, text snapshot, text parent, text key) -> result<text> {
+    let before = document(snapshot)?;
+    let doc = document(raw)?;
+    let original = option_unwrap_or(map_get(before.names, (0, parent)), 0);
+    let destination = option_unwrap_or(map_get(doc.names, (0, parent)), 0);
+    let was_table = original != 0 && _table(before.nodes[original].kind);
+    let is_table = destination != 0 && _table(doc.nodes[destination].kind);
+    let mut child = 0;
+    let mut current = 0;
+    if was_table { child = option_unwrap_or(map_get(before.names, (original, key)), 0); }
+    if is_table { current = option_unwrap_or(map_get(doc.names, (destination, key)), 0); }
+    if child == 0 {
+        if !is_table { return ok(raw); }
+        if !was_table && doc.nodes[destination].count == (if current == 0 { 0 } else { 1 }) {
+            current = destination;
+        }
+        if current == 0 { return ok(raw); }
+        return ok(_trimmed(doc, _cuts(doc, current, false)));
+    }
+    if destination != 0 && !is_table { return err("destination parent is not a TOML table"); }
+    if raw == snapshot { return ok(raw); }
+    let named = doc.nodes[destination].kind == TABLE;
+    let mut at = _line_position(doc, if named { destination } else { 0 });
+    if destination == 0 { at = _last_row(doc); }
+    let mut changes = map<int, (int, text)>();
+    if current != 0 {
+        let kind = before.nodes[child].kind;
+        for row in doc.rows {
+            if _below(doc, row.item, current) {
+                put(changes, row.lead, (row.end, ""));
+                if row.item == current && !row.header && !_table(kind) && kind != SERIES {
+                    at = row.lead;
+                }
+            }
+        }
+    }
+    at = _anchor(doc, changes, at);
+    let mut block = _start_block(doc, at, destination == 0);
+    if destination == 0 { text_append(block, "[" + _key_text(parent) + "]" + _line_end(doc, at)); }
+    text_append(block, _restored_rows(before, child, parent, named)?);
+    _rewrite(doc, changes, at, block)
+}
