@@ -77,6 +77,19 @@ fn temporary(path parent, text prefix, text suffix, bool directory,
     err("too many temporary name collisions")
 }
 
+// An unnamed inode needs no cleanup. For a named fallback, remove
+// the verified entry before handing the caller a writable handle.
+// On Windows the open itself arranges deletion on last close.
+fn anonymous(path parent, bool delete_on_close,
+             mut fn(path) -> result<option<host.Handle>> unnamed,
+             mut fn(path) -> result<Temporary> staged) -> result<host.Handle> {
+    if let some(file) = unnamed(parent)? { return ok(file); }
+    let entry = staged(parent)?;
+    if entry.original.info.directory { return err("expected a temporary file"); }
+    if !delete_on_close { discard(entry)?; }
+    ok(entry.original.handle)
+}
+
 fn verify(Temporary entry) -> result<unit> {
     if !matches(entry.original, entry.name)? {
         return err("temporary entry changed");

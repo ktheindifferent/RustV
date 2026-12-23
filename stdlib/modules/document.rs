@@ -86,7 +86,7 @@ fn extract(
     let temp = rustv_temp::Entry::scratch()?;
     let source = temp.path().join("source");
     fs::write(&source, input)?;
-    let mut output = tempfile::tempfile()?;
+    let mut output = rustv_temp::anonymous()?;
     let mut command = Command::new(libs.join("ld-linux-x86-64.so.2"));
     command
         .arg("--library-path")

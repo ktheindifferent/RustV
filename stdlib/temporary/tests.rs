@@ -327,3 +327,93 @@ fn mode_does_not_require_read_access_for_publication() {
     assert_eq!(metadata.permissions().mode() & 0o777, 0);
     assert_eq!(metadata.len(), 7);
 }
+
+#[test]
+fn anonymous_is_private_and_seekable_until_last_close() {
+    use std::io::{Read, Seek, Write};
+    let parent = scratch();
+    for fallback in [false, true] {
+        let mut file = if fallback {
+            let handle = id::rv_anonymous(
+                parent.path().to_owned(),
+                cfg!(windows),
+                |_| Ok(None),
+                |p| anonymous::staged(&p).map_err(|e| e.to_string()),
+            )
+            .unwrap();
+            Arc::try_unwrap(handle).unwrap()
+        } else {
+            anonymous::anonymous_in(parent.path()).unwrap()
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let meta = file.metadata().unwrap();
+            assert_eq!(meta.nlink(), 0);
+            assert_eq!(meta.mode() & 0o077, 0);
+            assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 0);
+        }
+        #[cfg(windows)]
+        {
+            let entry = fs::read_dir(parent.path())
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap();
+            assert!(File::open(entry.path()).is_err());
+        }
+        file.write_all(b"private").unwrap();
+        let mut other = file.try_clone().unwrap();
+        drop(file);
+        other.rewind().unwrap();
+        let mut contents = String::new();
+        other.read_to_string(&mut contents).unwrap();
+        assert_eq!(contents, "private");
+        drop(other);
+        assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn anonymous_denial_never_retries_with_a_name() {
+    let parent = scratch();
+    let error = id::rv_anonymous(
+        parent.path().to_owned(),
+        false,
+        |_| Err("denied".into()),
+        |_| panic!("unexpected fallback"),
+    );
+    assert_eq!(error.unwrap_err(), "denied");
+    let regular = parent.path().join("ordinary");
+    fs::write(&regular, b"keep").unwrap();
+    assert!(anonymous::anonymous_in(&regular).is_err());
+    assert_eq!(fs::read(&regular).unwrap(), b"keep");
+    assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn anonymous_fallback_never_unlinks_a_replacement() {
+    let parent = scratch();
+    let original = parent.path().join("original");
+    let result = id::rv_anonymous(
+        parent.path().to_owned(),
+        false,
+        |_| Ok(None),
+        |p| {
+            let entry = anonymous::staged(&p).unwrap();
+            fs::rename(&entry.p_name, &original).unwrap();
+            fs::write(&entry.p_name, b"keep").unwrap();
+            Ok(entry)
+        },
+    );
+    assert!(result.is_err());
+    assert_eq!(fs::metadata(&original).unwrap().len(), 0);
+    let names: Vec<_> = fs::read_dir(parent.path())
+        .unwrap()
+        .map(|p| p.unwrap().path())
+        .filter(|p| p != &original)
+        .collect();
+    assert_eq!(names.len(), 1);
+    assert_eq!(fs::read(&names[0]).unwrap(), b"keep");
+}

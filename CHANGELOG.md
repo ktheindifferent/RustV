@@ -95,7 +95,7 @@
 
 - Native programs, embedded libraries, compiled web programs and the playground now use the same RustV code for [integer scaling and distances](docs/api/math.md#calculate-a-percentage-with-large-totals), [16-bit floating-point formats](docs/api/math.md#store-a-value-in-16-bits), angle conversion and floating-point classification and ordering.
 
-- [Staged file writes](docs/api/fs.md#fscreate_text), archives, new SQLite databases and Parquet output now check the original file identity before publication and cleanup. If another file takes its place, publication fails and leaves that replacement alone. Keep the staging directory stable during the final check and rename.
+- [Staged file writes](docs/api/fs.md#fscreate_text), archives, new SQLite databases and Parquet output now check the original file identity before publication and cleanup. If another file takes its place, publication fails and leaves that replacement alone. Keep the staging directory stable during the final check and rename. Desktop sessions, document extraction and Git LFS use private temporary handles with RustV cleanup. Rust hosts that import `tempfile` directly should declare it in Cargo.
 
 - [Regular expressions](docs/api/regex.md#use-captures-in-a-replacement) now share RustV literal escaping and capture syntax across text, byte buffers and streamed records. A stream parses the replacement once and resets the limit for each record.
 

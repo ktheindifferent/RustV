@@ -105,7 +105,7 @@ fn session_identity(cmd: &mut Command) -> io::Result<()> {
     use std::os::{fd::AsRawFd, unix::process::CommandExt};
     let uid = rustix::process::geteuid().as_raw();
     let gid = rustix::process::getegid().as_raw();
-    let mut passwd = tempfile::tempfile()?;
+    let mut passwd = rustv_temp::anonymous()?;
     writeln!(passwd, "desktop:x:{uid}:{gid}:SDK Desktop:/work:/bin/false")?;
     passwd.seek(SeekFrom::Start(0))?;
     cmd.arg("--ro-bind-data")

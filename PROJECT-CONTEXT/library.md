@@ -646,6 +646,13 @@ for the native bindings. The last handle attempts cleanup. A path copy
 does not hold a guard. Verification and removal are separate operations.
 Keep paths stable during final drop.
 
+`stdlib/temporary/anonymous.rs` opens a seekable scratch file for child
+processes. Linux tries `O_TMPFILE` with `O_EXCL`. Where that is unavailable,
+RustV verifies and unlinks a private file before handing out its handle.
+Windows denies other opens and arranges deletion on last close. A failed
+identity check must leave the name alone and return no writable handle.
+The package tests force a named fallback and test a cloned handle.
+
 `stdlib/temporary/tests.rs` covers collisions, error propagation and
 identity. Check raw Unix parent bytes in the exclusive-create callback.
 If fixture setup reports `EILSEQ`, use a Unicode parent for the disk

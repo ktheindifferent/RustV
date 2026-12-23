@@ -7,6 +7,8 @@ mod entropy;
 #[path = "../file_identity.rs"]
 mod file_identity;
 
+mod anonymous;
+pub use anonymous::anonymous;
 mod named;
 pub use named::{publish_new, NamedFile};
 

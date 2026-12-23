@@ -343,7 +343,7 @@ fn run(
                     return Err("remote differs from the authorized LFS credential origin".into());
                 }
                 use std::io::{Seek, Write};
-                let mut file = tempfile::tempfile().map_err(|e| e.to_string())?;
+                let mut file = rustv_temp::anonymous().map_err(|e| e.to_string())?;
                 file.write_all(pair.store_record()?.as_bytes())
                     .and_then(|()| file.rewind())
                     .map_err(|e| e.to_string())?;

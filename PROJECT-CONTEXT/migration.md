@@ -211,7 +211,14 @@ rename operation is unavailable. A collision or an unrelated failure
 ends publication. Leave the source guard active after linking.
 SQLite creation uses the same guard. Keep the host calls qualified and
 the random pair in a record so the [offline extension](architecture.md#sqlite-packages)
-can use the 0.0.2 compiler. Anonymous files still use `tempfile`.
+can use the 0.0.2 compiler.
+
+`anonymous` chooses an unnamed file or a guarded fallback for Linux
+desktop sessions, document extraction and Git LFS. The standard library
+has no direct `tempfile` dependency. Keep the archive while `native-tls`
+requires it on macOS. Check `python3 tools/stdlib_progress.py`
+and `cargo tree --manifest-path stdlib/Cargo.toml --offline --locked
+--config build/vendor.toml --workspace --target all -i tempfile`.
 
 Run `python3 tests/file_ops.py` after building all three stages and
 [check the package guards](library.md#temporary-files-and-directories).
