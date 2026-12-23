@@ -31,7 +31,7 @@ Return the fraction of the distance from start to end, limited to 0 through 1. R
 
 ### `tween.lerp`
 
-Interpolate linearly between two numbers. Zero returns the start and one returns the end. Values outside that interval extend the line, which lets an easing curve overshoot.
+Interpolate linearly between two numbers. Zero returns the start and one returns the end. Values outside that interval extend the line, which lets an easing curve overshoot. When both endpoints equal the same finite value, every finite amount returns that value.
 
 ### `tween.remap`
 

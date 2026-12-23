@@ -227,6 +227,12 @@ the shape test distinguish the 16,777,216-element limit from one row
 over it without materializing either shape. The attention test places
 a nonfinite product above the diagonal to check masking before evaluation.
 
+Run `python3 tools/contracts.py stdlib.tween --seed 4484465 --cases 65536`
+for constant lines, polynomial references, keyframe boundaries and motion.
+Replay input `0` includes the maximum finite extrapolation in either
+direction. At that scale even binary64 rounds `1 - t` to `-t`, so
+`core/tween.rv` returns the common finite endpoint directly.
+
 For gradients and model files, run
 `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors --seed 49204 --cases 1024`.
 The clipping reference uses a 3-4-5 triangle. Compute rounding inputs from

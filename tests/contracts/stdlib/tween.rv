@@ -40,3 +40,87 @@ fn test_tween_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_tween_constant_lines() -> result<unit> {
+    let big = math.from_bits(0x7f7fffff);
+    let tiny = math.from_bits(1);
+    trials(|n| {
+        let v = math.from_bits((n % 0x7f800000) | (draw(n,0) & 0x80000000));
+        let t = math.from_bits(draw(n,1) % 0x7f800000);
+        for phase in [t,-t,big,-big,tiny,-tiny] {
+            test.equal(tw.lerp(7.0,7.0,phase),7.0);
+            test.equal(tw.lerp(v,v,phase),v);
+            test.equal(tw.keyframes([v],phase),some(v));
+            test.equal(tw.cubic(v,v,v,v,phase),v);
+            test.expect(tw.repeat(phase) >= 0.0 && tw.repeat(phase) < 1.0,"fraction outside [0,1)");
+            test.expect(tw.ping_pong(phase) >= 0.0 && tw.ping_pong(phase) <= 1.0,"invalid reflection");
+        }
+        for bits in [0x7f800000,0xff800000,0x7fc00000 | (n & 65535)] {
+            test.equal(tw.keyframes([v,big],math.from_bits(bits)),none::<f32>());
+        }
+        test.equal(tw.progress(v,v,v),1.0);
+        test.equal(tw.progress(big,-big,0.0),0.5);
+        test.equal(tw.remap(0.0,big,-big,-big,big),0.0);
+        ok(())
+    })
+}
+
+fn test_tween_polynomials() -> result<unit> {
+    trials(|n| {
+        let u = math.from_int(n & 65535) / 65535.0;
+        let t = math.widen(u);
+        let s = 1f64 - t;
+        let q = 11f64 * t;
+        // Between impacts the shortfall is proportional to the product
+        // of the distances from the two contact times.
+        let bounce = if q < 4f64 { q*q/16f64 }
+            else if q < 8f64 { 1f64 - (q-4f64)*(8f64-q)/16f64 }
+            else if q < 10f64 { 1f64 - (q-8f64)*(10f64-q)/16f64 }
+            else { 1f64 - (q-10f64)*(11f64-q)/16f64 };
+        test.close(tw.bounce_out(u),math.narrow(bounce),0.000001);
+        test.close(tw.back_out(u),math.narrow(t*(4.5f64 - 6f64*t + 2.5f64*t*t)),0.000001);
+        test.close(tw.smooth(u),math.narrow(3f64*s*t*t + t*t*t),0.000001);
+        test.close(tw.smoother(u),math.narrow(t*t*t*(10f64*s*s + 5f64*s*t + t*t)),0.000001);
+        test.close(tw.ease_in(u),math.narrow(t*t*t),0.000001);
+        test.close(tw.ease_out(u),math.narrow(1f64 - s*s*s),0.000001);
+
+        // Compare the Bézier sample to its Bernstein polynomial.
+        let p = [for i in 0..4 { math.from_int(draw(n,i)%33) - 16.0 }];
+        let expected = s*s*s*math.widen(p[0]) + 3f64*s*s*t*math.widen(p[1]) +
+            3f64*s*t*t*math.widen(p[2]) + t*t*t*math.widen(p[3]);
+        let value = tw.cubic(p[0],p[1],p[2],p[3],u);
+        test.close(value,math.narrow(expected),0.000005);
+        test.equal(tw.cubic(p[0],p[1],p[2],p[3],-1.0),p[0]);
+        test.equal(tw.cubic(p[0],p[1],p[2],p[3],2.0),p[3]);
+        ok(())
+    })
+}
+
+fn test_tween_frames_and_steps() -> result<unit> {
+    trials(|n| {
+        let count = 1 << (n % 6);
+        let values = [for i in 0..(count+1) { math.from_int(draw(n,i) % 255) - 127.0 }];
+        let at = draw(n,50) % count;
+        let a = values[at];
+        let b = values[at+1];
+        let width = math.from_int(count);
+        test.equal(tw.keyframes(values,math.from_int(at)/width),some(a));
+        test.equal(tw.keyframes(values,(math.from_int(at)+0.5)/width),some((a+b)*0.5));
+        test.equal(tw.keyframes(values,math.from_int(at+1)/width),some(b));
+
+        let periods = draw(n,51) % 10;
+        test.equal(tw.follow(a,b,2.0,math.from_int(periods)*2.0),
+            b+(a-b)/math.from_int(1 << periods));
+        let distance = math.abs(b-a);
+        let step = math.from_int(draw(n,52)%257);
+        let want = if step >= distance { b } else if a < b { a + step } else { a - step };
+        test.equal(tw.approach(a,b,step),want);
+        test.equal(tw.approach(a,b,-step),a);
+        let turn = 2.0*math.pi();
+        let start = math.from_int(at)/width;
+        let delta = math.from_int(draw(n,53)%25)*0.25 - 3.0;
+        let wraps = math.from_int(draw(n,54)%7) - 3.0;
+        test.close(tw.angle(start,start+delta+wraps*turn,0.5),start+delta*0.5,0.00001);
+        ok(())
+    })
+}
