@@ -167,7 +167,8 @@ def generate_graphics(generated, translate):
     raster = ("raster", "raster_resize", "raster_format", "raster_qoi",
               "raster_png", "raster_png_write", "raster_farbfeld", "raster_tga",
               "raster_pnm", "raster_dds", "raster_hdr", "raster_ico",
-              "inflate", "deflate")
+              "raster_gif", "raster_palette", "raster_gif_write", "inflate",
+              "deflate")
     translate("raster", [ROOT / "core" / (name + ".rv") for name in raster], "emit-sync", "--inline")
     qr = ("qr", "qr_data", "qr_ecc", "qr_grid", "qr_repair", "qr_decode",
           "qr_threshold", "qr_finder", "qr_groups", "qr_project", "qr_scan")

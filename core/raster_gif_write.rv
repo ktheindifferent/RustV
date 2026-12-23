@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Write one GIF89a frame. The LZW table is reset when all 12-bit codes
+// have been assigned. Leave one length byte before each 255 data bytes.
+use native;
+
+fn _gif_start(native.Buffer out, native.View table, _Palette info, int w, int h, int bits) -> int {
+    native.copy(out, 0, b"GIF89a", 0, 6);
+    _little16(out, 6, w);
+    _little16(out, 8, h);
+    native.put_u8(out, 10, 240 + bits - 1);
+    let end = 13 + 3 * (1 << bits);
+    native.fill_u8(out, 11, end - 11, 0);
+    for i in 0..info.colors {
+        let rgb = native.u32(table, 4 * i);
+        native.put_u8(out, 13 + 3 * i, rgb >> 24);
+        native.put_u8(out, 14 + 3 * i, rgb >> 16);
+        native.put_u8(out, 15 + 3 * i, rgb >> 8);
+    }
+    let mut pos = end;
+    if info.transparent {
+        native.copy(out, pos, hex"21f9040100000000", 0, 8);
+        native.put_u8(out, pos + 6, info.colors);
+        pos += 8;
+    }
+    native.copy(out, pos, hex"2c00000000", 0, 5);
+    _little16(out, pos + 5, w);
+    _little16(out, pos + 7, h);
+    native.put_u8(out, pos + 9, 0);
+    native.put_u8(out, pos + 10, _max(2, bits));
+    pos + 11
+}
+
+fn _gif_put(native.Buffer out, int start, int pos, int value, int width) -> int {
+    let index = pos / 8;
+    let shift = pos & 7;
+    let at = start + 1 + index + index / 255;
+    let old = if shift == 0 { 0 } else { native.u8(native.view(out), at) };
+    let bits = old | (value << shift);
+    native.put_u8(out, at, bits);
+    if shift + width > 8 {
+        native.put_u8(out, start + 2 + index + (index + 1) / 255, bits >> 8);
+    }
+    if shift + width > 16 {
+        native.put_u8(out, start + 3 + index + (index + 2) / 255, bits >> 16);
+    }
+    pos + width
+}
+
+fn _gif_lookup(native.View table, int key) -> int {
+    let mut slot = ((key * 2654435761) >> 19) & 8191;
+    loop {
+        let word = native.u32(table, slot * 4);
+        if word == 0 || word >> 12 == key { return slot * 4; }
+        slot = (slot + 1) & 8191;
+    }
+}
+
+fn _gif_write_codes(native.View data, native.Buffer out, native.View colors, _Palette info,
+                    native.Buffer work, int start, int minimum) -> int {
+    native.fill_u8(work, 0, 32768, 0);
+    let table = native.view(work);
+    let clear = 1 << minimum;
+    let mut width = minimum + 1;
+    let mut next = clear + 2;
+    let mut pos = _gif_put(out, start, 0, clear, width);
+    let mut sequence = _gif_index(colors, info, _word(native.u32(data, 0)));
+    for i in 1..(native.length(data) / 4) {
+        let value = _gif_index(colors, info, _word(native.u32(data, 4 * i)));
+        let key = (sequence << 8) | value;
+        let at = _gif_lookup(table, key);
+        let found = native.u32(table, at);
+        if found != 0 {
+            sequence = found & 4095;
+        } else {
+            pos = _gif_put(out, start, pos, sequence, width);
+            // The decoder builds each entry when it sees the next code.
+            if next == 1 << width && width < 12 { width += 1; }
+            if next < 4096 {
+                native.put_u32(work, at, (key << 12) | next);
+                next += 1;
+            } else {
+                pos = _gif_put(out, start, pos, clear, width);
+                native.fill_u8(work, 0, 32768, 0);
+                width = minimum + 1;
+                next = clear + 2;
+            }
+            sequence = value;
+        }
+    }
+    pos = _gif_put(out, start, pos, sequence, width);
+    if next == 1 << width && width < 12 { width += 1; }
+    pos = _gif_put(out, start, pos, clear + 1, width);
+    let mut left = (pos + 7) / 8;
+    let mut at = start;
+    while left > 0 {
+        let n = _min(left, 255);
+        native.put_u8(out, at, n);
+        at += n + 1;
+        left -= n;
+    }
+    native.put_u8(out, at, 0);
+    native.put_u8(out, at + 1, 59);
+    at + 2
+}
+
+fn _write_gif(image source) -> result<bytes> {
+    let (w, h) = shape(source)?;
+    let size = if w * h > 256 { 1117184 } else { 3072 };
+    // A 12-bit code per pixel, occasional clears and the palette and
+    // sub-block headers all fit in two bytes per pixel plus 1024 bytes.
+    encode_pixels(source, 1024 + 2 * w * h, |data, out| {
+        storage(size, |palette| {
+            let info = _gif_palette(data, palette);
+            let colors = info.colors + (if info.transparent { 1 } else { 0 });
+            let mut bits = 1;
+            while (1 << bits) < colors { bits += 1; }
+            let minimum = _max(2, bits);
+            let table = native.view(palette);
+            let at = _gif_start(out, table, info, w, h, bits);
+            storage(32768, |work| {
+                ok(_gif_write_codes(data, out, table, info, work, at, minimum))
+            })
+        })
+    })
+}

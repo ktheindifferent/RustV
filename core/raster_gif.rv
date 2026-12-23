@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// GIF87a and GIF89a. The raster API returns the first displayed image.
+// Preserve the logical screen and leave pixels outside the frame clear.
+use native;
+
+copy struct _Gif(int w, int h, int x, int y, int width, int height, bool interlaced,
+                 int palette, int colors, int transparent, int bits, int start);
+
+fn _gif_skip(native.View data, mut int pos) -> result<int> {
+    while pos < native.length(data) {
+        let n = native.u8(data, pos);
+        pos += 1;
+        if n == 0 { return ok(pos); }
+        pos += n;
+    }
+    err("truncated GIF sub-blocks")
+}
+
+fn _gif_layout(native.View data) -> result<_Gif> {
+    if native.length(data) < 13 || (!_prefix(data, b"GIF87a") && !_prefix(data, b"GIF89a")) {
+        return err("invalid GIF header");
+    }
+    let w = _read16(data, 6);
+    let h = _read16(data, 8);
+    dimensions(w, h)?;
+    let flags = native.u8(data, 10);
+    let global = if flags >= 128 { 2 << (flags & 7) } else { 0 };
+    let mut transparent = 256;
+    let mut pos = 13 + 3 * global;
+    while pos < native.length(data) && native.u8(data, pos) == 33 {
+        let label = native.u8(data, pos + 1);
+        if label == 249 {
+            if pos + 8 > native.length(data) || native.u8(data, pos + 2) != 4 ||
+               native.u8(data, pos + 7) != 0 { return err("invalid GIF control block"); }
+            transparent = if (native.u8(data, pos + 3) & 1) != 0 { native.u8(data, pos + 6) } else { 256 };
+            pos += 8;
+        } else {
+            if label == 1 { transparent = 256; }
+            pos = _gif_skip(data, pos + 2)?;
+        }
+    }
+    if pos + 10 > native.length(data) || native.u8(data, pos) != 44 {
+        return err("missing GIF image");
+    }
+    let x = _read16(data, pos + 1);
+    let y = _read16(data, pos + 3);
+    let width = _read16(data, pos + 5);
+    let height = _read16(data, pos + 7);
+    if width == 0 || height == 0 || x + width > w || y + height > h {
+        return err("invalid GIF frame size");
+    }
+    let frame = native.u8(data, pos + 9);
+    pos += 10;
+    let palette = if frame >= 128 { pos } else { 13 };
+    let colors = if frame >= 128 { 2 << (frame & 7) } else { global };
+    if frame >= 128 { pos += colors * 3; }
+    let bits = native.u8(data, pos);
+    if bits < 2 || bits > 8 || colors == 0 { return err("invalid GIF palette or code width"); }
+    let after = _gif_skip(data, pos + 1)?;
+    if after == pos + 2 || after >= native.length(data) { return err("missing GIF data or trailer"); }
+    ok(_Gif(w, h, x, y, width, height, (frame & 64) != 0, palette, colors,
+            transparent, bits, pos + 1))
+}
+
+fn _gif_row(mut int line, int height) -> int {
+    let a = (height + 7) / 8;
+    if line < a { return line * 8; }
+    line -= a;
+    let b = (height + 3) / 8;
+    if line < b { return line * 8 + 4; }
+    line -= b;
+    let c = (height + 1) / 4;
+    if line < c { return line * 4 + 2; }
+    (line - c) * 2 + 1
+}
+
+fn _gif_sample(native.View data, native.Buffer out, _Gif t, int at, int color) -> bool {
+    if color == t.transparent { return true; }
+    if color >= t.colors { return false; }
+    let line = at / t.width;
+    let row = if t.interlaced { _gif_row(line, t.height) } else { line };
+    let dst = 4 * ((row + t.y) * t.w + t.x + at % t.width);
+    native.copy(out, dst, data, t.palette + 3 * color, 3);
+    native.put_u8(out, dst + 3, 255)
+}
+
+// The dictionary holds 4096 prefixes and suffixes. Resolve each code
+// backwards onto a 4096-byte stack and draw it in forward order. Codes
+// can cross sub-block boundaries even partway through a byte pair.
+fn _gif_codes(native.View data, native.Buffer out, native.Buffer work, _Gif t) -> result<int> {
+    let clear = 1 << t.bits;
+    let total = t.width * t.height;
+    let table = native.view(work);
+    let mut pos = t.start;
+    let mut left = 0;
+    let mut word = 0;
+    let mut available = 0;
+    let mut bits = t.bits + 1;
+    let mut next = clear + 2;
+    let mut previous = 4096;
+    let mut drawn = 0;
+    loop {
+        while available < bits {
+            if left == 0 {
+                left = native.u8(data, pos);
+                if left == 0 { return err("missing GIF end code"); }
+                pos += 1;
+            }
+            word = word | (native.u8(data, pos) << available);
+            available += 8;
+            pos += 1;
+            left -= 1;
+        }
+        let code = word & ((1 << bits) - 1);
+        word = word >> bits;
+        available -= bits;
+        if code == clear {
+            next = clear + 2;
+            bits = t.bits + 1;
+            previous = 4096;
+            continue;
+        }
+        if code == clear + 1 {
+            if drawn != total { return err("incomplete GIF image"); }
+            return ok(drawn);
+        }
+        if code > next || (code == next && previous == 4096) { return err("invalid GIF code"); }
+        // The first reference to the next dictionary entry expands to
+        // the previous string followed by its own first byte.
+        let special = code == next;
+        let mut node = if special { previous } else { code };
+        let mut count = 0;
+        while node >= clear {
+            if node < clear + 2 || node >= next || count >= 4095 {
+                return err("invalid GIF prefix");
+            }
+            native.put_u8(work, 12288 + count, native.u8(table, 8192 + node));
+            count += 1;
+            node = native.u16(table, 2 * node);
+        }
+        let size = count + (if special { 2 } else { 1 });
+        if size > total - drawn { return err("GIF code exceeds frame"); }
+        native.put_u8(work, 12288 + count, node);
+        for i in 0..size {
+            let color = if i > count { node } else { native.u8(table, 12288 + count - i) };
+            if !_gif_sample(data, out, t, drawn, color) { return err("GIF palette index out of range"); }
+            drawn += 1;
+        }
+        if previous != 4096 && next < 4096 {
+            native.put_u16(work, 2 * next, previous);
+            native.put_u8(work, 8192 + next, node);
+            next += 1;
+            if next == 1 << bits && bits < 12 { bits += 1; }
+        }
+        previous = code;
+    }
+}
+
+fn _read_gif(native.View data) -> result<image> {
+    let info = _gif_layout(data)?;
+    canvas(info.w, info.h, |out| {
+        native.fill_u8(out, 0, 4 * info.w * info.h, 0);
+        storage(16384, |work| { _gif_codes(data, out, work, info) })?;
+        ok(())
+    })
+}

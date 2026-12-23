@@ -1002,6 +1002,8 @@ The native, compiled web and playground paths share `core/raster.rv`. Borrow RGB
 
 `core/raster_ico.rv` handles Windows icons. Validate directory spans and dimensions. Restore the BMP header and height on a copy before applying the one-bit mask. PNG entries reuse the ordinary reader and writer. Run `python3 tools/contracts.py stdlib.raster_ico`.
 
+`core/raster_gif.rv` handles GIF. Honor interlacing and codes split across sub-blocks. The writer uses exact colors when they fit. Weighted median cuts use 5-bit bins and full-precision sums. Reset the 12-bit dictionary when full. Run `python3 tools/contracts.py stdlib.raster_gif`.
+
 ## Cryptography
 
 `stdlib/modules/crypto.rs` calls the AWS-LC provider already used by native TLS. `crypto.seal` asks the provider to generate the nonce. The ciphertext with its appended tag works with `crypto.open` and the existing `encoding.open_aes256_gcm` spelling. `python3 tests/crypto.py` runs fixed independent test inputs on each compiler stage and optionally checks fresh output with the Python `cryptography` package. Keep secrets out of examples, logs and fixtures.
