@@ -31,7 +31,11 @@ CASE = re.compile(r"^fn (test_\w+)\(\)", re.M)
 DECLARATION = re.compile(r"^(?:(?:pub|export) )?fn (\w+)\b", re.M)
 # Extra suites name their target explicitly. Incidental imports, including
 # utilities used to construct test inputs, do not count toward that target.
-EXTRA_MODULE_SUITES = {"stdlib.json_limits": "json", "stdlib.storage_session": "storage"}
+EXTRA_MODULE_SUITES = {
+    "stdlib.json_limits": "json",
+    "stdlib.stats_series": "stats",
+    "stdlib.storage_session": "storage",
+}
 # On-disk saves and temporary preview sessions exercise the same public
 # module in separate programs. Preview settings are process-wide.
 STORAGE_SUITES = {"stdlib.storage", "stdlib.storage_session"}

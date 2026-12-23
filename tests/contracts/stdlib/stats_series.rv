@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+use std stats as s;
+use std test;
+
+// Two adjacent, finite, positive bit patterns have a midpoint exactly
+// halfway between them. Choose the even significand without evaluating
+// either an average or a floating-point sum.
+fn median_pair(int raw, bool negative, int pairs, int seed) -> result<unit> {
+    let sign = if negative { 1 << 63 } else { 0 };
+    let low = math.from_bits64(raw | sign);
+    let high = math.from_bits64((raw + 1) | sign);
+    let even = (raw + (raw & 1)) | sign;
+    let top = math.from_bits64(0x7fefffffffffffff);
+    let mut sample = [low, high];
+    for i in 0..pairs {
+        push(sample, -top);
+        push(sample, top);
+    }
+    for i in 1..list_len(sample) { list_swap(sample, i, draw(seed, i) % (i + 1)); }
+    let original = [for v in sample { math.bits64(v) }];
+    test.equal(math.bits64(s.median(sample)?), even);
+    test.equal([for v in sample { math.bits64(v) }], original);
+    push(sample, low);
+    test.equal(math.bits64(s.median(sample)?), raw | sign);
+    ok(())
+}
+
+fn test_stats_adjacent_medians() -> result<unit> {
+    trials(|n| {
+        let pairs = [0,14,15,16,17,31,32,64][n % 8];
+        let maximum = 0x7fefffffffffffff;
+        let raw = draw(n, 3) % maximum;
+        let tiny = n & 0x000fffffffffffff;
+        for bits in [raw, tiny, maximum - 1 - tiny] {
+            median_pair(bits, false, pairs, n)?;
+            median_pair(bits, true, pairs, n)?;
+        }
+        ok(())
+    })
+}
+
+fn test_stats_population_count_limit() -> result<unit> {
+    trials(|n| {
+        let x = math.real(draw(n, 0) % 1024) - 512f64;
+        let mut a = s.series();
+        let mut b = s.series();
+        let mut power = s.add(s.series(), x)?;
+        // Each power of two goes to one of the two partial series. Their
+        // sum reaches exactly MAX_INT with just 64 additions by doubling.
+        for i in 0..64 {
+            if n & (1 << i) != 0 { a = s.combine(a, power)?; }
+            else { b = s.combine(b, power)?; }
+            if i != 63 { power = s.combine(power, power)?; }
+        }
+        for (part, count) in [(a,n), (b,MAX_INT - n)] {
+            match s.summary(part) {
+                none() { test.equal(count, 0); }
+                some(row) { test.equal(row.count, count); }
+            }
+        }
+        let all = s.combine(a,b)?;
+        let err(add) = s.add(all,x) else { return err("population wrapped"); };
+        let err(merge) = s.combine(all,power) else { return err("combined count wrapped"); };
+        test.equal(add, "too many observations");
+        test.equal(merge, add);
+        let row = option_ok_or(s.summary(all), "missing maximum population")?;
+        test.equal(row.count, MAX_INT);
+        test.equal(row.minimum, x);
+        test.equal(row.maximum, x);
+        test.equal(row.mean, x);
+        test.equal(row.variance, 0f64);
+        test.equal(row.stddev, 0f64);
+        ok(())
+    })
+}
+
+fn test_stats_translated_windows() -> result<unit> {
+    // At 2^52 every offset is exact, but the mean may be between adjacent
+    // f64 values. Compute the variance from small integer offsets alone.
+    trials(|n| {
+        let base = 4503599627370496f64;
+        let count = 1 + n % 36;
+        let width = 1 + draw(n, 1) % count;
+        let offsets = [for i in 0..count { draw(n, i + 2) % 128 }];
+        let values = [for v in offsets { base + math.real(v) }];
+        let rows = s.moving_summary(values, width)?;
+        let variances = s.moving_variance(values, width)?;
+        let deviations = s.moving_stddev(values, width)?;
+        for length in [list_len(rows), list_len(variances), list_len(deviations)] {
+            test.equal(length, count - width + 1);
+        }
+        for i, row in rows {
+            let mut total = 0;
+            let mut squares = 0;
+            let mut least = 128;
+            let mut greatest = 0;
+            for offset in offsets[i..i+width] {
+                total += offset;
+                squares += offset * offset;
+                if offset < least { least = offset; }
+                if offset > greatest { greatest = offset; }
+            }
+            let variance = math.real(width * squares - total * total) / math.real(width * width);
+            test.equal(row.count, width);
+            test.equal(row.minimum, base + math.real(least));
+            test.equal(row.maximum, base + math.real(greatest));
+            test.equal(row.mean, base + math.real(total) / math.real(width));
+            test.close64(row.variance, variance, 1e-9f64);
+            test.expect(row.stddev >= 0f64, "negative standard deviation");
+            test.close64(row.stddev * row.stddev, variance, 1e-9f64);
+            test.equal(variances[i], row.variance);
+            test.equal(deviations[i], row.stddev);
+        }
+        ok(())
+    })
+}
+
+fn test_stats_invalid_observations() -> result<unit> {
+    trials(|n| {
+        let count = 1 + n % 65;
+        let position = draw(n, 0) % count;
+        let original = [for i in 0..count { math.real(i) }];
+        let stable = s.add(s.series(), 3f64)?;
+        test.expect(is_err(s.moving_summary(original,0)) && is_err(s.moving_variance(original,0)) &&
+            is_err(s.moving_stddev(original,0)), "zero width");
+        test.equal(list_len(s.moving_summary(original,MAX_INT)?), 0);
+        test.equal(s.moving_variance(original,count+1)?, []);
+        test.equal(s.moving_stddev(original,MAX_INT)?, []);
+        let nan = math.from_bits64(n | 0x7ff8000000000000);
+        let infinity = math.from_bits64(0x7ff0000000000000);
+        for bad in [nan, infinity, -infinity] {
+            let mut values = original;
+            values[position] = bad;
+            test.expect(is_err(s.add(stable,bad)) && is_err(s.summarize(values)) &&
+                is_err(s.median(values)), "non-finite value");
+            for width in [1, 1 + n % count, count, MAX_INT] {
+                test.expect(is_err(s.moving_summary(values,width)) && is_err(s.moving_variance(values,width)) &&
+                    is_err(s.moving_stddev(values,width)), "non-finite value in window input");
+            }
+            test.equal(original[position], math.real(position));
+            test.equal(option_ok_or(s.summary(stable), "lost series")?.mean, 3f64);
+        }
+        ok(())
+    })
+}

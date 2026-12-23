@@ -273,6 +273,15 @@ python3 tools/contracts.py stdlib.disk stdlib.fat stdlib.fat_info stdlib.initrd 
 python3 tools/contracts.py stdlib.arduino --seed 35781 --cases 256
 ```
 
+The [statistics tests](../tests/contracts/stdlib/stats_series.rv) choose
+the even significand for the median of two adjacent floating-point values.
+They include subnormal numbers, values near overflow and samples on both
+sides of the 32-element selection threshold. A separate check doubles
+a constant series to reach the largest population count. The next addition
+or merge must return an error and preserve the series. Moving windows use
+integer offsets from 2⁵² to check variance independently of the rounded mean.
+Run `python3 tools/contracts.py stdlib.stats stdlib.stats_series --stage 2 --seed 2729161 --cases 1024`.
+
 The [autodiff tests](../tests/contracts/stdlib/autodiff.rv) compare
 derivatives with finite differences and exact dot-product gradients.
 They check clipping and restore Adam checkpoints from lossless files.
