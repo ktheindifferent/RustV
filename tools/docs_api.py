@@ -128,6 +128,7 @@ ADAPTER_SIGNATURES = {
     "csv.columns", "csv.decode", "csv.decode_with", "csv.encode", "csv.encode_with",
     "csv.write", "csv.write_many", "csv.write_record",
     "csv.headers", "csv.read", "csv.read_many", "csv.skip", "csv.read_record", "csv.lookup",
+    "csv.indexed", "csv.index_memory", "csv.index_count", "csv.seek",
 }
 
 # These RustV records replace read-only host results. Keep their fields
@@ -179,6 +180,7 @@ def rustv_sources():
     yield "csv", ROOT / "core/csv_columns.rv"
     yield "csv", ROOT / "core/csv_output.rv"
     yield "csv", ROOT / "core/csv_cursor.rv"
+    yield "csv", ROOT / "core/csv_index.rv"
     for part in ("grapheme", "words", "sentences", "views", "width", "columns", "normalize"):
         yield "unicode", ROOT / f"core/unicode_{part}.rv"
     yield "color", ROOT / "core/color_spaces.rv"

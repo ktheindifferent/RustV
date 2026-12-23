@@ -3,7 +3,7 @@
 // record, including a header when present. A final word holds their count.
 type Word = array<u8, 8>;
 
-fn encode(int value) -> Word {
+fn _encode(int value) -> Word {
     let mut word = array[0u8; 8];
     for i in 0..8 {
         word[7 - i] = option_unwrap_or(to_u8((value >> (8 * i)) & 255), 0u8);
@@ -11,7 +11,7 @@ fn encode(int value) -> Word {
     word
 }
 
-fn decode(Word word) -> int {
+fn _decode(Word word) -> int {
     let mut value = 0;
     for byte in word {
         value = (value << 8) | option_unwrap_or(to_int(byte), 0);
@@ -21,26 +21,26 @@ fn decode(Word word) -> int {
 
 // The host owns the record reader and output device. Stream offsets
 // immediately so indexing a file does not retain every row in memory.
-fn create(option<int> header, fn() -> result<option<int>> advance,
-          fn(Word) -> result<unit> write) -> result<unit> {
+fn _create(option<int> header, mut fn() -> result<option<int>> advance,
+           mut fn(Word) -> result<unit> write) -> result<unit> {
     let mut count = 0;
     if let some(offset) = header {
-        write(encode(offset))?;
+        write(_encode(offset))?;
         count += 1;
     }
     loop {
         let some(offset) = advance()? else { break; };
-        write(encode(offset))?;
+        write(_encode(offset))?;
         count += 1;
     }
-    write(encode(count))
+    write(_encode(count))
 }
 
 // Store a duration from the Unix epoch as (before, seconds, nanoseconds).
 // Keep the seconds separate to preserve subsecond precision on long spans.
 type Modified = (bool, int, int);
 
-fn check_age(Modified data, Modified index) -> result<unit> {
+fn _check_age(Modified data, Modified index) -> result<unit> {
     let (before, seconds, nanos) = data;
     let (index_before, index_seconds, index_nanos) = index;
     let stale = if before != index_before { !before }
@@ -52,34 +52,65 @@ fn check_age(Modified data, Modified index) -> result<unit> {
     ok(())
 }
 
-copy struct Index(int count, bool header);
-copy struct Entry(int record, int offset);
+struct _Index(int count, bool header, option<list<int>> positions);
+copy struct _Entry(int record, int offset);
 
-fn open(Word trailer, int length, int size, bool header) -> result<Index> {
-    let count = decode(trailer);
-    // Never multiply or add to an untrusted trailer to check its length.
-    if length < 8 || length % 8 != 0 || length / 8 - 1 != count || count > size {
-        return err("invalid CSV index length");
-    }
-    ok(Index(count, header))
+fn _verify(_Index index, int size) -> result<_Index> {
+    if index.count > size { return err("invalid CSV index length"); }
+    ok(index)
 }
 
-fn rows(Index index) -> int {
+// A file index retains just its count. Fetch the trailer only after
+// comparing timestamps so a stale, truncated file reports staleness.
+fn indexed(Modified data, Modified index, int length, int size, bool header,
+           mut fn() -> result<Word> trailer) -> result<_Index> {
+    _check_age(data, index)?;
+    let count = _decode(trailer()?);
+    // Never multiply or add to an untrusted trailer to check its length.
+    if length < 8 || length % 8 != 0 || length / 8 - 1 != count {
+        return err("invalid CSV index length");
+    }
+    _verify(_Index(count, header, none()), size)
+}
+
+// Memory indexes keep offsets as words. Only the persistent format
+// needs byte-order conversion and a trailer.
+fn index_memory(bool headers, option<int> header,
+                mut fn() -> result<option<int>> advance) -> result<_Index> {
+    let mut positions = list<int>();
+    if let some(start) = header { push(positions, start); }
+    loop {
+        let some(offset) = advance()? else { break; };
+        push(positions, offset);
+    }
+    ok(_Index(list_len(positions), headers, some(positions)))
+}
+
+fn _rows(_Index index) -> int {
     if index.header && index.count != 0 { return index.count - 1; }
     index.count
 }
 
-fn entry(Index index, int row) -> result<Entry> {
-    let count = rows(index);
+fn index_count(option<_Index> index) -> option<int> {
+    let some(layout) = index else { return none(); };
+    some(_rows(layout))
+}
+
+fn seek(option<_Index> index, int row, mut fn(int) -> result<Word> fetch,
+        fn() -> result<int> size) -> result<_Entry> {
+    let some(layout) = index else { return err("CSV reader has no index"); };
+    let count = _rows(layout);
     if row >= count {
         return err("invalid record index " + int_text(row) + " (there are " + int_text(count) + " records)");
     }
-    let record = if index.header { row + 1 } else { row };
-    ok(Entry(record, record * 8))
-}
-
-fn position(Word word, int size) -> result<int> {
-    let offset = decode(word);
-    if offset >= size { return err("CSV index points outside the input file"); }
-    ok(offset)
+    let record = if layout.header { row + 1 } else { row };
+    let offset = if let some(positions) = layout.positions {
+        positions[record]
+    } else {
+        _decode(fetch(record * 8)?)
+    };
+    // Check the current size even for an in-memory index. The input
+    // file can be shortened after we built the table.
+    if offset >= size()? { return err("CSV index points outside the input file"); }
+    ok(_Entry(record, offset))
 }

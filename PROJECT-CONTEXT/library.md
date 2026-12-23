@@ -500,8 +500,12 @@ In-memory operations also build in `web/lib.rs`. The host in
 `csv_stream.rs` supplies byte blocks, file handles and locks.
 `core/csv_index.rv` writes big-endian offsets and a trailer count,
 validates the length before offset arithmetic and translates logical row
-numbers past the optional header. Check interoperability and invalid
-indexes with `python3 tests/csv_index.py`. A change of record type or a
+numbers past the optional header. `index_memory` keeps a shared list
+of offsets in native order, so seeks need no serialization. Both modes
+check the current data file size before jumping. The host retains the
+original open data file and supplies metadata and seeks. Exercise both
+header modes with `python3 tools/contracts.py stdlib.csv` and check
+interoperability and invalid indexes with `python3 tests/csv_index.py`. A change of record type or a
 raw write to a typed stream must retire every writer alias before a file
 can be committed.
 

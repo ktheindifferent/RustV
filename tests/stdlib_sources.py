@@ -99,6 +99,10 @@ def main():
     assert typed["csv.read_record"]["returns"] == "result<option<T>>"
     assert typed["csv.read_many"]["types"] == ["csv.Input", "int"]
     assert typed["csv.lookup"]["types"] == ["csv.Input", "list<int>"]
+    assert len(functions["csv"]["rustv"]) == 31 and not functions["csv"]["other"]
+    assert typed["csv.reader"]["types"] == ["option<path>", "csv.Dialect"]
+    assert typed["csv.index_count"]["returns"] == "result<option<int>>"
+    assert typed["csv.seek"]["types"] == ["csv.Input", "int"]
     assert functions["xml"]["rustv"] == ["xml.elements", "xml.next", "xml.open"]
     assert not {"xml.Item", "xml.Stream"} & {item["name"] for item in api}
     assert not functions["unicode"]["other"]

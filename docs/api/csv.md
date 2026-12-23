@@ -330,7 +330,7 @@ fn main() -> result<unit> {
 
 ### `csv.index_memory`
 
-Scan the file once and keep its record offsets in memory. The returned indexed input reuses the rewound file. File and record errors propagate.
+Scan the file once and keep byte offsets in memory. The reader reuses the rewound file without writing an index. A seek fails if the file has been shortened past the requested offset. File and record errors propagate.
 
 ### `csv.index_count`
 

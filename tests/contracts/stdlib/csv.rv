@@ -308,25 +308,28 @@ fn test_csv_generated_indexes() -> result<unit> {
     let temp = fs.temporary()?;
     let file = fs.join(temp.path,"records.csv");
     let index = fs.join(temp.path,"records.idx");
-    let format = csv.dialect();
     trials(|n| {
+        let mut format = csv.dialect();
+        format.headers = n & 8 == 0;
+        let header = if format.headers { "id,field\r\n" } else { "" };
         let count = 1 + n % 8;
         let rows = [for i in 0..count { [int_text(i), "row,\n\"" + sample_text(draw(n,i))] }];
         let encoded = text_join([for row in rows { csv.row(row) }], "\r\n");
-        fs.replace_text(file,"id,field\r\n" + encoded + "\r\n")?;
+        fs.replace_text(file,header + encoded + "\r\n")?;
         csv.create_index(file,index,format)?;
-        let reader = csv.indexed(file,index,format)?;
-        test.equal(csv.index_count(reader)?,some(count));
         let expected = [for row in rows { [encoding.bytes(row[0]), encoding.bytes(row[1])] }];
         let start = draw(n,11) % count;
-        test.equal(csv.lookup(reader,[start,start,0])?, [expected[start],expected[start],expected[0]]);
-        test.expect(is_err(csv.lookup(reader,[count])), "lookup at row count");
-        csv.seek(reader,0)?;
-        let skip = if n & 1 == 0 { start } else { n };
-        let skipped = if skip < count { skip } else { count };
-        test.equal(csv.skip(reader,skip)?,skipped);
-        test.equal(csv.read_many(reader,9)?,expected[skipped..]);
-        test.equal(csv.read(reader)?,none());
+        for reader in [csv.indexed(file,index,format)?,csv.index_memory(file,format)?] {
+            test.equal(csv.index_count(reader)?,some(count));
+            test.equal(csv.lookup(reader,[start,start,0])?, [expected[start],expected[start],expected[0]]);
+            test.expect(is_err(csv.lookup(reader,[count])), "lookup at row count");
+            csv.seek(reader,0)?;
+            let skip = if n & 1 == 0 { start } else { n };
+            let skipped = if skip < count { skip } else { count };
+            test.equal(csv.skip(reader,skip)?,skipped);
+            test.equal(csv.read_many(reader,9)?,expected[skipped..]);
+            test.equal(csv.read(reader)?,none());
+        }
         ok(())
     })
 }

@@ -6,7 +6,6 @@ use crate::csv_typed::{column_names, decode_record, schema, Record};
 use crate::io::Writer;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::any::TypeId;
-use std::cell::RefCell;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
@@ -45,7 +44,8 @@ impl<R: Read> Records<R> {
     }
 
     fn headers(&mut self) -> Result<Fields, String> {
-        let (next, result) = codec::rv_headers(self.cursor.clone(), || read_block(&mut self.source));
+        let (next, result) =
+            codec::rv_headers(self.cursor.clone(), || read_block(&mut self.source));
         self.cursor = next;
         result
     }
@@ -96,20 +96,17 @@ impl Seek for Source {
     }
 }
 
-trait Seekable: Read + Seek + Send {}
-impl<T: Read + Seek + Send> Seekable for T {}
-
 mod index_format {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/csv_index.rs"));
 }
 use index_format::rustv as offsets;
 
 struct Index {
-    source: Box<dyn Seekable>,
-    layout: offsets::rv_Index,
+    source: Option<File>,
+    layout: offsets::rv__Index,
 }
 
-fn read_word(file: &mut dyn Seekable, at: SeekFrom) -> Result<offsets::rv_Word, String> {
+fn read_word(file: &mut File, at: SeekFrom) -> Result<offsets::rv_Word, String> {
     let mut word = [0; 8];
     file.seek(at)
         .and_then(|_| file.read_exact(&mut word))
@@ -117,42 +114,25 @@ fn read_word(file: &mut dyn Seekable, at: SeekFrom) -> Result<offsets::rv_Word, 
     Ok(offsets::RvArray(word))
 }
 
-impl Index {
-    fn open(
-        mut source: impl Seekable + 'static,
-        length: u64,
-        size: u64,
-        headers: bool,
-    ) -> Result<Self, String> {
-        let trailer = read_word(&mut source, SeekFrom::End(-8))?;
-        let layout = offsets::rv_open(trailer, length, size, headers)?;
-        Ok(Self {
-            source: Box::new(source),
-            layout,
-        })
+impl Records<File> {
+    fn header_offset(&mut self) -> Result<Option<u64>, String> {
+        if self.has_headers() && !self.headers()?.as_slice().is_empty() {
+            Ok(Some(self.position().p_offset))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn next_offset(&mut self) -> Result<Option<u64>, String> {
+        Ok(self.next()?.map(|_| self.position().p_offset))
     }
 }
 
 fn create_index(reader: &mut Records<File>, out: &mut impl Write) -> Result<(), String> {
-    let header = if reader.has_headers() && !reader.headers()?.as_slice().is_empty() {
-        Some(reader.position().p_offset)
-    } else {
-        None
-    };
-    let input = RefCell::new(reader);
-    let output = RefCell::new(out);
-    offsets::rv_create(
-        header,
-        || {
-            let mut reader = input.borrow_mut();
-            Ok(reader.next()?.map(|_| reader.position().p_offset))
-        },
-        |word| {
-            output
-                .borrow_mut()
-                .write_all(&word.0)
-                .map_err(|e| e.to_string())
-        },
+    offsets::rv__create(
+        reader.header_offset()?,
+        || reader.next_offset(),
+        |word| out.write_all(&word.0).map_err(|e| e.to_string()),
     )
 }
 
@@ -163,26 +143,35 @@ struct Cursor {
 }
 
 impl Cursor {
+    fn layout(&self) -> Option<offsets::rv__Index> {
+        self.index.as_ref().map(|i| i.layout.clone())
+    }
+
     fn count(&self) -> Option<u64> {
-        self.index.as_ref().map(|i| offsets::rv_rows(i.layout))
+        offsets::rv_index_count(self.layout())
     }
 
     fn seek(&mut self, row: u64) -> Result<(), String> {
-        let index = self.index.as_mut().ok_or("CSV reader has no index")?;
-        let entry = offsets::rv_entry(index.layout, row)?;
-        let word = read_word(&mut *index.source, SeekFrom::Start(entry.p_offset))?;
-        let size = self
-            .reader
-            .source
-            .0
-            .as_ref()
-            .unwrap()
-            .metadata()
-            .map_err(|e| e.to_string())?
-            .len();
-        self.reader
-            .seek(offsets::rv_position(word, size)?, entry.p_record)?;
-        Ok(())
+        let layout = self.layout();
+        let mut source = self.index.as_mut().and_then(|i| i.source.as_mut());
+        let data = self.reader.source.0.as_ref();
+        let entry = offsets::rv_seek(
+            layout,
+            row,
+            |at| {
+                read_word(
+                    source.as_deref_mut().ok_or("CSV reader has no index")?,
+                    SeekFrom::Start(at),
+                )
+            },
+            || {
+                data.ok_or("Cannot use <stdin> with indexes")?
+                    .metadata()
+                    .map(|m| m.len())
+                    .map_err(|e| e.to_string())
+            },
+        )?;
+        self.reader.seek(entry.p_offset, entry.p_record)
     }
 }
 
@@ -190,6 +179,14 @@ impl Cursor {
 pub struct Input(Arc<Mutex<Cursor>>);
 
 impl Input {
+    fn new(reader: Records<Source>, index: Option<Index>) -> Self {
+        Self(Arc::new(Mutex::new(Cursor {
+            reader,
+            index,
+            checked: None,
+        })))
+    }
+
     fn with<T: Send + 'static>(
         self,
         f: impl FnOnce(&mut Cursor) -> Result<T, String> + Send + 'static,
@@ -211,25 +208,21 @@ fn modified(file: &std::fs::Metadata) -> Result<offsets::rv_Modified, String> {
 }
 
 fn open(
-    file: Option<PathBuf>,
+    file: PathBuf,
     dialect: Dialect,
     index: Option<PathBuf>,
     show_path: bool,
 ) -> Result<Input, String> {
-    let source = file
-        .map(|p| {
-            File::open(&p).map_err(|e| {
-                if show_path {
-                    format!("failed to open {}: {e}", p.display())
-                } else {
-                    e.to_string()
-                }
-            })
-        })
-        .transpose()?;
-    let reader = Records::new(Source(source), dialect)?;
+    let source = File::open(&file).map_err(|e| {
+        if show_path {
+            format!("failed to open {}: {e}", file.display())
+        } else {
+            e.to_string()
+        }
+    })?;
+    let reader = Records::new(Source(Some(source)), dialect)?;
     let index = if let Some(path) = index {
-        let file = File::open(path).map_err(|e| e.to_string())?;
+        let mut file = File::open(path).map_err(|e| e.to_string())?;
         let metadata = file.metadata().map_err(|e| e.to_string())?;
         let input = reader
             .source
@@ -237,25 +230,26 @@ fn open(
             .as_ref()
             .ok_or("Cannot use <stdin> with indexes")?;
         let data = input.metadata().map_err(|e| e.to_string())?;
-        offsets::rv_check_age(modified(&data)?, modified(&metadata)?)?;
-        Some(Index::open(
-            file,
+        let layout = offsets::rv_indexed(
+            modified(&data)?,
+            modified(&metadata)?,
             metadata.len(),
             data.len(),
             reader.has_headers(),
-        )?)
+            || read_word(&mut file, SeekFrom::End(-8)),
+        )?;
+        Some(Index {
+            source: Some(file),
+            layout,
+        })
     } else {
         None
     };
-    Ok(Input(Arc::new(Mutex::new(Cursor {
-        reader,
-        index,
-        checked: None,
-    }))))
+    Ok(Input::new(reader, index))
 }
 
 pub fn rv_reader(file: Option<PathBuf>, dialect: Dialect) -> TaskFuture<Result<Input, String>> {
-    Box::pin(worker(move || open(file, dialect, None, true)))
+    Box::pin(files::rv_reader(file, dialect))
 }
 
 pub fn rv_indexed(
@@ -263,7 +257,7 @@ pub fn rv_indexed(
     index: PathBuf,
     dialect: Dialect,
 ) -> TaskFuture<Result<Input, String>> {
-    Box::pin(worker(move || open(Some(file), dialect, Some(index), true)))
+    Box::pin(worker(move || open(file, dialect, Some(index), true)))
 }
 
 /// Build a temporary offset table only. The original file descriptor is
@@ -272,18 +266,21 @@ pub fn rv_index_memory(file: PathBuf, dialect: Dialect) -> TaskFuture<Result<Inp
     Box::pin(worker(move || {
         let source = File::open(file).map_err(|e| e.to_string())?;
         let mut reader = Records::new(source, dialect.clone())?;
-        let mut offsets = Vec::new();
-        create_index(&mut reader, &mut offsets)?;
+        let layout =
+            offsets::rv_index_memory(reader.has_headers(), reader.header_offset()?, || {
+                reader.next_offset()
+            })?;
         let mut source = reader.source;
         source.rewind().map_err(|e| e.to_string())?;
         let size = source.metadata().map_err(|e| e.to_string())?.len();
-        let length = offsets.len() as u64;
-        let index = Index::open(io::Cursor::new(offsets), length, size, dialect.p_headers)?;
-        Ok(Input(Arc::new(Mutex::new(Cursor {
-            reader: Records::new(Source(Some(source)), dialect)?,
-            index: Some(index),
-            checked: None,
-        }))))
+        let index = Index {
+            source: None,
+            layout: offsets::rv__verify(layout, size)?,
+        };
+        Ok(Input::new(
+            Records::new(Source(Some(source)), dialect)?,
+            Some(index),
+        ))
     }))
 }
 
@@ -548,8 +545,16 @@ mod host {
         .await
     }
 
-    pub(super) async fn rv_open_text(file: PathBuf, dialect: Dialect) -> Result<Input, String> {
-        worker(move || open(Some(file), dialect, None, false)).await
+    pub(super) async fn rv_open_file(
+        file: PathBuf,
+        dialect: Dialect,
+        show_path: bool,
+    ) -> Result<Input, String> {
+        worker(move || open(file, dialect, None, show_path)).await
+    }
+
+    pub(super) async fn rv_standard_input(dialect: Dialect) -> Result<Input, String> {
+        Ok(Input::new(Records::new(Source(None), dialect)?, None))
     }
 
     pub(super) async fn rv_next_fields(
