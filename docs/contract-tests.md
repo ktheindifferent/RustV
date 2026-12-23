@@ -705,6 +705,25 @@ their exact order, the first propagated error or final value and a single
 deferred cleanup before the result. Replay one input to skip the initial
 sweep. Inputs 0 through 767 reproduce every case in that sweep.
 
+## Check decimal input and output
+
+```sh
+python3 tools/contracts.py stdlib.text_decimal --stage 2 --seed 8735112 --cases 2048 --sdk-coverage
+```
+
+The [decimal tests](../tests/contracts/stdlib/text_decimal.rv) build exact
+reference digits with integer arithmetic. They cover short inputs,
+coefficients that exceed the parser's retained digits, signed underflow,
+overflow and trailing junk. A digit just beyond a binary midpoint checks
+that rounding uses the whole input. Compare the returned bits, including
+the sign of zero, at both single and double precision.
+
+For plain decimal output the tests try successively longer prefixes and
+check the nearest candidates against the two exact rounding boundaries.
+For fixed and scientific output they round the full digit string to the
+requested precision, checking ties, carries and output length. A request
+for more than 20 decimal places or a nonfinite input must return an error.
+
 ## Check ranges and formatted text
 
 ```sh

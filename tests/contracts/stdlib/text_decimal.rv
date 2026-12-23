@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as t;
+use std math;
+use std test;
+
+// Exact reference for 2^shift times or divided by 10^power. Factor out
+// powers of two, normalize the small ratio and divide one bit at a time.
+// The largest denominator or numerator before normalization is 5^23.
+// All generated results are normal and finite in their target format.
+fn decimal_power_bits(int shift, int power, bool divide, int width) -> int {
+    let mut fives = 1;
+    for _ in 0..power { fives *= 5; }
+    let mut numerator = if divide { 1 } else { fives };
+    let mut denominator = if divide { fives } else { 1 };
+    let bias = if width == 23 { 127 } else { 1023 };
+    let mut exponent = if divide { bias+shift-power } else { bias+shift+power };
+    while numerator < denominator { numerator *= 2; exponent -= 1; }
+    while numerator >= 2*denominator { denominator *= 2; exponent += 1; }
+    let mut remainder = numerator-denominator;
+    let mut bits = exponent;
+    for _ in 0..width {
+        bits *= 2;
+        remainder *= 2;
+        if remainder >= denominator {
+            remainder -= denominator;
+            bits += 1;
+        }
+    }
+    let twice = 2*remainder;
+    if twice > denominator || twice == denominator && bits%2 == 1 { bits += 1; }
+    bits
+}
+
+fn decimal_check(text digits, int width, int expected) -> result<unit> {
+    if width == 23 {
+        let some(value) = t.parse_f32(digits) else { return err("missing binary32"); };
+        test.equal(math.bits(value),expected);
+    } else {
+        let some(value) = t.parse_f64(digits) else { return err("missing binary64"); };
+        test.equal(math.bits64(value),expected);
+    }
+    ok(())
+}
+
+fn test_text_compact_powers() -> result<unit> {
+    trials(|n| {
+        let negative = n%2 == 1;
+        let sign = if negative { "-" } else { "+" };
+        let tail = t.repeat("0",draw(n,0)%48);
+        for width in [23,52] {
+            let small = width == 23;
+            let shifts = if small { [0,1,19,22,23,24,25,31] } else { [0,1,45,49,50,53,59,61,63] };
+            let powers = if small { [0,1,9,10,11,n%12] } else { [0,1,17,18,19,21,22,23,n%24] };
+            let shift = shifts[draw(n,1)%list_len(shifts)];
+            let power = powers[draw(n,2)%list_len(powers)];
+            let mask = if negative { 1 << (if small { 31 } else { 63 }) } else { 0 };
+            let word = int_text(1 << shift);
+            for divide in [true,false] {
+                let e = (if divide { "e-" } else { "E+" }) + int_text(power);
+                let bits = decimal_power_bits(shift,power,divide,width) | mask;
+                decimal_check(sign+word+e,width,bits)?;
+                decimal_check(sign+"000"+word+"."+tail+"0"+e,width,bits)?;
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_text_decimal_retained_digits() -> result<unit> {
+    trials(|n| {
+        let negative = n & 1 != 0;
+        let sign = if negative { "-" } else { "" };
+        let lengths = [0,1,10,11,12,18,19,20,64,779,780,781,1024];
+        let size = lengths[draw(n,1)%list_len(lengths)];
+        let zeros = t.repeat("0",size);
+        // In the binade starting at 2^63 one binary64 unit is 2048.
+        // These midpoints all have exactly 19 decimal digits. At 2^25
+        // the binary32 unit is four and the midpoints have eight digits.
+        for width in [23,52] {
+            let small = width == 23;
+            let base = if small { 1 << 25 } else { 1 << 63 };
+            let unit = if small { 4 } else { 2048 };
+            let steps = draw(n,2) % (if small { 1 << 22 } else { 1 << 48 });
+            let midpoint = base+steps*unit+unit/2;
+            let sign_bit = if small { 31 } else { 63 };
+            let initial = if small { 0x4c000000 } else { 0x43e0000000000000 };
+            let lower = (initial+steps) | (if negative { 1 << sign_bit } else { 0 });
+            let even = lower+steps%2;
+            let exact = sign+int_text(midpoint);
+            decimal_check(sign+int_text(midpoint-1),width,lower)?;
+            decimal_check(exact,width,even)?;
+            decimal_check(sign+int_text(midpoint+1),width,lower+1)?;
+            decimal_check(exact+zeros+"e-"+int_text(size),width,even)?;
+            decimal_check(exact+"."+zeros+"1",width,lower+1)?;
+        }
+        ok(())
+    })
+}
+
+fn test_text_decimal_extreme_exponents() -> result<unit> {
+    trials(|n| {
+        let negative = n%2 == 1;
+        let sign = if negative { "-" } else { "+" };
+        let single = if negative { 1 << 31 } else { 0 };
+        let double = if negative { 1 << 63 } else { 0 };
+        let places = 4 + draw(n,1)%80;
+        let huge = t.repeat("9",places);
+        let tiny = sign + int_text(1+n%100000) + "e-" + huge;
+        let zero = sign + "0.000E+" + huge;
+        let overflow = sign + "1e+" + huge;
+        for digits in [tiny,zero] {
+            decimal_check(digits,23,single)?;
+            decimal_check(digits,52,double)?;
+        }
+        // A large exponent can saturate the magnitude calculation but
+        // the parser still has to validate the rest of the field.
+        let suffixes = ["\0","e1",".0","−1","_0"," ","٣","!"];
+        let end = suffixes[draw(n,2)%list_len(suffixes)];
+        for invalid in [overflow,tiny+end,zero+end,sign,sign+".e1",sign+"NaN",
+                        sign+"iNf",sign+"InFiNiTy",sign+"N/A",sign+"Infinity!"] {
+            test.equal(t.parse_f32(invalid),none());
+            test.equal(t.parse_f64(invalid),none());
+        }
+        // Both a short mantissa and a coefficient longer than one
+        // machine word can overflow at the last accepted exponent.
+        let lead = int_text(4+n%6);
+        for digits in [lead,lead+"."+t.repeat("0",19+n%700)+"1"] {
+            test.equal(t.parse_f32(sign+digits+"e38"),none());
+            test.equal(t.parse_f64(sign+digits+"e308"),none());
+        }
+        decimal_check(sign+"7e-46",23,single)?;
+        decimal_check(sign+"8e-46",23,single+1)?;
+        // Keep all 19 significant digits at the subnormal boundary.
+        let low_tail = int_text(1+2*(n%5));
+        decimal_check(sign+"2"+t.repeat("0",17)+low_tail+"e-342",52,double)?;
+        decimal_check(sign+"3"+t.repeat("0",17)+low_tail+"e-342",52,double+1)?;
+        decimal_check(sign+"2e-324",52,double)?;
+        decimal_check(sign+"3e-324",52,double+1)?;
+        decimal_check(sign+"3.4028235e38",23,single+0x7f7fffff)?;
+        test.equal(t.parse_f32(sign+"3.4028236e38"),none());
+        decimal_check(sign+"1.7976931348623157e308",52,double+0x7fefffffffffffff)?;
+        test.equal(t.parse_f64(sign+"1.7976931348623159e308"),none());
+        ok(())
+    })
+}
+
+// Expand an exact dyadic fraction as decimal digits. A denominator of
+// 2^k becomes 10^k by multiplying the numerator by 5^k. The reference
+// works on groups of eight digits and uses no floating point operations.
+fn decimal_coefficient(mut int value, bool fractional, mut int power) -> text {
+    let base = 100000000;
+    let mut groups = [value%base];
+    value /= base;
+    while value != 0 {
+        push(groups,value%base);
+        value /= base;
+    }
+    let radix = if fractional { 5 } else { 2 };
+    while power != 0 {
+        let mut factor = 1;
+        while power != 0 && factor < 1000000000 {
+            factor *= radix;
+            power -= 1;
+        }
+        let mut carry = 0;
+        for i in 0..list_len(groups) {
+            let product = groups[i]*factor+carry;
+            groups[i] = product%base;
+            carry = product/base;
+        }
+        while carry != 0 {
+            push(groups,carry%base);
+            carry /= base;
+        }
+    }
+    let mut i = list_len(groups)-1;
+    let mut digits = int_text(groups[i]);
+    while i != 0 {
+        i -= 1;
+        let word = int_text(groups[i]);
+        digits += t.repeat("0",8-t.byte_len(word))+word;
+    }
+    digits
+}
+
+fn test_text_decimal_exponent_range() -> result<unit> {
+    trials(|n| {
+        let negative = n & 1 != 0;
+        let sign = if negative { "-" } else { "" };
+        for width in [23,52] {
+            let small = width == 23;
+            let bias = if small { 127 } else { 1023 };
+            let hidden = 1 << width;
+            let last = 2*bias;
+            let highest = n == MAX_INT || n == MAX_INT-1;
+            let field = if highest { last } else if n < 4 { n/2 } else { draw(n,width)%(last+1) };
+            let tail = if highest || n == 1 { hidden-1 } else if n == 0 { 0 }
+                else { draw(n,width+1)%hidden };
+            let mantissa = if field == 0 { tail } else { hidden+tail };
+            let exponent = if field == 0 { 1 } else { field };
+            let mask = if negative { 1 << (if small { 31 } else { 63 }) } else { 0 };
+            let lower = mask | (field << width) | tail;
+            let midpoint = n%3 == 0 || highest;
+            let units = 2*mantissa + if midpoint { 1 } else { 0 };
+            let point = bias+width+1;
+            let fractional = point > exponent;
+            let power = if fractional { point-exponent } else { exponent-point };
+            let digits = decimal_coefficient(units,fractional,power);
+            let places = if fractional { power } else { 0 };
+            let scale = "e-" + int_text(places);
+            if midpoint {
+                // One more digit above the exact halfway value must
+                // round up, including at the first subnormal and overflow.
+                let exact = sign+digits+scale;
+                let above = sign+digits+".1"+scale;
+                if field == last && tail == hidden-1 {
+                    for value in [exact,above] {
+                        if small { test.equal(t.parse_f32(value),none()); }
+                        else { test.equal(t.parse_f64(value),none()); }
+                    }
+                } else {
+                    decimal_check(exact,width,lower+tail%2)?;
+                    decimal_check(above,width,lower+1)?;
+                }
+            } else {
+                // Truncating a nonzero binary value to 19 significant
+                // decimal digits has relative error below 10^-18, well
+                // inside half a unit at either destination precision.
+                let length = t.byte_len(digits);
+                let prefix = (digits+t.repeat("0",19))[..19];
+                let shift = places+19;
+                let e = if shift > length { "e-"+int_text(shift-length) } else { "e+"+int_text(length-shift) };
+                decimal_check(sign+prefix+e,width,lower)?;
+                decimal_check(sign+digits+scale,width,lower)?;
+            }
+        }
+        ok(())
+    })
+}
+
+// Compare all discarded digits to the halfway string. Increment the
+// retained decimal characters directly, including a carry through 9s.
+fn rounded_characters(text digits, int drop) -> text {
+    let size = t.byte_len(digits);
+    if drop == 0 { return digits; }
+    if drop > size { return "0"; }
+    let keep = size-drop;
+    let head = if keep == 0 { "0" } else { digits[..keep] };
+    let rest = digits[keep..];
+    let half = "5"+t.repeat("0",drop-1);
+    let mut i = t.byte_len(head);
+    if rest < half || (rest == half && text_byte_at(head,i-1)%2 == 0) { return head; }
+    while i > 0 && text_byte_at(head,i-1) == 57 { i -= 1; }
+    if i == 0 { return "1"+t.repeat("0",t.byte_len(head)); }
+    head[..i-1]+int_text(text_byte_at(head,i-1)-47)+t.repeat("0",t.byte_len(head)-i)
+}
+
+fn place_decimal_point(text digits, int places) -> text {
+    if places == 0 { return digits; }
+    let size = t.byte_len(digits);
+    let pad = if size > places { "" } else { t.repeat("0",places+1-size) };
+    let whole = pad+digits;
+    let point = t.byte_len(whole)-places;
+    whole[..point]+"."+whole[point..]
+}
+
+fn test_text_decimal_precision() -> result<unit> {
+    trials(|n| {
+        // Include signed zeros, powers of two, halfway cases and the
+        // largest normal and subnormal magnitudes alongside random bits.
+        let edges = [0,1,0xfffffffffffff,0x10000000000000,0x7fefffffffffffff,
+                     0x4023000000000000,0x3fc0000000000000,0x3fd8000000000000,
+                     0x41cdcd64ffc00000,0x41cdcd64ffbfffff,0x41cdcd64ffc00001,
+                     0x420bf08eb0000000,0x420bf08eb0000001,0x420bf08eafffffff];
+        let magnitude = if n%3 == 0 { edges[draw(n,0)%list_len(edges)] }
+            else { draw(n,1)%0x7ff0000000000000 };
+        let sign = if n & 1 == 1 { "-" } else { "" };
+        let bits = magnitude | ((n & 1) << 63);
+        let value = math.from_bits64(bits);
+        let field = magnitude >> 52;
+        let mantissa = if field == 0 { magnitude } else { (1 << 52) | (magnitude & 0xfffffffffffff) };
+        let e = if field == 0 { 1 } else { field };
+        let scale = if e < 1075 { 1075-e } else { 0 };
+        let digits = decimal_coefficient(mantissa,e < 1075,if e < 1075 { scale } else { e-1075 });
+        let length = t.byte_len(digits);
+        for places in [0,n%21,20] {
+            let rounded = if scale < places { digits+t.repeat("0",places-scale) }
+                else { rounded_characters(digits,scale-places) };
+            let fixed = t.fixed(value,places)?;
+            test.equal(fixed,sign+place_decimal_point(rounded,places));
+            test.expect(t.byte_len(fixed) <= 331,"fixed output length");
+            let count = 1+places;
+            let head = if length <= count { digits+t.repeat("0",count-length) }
+                else { rounded_characters(digits,length-count) };
+            // Bias by 2000 to represent a negative exponent in an int.
+            let carry = t.byte_len(head)-count;
+            let exponent = if magnitude == 0 { 2000 } else { 2000+length-1-scale+carry };
+            let label = if exponent < 2000 { "-"+int_text(2000-exponent) } else { int_text(exponent-2000) };
+            let scientific = t.scientific(value,places)?;
+            test.equal(scientific,sign+place_decimal_point(head[..count],places)+"e"+label);
+            test.expect(t.byte_len(scientific) <= 28,"scientific output length");
+            if places == 20 { decimal_check(scientific,52,bits)?; }
+        }
+        let invalid = if n%2 == 0 { 21 } else { MAX_INT };
+        test.equal(t.fixed(value,invalid),err("decimal precision exceeds 20"));
+        test.equal(t.scientific(value,invalid),err("scientific precision exceeds 20"));
+        let bad = math.from_bits64((bits & 0x8000000000000000) | 0x7ff0000000000000 |
+            (if n%3 == 0 { 0 } else { magnitude & 0xfffffffffffff }));
+        test.equal(t.fixed(bad,n%21),err("expected a finite number"));
+        test.equal(t.scientific(bad,n%21),err("expected a finite number"));
+        ok(())
+    })
+}
+
+// Enumerate decimal prefixes in order of increasing length. For each
+// length the closest candidates below and above the exact value are the
+// only ones worth trying. Compare complete strings of the same width,
+// including every trailing digit of both exact rounding boundaries.
+fn shortest_decimal(int field, int tail, int width) -> result<text> {
+    if field == 0 && tail == 0 { return ok("0"); }
+    let bias = if width == 23 { 127 } else { 1023 };
+    let last = if width == 23 { 9 } else { 17 };
+    let m = if field == 0 { tail } else { (1 << width)+tail };
+    let e = if field == 0 { 1 } else { field };
+    let offset = bias+width+2;
+    let scale = if e < offset { offset-e } else { 0 };
+    let power = if e < offset { scale } else { e-offset };
+    let exact = decimal_coefficient(4*m,e < offset,power);
+    let length = t.byte_len(exact);
+    // At a normal power of two the value on the left can be closer.
+    let step = if field > 1 && tail == 0 { 1 } else { 2 };
+    let lower = decimal_coefficient(4*m-step,e < offset,power);
+    let upper = decimal_coefficient(4*m+2,e < offset,power);
+    let low = t.repeat("0",1+length-t.byte_len(lower))+lower;
+    let high = t.repeat("0",1+length-t.byte_len(upper))+upper;
+    let even = m%2 == 0;
+    let mut prefix = 0;
+    for i in 0..last {
+        prefix = prefix*10+text_byte_at(exact,i)-48;
+        let drop = length-i-1;
+        let zeros = t.repeat("0",drop);
+        let down = "0"+int_text(prefix)+zeros;
+        let next = int_text(prefix+1)+zeros;
+        let up = if t.byte_len(next) > length { next } else { "0"+next };
+        let floor_ok = down > low || (even && down == low);
+        let ceil_ok = up < high || (even && up == high);
+        if !floor_ok && !ceil_ok { continue; }
+        // Text chooses the larger magnitude when distances are equal.
+        let closer_up = drop > 0 && text_byte_at(exact,i+1) >= 53;
+        let mut value = if !floor_ok || (ceil_ok && closer_up) { prefix+1 } else { prefix };
+        if drop >= scale { return ok(int_text(value)+t.repeat("0",drop-scale)); }
+        let mut places = scale-drop;
+        while places > 0 && value%10 == 0 { value /= 10; places -= 1; }
+        return ok(place_decimal_point(int_text(value),places));
+    }
+    err("no decimal inside the binary rounding interval")
+}
+
+fn test_text_decimal_shortest() -> result<unit> {
+    trials(|n| {
+        let sign = if n%2 == 0 { "" } else { "-" };
+        for width in [23,52] {
+            let small = width == 23;
+            let bias = if small { 127 } else { 1023 };
+            let last = 2*bias;
+            let limit = (1 << width)-1;
+            let fields = [0,1,2,bias-1,bias,bias+1,bias+width-2,bias+width,last-1,last];
+            let powers = [0x4480f0cf064dd592,0x44b52d02c7e14af6,0x44ea784379d99db4];
+            let near_power = powers[draw(n,6)%3]+draw(n,7)%3-1;
+            let field = if n < 2 { 0 } else if !small && n%7 == 0 { near_power >> width }
+                else if n%3 == 0 { fields[draw(n,2)%list_len(fields)] }
+                else { draw(n,3)%(last+1) };
+            let edges = [0,1,2,limit-1,limit];
+            let tail = if n < 2 { 0 } else if !small && n%7 == 0 { near_power & limit }
+                else if n%5 < 2 { edges[draw(n,4)%list_len(edges)] }
+                else { draw(n,5) & limit };
+            let mask = (n & 1) << (if small { 31 } else { 63 });
+            let bits = mask | (field << width) | tail;
+            let expected = shortest_decimal(field,tail,width)?;
+            let actual = if small { t.decimal32(math.from_bits(bits)) }
+                else { t.decimal(math.from_bits64(bits)) };
+            test.equal(actual,sign+expected);
+            test.expect(t.byte_len(actual) <= (if small { 49 } else { 327 }),"plain decimal length");
+            decimal_check(actual,width,bits)?;
+            let invalid = mask | ((last+1) << width);
+            let payload = 1+(draw(n,8)%limit);
+            if small {
+                test.equal(t.decimal32(math.from_bits(invalid)),sign+"inf");
+                test.equal(t.decimal32(math.from_bits(invalid|payload)),"NaN");
+            } else {
+                test.equal(t.decimal(math.from_bits64(invalid)),sign+"inf");
+                test.equal(t.decimal(math.from_bits64(invalid|payload)),"NaN");
+            }
+        }
+        ok(())
+    })
+}

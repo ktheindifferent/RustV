@@ -701,7 +701,12 @@ the argument list before skipping a reference to a bound parameter.
 `python3 tools/contracts.py language.diagnostics --stage 2 --seed 20572935`
 checks `E0109` at the original token, including rewritten clauses.
 
-For the exact decimal path run
+[Decimal contracts](../tests/contracts/stdlib/text_decimal.rv) expand
+binary values and both rounding boundaries as base 10^8 groups. Keep
+the reference independent of the SDK's floating point conversion and
+use the complete coefficient to distinguish exact ties from nonzero tails.
+Run `python3 tools/contracts.py stdlib.text_decimal --stage 2 --seed 8735112 --cases 2048 --sdk-coverage`.
+For a quick check of the exact decimal path run
 `python3 tools/contracts.py stdlib.text --measure-stdlib --cases 1 --seed 18446744073709551615`.
 Powers through 10^22 are exact in binary64 and exercise
 `core/decimal_shortest.rv/_prefix` even with that small sample.
