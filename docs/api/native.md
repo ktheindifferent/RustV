@@ -747,3 +747,61 @@ Move a rectangle within one surface. Overlaps in either direction preserve the o
 ### `native.surface_blend`
 
 Composite straight-alpha RGBA bytes from a separate view over an opaque destination. Source stride counts bytes. A zero alpha leaves the entire pixel alone. Other values mix each channel with nearest-integer rounding and clear the reserved byte. Invalid strides, short rows and out-of-bounds rectangles fail without a partial update.
+
+## Allocate temporary buffers in a workspace
+
+A native library can manage a heap inside one exclusive byte buffer. All metadata stays in the buffer. An allocation is a checked handle. Get a fresh window after every resize, and stop using all previous windows before resizing or freeing. This example grows a copy and verifies that the new tail starts at zero.
+
+```rustv
+use native;
+
+export fn grow_copy(native.Buffer work, int base, native.View source) -> bool {
+    let size = native.length(source);
+    if size == 0 || !native.heap_init(work, base) { return false; }
+    let some(initial) = native.heap_alloc(work, size, 16) else { return false; };
+    let output = native.heap_region(work, initial);
+    if !native.copy(output, 0, source, 0, size) { return false; }
+    let some(block) = native.heap_resize(work, initial, size + 1) else { return false; };
+    let view = native.view(work);
+    if native.heap_lookup(view, block.address) != some(block) { return false; }
+    let data = native.heap_view(view, block);
+    if !native.equal(native.slice(data, 0, size), source) || native.u8(data, size) != 0 {
+        return false;
+    }
+    if !native.heap_free(work, block) { return false; }
+    let some(stats) = native.heap_stats(view) else { return false; };
+    return stats.used == 0 && stats.peak == size + 1 && stats.largest == stats.size - 88;
+}
+```
+
+### `native.heap_init`
+
+Initialize a buffer of at least 89 bytes. Supply the address of its first byte, or zero to align offsets relative to the buffer. The whole range must fit in `int`. Initialization discards all previous contents and invalidates outstanding handles. Keep other buffers, including `source` above, separate.
+
+### `native.heap_alloc`
+
+Request a positive number of zeroed bytes with a power-of-two alignment. The returned address is `base + offset`. This checks arithmetic using the supplied base. The host remains responsible for the actual alignment of the allocation. Returns `none()` on exhaustion, invalid input or a failed metadata check.
+
+### `native.heap_region`
+
+Borrow exactly the live payload for writing. An invalid handle gives a zero-length window. Do not retain a window across resize, release or reinitialization.
+
+### `native.heap_view`
+
+Borrow the initialized bytes for reading. Stale or altered handles return an empty view. As with all native windows, a view sees later writes to the same live memory.
+
+### `native.heap_lookup`
+
+Get the currently live allocation starting at an exact address. Interior addresses give `none()`. A reused address may refer to a different allocation. Retain the entire original handle when identity matters.
+
+### `native.heap_resize`
+
+Keep the alignment and common prefix. A larger allocation gets a zeroed tail. Prefer the same address, then try adjacent space and finally another span. On success use the returned handle. On failure the old one and its contents stay valid. Size zero fails.
+
+### `native.heap_free`
+
+Return a live allocation to the same heap and merge neighboring free spans. A stale or duplicate handle fails. Releasing does not erase the underlying storage. Future allocations are cleared before use.
+
+### `native.heap_stats`
+
+Walk the block chain, check its bounds and sizes, and report current use, peak use and remaining space. Every operation walks this chain, so cost grows with the number of spans. Keep metadata private and serialize access. Scope every handle to one initialization of one buffer.

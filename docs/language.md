@@ -1893,6 +1893,8 @@ fn main() {
 1 12
 ```
 
+A [native library](native.md#keep-fixed-arrays-local) can use arrays inside functions and private records. Indexing, assignment, iteration, `array_get` and `array_len` work without an allocator. Keep fixed arrays inside the implementation and pass buffers across the host boundary.
+
 Use `array[1, 2, 3]` to infer the length or `array<int, 0>[]` for an explicit empty array. The repeated form `array[value; N]` evaluates `value` once and copies it to each slot. Plain `[value; count]` still creates a dynamically sized list. Parenthesize shifts in a length, as in `array<int, (1 << 3)>`.
 
 `array_len`, `array_get` and `array_to_list` infer both arguments from the array. To specify one or both, pass the element type first and the length second. For example, `array_get::<_, CHANNELS>(samples, 1)` checks the length while inferring the element type. You can store `array_len::<i16, 2>` as a function or pass it as a callback.

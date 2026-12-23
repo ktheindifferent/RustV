@@ -2234,6 +2234,18 @@ A snapshot of a frame pool. `base` is a byte address. Reserved pages occupy `pag
 
 `int base` · `int pages` · `int free` · `int used`
 
+### `native.Allocation`
+
+A handle to one live block from `native.heap_alloc`. The numeric address is relative to the declared heap base. The offset is relative to the buffer. The private allocation number distinguishes a new block at a reused address.
+
+`int address` · `int offset` · `int size` · `int alignment`
+
+### `native.HeapStats`
+
+Heap size includes metadata. `blocks` counts live allocations. `used` and `peak` count requested bytes. `available` sums free payload bytes and `largest` is the biggest single request that fits with alignment one.
+
+`int base` · `int size` · `int blocks` · `int used` · `int peak` · `int available` · `int largest`
+
 ### `native.Surface`
 
 A checked 32-bit pixel layout, independent of the backing buffer. Pitch counts pixels and size counts bytes. Use `native.surface` or `native.boot_surface` to obtain a layout.

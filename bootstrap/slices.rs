@@ -78,13 +78,6 @@ impl RvByteIndex for [u8] {
     }
 }
 
-// Byte expressions use int. Widen one slot for compound arithmetic and
-// narrow only the final result, after evaluating the right side once.
-pub trait RvWriteIndex {
-    type Element;
-    fn update(&mut self, index: u64, edit: impl FnOnce(&mut Self::Element));
-}
-
 impl<T: Clone> RvWriteIndex for RvList<T> {
     type Element = T;
     fn update(&mut self, index: u64, edit: impl FnOnce(&mut T)) {
@@ -92,6 +85,8 @@ impl<T: Clone> RvWriteIndex for RvList<T> {
     }
 }
 
+// Byte expressions use int. Widen one slot for compound arithmetic and
+// narrow only the final result, after evaluating the right side once.
 impl RvWriteIndex for Arc<[u8]> {
     type Element = u64;
     fn update(&mut self, index: u64, edit: impl FnOnce(&mut u64)) {

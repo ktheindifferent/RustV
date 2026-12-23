@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run the heap directly in a kernel. Keep the shadow records on the
+// stack so an overwritten guard or neighboring block stays observable.
+use native;
+
+fn uniform(native.View data, int byte) -> bool {
+    for i in 0..native.length(data) {
+        if native.u8(data, i) != byte { return false; }
+    }
+    return true;
+}
+
+fn heap_edges(native.Buffer work) -> bool {
+    let view = native.view(work);
+    let tiny = native.region(work, 0, 89);
+    if native.heap_init(native.region(work, 0, 88), 0) || native.heap_init(tiny, ~87) ||
+        !native.heap_init(tiny, ~88) || native.heap_alloc(tiny, 0, 1) != none() ||
+        native.heap_alloc(tiny, 1, 0) != none() || native.heap_alloc(tiny, 1, 3) != none() ||
+        native.heap_alloc(tiny, 1, 2) != none() || native.heap_alloc(tiny, ~0, 1) != none() ||
+        native.heap_alloc(tiny, 1, 1 << 63) != none() { return false; }
+    let some(last) = native.heap_alloc(tiny, 1, 1) else { return false; };
+    if last.address != ~0 || last.offset != 88 || native.heap_lookup(view, ~0) != none() ||
+        native.heap_lookup(native.view(tiny), ~0) != some(last) ||
+        native.heap_alloc(tiny, 1, 1) != none() || !native.heap_free(tiny, last) ||
+        native.heap_free(tiny, last) { return false; }
+    let some(same) = native.heap_alloc(tiny, 1, 1) else { return false; };
+    if same.address != last.address || same == last || native.heap_free(tiny, last) ||
+        native.heap_resize(tiny, last, 1) != none() ||
+        native.capacity(native.heap_region(tiny, last)) != 0 { return false; }
+    // Zeroing applies on reuse. No unsigned wrap of the generation.
+    if !native.put_u8(native.heap_region(tiny, same), 0, 233) ||
+        !native.heap_free(tiny, same) { return false; }
+    let some(next) = native.heap_alloc(tiny, 1, 1) else { return false; };
+    if !uniform(native.heap_view(native.view(tiny), next), 0) ||
+        !native.heap_free(tiny, next) { return false; }
+    native.put_u64(tiny, 24, ~0);
+    if native.heap_alloc(tiny, 1, 1) != none() { return false; }
+    if !native.heap_init(work, 0) { return false; }
+    let some(block) = native.heap_alloc(work, 70, 8) else { return false; };
+    let positions = native.table_u64(0, 8, 16, 32, 40, 48, 56, 64, 72, 80, 158);
+    for i in 0..11 {
+        let pos = native.u64(positions, i * 8);
+        let old = native.u64(view, pos);
+        native.put_u64(work, pos, ~0);
+        if native.heap_stats(view) != none() || native.heap_free(work, block) ||
+            native.heap_alloc(work, 1, 1) != none() { return false; }
+        native.put_u64(work, pos, old);
+    }
+    return native.heap_free(work, block);
+}
+
+fn heap_moves(native.Buffer storage) -> bool {
+    let data = native.region(storage, 0, 1024);
+    let view = native.view(data);
+    if !native.heap_init(data, 3) { return false; }
+    let some(a) = native.heap_alloc(data, 72, 1) else { return false; };
+    let some(b) = native.heap_alloc(data, 140, 8) else { return false; };
+    let some(c) = native.heap_alloc(data, 60, 8) else { return false; };
+    if !native.fill_u8(native.heap_region(data, b), 0, b.size, 173) ||
+        !native.fill_u8(native.heap_region(data, c), 0, c.size, 55) ||
+        !native.heap_free(data, a) { return false; }
+    // Slide left with part of the old payload still in the destination.
+    let some(left) = native.heap_resize(data, b, 208) else { return false; };
+    if left.address >= b.address || left.address + 140 <= b.address ||
+        !uniform(native.slice(native.heap_view(view, left), 0, 140), 173) ||
+        !uniform(native.slice(native.heap_view(view, left), 140, 68), 0) ||
+        native.heap_free(data, b) { return false; }
+    // Move across a live neighbor, shrink in place and regrow into the
+    // free tail. The original handle must remain stale after each step.
+    let some(right) = native.heap_resize(data, left, 368) else { return false; };
+    if right.address <= c.address || !uniform(native.heap_view(view, c), 55) ||
+        !uniform(native.slice(native.heap_view(view, right), 0, 140), 173) ||
+        !uniform(native.slice(native.heap_view(view, right), 140, 228), 0) ||
+        native.heap_resize(data, right, ~0) != none() || native.heap_free(data, left) {
+        return false;
+    }
+    let some(short) = native.heap_resize(data, right, 44) else { return false; };
+    let some(back) = native.heap_resize(data, short, 368) else { return false; };
+    if back.address != right.address || back == right || !uniform(native.heap_view(view, c), 55) ||
+        !uniform(native.slice(native.heap_view(view, back), 0, 44), 173) ||
+        !uniform(native.slice(native.heap_view(view, back), 44, 324), 0) ||
+        native.heap_free(data, right) || !native.heap_free(data, c) || !native.heap_free(data, back) {
+        return false;
+    }
+    let some(stats) = native.heap_stats(view) else { return false; };
+    return stats.blocks == 0 && stats.base == 3 && stats.used == 0 && stats.peak == 428 &&
+        stats.size == 1024 && stats.available == 936 && stats.largest == 936;
+}
+
+fn heap_trace(native.Buffer data, int base) -> bool {
+    if !native.heap_init(data, base) { return false; }
+    let view = native.view(data);
+    let empty: option<native.Allocation> = none();
+    let mut slots = array[empty; 32];
+    let mut total = 0;
+    let mut peak = 0;
+    let mut live = 0;
+    let mut misses = 0;
+    let mut state = 123456;
+    for turn in 0..4096 {
+        state = (state * 1664525 + 1013904223) & 0xffffffff;
+        let slot = (state >> 12) % 32;
+        let size = (state >> 17) % 477 + 1;
+        let alignment = 1 << ((state >> 5) % 10);
+        let color = 89 + slot;
+        if let some(old) = slots[slot] {
+            if !uniform(native.heap_view(view, old), color) { return false; }
+            if state % 3 == 0 || turn % 11 == 0 {
+                if !native.heap_free(data, old) || native.heap_free(data, old) { return false; }
+                total -= old.size;
+                live -= 1;
+                slots[slot] = none();
+            } else if let some(changed) = native.heap_resize(data, old, size) {
+                let bytes_out = native.heap_region(data, changed);
+                let same = if size < old.size { size } else { old.size };
+                if changed.size != size || changed.alignment != old.alignment ||
+                    native.capacity(bytes_out) != size ||
+                    !uniform(native.slice(native.view(bytes_out), 0, same), color) ||
+                    !uniform(native.slice(native.view(bytes_out), same, size - same), 0) ||
+                    size != old.size && native.heap_free(data, old) ||
+                    !native.fill_u8(bytes_out, 0, size, color) { return false; }
+                slots[slot] = some(changed);
+                total = total - old.size + size;
+            } else {
+                misses += 1;
+                if native.heap_lookup(view, old.address) != some(old) ||
+                    !uniform(native.heap_view(view, old), color) { return false; }
+            }
+        } else if let some(block) = native.heap_alloc(data, size, alignment) {
+            if block.size != size || block.alignment != alignment || block.address % alignment != 0 ||
+                !uniform(native.heap_view(view, block), 0) ||
+                !native.fill_u8(native.heap_region(data, block), 0, size, color) { return false; }
+            total += size;
+            live += 1;
+            slots[slot] = some(block);
+        } else { misses += 1; }
+        if peak < total { peak = total; }
+        let some(stats) = native.heap_stats(view) else { return false; };
+        if stats.blocks != live || stats.used != total || stats.peak != peak ||
+            stats.largest > stats.available || stats.available + total > stats.size {
+            return false;
+        }
+        if turn % 97 == 0 {
+            for i in 0..32 {
+                if let some(entry) = slots[i] {
+                    if entry.address != base + entry.offset || entry.address % entry.alignment != 0 ||
+                        native.heap_lookup(view, entry.address) != some(entry) ||
+                        native.heap_lookup(view, entry.address + 1) != none() ||
+                        !uniform(native.heap_view(view, entry), 89 + i) { return false; }
+                }
+            }
+        }
+    }
+    for item in slots {
+        if let some(block) = item {
+            if !native.heap_free(data, block) { return false; }
+        }
+    }
+    let some(empty_stats) = native.heap_stats(view) else { return false; };
+    return misses > 16 && empty_stats.available == native.capacity(data) - 88 &&
+        empty_stats.largest == empty_stats.available && empty_stats.blocks == 0;
+}
+
+export fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    if !heap_edges(work) { return 1; }
+    if !heap_moves(work) { return 2; }
+    let some(info) = native.boot_info(boot) else { return 3; };
+    let memory = native.region(work, 7, 4096);
+    if !native.fill_u8(work, 0, 4104, 123) || !heap_trace(memory, info.workspace + 7) { return 4; }
+    if native.u8(native.view(work), 6) != 123 || native.u8(native.view(work), 4103) != 123 {
+        return 5;
+    }
+    return 29;
+}

@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A single-owner heap within a borrowed buffer. All offsets are relative
+// to that buffer. Alignment accounts for the caller's declared base.
+// The complete walk before mutation rejects inconsistent spans and stale
+// handles, even when a former header now lies inside another allocation.
+use native;
+
+copy struct Allocation(int address, int offset, int size, int alignment, private int sequence);
+copy struct HeapStats(int base, int size, int blocks, int used, int peak, int available,
+    int largest, private int sequence);
+copy struct _HeapPlan(HeapStats stats, option<Allocation> found, int lower, int upper,
+    int chosen, int extent, int offset);
+
+fn _heap_mark_free(native.Buffer data, int start, int end) {
+    native.put_u64(data, start, end - start);
+    native.put_u64(data, start + 8, 0);
+}
+
+// The heap header occupies 48 bytes. Each block has a 40-byte header and
+// at least one byte of payload. A generation of zero marks a free block.
+fn heap_init(native.Buffer data, int base) -> bool {
+    let size = native.capacity(data);
+    if size < 89 || size - 1 > ~base { return false; }
+    native.put_u64(data, 8, base);
+    native.put_u64(data, 16, size);
+    native.fill_u8(data, 24, 24, 0);
+    _heap_mark_free(data, 48, size);
+    native.copy(data, 0, b"RVHEAP01", 0, 8)
+}
+
+fn _heap_alignment(int n) -> bool {
+    n != 0 && (n & (n - 1)) == 0
+}
+
+fn _heap_fit(int base, int start, int end, int size, int alignment) -> option<int> {
+    let at = start + 40;
+    let remainder = (base + at) & (alignment - 1);
+    let extra = if remainder == 0 { 0 } else { alignment - remainder };
+    if extra > end - at || size > end - at - extra { return none(); }
+    some(at + extra)
+}
+
+// Walk the chain by extent, never by a pointer stored in the payload.
+// The free neighbors of the target form [lower, upper) together with
+// that allocation. The smallest other suitable run is a move candidate.
+fn _heap_plan(native.View data, int target, int need, int alignment) -> option<_HeapPlan> {
+    let size = native.length(data);
+    if size < 89 || !native.equal(native.slice(data, 0, 8), b"RVHEAP01") { return none(); }
+    let base = native.u64(data, 8);
+    let sequence = native.u64(data, 24);
+    let used = native.u64(data, 32);
+    let peak = native.u64(data, 40);
+    if size != native.u64(data, 16) || size - 1 > ~base || used > peak ||
+        peak > size - 88 { return none(); }
+    let mut blocks = 0;
+    let mut bytes_used = 0;
+    let mut available = 0;
+    let mut largest = 0;
+    let mut found: option<Allocation> = none();
+    let mut lower = 0;
+    let mut upper = 0;
+    let mut chosen = 0;
+    let mut extent = 0;
+    let mut offset = 0;
+    let mut previous_free = 0;
+    let mut at = 48;
+    while at < size {
+        let length = native.u64(data, at);
+        if length < 41 || length > size - at { return none(); }
+        let end = at + length;
+        let ticket = native.u64(data, at + 8);
+        if ticket == 0 {
+            if previous_free != 0 { return none(); }
+            previous_free = at;
+            available += length - 40;
+            if largest < length - 40 { largest = length - 40; }
+            if upper == at { upper = end; }
+            if need != 0 && (extent == 0 || length < extent) {
+                if let some(place) = _heap_fit(base, at, end, need, alignment) {
+                    chosen = at;
+                    extent = length;
+                    offset = place;
+                }
+            }
+        } else {
+            let pos = native.u64(data, at + 16);
+            let count = native.u64(data, at + 24);
+            let boundary = native.u64(data, at + 32);
+            if ticket > sequence || pos < at + 40 || pos - at > 80 ||
+                pos >= end || count == 0 || count > end - pos || end - pos - count > 40 ||
+                !_heap_alignment(boundary) || (base + pos) % boundary != 0 { return none(); }
+            blocks += 1;
+            bytes_used += count;
+            if base + pos == target {
+                found = some(Allocation(target, pos, count, boundary, ticket));
+                lower = if previous_free == 0 { at } else { previous_free };
+                upper = end;
+            }
+            previous_free = 0;
+        }
+        at = end;
+    }
+    if bytes_used != used { return none(); }
+    let stats = HeapStats(base, size, blocks, used, peak, available, largest, sequence);
+    some(_HeapPlan(stats, found, lower, upper, chosen, extent, offset))
+}
+
+fn heap_stats(native.View data) -> option<HeapStats> {
+    let some(plan) = _heap_plan(data, 0, 0, 1) else { return none(); };
+    some(plan.stats)
+}
+
+fn heap_lookup(native.View data, int address) -> option<Allocation> {
+    let some(plan) = _heap_plan(data, address, 0, 1) else { return none(); };
+    plan.found
+}
+
+fn heap_region(native.Buffer data, Allocation block) -> native.Buffer {
+    if heap_lookup(native.view(data), block.address) != some(block) { return native.region(data, 0, 0); }
+    native.region(data, block.offset, block.size)
+}
+
+fn heap_view(native.View data, Allocation block) -> native.View {
+    if heap_lookup(data, block.address) != some(block) { return native.slice(data, 0, 0); }
+    native.slice(data, block.offset, block.size)
+}
+
+// A leftover span that cannot hold a new header and one byte belongs to
+// the allocation. It rejoins the free span on release or resize.
+fn _heap_place(native.Buffer data, HeapStats stats, int start, int end, int offset,
+    int size, int alignment, int replaced) -> Allocation {
+    let mut at = start;
+    if offset - start - 40 >= 41 {
+        at = offset - 40;
+        _heap_mark_free(data, start, at);
+    }
+    let mut stop = end;
+    if end - offset - size >= 41 {
+        stop = offset + size;
+        _heap_mark_free(data, stop, end);
+    }
+    let ticket = stats.sequence + 1;
+    let used = stats.used - replaced + size;
+    native.put_u64(data, at, stop - at);
+    native.put_u64(data, at + 8, ticket);
+    native.put_u64(data, at + 16, offset);
+    native.put_u64(data, at + 24, size);
+    native.put_u64(data, at + 32, alignment);
+    native.put_u64(data, 24, ticket);
+    native.put_u64(data, 32, used);
+    if stats.peak < used { native.put_u64(data, 40, used); }
+    Allocation(stats.base + offset, offset, size, alignment, ticket)
+}
+
+fn heap_alloc(native.Buffer data, int size, int alignment) -> option<Allocation> {
+    if size == 0 || !_heap_alignment(alignment) { return none(); }
+    let some(plan) = _heap_plan(native.view(data), 0, size, alignment) else { return none(); };
+    if plan.chosen == 0 || plan.stats.sequence == ~0 { return none(); }
+    native.fill_u8(data, plan.offset, size, 0);
+    some(_heap_place(data, plan.stats, plan.chosen, plan.chosen + plan.extent, plan.offset,
+        size, alignment, 0))
+}
+
+fn heap_free(native.Buffer data, Allocation block) -> bool {
+    let some(plan) = _heap_plan(native.view(data), block.address, 0, 1) else { return false; };
+    if plan.found != some(block) { return false; }
+    _heap_mark_free(data, plan.lower, plan.upper);
+    native.put_u64(data, 32, plan.stats.used - block.size)
+}
+
+// Retain the address if possible. Otherwise slide into a left neighbor
+// or move to another free span. Validate the entire plan before copying.
+fn heap_resize(native.Buffer data, Allocation block, int size) -> option<Allocation> {
+    if size == 0 || !_heap_alignment(block.alignment) { return none(); }
+    let view = native.view(data);
+    let some(plan) = _heap_plan(view, block.address, size, block.alignment) else { return none(); };
+    if plan.found != some(block) { return none(); }
+    if size == block.size { return some(block); }
+    if plan.stats.sequence == ~0 { return none(); }
+    let mut at = block.offset;
+    let mut start = plan.lower;
+    let mut end = plan.upper;
+    if size > end - at {
+        if let some(local) = _heap_fit(plan.stats.base, start, end, size, block.alignment) {
+            at = local;
+        } else {
+            if plan.chosen == 0 { return none(); }
+            start = plan.chosen;
+            end = plan.chosen + plan.extent;
+            at = plan.offset;
+        }
+        native.copy(data, at, view, block.offset, block.size);
+        if start != plan.lower { _heap_mark_free(data, plan.lower, plan.upper); }
+    }
+    if size > block.size { native.fill_u8(data, at + block.size, size - block.size, 0); }
+    some(_heap_place(data, plan.stats, start, end, at, size, block.alignment, block.size))
+}

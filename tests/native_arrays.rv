@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Stay entirely in fixed storage. The generic routine is shared by
+// two packet widths and an empty diagnostic packet.
+use native;
+
+copy struct Lanes(array<int, 4> hits, int count);
+
+fn distribution<const N>(array<int, N> packet) -> Lanes {
+    let mut result = Lanes(array[0; 4], 0);
+    for i, n in packet {
+        result.hits[(n + i) & 3] += 1;
+        result.count += 1;
+    }
+    result
+}
+
+fn reverse_packet<const N>(array<int, N> packet) -> array<int, N> {
+    let mut reversed = array[0; N];
+    for i in 0..N { reversed[N - 1 - i] = packet[i]; }
+    reversed
+}
+
+export fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    let packet = array[0, 0, 0, 0, 0, 0, 0, 0];
+    let result = distribution(packet);
+    if result.hits != array[2; 4] || result.count != array_len(packet) { return 1; }
+    if distribution(array<int>[]).count != 0 || array_get(packet, ~0) != none() { return 2; }
+    let reversed = reverse_packet(array[3, 1, 6, 2, 7]);
+    if reversed != array[7, 2, 6, 1, 3] || array_get(reversed, 2) != some(6) ||
+        distribution(reversed).hits != array[2, 0, 0, 3] { return 3; }
+    let mut table = array[array[0; 4]; 8];
+    for row in 0..8 {
+        for col in 0..4 { table[row][col] = row * 16 + col; }
+    }
+    let mut sum = 0;
+    for row in table { for item in row { sum += item; } }
+    if sum != 1840 { return 4; }
+    return 30;
+}

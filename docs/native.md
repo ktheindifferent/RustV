@@ -70,6 +70,25 @@ You can use arithmetic, loops, branching, private functions, records and `use st
 
 The [native interface tests](../tests/native_library.py) build and run C99 and C++17 callers with all three compiler stages. Run `make check-bootstrap` from the source tree. Use `emit-sync` for a [Rust host with callbacks](embedded.md). In that mode exported functions are ordinary synchronous module functions. The browser playground runs application code and cannot link native archives.
 
+## Keep fixed arrays local
+
+Both `build-lib` and `emit-sync --slices` support local [fixed-size arrays](language.md#fixed-size-arrays). A kernel can keep a small histogram on the stack, including when building without an allocator.
+
+```rustv
+use native;
+
+export fn nibble_count(native.View input, int nibble) -> int {
+    let mut counts = array[0; 16];
+    for i in 0..native.length(input) {
+        counts[native.u8(input, i) >> 4] += 1;
+    }
+    let some(n) = array_get(counts, nibble) else { return 0; };
+    return n;
+}
+```
+
+Array lengths are part of the type. Use ordinary indexing for a known in-bounds position and `array_get` for input from a caller. Pass a borrowed buffer across the C or Rust boundary. `array_to_list` needs a hosted runtime. For variable storage in a native call, [initialize a local heap](api/native.md#allocate-temporary-buffers-in-a-workspace) in a separate buffer.
+
 ## Borrow a byte buffer
 
 A host can pass image rows, sample data or arrays of C points to a native library. Include `use native;` in each file that uses the memory helpers. Pass borrowed windows directly as `native.View` or `native.Buffer`. The compiler rejects them in exported record fields. A function with no borrowed parameters can also [return a static view](#return-a-read-only-table).

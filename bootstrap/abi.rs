@@ -273,7 +273,7 @@ impl Interface {
              pub mod rustv {\nmod inner {\n",
         );
         // Shared expression lowering spells range and result paths as std.
-        code.push_str("use core as std;\nuse core::convert::TryInto as _;\n");
+        code.push_str("use core as std;\nuse core::convert::{TryFrom as _, TryInto as _};\n");
         code.push_str(&slice_support(include_str!("scalar.rs"), items, ""));
         code.push_str("\npub mod rustv_modules { pub mod native {\n");
         code.push_str("use core::convert::TryFrom as _;\n");

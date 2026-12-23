@@ -9,7 +9,8 @@
 ### Added
 
 - [Boot a RustV kernel](docs/kernels.md) with `make compiler-os` and `build/rustv-os` on x86-64 Linux. The [UEFI linker](docs/api/uefi.md) supplies the memory map, framebuffer, resource bytes, workspace and stack. The [boot report](examples/os/boot_card.rv) runs after firmware boot services exit.
-- The [native module](docs/api/native.md#read-packed-fields-without-a-heap) reads packed fields in either bit order, checks boot records, manages physical frames and draws to pitched RGBX and BGRX surfaces. The same RustV routines work in freestanding archives and synchronous modules.
+- The [native module](docs/api/native.md#read-packed-fields-without-a-heap) reads packed fields in either bit order, checks boot records, manages physical frames and draws to pitched RGBX and BGRX surfaces. A [workspace heap](docs/api/native.md#allocate-temporary-buffers-in-a-workspace) supplies aligned zeroed storage with checked resize and release. The same RustV routines work in freestanding archives and synchronous modules.
+- [Fixed-size arrays](docs/native.md#keep-fixed-arrays-local) now work inside `build-lib` and `emit-sync --slices` functions. This includes generic lengths, nested updates, indexed loops, `array_get` and `array_len`.
 - [Buffers](docs/api/buffer.md) support aligned writes, disjoint edits and overlapping copies. [ELF](docs/api/elf.md) reads ELF32, ELF64 and static archives, writes ELF64 objects and executables, and checks static loads. [PE](docs/api/pe.md) inspects PE32 and PE32+ files and writes x64 EFI applications.
 
 - [Arduino](docs/api/arduino.md) compiles a RustV subset for four AVR board profiles. `make compiler-arduino` builds a file-only compiler. [Firmware tools](docs/api/firmware.md) read and write Intel HEX and UF2 and plan partial flash updates. The [sensor node](examples/iot/sensor_node.rv) accepts SLIP captures or a binary stream. SDK examples include the Arduino programs, sensor node and Horizon Press.

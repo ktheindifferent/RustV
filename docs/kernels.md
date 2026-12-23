@@ -105,6 +105,31 @@ fn kernel(native.Buffer screen, native.View boot, native.Buffer work) -> int {
 
 A successful allocation marks pages as owned and returns a physical byte address. This does not create a mapping or allow pointer dereferences. Use `native.region` for writable subranges of existing buffers. The [memory tests](../tests/native_memory.rv) exercise the allocator against an independent model and then use the map from the running machine.
 
+## Divide the workspace
+
+A small fixed array fits on the kernel stack. Larger data can live in the supplied workspace. Split it into disjoint regions before initializing either allocator. Pass the actual base of the second region so its allocations respect physical alignment. This example uses the first 65,584 bytes for frame metadata and the remaining bytes for a variable-sized buffer.
+
+```rustv
+use native;
+
+fn kernel(native.Buffer screen, native.View boot, native.Buffer work) -> int {
+    let some(info) = native.boot_info(boot) else { return 1; };
+    let some(size) = native.frame_bytes(262144) else { return 2; };
+    if native.capacity(work) != info.workspace_size || size > info.workspace_size { return 3; }
+    let frames = native.region(work, 0, size);
+    let heap = native.region(work, size, info.workspace_size - size);
+    if !native.frame_from_boot(frames, 0, 262144, boot) ||
+        !native.heap_init(heap, info.workspace + size) { return 4; }
+    let some(page) = native.heap_alloc(heap, 4096, 4096) else { return 5; };
+    let buffer = native.heap_region(heap, page);
+    if page.address % 4096 != 0 || !native.put_u32(buffer, 4092, 42) { return 6; }
+    if !native.heap_free(heap, page) { return 7; }
+    return 0;
+}
+```
+
+The [workspace heap](api/native.md#allocate-temporary-buffers-in-a-workspace) supplies writable storage. Its metadata needs a 48-byte header plus 40 bytes per span and any alignment padding. It walks the spans before mutation. Keep it under a single owner and discard any outstanding windows before changing a block. The frame pool already excludes the whole boot image, so the two allocators manage disjoint resources.
+
 ## Set memory limits
 
 Pass values in bytes, in multiples of 4,096. Increase the map budget if firmware reports that the buffer is too small.
