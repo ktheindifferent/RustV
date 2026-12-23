@@ -158,6 +158,13 @@ RustV files, the Unicode tables, the RustV tests and `tests/contracts/kernel_hos
 includes uncommitted edits. It does not identify the compiler binary,
 generated SDK, Rust host code outside the test adapter or build flags.
 
+Run `python3 tools/contracts.py stdlib.docopt --stage 2 --cases 1024 --seed 673257`
+for [usage patterns](api/docopt.md). The [parser tests](../tests/contracts/stdlib/docopt.rv)
+generate command groups, aliases, repeated values and default arguments.
+They compare spelling suggestions with an independent Unicode edit distance,
+check the exact output of help and version requests and reject incomplete
+patterns without exiting the test process.
+
 Each standard library module has its own suite. For example, the
 [graph tests](../tests/contracts/stdlib/graph.rv) compare paths against
 distances computed independently on five nodes. The

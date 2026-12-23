@@ -279,6 +279,12 @@ the next rejected level and a split between surrogate escapes. List extra
 module suites explicitly in `EXTRA_MODULE_SUITES` in `tools/contracts.py`
 so utilities imported for test inputs do not inflate direct-call coverage.
 
+Run `python3 tools/contracts.py stdlib.docopt --stage 2 --seed 673257 --cases 1024 --sdk-coverage`.
+Use full edit-distance rows on short Unicode names in the tests so the
+oracle is independent of the five-cell band in `core/docopt.rv`.
+The repeated optional group tests rely on duplicate positions being
+discarded even when an alternative consumes no input.
+
 Run `python3 tools/contracts.py stdlib.ui stdlib.ui_view --stage 2 --seed 318629 --cases 1024`
 for wheel transfer, page movement, capture and clipping. Keep `ui_view`
 mapped to `ui`. Replay `255` for a slider that extends left of the

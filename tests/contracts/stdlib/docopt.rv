@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std docopt as d;
+use std text as utf8;
 use std test;
 
 fn test_docopt_parser() -> result<unit> {
@@ -36,6 +37,243 @@ fn test_docopt_parser() -> result<unit> {
         let ok(after) = d.parse(usage, [word, "-v"], true, none()) else { return err("options first"); };
         test.equal(d.values(after,"FILE"), [word,"-v"]);
         test.equal(d.count(after,"-v"), 0);
+        ok(())
+    })
+}
+
+fn test_docopt_choices_and_repetitions() -> result<unit> {
+    let spec = "Usage: do (put <first name> <value> | rm <first name>)... [options]\n\nOptions:\n  -v, --verbose ...  Verbose.\n  -t, --tag=TAG ...  Labels. [default: one two]\n";
+    trials(|n| {
+        // Build a sequence of two different command shapes and keep
+        // separate columns of the expected captures as they are added.
+        let mut words = list<text>();
+        let mut names = list<text>();
+        let mut items = list<text>();
+        let mut tags = list<text>();
+        let mut verbose = 0;
+        let count = 1+n%6;
+        for i in 0..count {
+            let bits = draw(n,i);
+            let name = "id " + int_text(bits);
+            let tag = "t" + int_text(i);
+            if bits & 1 != 0 {
+                push(words,if bits & 2 == 0 { "-t" + tag } else { "--tag=" + tag });
+                push(tags,tag);
+            }
+            if bits & 4 != 0 {
+                push(words,"-vv");
+                verbose += 2;
+            }
+            push(names,name);
+            if bits & 8 == 0 {
+                let value = "雪" + sample_text(bits);
+                list_extend(words,["put",name,value]);
+                push(items,value);
+            } else { list_extend(words,["rm",name]); }
+        }
+        let ok(parsed) = d.parse(spec,words,false,none()) else { return err("command group"); };
+        test.equal(d.count(parsed,"put"),list_len(items));
+        test.equal(d.count(parsed,"rm"),count-list_len(items));
+        test.equal(d.values(parsed,"<first name>"),names);
+        test.equal(d.values(parsed,"<value>"),items);
+        test.equal(d.value(parsed,"<first name>"),none());
+        test.equal(d.count(parsed,"--verbose"),verbose);
+        test.equal(d.flag(parsed,"-v"),verbose != 0);
+        if list_len(tags) == 0 { tags = ["one","two"]; }
+        for key in ["-t","--tag"] {
+            test.equal(d.values(parsed,key),tags);
+            test.equal(d.count(parsed,key),list_len(tags));
+            test.equal(d.value(parsed,key),none());
+        }
+        test.expect(is_err(d.parse(spec,[..words,"put","extra"],false,none())),"incomplete last group");
+        test.expect(is_err(d.parse(spec,[],false,none())),"one group required");
+        ok(())
+    })
+}
+
+fn test_docopt_flag_forms_and_stop_marker() -> result<unit> {
+    let spec = "Optionſ: -n, --number=N  Count. [default: 7]\n  -q, --quiet  Quiet.\nUſage: read [-q] [-nN] [ARG...]";
+    trials(|n| {
+        let number = int_text(n);
+        let rest = ["-","--","--quiet","-n" + number,"",sample_text(n)];
+        let variants = [["-qn"+number],["--quiet","--number="+number],["-q","-n",number]];
+        for flags in variants {
+            let ok(parsed) = d.parse(spec,[..flags,"--",..rest],false,none())
+                else { return err("equivalent flags"); };
+            for key in ["--number","-n"] {
+                test.equal(d.value(parsed,key),some(number));
+                test.equal(d.number(parsed,key)?,some(n));
+                test.equal(d.count(parsed,key),1);
+            }
+            test.equal(d.values(parsed,"ARG"),rest);
+            test.equal(d.value(parsed,"ARG"),none());
+            test.expect(d.flag(parsed,"--quiet") && d.flag(parsed,"-q"),"short alias");
+        }
+        let ok(absent) = d.parse(spec,[],false,none()) else { return err("default number"); };
+        test.equal(d.number(absent,"-n")?,some(7));
+        test.equal(d.number(absent,"--quiet")?,none());
+        for invalid in [["-q","-q"],["--quiet="+number],["-n"],["-qZ"],["--number",number,"-n0"]] {
+            let err(issue) = d.parse(spec,invalid,false,none()) else { return err("invalid flags"); };
+            test.equal(issue.status,1);
+            test.expect(issue.stderr && text_contains(issue.message,"Uſage: read"),"usage diagnostic");
+        }
+        let ok(bad) = d.parse(spec,["--number="+number+"x"],false,none())
+            else { return err("text flag"); };
+        test.expect(is_err(d.number(bad,"-n")),"non-digit suffix");
+        ok(())
+    })
+}
+
+fn test_docopt_unicode_operands() -> result<unit> {
+    // Some symbols are uppercase only inside brackets. Mathematical
+    // letters include both capitals and reserved positions.
+    let classes = [("ÉΩ",true,true), ("ℝ",true,true), ("𝐀",true,true), ("𝐚",false,false),
+                   ("\u{1d49d}",false,false), ("\u{1d6a8}",true,true), ("\u{1d6c2}",false,false),
+                   ("\u{1d7ca}",true,true), ("Ⅰ",false,true), ("Ⓐ",false,true),
+                   ("\u{1f130}",false,true), ("雪",false,false), ("Été",false,false)];
+    trials(|n| {
+        let entry = classes[n%list_len(classes)];
+        let name = entry.0;
+        let raw = "name " + int_text(n);
+        let angled = "<" + name + ">";
+        let ok(capture) = d.parse("Usage: tool " + angled,[raw],false,none())
+            else { return err("bracketed operand"); };
+        let key = if entry.2 { name } else { angled };
+        test.equal(d.value(capture,key),some(raw));
+        test.equal(d.value(capture,if entry.2 { angled } else { name }),none());
+        let bare = "Usage: tool " + name;
+        let ok(parsed) = d.parse(bare,[if entry.1 { raw } else { name }],false,none())
+            else { return err("bare word"); };
+        test.equal(d.value(parsed,name),if entry.1 { some(raw) } else { none() });
+        test.equal(d.count(parsed,name),1);
+        if !entry.1 { test.expect(is_err(d.parse(bare,[raw],false,none())),"literal command"); }
+        let doc = "Usage: tool --label=<display name> <file name>";
+        let ok(spaced) = d.parse(doc,["--label="+raw,"雪"],false,none())
+            else { return err("quoted operand names"); };
+        test.equal(d.value(spaced,"--label"),some(raw));
+        test.equal(d.values(spaced,"<file name>"),["雪"]);
+        let options = "Usage: tool [-éN]\n\nOptions:\n  -é, --échelle=N  Scale.\n";
+        let ok(attached) = d.parse(options,["-é"+int_text(n)],false,none())
+            else { return err("attached value after multibyte option"); };
+        test.equal(d.number(attached,"-é")?,some(n));
+        test.equal(d.value(attached,"--échelle"),some(int_text(n)));
+        ok(())
+    })
+}
+
+fn test_docopt_first_match_and_diagnostics() -> result<unit> {
+    let spec = "Usage: show --help\n  show --version\n  show copy <left>\n  show CMD <right>\n\nOptions:\n  -h, --help  Help.\n  --version   Version.\n";
+    let invalid = ["...", "| bad", "bad |", "[", "()", "x )", "[a)", "(a", "--one=bad", "--label=<missing",
+                   "--size\n\nOptions:\n  --size=N  Size.", "-n ]\n\nOptions:\n  -n N  Count.",
+                   "--x=X\n\nOptions:\n  --x  Switch.", "-x\n\nOptions:\n  -x -y  Too many.",
+                   "[options]\n\nOptions:\n  --one --two  Bad.", "[options]\n\nOptions:\n  --one=low",
+                   "[options]\n\n[default: no flag]", "[options]\n\n  --x  No value [default: 1]",
+                   "[options]\n\n  --x=X  Value [default: 1]\n  [default: 2]"];
+    trials(|n| {
+        let label = "v" + int_text(n);
+        let help = if n%2 == 0 { "--help" } else { "-h" };
+        let err(info) = d.parse(spec,[help],false,some(label)) else { return err("help parsed as input"); };
+        test.equal(info.status,0);
+        test.equal(info.stderr,false);
+        test.equal(info.message,spec);
+        let err(release) = d.parse(spec,["--version"],false,some(label))
+            else { return err("version parsed as input"); };
+        test.equal(release.message,label+"\n");
+        test.equal(release.status,0);
+        test.equal(release.stderr,false);
+        let ok(unset) = d.parse(spec,["--version"],false,none()) else { return err("no version set"); };
+        test.expect(d.flag(unset,"--version"),"version without label is a flag");
+        let first = n%3 != 0;
+        let command = if first { "copy" } else { label };
+        let ok(m) = d.parse(spec,[command,label],false,some("1.0")) else { return err("positional alternative"); };
+        test.equal(d.value(m,"<left>"),if first { some(label) } else { none() });
+        test.equal(d.value(m,"<right>"),if first { none() } else { some(label) });
+        test.equal(d.value(m,"CMD"),if first { none() } else { some(command) });
+        let broken = "Usage: " + label + " " + invalid[n%list_len(invalid)];
+        let err(problem) = d.parse(broken,[],false,none()) else { return err("invalid specification"); };
+        test.equal(problem.status,1);
+        test.expect(problem.stderr && problem.message != "" && !text_contains(problem.message,"Invalid arguments."),
+                    "reject grammar before matching");
+        ok(())
+    })
+}
+
+// Keep an entire edit-distance row for short test names, independent
+// of the bounded band used to find suggestions in the parser.
+fn docopt_distance(text raw, text key) -> int {
+    let chars = utf8.codepoints(key);
+    let mut cost = [for i in 0..list_len(chars)+1 { i }];
+    for i, a in utf8.codepoints(raw) {
+        let mut row = [i+1];
+        for j, b in chars {
+            let diagonal = cost[j] + if a == b { 0 } else { 1 };
+            let one = 1 + if row[j] < cost[j+1] { row[j] } else { cost[j+1] };
+            push(row,if diagonal < one { diagonal } else { one });
+        }
+        cost = row;
+    }
+    cost[list_len(chars)]
+}
+
+fn test_docopt_suggestions_and_literal_words() -> result<unit> {
+    let spec = "Usage: use [-q] [--case] [--café] [--雪] [--xylophone]";
+    let keys = ["--café","--case","--xylophone","--雪"];
+    let parts = ["c","a","f","é","e","s","雪","👋","i","x","b"];
+    trials(|n| {
+        let mut key = "--";
+        for i in 0..1+n%11 { key += parts[draw(n,i)%list_len(parts)]; }
+        if list_contains(keys,key) { key += "z"; }
+        let mut best = 3;
+        let mut suggested = "";
+        for candidate in keys {
+            let score = docopt_distance(key,candidate);
+            if score < best {
+                best = score;
+                suggested = candidate;
+            }
+        }
+        let err(issue) = d.parse(spec,[key],false,none()) else { return err("unknown flag accepted"); };
+        let hint = if best < 3 { ". Did you mean '" + suggested + "'?" } else { "" };
+        test.equal(issue.message,"Unknown flag: '" + key + "'" + hint + "\n\n" + spec + "\n");
+        test.expect(issue.stderr && issue.status == 1,"suggestion status");
+        let args = ["--not a switch","--x=\n","-q rest","-"];
+        let ok(words) = d.parse("Usage: use WORD...",args,false,none())
+            else { return err("positional words"); };
+        test.equal(d.values(words,"WORD"),args);
+        test.equal(d.count(words,"WORD"),list_len(args));
+        ok(())
+    })
+}
+
+fn test_docopt_optional_and_required_counts() -> result<unit> {
+    trials(|n| {
+        let copies = n%5;
+        let args = [for _ in 0..copies { "-x" }];
+        let usage = "Usage: run [-x] -x -x";
+        let match_count = d.parse(usage,args,false,none());
+        if copies == 2 || copies == 3 {
+            let ok(parsed) = match_count else { return err("required flags"); };
+            test.equal(d.count(parsed,"-x"),copies);
+        } else { test.expect(is_err(match_count),"required and optional multiplicities"); }
+        // A repeatable group which can match zero words must stop even
+        // when multiple alternatives reach exactly the same position.
+        let values = [for _ in 0..copies { "go" }];
+        let ok(repeat) = d.parse("Usage: run [(go | go)]...",values,false,none())
+            else { return err("optional command group"); };
+        test.equal(d.count(repeat,"go"),copies);
+        let ok(empty) = d.parse("Usage: run",[],false,none()) else { return err("zero arguments"); };
+        test.equal(d.value(empty,"-x"),none());
+        let ok(skipped) = d.parse("Usage: run [options]\n\n  -long  Not a short name.\n  -q  [short] [default: missing",[],false,none())
+            else { return err("ignored prose"); };
+        test.equal(d.flag(skipped,"-q"),false);
+        for invalid in ["", "Usage:", "Usage: run [options]\n\n  -=q", "Usage: run [--x]\n\n  --x=N  Count."] {
+            let err(issue) = d.parse(invalid,[],false,none()) else { return err("missing specification"); };
+            test.expect(issue.stderr && issue.status == 1,"bad specification status");
+        }
+        let ok(literal) = d.parse("Usage: run \u{a7ce}",["\u{a7ce}"],false,none())
+            else { return err("literal command"); };
+        test.expect(d.flag(literal,"\u{a7ce}"),"literal outside Unicode 16 capitals");
+        test.equal(d.value(literal,"\u{a7ce}"),none());
         ok(())
     })
 }
