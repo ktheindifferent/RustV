@@ -393,7 +393,7 @@ match the byte count and Python's digest.
 
 - `compiler/syntax.rv` validates and emits hex and UTF-8 byte literals for later stages. `bootstrap/syntax_seed.rs` keeps an independent implementation. Native modules need static views, standard ones use shared bytes. Compare `python3 tests/syntax.py`, `python3 tests/literals.py` and `python3 tests/native_library.py`.
 
-- `compiler/records.rv` emits record attributes, aliases, defaults and typed CSV adapters. The parser supplies validated literal tokens, field types, generic bounds and the resolved optional flag. Avoid inferring a second deserialization bound on `T: json`. The Rust seed in `bootstrap/parser.rs` stays independent. Compare with `python3 tests/schema_migration.py` and `python3 tools/contracts.py compiler.syntax`.
+- `compiler/records.rv` reads data modifiers and emits enum variants, derived traits, record attributes, aliases, defaults and typed CSV adapters. Preserve the consumed token count on invalid modifiers and the shape of empty payloads. The parser supplies validated literal tokens, field types, generic bounds and the resolved optional flag. Avoid inferring a second deserialization bound on `T: json`. The Rust seed in `bootstrap/parser.rs` stays independent. Compare with `python3 tests/schema_migration.py` and `python3 tools/contracts.py compiler.syntax`.
 
 - `compiler/lengths.rv` indexes declarations and generic arguments using the spans in `compiler/parameter_spans.rv`. Keep the token vector shared during the walk through `scanner::with_words`. The host evaluates scalar lengths and supplies the slot lookup across files. See [the compiler notes](architecture.md#compiler) for the independent seed and tests.
 

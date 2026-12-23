@@ -420,6 +420,12 @@ struct DataProperties {
 }
 
 impl DataProperties {
+    #[cfg(rv_scanner)]
+    fn traits(&self) -> String {
+        super::scanner::rv_data_traits(self.copy, self.equal, self.ordered, self.hash)
+    }
+
+    #[cfg(not(rv_scanner))]
     fn traits(&self) -> &'static str {
         if self.hash {
             return match (self.copy, self.ordered) {
@@ -1061,6 +1067,47 @@ impl Parser {
         Ok(format!("pub type rv_{name}{args} = {target};\n"))
     }
 
+    #[cfg(rv_scanner)]
+    fn data_modifiers(&mut self) -> Result<DataProperties> {
+        let words = self.words.as_slice();
+        let flags = super::scanner::rv_data_modifiers(|i| {
+            words.get(i as usize).cloned().unwrap_or_default()
+        });
+        self.words.pos += flags.p_consumed as usize;
+        if !flags.p_failure.is_empty() {
+            return Err(flags.p_failure);
+        }
+        Ok(DataProperties {
+            copy: flags.p_copied,
+            equal: flags.p_equal,
+            ordered: flags.p_ordered,
+            hash: flags.p_hashed,
+        })
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn data_modifiers(&mut self) -> Result<DataProperties> {
+        let mut data = DataProperties::default();
+        while self.at("copy") || self.at("eq") || self.at("ord") || self.at("hash") {
+            let modifier = self.take()?;
+            let flag = match modifier.as_str() {
+                "copy" => &mut data.copy,
+                "ord" => &mut data.ordered,
+                "hash" => &mut data.hash,
+                _ => &mut data.equal,
+            };
+            if *flag { return Err(format!("duplicate {modifier} modifier")); }
+            *flag = true;
+            if !data.equal && (self.at("copy") || self.at("ord") || self.at("hash")) {
+                continue;
+            }
+            if !self.at("struct") && !self.at("enum") {
+                return Err(format!("{modifier} requires a struct or enum declaration"));
+            }
+        }
+        Ok(data)
+    }
+
     fn data_field(&mut self, data: &DataProperties) -> Result<String> {
         let start = self.words.pos;
         let field = self.ty()?;
@@ -1218,7 +1265,7 @@ impl Parser {
         let attrs = super::scanner::rv_record_attributes(
             layout, format.is_some(), rules.strict, declaration.clone(),
             super::scanner::RvList::new(parameters.names), super::scanner::RvList::new(parameters.bounds),
-            data.traits().into(),
+            data.traits(),
         );
         #[cfg(not(rv_scanner))]
         let attrs = {
@@ -1329,25 +1376,27 @@ impl Parser {
             if layouts.contains_key(&label) {
                 return Err(format!("duplicate variant {name}::{label}"));
             }
-            let mut variant = format!("v_{label}");
+            let mut fields = Vec::new();
+            let mut shape = None;
             let mut layout = Fields::Unit;
             if self.at("(") || self.at("{") {
                 let named = self.at("{");
                 let close = if named { "}" } else { ")" };
                 self.discard()?;
-                let mut fields = Vec::new();
+                shape = Some(named);
                 let mut names = BTreeSet::new();
                 while !self.at(close) {
                     let ty = self.data_field(&data)?;
-                    fields.push(if named {
+                    let field = if named {
                         let field = self.name()?;
                         if !names.insert(field.clone()) {
                             return Err(format!("duplicate field {field} in {name}::{label}"));
                         }
-                        format!("p_{field}: {ty}")
+                        field
                     } else {
-                        ty
-                    });
+                        String::new()
+                    };
+                    fields.push((field, ty));
                     if !self.at(",") {
                         break;
                     }
@@ -1355,13 +1404,26 @@ impl Parser {
                 }
                 self.expect(close)?;
                 layout = if named { Fields::Named(names) } else { Fields::Positional(fields.len()) };
-                let fields = fields.join(", ");
-                variant.push_str(&if named {
-                    format!(" {{ {fields} }}")
-                } else {
-                    format!("({fields})")
-                });
             }
+            #[cfg(rv_scanner)]
+            let variant = super::scanner::rv_render_variant(
+                label.clone(), shape, super::scanner::RvList::new(fields),
+            );
+            #[cfg(not(rv_scanner))]
+            let variant = {
+                let mut variant = format!("v_{label}");
+                if let Some(named) = shape {
+                    let fields = fields.into_iter().map(|(field, ty)| {
+                        if named { format!("p_{field}: {ty}") } else { ty }
+                    }).collect::<Vec<_>>().join(", ");
+                    if named {
+                        variant.push_str(&format!(" {{ {fields} }}"));
+                    } else {
+                        variant.push_str(&format!("({fields})"));
+                    }
+                }
+                variant
+            };
             layouts.insert(label, layout);
             variants.push(variant);
             if !self.at(",") {
@@ -1371,6 +1433,11 @@ impl Parser {
         }
         self.expect("}")?;
         self.declarations.enumeration(&name, layouts)?;
+        #[cfg(rv_scanner)]
+        return Ok(super::scanner::rv_render_enum(
+            name, declaration, data.traits(), super::scanner::RvList::new(variants),
+        ));
+        #[cfg(not(rv_scanner))]
         Ok(format!(
             "#[derive({})] pub enum rv_{name}{declaration} {{ {} }}\n",
             data.traits(), variants.join(", ")
@@ -2810,24 +2877,7 @@ impl Parser {
             self.declarations.begin_item();
             let first = self.words.pos;
             let offset = out.len();
-            let mut data = DataProperties::default();
-            while self.at("copy") || self.at("eq") || self.at("ord") || self.at("hash") {
-                let modifier = self.take()?;
-                let flag = match modifier.as_str() {
-                    "copy" => &mut data.copy,
-                    "ord" => &mut data.ordered,
-                    "hash" => &mut data.hash,
-                    _ => &mut data.equal,
-                };
-                if *flag { return Err(format!("duplicate {modifier} modifier")); }
-                *flag = true;
-                if !data.equal && (self.at("copy") || self.at("ord") || self.at("hash")) {
-                    continue;
-                }
-                if !self.at("struct") && !self.at("enum") {
-                    return Err(format!("{modifier} requires a struct or enum declaration"));
-                }
-            }
+            let data = self.data_modifiers()?;
             if self.at("@constant") {
                 self.discard()?;
                 let name = self.name()?;

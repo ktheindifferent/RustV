@@ -324,3 +324,56 @@ fn test_compiler_keyword_positions() -> result<unit> {
     test.equal(message, "pattern nesting exceeds 96 levels");
     ok(())
 }
+
+fn test_compiler_enum_shapes() -> result<unit> {
+    trials(|n| {
+        let label = "V" + int_text(n);
+        let leaf = render_variant(label, none(), []);
+        test.equal(leaf, "v_" + label);
+        test.equal(render_variant(label, some(false), []), leaf + "()");
+        test.equal(render_variant(label, some(true), []), leaf + " {  }");
+        let pair = render_variant("Pair", some(false), [("", "u64"), ("", "rv_T")]);
+        let state = render_variant("State", some(true), [("ok", "bool"), (label, "Option<rv_T>")]);
+        let tag = render_enum(label, "<rv_T>", "Clone", [leaf, pair, state]);
+        test.equal(tag, "#[derive(Clone)] pub enum rv_" + label + "<rv_T> { " + leaf +
+            ", v_Pair(u64, rv_T), v_State { p_ok: bool, p_" + label + ": Option<rv_T> } }\n");
+        ok(())
+    })
+}
+
+fn test_compiler_data_modifiers() -> result<unit> {
+    trials(|n| {
+        let mut words = list<text>();
+        let copied = n & 1 != 0;
+        let ordered = n & 2 != 0;
+        let hashed = n & 4 != 0;
+        if copied { push(words, "copy"); }
+        if ordered { push(words, "ord"); }
+        if hashed { push(words, "hash"); }
+        let count = list_len(words);
+        let form = if n & 8 == 0 { "struct" } else { "enum" };
+        push(words, form);
+        let flags = data_modifiers(|i| words[i]);
+        test.equal(flags.consumed, count);
+        test.equal(flags.failure, "");
+        test.equal(flags.copied, copied);
+        test.equal(flags.ordered, ordered);
+        test.equal(flags.hashed, hashed);
+        let traits = data_traits(copied, false, ordered, hashed);
+        test.equal(text_contains(traits, "Copy"), copied);
+        test.equal(text_contains(traits, "PartialEq"), count > 0);
+        test.equal(text_contains(traits, ", Eq"), ordered || hashed);
+        test.equal(text_contains(traits, "PartialOrd"), ordered);
+        test.equal(text_contains(traits, "Hash"), hashed);
+        let kind = ["copy", "ord", "hash"][n % 3];
+        let repeated = data_modifiers(|i| kind);
+        test.equal(repeated.consumed, 2);
+        test.equal(repeated.failure, "duplicate " + kind + " modifier");
+        let misplaced = data_modifiers(|i| if i == 0 { "eq" } else { kind });
+        test.equal(misplaced.consumed, 1);
+        test.equal(misplaced.failure, "eq requires a struct or enum declaration");
+        let eq_only = data_modifiers(|i| if i == 0 { "eq" } else { form });
+        test.equal(data_traits(false, eq_only.equal, false, false), "Clone, PartialEq");
+        ok(())
+    })
+}

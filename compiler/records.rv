@@ -32,6 +32,76 @@ fn record_layout(list<text> tokens) -> option<list<int>> {
     return some(fields);
 }
 
+// Carry the consumed token count on failure as well. The driver uses
+// that cursor for the source location on the next diagnostic.
+struct DataModifiers(bool copied, bool equal, bool ordered, bool hashed, int consumed, text failure);
+
+fn data_modifiers(fn(int) -> text read) -> DataModifiers {
+    let mut flags = DataModifiers(false, false, false, false, 0, "");
+    let mut word = read(0);
+    loop {
+        let previous = match word {
+            "copy" { flags.copied }
+            "eq" { flags.equal }
+            "ord" { flags.ordered }
+            "hash" { flags.hashed }
+            _ { return flags; }
+        };
+        flags.consumed += 1;
+        if previous {
+            flags.failure = "duplicate " + word + " modifier";
+            return flags;
+        }
+        if word == "copy" { flags.copied = true; }
+        else if word == "eq" { flags.equal = true; }
+        else if word == "ord" { flags.ordered = true; }
+        else { flags.hashed = true; }
+        let next = read(flags.consumed);
+        if !flags.equal && (next == "copy" || next == "ord" || next == "hash") {
+            word = next;
+            continue;
+        }
+        if next != "struct" && next != "enum" {
+            flags.failure = word + " requires a struct or enum declaration";
+        }
+        return flags;
+    }
+}
+
+fn data_traits(bool copied, bool equal, bool ordered, bool hashed) -> text {
+    let mut traits = "Clone";
+    if copied { text_append(traits, ", Copy, Debug"); }
+    if copied || equal || ordered || hashed { text_append(traits, ", PartialEq"); }
+    if ordered || hashed { text_append(traits, ", Eq"); }
+    if ordered { text_append(traits, ", PartialOrd, Ord"); }
+    if hashed { text_append(traits, ", Hash"); }
+    traits
+}
+
+// A unit variant, an empty tuple and an empty named variant all have
+// zero fields. Retain the delimiters even when the payload is empty.
+fn render_variant(text label, option<bool> named, list<(text, text)> fields) -> text {
+    let mut out = "v_" + label;
+    let some(record) = named else { return out; };
+    text_append(out, if record { " { " } else { "(" });
+    for i, field in fields {
+        if i != 0 { text_append(out, ", "); }
+        if record {
+            text_append(out, "p_");
+            text_append(out, field.0);
+            text_append(out, ": ");
+        }
+        text_append(out, field.1);
+    }
+    text_append(out, if record { " }" } else { ")" });
+    out
+}
+
+fn render_enum(text name, text declaration, text traits, list<text> variants) -> text {
+    text_join(["#[derive(", traits, ")] pub enum rv_", name, declaration,
+        " { ", text_join(variants, ", "), " }\n"], "")
+}
+
 // Serde must infer each lifetime bound once. An explicit json constraint
 // already covers all input lifetimes. Const parameters are never types.
 fn record_attributes(bool layout, bool serial, bool strict, text declaration,
