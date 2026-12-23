@@ -70,6 +70,19 @@ fn test_gzip_members() -> result<unit> {
         test.expect(size >= 18 && size <= length + 23, "gzip expansion");
         test.equal(encoded[..8], hex"1f8b080000000000");
         test.equal(await_rust(gzip.decompress(encoded, length))?, value);
+        let filename = encoding.bytes(int_text(n));
+        let header = bytes.join([hex"1f8b0818", encoded[4..10], filename], b"");
+        let labeled = bytes.join([header, b"\0note\0", encoded[10..]], b"");
+        test.equal(await_rust(gzip.decompress(labeled, length))?, value);
+        test.expect(is_err(await_rust(gzip.decompress(header, length))), "unterminated filename");
+        let block = sample_bytes(n, 1 + n%32);
+        let repeated = bytes.join([block; 16], b"");
+        let packed = await_rust(gzip.compress(repeated, 6))?;
+        let extent = bytes.len(repeated);
+        test.equal(await_rust(gzip.decompress(packed, extent))?, repeated);
+        test.expect(is_err(await_rust(gzip.decompress(packed, extent - 1))), "reference exceeds output");
+        let cut = 10 + draw(n, 1) % (bytes.len(packed) - 10);
+        test.expect(is_err(await_rust(gzip.decompress(packed[..cut], extent))), "truncated member");
         let both = bytes.concat(encoded, encoded);
         test.equal(await_rust(gzip.decompress(both, 2*length))?, bytes.concat(value, value));
         if length > 0 {

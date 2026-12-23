@@ -85,6 +85,14 @@ inputs are reproducible. OS-provided values and worker completion
 order can vary, so the corresponding tests
 check the allowed range of results.
 
+The [archive](../tests/contracts/stdlib/archive.rv) and
+[filesystem](../tests/contracts/stdlib/filesystem.rv) cases check what
+remains after a failed operation. An invalid link must leave the old
+archive intact. A copy one byte over budget must leave no partial tree.
+The [compression cases](../tests/contracts/stdlib/compression.rv) check
+repeated blocks against exact and one-byte-short output limits. Run
+`python3 tools/contracts.py stdlib.archive stdlib.filesystem stdlib.compression --seed 6630 --cases 128`.
+
 The [integer checks](../tests/contracts/stdlib/math.rv) determine which
 signed operations fit before comparing the ordinary, checked and
 saturating results. They include division by zero, the smallest signed

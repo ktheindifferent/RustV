@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std fs;
+use std text;
 use std encoding;
 use std bytes;
 use std test;
@@ -85,6 +86,34 @@ fn test_directory_tree_limits() -> result<unit> {
         test.equal(actual, expected);
         let after = await_rust(directory_tree.next(cursor, 1))?;
         test.expect(after.finished && list_len(after.entries) == 0, "entry after EOF");
+        ok(())
+    })
+}
+
+fn test_directory_copy_boundaries() -> result<unit> {
+    trials(|n| {
+        let tmp = fs.temporary()?;
+        let root = fs.join(tmp.path, "from");
+        let copy = fs.join(tmp.path, "to");
+        fs.create_dirs(root)?;
+        let key = "entry" + int_text(n);
+        let data = "é" + sample_text(n);
+        let size = text.byte_len(data);
+        fs.create_text(fs.join(root, key), data)?;
+        let stamp = fs.scoped_file_info(root, key)?;
+        let raw = encoding.unhex(stamp.stamp)?;
+        test.equal(stamp.size, size);
+        test.equal(bytes.len(raw), 20);
+        test.equal(encoding.read_uint_le(raw, 0, 8), some(stamp.change_stamp));
+        test.equal(fs.scoped_file_info(root, key)?.stamp, stamp.stamp);
+        test.expect(is_err(fs.copy_tree(root, copy, 0, size)), "zero entry budget");
+        test.expect(is_err(fs.copy_tree(root, copy, 1, size - 1)), "short byte budget");
+        test.expect(!fs.entry_exists(copy)?, "partial tree after failure");
+        let counts = fs.copy_tree(root, copy, 1, size)?;
+        test.equal((counts.files, counts.directories, counts.bytes), (1, 0, size));
+        let target = fs.join(copy, key);
+        test.expect(is_err(fs.read_text_bounded(target, size - 1)), "read exceeded its budget");
+        test.equal(fs.read_text_bounded(target, size)?, data);
         ok(())
     })
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std color as c;
+use std math;
 use std text;
 use std test;
 
@@ -90,6 +91,28 @@ fn test_color_spaces() -> result<unit> {
     test.equal(c.mix(right,left,0.5f64,"hsl")?, red);
     trials(|n| {
         let input = c.from_rgba(n & 0xffffffff);
+        let r = n >> 16 & 255;
+        let g = n >> 8 & 255;
+        let blue = n & 255;
+        let positive = r + 1;
+        test.expect(is_err(c.parse(f"rgb({r}e+ 0 1)")), "missing exponent");
+        test.equal(c.parse(f"rgb({positive}e999 0 0)")?, red);
+        test.equal(c.parse(f"rgba( {r}, {g}, {blue}, 100% )")?, c.rgb(r,g,blue));
+        let degrees = n % 360;
+        test.equal(c.parse(f"hsl({degrees}deg 100% 50%)")?,
+                   c.make("hsl",math.real(degrees),1f64,0.5f64,1f64)?);
+        let index = 232 + n % 24;
+        let channel = 8 + 10 * (index - 232);
+        test.equal(c.parse(f"ansi_8bit({index})")?, c.rgb(channel,channel,channel));
+        test.expect(is_err(c.parse(f"ansi_8bit({index}0)")), "large palette index");
+        let key = (100 * (255-r) + 127) / 255;
+        test.equal(c.format(c.rgb(r,r,r), "cmyk", true)?, f"cmyk(0,0,0,{key})");
+        // A hue on either side of zero takes the short route through red.
+        let half = 1f64 + math.real(n % 85);
+        let warm = c.make("hsl",360f64-half,1f64,0.5f64,1f64)?;
+        let cool = c.make("hsl",half,1f64,0.5f64,1f64)?;
+        test.equal(c.mix(warm,cool,0.5f64,"hsl")?, red);
+        test.equal(c.mix(cool,warm,0.5f64,"hsl")?, red);
         for space in ["rgb","hsv","xyz","lab","lch","oklab","oklch"] {
             let p = c.components(input,space)?;
             let back = c.packed_rgba(c.make(space,p.first,p.second,p.third,p.alpha)?);

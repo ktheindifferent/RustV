@@ -49,6 +49,21 @@ fn test_url_ip() -> result<unit> {
         test.equal(ip.version, 4);
         test.equal(ip.octets, option_unwrap_or(bytes.from_octets([192, 0, x, y]), b""));
         test.expect(is_none(url.ip(f"192.0.{x}.{y + 256}")), "octet overflow");
+        let some(mapped) = url.ip("0:0:0:0:0:FFFF:" + s) else { return err("mapped IPv4"); };
+        test.equal(mapped.text, "::ffff:" + s);
+        test.equal(mapped.version, 6);
+        test.equal(mapped.octets, bytes.concat(hex"00000000000000000000ffff", ip.octets));
+        let v = n & 0xffff;
+        let long = f"ABCD:0:0:1:0:0:2:{v:x}";
+        let some(v6) = url.ip(long) else { return err("IPv6 words"); };
+        test.equal(v6.text, f"abcd::1:0:0:2:{v:x}");
+        test.equal(v6.octets, bytes.concat(hex"abcd000000000001000000000002",
+                                        option_unwrap_or(bytes.from_octets([y,x]), b"")));
+        let some(parsed) = url.ip(v6.text) else { return err("lost canonical address"); };
+        test.equal((parsed.text,parsed.version,parsed.octets), (v6.text,6,v6.octets));
+        test.expect(is_none(url.ip(long + ":0")), "ninth word");
+        test.expect(is_none(url.ip(f"::1::2:{v:x}")), "multiple compressed runs");
+        test.expect(is_none(url.ip(f"::{v + 65536:x}")), "word overflow");
         if let some(v) = url.ip(sample_text(n)) {
             test.expect(v.version == 4 || v.version == 6, "version");
             test.equal(bytes.len(v.octets), if v.version == 4 { 4 } else { 16 });

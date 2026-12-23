@@ -34,6 +34,21 @@ fn test_windows_quoting_and_substitution() -> result<unit> {
         test.equal(list_len(parsed),1);
         test.equal(parsed[0].units,u.utf16(quoted));
         test.equal(parsed[0].pattern,none());
+        let pattern = "match" + int_text(n) + "*";
+        let generated = u.utf16("\"" + quoted + "\" " + pattern + " none*");
+        let hits = [for i in 0..(n%5) { path(f"hit{n}-{i}") }];
+        let paths = expand(generated, |units| path(_decode(units)),
+                           |glob| if glob == pattern { hits } else { [] });
+        let mut expected = [path(quoted)];
+        if list_len(hits) == 0 {
+            push(expected, path(pattern));
+        } else {
+            list_extend(expected, hits);
+        }
+        push(expected, path("none*"));
+        test.equal(paths,expected);
+        let broken = if n & 1 == 0 { 0xd800u16 } else { 0xdc00u16 };
+        test.equal(_decode([broken, 0x61u16, broken]), "?a?");
         ok(())
     })
 }

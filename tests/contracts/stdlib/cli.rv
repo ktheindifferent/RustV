@@ -145,6 +145,30 @@ fn test_cli_command_errors() -> result<unit> {
         let bad = "--unavailable" + int_text(n);
         let err(d) = cli.parse(spec, [path(bad)]) else { return err("accepted unregistered option"); };
         test.expect(d.stderr && d.status == 2 && text_contains(d.message, bad), "unknown option diagnostic");
+        let id = int_text(n);
+        let name = "run" + id;
+        let mode = cli.describe_choices(cli.choices(cli.value("kind","k","KIND","File type"),
+                    ["type" + id, "plain text"]), ["Item" + id, "Other"]);
+        let leaf = cli.command(name, "", "Export", [mode, cli.positional("file","FILE","Output")]);
+        let group = cli.require_command(cli.subcommand(root,leaf));
+        let err(show) = cli.parse(group, [path("help"),path(name)]) else { return err("no child help"); };
+        test.expect(!show.stderr && show.status == 0 && text_contains(show.message,"Item" + id) &&
+                    text_contains(show.message,"Output"), "child help choices");
+        let manual = cli.manpage(leaf)?;
+        test.expect(text_contains(manual,"FILE") && text_contains(manual,"Item" + id), "manual details");
+        for (words, expected) in [
+            (["--verbose"], "requires a subcommand"),
+            (["help", "unknown" + id], "unknown" + id),
+            (["rnu" + id], name),
+            ([name, "--kind"], "a value is required"),
+            ([name, "--kind=x"], "possible values: type" + id + ", \"plain text\""),
+            ([name, "a", "extra" + id], "unexpected argument 'extra" + id + "'")
+        ] {
+            let err(issue) = cli.parse(group, [for word in words { path(word) }])
+                else { return err("accepted invalid subcommand or value"); };
+            test.expect(issue.stderr && issue.status == 2 && text_contains(issue.message,expected),
+                        "missing " + expected + " in " + issue.message);
+        }
         ok(())
     })
 }
