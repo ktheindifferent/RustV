@@ -146,7 +146,7 @@ fn test_compiler_generic_lists() -> result<unit> {
         let value = "Value"+int_text(n);
         let length = "Length"+int_text(draw(n,0));
         let valid = [..prefix,value,",","const",length,",",">",";"];
-        let params = parse_type_parameters(valid,at,"Host",false,false,[]);
+        let params = parse_type_parameters(valid,at,"Host",false,false,false,[]);
         test.equal((params.error,params.next),("",at+6));
         test.equal(params.names,["rv_"+value,"rv_"+length]);
         test.equal(params.bounds,["rv_"+value+": Clone","const rv_"+length+": usize"]);
@@ -156,12 +156,12 @@ fn test_compiler_generic_lists() -> result<unit> {
         let empty = [..prefix,">",";"];
         let none_given = parse_type_arguments(empty,at,[],[],aliases,false);
         test.equal((none_given.next,none_given.error),(at,"expected at least one type argument"));
-        let missing = parse_type_parameters(empty,at,"Host",false,false,[]);
+        let missing = parse_type_parameters(empty,at,"Host",false,false,false,[]);
         test.equal((missing.next,missing.error),(at,"expected a type parameter"));
         for end in at..at+6 {
             let short = parse_type_arguments(instance[..end],at,[],[],aliases,false);
             test.expect(short.error != "" && short.next == end,"cut argument list");
-            let partial = parse_type_parameters(valid[..end],at,"Host",false,false,[]);
+            let partial = parse_type_parameters(valid[..end],at,"Host",false,false,false,[]);
             test.expect(partial.error != "" && partial.next == end,"cut parameter list");
         }
         let comma = [..prefix,value,length,">"];
@@ -174,19 +174,25 @@ fn test_compiler_generic_lists() -> result<unit> {
                              (length,"type parameter "+length+" hides the enclosing type"),
                              (reserved,"reserved type parameter "+reserved),
                              (int_text(n),"expected identifier, got "+int_text(n))] {
-            let row = parse_type_parameters([..prefix,value,",",word,">"],at,length,false,false,[]);
+            let row = parse_type_parameters([..prefix,value,",",word,">"],at,length,false,false,false,[]);
             test.equal((row.names,row.next,row.error),(["rv_"+value],at+3,error));
         }
         test.expect(reserved_name("fn") && !reserved_name("fn"+value),"keyword suffix");
-        let bad_bound = parse_type_parameters([..prefix,value,":",length,">"],at,"Host",false,false,[]);
+        let bad_bound = parse_type_parameters([..prefix,value,":",length,">"],at,"Host",false,false,false,[]);
         test.equal((bad_bound.next,bad_bound.error),(at+3,"unknown bound "+length+" for "+value));
         let traits = [..prefix,value,":",length,"+","json",">"];
-        let invalid = parse_type_parameters(traits,at,"Host",false,false,[length]);
+        let invalid = parse_type_parameters(traits,at,"Host",false,false,false,[length]);
         test.equal((invalid.next,invalid.error),(at+5,"the json bound requires use std json;"));
-        let json_ok = parse_type_parameters(traits,at,"Host",false,true,[length]);
+        let json_ok = parse_type_parameters(traits,at,"Host",false,true,false,[length]);
         test.equal((json_ok.next,json_ok.error),(at+6,""));
         test.equal(json_ok.bounds,["rv_"+value+": Clone + rv_"+length+
             " + rustv_modules::serde::Serialize + rustv_modules::serde::de::DeserializeOwned"]);
+        let row = [..prefix,value,":","csv","+",length,">"];
+        let no_csv = parse_type_parameters(row,at,"Host",false,true,false,[length]);
+        test.equal((no_csv.next,no_csv.error),(at+5,"the csv bound requires use std csv;"));
+        let typed = parse_type_parameters(row,at,"Host",false,false,true,[length]);
+        test.equal((typed.next,typed.error),(at+6,""));
+        test.equal(typed.bounds,["rv_"+value+": Clone + rustv_modules::csv::Record + rv_"+length]);
         ok(())
     })
 }

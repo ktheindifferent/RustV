@@ -30,6 +30,10 @@ fn main() {
 }
 """
 bad = [
+    ("trait csv {}", "reserved trait name csv"),
+    ("fn a<T: csv>(T value) {}", "the csv bound requires use std csv"),
+    ("trait Schema: csv {}", "the csv bound requires use std csv"),
+    ("trait Schema { type Row: csv; }", "the csv bound requires use std csv"),
     ("fn a<T: json>(T value) {}", "the json bound requires use std json"),
     ("use std json; fn a<T>(text x) -> result<T> { json.decode(x) }", "declare `T: json`"),
     ("use std json; struct Bag(int n); fn a<T: json>(T x) {} fn main() { a(Bag(1)); }",

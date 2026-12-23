@@ -35,11 +35,11 @@ fn test_compiler_type_tokens() -> result<unit> {
     test.equal(args.types, ["u64", "_"]);
     test.equal(args.next, 5);
     test.expect(parse_type_arguments([">"], 0, [], [], aliases, false).error != "", "empty arguments");
-    let params = parse_type_parameters(["T", ",", "const", "N", ">"], 0, "A", false, false, []);
+    let params = parse_type_parameters(["T", ",", "const", "N", ">"], 0, "A", false, false, false, []);
     test.equal(params.names, ["rv_T", "rv_N"]);
     test.equal(params.bounds[1], "const rv_N: usize");
     for bad in [["T", ",", "T", ">"], ["int", ">"], ["A", ">"], ["T", ":", "json", ">"], ["const"]] {
-        test.expect(parse_type_parameters(bad, 0, "A", false, false, []).error != "", "invalid type parameter");
+        test.expect(parse_type_parameters(bad, 0, "A", false, false, false, []).error != "", "invalid type parameter");
     }
     trials(|n| {
         let name = "item_" + int_text(n);
@@ -161,10 +161,10 @@ fn test_compiler_nested_type_grammar() -> result<unit> {
         let bad = parse_type(words, 0, std, packages, aliases, false, false, 0);
         test.expect(bad.error != "" && bad.next <= list_len(words), "invalid nested type");
     }
-    let trailing = parse_type_parameters(["T", ",", ">"], 0, "Row", false, false, []);
+    let trailing = parse_type_parameters(["T", ",", ">"], 0, "Row", false, false, false, []);
     test.equal((trailing.names, trailing.next, trailing.error), (["rv_T"], 3, ""));
     for words in [[">"], ["T"], ["T", ","], ["T", "U", ">"]] {
-        let invalid = parse_type_parameters(words, 0, "Row", false, false, []);
+        let invalid = parse_type_parameters(words, 0, "Row", false, false, false, []);
         test.expect(invalid.error != "" && invalid.next <= list_len(words), "invalid parameter boundary");
     }
     let defaults = ["|", "a", ",", "b", "|", "map", "<", "text", ",", "list", "<", "int", ">", ">", ",", "y"];
@@ -262,7 +262,7 @@ fn test_compiler_spelling_and_type_names() -> result<unit> {
         test.equal(expected_type_token([name], 0, ">").error, "expected >, got " + name);
         let item = named_type("Row", ["<", name, ">"], 0, [], [], aliases, false, false, 0);
         test.equal((item.code, item.next), ("Row<rv_" + name + ">", 3));
-        let params = parse_type_parameters([name, ",", "T", ">"], 0, "Row", false, false, []);
+        let params = parse_type_parameters([name, ",", "T", ">"], 0, "Row", false, false, false, []);
         test.equal(params.names, ["rv_" + name, "rv_T"]);
         let expr = ["call", "(", "1", ",", name, ")", ",", "int"];
         test.equal(default_end(expr, 0, list_len(expr)), 6);
@@ -303,9 +303,9 @@ fn test_compiler_malformed_generics_and_callbacks() -> result<unit> {
         let short = parse_type(words, 0, ["task"], [], aliases, false, false, 0);
         test.equal((short.next, short.error), (list_len(words), "unexpected end of file"));
     }
-    let valid = parse_type_parameters(["T", ":", "eq", ">"], 0, "Row", false, false, []);
+    let valid = parse_type_parameters(["T", ":", "eq", ">"], 0, "Row", false, false, false, []);
     test.equal((valid.names, valid.error), (["rv_T"], ""));
-    let bad = parse_type_parameters(["T", ":", "missing", ">"], 0, "Row", false, false, []);
+    let bad = parse_type_parameters(["T", ":", "missing", ">"], 0, "Row", false, false, false, []);
     test.expect(bad.error != "" && bad.next <= 4, "unknown bound");
     let malformed = parse_signature(["fn", "(", "}", ")"], 0, [], [], aliases, false, false);
     test.expect(malformed.output.error != "" && malformed.output.next == 3, "callback input");

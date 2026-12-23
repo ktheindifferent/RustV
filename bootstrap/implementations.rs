@@ -120,15 +120,13 @@ impl Parser {
                 if message.starts_with("unknown bound ") {
                     self.declarations.contracts.bound_hint(
                         &mut message, &self.words.all, self.words.pos.saturating_sub(1),
-                        self.freestanding, self.standard.contains("json"),
+                        self.freestanding, self.standard.contains("json"), self.standard.contains("csv"),
                     );
                 }
                 message
             })?;
             self.applied_bounds(start, std::slice::from_mut(&mut bounds))?;
-            if bounds.contains("::DeserializeOwned") && !self.standard.contains("json") {
-                return Err("the json bound requires use std json;".into());
-            }
+            self.check_bound_imports(&bounds)?;
             bounds
         } else { String::new() };
         self.expect("{")?;
@@ -155,9 +153,7 @@ impl Parser {
                     self.discard()?;
                     bounds = self.type_bounds(&member)?;
                     self.applied_bounds(first, std::slice::from_mut(&mut bounds))?;
-                    if bounds.contains("::DeserializeOwned") && !self.standard.contains("json") {
-                        return Err("the json bound requires use std json;".into());
-                    }
+                    self.check_bound_imports(&bounds)?;
                 }
                 self.expect(";")?;
                 code.push_str(&format!("type rv_{member}: Clone{bounds};\n"));

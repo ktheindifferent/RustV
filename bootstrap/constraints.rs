@@ -17,6 +17,7 @@ pub(super) const BOUNDS: &[(&str, &str)] = &[
     ("signed", "Negation and arithmetic on signed integers and floats"),
     ("float", "Decimal precision and arithmetic on f32 and f64"),
     ("show", "Text interpolation"),
+    ("csv", "Read and write typed records with use std csv"),
     ("json", "Read and write typed JSON with use std json"),
     ("send", "Owned values that can be shared with a native task"),
 ];
@@ -50,6 +51,7 @@ impl Contracts {
         at: usize,
         freestanding: bool,
         has_json: bool,
+        has_csv: bool,
     ) {
         let Some(name) = words.get(at) else { return };
         let mut start = at;
@@ -71,6 +73,7 @@ impl Contracts {
             .iter()
             .map(|&(name, _)| name)
             .filter(|&name| (name != "show" || !freestanding) && (name != "json" || has_json))
+            .filter(|&name| name != "csv" || has_csv)
             .filter(|candidate| {
                 others
                     .iter()

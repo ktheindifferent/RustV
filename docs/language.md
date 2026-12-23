@@ -1166,6 +1166,8 @@ Rain count 2
   satisfy `integer`, `ord` or `hash`.
 * Use `T: show` to insert a number, boolean or text into an interpolated
   string. For custom types, accept a formatting callback.
+* Use `T: csv` with `use std csv;` to work with any [CSV record](#csv-records).
+  Use `T: csv + send` when a worker reads or writes a record through a stream.
 * Use `T: json` with `use std json;` to write a loader or encoder for
   several [JSON record types](api/json.md#decode-a-known-shape). Use `json struct`
   for each record that should cross the file boundary.

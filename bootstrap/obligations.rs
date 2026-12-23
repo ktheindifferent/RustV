@@ -119,6 +119,8 @@ fn bound_rule(name: &str, bound: &str, declared: bool, implemented: bool) -> Rul
         }
         "hash" => "the `hash` bound requires a hashable type",
         "ord" => "expected a totally ordered type",
+        "csv" if implemented => return Rule::Accept,
+        "csv" => "expected a CSV-compatible record",
         "eq" | "json" if composite || name == "map" || implemented => return Rule::Elements,
         "eq" | "json" if !declared && !matches!(name, "fn" | "iter.Iter") => return Rule::Accept,
         "eq" => "the `eq` bound requires a comparable type",
@@ -195,6 +197,7 @@ impl Rules {
                 }
             }
             "csv" | "json" => {
+                if modifier == "csv" { facts.entry("csv".into()).or_default(); }
                 facts.entry("json".into()).or_default();
             }
             _ => {}

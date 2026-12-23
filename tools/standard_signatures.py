@@ -42,6 +42,12 @@ def render(api):
     # the public names separate from the runtime helper names.
     # Empty scopes have no child to infer the output element from.
     parameters["task", "scope"] = "T:send"
+    # Typed host adapters use the generated record schema. In particular,
+    # columns has no parameter or result that mentions the type variable.
+    for name in ("columns", "decode", "decode_with", "encode", "encode_with"):
+        parameters["csv", name] = "T:csv"
+    for name in ("read_record", "write_record"):
+        parameters["csv", name] = "T:csv+send"
     parameters["core", "sorted_by"] = parameters["core", "sort_keys"]
     parameters["core", "sorted_with"] = parameters["core", "sort_with"]
     for module, path in rustv_sources():

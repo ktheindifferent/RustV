@@ -2415,11 +2415,11 @@ mod scanner {
     }
 
     pub fn parse_type_parameters(
-        words: Arc<Vec<String>>, start: usize, owner: &str, freestanding: bool, has_json: bool,
+        words: Arc<Vec<String>>, start: usize, owner: &str, freestanding: bool, has_json: bool, has_csv: bool,
         traits: Vec<String>,
     ) -> (usize, super::Result<(Vec<String>, Vec<String>)>) {
         let parsed = rv_parse_type_parameters(
-            RvList(words), start as u64, owner.to_owned(), freestanding, has_json, RvList::new(traits),
+            RvList(words), start as u64, owner.to_owned(), freestanding, has_json, has_csv, RvList::new(traits),
         );
         let result = if parsed.p_error.is_empty() {
             Ok((Arc::unwrap_or_clone(parsed.p_names.0), Arc::unwrap_or_clone(parsed.p_bounds.0)))

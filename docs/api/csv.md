@@ -4,15 +4,19 @@ Choose text records for small UTF-8 inputs or a byte dialect for files with head
 
 ## Decode named columns
 
-Declare one field per column in a [CSV record](../language.md#csv-records). The header can list them in any order. Serializing the values again puts the columns back in declaration order. In-memory CSV functions work in native and compiled WebAssembly programs.
+Declare one field per column in a [CSV record](../language.md#csv-records). The header can list them in any order. Serializing the values again puts the columns back in declaration order. In-memory CSV functions work in native and compiled WebAssembly programs. Give a generic reader the `csv` bound so it can look up the schema for each record type.
 
 ```rustv
 use std csv;
 
 csv struct Sale(text item, int count, option<text> region);
 
+fn read<T: csv>(text data) -> result<list<T>> {
+    csv.decode(data)
+}
+
 fn main() -> result<unit> {
-    let rows = csv.decode::<Sale>("count,item\n3,tea\n7,milk\n")?;
+    let rows = read::<Sale>("count,item\n3,tea\n7,milk\n")?;
     print(text_join(csv.columns::<Sale>(), " "));
     for row in rows { print(f"{row.item} {row.count}"); }
     let exported = csv.encode(rows)?;
@@ -88,6 +92,8 @@ fn main() -> result<unit> {
 ```
 
 ### `csv.read_record`
+
+A generic stream helper uses `T: csv + send` for both `read_record` and `write_record`. The worker takes ownership of the record during the operation.
 
 Read one typed record from a `csv.Input`. Return `ok(none())` at the end. A failed field conversion consumes that record, so the next call can continue. A bad header fails before reading data. Indexed inputs support the same operation.
 

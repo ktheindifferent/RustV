@@ -3839,6 +3839,18 @@ impl Parser {
         Ok(parameters)
     }
 
+    // The seed parser and trait declarations use the same import checks.
+    // Keep generic parameter diagnostics aligned with compiler/types.rv.
+    fn check_bound_imports(&self, bounds: &str) -> Result<()> {
+        if bounds.contains("::DeserializeOwned") && !self.standard.contains("json") {
+            return Err("the json bound requires use std json;".into());
+        }
+        if bounds.contains("::csv::Record") && !self.standard.contains("csv") {
+            return Err("the csv bound requires use std csv;".into());
+        }
+        Ok(())
+    }
+
     // An unqualified type T is already rendered as rv_T by both type
     // parsers. Its declaration gives it scope in fields, function signatures
     // and bodies, including local annotations and callback types.
@@ -3848,7 +3860,7 @@ impl Parser {
             if error.starts_with("unknown bound ") {
                 self.declarations.contracts.bound_hint(
                     &mut error, &self.words.all, self.words.pos.saturating_sub(1),
-                    self.freestanding, self.standard.contains("json"),
+                    self.freestanding, self.standard.contains("json"), self.standard.contains("csv"),
                 );
             }
             error
@@ -3887,7 +3899,7 @@ impl Parser {
         }
         let (next, result) = super::scanner::parse_type_parameters(
             self.words.all.clone(), self.words.pos, owner.unwrap_or_default(),
-            self.freestanding, self.standard.contains("json"),
+            self.freestanding, self.standard.contains("json"), self.standard.contains("csv"),
             self.declarations.contracts.members.keys().cloned().collect(),
         );
         self.words.pos = next;
@@ -3923,9 +3935,7 @@ impl Parser {
                 self.discard()?;
                 self.type_bounds(&name)?
             } else { String::new() };
-            if bound.contains("::DeserializeOwned") && !self.standard.contains("json") {
-                return Err("the json bound requires use std json;".into());
-            }
+            self.check_bound_imports(&bound)?;
             parameters.names.push(format!("rv_{name}"));
             parameters.bounds.push(if length { format!("const rv_{name}: usize") }
                 else { format!("rv_{name}: Clone{bound}") });
@@ -3960,6 +3970,7 @@ impl Parser {
                 "signed" => " + RvSigned",
                 "show" if self.freestanding => return Err("show requires the text runtime".into()),
                 "show" => " + RvTextPart",
+                "csv" => " + rustv_modules::csv::Record",
                 "json" => " + rustv_modules::serde::Serialize + rustv_modules::serde::de::DeserializeOwned",
                 "send" => " + Send + Sync + 'static",
                 _ if self.declarations.contracts.members.contains_key(&bound) => {

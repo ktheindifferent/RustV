@@ -24,6 +24,14 @@ with tempfile.TemporaryDirectory(prefix="RustV typed records ") as tmp:
         assert (work / "typed.csv").read_bytes() == b'name,count\n"green\ntea",3\nmilk,4\n'
         assert (work / "plain.csv").read_bytes() == b"pear,12\n"
         for body, message in (
+            ("fn a<T>(text data) -> result<list<T>> { csv.decode(data) }", "declare `T: csv`"),
+            ("fn a<T: csv>(csv.Input f) -> result<option<T>> { csv.read_record(f) }",
+             "declare `T: csv + send`"),
+            ("fn a<T: csv + csv>() {}", "duplicate bound csv for T"),
+            ("fn main() { csv.columns::<int>(); }", "expected a CSV-compatible record"),
+            ("fn main() { csv.encode([true]); }", "expected a CSV-compatible record"),
+            ('use std json; json struct Record(int x); fn main() { csv.decode::<Record>("x"); }',
+             "expected a CSV-compatible record"),
             ("csv struct Empty();", "at least one column"),
             ("csv struct Bad(list<int> items);", "CSV field items"),
             ("fn main() { let items = csv.columns::<A, B>(); }", "typed CSV expects 1"),

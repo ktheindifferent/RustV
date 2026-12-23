@@ -6,18 +6,26 @@ csv struct Stock(text name, int count);
 csv struct Label(text name);
 csv struct Other(text label, int count);
 
+fn first_row<T: csv + send>(csv.Input input) -> result<option<T>> {
+    csv.read_record(input)
+}
+
+fn append_row<T: csv + send>(csv.Output output, T value) -> result<unit> {
+    csv.write_record(output, value)
+}
+
 fn main() -> result<unit> {
     let dialect = csv.dialect();
     let file = path("typed.csv");
     let output = csv.writer(some(file), dialect)?;
     let other = output;
-    csv.write_record(output, Stock("green\ntea", 3))?;
+    append_row(output, Stock("green\ntea", 3))?;
     csv.write_record(other, Stock("milk", 4))?;
     csv.finish(other)?;
     if let ok(_) = csv.write_record(other, Stock("closed", 0)) { return err("closed"); }
     let input = csv.index_memory(file, dialect)?;
     if csv.index_count(input)? != some(2) { return err("header written twice"); }
-    let some(first) = csv.read_record::<Stock>(input)? else { return err("first"); };
+    let some(first) = first_row::<Stock>(input)? else { return err("first"); };
     let alias = input;
     if first.name != "green\ntea" || first.count != 3 { return err("first stock"); }
     let some(second) = csv.read_record::<Label>(alias)? else { return err("second"); };

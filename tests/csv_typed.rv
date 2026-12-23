@@ -10,6 +10,18 @@ csv struct Pair<T>(T left, T right);
 csv struct Measure(i64 delta, f64 mean);
 csv struct Floats(f32 small, f64 large);
 
+fn header<T>() -> list<text> where T: csv {
+    c.columns::<T>()
+}
+
+fn round_trip<T: csv>(list<T> rows) -> result<list<T>> {
+    let data = c.encode_with(rows, c.dialect())?;
+    c.decode_with(data, c.dialect())
+}
+
+fn load<T: csv>(text data) -> result<list<T>> { c.decode(data) }
+fn save<T: csv>(list<T> rows) -> result<text> { c.encode(rows) }
+
 fn decimals() -> result<unit> {
     let rows = [
         Floats(math.from_bits(0x80000000), math.from_bits64(0x8000000000000000)),
@@ -63,6 +75,12 @@ fn decimals() -> result<unit> {
 
 fn main() -> result<unit> {
     decimals()?;
+    let pairs = round_trip([Pair(2, 5), Pair(3, 6)])?;
+    if header::<Pair<int>>() != ["left", "right"] || pairs[1].right != 6 {
+        return err("generic pair");
+    }
+    let from_text = load::<Measure>(save([Measure(-1i64, 0.5f64)])?)?;
+    if from_text[0].delta != -1i64 { return err("generic measure"); }
     if c.columns::<Item>() != ["label", "count", "ready", "note"] { return err("column order"); }
     let header = "label,count,ready,note\n";
     if c.encode(list<Item>())? != header { return err("empty schema"); }

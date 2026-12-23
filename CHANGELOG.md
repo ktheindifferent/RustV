@@ -119,7 +119,7 @@
 
 - [Private record fields](docs/language.md#private-record-fields) restrict construction and updates to the defining module. Other modules can use a public factory and accessors. Editor completion and public documentation omit private fields.
 
-- [Typed JSON and CSV migrations](docs/language.md#migrate-json-and-csv-records) accept earlier names with `alias`, apply `default` to missing fields and reject extra names with `strict`. Encoders write the declared names. CSV accepts the fixed-width integer types.
+- [Typed JSON and CSV migrations](docs/language.md#migrate-json-and-csv-records) accept earlier names with `alias`, apply `default` to missing fields and reject extra names with `strict`. Encoders write the declared names. CSV accepts the fixed-width integer types. [Generic CSV helpers](docs/api/csv.md#decode-named-columns) can declare `T: csv` for in-memory records or `T: csv + send` for streams. `rustv check --fast` reports missing schemas at typed calls. Declare rows with `csv struct` and add the matching bound to generic helpers. Rename any existing `trait csv` to a name such as `CsvRow`.
 
 - The [browser playground](docs/playground.md#understand-the-browser-target) runs the sensor peaks lesson with fixed-size arrays, generic methods, stored functions, default arguments and fixed-width integers. New examples cover checked arithmetic, shifts, conversions and bit counts.
 
