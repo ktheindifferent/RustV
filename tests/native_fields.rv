@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run in the same freestanding environment as a kernel or through slices.
+use native;
+
+fn field_edges(native.Buffer work) -> bool {
+    let view = native.view(work);
+    if !native.contains_range(~0, ~0, 0) || native.contains_range(~0, ~0, 1) ||
+        native.record_offset(20, 2, 3, 5, 3) != some(17) ||
+        native.record_offset(20, 2, 3, 5, 4) != none() ||
+        native.record_offset(~0, ~0, 0, 1, 0) != some(~0) ||
+        native.record_offset(~0, 2, ~0, 2, 1) != none() ||
+        native.record_offset(10, 0, 1, 0, 0) != none() { return false; }
+    if native.read_uint(view, 0, 0, false) != none() || native.read_uint(view, ~0, 1, true) != none() ||
+        native.read_bits(view, 7, 8, 1, false) != none() || native.read_bits(view, 0, 0, 65, true) != none() ||
+        native.read_bits(view, 0, ~0, ~0, true) != none() { return false; }
+    if !native.fill_u8(work, 0, 16, 0xa5) || native.put_uint(work, 1, 256, 1, true) ||
+        native.put_uint(work, 15, 1, 2, false) || native.put_uint(work, ~0, 1, 1, false) ||
+        native.put_bits(work, 15, 7, 2, 2, false) || native.put_bits(work, 0, 0, 16, 4, true) ||
+        native.put_bits(work, 0, 0, ~0, 0, false) || native.put_bits(work, ~0, 0, 0, 1, false) {
+        return false;
+    }
+    for i in 0..16 { if native.u8(view, i) != 0xa5 { return false; } }
+    return true;
+}
+
+fn field_vectors(native.Buffer work) -> bool {
+    let view = native.view(work);
+    for order in 0..2 {
+        let little = order == 1;
+        for width in 1..9 {
+            let mut value = 0;
+            for i in 0..width { value = (value << 8) | (i + 5); }
+            if !native.put_uint(work, 1, value, width, little) ||
+                native.read_uint(view, 1, width, little) != some(value) { return false; }
+            for i in 0..width {
+                let n = if little { width - i - 1 } else { i };
+                if native.u8(view, 1 + i) != n + 5 { return false; }
+            }
+        }
+        for first in 0..8 {
+            for count in 1..65 {
+                let value = 0x8f1234aba55a93cf >> (64 - count);
+                if !native.fill_u8(work, 0, 16, 0xa5) ||
+                    !native.put_bits(work, 1, first, value, count, little) ||
+                    native.read_bits(view, 1, first, count, little) != some(value) { return false; }
+                for n in 0..88 {
+                    let index = if little { n % 8 } else { 7 - n % 8 };
+                    let actual = (native.u8(view, n / 8) >> index) & 1;
+                    if n < 8 + first || n >= 8 + first + count {
+                        if actual != (0xa5 >> index) & 1 { return false; }
+                    } else {
+                        let field = n - 8 - first;
+                        let shift = if little { field } else { count - 1 - field };
+                        if actual != (value >> shift) & 1 { return false; }
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
+export fn kernel(native.Buffer video, native.View boot, native.Buffer storage) -> int {
+    let work = native.region(storage, 0, 16);
+    if !field_edges(work) { return 1; }
+    if !field_vectors(work) { return 2; }
+    return 25;
+}

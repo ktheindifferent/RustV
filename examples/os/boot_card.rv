@@ -2,16 +2,11 @@
 // A freestanding x64 boot report. No heap, files, OS calls or font assets.
 use native;
 
-copy struct Screen(int width, int height, int pitch, int format, int unit_px, int x, int y);
+copy struct Screen(native.Surface pixels, int unit_px, int x, int y);
 
 fn rectangle(native.Buffer video, Screen s, int x, int y, int w, int h, int rgb) {
-    let mut c = rgb;
-    if s.format == 0 { c = ((rgb & 255) << 16) | (rgb & 0xff00) | (rgb >> 16); }
-    let left = s.x + x * s.unit_px;
-    let top = s.y + y * s.unit_px;
-    for row in 0..h * s.unit_px {
-        native.fill_u32(video, ((top + row) * s.pitch + left) * 4, w * s.unit_px, c);
-    }
+    native.surface_fill(video, s.pixels, s.x + x * s.unit_px, s.y + y * s.unit_px,
+        w * s.unit_px, h * s.unit_px, rgb);
 }
 
 // Five by seven capitals and decimal figures. Each byte is a scanline.
@@ -80,10 +75,8 @@ fn key(native.Buffer video, Screen s, int x, int kind, native.View name) {
     label(video, s, x + 9, 191, 1, 0xc2cad9, name);
 }
 
-fn report(native.Buffer video, Screen s, native.View boot, native.View map,
-    int stride, int mib, int workspace) {
-    let count = native.length(map) / stride;
-    native.fill_u32(video, 0, s.pitch * s.height, if s.format == 0 { 0x21150f } else { 0x0f1521 });
+fn report(native.Buffer video, Screen s, native.View boot, int count, int mib, int workspace) {
+    native.surface_fill(video, s.pixels, 0, 0, s.pixels.width, s.pixels.height, 0x0f1521);
     // Logo and target
     for i in 0..14 {
         rectangle(video, s, i / 2, i, 5, 1, 0x60e2b6);
@@ -106,16 +99,16 @@ fn report(native.Buffer video, Screen s, native.View boot, native.View map,
     label(video, s, unit + 2, 118, 1, 0x60e2b6, b"MIB");
     let mem = number(video, s, 131, 111, 2, 0xf3f7fa, workspace / 1024);
     label(video, s, mem + 2, 118, 1, 0xf3f7fa, b"KIB");
-    let height = number(video, s, 253, 114, 1, 0xf3f7fa, s.width);
+    let height = number(video, s, 253, 114, 1, 0xf3f7fa, s.pixels.width);
     label(video, s, height, 114, 1, 0x8f9cb4, b" X ");
-    number(video, s, height + 18, 114, 1, 0xf3f7fa, s.height);
+    number(video, s, height + 18, 114, 1, 0xf3f7fa, s.pixels.height);
     label(video, s, 0, 146, 1, 0xf3f7fa, b"MEMORY MAP");
     let end = number(video, s, 249, 146, 1, 0x8f9cb4, count);
     label(video, s, end, 146, 1, 0x8f9cb4, b" DESCRIPTORS");
     // Adjacent cells follow the firmware order. Downsample long maps.
     for i in 0..180 {
-        let at = (i * count / 180) * stride;
-        let color = tint(native.u32(map, at));
+        let some(region) = native.boot_region(boot, i * count / 180) else { return; };
+        let color = tint(region.kind);
         rectangle(video, s, (i % 60) * 6, 161 + (i / 60) * 7, 5, 5, color);
     }
     key(video, s, 0, 7, b"FREE");
@@ -124,7 +117,7 @@ fn report(native.Buffer video, Screen s, native.View boot, native.View map,
     key(video, s, 292, 0, b"OTHER");
     rectangle(video, s, 0, 211, 360, 1, 0x2d394c);
     label(video, s, 0, 221, 1, 0x60e2b6, b"READY /");
-    let resource = native.slice(boot, native.u64(boot, 136), native.u64(boot, 144));
+    let resource = native.boot_resource(boot);
     if native.length(resource) > 0 && native.length(resource) <= 49 {
         label(video, s, 54, 221, 1, 0xc2cad9, resource);
     } else {
@@ -133,33 +126,15 @@ fn report(native.Buffer video, Screen s, native.View boot, native.View map,
 }
 
 fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
-    if native.length(boot) < 160 || !native.equal(native.slice(boot, 0, 8), b"RUSTVOS1") ||
-        native.u32(boot, 8) != 1 || native.u32(boot, 12) != 160 { return 1; }
-    let map = native.slice(boot, native.u64(boot, 48), native.u64(boot, 56));
-    let stride = native.u64(boot, 64);
-    if stride < 40 || native.length(map) == 0 || native.length(map) % stride != 0 { return 2; }
-    let mut pages = 0;
-    for i in 0..native.length(map) / stride {
-        let at = i * stride;
-        if native.u32(map, at) == 7 {
-            let free = native.u64(map, at + 24);
-            if free > ~pages { return 3; }
-            pages += free;
-        }
-    }
-    if native.capacity(work) != native.u64(boot, 112) { return 4; }
-    if native.capacity(video) == 0 { return 24; }
-    let width = native.u32(boot, 32);
-    let height = native.u32(boot, 36);
-    let pitch = native.u32(boot, 40);
-    let format = native.u32(boot, 44);
-    if pitch < width || pitch > 1048576 || format > 1 ||
-        native.capacity(video) != pitch * height * 4 { return 5; }
-    let mut scale = width / 392;
-    if height / 260 < scale { scale = height / 260; }
-    if scale == 0 { return 6; }
-    let s = Screen(width, height, pitch, format, scale, (width - scale * 360) / 2,
-        (height - scale * 228) / 2);
-    report(video, s, boot, map, stride, pages / 256, native.capacity(work));
+    let some(info) = native.boot_info(boot) else { return 1; };
+    let some(pages) = native.boot_free_pages(boot) else { return 2; };
+    if native.capacity(work) != info.workspace_size { return 3; }
+    if native.capacity(video) != info.framebuffer_size { return 4; }
+    let some(pixels) = native.boot_surface(boot) else { return 24; };
+    let mut scale = pixels.width / 392;
+    if pixels.height / 260 < scale { scale = pixels.height / 260; }
+    if scale == 0 { return 5; }
+    let s = Screen(pixels, scale, (pixels.width - scale * 360) / 2, (pixels.height - scale * 228) / 2);
+    report(video, s, boot, info.region_count, pages / 256, info.workspace_size);
     return 23;
 }

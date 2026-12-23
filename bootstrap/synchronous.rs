@@ -132,6 +132,28 @@ pub(super) fn math_algorithms() -> Result<String> {
     Ok(format!("\nuse super::super::{{rustv_modules, RvAdd}};\n{items}\n"))
 }
 
+// Register the same allocation-free RustV helpers for both native ABIs.
+pub(super) fn native_algorithms(slices: bool) -> Result<String> {
+    let mut libraries = Libraries {
+        synchronous: true,
+        host_declarations: true,
+        abi: Some(super::abi::Interface::new(slices)),
+        ..Default::default()
+    };
+    let sources = [
+        (Path::new("core/native_fields.rv"), include_str!("../core/native_fields.rv")),
+        (Path::new("core/native_boot.rv"), include_str!("../core/native_boot.rv")),
+        (Path::new("core/native_frames.rv"), include_str!("../core/native_frames.rv")),
+        (Path::new("core/native_surface.rv"), include_str!("../core/native_surface.rv")),
+    ];
+    let items = compile_sources(&sources, &mut libraries)?;
+    Ok(format!("\nuse super::super::{{rustv_modules, RvAdd, RvInteger}};\n{items}
+        pub type BootInfo = rv_BootInfo;
+        pub type MemoryRegion = rv_MemoryRegion;
+        pub type FrameStats = rv_FrameStats;
+        pub type Surface = rv_Surface;\n"))
+}
+
 fn synchronous_values(source: &str) -> String {
     source.replace("use rustv_std::", "use super::super::")
         .replace("async fn ", "fn ")
@@ -321,6 +343,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         code.push_str(include_str!("abi_slices.rs"));
         code.push_str(include_str!("abi_bytes.rs"));
         code.push_str(include_str!("abi_arrays.rs"));
+        code.push_str(&native_algorithms(true)?);
         code.push_str("\n}\n");
     }
     let mut imports = libraries.standard.clone();

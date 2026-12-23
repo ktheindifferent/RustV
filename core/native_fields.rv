@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Checked, allocation-free byte fields shared between borrowed slices
+// and raw C-ABI storage. The byte order is explicit even on native hosts.
+use native;
+
+fn contains_range(int limit, int offset, int size) -> bool {
+    offset <= limit && size <= limit - offset
+}
+
+fn record_offset(int limit, int start, int index, int stride, int width) -> option<int> {
+    if width > stride || stride == 0 || start > limit || width > limit - start ||
+        index > (limit - start - width) / stride { return none(); }
+    some(start + index * stride)
+}
+
+fn read_uint(native.View data, int offset, int width, bool little) -> option<int> {
+    if width == 0 || width > 8 || !contains_range(native.length(data), offset, width) {
+        return none();
+    }
+    let mut value = 0;
+    for i in 0..width {
+        let n = if little { width - 1 - i } else { i };
+        value = (value << 8) | native.u8(data, offset + n);
+    }
+    some(value)
+}
+
+fn put_uint(native.Buffer data, int offset, int value, int width, bool little) -> bool {
+    if width == 0 || width > 8 || !contains_range(native.capacity(data), offset, width) ||
+        width < 8 && value >> (width * 8) != 0 { return false; }
+    for i in 0..width {
+        let n = if little { i } else { width - 1 - i };
+        if !native.put_u8(data, offset + n, value >> (8 * i)) { return false; }
+    }
+    true
+}
+
+fn read_bits(native.View data, int offset, int first, int count, bool lsb_first) -> option<int> {
+    if first >= 8 || count == 0 || count > 64 ||
+        !contains_range(native.length(data), offset, (first + count + 7) / 8) { return none(); }
+    let mut value = 0;
+    for i in 0..count {
+        let bit = first + i;
+        let byte = native.u8(data, offset + bit / 8);
+        if lsb_first {
+            value |= ((byte >> (bit % 8)) & 1) << i;
+        } else {
+            value = (value << 1) | ((byte >> (7 - bit % 8)) & 1);
+        }
+    }
+    some(value)
+}
+
+fn put_bits(native.Buffer data, int offset, int first, int value, int count, bool lsb_first) -> bool {
+    if first >= 8 || count == 0 || count > 64 || count < 64 && value >> count != 0 ||
+        !contains_range(native.capacity(data), offset, (first + count + 7) / 8) { return false; }
+    let view = native.view(data);
+    for i in 0..count {
+        let bit = first + i;
+        let at = offset + bit / 8;
+        let shift = if lsb_first { bit % 8 } else { 7 - bit % 8 };
+        let selected = if lsb_first { i } else { count - 1 - i };
+        let cleared = native.u8(view, at) & ~(1 << shift);
+        let byte = cleared | (((value >> selected) & 1) << shift);
+        if !native.put_u8(data, at, byte) { return false; }
+    }
+    true
+}

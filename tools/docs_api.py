@@ -431,6 +431,8 @@ def collect(*, records=None, rustv_functions=None):
     memory = "\n".join((ROOT / "bootstrap" / part).read_text() for part in sources
                        if part not in {"abi_runtime.rs", "abi_slices.rs"})
     add_rust("native", memory, "native")
+    for path in sorted((ROOT / "core").glob("native_*.rv")):
+        add("native", rustv_exports(path, "native", records), "native")
     for read, write, value in re.findall(r"access!\(rv_(\w+), rv_(\w+), \w+, (\w+)\);", memory):
         add("native", [(read, ["view", "offset"], ["View", "int"], value),
                        (write, ["output", "offset", "value"], ["Buffer", "int", value], "bool")], "native")

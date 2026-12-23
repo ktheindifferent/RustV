@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+fn pixel_color(int x_index, int row) -> int {
+    return (x_index * 27 << 16) | (row * 36 << 8) | (x_index * 7 + row);
+}
+
+// Cover every horizontal and vertical overlap direction. Use a unique
+// color per pixel and compare against the original coordinates.
+fn move_model(native.Buffer work, native.Surface screen) -> bool {
+    let view = native.view(work);
+    for first in 0..16 {
+        for second in 0..16 {
+            native.fill_u8(work, 0, screen.size, 0x5e);
+            for row in 0..7 {
+                for x in 0..9 {
+                    if !native.surface_fill(work, screen, x, row, 1, 1, pixel_color(x, row)) {
+                        return false;
+                    }
+                }
+            }
+            let sx = first % 4;
+            let sy = first / 4;
+            let dx = second % 4;
+            let dy = second / 4;
+            if !native.surface_move(work, screen, sx, sy, 6, 4, dx, dy) { return false; }
+            for row in 0..7 {
+                for x in 0..9 {
+                    let mut expected = pixel_color(x, row);
+                    if x >= dx && x < dx + 6 && row >= dy && row < dy + 4 {
+                        expected = pixel_color(sx + x - dx, sy + row - dy);
+                    }
+                    if native.surface_read(view, screen, x, row) != some(expected) { return false; }
+                }
+                for i in 36..48 {
+                    if native.u8(view, row * 48 + i) != 0x5e { return false; }
+                }
+            }
+        }
+    }
+    return true;
+}
+
+fn surface_model(native.Buffer work, int format) -> bool {
+    let some(s) = native.surface(9, 7, 12, format) else { return false; };
+    let view = native.view(work);
+    if s.size != 336 || s.format != format || s.width != 9 || s.height != 7 || s.pitch != 12 ||
+        !native.fill_u8(work, 0, s.size, 0xff) { return false; }
+    let short = native.region(work, 0, 335);
+    let rgba = hex"ff000000ff8000ff00000000ff80ffffff40";
+    if native.surface_read(view, s, 9, 0) != none() || native.surface_read(view, s, 0, ~0) != none() ||
+        native.surface_fill(short, s, 0, 0, 9, 7, 0) ||
+        native.surface_fill(work, s, 0, 0, 1, 1, 0x1000000) ||
+        native.surface_fill(work, s, 1, 0, ~0, 1, 0) ||
+        native.surface_fill(work, s, 0, 1, 1, 7, 0) ||
+        native.surface_move(work, s, 0, 0, 8, 6, 2, 0) ||
+        native.surface_move(work, s, 2, 2, 8, 6, 0, 0) ||
+        native.surface_blend(work, s, 0, 0, 2, 2, rgba, 7) ||
+        native.surface_blend(work, s, 0, 0, 2, 2, rgba, 11) ||
+        native.surface_blend(work, s, 0, 0, 2, 2, rgba, ~0) ||
+        native.surface_blend(work, s, 8, 0, 2, 2, rgba, 10) { return false; }
+    for i in 0..s.size { if native.u8(view, i) != 255 { return false; } }
+    if !native.surface_fill(work, s, 9, 7, 0, 0, 0) ||
+        !native.surface_fill(work, s, 0, 0, 9, 7, 0x204080) ||
+        !native.surface_blend(work, s, 7, 5, 2, 2, rgba, 10) ||
+        native.surface_read(view, s, 7, 5) != some(0x204080) ||
+        native.surface_read(view, s, 8, 5) != some(0xff8000) ||
+        native.surface_read(view, s, 7, 6) != some(0x1020c0) ||
+        native.surface_read(view, s, 8, 6) != some(0x5870a0) { return false; }
+    if format == 0 && !native.equal(native.slice(view, 0, 4), hex"20408000") { return false; }
+    if format == 1 && !native.equal(native.slice(view, 0, 4), hex"80402000") { return false; }
+    return move_model(work, s);
+}
+
+export fn kernel(native.Buffer video, native.View boot, native.Buffer storage) -> int {
+    if native.surface(0, 2, 2, 0) != none() || native.surface(1, 0, 2, 0) != none() ||
+        native.surface(2, 1, 1, 0) != none() || native.surface(2, 1, 2, 2) != none() ||
+        native.surface(1, ~0, 1, 1) != none() || native.surface(1, 1, 1 << 62, 0) != none() {
+        return 1;
+    }
+    let rows = native.region(storage, 1, 336);
+    if !surface_model(rows, 0) { return 2; }
+    if !surface_model(rows, 1) { return 3; }
+    let some(display) = native.boot_surface(boot) else { return 4; };
+    if !native.surface_fill(video, display, 0, 0, display.width, display.height, 0x50cbaa) ||
+        native.surface_read(native.view(video), display, display.width - 1, display.height - 1) !=
+            some(0x50cbaa) { return 5; }
+    return 28;
+}

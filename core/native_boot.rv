@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Decode the RustV boot record from a borrowed byte window. Addresses are
+// numbers. No operation here derives a raw pointer from an address.
+use native;
+
+copy struct BootInfo(int width, int height, int pitch, int format, int framebuffer,
+    int framebuffer_size, int image_base, int image_size, int workspace, int workspace_size,
+    int stack_size, int acpi, int system_table, int resource_size, int region_count,
+    int descriptor_size, int descriptor_version, private int map_offset, private int resource_offset);
+copy struct MemoryRegion(int kind, int physical, int virtual_start, int pages, int attributes,
+    private int index);
+
+fn _display_valid(int width, int height, int pitch, int format, int address, int length) -> bool {
+    if format == 255 {
+        return width == 0 && height == 0 && pitch == 0 && address == 0 && length == 0;
+    }
+    format <= 1 && width > 0 && height > 0 && pitch >= width && pitch <= 1048576 &&
+        length == pitch * height * 4 && address > 0 && length <= ~address
+}
+
+fn boot_info(native.View record) -> option<BootInfo> {
+    let length = native.length(record);
+    if length < 160 || !native.little_endian() ||
+        !native.equal(native.slice(record, 0, 8), b"RUSTVOS1") ||
+        native.u32(record, 8) != 1 || native.u32(record, 12) != 160 { return none(); }
+    let video = native.u64(record, 16);
+    let video_bytes = native.u64(record, 24);
+    let width = native.u32(record, 32);
+    let height = native.u32(record, 36);
+    let pitch = native.u32(record, 40);
+    let format = native.u32(record, 44);
+    if !_display_valid(width, height, pitch, format, video, video_bytes) { return none(); }
+    let map_at = native.u64(record, 48);
+    let map_size = native.u64(record, 56);
+    let stride = native.u64(record, 64);
+    let version = native.u32(record, 72);
+    let payload_at = native.u64(record, 136);
+    let payload_size = native.u64(record, 144);
+    if map_at > length || map_at % 8 != 0 || map_size != length - map_at ||
+        map_size == 0 || map_size > 4194304 || stride < 40 || stride % 8 != 0 ||
+        map_size % stride != 0 || version == 0 || payload_at < 160 ||
+        !contains_range(map_at, payload_at, payload_size) { return none(); }
+    let base = native.u64(record, 88);
+    let size = native.u64(record, 96);
+    let work = native.u64(record, 104);
+    let capacity = native.u64(record, 112);
+    let stack = native.u64(record, 128);
+    if size == 0 || size > ~base || base % 4096 != 0 || work < base || work % 4096 != 0 ||
+        length > work - base || capacity % 4096 != 0 || stack < 65536 || stack % 4096 != 0 ||
+        !contains_range(size, work - base, capacity) || stack > size - (work - base) - capacity {
+        return none();
+    }
+    some(BootInfo(width, height, pitch, format, video, video_bytes, base, size, work,
+        capacity, stack, native.u64(record, 120), native.u64(record, 152), payload_size,
+        map_size / stride, stride, version, map_at, payload_at))
+}
+
+fn boot_resource(native.View record) -> native.View {
+    if let some(info) = boot_info(record) {
+        return native.slice(record, info.resource_offset, info.resource_size);
+    }
+    native.slice(record, 0, 0)
+}
+
+fn boot_map(native.View record) -> native.View {
+    if let some(info) = boot_info(record) {
+        return native.slice(record, info.map_offset, native.length(record) - info.map_offset);
+    }
+    native.slice(record, 0, 0)
+}
+
+fn _descriptor(native.View record, BootInfo info, int index) -> option<MemoryRegion> {
+    if index >= info.region_count { return none(); }
+    let at = info.map_offset + index * info.descriptor_size;
+    let first = native.u64(record, at + 8);
+    let pages = native.u64(record, at + 24);
+    if pages == 0 || first % 4096 != 0 || pages - 1 > (~first >> 12) { return none(); }
+    some(MemoryRegion(native.u32(record, at), first, native.u64(record, at + 16),
+        pages, native.u64(record, at + 32), index))
+}
+
+fn boot_region(native.View record, int index) -> option<MemoryRegion> {
+    if let some(info) = boot_info(record) { return _descriptor(record, info, index); }
+    none()
+}
+
+fn _conventional(MemoryRegion region) -> bool {
+    // Conventional memory only. Exclude runtime and special-purpose ranges.
+    region.kind == 7 && region.attributes & 0x8000000000040000 == 0
+}
+
+fn boot_free_pages(native.View record) -> option<int> {
+    let some(info) = boot_info(record) else { return none(); };
+    let mut total = 0;
+    for i in 0..info.region_count {
+        let some(region) = _descriptor(record, info, i) else { return none(); };
+        if _conventional(region) {
+            if region.pages > ~total { return none(); }
+            total += region.pages;
+        }
+    }
+    some(total)
+}

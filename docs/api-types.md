@@ -2216,6 +2216,30 @@ Movement state associated with a camera. Initialize with `engine.controller` and
 
 ## Native byte buffers
 
+### `native.BootInfo`
+
+The checked [version 1 boot header](kernels.md#understand-the-handoff). Addresses are physical numbers. Sizes and descriptor stride count bytes. The pixel pitch includes row padding. A zero ACPI pointer means the adapter found no root pointer.
+
+`int width` · `int height` · `int pitch` · `int format` · `int framebuffer` · `int framebuffer_size` · `int image_base` · `int image_size` · `int workspace` · `int workspace_size` · `int stack_size` · `int acpi` · `int system_table` · `int resource_size` · `int region_count` · `int descriptor_size` · `int descriptor_version`
+
+### `native.MemoryRegion`
+
+One entry in the firmware memory map. The region begins at `physical` and spans `pages` times 4096 bytes. The firmware's `virtual_start` may be zero.
+
+`int kind` · `int physical` · `int virtual_start` · `int pages` · `int attributes`
+
+### `native.FrameStats`
+
+A snapshot of a frame pool. `base` is a byte address. Reserved pages occupy `pages - free - used` slots. Query the pool again after changing it.
+
+`int base` · `int pages` · `int free` · `int used`
+
+### `native.Surface`
+
+A checked 32-bit pixel layout, independent of the backing buffer. Pitch counts pixels and size counts bytes. Use `native.surface` or `native.boot_surface` to obtain a layout.
+
+`int width` · `int height` · `int pitch` · `int format` · `int size`
+
 ### `native.View`
 
 A borrowed read-only span of initialized bytes. The host owns the memory. Use `native.length` before reading and `native.slice` to narrow the range. With `use native;`, byte literals are also views.

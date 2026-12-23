@@ -55,6 +55,7 @@ COMPILER_SOURCES += core/geo.rv core/pcm.rv stdlib/modules/geo_types.rs stdlib/m
 COMPILER_SOURCES += core/resample.rv stdlib/modules/resample_types.rs
 COMPILER_SOURCES += core/random.rv core/random_draw.rv core/seeded.rv
 COMPILER_SOURCES += core/math.rv core/url.rv
+COMPILER_SOURCES += $(wildcard core/native_*.rv)
 COMPILER_SOURCES += core/text.rv core/text_case.rv core/text_views.rv core/decimal.rv core/decimal_shortest.rv core/text_decimal.rv core/unicode_case.bin core/LICENSE.unicode.txt stdlib/modules/text_types.rs
 BYTE_SOURCES := core/bytes.rv core/byte_search.rv core/byte_runs.rv core/byte_segments.rv core/utf8_decode.rv
 COMPILER_SOURCES += $(BYTE_SOURCES) stdlib/modules/bytes.rs stdlib/modules/byte_storage.rs stdlib/modules/byte_segments.rs

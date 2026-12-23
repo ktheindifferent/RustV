@@ -105,6 +105,8 @@ rv_brighten(row, 24);
 - Write using the corresponding `native.put_u8(buffer, i, value)` form. Integer writes keep the low bits of the destination width. Out-of-bounds reads return zero. Out-of-bounds writes return false and leave the entire buffer unchanged.
 - The host must supply a live allocation covering the advertised length, initialized bytes for reads and writable space for stores. Keep other threads from touching bytes that may be modified. Bounds checks cannot verify a pointer's provenance or the allocation size. Overlapping spans are allowed within a call, so a write is visible to the next read.
 
+For packed binary formats, use [explicit byte orders and bit fields](api/native.md#read-packed-fields-without-a-heap). These functions return an option for reads and reject writes that would truncate a high bit. [Surface operations](api/native.md#draw-on-a-linear-framebuffer) work with a pixel pitch and a borrowed byte buffer. The same helpers work in [freestanding kernels](kernels.md), static libraries and synchronous slice modules.
+
 ## Match a byte signature
 
 In a file with `use native;`, `b"..."` and `hex"..."` denote read-only `native.View` values. They borrow static data and need no allocator. The first form uses UTF-8 and the second takes pairs of hexadecimal digits. Neither appends a zero byte.

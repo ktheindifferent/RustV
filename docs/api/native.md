@@ -560,3 +560,190 @@ export fn stencil(native.View gray, native.Buffer output) -> bool {
 ### `native.combine_words`
 
 Read both the incoming word and the current output word, then call `convert(input, previous, state)`. Initialize every output word before calling this function. The result replaces that word, or a callback returning `none()` can skip it. The widths, forward order, native byte order and length checks match `native.map_words`. [Mix two rows](../native.md#mix-two-rows)
+
+## Read packed fields without a heap
+
+The packet has an eight-byte prefix and a list of five-byte entries. Each entry starts with a big-endian three-byte address. Its last two bytes carry a nine-bit channel starting two bits from the most significant end. The update preserves every neighboring bit.
+
+```rustv
+use native;
+
+export fn set_channel(native.Buffer packet, int index, int address, int channel) -> bool {
+    let size = native.capacity(packet);
+    if !native.contains_range(size, 0, 8) || address > 0xffffff || channel > 511 {
+        return false;
+    }
+    let some(at) = native.record_offset(size, 8, index, 5, 5) else { return false; };
+    if !native.put_uint(packet, at, address, 3, false) ||
+        !native.put_bits(packet, at + 3, 2, channel, 9, false) { return false; }
+    let view = native.view(packet);
+    return native.read_uint(view, at, 3, false) == some(address) &&
+        native.read_bits(view, at + 3, 2, 9, false) == some(channel);
+}
+```
+
+### `native.contains_range`
+
+Check that `size` bytes starting at `offset` fit in `limit` bytes, without adding the two operands. An empty range at the end fits.
+
+### `native.record_offset`
+
+Calculate `start + index * stride` only if the complete `width` at that offset fits. The stride must be positive and at least the width. A final record needs no trailing padding.
+
+### `native.read_uint`
+
+Read one through eight bytes in little-endian order when `little` is true or big-endian order otherwise. Returns `none()` for a bad width or range. A successful read can contain zero.
+
+### `native.put_uint`
+
+Write an unsigned integer in the selected byte order. An invalid range, width or value too large for that width leaves the bytes unchanged and returns false.
+
+### `native.read_bits`
+
+Read one through 64 bits, starting `first` bits into the byte at `offset`. Use `first` from zero through seven. With `lsb_first` set, traverse each byte from low to high bit and put the first bit in bit zero of the result. With it clear, traverse high to low and put the first bit at `count - 1`. A field can span nine bytes.
+
+### `native.put_bits`
+
+Replace a bit field in the corresponding order. Reject invalid ranges and values that would lose high bits before touching the destination. This is a read-modify-write operation on ordinary memory.
+
+## Inspect a boot record
+
+The [kernel guide](../kernels.md) describes the record that the RustV UEFI adapter passes to the kernel. This function checks every descriptor, then copies an optional resource into the supplied buffer.
+
+```rustv
+use native;
+
+export fn unpack(native.View boot, native.Buffer output) -> bool {
+    let some(info) = native.boot_info(boot) else { return false; };
+    let map = native.boot_map(boot);
+    if native.length(map) != info.descriptor_size * info.region_count { return false; }
+    let some(first) = native.boot_region(boot, 0) else { return false; };
+    if first.pages == 0 || native.boot_free_pages(boot) == none() { return false; }
+    return native.copy(output, 0, native.boot_resource(boot), 0, info.resource_size);
+}
+```
+
+### `native.boot_info`
+
+Validate a little-endian version 1 boot header, visible display extent, payload and map ranges, workspace and stack sizes. The result holds numbers only. Descriptor contents are checked on access.
+
+### `native.boot_map`
+
+Borrow the complete descriptor array, including padding. Returns an empty view on invalid input.
+
+### `native.boot_resource`
+
+Borrow just the embedded resource. Missing resources and invalid headers give an empty view. Check the header first to distinguish them.
+
+### `native.boot_region`
+
+Decode the descriptor at a zero-based index using the firmware's actual stride. Returns `none()` for a bad header, invalid index, unaligned physical start, zero page count or physical extent that would wrap.
+
+### `native.boot_free_pages`
+
+Validate the extents and add up conventional 4 KiB pages, excluding runtime and special-purpose ranges. The total is a firmware statistic. It assumes disjoint descriptors and includes pages a kernel may reserve later.
+
+## Allocate physical frames
+
+The kernel supplies one private metadata buffer for each disjoint physical window. This example covers the first GiB, reserves the page at address 4096 if available and tries an aligned 2 MiB allocation. Returned addresses are numbers. No call maps memory or turns an address into a RustV buffer.
+
+```rustv
+use native;
+
+export fn try_pool(native.View boot, native.Buffer pool) -> bool {
+    let some(bytes_needed) = native.frame_bytes(262144) else { return false; };
+    if native.capacity(pool) < bytes_needed ||
+        !native.frame_from_boot(pool, 0, 262144, boot) { return false; }
+    let data = native.view(pool);
+    let some(info) = native.frame_stats(data) else { return false; };
+    if info.free < 513 { return false; }
+    if native.frame_state(data, 4096) == some(1) &&
+        !native.frame_reserve(pool, 4096, 1) { return false; }
+    let some(run) = native.frame_alloc(pool, 512, 512) else { return false; };
+    return native.frame_free(pool, run, 512);
+}
+
+export fn single_page(native.Buffer pool, int owned_address) -> bool {
+    if owned_address == 0 || !native.frame_init(pool, owned_address, 1) { return false; }
+    return native.frame_alloc(pool, 1, 1) == some(owned_address);
+}
+```
+
+### `native.frame_bytes`
+
+Return the required byte count for one through 67,108,864 pages. A 48-byte header precedes two bits per page, rounded up to whole bytes. The largest window covers 256 GiB.
+
+### `native.frame_init`
+
+Start a fresh pool over a page-aligned range already owned by the caller. Physical page zero stays reserved. Invalid extents or insufficient capacity return false. Initialization discards previous allocations.
+
+### `native.frame_from_boot`
+
+Import a window from a boot record kept separate from the pool. Start with no free pages. Reject malformed descriptors or any overlap inside the window, including overlap with a reservation. Only conventional pages without runtime or special-purpose attributes can become free. Exclude page zero, the loaded image, video memory and pages containing the system table and ACPI pointers. Reserve any additional platform data the caller needs before allocating. Treat a failed import as unusable.
+
+### `native.frame_stats`
+
+Check the pool header and report the base address and counts in pages. Keep the storage exclusive and unchanged between calls. This is a live allocator, with no protection against forged metadata or concurrent mutation.
+
+### `native.frame_state`
+
+Inspect a page-aligned address inside the pool. States are 0 for reserved, 1 for free, 2 for the first page of a run and 3 for continuation. Invalid addresses return `none()`.
+
+### `native.frame_reserve`
+
+Take a nonempty run of free pages permanently out of the pool. The entire range must be free. A reservation cannot be returned by `frame_free`.
+
+### `native.frame_alloc`
+
+Allocate a contiguous run with next-fit search and wraparound. Both arguments count pages. Alignment is a nonzero power of two applied to the physical page number. Returns the first physical byte address or `none()` if no run fits.
+
+### `native.frame_free`
+
+Release a whole allocation by its starting address and original page count. Reject partial runs, merged adjacent runs, invalid addresses and double frees without modifying the pool.
+
+## Draw on a linear framebuffer
+
+Colors are integers in `0xRRGGBB` order. The example blends a two-pixel strip at the top left and copies it down a row. A caller can also describe an ordinary offscreen buffer.
+
+```rustv
+use native;
+
+export fn mark(native.Buffer video, native.View boot) -> bool {
+    let some(s) = native.boot_surface(boot) else { return false; };
+    if s.width < 2 || s.height < 2 { return false; }
+    if !native.surface_fill(video, s, 0, 0, s.width, s.height, 0x183245) { return false; }
+    let strip = hex"ffd080ff40e8a080";
+    if !native.surface_blend(video, s, 0, 0, 2, 1, strip, 8) ||
+        !native.surface_move(video, s, 0, 0, 2, 1, 0, 1) { return false; }
+    return native.surface_read(native.view(video), s, 0, 1) == some(0xffd080);
+}
+
+export fn clear_tile(native.Buffer tile) -> bool {
+    let some(s) = native.surface(16, 16, 16, 0) else { return false; };
+    return native.surface_fill(tile, s, 0, 0, 16, 16, 0);
+}
+```
+
+### `native.surface`
+
+Describe four bytes per pixel, with visible width, height and pitch in pixels. Format 0 stores red, green and blue in that order. Format 1 stores blue, green and red. The fourth byte is reserved. Reject zero sizes, short pitch, unknown formats and byte counts too large for `int`.
+
+### `native.boot_surface`
+
+Read geometry and format from a checked boot record. Returns `none()` on invalid input or when no supported display is present.
+
+### `native.surface_read`
+
+Read a single visible pixel, ignoring the reserved byte. Reads and writes require storage covering the full surface, including pitch padding.
+
+### `native.surface_fill`
+
+Fill a visible rectangle. Reject out-of-range rectangles and colors wider than 24 bits. Writes clear the fourth byte and leave row padding alone.
+
+### `native.surface_move`
+
+Move a rectangle within one surface. Overlaps in either direction preserve the original source pixels. Both rectangles must fit before any write occurs.
+
+### `native.surface_blend`
+
+Composite straight-alpha RGBA bytes from a separate view over an opaque destination. Source stride counts bytes. A zero alpha leaves the entire pixel alone. Other values mix each channel with nearest-integer rounding and clear the reserved byte. Invalid strides, short rows and out-of-bounds rectangles fail without a partial update.

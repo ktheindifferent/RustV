@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Linear 32-bit surfaces. Pitch counts pixels, including any padding at
+// the end of a row. Every operation checks the entire rectangle first.
+use native;
+
+copy struct Surface(int width, int height, int pitch, int format, int size, private int red);
+
+fn surface(int width, int height, int pitch, int format) -> option<Surface> {
+    if width == 0 || height == 0 || format > 1 || pitch < width ||
+        pitch > (~0 >> 2) / height { return none(); }
+    some(Surface(width, height, pitch, format, pitch * height * 4, format * 2))
+}
+
+fn boot_surface(native.View record) -> option<Surface> {
+    let some(info) = boot_info(record) else { return none(); };
+    surface(info.width, info.height, info.pitch, info.format)
+}
+
+fn _surface_bounds(Surface s, int size, int x, int y, int width, int height) -> bool {
+    size >= s.size && contains_range(s.width, x, width) && contains_range(s.height, y, height)
+}
+
+fn _surface_at(Surface s, int x, int y) -> int {
+    (s.pitch * y + x) * 4
+}
+
+fn _surface_word(Surface s, int rgb) -> int {
+    let r = rgb >> 16;
+    let b = rgb & 255;
+    let little = (r << (s.red * 8)) | (rgb & 0xff00) | (b << ((2 - s.red) * 8));
+    if native.little_endian() { return little; }
+    ((little & 255) << 24) | ((little & 0xff00) << 8) | ((little >> 16) << 8)
+}
+
+fn surface_read(native.View pixels, Surface s, int x, int y) -> option<int> {
+    if !_surface_bounds(s, native.length(pixels), x, y, 1, 1) { return none(); }
+    let at = _surface_at(s, x, y);
+    some((native.u8(pixels, at + s.red) << 16) | (native.u8(pixels, at + 1) << 8) |
+        native.u8(pixels, at + (2 - s.red)))
+}
+
+fn surface_fill(native.Buffer pixels, Surface s, int x, int y, int width, int height,
+    int rgb) -> bool {
+    if rgb > 0xffffff || !_surface_bounds(s, native.capacity(pixels), x, y, width, height) {
+        return false;
+    }
+    if width == 0 || height == 0 { return true; }
+    let color = _surface_word(s, rgb);
+    if width == s.pitch {
+        return native.fill_u32(pixels, _surface_at(s, x, y), width * height, color);
+    }
+    for row in y..y + height {
+        native.fill_u32(pixels, _surface_at(s, x, row), width, color);
+    }
+    true
+}
+
+fn surface_move(native.Buffer pixels, Surface s, int x, int y, int width, int height,
+    int to_x, int to_y) -> bool {
+    let size = native.capacity(pixels);
+    if !_surface_bounds(s, size, x, y, width, height) ||
+        !_surface_bounds(s, size, to_x, to_y, width, height) { return false; }
+    if width == 0 || height == 0 || x == to_x && y == to_y { return true; }
+    let source = native.view(pixels);
+    // native.copy handles horizontal overlap. For downward copies start
+    // from the bottom, so each row still contains the original pixels.
+    for i in 0..height {
+        let j = if to_y > y { height - 1 - i } else { i };
+        native.copy(pixels, _surface_at(s, to_x, to_y + j), source, _surface_at(s, x, y + j), width * 4);
+    }
+    true
+}
+
+fn _surface_over(int front, int back, int alpha) -> int {
+    (front * alpha + back * (255 - alpha) + 127) / 255
+}
+
+// Pixels in the source are always R, G, B, A bytes with straight alpha.
+// Supply disjoint source and destination storage.
+fn surface_blend(native.Buffer pixels, Surface s, int x, int y, int width, int height,
+    native.View rgba, int stride) -> bool {
+    if !_surface_bounds(s, native.capacity(pixels), x, y, width, height) { return false; }
+    if width == 0 || height == 0 { return true; }
+    if let none() = record_offset(native.length(rgba), 0, height - 1, stride, width * 4) {
+        return false;
+    }
+    let dst = native.view(pixels);
+    for row in 0..height {
+        let start = _surface_at(s, x, y + row);
+        for col in 0..width {
+            let at = row * stride + col * 4;
+            let alpha = native.u8(rgba, at + 3);
+            if alpha == 0 { continue; }
+            let out = start + col * 4;
+            let r = _surface_over(native.u8(rgba, at), native.u8(dst, out + s.red), alpha);
+            let g = _surface_over(native.u8(rgba, at + 1), native.u8(dst, out + 1), alpha);
+            let b = _surface_over(native.u8(rgba, at + 2), native.u8(dst, out + (2 - s.red)), alpha);
+            native.put_u32(pixels, out, _surface_word(s, (r << 16) | (g << 8) | b));
+        }
+    }
+    true
+}

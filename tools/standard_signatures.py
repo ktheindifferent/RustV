@@ -132,6 +132,7 @@ def type_metadata(api, records):
     # Generic RustV declarations also supply the parameter names and bounds.
     declared, comparisons = {}, {}
     sources = list(rustv_sources())
+    sources.extend(("native", path) for path in sorted((ROOT / "core").glob("native_*.rv")))
     sources.extend(("lantern", path) for path in lantern_sources())
     sources.extend(("lantern", path) for path in sorted((ROOT / "native/lantern").glob("*.rv")))
     for module, source in sources:

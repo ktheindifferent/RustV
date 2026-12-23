@@ -45,16 +45,16 @@ Define `kernel` with these three parameters, in order. The names are up to you. 
 use native;
 
 fn kernel(native.Buffer screen, native.View boot, native.Buffer work) -> int {
-    if !native.equal(native.slice(boot, 0, 8), b"RUSTVOS1") { return 1; }
-    if native.capacity(work) < 64 { return 2; }
-    if !native.copy(work, 0, boot, 0, 64) { return 3; }
-    let pixels = native.capacity(screen) / 4;
-    if !native.fill_u32(screen, 0, pixels, 0x292929) { return 4; }
+    let some(info) = native.boot_info(boot) else { return 1; };
+    if native.capacity(work) != info.workspace_size { return 2; }
+    if let some(s) = native.boot_surface(boot) {
+        if !native.surface_fill(screen, s, 0, 0, s.width, s.height, 0x292929) { return 3; }
+    }
     return 0;
 }
 ```
 
-Pass one or more `.rv` paths to `rustv-os`. It adds a typed RustV adapter, invokes [`build-lib`](native.md#build-and-runtime) and links the resulting archive in memory. The compiler checks argument and return types. Use integers, fixed-width values, copy records, loops, [native byte windows](api/native.md) and allocation-free math. The compiler still uses its existing Rust backend. There is no hosted process, allocator, console or filesystem in this environment. An arithmetic panic stops the kernel.
+Pass one or more `.rv` paths to `rustv-os`. It adds a typed RustV adapter, invokes [`build-lib`](native.md#build-and-runtime) and links the resulting archive in memory. The compiler checks argument and return types. Use integers, fixed-width values, copy records, loops, [native byte windows](api/native.md) and allocation-free math. The compiler still uses its existing Rust backend. There is no hosted process, global heap, console or filesystem in this environment. An arithmetic panic stops the kernel.
 
 To link an existing archive instead, export `kernel` with `export fn`, build it with `rustv1 build-lib kernel.rv -o kernel.a`, then run `rustv-os kernel.a -o BOOTX64.EFI`. A single ELF object also works. The default symbol is `rv_kernel`. Use `--entry NAME` for a different external name. This path requires a trusted object with the exact AMD64 System V calling convention and signature. See [linker limits](api/uefi.md#prepare-an-image-in-memory).
 
@@ -83,7 +83,27 @@ The second parameter starts with a 160-byte header. All fields use little-endian
 | 136, 144 | 8 each | Resource offset within this view and length |
 | 152 | 8 | System table address at entry |
 
-Use `native.slice` with the map offset and length. Check that the stride is at least 40 and divides the map length before iterating. Each descriptor starts with a four-byte kind at 0. Its physical address, virtual address, 4 KiB page count and attributes are eight-byte fields at 8, 16, 24 and 32. The example counts only conventional memory (kind 7). It never treats addresses in the map as writable RustV windows.
+Use [`native.boot_info`](api/native.md#inspect-a-boot-record) to read this header. Iterate from zero up to `info.region_count` with `native.boot_region(boot, i)`. For custom decoders, `native.boot_map` exposes the full array with the reported stride. Each descriptor starts with a four-byte kind at 0. Its physical address, virtual address, 4 KiB page count and attributes are eight-byte fields at 8, 16, 24 and 32. The example counts conventional pages (kind 7) without the runtime or special-purpose flags.
+
+## Reserve a physical range
+
+A [frame pool](api/native.md#allocate-physical-frames) uses two bits per 4 KiB page in a private part of the workspace. A pool for the first GiB needs 65,584 bytes. Firmware can list ranges in any order. The importer excludes gaps, nonconventional memory and pages already occupied by the boot image. It rejects overlapping descriptors in this window. Keep the metadata for the lifetime of the pool and never include the same page in two pools.
+
+```rustv
+use native;
+
+fn kernel(native.Buffer screen, native.View boot, native.Buffer work) -> int {
+    let some(size) = native.frame_bytes(262144) else { return 1; };
+    let pool = native.region(work, 0, size);
+    if !native.frame_from_boot(pool, 0, 262144, boot) { return 2; }
+    let some(address) = native.frame_alloc(pool, 512, 512) else { return 3; };
+    if address % 2097152 != 0 { return 4; }
+    if !native.frame_free(pool, address, 512) { return 5; }
+    return 0;
+}
+```
+
+A successful allocation marks pages as owned and returns a physical byte address. This does not create a mapping or allow pointer dereferences. Use `native.region` for writable subranges of existing buffers. The [memory tests](../tests/native_memory.rv) exercise the allocator against an independent model and then use the map from the running machine.
 
 ## Set memory limits
 

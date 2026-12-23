@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Allocation and boot record contracts, built for both native ABIs.
+use native;
+
+fn frame_boundary_tests(native.Buffer storage) -> bool {
+    if native.frame_bytes(0) != none() || native.frame_bytes(~0) != none() ||
+        native.frame_bytes(67108864) != some(16777264) ||
+        native.frame_bytes(5) != some(50) || native.frame_init(storage, 5, 16) ||
+        native.frame_init(storage, 0xfffffffffffff000, 2) ||
+        native.frame_init(native.region(storage, 0, 49), 0, 5) { return false; }
+    let view = native.view(storage);
+    if !native.frame_init(storage, 0xfffffffffffff000, 1) ||
+        native.frame_alloc(storage, 1, 1) != some(0xfffffffffffff000) ||
+        native.frame_alloc(storage, 1, 1) != none() ||
+        !native.frame_free(storage, 0xfffffffffffff000, 1) { return false; }
+    if !native.frame_init(storage, 0, 16) || native.frame_state(view, 0) != some(0) ||
+        native.frame_state(view, 1) != none() || native.frame_state(view, 65536) != none() ||
+        native.frame_alloc(storage, 0, 1) != none() || native.frame_alloc(storage, 1, 0) != none() ||
+        native.frame_alloc(storage, 2, 3) != none() || native.frame_alloc(storage, 2, ~0) != none() ||
+        native.frame_alloc(storage, 16, 1) != none() || native.frame_reserve(storage, 0, 1) {
+        return false;
+    }
+    if !native.frame_reserve(storage, 4096, 2) || native.frame_reserve(storage, 8192, 3) ||
+        native.frame_alloc(storage, 4, 4) != some(16384) || native.frame_alloc(storage, 1, 1) != some(32768) ||
+        native.frame_state(view, 16384) != some(2) || native.frame_state(view, 28672) != some(3) ||
+        native.frame_reserve(storage, 12288, 2) || native.frame_free(storage, 16384, 3) ||
+        native.frame_free(storage, 16384, 5) || native.frame_free(storage, 20480, 3) ||
+        !native.frame_free(storage, 16384, 4) || native.frame_free(storage, 16384, 4) ||
+        !native.frame_free(storage, 32768, 1) { return false; }
+    // The cursor is in the middle of the only usable run.
+    if native.frame_alloc(storage, 13, 1) != some(12288) { return false; }
+    native.put_u64(storage, 32, ~0);
+    return native.frame_stats(view) == none() && native.frame_alloc(storage, 1, 1) == none();
+}
+
+fn model_find(native.View model, int cursor, int count, int alignment) -> int {
+    for step in 0..269 {
+        let start = (cursor + step) % 269;
+        if (start + 3) % alignment != 0 || count > 269 - start { continue; }
+        let mut valid = true;
+        for i in 0..count {
+            if native.u8(model, start + i) != 0 { valid = false; }
+        }
+        if valid { return start; }
+    }
+    return 269;
+}
+
+fn allocation_model(native.Buffer work) -> bool {
+    let pool = native.region(work, 0, 116);
+    let model = native.region(work, 128, 269);
+    let slots = native.region(work, 400, 40 * 4);
+    if !native.frame_init(pool, 12288, 269) || !native.fill_u8(model, 0, 269, 0) ||
+        !native.fill_u8(slots, 0, 160, 0) { return false; }
+    let mut cursor = 0;
+    let mut used = 0;
+    let mut seed = 17;
+    for step in 0..2048 {
+        seed = (seed * 1664525 + 1013904223) & 0xffffffff;
+        let slot = (seed >> 16) % 40 * 4;
+        let previous = native.u16(native.view(slots), slot + 2);
+        if previous != 0 {
+            let start = native.u16(native.view(slots), slot);
+            let address = (start + 3) * 4096;
+            if native.frame_free(pool, address, previous - 1) ||
+                !native.frame_free(pool, address, previous) || native.frame_free(pool, address, previous) {
+                return false;
+            }
+            native.put_u16(slots, slot + 2, 0);
+            native.fill_u8(model, start, previous, 0);
+            cursor = start;
+            used -= previous;
+        } else {
+            let count = (seed >> 4) % 20 + 1;
+            let alignment = 1 << (seed % 6);
+            let expected = model_find(native.view(model), cursor, count, alignment);
+            let actual = native.frame_alloc(pool, count, alignment);
+            if expected == 269 {
+                if actual != none() { return false; }
+            } else {
+                if actual != some((expected + 3) * 4096) { return false; }
+                native.put_u16(slots, slot, expected);
+                native.put_u16(slots, slot + 2, count);
+                native.fill_u8(model, expected, count, 1);
+                cursor = (expected + count) % 269;
+                used += count;
+            }
+        }
+        let some(info) = native.frame_stats(native.view(pool)) else { return false; };
+        if info.free + used != 269 || info.used != used || info.base != 12288 || info.pages != 269 {
+            return false;
+        }
+        let sample = step % 269;
+        let some(tag) = native.frame_state(native.view(pool), (sample + 3) * 4096) else { return false; };
+        if (tag == 1) != (native.u8(native.view(model), sample) == 0) { return false; }
+    }
+    return true;
+}
+
+fn fake_region(native.Buffer record, int i, int kind, int first, int pages, int attributes) {
+    let at = 192 + i * 48;
+    native.put_u32(record, at, kind);
+    native.put_u64(record, at + 8, first * 4096);
+    native.put_u64(record, at + 24, pages);
+    native.put_u64(record, at + 32, attributes);
+}
+
+fn build_record(native.Buffer record) {
+    native.fill_u8(record, 0, 480, 0);
+    native.copy(record, 0, b"RUSTVOS1", 0, 8);
+    native.put_u32(record, 8, 1);
+    native.put_u32(record, 12, 160);
+    native.put_u64(record, 16, 0x6000);
+    native.put_u64(record, 24, 64);
+    native.put_u32(record, 32, 4);
+    native.put_u32(record, 36, 4);
+    native.put_u32(record, 40, 4);
+    native.put_u32(record, 44, 1);
+    native.put_u64(record, 48, 192);
+    native.put_u64(record, 56, 288);
+    native.put_u64(record, 64, 48);
+    native.put_u32(record, 72, 1);
+    native.put_u64(record, 88, 0x100000);
+    native.put_u64(record, 96, 0x80000);
+    native.put_u64(record, 104, 0x120000);
+    native.put_u64(record, 112, 8192);
+    native.put_u64(record, 120, 0x4110);
+    native.put_u64(record, 128, 65536);
+    native.put_u64(record, 136, 160);
+    native.put_u64(record, 144, 3);
+    native.put_u64(record, 152, 0x5000);
+    native.copy(record, 160, b"ABC", 0, 3);
+    fake_region(record, 0, 7, 20, 6, 0);
+    fake_region(record, 1, 7, 0, 10, 0);
+    fake_region(record, 2, 6, 10, 5, 0);
+    fake_region(record, 3, 7, 15, 2, 1 << 63);
+    fake_region(record, 4, 7, 256, 130, 0);
+    fake_region(record, 5, 7, 17, 2, 1 << 18);
+}
+
+fn boot_model(native.Buffer work) -> bool {
+    let record = native.region(work, 0, 480);
+    let pool = native.region(work, 480, 176);
+    build_record(record);
+    let boot = native.view(record);
+    let data = native.view(pool);
+    if !native.equal(native.boot_resource(boot), b"ABC") ||
+        native.length(native.boot_map(boot)) != 288 ||
+        native.boot_free_pages(boot) != some(146) || native.boot_region(boot, 6) != none() ||
+        !native.frame_from_boot(pool, 0, 512, boot) { return false; }
+    let some(stats) = native.frame_stats(data) else { return false; };
+    if stats.free != 14 || stats.used != 0 { return false; }
+    for i in 0..512 {
+        let free = (i >= 1 && i <= 3) || (i >= 7 && i <= 9) || (i >= 20 && i <= 25) ||
+            (i >= 384 && i <= 385);
+        if (native.frame_state(data, i * 4096) == some(1)) != free { return false; }
+    }
+    // Overlaps invalidate the whole import even if the second descriptor
+    // claims a reserved range should be free.
+    fake_region(record, 5, 7, 13, 2, 0);
+    if native.frame_from_boot(pool, 0, 512, boot) || native.frame_stats(data) != none() { return false; }
+    fake_region(record, 5, 7, 17, 0, 0);
+    if native.boot_region(boot, 5) != none() || native.boot_free_pages(boot) != none() { return false; }
+    build_record(record);
+    for i in 0..10 {
+        let offsets = native.table_u8(0, 8, 24, 40, 48, 56, 64, 104, 136, 144);
+        let offset = native.u8(offsets, i);
+        let keep = native.u64(boot, offset);
+        native.put_u64(record, offset, ~0);
+        if native.boot_info(boot) != none() || native.length(native.boot_resource(boot)) != 0 {
+            return false;
+        }
+        native.put_u64(record, offset, keep);
+    }
+    return native.boot_info(native.slice(boot, 0, 479)) == none();
+}
+
+export fn kernel(native.Buffer video, native.View boot, native.Buffer storage) -> int {
+    if !frame_boundary_tests(storage) { return 1; }
+    if !allocation_model(storage) { return 2; }
+    if !boot_model(storage) { return 3; }
+    let some(info) = native.boot_info(boot) else { return 4; };
+    if info.workspace_size != native.capacity(storage) ||
+        info.framebuffer_size != native.capacity(video) || info.region_count < 4 { return 5; }
+    let some(pages) = native.boot_free_pages(boot) else { return 6; };
+    if !native.frame_from_boot(storage, 0, 262144, boot) { return 7; }
+    let some(pool) = native.frame_stats(native.view(storage)) else { return 8; };
+    if pool.free > pages || pool.free < 512 { return 9; }
+    let some(address) = native.frame_alloc(storage, 512, 512) else { return 10; };
+    if address % 2097152 != 0 || !native.frame_free(storage, address, 512) { return 11; }
+    return 27;
+}

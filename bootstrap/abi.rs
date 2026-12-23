@@ -280,6 +280,9 @@ impl Interface {
         code.push_str(include_str!("abi_slices.rs"));
         code.push_str(include_str!("abi_bytes.rs"));
         code.push_str(include_str!("abi_arrays.rs"));
+        if items.contains("rustv_modules::native::") {
+            code.push_str(&super::synchronous::native_algorithms(true)?);
+        }
         code.push_str("\n} pub mod math {\n");
         code.push_str(&slice_support(
             &scalar_math(),
@@ -343,6 +346,9 @@ impl Interface {
         code.push_str("\nmod rustv_modules { pub mod native { pub use crate::memory::*;\n");
         code.push_str(include_str!("abi_bytes.rs"));
         code.push_str(include_str!("abi_arrays.rs"));
+        if items.contains("rustv_modules::native::") {
+            code.push_str(&super::synchronous::native_algorithms(false)?);
+        }
         code.push_str("\n} pub mod math {\n");
         code.push_str(&scalar_math().replace("pub async fn ", "pub fn "));
         if items.contains("rustv_modules::math::") {
