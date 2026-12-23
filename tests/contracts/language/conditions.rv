@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Each decimal input selects a grouping, three operators and four
+// truth values. No user-supplied text is inserted into the generated code.
+use std env;
+use std fs;
+use std process;
+use std test;
+use std text;
+
+fn condition_source(int id) -> text {
+    let ops = [for i in 0..3 { if id & (1 << i) == 0 { " || " } else { " && " } }];
+    let parts = [for i in 0..4 {
+        let call = f"probe({i},bits,fault)?";
+        if (id + i) % 3 == 0 { "!" + call } else { call }
+    }];
+    let a = parts[0];
+    let b = parts[1];
+    let c = parts[2];
+    let d = parts[3];
+    let x = ops[0];
+    let y = ops[1];
+    let z = ops[2];
+    match id / 8 {
+        0 { f"(({a}{x}{b}){y}{c}){z}{d}" }
+        1 { f"({a}{x}({b}{y}{c})){z}{d}" }
+        2 { f"({a}{x}{b}){y}({c}{z}{d})" }
+        3 { f"{a}{x}(({b}{y}{c}){z}{d})" }
+        4 { f"{a}{x}({b}{y}({c}{z}{d}))" }
+        _ { f"{a}{x}{b}{y}{c}{z}{d}" }
+    }
+}
+
+fn condition_program() -> text {
+    let mut code = "fn probe(int i, int bits, int fault) -> result<bool, int> {\n" +
+        "    print(int_text(i));\n" +
+        "    if i == fault { return err(i); }\n" +
+        "    ok((bits >> i) & 1 == 1)\n}\n" +
+        "fn decide(int id, int bits, int fault) -> result<bool, int> {\n" +
+        "    defer print(\"done\");\n" +
+        "    let answer = match id {\n";
+    for i in 0..48 {
+        text_append(code, "        " + int_text(i) + " { " + condition_source(i) + " }\n");
+    }
+    code + "        _ { false }\n    };\n    ok(answer)\n}\n" +
+        "fn main() -> result<unit> {\n    for arg in args() {\n" +
+        "        let n = parse_int(path_text(arg)?)?;\n" +
+        "        for fault in 0..5 {\n" +
+        "            match decide(n % 48, n / 48, fault) {\n" +
+        "                ok(v) { print(if v { \"true\" } else { \"false\" }); }\n" +
+        "                err(i) { print(\"err\" + int_text(i)); }\n" +
+        "            }\n        }\n    }\n    ok(())\n}\n"
+}
+
+struct Decision(bool value, int visited);
+
+// Reduce pairs in the order specified by the parentheses. With no
+// parentheses reduce the leftmost AND first. A right subtree contributes
+// its bits only if the value on the left requires evaluating it.
+fn condition_expected(int id, int bits) -> Decision {
+    let mut nodes = [for i in 0..4 {
+        let bit = bits & (1 << i) != 0;
+        Decision(bit != ((id + i) % 3 == 0), 1 << i)
+    }];
+    let mut both = [for i in 0..3 { (id >> i) & 1 == 1 }];
+    let order = [[0,0,0], [1,0,0], [0,1,0], [1,1,0], [2,1,0]];
+    for step in 0..3 {
+        let mut index = 0;
+        if id < 40 { index = order[id / 8][step]; }
+        else {
+            for i, and_op in both {
+                if and_op { index = i; break; }
+            }
+        }
+        let first = nodes[index];
+        let next = nodes[index + 1];
+        if first.value == both[index] {
+            nodes[index] = Decision(next.value, first.visited | next.visited);
+        }
+        let _ = list_remove(nodes, index + 1);
+        let _ = list_remove(both, index);
+    }
+    nodes[0]
+}
+
+fn check_condition_trace(list<text> lines, mut int pos, int n) -> result<int> {
+    let answer = condition_expected(n % 48, n / 48);
+    // Four possible error positions, then one clean evaluation. An
+    // error in a skipped operand must have no observable effect.
+    for fault in 0..5 {
+        let mut want = if answer.value { "true" } else { "false" };
+        let mut trace = list<text>();
+        for i in 0..4 {
+            if answer.visited & (1 << i) == 0 { continue; }
+            push(trace,int_text(i));
+            if fault == i { want = "err" + int_text(i); break; }
+        }
+        push(trace,"done");
+        push(trace,want);
+        for item in trace {
+            if list_get(lines,pos) != some(item) {
+                return err(condition_source(n % 48) + f" fault {fault} expected {item} received " +
+                           option_unwrap_or(list_get(lines,pos),"no value"));
+            }
+            pos += 1;
+        }
+    }
+    ok(pos)
+}
+
+fn test_generated_conditions() -> result<unit> {
+    let driver = option_ok_or(env.get("RUSTV_CONTRACT_DRIVER"), "use tools/contracts.py language.conditions")?;
+    let dir = fs.temporary()?;
+    let source = fs.join(dir.path, "conditions.rv");
+    let binary = fs.join(dir.path, "conditions.exe");
+    let code = condition_program();
+    test.expect(text.byte_len(code) < 8192, "condition program size");
+    fs.replace_text(source, code)?;
+    let build = process.capture_command(path(driver),
+        ["build", "--sdk-only", path_text(source)?, "-o", path_text(binary)?])?;
+    if !build.success { return err("compiling conditions: " + build.stderr); }
+    let inputs = trial_inputs()?;
+    // Sweep all five parenthesizations and the unparenthesized form,
+    // eight operator triples and sixteen truth assignments. Keep these
+    // fixed examples separate from the input markers and single replay.
+    if is_none(env.get("RUSTV_REPLAY")) {
+        let count = 6 * 8 * 16;
+        let run = process.capture_command(binary, [for n in 0..count { int_text(n) }])?;
+        let lines = text.lines(run.stdout);
+        let mut pos = 0;
+        for n in 0..count {
+            match check_condition_trace(lines,pos,n) {
+                ok(next) { pos = next; }
+                err(message) { return err(f"language.conditions --replay {n} " + message); }
+            }
+        }
+        test.equal(pos,list_len(lines));
+        if !run.success { return err("checking the truth table: " + run.stderr); }
+    }
+    let mut start = 0;
+    while start < list_len(inputs) {
+        let stop = if list_len(inputs) - start > 512 { start + 512 } else { list_len(inputs) };
+        let batch = inputs[start..stop];
+        let run = process.capture_command(binary, [for n in batch { int_text(n) }])?;
+        let lines = text.lines(run.stdout);
+        let mut pos = 0;
+        trial_group(batch, |n| {
+            pos = check_condition_trace(lines,pos,n)?;
+            ok(())
+        })?;
+        test.equal(pos,list_len(lines));
+        if !run.success { return err("evaluating conditions: " + run.stderr); }
+        start = stop;
+    }
+    ok(())
+}

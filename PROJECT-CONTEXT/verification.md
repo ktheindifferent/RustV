@@ -311,10 +311,15 @@ pass all frontend files to `rustv test --lcov`. Only lines inside
 separately with the randomized frontend checks above.
 
 Run `python3 tools/contracts.py compiler.operators compiler.literals language.programs --stage 2 --seed 10021 --cases 1536`
-for the expression and interpolation oracles. `language.programs` uses
-`RUSTV_CONTRACT_DRIVER` to build a fixed grammar with the selected compiler
-and SDK. Pass only decimal inputs to that child. `trial_inputs` supplies the
-same input sequence as `trials`. Finish each batch with `trial_group` so
+for the expression and interpolation oracles. Run
+`python3 tools/contracts.py language.conditions --stage 2 --cases 8192 --seed 4194263`
+for short-circuit evaluation, propagation and deferred cleanup. Its fixed
+sweep covers 48 condition forms and 16 assignments before generated trials.
+Keep the sweep outside `trial_group` and skip it for single-input replay.
+Both program suites use `RUSTV_CONTRACT_DRIVER` to build a fixed grammar
+with the selected compiler and SDK. Pass only decimal inputs to that child.
+`trial_inputs` supplies the same input sequence as `trials`.
+Finish each batch with `trial_group` so
 the runner clears stale replay markers. Keep the literal `let edges = [...]`
 declaration in `tests/contracts/support.rv`. The kernel adapter extracts
 those values too. `trial_sequence` in `tools/contracts.py` independently
@@ -600,9 +605,9 @@ of `result.using` when changing cleanup. Acquisition failure skips both
 callbacks. If both the body and cleanup fail, the body error comes first.
 
 `language.patterns` checks guard retries, signed domains and snapshots
-of nested rest captures. `language.diagnostics` and `language.programs`
-use the runner's selected driver. Keep each diagnostic file a function of
-one input so the recovery limit is reproducible. The first error and
+of nested rest captures. `language.diagnostics` uses the runner's selected
+driver. Keep each diagnostic file a function of one input so the recovery
+limit is reproducible. The first error and
 seven reparses in `bootstrap/recovery.rs` bound the returned spans.
 Reproduce with `python3 tools/contracts.py language.diagnostics --replay 1`.
 

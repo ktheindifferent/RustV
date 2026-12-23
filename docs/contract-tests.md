@@ -526,6 +526,8 @@ and hosted code, including empty literals and incomplete hex pairs.
 ```sh
 python3 tools/contracts.py compiler.operators compiler.literals language.programs --stage 2 --seed 10021 --cases 1536
 python3 tools/contracts.py language.programs --stage 2 --replay 18446744073709551615
+python3 tools/contracts.py language.conditions --stage 2 --cases 8192 --seed 4194263
+python3 tools/contracts.py language.conditions --stage 2 --replay 767
 ```
 
 The [operator checks](../tests/contracts/compiler/operators.rv) predict the
@@ -543,6 +545,20 @@ one precedence level at a time. The test compares both the value and the
 sequence of operand calls, so a duplicated, skipped or reordered call fails
 even if the final number is correct. Replaying an input selects the same
 expression and operands.
+
+The [Boolean test](../tests/contracts/language/conditions.rv) compiles
+the five ways of grouping four operands and the same expression without
+parentheses. It tries all eight combinations of `&&` and `||` with negations.
+A normal run first checks all 48 forms against 16 truth assignments, then
+runs the boundary and generated inputs. For input `n`, `n % 48` selects
+the form and the low four bits of `n / 48` set the operands.
+
+Each input runs once with an error at each of the four operand positions
+and once without errors. A separate model reduces pairs of values and
+tracks the calls that short-circuit evaluation should make. The test checks
+their exact order, the first propagated error or final value and a single
+deferred cleanup before the result. Replay one input to skip the initial
+sweep. Inputs 0 through 767 reproduce every case in that sweep.
 
 ## Check pattern matching and diagnostics
 
