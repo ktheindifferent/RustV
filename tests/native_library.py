@@ -690,9 +690,14 @@ def tests(work, compiler):
     build("emit-sync --slices", files[::-1], "slices.rs")
     assert slices.stat().st_mtime_ns == previous
     (work / "rust_host.rs").write_text(RUST_HOST)
+    # A Rust host can also link the regular SDK, as Lantern does.
+    # Exercise macro lookup with that name in the extern prelude.
+    (work / "linked.rs").write_text("#![no_std]\n")
+    subprocess.run(["rustc", "--edition=2021", "--crate-type=rlib", "linked.rs"],
+                   cwd=work, check=True)
     for edition in (2018, 2021, 2024):
         subprocess.run(["rustc", f"--edition={edition}", "-Dwarnings",
-                        "rust_host.rs", "-o", "slices"], cwd=work, check=True)
+                        "--extern", "rustv_modules=liblinked.rlib", "rust_host.rs", "-o", "slices"], cwd=work, check=True)
         subprocess.run([work / "slices"], check=True)
     if compiler.name == "rustv1" and shutil.which("clippy-driver"):
         subprocess.run(["clippy-driver", "--edition=2024", "--crate-type=lib",

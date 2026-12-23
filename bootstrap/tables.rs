@@ -39,7 +39,7 @@ impl Parser {
             return Err(format!("native.table_{kind} needs at least one number"));
         }
         Ok(format!(
-            "rustv_modules::native::numeric_table!({kind}; {})",
+            "self::rustv_modules::native::numeric_table!({kind}; {})",
             values.join(",")
         ))
     }

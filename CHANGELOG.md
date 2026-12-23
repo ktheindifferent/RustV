@@ -202,6 +202,7 @@
 
 ### Fixed
 
+- Rust hosts linking the standard SDK can include `emit-sync --slices` code with native numeric tables again. This fixes the Lantern build with the built-in console font.
 - `rustv check --fast` now reports `E0109` on a type parameter used with type arguments, including inside a `where` clause. [Generated diagnostics](docs/contract-tests.md#check-pattern-matching-and-diagnostics) verify the source span and check that a generic record in the same position still compiles.
 
 - [`layout.fit`](docs/api/layout.md#layoutfit) chooses the limiting axis before rounding. An 11 by 12 image now fits a 10 by 10 box at 9 by 10. [Layout tests](tests/contracts/stdlib/layout.rv) also check weighted shares, clipped rows and the limits on tracks and grid cells.
