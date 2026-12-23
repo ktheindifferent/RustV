@@ -197,6 +197,21 @@ fn test_uefi_generated_table_entry() -> result<unit> {
         test.equal(buf.len(packed), buf.len(original));
         test.equal(pe.offset(parsed, record + offset - 77824, 1), none());
         test.equal(uefi.with_pci(devices), devices);
+        // Serial uses a different entry ABI and the existing loader page.
+        // Its output lives on the stack, so no section may grow or move.
+        let terminal = uefi.with_serial(devices);
+        test.equal(uefi.with_serial(terminal),terminal);
+        test.equal(uefi.with_pci(uefi.with_serial(pick)),terminal);
+        test.equal(uefi.summary(terminal),uefi.summary(pick));
+        let uart = uefi.application(terminal,config,resource)?;
+        let serial = pe.parse(uart)?;
+        test.equal(pe.header(serial).image_size,pe.header(parsed).image_size);
+        test.equal(buf.len(uart),buf.len(packed));
+        let code_offset = option_ok_or(pe.offset(serial,0x2000,1),"missing kernel")?;
+        test.equal(uart[code_offset..],packed[code_offset..]);
+        let port = option_ok_or(pe.offset(serial,0x1920,5),"missing serial loader")?;
+        test.equal(uart[port..port+5],hex"baff030000");
+        test.equal(packed[port..port+5],hex"cccccccccc");
         let guid = hex"00b2f54cb868a54c9eecb23e3f50029a";
         test.expect(is_some(buf.find(packed, guid)), "missing PCI I/O protocol");
         test.equal(buf.find(original, guid), none());

@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A polled serial monitor. All persistent state lives in work, including
+// the editor, directory cursor and the offset of the next file fragment.
+use native;
+
+fn prompt(native.Buffer out, native.Writer w) -> native.SerialReply {
+    native.serial_wait(native.write_bytes(out,w,b"rv> "))
+}
+
+fn notice(native.Buffer out, native.Writer w, native.View message) -> native.SerialReply {
+    prompt(out,native.write_bytes(out,w,message))
+}
+
+fn info(native.Buffer out, mut native.Writer w, native.View boot) -> native.SerialReply {
+    let some(record) = native.boot_info(boot) else { return notice(out,w,b"No boot record\r\n"); };
+    w = native.write_bytes(out,w,b"Image at 0x");
+    w = native.write_number(out,w,record.image_base,16,8);
+    w = native.write_bytes(out,w,b"\r\nWorkspace bytes  ");
+    w = native.write_number(out,w,record.workspace_size,10,1);
+    w = native.write_bytes(out,w,b"\r\nMap entries      ");
+    w = native.write_number(out,w,record.region_count,10,1);
+    if let some(pages) = native.boot_free_pages(boot) {
+        w = native.write_bytes(out,w,b"\r\nFree pages       ");
+        w = native.write_number(out,w,pages,10,1);
+    }
+    if let some(disk) = native.fat_mount(native.boot_resource(boot)) {
+        w = native.write_bytes(out,w,b"\r\nData volume      FAT");
+        w = native.write_number(out,w,disk.bits,10,1);
+    }
+    notice(out,w,b"\r\n")
+}
+
+fn devices(native.Buffer out, mut native.Writer w, native.View boot,
+    native.Buffer work) -> native.SerialReply {
+    let some(listing) = native.pci_inventory(boot) else {
+        return notice(out,w,b"No inventory. Build with --pci.\r\n");
+    };
+    let mut i = native.u64(native.view(work),0);
+    if i == 0 { w = native.write_bytes(out,w,b"Location       Vendor:device\r\n"); }
+    while i < listing.count {
+        let some(loc) = native.pci_location(boot,i) else { return notice(out,w,b"Invalid location\r\n"); };
+        let some(card) = native.pci_header(native.pci_config(boot,i)) else {
+            return notice(out,w,b"Invalid PCI header\r\n");
+        };
+        w = native.write_number(out,w,loc.segment,16,4);
+        w = native.write_byte(out,w,58);
+        w = native.write_number(out,w,loc.bus,16,2);
+        w = native.write_byte(out,w,58);
+        w = native.write_number(out,w,loc.device,16,2);
+        w = native.write_byte(out,w,46);
+        w = native.write_number(out,w,loc.function,16,1);
+        w = native.write_bytes(out,w,b"   ");
+        w = native.write_number(out,w,card.vendor,16,4);
+        w = native.write_byte(out,w,58);
+        w = native.write_number(out,w,card.device,16,4);
+        w = native.write_bytes(out,w,b"\r\n");
+        i += 1;
+        if w.size > 4000 && i < listing.count {
+            native.put_u64(work,0,i);
+            return native.serial_more(w);
+        }
+    }
+    prompt(out,w)
+}
+
+// Show line breaks in text. Render control bytes, escape sequences and
+// non-ASCII file data as hex so the file cannot send terminal commands.
+fn quote(native.Buffer out, mut native.Writer w, native.View data, bool lines) -> native.Writer {
+    for i in 0..native.length(data) {
+        let c = native.u8(data,i);
+        if c >= 32 && c <= 126 { w = native.write_byte(out,w,c); }
+        else if lines && c == 10 { w = native.write_bytes(out,w,b"\r\n"); }
+        else {
+            w = native.write_bytes(out,w,b"\\x");
+            w = native.write_number(out,w,c,16,2);
+        }
+    }
+    w
+}
+
+fn volume(native.Buffer out, mut native.Writer w, native.View image,
+    native.Buffer work, native.View path, bool directory) -> native.SerialReply {
+    let scratch = native.region(work,320,native.fat_name_bytes());
+    let some(item) = native.fat_open(image,path,scratch) else {
+        return notice(out,w,b"Cannot open path on the data volume\r\n");
+    };
+    let at = native.u64(native.view(work),0);
+    if directory {
+        if !item.directory { return notice(out,w,b"Expected a directory\r\n"); }
+        let some(entry) = native.fat_next(image,item,at,scratch) else {
+            return notice(out,w,b"Invalid directory\r\n");
+        };
+        if entry.done { return prompt(out,w); }
+        if entry.directory { w = native.write_bytes(out,w,b"     <dir>  "); }
+        else {
+            w = native.write_number(out,w,entry.size,10,10);
+            w = native.write_bytes(out,w,b"  ");
+        }
+        w = quote(out,w,native.fat_name(native.view(scratch),entry),false);
+        w = native.write_bytes(out,w,b"\r\n");
+        native.put_u64(work,0,entry.next);
+        return native.serial_more(w);
+    }
+    if item.directory { return notice(out,w,b"Expected a regular file\r\n"); }
+    if item.size > 65536 { return notice(out,w,b"File exceeds 64 KiB\r\n"); }
+    if at > item.size { return notice(out,w,b"Invalid file offset\r\n"); }
+    let mut count = item.size-at;
+    if count > 512 { count = 512; }
+    let dst = native.region(work,1152,count);
+    if count != 0 && !native.fat_read(image,item,at,dst) {
+        return notice(out,w,b"Invalid file data\r\n");
+    }
+    w = quote(out,w,native.view(dst),true);
+    if at+count < item.size {
+        native.put_u64(work,0,at+count);
+        return native.serial_more(w);
+    }
+    notice(out,w,b"\r\n")
+}
+
+fn execute(native.Buffer out, native.Writer w, native.View boot,
+    native.Buffer work, native.View line) -> native.SerialReply {
+    let n = native.length(line);
+    let mut first = 0;
+    while first < n && native.u8(line,first) == 32 { first += 1; }
+    if first == n { return prompt(out,w); }
+    let mut end = first;
+    while end < n && native.u8(line,end) != 32 { end += 1; }
+    let verb = native.slice(line,first,end-first);
+    while end < n && native.u8(line,end) == 32 { end += 1; }
+    let arg = native.slice(line,end,n-end);
+    if native.equal(verb,b"ls") || native.equal(verb,b"cat") {
+        return volume(out,w,native.boot_resource(boot),work,arg,native.equal(verb,b"ls"));
+    }
+    if end != n { return notice(out,w,b"Unexpected argument\r\n"); }
+    if native.equal(verb,b"quit") {
+        return native.serial_exit(native.write_bytes(out,w,b"Stopped\r\n"),0);
+    }
+    if native.equal(verb,b"info") { return info(out,w,boot); }
+    if native.equal(verb,b"pci") { return devices(out,w,boot,work); }
+    if native.equal(verb,b"help") {
+        return notice(out,w,b"info   pci   ls [folder]   cat file   quit\r\n");
+    }
+    notice(out,w,b"Unknown command. Try help.\r\n")
+}
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.SerialEvent event,
+    native.Buffer out) -> native.SerialReply {
+    let mut w = native.writer();
+    if native.capacity(work) < 1664 { return native.serial_exit(w,50); }
+    let editor = native.region(work,32,280);
+    if event.opened {
+        if !native.line_init(editor) { return native.serial_exit(w,51); }
+        return notice(out,w,b"\r\nRustV monitor   /   type help\r\n");
+    }
+    if event.more { return execute(out,w,boot,work,native.line_text(native.view(editor))); }
+    if event.errors != 0 {
+        // Discard the entire interrupted command through the next newline.
+        let _ = native.line_step(editor,0);
+        if event.data == some(13) || event.data == some(10) { native.line_init(editor); }
+        return notice(out,w,b"\r\nSerial input error\r\n");
+    }
+    let some(c) = event.data else { return native.serial_wait(w); };
+    let some(line) = native.line_step(editor,c) else { return native.serial_exit(w,52); };
+    let label = native.line_text(native.view(editor));
+    if line.complete {
+        w = native.write_bytes(out,w,b"\r\n");
+        if line.cancelled { return notice(out,w,b"Cancelled\r\n"); }
+        if line.rejected { return notice(out,w,b"Invalid or oversized line\r\n"); }
+        native.put_u64(work,0,0);
+        return execute(out,w,boot,work,label);
+    }
+    if line.rejected || c == 10 { return native.serial_wait(w); }
+    // Clear and repaint the line. Redraw the prefix to place the cursor
+    // without assuming that every scalar takes one terminal column.
+    w = native.write_bytes(out,w,hex"0d1b5b324b");
+    w = native.write_bytes(out,w,b"rv> ");
+    w = native.write_bytes(out,w,label);
+    if line.cursor != line.size {
+        w = native.write_bytes(out,w,b"\rrv> ");
+        w = native.write_bytes(out,w,native.slice(label,0,line.cursor));
+    }
+    native.serial_wait(w)
+}

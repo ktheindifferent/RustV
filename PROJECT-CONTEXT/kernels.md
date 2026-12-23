@@ -86,3 +86,27 @@ remain unverified.
 `core/native_mailbox.rv` uses 48 header bytes and fixed slots. Peek validates the selected message. Release clears one head slot. Keep epochs distinct on reset. These helpers provide no synchronization. [The kernel guide](../docs/kernels.md#run-cooperative-jobs) explains `examples/os/logbook.rv`.
 
 Run `python3 tools/contracts.py kernel.work kernel.mailbox --stage 2 --cases 384` for generated ordering, signals, truncation, counter bounds and FIFO checks. `make check-os` runs `tests/native_work.rv` and the graphical and headless boot log cases in `tests/uefi_qemu.rv`.
+
+## Serial handoff
+
+`rustv-os --serial` replaces the entry with a checked callback. The CLI
+in `examples/os/compile.rv` builds the typed adapter. The COM1 code lives
+in `core/uefi_serial.rv` to keep each Playground source below 32 KiB. It
+keeps the same six argument registers, rewrites three stack arguments
+on every call and reserves 4 KiB of output plus 32 stack bytes. R14 holds
+the header, R12 the output pointer, R13 accumulated UART status and R15
+the return word. Keep the first page disjoint from the optional ACPI and
+PCI blocks. The ordinary path must still emit the same bytes.
+
+`core/native_serial.rv` owns event decoding and bounded writes.
+`core/native_input.rv` keeps partial scalars and escape sequences in the
+caller's workspace. On invalid input discard through the next delimiter.
+This prevents a truncated command from being submitted. No interrupts,
+flow control or physical-board validation yet.
+
+Run `python3 tools/contracts.py kernel.serial stdlib.uefi --stage 2 --cases 256`
+and `make check-os`. `tests/uefi_qemu.rv` uses loopback for a virtual serial
+cable. `tests/native_serial.rv` checks delivery of all 256 values with
+and without a display. A missing port adds `U` to the trace and stops with
+123. [The monitor](../docs/kernels.md#run-an-interactive-serial-monitor)
+covers command editing, file reads across callbacks and an unpaged boot.

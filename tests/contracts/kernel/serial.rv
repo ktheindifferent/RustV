@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+export fn test_kernel_serial_writer(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let base = 2+n%35;
+    let width = _draw(n,0)%65;
+    let mut w = native.write_bytes(out,native.writer(),b"value=");
+    w = native.write_number(out,w,n,base,width);
+    let end = w.size;
+    w = native.write_byte(out,w,10);
+    let ready = native.written(native.view(out),w);
+    if w.failed || native.length(ready) != end+1 || end < 7 || end < width+6 || end > 70 ||
+        native.u8(ready,end) != 10 || !native.equal(native.slice(ready,0,6),b"value=") ||
+        !guard(out,end+1) { return violation(report,b"writer size or guard"); }
+    let mut value = 0;
+    for i in 6..end {
+        let c = native.u8(ready,i);
+        let mut digit = base;
+        if c >= 48 && c <= 57 { digit = c-48; }
+        else if c >= 97 && c <= 122 { digit = c-87; }
+        if digit >= base || value > (~0-digit)/base || (i == 6 && c == 48 && end-6 > width && end > 7) {
+            return violation(report,b"invalid digit, padding or overflow");
+        }
+        value = value*base+digit;
+    }
+    if value != n { return violation(report,b"number round trip"); }
+    let small = native.region(work,0,end-7);
+    let bad = native.write_number(small,native.writer(),n,base,width);
+    if !bad.failed || bad.size != 0 || !native.write_byte(work,bad,0).failed ||
+        !native.write_number(work,native.writer(),n,1,0).failed ||
+        !native.write_number(work,native.writer(),n,37,0).failed ||
+        !native.write_number(work,native.writer(),n,10,65).failed ||
+        !native.write_byte(work,native.writer(),256).failed ||
+        native.length(native.written(native.view(out),bad)) != 0 || !guard(work,0) {
+        return violation(report,b"writer accepted invalid arguments or partial output");
+    }
+    let packet = native.write_bytes(work,native.writer(),data);
+    if packet.failed || packet.size != native.length(data) ||
+        !native.equal(data,native.written(native.view(work),packet)) || !guard(work,packet.size) {
+        return violation(report,b"writer raw bytes");
+    }
+    return 0;
+}
+
+export fn test_kernel_serial_handoff(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let value = n%8192;
+    let expect = value < 2 || value >= 256 && ((value & 256) != 0 || (value & 255) == 0);
+    let event = native.serial_event(value);
+    if is_some(event) != expect || is_some(native.serial_event(8192)) ||
+        is_some(native.serial_event(~0)) { return violation(report,b"event bounds"); }
+    if let some(e) = event {
+        if e.opened != (value == 0) || e.more != (value == 1) || e.errors != value >> 9 ||
+            is_some(e.data) != ((value & 256) != 0) { return violation(report,b"event type"); }
+        if let some(byte) = e.data {
+            if byte != (value & 255) { return violation(report,b"low byte"); }
+        }
+    }
+    let empty = native.writer();
+    let count = n % 4096 + 1;
+    let w = native.write_bytes(out,empty,native.slice(native.view(work),0,count));
+    let synthetic = native.SerialEvent(false,false,some(value & 255),0);
+    let conflict = native.SerialReply(w,true,some(0));
+    let huge = native.Writer(~0,false);
+    if synthetic.data != some(value & 255) || is_some(native.serial_control(conflict)) ||
+        is_some(native.serial_control(native.serial_wait(huge))) ||
+        !native.write_number(work,huge,n,10,1).failed || !guard(work,0) {
+        return violation(report,b"constructed event, reply or writer");
+    }
+    if native.serial_control(native.serial_wait(w)) != some(count) ||
+        native.serial_control(native.serial_more(w)) != some(count+65536) ||
+        native.serial_control(native.serial_exit(w,n%128)) != some(count+(2+n%128)*65536) ||
+        native.serial_control(native.serial_wait(empty)) != some(0) ||
+        is_some(native.serial_control(native.serial_more(empty))) ||
+        is_some(native.serial_control(native.serial_exit(w,128))) ||
+        is_some(native.serial_control(native.serial_wait(native.write_byte(out,empty,256)))) {
+        return violation(report,b"reply encoding");
+    }
+    return 0;
+}
+
+fn line_keys(native.Buffer work, native.View keys) -> bool {
+    for i in 0..native.length(keys) {
+        if is_none(native.line_step(work,native.u8(keys,i))) { return false; }
+    }
+    true
+}
+
+export fn test_kernel_serial_edit(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let cell = native.region(work,2,56);
+    if native.line_init(native.region(work,0,24)) || !guard(work,0) ||
+        !native.line_init(cell) || is_some(native.line_step(cell,256)) {
+        return violation(report,b"bad line bounds");
+    }
+    // A, an accented letter, a four-byte scalar, C, Left, Backspace, B, Home.
+    if !line_keys(cell,hex"41c3a9f09f9a80431b5b447f421b5b48") ||
+        !native.equal(native.line_text(native.view(cell)),hex"41c3a94243") {
+        return violation(report,b"scalar movement or insertion");
+    }
+    let some(home) = native.line_state(native.view(cell)) else { return violation(report,b"lost state"); };
+    if home.cursor != 0 || home.limit != 32 || home.size != 5 || home.complete ||
+        !line_keys(cell,hex"1b5b431b5b337e1b5b460d") ||
+        !native.equal(native.line_text(native.view(cell)),b"ABC") {
+        return violation(report,b"forward deletion or end key");
+    }
+    let some(cr) = native.line_state(native.view(cell)) else { return violation(report,b"missing CR"); };
+    let some(lf) = native.line_step(cell,10) else { return violation(report,b"missing LF"); };
+    if cr.cursor != 3 || !cr.complete || cr.cancelled || cr.rejected || lf.complete || lf.size != 0 {
+        return violation(report,b"CRLF submitted twice");
+    }
+    if !line_keys(cell,b"one two ") || !line_keys(cell,hex"17010502060b") ||
+        !native.equal(native.line_text(native.view(cell)),b"one ") {
+        return violation(report,b"word movement");
+    }
+    if !line_keys(cell,hex"1509414243081b4f481b4f43041b5b347e") ||
+        !native.equal(native.line_text(native.view(cell)),b" B") {
+        return violation(report,b"tab, backspace, SS3 or control keys");
+    }
+    let some(cancel) = native.line_step(cell,3) else { return violation(report,b"cancel lost state"); };
+    if !cancel.complete || !cancel.cancelled || cancel.rejected || cancel.size != 0 ||
+        native.u8(native.view(work),1) != 0xa5 || !guard(work,58) { return violation(report,b"cancel or guard"); }
+    return 0;
+}
+
+fn serial_rejects(native.Buffer storage, native.View bad) -> bool {
+    if !native.line_init(storage) || !line_keys(storage,b"quit") ||
+        !line_keys(storage,bad) { return false; }
+    let some(done) = native.line_step(storage,13) else { return false; };
+    if !done.rejected || !done.complete || done.cancelled || done.size != 0 ||
+        native.length(native.line_text(native.view(storage))) != 0 { return false; }
+    if !line_keys(storage,b"\ninfo\n") { return false; }
+    let some(last) = native.line_state(native.view(storage)) else { return false; };
+    last.complete && !last.rejected && native.equal(native.line_text(native.view(storage)),b"info")
+}
+
+export fn test_kernel_serial_rejects(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let cell = native.region(out,0,32);
+    if !serial_rejects(cell,b"12345erase") || !serial_rejects(cell,hex"0061") ||
+        !serial_rejects(cell,hex"e282") || !serial_rejects(cell,hex"f0808080") ||
+        !serial_rejects(cell,hex"c280") || !serial_rejects(cell,hex"edbfbf") ||
+        !serial_rejects(cell,hex"1b5b") || !serial_rejects(cell,hex"1b5b367e") ||
+        !serial_rejects(cell,hex"f4908080") || !serial_rejects(cell,hex"f0807f") ||
+        !serial_rejects(cell,hex"8008") || !guard(out,32) { return violation(report,b"partial command submitted"); }
+    let exact = native.region(work,0,28);
+    if !native.line_init(exact) || !line_keys(exact,hex"f09f9a80") ||
+        !native.equal(native.line_text(native.view(exact)),hex"f09f9a80") || !guard(work,28) {
+        return violation(report,b"scalar at exact capacity");
+    }
+    native.put_u32(exact,12,1+n%3);
+    if is_some(native.line_step(exact,8)) || is_some(native.line_state(native.view(exact))) {
+        return violation(report,b"cursor inside a scalar");
+    }
+    native.put_u32(exact,12,0);
+    native.put_u32(exact,8,5+n%65535);
+    if is_some(native.line_step(exact,8)) || !guard(work,28) {
+        return violation(report,b"forged size");
+    }
+    return 0;
+}
+
+export fn test_kernel_serial_streams(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let limit = 1+(n%127);
+    let cell = native.region(out,0,24+limit);
+    if !native.line_init(cell) { return violation(report,b"line init"); }
+    for i in 0..native.length(data) {
+        let some(state) = native.line_step(cell,native.u8(data,i)) else { return violation(report,b"lost line"); };
+        let label = native.line_text(native.view(cell));
+        if state.limit != limit || state.size > limit || state.cursor > state.size ||
+            state.size != native.length(label) || is_none(native.utf8_count(label)) ||
+            is_none(native.utf8_count(native.slice(label,0,state.cursor))) ||
+            (state.cancelled || state.rejected) && state.size != 0 {
+            return violation(report,b"line invariant");
+        }
+    }
+    if !guard(out,24+limit) { return violation(report,b"line overflow"); }
+    return 0;
+}

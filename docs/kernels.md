@@ -132,9 +132,70 @@ To boot the raw disk, replace `file=fat:build/esp` on the last line with `file=b
 
 For an automated run, `make check-os` uses GNU timeout, the same QEMU machine and no display window. Set `RUSTV_OVMF_CODE` and `RUSTV_OVMF_VARS` to change the firmware paths. The tests cover graphics, headless operation, archive linking, a raw GPT disk, the boot report and the freestanding memory and array operations. A normal image has no QEMU port writes. The test command adds `--emulator` and attaches a debug console and exit device. A trace of `EK` indicates that the adapter reached EFI entry and then the kernel call. The debug exit status is twice the low seven bits of the return value plus one.
 
+## Run an interactive serial monitor
+
+Use `--serial` when a kernel should accept commands after leaving firmware services. The [monitor](../examples/os/monitor.rv) can inspect memory totals, list the PCI snapshot and read an in-memory FAT volume. It runs without a display or a heap.
+
+Build the sample data volume and a bootable disk. The command uses the sample from [Cabinet](#read-a-fat-volume-after-boot). In the extracted Linux SDK, create `build` and use `./rustv` and `./rustv-os`.
+
+```sh
+make compiler-os
+build/rustv1 run examples/os/cabinet_data.rv -- build/survey.fat
+build/rustv-os --serial --pci --acpi --paging --emulator \
+  --resource build/survey.fat examples/os/monitor.rv -o build/monitor.img
+qemu-system-x86_64 -nodefaults -machine q35,accel=tcg -cpu max -m 256M \
+  -nic none -no-reboot -vga none -display none -monitor none -serial stdio \
+  -device isa-debug-exit,iobase=0xf4,iosize=4 \
+  -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+  -drive if=pflash,format=raw,unit=1,snapshot=on,file=/usr/share/OVMF/OVMF_VARS_4M.fd \
+  -drive if=virtio,format=raw,readonly=on,file=build/monitor.img
+```
+
+Wait for `rv>`. Enter these commands one at a time. Type paths with spaces directly, without quotes.
+
+```text
+info
+pci
+ls
+ls Survey notes
+cat Survey notes/Morning report.txt
+cat Survey notes/sample.bin
+quit
+```
+
+The sample binary displays as `\xab\xff\x01#`. The monitor escapes bytes outside printable ASCII and converts line feeds to CRLF. It reads files up to 64 KiB in 512-byte pieces. Commands have a 256-byte limit. Use the arrow keys, Home, End, Delete or Backspace to edit. Ctrl+C cancels a line when the terminal forwards it. Use `quit` to stop. This returns zero from the kernel, so the debug device exits QEMU with host status 1.
+
+### Write a serial kernel
+
+Use this entry signature in a RustV source file. Here the first call greets the user. Later calls echo a byte or stop on `q`.
+
+```rustv
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work,
+    native.SerialEvent event, native.Buffer out) -> native.SerialReply {
+    let w = native.writer();
+    if event.opened {
+        return native.serial_wait(native.write_bytes(out,w,b"Ready\r\n"));
+    }
+    if event.errors != 0 { return native.serial_exit(w,1); }
+    if let some(c) = event.data {
+        if c == 113 { return native.serial_exit(w,0); }
+        return native.serial_wait(native.write_byte(out,w,c));
+    }
+    native.serial_wait(w)
+}
+```
+
+The first three parameters keep the [ordinary handoff](#understand-the-handoff). The workspace persists between calls. The adapter clears the 4 KiB output buffer on every call. Save any state needed after return in `work`. The output and argument area consumes 4,128 bytes of the configured stack. A [writer](api/native.md#format-into-a-fixed-buffer) checks each append. Use [serial actions](api/native.md#handle-a-serial-event) to wait, continue writing or stop. [Line editing](api/native.md#edit-a-line-of-input) works across calls and rejects a malformed or overflowing command as a unit.
+
+The source command verifies the signature and rejects `--serial` with precompiled inputs. [uefi.with_serial](api/uefi.md#select-a-serial-entry) is the lower-level interface. The adapter polls a [16550-compatible UART](https://www.ti.com/lit/ds/symlink/tl16c550c.pdf) at COM1 (0x3f8). It selects divisor one, 115200 baud with the standard PC clock, eight data bits, no parity and one stop bit. Receive waits are indefinite. A transmit wait has a limit of 1,048,576 polls. Keep handlers short and pace input when sending large replies. No interrupt driver or flow control is installed.
+
+The serial adapter has been tested in QEMU with OVMF. Run the example there. A successful debug trace adds `S` after `K`. A missing port or stuck transmitter produces `U` and status 123. An invalid callback result stops with status 122. `--emulator` enables the debug and exit ports independently of serial I/O.
+
 ## Write a kernel
 
-Define `kernel` with these three parameters, in order. The names are up to you. Every file that uses borrowed buffers needs `use native;`. This example fills the display with gray when one is available and returns a status.
+For an ordinary one-shot entry, define `kernel` with these three parameters, in order. The names are up to you. Every file that uses borrowed buffers needs `use native;`. This example fills the display with gray when one is available and returns a status.
 
 ```rustv
 use native;

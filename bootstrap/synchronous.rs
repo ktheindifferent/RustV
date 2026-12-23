@@ -156,6 +156,8 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         (Path::new("core/native_paging.rv"), include_str!("../core/native_paging.rv")),
         (Path::new("core/native_surface.rv"), include_str!("../core/native_surface.rv")),
         (Path::new("core/native_console.rv"), include_str!("../core/native_console.rv")),
+        (Path::new("core/native_serial.rv"), include_str!("../core/native_serial.rv")),
+        (Path::new("core/native_input.rv"), include_str!("../core/native_input.rv")),
         (Path::new("core/native_work.rv"), include_str!("../core/native_work.rv")),
         (Path::new("core/native_mailbox.rv"), include_str!("../core/native_mailbox.rv")),
         (Path::new("core/fat_tables.rv"), include_str!("../core/fat_tables.rv")),
@@ -197,6 +199,10 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type Message = rv_Message;
         pub type FatVolume = rv_FatVolume;
         pub type FatEntry = rv_FatEntry;
+        pub type Writer = rv_Writer;
+        pub type SerialEvent = rv_SerialEvent;
+        pub type SerialReply = rv_SerialReply;
+        pub type LineState = rv_LineState;
         pub type BootInfo = rv_BootInfo;
         pub type MemoryRegion = rv_MemoryRegion;
         pub type FrameStats = rv_FrameStats;
@@ -333,6 +339,9 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             }
             if name == "fat" {
                 inputs.push((Path::new("core/fat_tables.rv"), include_str!("../core/fat_tables.rv")));
+            }
+            if name == "uefi" {
+                inputs.push((Path::new("core/uefi_serial.rv"), include_str!("../core/uefi_serial.rv")));
             }
             if name == "initrd" {
                 inputs.push((Path::new("core/cpio.rv"), include_str!("../core/cpio.rv")));

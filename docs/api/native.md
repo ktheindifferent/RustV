@@ -1478,3 +1478,162 @@ Read one 16-byte MSI-X vector entry at a zero-based index. The borrowed view mus
 ### `native.pci_pending`
 
 Read one vector's pending bit. The pending array needs one eight-byte word per group of up to 64 vectors. A short view or out-of-range index returns `none()`.
+
+## Format into a fixed buffer
+
+Start with an empty writer, append bytes and numbers, and pass its new state into each operation. The buffer stays with the caller.
+
+```rustv
+use native;
+
+export fn address(native.Buffer out, int value) -> int {
+    let mut w = native.write_bytes(out,native.writer(),b"0x");
+    w = native.write_number(out,w,value,16,16);
+    w = native.write_byte(out,w,10);
+    if w.failed { return 0; }
+    return native.length(native.written(native.view(out),w));
+}
+```
+
+### `native.writer`
+
+Create a cursor at offset zero. No bytes are cleared. Use one buffer for a sequence of writes. A failed write preserves the previous count and sets `failed`. Later appends leave the buffer alone.
+
+### `native.write_bytes`
+
+Append a complete view. An overlapping source works like `native.copy`. Insufficient space fails before copying any bytes.
+
+### `native.write_byte`
+
+Append one value from 0 through 255.
+
+### `native.write_number`
+
+Write an unsigned integer in base 2 through 36 with lowercase digits. A minimum width of 0 through 64 pads with leading zeros. The writer checks the complete width before storing a digit.
+
+### `native.written`
+
+Borrow the committed prefix of a view. Failure or a view shorter than the committed count returns an empty view.
+
+## Handle a serial event
+
+The [serial boot adapter](../kernels.md#run-an-interactive-serial-monitor) makes one call on startup, one for each received byte or line error, and extra calls when the kernel asks to send more output. This example also works with a host supplying simulated events. Supply a fresh 4 KiB output window for each call.
+
+```rustv
+use native;
+
+export fn echo(int signal, native.Buffer out) -> int {
+    let some(e) = native.serial_event(signal) else { return 0; };
+    let w = native.writer();
+    let mut reply = native.serial_wait(w);
+    if e.opened {
+        reply = native.serial_more(native.write_bytes(out,w,b"Hello\r\n"));
+    } else if e.more {
+        reply = native.serial_wait(native.write_bytes(out,w,b"> "));
+    } else if e.errors != 0 {
+        reply = native.serial_exit(w,1);
+    } else if let some(byte) = e.data {
+        reply = native.serial_wait(native.write_byte(out,w,byte));
+    }
+    let some(control) = native.serial_control(reply) else { return 0; };
+    return control;
+}
+```
+
+### `native.serial_event`
+
+Decode an adapter word. Zero means startup and one requests another output block. Otherwise bits 8 through 12 hold the low five bits of the UART line status register. Bit 8 indicates data in bits 0 through 7. Bits 9 through 12 signal overrun, parity error, framing error and break. Errors may accompany a byte. Discard a damaged command before acting on the next one. Reserved bits and data without the ready bit fail. The source adapter already performs this conversion.
+
+### `native.serial_wait`
+
+Send the written prefix and wait for input. The prefix may be empty.
+
+### `native.serial_more`
+
+Send a nonempty prefix, then call back with `more` set. Save progress in the persistent workspace before returning. Finish a sequence promptly because incoming data may fill the UART FIFO.
+
+### `native.serial_exit`
+
+Send the final prefix, drain transmission and stop with a status between 0 and 127. The QEMU exit device receives this status when emulator mode is enabled.
+
+### `native.serial_control`
+
+Encode the output size in the low 16 bits. The upper bits are zero to wait, one to continue, or the exit status plus two to stop. An invalid status, simultaneous exit and continuation, a failed writer, a size over 4,096 or an empty continuation returns `none()`. A kernel built with `--serial` returns a `native.SerialReply` and leaves encoding to the adapter.
+
+## Edit a line of input
+
+Reserve 24 bytes of state and 1 to 4,096 bytes of payload. This example processes one packet, which can stop in the middle of a character. Read the submitted bytes before sending another key.
+
+```rustv
+use native;
+
+export fn enter(native.Buffer storage, native.View packet, bool reset) -> int {
+    if reset && !native.line_init(storage) { return 0; }
+    for i in 0..native.length(packet) {
+        let some(next) = native.line_step(storage,native.u8(packet,i)) else { return 0; };
+        if next.complete { break; }
+    }
+    let some(state) = native.line_state(native.view(storage)) else { return 0; };
+    if !state.complete || state.rejected || state.cancelled { return 0; }
+    return native.length(native.line_text(native.view(storage)));
+}
+```
+
+### `native.line_init`
+
+Initialize a 25 to 4,120 byte buffer. Pass the same region for every key. Use a subregion when the workspace also holds application data.
+
+### `native.line_step`
+
+Feed one byte from 0 through 255. A successful step returns the updated state. The editor buffers incomplete UTF-8 scalars and terminal key sequences between calls. It edits by Unicode scalar. A tab inserts one space.
+
+| Key | Effect |
+| --- | --- |
+| Left, Right, Ctrl+B, Ctrl+F | Move one scalar |
+| Home, End, Ctrl+A, Ctrl+E | Move to the beginning or end |
+| Backspace, DEL byte | Erase the preceding scalar |
+| Delete key, Ctrl+D | Erase the next scalar |
+| Ctrl+U, Ctrl+K, Ctrl+W | Remove text before the cursor, after it, or back through the previous space-separated word |
+| Ctrl+C | Clear and cancel the current line |
+| CR, LF, CRLF | Submit once |
+
+Unsupported escapes, invalid UTF-8, disallowed control bytes and overflow reject the whole line. The editor discards input until the next line ending or cancellation. A byte above 255 or invalid storage returns `none()`. Check `complete && !cancelled && !rejected` before executing a command. After completion the next byte starts a new line. An LF immediately after CR only clears the completed line.
+
+### `native.line_state`
+
+Read the current size, byte cursor, capacity and completion flags. Invalid bounds, broken text or a cursor inside a scalar fail. Keep the region private to one editor.
+
+### `native.line_text`
+
+Borrow the current UTF-8 bytes up to the committed size. Pending scalar bytes are excluded. An invalid state returns an empty view. A subsequent edit may overwrite the bytes.
+
+## Prepare a serial callback test
+
+Construct a synthetic event to exercise a handler from a host test. The example continues a two-byte prefix already present in the buffer. It also checks that a reply cannot both stop and ask for more output.
+
+```rustv
+use native;
+
+export fn simulate(native.Buffer out) -> bool {
+    if !native.copy(out,0,b"> ",0,2) { return false; }
+    let input = native.SerialEvent(false,false,some(65),0);
+    let some(byte) = input.data else { return false; };
+    let w = native.write_byte(out,native.Writer(2,false),byte);
+    if w.failed { return false; }
+    let conflict = native.SerialReply(w,true,some(0));
+    return is_none(native.serial_control(conflict)) &&
+        native.equal(native.written(native.view(out),w),b"> A");
+}
+```
+
+### `native.Writer`
+
+Supply the number of initialized bytes and the failure flag. Use `native.writer` for new output. The constructor does not check that a prefix was initialized.
+
+### `native.SerialEvent`
+
+Supply the startup and continuation flags, optional byte and error bits. This constructor accepts synthetic combinations. Use `native.serial_event` to validate an incoming word.
+
+### `native.SerialReply`
+
+Supply the writer, continuation flag and optional exit status. Use `native.serial_control` to validate a constructed reply. Prefer the three named actions in a kernel.

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // End-to-end check for x86-64 Linux with OVMF and QEMU. Only files in
 // the temporary directory are writable. The guest has no network device.
+use std bytes as buf;
+use std buffer;
+use std net;
 use std process;
 use std fs;
 use std env;
@@ -35,8 +38,8 @@ fn boot_threads(path esp, path log, bool display, text cpu, int threads, int cod
     boot_machine(esp, log, display, cpu, threads, false, code, trace)
 }
 
-fn boot_machine(path esp, path log, bool display, text cpu, int threads,
-    bool peripherals, int code, text trace) -> result<unit> {
+fn machine(path esp, path log, bool display, text cpu, int threads,
+    bool peripherals, text serial) -> result<list<text>> {
     let video = if display { "std" } else { "none" };
     let system = firmware("RUSTV_OVMF_CODE", "/usr/share/OVMF/OVMF_CODE_4M.fd")?;
     let variables = firmware("RUSTV_OVMF_VARS", "/usr/share/OVMF/OVMF_VARS_4M.fd")?;
@@ -45,7 +48,7 @@ fn boot_machine(path esp, path log, bool display, text cpu, int threads,
     fs.replace_text(log, "")?;
     let mut options = ["-k", "2s", "60s", "qemu-system-x86_64", "-nodefaults", "-no-reboot",
         "-machine", "q35,accel=tcg", "-cpu", cpu, "-smp", f"{threads}", "-m", "256M", "-nic", "none",
-        "-display", "none", "-vga", video, "-monitor", "none", "-serial", "none",
+        "-display", "none", "-vga", video, "-monitor", "none", "-serial", serial,
         "-drive", "if=pflash,format=raw,unit=0,readonly=on,file=" + system,
         "-drive", "if=pflash,format=raw,unit=1,snapshot=on,file=" + variables,
         "-drive", "if=virtio,format=raw,readonly=on,file=" + volume,
@@ -57,6 +60,13 @@ fn boot_machine(path esp, path log, bool display, text cpu, int threads,
             push(options,device);
         }
     }
+    ok(options)
+}
+
+fn boot_machine(path esp, path log, bool display, text cpu, int threads,
+    bool peripherals, int code, text trace) -> result<unit> {
+    let video = if display { "std" } else { "none" };
+    let options = machine(esp,log,display,cpu,threads,peripherals,"none")?;
     let status = command(path("timeout"), [for arg in options { path(arg) }])?;
     let debug = fs.read_text_bounded(log, 1024)?;
     if status != code * 2 + 1 || debug != trace {
@@ -64,6 +74,100 @@ fn boot_machine(path esp, path log, bool display, text cpu, int threads,
     }
     print(f"QEMU {video}   kernel status {code}   trace {debug}");
     ok(())
+}
+
+fn serial_until(net.Connection tty, bytes suffix, int limit) -> result<bytes> {
+    let mut data = b"";
+    while buf.len(data) <= limit {
+        if buf.ends_with(data,suffix) { return ok(data); }
+        let some(part) = net.tcp_read(tty,4096,20000)? else { return err("serial timeout"); };
+        if buf.len(part) == 0 { return err("early serial EOF"); }
+        data = buf.concat(data,part);
+    }
+    err("serial output exceeds limit")
+}
+
+fn serial_echo(net.Connection tty) -> result<unit> {
+    // Firmware may have written its own banner. Only send input after
+    // both the initial callback and its continuation have completed.
+    let _ = serial_until(tty,b"serial\r\n0011 ready\r\n",65536)?;
+    let mut packet = b" ";
+    for i in 0..256 {
+        packet[0] = i;
+        net.tcp_write(tty,packet,5000)?;
+        if net.tcp_read_exact(tty,1,5000)? != some(packet) { return err(f"serial byte {i}"); }
+    }
+    let _ = serial_until(tty,b" done\r\n",32)?;
+    ok(())
+}
+
+fn talk(path esp, path log, bool display, int code, text trace,
+    fn(net.Connection) -> result<unit> dialog) -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let options = machine(esp,log,display,"max",2,false,"tcp:"+room.address+",nodelay=on")?;
+    let child = process.start_program(path("timeout"),[for arg in options { path(arg) }])?;
+    let peer = net.tcp_accept(room,12000)?;
+    net.listener_close(room);
+    let some(tty) = peer else { return err("QEMU did not open the serial connection"); };
+    let outcome = dialog(tty);
+    net.tcp_close(tty);
+    outcome?;
+    while let some(line) = process.next_line(child)? { stderr(line); }
+    let status = process.finish(child)?;
+    let debug = fs.read_text_bounded(log,1024)?;
+    if status != code*2+1 || debug != trace {
+        return err(f"QEMU serial exit {status}, trace {debug}");
+    }
+    print(f"QEMU serial   kernel status {code}   trace {debug}");
+    ok(())
+}
+
+fn reply_contains(net.Connection tty, bytes keys, bytes wanted) -> result<unit> {
+    net.tcp_write(tty,keys,5000)?;
+    let body = serial_until(tty,b"\r\nrv> ",8192)?;
+    if is_none(buf.find(body,wanted)) { return err("missing serial reply"); }
+    ok(())
+}
+
+fn serial_monitor(net.Connection tty) -> result<unit> {
+    let _ = serial_until(tty,b"RustV monitor   /   type help\r\nrv> ",65536)?;
+    // Move left in "hép", delete the accent, insert "el" and submit.
+    reply_contains(tty,hex"68c3a9701b5b447f656c0d0a",b"ls [folder]   cat file")?;
+    reply_contains(tty,b"info\r",b"Data volume      FAT12")?;
+    reply_contains(tty,b"pci\r",b"Vendor:device")?;
+    reply_contains(tty,b"ls\r",b"Log sheets")?;
+    reply_contains(tty,b"ls log sheets\r",b"Day 1.txt")?;
+    let long = buffer.fill(1060,97)?;
+    reply_contains(tty,b"cat Log sheets/Day 1.txt\r",buf.concat(long,b"end\r\n"))?;
+    reply_contains(tty,b"cat binary.bin\r",b"\\x00\\x1b\\xff#")?;
+    reply_contains(tty,b"cat ../binary.bin\r",b"Cannot open path")?;
+    reply_contains(tty,hex"71756974c00d",b"Invalid or oversized line")?;
+    reply_contains(tty,hex"7175697403",b"Cancelled")?;
+    net.tcp_write(tty,b"quit\r",5000)?;
+    let _ = serial_until(tty,b"Stopped\r\n",256)?;
+    ok(())
+}
+
+fn serial_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
+    let options = [path("tests/native_serial.rv"),path("--serial"),path("--emulator"),
+        path("--paging"),path("--pci"),path("--acpi"),path("--stack"),path("65536"),path("-o"),target];
+    if command(sdk,options)? != 0 { return err("serial source compilation failed"); }
+    talk(esp,log,false,33,"EAPKS",serial_echo)?;
+    talk(esp,log,true,33,"EAPKS",serial_echo)?;
+    boot(esp,log,false,123,"EAPKU")?;
+    let image = fs.join(root,"monitor.fat");
+    let data = fat.build(12,128,0,17,"MONITOR",[
+        fat.Source("Log sheets/Day 1.txt",false,buf.concat(buffer.fill(1060,97)?,b"end\n")),
+        fat.Source("binary.bin",false,hex"001bff23")
+    ])?;
+    let writer = io.stage(image)?;
+    io.write(writer,data)?;
+    io.commit(writer)?;
+    let kernel = path("examples/os/monitor.rv");
+    let flags = [kernel,path("--serial"),path("--resource"),image,path("--emulator"),
+        path("--pci"),path("--stack"),path("65536"),path("-o"),target];
+    if command(sdk,flags)? != 0 { return err("monitor source compilation failed"); }
+    talk(esp,log,false,0,"EKS",serial_monitor)
 }
 
 fn named_files(path sdk, path volume, path target, path log, path message) -> result<unit> {
@@ -284,6 +388,7 @@ fn main() -> result<unit> {
     named_files(sdk, esp, target, log, resource)?;
     packed_files(sdk, root.path, esp, target, log)?;
     boot_filesystem(sdk, root.path, esp, target, log)?;
+    serial_checks(sdk,root.path,esp,target,log)?;
     // Split an arrow across the first two chunks and fill the three-slot mailbox.
     fs.replace_text(resource, "0123456789ABCDEF→ received\n" +
         "Reader pauses until the display releases the messages.\nEnd\n")?;

@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std buffer as b;
+
+const SERIAL_FAIL = 0x1820;
+const SERIAL = 0x1920;
+const SERIAL_CALL = 0x1990;
+const SERIAL_TX = 0x1b00;
+const SERIAL_RX = 0x1b90;
+
+fn _serial_start() -> int { SERIAL }
+
+fn _serial_error(bool emulator) -> _Block {
+    let stop = _signal(_Block(SERIAL_FAIL,b""),emulator,85); // U
+    _stop(_emit(stop,hex"b87b000000"),emulator)
+}
+
+// Opt-in 16550-compatible COM1. Touch only the scratch register until
+// readback succeeds. Use polling, a divisor of one, 8N1, FIFOs and no IRQ.
+// R12 points to a fresh 4 KiB output window above the stack arguments.
+// R13 collects receive errors even when reading status for a transmit.
+// R14 still points to the boot record. R15 holds the last control word.
+fn _serial_init(bool emulator) -> _Block {
+    let mut x = _Block(SERIAL, hex"baff030000b05aeeec3c5a");
+    x = _relative(x, hex"0f85", SERIAL_FAIL);
+    x = _emit(x, hex"b2fbb003eeb2f931c0ee"); // clear DLAB, disable interrupts
+    x = _emit(x, hex"b2fbb083eeb2f8b001eeb2f931c0ee"); // divisor low and high
+    x = _emit(x, hex"b2fbb003eeb2fab007eeb2fcb003ee"); // 8N1, reset FIFOs, DTR and RTS
+    x = _emit(x, hex"4881ec201000004c8d642420"); // 4 KiB and four stack slots
+    x = _signal(x,emulator,83); // S
+    x = _emit(x, hex"4531ed31c0"); // no faults, initial event 0
+    _relative(x, hex"e9", SERIAL_CALL)
+}
+
+fn _serial_call(int entry) -> _Block {
+    let mut x = _Block(SERIAL_CALL, hex"488904244c89e731c0b900020000f348ab"); // event, clear output
+    // The previous callee may have overwritten its stack arguments.
+    x = _emit(x, hex"4c8964240848c744241000100000"); // stack arguments 8 and 9
+    x = _invoke(x,entry);
+    x = _emit(x, hex"4989c748c1e810483d81000000"); // control through 129
+    x = _relative(x, hex"0f87", SERIAL_FAIL);
+    x = _emit(x, hex"410fb7df81fb00100000"); // EBX = number of bytes
+    x = _relative(x, hex"0f87", SERIAL_FAIL);
+    x = _emit(x, hex"31ed"); // EBP = offset
+    _relative(x, hex"e9", SERIAL_TX)
+}
+
+// Wait for the holding register before every byte. Before advancing to
+// the next event also wait for the shift register to drain. A stuck
+// transmitter fails after a bounded number of polls per byte.
+fn _serial_send(bool emulator) -> result<_Block> {
+    let mut x = _Block(SERIAL_TX, hex"bafd030000b900001000b42039dd7502b440");
+    let wait = _here(x);
+    x = _emit(x, hex"ec3cff");
+    x = _relative(x, hex"0f84", SERIAL_FAIL);
+    x = _emit(x, hex"4108c584e0"); // retain status, test THRE or TEMT
+    x = _relative(x, hex"0f85", SERIAL_TX+64);
+    x = _emit(x, hex"f390ffc9");
+    x = _relative(x, hex"0f85", wait);
+    x = _relative(x, hex"e9", SERIAL_FAIL);
+    let mut ready = _Block(SERIAL_TX+64,hex"39dd"); // count transmitted
+    ready = _relative(ready,hex"0f84",SERIAL_TX+96);
+    ready = _emit(ready,hex"b2f8418a042ceeffc5"); // OUT THR, increment offset
+    ready = _relative(ready,hex"e9",SERIAL_TX);
+    let mut done = _Block(SERIAL_TX+96,hex"4489f8c1e81085c0");
+    done = _relative(done,hex"0f84",SERIAL_RX); // wait for a byte
+    done = _emit(done,hex"83f801");
+    done = _relative(done,hex"0f84",SERIAL_CALL); // more output
+    done = _stop(_emit(done,hex"83e802"),emulator);
+    ok(_Block(SERIAL_TX,b.build(144,0xcc,[
+        b.Patch(0,x.data),b.Patch(64,ready.data),b.Patch(96,done.data)])?))
+}
+
+// Wait indefinitely for input. Only read RBR if the data-ready bit is
+// set. When a line error arrives without data, report it on its own.
+fn _serial_receive() -> _Block {
+    let mut x = _Block(SERIAL_RX,hex"bafd0300004183e51e"); // drop stale data-ready
+    let poll = _here(x);
+    x = _emit(x,hex"f390ec3cff");
+    x = _relative(x,hex"0f84",SERIAL_FAIL);
+    x = _emit(x,hex"4108c54183e51f");
+    x = _relative(x,hex"0f84",poll);
+    x = _emit(x,hex"4489e8c1e00841f6c50141bd00000000"); // EAX = status << 8
+    x = _relative(x,hex"0f84",SERIAL_CALL);
+    x = _emit(x,hex"b2f8ec"); // AL = received byte
+    _relative(x,hex"e9",SERIAL_CALL)
+}

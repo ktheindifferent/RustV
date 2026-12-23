@@ -23,7 +23,7 @@ fn declaration(path file) -> result<packed.Layout> {
     }
 }
 
-fn compile(path compiler, list<path> sources, bool paging, bool acpi) -> result<uefi.Kernel> {
+fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool serial) -> result<uefi.Kernel> {
     // A RustV adapter makes the compiler type-check the entry contract.
     // No parsing of generated headers or dependence on argument names.
     let dir = fs.temporary()?;
@@ -32,6 +32,16 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi) -> result<
     let mut adapter_text = "use native;\n" +
         "export fn rustv_handoff(native.Buffer video, native.View boot, native.Buffer work) -> int {\n" +
         "    return kernel(video, boot, work);\n}\n";
+    // Invalid serial events or output stop with status 122 and no payload.
+    if serial {
+        adapter_text = "use native;\n" +
+            "export fn rustv_handoff(native.Buffer video, native.View boot, native.Buffer work, " +
+            "int signal, native.Buffer out) -> int {\n" +
+            "    let some(event) = native.serial_event(signal) else { return (122+2) << 16; };\n" +
+            "    let reply = kernel(video,boot,work,event,out);\n" +
+            "    let some(control) = native.serial_control(reply) else { return (122+2) << 16; };\n" +
+            "    return control;\n}\n";
+    }
     if acpi {
         adapter_text = adapter_text +
             "export fn rustv_collect(native.Buffer boot) -> int {\n" +
@@ -69,6 +79,9 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi) -> result<
     let build = process.start_program(compiler, arguments)?;
     while let some(line) = process.next_line(build)? { stderr(line); }
     if process.finish(build)? != 0 {
+        if serial {
+            return err("expected kernel(native.Buffer, native.View, native.Buffer, native.SerialEvent, native.Buffer) -> native.SerialReply");
+        }
         return err("could not compile kernel(native.Buffer, native.View, native.Buffer) -> int");
     }
     let object = fs.read_regular_bounded(archive, 134217728)?;
@@ -86,6 +99,7 @@ fn program(cli.Matches flags, list<path> files) -> result<uefi.Kernel> {
         let ext = fs.extension(files[0]);
         if ext == some(path("a")) || ext == some(path("o")) {
             if cli.has(flags, "acpi") { return err("--acpi requires RustV source input"); }
+            if cli.has(flags, "serial") { return err("--serial requires RustV source input"); }
             if cli.has(flags, "paging") { return err("--paging requires RustV source input"); }
             let entry = option_unwrap_or(cli.get(flags, "entry"), "rv_kernel");
             return uefi.link(fs.read_regular_bounded(files[0], 134217728)?, entry);
@@ -93,7 +107,7 @@ fn program(cli.Matches flags, list<path> files) -> result<uefi.Kernel> {
     }
     if cli.has(flags, "entry") { return err("use --entry only with an archive or object"); }
     let driver = option_unwrap_or(cli.get_path(flags, "compiler"), fs.join(fs.application_dir()?, "rustv1"));
-    compile(driver, files, cli.has(flags, "paging"), cli.has(flags, "acpi"))
+    compile(driver, files, cli.has(flags, "paging"), cli.has(flags, "acpi"), cli.has(flags, "serial"))
 }
 
 fn size(cli.Matches flags, text name, int fallback) -> result<int> {
@@ -174,7 +188,7 @@ fn run(cli.Matches flags) -> result<unit> {
             return err("--emit-layout requires one .rvp declaration and a .rv destination");
         }
         for key in ["volume-mib", "disk-id", "partition-id", "compiler", "resource", "file", "checksum",
-            "entry", "workspace", "stack", "map", "acpi", "pci", "paging", "emulator"] {
+            "entry", "workspace", "stack", "map", "acpi", "pci", "paging", "serial", "emulator"] {
             if cli.has(flags, key) { return err("kernel options cannot be combined with --emit-layout"); }
         }
         distinct(files[0], output)?;
@@ -187,7 +201,7 @@ fn run(cli.Matches flags) -> result<unit> {
         cli.has(flags, "partition-id")) { return err("disk options require .img output"); }
     if kind == "cpio" {
         if !cli.has(flags, "file") { return err("use --file NAME=PATH to build a .cpio archive"); }
-        for name in ["compiler", "entry", "workspace", "stack", "map", "paging", "acpi", "pci", "emulator", "input"] {
+        for name in ["compiler", "entry", "workspace", "stack", "map", "paging", "acpi", "pci", "serial", "emulator", "input"] {
             if cli.has(flags, name) { return err("kernel inputs and options require .efi or .img output"); }
         }
         let data = resource(flags, output)?;
@@ -205,6 +219,7 @@ fn run(cli.Matches flags) -> result<unit> {
     let payload = resource(flags, output)?;
     let mut kernel = program(flags, files)?;
     if cli.has(flags, "pci") { kernel = uefi.with_pci(kernel); }
+    if cli.has(flags, "serial") { kernel = uefi.with_serial(kernel); }
     let app = uefi.application(kernel, options, payload)?;
     let data = if kind == "img" { image(flags, app)? } else { app };
     save(output, data)?;
@@ -236,6 +251,7 @@ fn main() -> result<int> {
         cli.flag("acpi", "", "Capture ACPI hardware tables before entering a source kernel"),
         cli.flag("pci", "", "Read PCI functions from UEFI before leaving boot services"),
         cli.flag("paging", "", "Experimental four-level page tables for source kernels on QEMU"),
+        cli.flag("serial", "", "Run a source kernel on COM1 events after firmware exit (115200, 8N1)"),
         cli.flag("emulator", "", "QEMU only. Enable debug console and exit ports"),
         cli.repeat(cli.operand("input", "INPUT", "Kernel .rv files with optional .rvp declarations, or one .a or .o"))
     ]);

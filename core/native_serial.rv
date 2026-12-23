@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// An allocation-free output cursor. Keep the bytes in a caller-owned
+// buffer so one writer works in a kernel, a device driver or a host test.
+use native;
+
+copy struct Writer(int size, bool failed);
+
+fn writer() -> Writer { Writer(0,false) }
+
+fn write_bytes(native.Buffer out, mut Writer w, native.View data) -> Writer {
+    if w.failed { return w; }
+    let n = native.length(data);
+    if !native.copy(out,w.size,data,0,n) { w.failed = true; return w; }
+    w.size += n;
+    w
+}
+
+fn write_byte(native.Buffer out, mut Writer w, int byte) -> Writer {
+    if w.failed { return w; }
+    if byte > 255 || !native.put_u8(out,w.size,byte) { w.failed = true; return w; }
+    w.size += 1;
+    w
+}
+
+fn write_number(native.Buffer out, mut Writer w, mut int value, int base, int width) -> Writer {
+    if w.failed { return w; }
+    if base < 2 || base > 36 || width > 64 { w.failed = true; return w; }
+    let mut digits = 1;
+    let mut v = value;
+    while v >= base { digits += 1; v /= base; }
+    if digits < width { digits = width; }
+    if !native.contains_range(native.capacity(out),w.size,digits) {
+        w.failed = true;
+        return w;
+    }
+    let alphabet = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    for i in 0..digits {
+        native.put_u8(out,w.size+digits-1-i,native.u8(alphabet,value%base));
+        value /= base;
+    }
+    w.size += digits;
+    w
+}
+
+fn written(native.View data, Writer w) -> native.View {
+    if w.failed { return native.slice(data,0,0); }
+    native.slice(data,0,w.size)
+}
+
+// The serial handoff packs the low five line status bits above the
+// received byte. A zero status is reserved for loader notifications.
+copy struct SerialEvent(bool opened, bool more, option<int> data, int errors);
+copy struct SerialReply(Writer output, bool more, option<int> status);
+
+fn serial_event(int value) -> option<SerialEvent> {
+    if value < 2 { return some(SerialEvent(value == 0,value == 1,none(),0)); }
+    if value < 256 || value > 8191 { return none(); }
+    let present = (value & 256) != 0;
+    if !present && (value & 255) != 0 { return none(); }
+    let data = if present { some(value & 255) } else { none::<int>() };
+    some(SerialEvent(false,false,data,value >> 9))
+}
+
+fn serial_wait(Writer output) -> SerialReply { SerialReply(output,false,none()) }
+
+fn serial_more(Writer output) -> SerialReply { SerialReply(output,true,none()) }
+
+fn serial_exit(Writer output, int status) -> SerialReply { SerialReply(output,false,some(status)) }
+
+// A failed or oversized write cannot send a partial application message.
+// The loader independently checks the count before loading any byte.
+fn serial_control(SerialReply reply) -> option<int> {
+    let n = reply.output.size;
+    if reply.output.failed || n > 4096 { return none(); }
+    if let some(status) = reply.status {
+        if status > 127 || reply.more { return none(); }
+        return some(n | ((status+2) << 16));
+    }
+    if reply.more && n == 0 { return none(); }
+    some(if reply.more { n | 65536 } else { n })
+}

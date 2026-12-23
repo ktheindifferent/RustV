@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A line editor over caller-owned storage. Each incoming byte advances
+// the same state machine, including within UTF-8 and terminal key codes.
+// The prefix holds two word offsets, parser flags and one partial scalar.
+use native;
+
+copy struct LineState(int size, int cursor, int limit, bool complete, bool cancelled,
+    bool rejected, private int escape, private int pending, private bool cr);
+
+fn line_init(native.Buffer storage) -> bool {
+    let n = native.capacity(storage);
+    if n < 25 || n > 4120 { return false; }
+    native.fill_u8(storage,8,n-8,0);
+    native.copy(storage,0,b"RVLINE01",0,8)
+}
+
+fn _line_width(int first) -> int {
+    if first >= 194 && first <= 223 { return 2; }
+    if first >= 224 && first <= 239 { return 3; }
+    if first >= 240 && first <= 244 { return 4; }
+    0
+}
+
+fn line_state(native.View data) -> option<LineState> {
+    let n = native.length(data);
+    if n < 25 || n > 4120 || !native.equal(native.slice(data,0,8),b"RVLINE01") { return none(); }
+    let size = native.u32(data,8);
+    let cursor = native.u32(data,12);
+    let escape = native.u8(data,16);
+    let pending = native.u8(data,17);
+    let status = native.u8(data,18);
+    let cr = native.u8(data,19);
+    if cursor > size || size > n-24 || (escape == 5 || escape > 7) || pending > 3 || status > 4 || cr > 1 ||
+        (pending != 0 && escape != 0) || (status != 0 && (escape != 0 || pending != 0)) ||
+        (status >= 2 && size != 0) || (cr == 1 && status != 1 && status != 4) {
+        return none();
+    }
+    if pending != 0 {
+        if pending >= _line_width(native.u8(data,20)) { return none(); }
+        for i in 1..pending { if (native.u8(data,20+i) & 192) != 128 { return none(); } }
+    }
+    let label = native.slice(data,24,size);
+    let mut at = 0;
+    while at < size {
+        let some(c) = native.utf8_codepoint(label,at) else { return none(); };
+        if c < 32 || c >= 127 && c <= 159 { return none(); }
+        let next = at+native.utf8_width(label,at);
+        if cursor > at && cursor < next { return none(); }
+        at = next;
+    }
+    some(LineState(size,cursor,n-24,status == 1 || status == 2 || status == 4,
+        status == 2,status >= 3,escape,pending,cr == 1))
+}
+
+fn line_text(native.View data) -> native.View {
+    let some(state) = line_state(data) else { return native.slice(data,0,0); };
+    native.slice(data,24,state.size)
+}
+
+fn _line_save(native.Buffer storage, LineState s) -> LineState {
+    native.put_u32(storage,8,s.size);
+    native.put_u32(storage,12,s.cursor);
+    native.put_u8(storage,16,s.escape);
+    native.put_u8(storage,17,s.pending);
+    let mut status = if s.complete { 1 } else { 0 };
+    if s.cancelled { status = 2; }
+    if s.rejected { status = if s.complete { 4 } else { 3 }; }
+    native.put_u8(storage,18,status);
+    native.put_u8(storage,19,if s.cr { 1 } else { 0 });
+    s
+}
+
+fn _line_drop(native.Buffer storage, mut LineState s, bool cancel) -> LineState {
+    native.fill_u8(storage,20,4+s.size,0);
+    s.size = 0;
+    s.cursor = 0;
+    s.pending = 0;
+    s.escape = 0;
+    s.cancelled = cancel;
+    s.rejected = !cancel;
+    s.complete = cancel;
+    s
+}
+
+fn _line_remove(native.Buffer storage, mut LineState s, int first, int end) -> LineState {
+    if first >= end || end > s.size { return s; }
+    native.copy(storage,24+first,native.view(storage),24+end,s.size-end);
+    s.size -= end-first;
+    s.cursor = first;
+    native.fill_u8(storage,24+s.size,end-first,0);
+    s
+}
+
+fn _line_insert(native.Buffer storage, mut LineState s, int c) -> LineState {
+    let mut width = 1;
+    if s.pending == 0 {
+        if c >= 128 {
+            if _line_width(c) == 0 { return _line_drop(storage,s,false); }
+            native.put_u8(storage,20,c);
+            s.pending = 1;
+            return s;
+        }
+        native.put_u8(storage,20,c);
+    } else {
+        if (c & 192) != 128 { return _line_drop(storage,s,false); }
+        native.put_u8(storage,20+s.pending,c);
+        s.pending += 1;
+        width = _line_width(native.u8(native.view(storage),20));
+        if s.pending < width { return s; }
+        let part = native.slice(native.view(storage),20,width);
+        let some(scalar) = native.utf8_codepoint(part,0) else { return _line_drop(storage,s,false); };
+        if scalar <= 159 { return _line_drop(storage,s,false); }
+        s.pending = 0;
+    }
+    if width > s.limit-s.size { return _line_drop(storage,s,false); }
+    native.copy(storage,24+s.cursor+width,native.view(storage),24+s.cursor,s.size-s.cursor);
+    native.copy(storage,24+s.cursor,native.view(storage),20,width);
+    s.size += width;
+    s.cursor += width;
+    s
+}
+
+// Translate simple CSI and SS3 keys to the same controls as Ctrl-A,
+// Ctrl-E, Ctrl-B, Ctrl-F and Ctrl-D. Ignore up/down and reject unknown
+// sequences so a malformed prefix cannot silently become a command.
+fn _line_key(native.Buffer storage, mut LineState s, mut int c) -> LineState {
+    if s.pending > 0 { return _line_insert(storage,s,c); }
+    if s.escape == 0 {
+        if c == 27 { s.escape = 1; return s; }
+    } else if s.escape == 1 {
+        if c != 91 && c != 79 { return _line_drop(storage,s,false); }
+        s.escape = if c == 91 { 2 } else { 3 };
+        return s;
+    } else {
+        let kind = s.escape;
+        s.escape = 0;
+        if kind == 2 && (c == 49 || c == 51 || c == 52) {
+            s.escape = c-45;
+            return s;
+        }
+        if kind >= 4 {
+            if c != 126 { return _line_drop(storage,s,false); }
+            if kind == 4 { c = 1; }
+            else if kind == 7 { c = 5; }
+            else { c = 4; }
+        } else if c == 68 { c = 2; }
+        else if c == 67 { c = 6; }
+        else if c == 72 { c = 1; }
+        else if c == 70 { c = 5; }
+        else if c == 65 || c == 66 { return s; }
+        else { return _line_drop(storage,s,false); }
+    }
+    let label = native.slice(native.view(storage),24,s.size);
+    if c == 1 { s.cursor = 0; }
+    else if c == 5 { s.cursor = s.size; }
+    else if c == 6 || c == 4 {
+        let width = native.utf8_width(label,s.cursor);
+        if c == 4 { return _line_remove(storage,s,s.cursor,s.cursor+width); }
+        s.cursor += width;
+    } else if c == 2 || c == 8 || c == 127 {
+        if let some(prev) = native.utf8_previous(label,s.cursor) {
+            if c != 2 { return _line_remove(storage,s,prev,s.cursor); }
+            s.cursor = prev;
+        }
+    } else if c == 21 { return _line_remove(storage,s,0,s.cursor); }
+    else if c == 11 { return _line_remove(storage,s,s.cursor,s.size); }
+    else if c == 23 {
+        let mut first = s.cursor;
+        while first > 0 && native.u8(label,first-1) == 32 { first -= 1; }
+        while first > 0 && native.u8(label,first-1) != 32 { first -= 1; }
+        return _line_remove(storage,s,first,s.cursor);
+    } else if c >= 32 { return _line_insert(storage,s,c); }
+    else if c == 9 { return _line_insert(storage,s,32); }
+    else { return _line_drop(storage,s,false); }
+    s
+}
+
+fn line_step(native.Buffer storage, int byte) -> option<LineState> {
+    if byte > 255 { return none(); }
+    let some(previous) = line_state(native.view(storage)) else { return none(); };
+    let mut s = previous;
+    if s.complete {
+        native.fill_u8(storage,20,4+s.size,0);
+        s = LineState(0,0,s.limit,false,false,false,0,0,false);
+        if previous.cr && byte == 10 { return some(_line_save(storage,s)); }
+    }
+    if byte == 3 { s = _line_drop(storage,s,true); }
+    else if byte == 10 || byte == 13 {
+        if s.pending != 0 || s.escape != 0 { s = _line_drop(storage,s,false); }
+        s.complete = true;
+        s.cr = byte == 13;
+    } else if !s.rejected { s = _line_key(storage,s,byte); }
+    some(_line_save(storage,s))
+}

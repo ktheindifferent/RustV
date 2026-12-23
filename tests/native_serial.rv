@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise raw, bidirectional serial traffic without a heap or graphics.
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.SerialEvent event,
+    native.Buffer out) -> native.SerialReply {
+    let mut w = native.writer();
+    if native.capacity(out) != 4096 || native.capacity(work) < 16 || native.u64(native.view(out),0) != 0 {
+        return native.serial_exit(w,41);
+    }
+    if event.opened {
+        let some(info) = native.boot_info(boot) else { return native.serial_exit(w,42); };
+        if native.capacity(video) != info.framebuffer_size { return native.serial_exit(w,43); }
+        native.put_u64(work,0,17);
+        w = native.write_bytes(out,w,b"serial\r\n");
+        return native.serial_more(w);
+    }
+    let n = native.u64(native.view(work),0);
+    if event.more {
+        if n != 17 { return native.serial_exit(w,44); }
+        w = native.write_number(out,w,n,16,4);
+        return native.serial_wait(native.write_bytes(out,w,b" ready\r\n"));
+    }
+    if event.errors != 0 { return native.serial_exit(w,45); }
+    let some(c) = event.data else { return native.serial_exit(w,46); };
+    if n-17 != c { return native.serial_exit(w,47); }
+    native.put_u64(work,0,n+1);
+    w = native.write_byte(out,w,c);
+    if c == 255 { return native.serial_exit(native.write_bytes(out,w,b" done\r\n"),33); }
+    native.serial_wait(w)
+}

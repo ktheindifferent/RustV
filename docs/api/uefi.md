@@ -57,7 +57,7 @@ Choose the workspace, stack, map capacity and whether to enable QEMU ports. Use 
 
 Build an unsigned EFI application with up to 32 MiB of resource bytes. The linked program is limited to 32 MiB, including reserved code and headers. The final image must fit the [PE writer’s limits](pe.md). A resource can be empty.
 
-The adapter locates the current display and ACPI configuration table, obtains the firmware memory map, exits boot services and calls the program on a dedicated stack with maskable interrupts disabled. Returning from the kernel stops the processor. Emulator mode also writes the return code to the QEMU exit device.
+The adapter locates the current display and ACPI configuration table, obtains the firmware memory map, exits boot services and calls the program on a dedicated stack with maskable interrupts disabled. Returning from an ordinary kernel stops the processor. A [serial callback](#select-a-serial-entry) can also request another call. Emulator mode also writes the return code to the QEMU exit device.
 
 ## Link a page setup function
 
@@ -157,3 +157,35 @@ fn main() -> result<unit> {
 ### `uefi.with_pci`
 
 Enable the [PCI inventory](../kernels.md#collect-pci-devices) on a linked kernel. Compatible with ordinary, paged and ACPI-enabled images. Reapplying this option is harmless. The adapter reserves 76 KiB in the boot record and copies up to 256 conventional configuration snapshots from [UEFI PCI I/O](https://uefi.org/specs/UEFI/2.10/14_Protocols_PCI_Bus_Support.html). Firmware may omit devices. Check [native.pci_inventory](native.md#inspect-a-pci-inventory) after handoff.
+
+## Select a serial entry
+
+Use [rustv-os --serial](../kernels.md#run-an-interactive-serial-monitor) to check a RustV callback at build time. At the lower level, mark a linked program as a serial handler before writing the image. This example builds a callback that immediately returns a stop word with zero output. It inspects the image without executing it.
+
+```rustv playground
+use std elf;
+use std pe;
+use std uefi;
+
+fn main() -> result<unit> {
+    let code = elf.Part(".text",6,16,hex"b800000200c3",0);
+    let start = elf.Symbol("handler",1,2,0,1,0,6);
+    let file = elf.relocatable64(62,true,[code],[start],list<elf.Relocation>())?;
+    let program = uefi.link(file,"handler")?;
+    let serial = uefi.with_serial(program);
+    let app = uefi.application(serial,uefi.defaults(),b"")?;
+    let image = pe.parse(app)?;
+    if pe.header(image).image_size > 0 { print("serial image"); }
+    ok(())
+}
+```
+
+```text
+serial image
+```
+
+### `uefi.with_serial`
+
+Select a polling COM1 adapter. Enabling it changes the entry convention. Only use a callback compiled for that convention. The linker cannot check its machine-level signature. This option can be combined with the firmware inventory and page setup options. Applying it twice has the same effect as applying it once.
+
+After optional paging, the adapter passes the three standard spans, a 64-bit [event word](native.md#handle-a-serial-event) and a writable output span of 4,096 bytes using the x86-64 System V calling convention. The 64-bit return value is the result of `native.serial_control`. The output span is cleared before every call. The stack reservation includes 4,128 bytes for output and arguments. The workspace persists until the program stops.

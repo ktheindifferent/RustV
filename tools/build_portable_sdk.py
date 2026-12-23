@@ -81,6 +81,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/autodiff_ops.rv")
         if name == "fat":
             sources.append(ROOT / "core/fat_tables.rv")
+        if name == "uefi":
+            sources.append(ROOT / "core/uefi_serial.rv")
         if name == "initrd":
             sources.append(ROOT / "core/cpio.rv")
         if name == "physics":

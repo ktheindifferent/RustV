@@ -2722,6 +2722,22 @@ A checked 32-bit pixel layout, independent of the backing buffer. Pitch counts p
 
 `int width` · `int height` · `int pitch` · `int format` · `int size`
 
+### `native.Writer`
+
+Allocation-free [byte output](api/native.md#format-into-a-fixed-buffer) with `int size` bytes committed and a sticky `bool failed` flag. The caller retains the buffer.
+
+### `native.SerialEvent`
+
+One [serial callback](api/native.md#handle-a-serial-event). `bool opened` marks startup, `bool more` requests another output block and `option<int> data` holds an incoming byte. The four low bits of `int errors` report overrun, parity, framing and break in that order.
+
+### `native.SerialReply`
+
+A `native.Writer output`, a `bool more` continuation flag and an `option<int> status` exit code. Return one of the three serial actions to the adapter.
+
+### `native.LineState`
+
+A snapshot of an [editable line](api/native.md#edit-a-line-of-input). The `int size`, `int cursor` and `int limit` count bytes. Check `bool complete`, `bool cancelled` and `bool rejected` before processing a submitted line.
+
 ### `native.Console`
 
 Cursor, colors and UTF-8 state for a region of a `native.Surface`. Keep the value returned by each operation. A column equal to the column count signals a full line awaiting wrap. The console retains no buffer reference.
