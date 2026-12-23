@@ -998,6 +998,8 @@ The native, compiled web and playground paths share `core/raster.rv`. Borrow RGB
 
 `core/raster_dds.rv` handles DDS. Clip the last block at both dimensions. Read alpha nibbles or three-bit selectors separately from the color indices. Run `python3 tools/contracts.py stdlib.raster_dds`.
 
+`core/raster_hdr.rv` handles Radiance HDR. Resolve axis orientation before decoding. Convert the shared exponent only after all four planes are present. Never carry an old-style repeat into another row. Run `python3 tools/contracts.py stdlib.raster_hdr`.
+
 ## Cryptography
 
 `stdlib/modules/crypto.rs` calls the AWS-LC provider already used by native TLS. `crypto.seal` asks the provider to generate the nonce. The ciphertext with its appended tag works with `crypto.open` and the existing `encoding.open_aes256_gcm` spelling. `python3 tests/crypto.py` runs fixed independent test inputs on each compiler stage and optionally checks fresh output with the Python `cryptography` package. Keep secrets out of examples, logs and fixtures.

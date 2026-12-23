@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std raster;
+use std test;
+
+fn test_radiance() -> result<unit> {
+    let head = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n";
+    let rows = bytes.concat(head,b"-Y 1 +X 8\n");
+    let planes = hex"020200088880884088008881";
+    let striped = raster.decode(bytes.concat(rows,planes))?;
+    test.equal(image_pixel(striped,7,0),0xff8000ff);
+    let old = bytes.concat(b"#?RGBE\n\n+X 1 +Y 3\n",hex"804000810101010100000000");
+    let vertical = raster.decode(old)?;
+    test.equal(image_bytes(vertical),hex"000000ffff8000ffff8000ff");
+    test.expect(is_err(raster.decode(bytes.concat(rows,hex"020200078880884088008881"))),"bad width");
+    test.expect(is_err(raster.decode(bytes.concat(rows,hex"0202000800884088008881"))),"zero run");
+    test.expect(is_err(raster.decode(bytes.concat(rows,hex"0101010800000000"))),"leading run");
+    trials(|n| {
+        let width = 1 + draw(n,1) % 261;
+        let color = draw(n,0) & 0xffffff00;
+        let tile = image_from_pixels(width,1,[color;width])?;
+        let data = raster.encode(tile,"hdr")?;
+        let result = raster.decode_as(data,"HDR")?;
+        let pixel = image_pixel(result,width-1,0);
+        test.equal(pixel & 255,255);
+        for j in 1..4 {
+            let a = (color >> (8 * j)) & 255;
+            let b = (pixel >> (8 * j)) & 255;
+            test.expect(a <= b + 1 && b <= a + 1,"shared exponent");
+        }
+        ok(())
+    })
+}

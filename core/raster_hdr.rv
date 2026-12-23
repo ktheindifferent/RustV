@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Radiance RGBE. Parse both axis orders and all four sign combinations.
+// Keep the shared exponent until every component of a row is available.
+use native;
+use std text as utf8;
+
+copy struct _Hdr(int w, int h, int start, bool vertical, bool left, bool up);
+copy struct _Axis(bool vertical, bool positive, int length, int end);
+
+fn _axis(native.View data, int start, int end) -> result<_Axis> {
+    let at = _skip_blanks(data, start, end);
+    let sign = native.u8(data, at);
+    let axis = native.u8(data, at + 1);
+    if at + 3 > end || (sign != 43 && sign != 45) || (axis != 88 && axis != 89) ||
+       !_space(native.u8(data, at + 2)) { return err("invalid Radiance axis"); }
+    let size = _unsigned(data, _skip_blanks(data, at + 2, end), end)?;
+    ok(_Axis(axis == 89, sign == 43, size.value, size.end))
+}
+
+fn _hdr_layout(native.View data) -> result<_Hdr> {
+    let end = _line_end(data, 0);
+    let id = native.slice(data, 0, end);
+    if !native.equal(id, b"#?RADIANCE") && !native.equal(id, b"#?RGBE") {
+        return err("invalid Radiance header");
+    }
+    let mut pos = _after_line(data, end);
+    let mut blank = false;
+    while pos < native.length(data) {
+        let stop = _line_end(data, pos);
+        let tag = native.slice(data, pos, stop - pos);
+        pos = _after_line(data, stop);
+        if native.length(tag) == 0 {
+            blank = true;
+            break;
+        }
+        if _prefix(tag, b"FORMAT=") && !native.equal(tag, b"FORMAT=32-bit_rle_rgbe") {
+            return err("unsupported Radiance format");
+        }
+    }
+    if !blank { return err("missing Radiance resolution"); }
+    let stop = _line_end(data, pos);
+    let a = _axis(data, pos, stop)?;
+    let b = _axis(data, a.end, stop)?;
+    if a.vertical == b.vertical || _skip_blanks(data, b.end, stop) != stop {
+        return err("invalid Radiance resolution");
+    }
+    let x = if a.vertical { b } else { a };
+    let y = if a.vertical { a } else { b };
+    dimensions(x.length, y.length)?;
+    let start = _after_line(data, stop);
+    if start + 4 * a.length > native.length(data) { return err("truncated Radiance rows"); }
+    ok(_Hdr(x.length, y.length, start, a.vertical, !x.positive, y.positive))
+}
+
+fn _hdr_index(_Hdr t, int line, int index) -> int {
+    let u = if t.vertical { index } else { line };
+    let v = if t.vertical { line } else { index };
+    let x = if t.left { t.w - 1 - u } else { u };
+    let y = if t.up { t.h - 1 - v } else { v };
+    4 * (y * t.w + x)
+}
+
+fn _hdr_old(native.View data, mut int pos, native.Buffer out, _Hdr t,
+            int line, int length) -> result<int> {
+    let mut index = 0;
+    let mut shift = 0;
+    let mut last = 0;
+    while index < length {
+        if pos + 4 > native.length(data) { return err("truncated Radiance pixel"); }
+        let value = _word(native.u32(data, pos));
+        pos += 4;
+        let mut n = 1;
+        if (value >> 8) == 0x010101 {
+            if index == 0 || shift > 16 { return err("invalid Radiance repeat"); }
+            n = (value & 255) << shift;
+            shift += 8;
+            if n > length - index { return err("Radiance repeat exceeds row"); }
+        } else {
+            last = value;
+            shift = 0;
+        }
+        for j in 0..n {
+            native.put_u32(out, _hdr_index(t, line, index + j), _word(last));
+        }
+        index += n;
+    }
+    ok(pos)
+}
+
+fn _hdr_row(native.View data, mut int pos, native.Buffer out, _Hdr t,
+            int line, int length) -> result<int> {
+    if length < 8 || native.u8(data, pos) != 2 || native.u8(data, pos + 1) != 2 ||
+       native.u8(data, pos + 2) >= 128 {
+        return _hdr_old(data, pos, out, t, line, length);
+    }
+    if _be16(data, pos + 2) != length { return err("Radiance row width mismatch"); }
+    pos += 4;
+    for channel in 0..4 {
+        let mut x = 0;
+        while x < length {
+            let count = native.u8(data, pos);
+            pos += 1;
+            let n = if count > 128 { count - 128 } else { count };
+            let bytes = if count > 128 { 1 } else { n };
+            if n == 0 || n > length - x || pos + bytes > native.length(data) {
+                return err("invalid Radiance packet");
+            }
+            for i in 0..n {
+                let at = _hdr_index(t, line, x + i);
+                native.put_u8(out, at + channel, native.u8(data, if count > 128 { pos } else { pos + i }));
+            }
+            x += n;
+            pos += bytes;
+        }
+    }
+    ok(pos)
+}
+
+// Scale the linear mantissa by 255 * 2^(e-136), round once and clamp.
+// Very dark values round to zero. A zero mantissa always stays black.
+fn _hdr_sample(int color, int exponent) -> int {
+    if color == 0 || exponent < 120 { return 0; }
+    if exponent >= 136 { return 255; }
+    let shift = 136 - exponent;
+    let shade = (255 * color + (1 << (shift - 1))) >> shift;
+    if shade > 255 { 255 } else { shade }
+}
+
+fn _read_hdr(native.View data) -> result<image> {
+    let layout = _hdr_layout(data)?;
+    let count = if layout.vertical { layout.h } else { layout.w };
+    let length = if layout.vertical { layout.w } else { layout.h };
+    canvas(layout.w, layout.h, |out| {
+        let mut pos = layout.start;
+        for line in 0..count {
+            pos = _hdr_row(data, pos, out, layout, line, length)?;
+        }
+        let view = native.view(out);
+        for i in 0..(layout.w * layout.h) {
+            let e = native.u8(view, i * 4 + 3);
+            for c in 0..3 {
+                let at = 4 * i + c;
+                native.put_u8(out, at, _hdr_sample(native.u8(view, at), e));
+            }
+            native.put_u8(out, 4 * i + 3, 255);
+        }
+        ok(())
+    })
+}
+
+fn _hdr_pack(native.View data, int at) -> int {
+    let r = native.u8(data, at);
+    let g = native.u8(data, at + 1);
+    let b = native.u8(data, at + 2);
+    let mut brightest = r;
+    if g > brightest { brightest = g; }
+    if b > brightest { brightest = b; }
+    if brightest == 0 { return 0; }
+    let mut scale = 128;
+    let mut exponent = 129;
+    while brightest * scale < 128 * 255 {
+        scale *= 2;
+        exponent -= 1;
+    }
+    let red = (r * scale + 127) / 255;
+    let green = (g * scale + 127) / 255;
+    let blue = (b * scale + 127) / 255;
+    (red << 24) | (green << 16) | (blue << 8) | exponent
+}
+
+fn _hdr_run(native.View row, int pos, int end) -> int {
+    let color = native.u8(row, pos);
+    let mut n = 1;
+    while n < 127 && pos + n < end && native.u8(row, pos + n) == color { n += 1; }
+    n
+}
+
+// A run of four saves at least two bytes, paying for a possible extra
+// literal packet. Each component fits in one byte per pixel plus the
+// length tags for consecutive 128-byte literals.
+fn _hdr_component(native.View row, int start, int width, native.Buffer out, mut int at) -> int {
+    let mut pos = start;
+    let end = start + width;
+    while pos < end {
+        let run = _hdr_run(row, pos, end);
+        if run >= 4 {
+            native.put_u8(out, at, 128 + run);
+            native.put_u8(out, at + 1, native.u8(row, pos));
+            pos += run;
+            at += 2;
+        } else {
+            let from = pos;
+            pos += run;
+            while pos < end && pos - from < 128 && _hdr_run(row, pos, end) < 4 { pos += 1; }
+            native.put_u8(out, at, pos - from);
+            native.copy(out, at + 1, row, from, pos - from);
+            at += 1 + pos - from;
+        }
+    }
+    at
+}
+
+fn _write_hdr(image source) -> result<bytes> {
+    let (w, h) = shape(source)?;
+    let label = f"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {h} +X {w}\n";
+    let capacity = utf8.byte_len(label) + h * (4 + 4 * (w + (w + 127) / 128));
+    encode_pixels(source, capacity, |data, out| {
+        let start = _label_bytes(out, label);
+        storage(4 * w, |row| {
+            let mut at = start;
+            for y in 0..h {
+                for x in 0..w {
+                    let pixel = _hdr_pack(data, 4 * (y * w + x));
+                    if w < 8 {
+                        _put32(out, at, pixel);
+                        at += 4;
+                    } else {
+                        for c in 0..4 {
+                            native.put_u8(row, c * w + x, pixel >> (24 - 8 * c));
+                        }
+                    }
+                }
+                if w >= 8 {
+                    _put32(out, at, 0x02020000 | w);
+                    at += 4;
+                    for c in 0..4 {
+                        at = _hdr_component(native.view(row), c * w, w, out, at);
+                    }
+                }
+            }
+            ok(at)
+        })
+    })
+}
