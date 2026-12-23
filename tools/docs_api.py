@@ -147,6 +147,7 @@ def rustv_sources():
     for module in RUSTV_MODULES:
         yield module, ROOT / "core" / f"{module}.rv"
     yield "raster", ROOT / "core/raster_resize.rv"
+    yield "raster", ROOT / "core/raster_format.rv"
     yield "error", ROOT / "core/error.rv"
     yield "error", ROOT / "core/error_context.rv"
     yield "regex", ROOT / "core/regex_api.rv"

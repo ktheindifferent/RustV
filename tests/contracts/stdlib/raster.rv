@@ -103,3 +103,25 @@ fn test_raster_resampling() -> result<unit> {
         ok(())
     })
 }
+
+fn test_raster_formats() -> result<unit> {
+    test.expect(is_err(raster.decode(b"")), "empty image");
+    test.expect(is_err(raster.decode_as(b"xyz","bogus")), "unknown image type");
+    let tiny = image_from_pixels(1,1,[0xabcdef80])?;
+    test.expect(is_err(raster.encode(tiny,"unknown")), "unknown encoder");
+    let svg = b"<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'><rect width='1' height='1' fill='red'/></svg>";
+    test.equal(image_pixel(raster.decode_svg(svg)?,0,0),0xff0000ff);
+    trials(|n| {
+        let w = 1 + n % 9;
+        let h = 1 + draw(n,1) % 7;
+        let pixels = sample_bytes(n,4*w*h);
+        let original = image_rgba(w,h,pixels)?;
+        let format = if n & 1 == 0 { "PnG" } else { "QOI" };
+        let encoded = raster.encode(original,format)?;
+        test.equal(image_bytes(raster.decode(encoded)?),pixels);
+        test.equal(image_bytes(raster.decode_as(encoded,format)?),pixels);
+        let asset = if n & 1 == 0 { b"" } else { b"<broken" };
+        test.expect(is_err(raster.decode_svg(asset)), "bad SVG");
+        ok(())
+    })
+}

@@ -322,7 +322,7 @@ CSV_SOURCES := core/csv.rv core/csv_columns.rv core/byte_integer.rv core/csv_cur
 build/csv.rs: $(CSV_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(CSV_SOURCES))
 
-RASTER_SOURCES := core/raster.rv core/raster_resize.rv
+RASTER_SOURCES := core/raster.rv core/raster_resize.rv core/raster_format.rv
 build/raster.rs: $(RASTER_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(RASTER_SOURCES))
 

@@ -13,6 +13,44 @@ mod host {
     use super::transforms::native::{Buffer, View};
     use super::{size, Image};
 
+    use std::sync::Arc;
+
+    fn input(data: View<'_>) -> Result<&[u8], String> {
+        match data {
+            View::Read(bytes) => Ok(bytes),
+            View::Cells(_) => Err("expected an immutable image payload".into()),
+        }
+    }
+
+    pub(super) fn rv_payload(
+        data: Arc<[u8]>,
+        read: impl Fn(View) -> Result<Image, String>,
+    ) -> Result<Image, String> {
+        read(View::Read(&data))
+    }
+
+    pub(super) fn rv_unpack(data: View, name: String) -> Result<Image, String> {
+        super::decode(input(data)?, super::extension(&name)?)
+    }
+
+    pub(super) fn rv_compress(source: Image, name: String, rgb: bool) -> Result<Arc<[u8]>, String> {
+        super::encode(source, &name, rgb)
+    }
+
+    pub(super) fn rv_vectors() -> bool {
+        cfg!(not(target_family = "wasm"))
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn rv_render_svg(data: View, compressed: bool, limit: u64) -> Result<Image, String> {
+        super::svg(input(data)?, compressed, limit)
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub(super) fn rv_render_svg(_: View, _: bool, _: u64) -> Result<Image, String> {
+        Err("unknown image format 'svg'".into())
+    }
+
     pub(super) fn rv_scratch(count: u64, apply: impl Fn(super::transforms::native::F32Buffer)) {
         let mut temp = vec![0.0; count as usize];
         apply(super::transforms::native::F32Buffer::new(&mut temp));

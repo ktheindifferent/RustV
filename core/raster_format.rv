@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std text as utf8;
+
+// The host lends an input slice for one synchronous decode. Compressed
+// drawings share the bounded single-member gzip reader with the SDK.
+host fn payload(bytes data, fn(native.View) -> result<image> read) -> result<image>;
+host fn unpack(native.View data, text name) -> result<image>;
+host fn compress(image source, text name, bool rgb) -> result<bytes>;
+host fn vectors() -> bool;
+host fn render_svg(native.View data, bool compressed, int limit) -> result<image>;
+
+fn _prefix(native.View data, native.View prefix) -> bool {
+    let size = native.length(prefix);
+    size <= native.length(data) && native.equal(native.slice(data, 0, size), prefix)
+}
+
+fn _detect(native.View data) -> result<text> {
+    if _prefix(data, hex"89504e470d0a1a0a") { return ok("png"); }
+    if _prefix(data, b"qoif") { return ok("qoi"); }
+    if _prefix(data, hex"ffd8ff") { return ok("jpeg"); }
+    if _prefix(data, b"BM") { return ok("bmp"); }
+    if _prefix(data, b"GIF87a") || _prefix(data, b"GIF89a") { return ok("gif"); }
+    if _prefix(data, b"RIFF") { return ok("webp"); }
+    if _prefix(data, hex"49492a00") || _prefix(data, hex"4d4d002a") { return ok("tiff"); }
+    if _prefix(data, hex"00000100") { return ok("ico"); }
+    if _prefix(data, b"DDS ") { return ok("dds"); }
+    if _prefix(data, b"#?RADIANCE") { return ok("hdr"); }
+    if native.length(data) >= 2 && native.u8(data, 0) == 80 {
+        let kind = native.u8(data, 1);
+        if kind >= 49 && kind <= 55 { return ok("pam"); }
+    }
+    if _prefix(data, b"farbfeld") { return ok("ff"); }
+    if _prefix(data, hex"762f3101") { return ok("exr"); }
+    if _prefix(data, hex"000000206674797061766966") || _prefix(data, hex"0000001c6674797061766966") {
+        return ok("avif");
+    }
+    err("The image format could not be determined")
+}
+
+fn _vector(native.View data) -> result<image> {
+    let compressed = _prefix(data, hex"1f8b");
+    let limit = 8 * 1024 * 1024;
+    if !compressed && native.length(data) > limit { return err("SVG source exceeds 8 MiB"); }
+    render_svg(data, compressed, limit)
+}
+
+fn _read_format(native.View data, text name) -> result<image> {
+    if (name == "svg" || name == "svgz") && vectors() { return _vector(data); }
+    unpack(data, name)
+}
+
+fn _decode(native.View data) -> result<image> {
+    _read_format(data, _detect(data)?)
+}
+
+fn decode(bytes data) -> result<image> {
+    payload(data, |input| { _decode(input) })
+}
+
+fn decode_as(bytes data, text format) -> result<image> {
+    let name = utf8.ascii_lower(format);
+    payload(data, |input| { _read_format(input, name) })
+}
+
+fn decode_svg(bytes data) -> result<image> {
+    payload(data, |input| { _vector(input) })
+}
+
+fn encode(image source, text format) -> result<bytes> {
+    let name = utf8.ascii_lower(format);
+    let rgb = match name {
+        "jpg" | "jpeg" | "pbm" | "pgm" | "ppm" { true }
+        _ { false }
+    };
+    compress(source, name, rgb)
+}

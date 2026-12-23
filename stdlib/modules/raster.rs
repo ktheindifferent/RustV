@@ -21,8 +21,6 @@ const PIXELS: u64 = if cfg!(target_family = "wasm") {
 } else {
     64 * 1024 * 1024
 };
-#[cfg(not(target_family = "wasm"))]
-const SVG_BYTES: u64 = 8 * 1024 * 1024;
 
 pub(super) fn size(width: u64, height: u64) -> Result<(u32, u32), String> {
     if !(1..=EDGE).contains(&width) || !(1..=EDGE).contains(&height) || width * height > PIXELS {
@@ -70,35 +68,28 @@ fn decode(bytes: &[u8], format: ImageFormat) -> Result<Image, String> {
 }
 
 pub(crate) fn decode_bytes(data: &[u8]) -> Result<Image, String> {
-    decode(data, image::guess_format(data).map_err(|e| e.to_string())?)
+    transforms::rv__decode(transforms::native::View::Read(data))
 }
 
 /// Detect the format by its magic bytes. Use decode_as for headerless formats.
 pub fn rv_decode(data: Arc<[u8]>) -> TaskFuture<Result<Image, String>> {
-    Box::pin(worker(move || decode_bytes(&data)))
+    Box::pin(worker(move || transforms::rv_decode(data)))
 }
 
 pub fn rv_decode_as(data: Arc<[u8]>, format: String) -> TaskFuture<Result<Image, String>> {
-    Box::pin(worker(move || match format.to_ascii_lowercase().as_str() {
-        #[cfg(not(target_family = "wasm"))]
-        "svg" | "svgz" => svg(&data),
-        name => decode(&data, extension(name)?),
-    }))
+    Box::pin(worker(move || transforms::rv_decode_as(data, format)))
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn svg(bytes: &[u8]) -> Result<Image, String> {
+fn svg(bytes: &[u8], compressed: bool, limit: u64) -> Result<Image, String> {
     const TOO_LARGE: &str = "SVG source exceeds 8 MiB";
     let inflated;
-    let raw = if bytes.starts_with(&[0x1f, 0x8b]) {
-        inflated = compression::expand(bytes, SVG_BYTES, TOO_LARGE, |out, work| {
-            compression::rustv::rv_gzip_member(bytes, 0, 0, SVG_BYTES, out, work)
+    let raw = if compressed {
+        inflated = compression::expand(bytes, limit, TOO_LARGE, |out, work| {
+            compression::rustv::rv_gzip_member(bytes, 0, 0, limit, out, work)
         })?;
         inflated.as_slice()
     } else {
-        if bytes.len() as u64 > SVG_BYTES {
-            return Err(TOO_LARGE.into());
-        }
         bytes
     };
     let text = std::str::from_utf8(raw).map_err(|e| e.to_string())?;
@@ -127,26 +118,25 @@ fn svg(bytes: &[u8]) -> Result<Image, String> {
 
 #[cfg(not(target_family = "wasm"))]
 pub fn rv_decode_svg(data: Arc<[u8]>) -> TaskFuture<Result<Image, String>> {
-    Box::pin(worker(move || svg(&data)))
+    Box::pin(worker(move || transforms::rv_decode_svg(data)))
 }
 
 pub fn rv_encode(source: Image, format: String) -> TaskFuture<Result<Arc<[u8]>, String>> {
-    Box::pin(worker(move || {
-        let name = format.to_ascii_lowercase();
-        let codec = extension(&name)?;
-        if codec == ImageFormat::Bmp {
-            return super::sdl::bitmap::encode(source);
-        }
-        let mut image = DynamicImage::ImageRgba8(pixels(source)?);
-        if matches!(name.as_str(), "jpg" | "jpeg" | "pbm" | "pgm" | "ppm") {
-            image = DynamicImage::ImageRgb8(image.into_rgb8());
-        }
-        let mut output = Cursor::new(Vec::new());
-        image
-            .write_to(&mut output, codec)
-            .map_err(|e| e.to_string())?;
-        Ok(Arc::from(output.into_inner()))
-    }))
+    Box::pin(worker(move || transforms::rv_encode(source, format)))
+}
+
+fn encode(source: Image, name: &str, rgb: bool) -> Result<Arc<[u8]>, String> {
+    let codec = extension(name)?;
+    if codec == ImageFormat::Bmp {
+        return super::sdl::bitmap::encode(source);
+    }
+    let mut image = DynamicImage::ImageRgba8(pixels(source)?);
+    if rgb {
+        image = DynamicImage::ImageRgb8(image.into_rgb8());
+    }
+    let mut output = Cursor::new(Vec::new());
+    image.write_to(&mut output, codec).map_err(|e| e.to_string())?;
+    Ok(Arc::from(output.into_inner()))
 }
 
 include!("raster_filters.rs");

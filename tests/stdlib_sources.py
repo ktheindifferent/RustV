@@ -135,6 +135,7 @@ def main():
             "raster.overlay", "raster.blur", "raster.pixelate",
             "raster.crop", "raster.flip", "raster.rotate", "raster.resize",
             "raster.thumbnail"} <= set(functions["raster"]["rustv"])
+    assert len(functions["raster"]["rustv"]) == 16 and not functions["raster"]["other"]
     assert len(functions["cli"]["rustv"]) == 57 and not functions["cli"]["other"]
     assert {"cli.parse", "cli.parse_args", "cli.report"} <= set(functions["cli"]["rustv"])
     assert {"cli.command", "cli.subcommand", "cli.flag", "cli.visible_alias", "cli.manpage", "cli.completion"} <= set(functions["cli"]["rustv"])
