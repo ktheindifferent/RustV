@@ -14,6 +14,7 @@ with TemporaryDirectory(prefix="RustV decimal ") as directory:
     source.write_text("""use std text as t;
 fn single(text field) -> option<f32> { t.parse_f32(field) }
 fn double(text field) -> option<f64> { t.parse_f64(field) }
+fn decimal32(f32 value) -> text { t.decimal32(value) }
 fn decimal(f64 value) -> text { t.decimal(value) }
 fn fixed(f64 value, int places) -> result<text> { t.fixed(value, places) }
 fn scientific(f64 value, int places) -> result<text> { t.scientific(value, places) }
@@ -25,7 +26,7 @@ fn scientific(f64 value, int places) -> result<text> { t.scientific(value, place
         outputs.add(code.read_bytes())
     assert len(outputs) == 1
     probe = work / "decimal.rs"
-    shutil.copyfile(ROOT / "tests/decimal.rs", probe)
+    shutil.copyfile(ROOT / "tests/decimal_text.rs", probe)
     app = work / ("decimal" + SUFFIX)
     subprocess.run(["rustc", "--edition=2021", "-C", "opt-level=1", "-C", "overflow-checks=on",
                     probe, "-o", app], check=True, timeout=120)

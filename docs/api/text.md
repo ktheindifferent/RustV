@@ -740,7 +740,7 @@ use std text;
 fn main() -> result<unit> {
     let amount = option_ok_or(text.parse_f32("1.125e0"), "invalid reading")?;
     let caption = text.escape_html("Rain & snow <mm>");
-    print(text_join(["<p>", caption, " ", f32_text(amount), "</p>"], ""));
+    print(text_join(["<p>", caption, " ", text.decimal32(amount), "</p>"], ""));
     return ok(());
 }
 ```
@@ -752,6 +752,10 @@ fn main() -> result<unit> {
 ### `text.parse_f32`
 
 Parse decimal text directly to a finite `f32`, including optional sign and exponent. For example, `"1.000000059604644775390626"` rounds to the next single above `1`, even though an intermediate double would place it exactly halfway. Whitespace, malformed input, infinity, NaN and overflow to infinity give `none()`. Use [`text.parse_f64`](#control-decimal-precision) for double precision.
+
+### `text.decimal32`
+
+Format an `f32` without an exponent. For example, `text.decimal32(0.1)` returns `"0.1"`. For every finite input, `text.parse_f32` can read the result back with the same bits, including the sign of zero.
 
 ### `text.escape_html`
 

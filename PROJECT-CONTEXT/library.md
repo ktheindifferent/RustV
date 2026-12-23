@@ -434,8 +434,10 @@ returns values in declaration order. `_Layout` is cached by record type
 on a stream. Preserve the one-based record number including any header.
 `core/decimal.rv` reads bytes from a callback for typed CSV and text.
 `core/text_decimal.rv` borrows the UTF-8 input and rejects nonfinite
-results. Keep support for nonfinite spellings in CSV. Check both widths
-with `python3 tests/decimal.py` and `python3 tools/contracts.py stdlib.text`.
+results. `text.decimal32` and `text.decimal` use the binary32 and binary64
+rounding intervals respectively. The compiler uses these spellings for
+decimal literals. Keep support for nonfinite spellings in CSV. Check both widths
+with `python3 tests/decimal_text.py` and `python3 tools/contracts.py stdlib.text`.
 For exact rounding, keep a prefix longer than any binary64 midpoint
 and a sticky digit for a nonzero suffix. The largest midpoint numerator
 has 54 bits and the largest power of five is 1075, so 780 digits suffice.
@@ -443,7 +445,7 @@ has 54 bits and the largest power of five is 1075, so 780 digits suffice.
 `core/text_decimal.rv` formats fixed and scientific fields from the
 exact coefficient, rounding the final digit to nearest with ties to
 even. A carry past the first digit increments the scientific exponent.
-`tests/decimal.rs` checks text against native conversions, including
+`tests/decimal_text.rs` checks text against native conversions, including
 subnormals, negative zero, each precision from 0 through 20 and a
 nonzero digit beyond the retained input prefix.
 

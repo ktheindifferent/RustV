@@ -18,6 +18,7 @@ macro_rules! forward {
 
 forward! {
     rv_decimal(value: f64) -> String;
+    rv_decimal32(value: f32) -> String;
     rv_fixed(value: f64, places: u64) -> Result<String, String>;
     rv_scientific(value: f64, places: u64) -> Result<String, String>;
     rv_parse_f32(value: String) -> Option<f32>;

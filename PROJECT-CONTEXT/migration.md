@@ -22,7 +22,7 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
-- `core/text.rv` handles scalar edits, windows, text cleanup, number conversion and searches. `core/text_case.rv` handles Unicode 18 classification, default case mappings and identifier words. `core/text_views.rv` searches, trims, splits and joins shared ranges. `core/text_decimal.rv` shares the parser in `core/decimal.rv` and shortest digits in `core/decimal_shortest.rv` with typed CSV. Fixed and scientific fields use the same exact integer arithmetic. Run `python3 tests/decimal.py` to compare both precisions against native conversions. Host iterators still own their traversal state. Check whole-string and per-scalar behavior with `tests/text_segments.rv` and `tests/unicode_conformance.py`.
+- `core/text.rv` handles scalar edits, windows, text cleanup, number conversion and searches. `core/text_case.rv` handles Unicode 18 classification, default case mappings and identifier words. `core/text_views.rv` searches, trims, splits and joins shared ranges. `core/text_decimal.rv` shares the parser in `core/decimal.rv` and shortest digits in `core/decimal_shortest.rv` with typed CSV. Fixed and scientific fields use the same exact integer arithmetic. Run `python3 tests/decimal_text.py` to compare both precisions against native conversions. Host iterators still own their traversal state. Check whole-string and per-scalar behavior with `tests/text_segments.rv` and `tests/unicode_conformance.py`.
 
 - `core/math.rv` defines 31 scalar functions. The native SDK, embedded and web builds share the same arithmetic, including full-width multiply and divide. The host supplies machine operations, casts and transcendental functions. See [scalar math](library.md#scalar-math).
 
@@ -338,6 +338,8 @@ This measures `fs.digest` including file reads. Each timed output must
 match the byte count and Python's digest.
 
 ## Compiler ports
+
+- `compiler/floats.rv` recognizes decimal tokens, checks separators and exponents, and emits the rounded spelling. It reads candidate bytes through a callback to keep integer tokens allocation-free. The Rust seed in `bootstrap/literals.rs` still uses native parsing and formatting. Run `python3 tests/literals.py` and `python3 tools/contracts.py compiler.literals`.
 
 - `compiler/nested_strings.rv` finds the ranges of nested strings for both the parser and formatter. It keeps one opening offset and brace depth per level up to the shared limit. Only complete direct children get masked. Compare the recursive Rust seed with `python3 tests/interpolation.py`.
 

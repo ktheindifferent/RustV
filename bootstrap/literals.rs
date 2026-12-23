@@ -83,8 +83,21 @@ fn unicode_escape(chars: &mut impl Iterator<Item = char>) -> Result<char> {
     Err("unterminated Unicode escape".into())
 }
 
+#[cfg(rv_scanner)]
+pub(super) fn is_float(token: &str) -> bool {
+    super::scanner::rv_float_candidate(token.len() as u64, |i| {
+        u64::from(token.as_bytes()[i as usize])
+    })
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn float(token: &str) -> Result<String> {
+    super::scanner::rv_float_literal(token.to_owned())
+}
+
 // The e in a hex integer is a digit. Likewise, 0xff32 and 0xff64 are
 // integers even though they end with what looks like a float suffix.
+#[cfg(not(rv_scanner))]
 pub(super) fn is_float(token: &str) -> bool {
     !token.starts_with("0x")
         && !token.starts_with("0b")
@@ -95,6 +108,7 @@ pub(super) fn is_float(token: &str) -> bool {
 // Keep integer magnitudes as written until the parser has seen their sign.
 // Round decimal floats to their declared precision once, before either the
 // native backend or the browser sees the value.
+#[cfg(not(rv_scanner))]
 pub(super) fn float(token: &str) -> Result<String> {
     if token.ends_with('_')
         || token

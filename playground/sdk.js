@@ -292,6 +292,7 @@ function sdkBindings(vm, def) {
     bind("text.parse_f32", "text", optional(Number));
     bind("text.parse_f64", "text", optional(decimal));
     bind("text.decimal", "f64");
+    bind("text.decimal32", "f32");
     fallible("text.fixed", "f64 int");
     fallible("text.scientific", "f64 int");
     const series = handle("stats.Series");

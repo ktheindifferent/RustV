@@ -154,6 +154,7 @@ pub(super) async fn dispatch(op: &str, args: &Value) -> Reply {
         "text.fixed" => Ok(json!(strings::rv_fixed(real(a)?, number(b)?).await?)),
         "text.scientific" => Ok(json!(strings::rv_scientific(real(a)?, number(b)?).await?)),
         "text.decimal" => Ok(json!(strings::rv_decimal(real(a)?).await)),
+        "text.decimal32" => Ok(json!(strings::rv_decimal32(real(a)? as f32).await)),
         _ => Err(format!("unknown text operation {op}")),
     }
 }

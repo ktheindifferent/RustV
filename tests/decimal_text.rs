@@ -21,6 +21,14 @@ fn check(field: &str) {
     );
 }
 
+fn precision32(n: f32) {
+    let text = rv_decimal32(n);
+    assert_eq!(text, n.to_string(), "decimal32 {n:?}");
+    if n.is_finite() {
+        assert_eq!(rv_single(text).unwrap().to_bits(), n.to_bits());
+    }
+}
+
 fn precision(n: f64, p: usize) {
     let text = rv_decimal(n);
     assert_eq!(text, n.to_string(), "decimal {n:?}");
@@ -51,6 +59,22 @@ fn precision(n: f64, p: usize) {
 }
 
 fn main() {
+    for n in [
+        0.0,
+        -0.0,
+        0.1,
+        -2.5,
+        f32::from_bits(1),
+        f32::from_bits(0x7fffff),
+        f32::MIN_POSITIVE,
+        f32::MIN,
+        f32::MAX,
+        f32::NAN,
+        f32::NEG_INFINITY,
+        f32::INFINITY,
+    ] {
+        precision32(n);
+    }
     for n in [
         0.,
         -0.,
@@ -159,6 +183,7 @@ fn main() {
         let wide = f64::from_bits(bits);
         precision(wide, i % 21);
         let narrow = f32::from_bits(bits as u32);
+        precision32(narrow);
         check(&format!("{wide:e}"));
         check(&format!("{narrow:e}"));
         check(&format!(
