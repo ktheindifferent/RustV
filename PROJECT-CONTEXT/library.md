@@ -517,8 +517,12 @@ builds containers with an explicit stack. Its 127-level limit matches
 typed reads. Last duplicate keys win on dynamic reads. Preserve all
 occurrences when decoding directly into a typed record so duplicates
 can still be diagnosed. The RustV scanner and storage module share a
-compilation unit. The adapter for `json.keys` calls `_object_keys` to
-avoid colliding with `storage.keys`.
+compilation unit. Put `storage.keys` in the `slot_list` local module in
+`core/storage_list.rv` so it coexists with `json.keys`. The host calls
+`_list_slots` to stay independent of the compiler's local symbol format.
+`tools/docs_api.py` reads the public declarations of named modules.
+`tools/contract_coverage.py` uses their qualified names when placing
+probes. Run `python3 tools/contracts.py stdlib.storage stdlib.json --measure-stdlib`.
 
 `core/json_access.rv` keeps the parent chain for edits and walks a
 separate stack for redaction. Account for every use of a shared subtree

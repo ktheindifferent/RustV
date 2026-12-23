@@ -216,6 +216,8 @@
 
 ### Fixed
 
+- The API catalog and generated tests distinguish `json.keys` and `storage.keys` when both compile into the same module. Each operation now reports its own RustV source and test coverage.
+
 - `rustv api diff` and `rustv console` compile each embedded source separately so imports in shared compiler code work in an installed SDK.
 - Assignments such as `w = buffer.append(w, b"x")?` can reuse the writer with byte and hex literals. This avoids copying all preceding chunks on each append. [Buffer tests](tests/contracts/stdlib/buffer.rv) check saved writers, overlapping patches and exact capacity limits.
 

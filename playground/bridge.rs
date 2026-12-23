@@ -1263,7 +1263,7 @@ fn data(op: &str, v: &Value) -> Reply {
         "json.bool" => Ok(json!(value!().as_bool())),
         "json.int" => Ok(json!(value!().as_u64().map(|n| n.to_string()))),
         "json.is_null" => Ok(json!(value!().is_null())),
-        "json.keys" => Ok(json!(model::rv__object_keys((*value!()).clone()).map(|keys| keys.into_vec()))),
+        "json.keys" => Ok(json!(model::rv_keys((*value!()).clone()).map(|keys| keys.into_vec()))),
         "json.with_field" => checked_json(model::rv_with_field(
             (*value!()).clone(), text(b)?, (*handle!(c, Json)).clone(),
         )?),

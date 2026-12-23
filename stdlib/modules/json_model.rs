@@ -201,7 +201,7 @@ pub async fn rv_array(value: Value) -> Result<super::RvList<Value>, String> {
     model::rv_array(value).map(|items| super::RvList::new(items.into_vec()))
 }
 pub async fn rv_keys(value: Value) -> Option<super::RvList<String>> {
-    model::rv__object_keys(value).map(|names| super::RvList::new(names.into_vec()))
+    model::rv_keys(value).map(|names| super::RvList::new(names.into_vec()))
 }
 pub async fn rv_with_field(object: Value, key: String, value: Value) -> Result<Value, String> {
     model::rv_with_field(object, key, value)

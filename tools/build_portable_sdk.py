@@ -103,7 +103,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
                         ("properties", "grapheme", "words", "sentences", "views", "width", "columns", "normalize")]
     translate("unicode_text", unicode_sources, "emit-sync", "--export-runtime")
     translate("error", [ROOT / "core/error.rv"], "emit-sync", "--use-runtime", "crate::error")
-    scanner = ("utf8_decode", "json_path", "json_scan", "json_raw", "json_stream", "storage",
+    scanner = ("utf8_decode", "json_path", "json_scan", "json_raw", "json_stream", "storage", "storage_list",
                "json_value", "json_numbers", "json_parse", "json_access", "json_compact")
     translate("json_scan", [ROOT / f"core/{name}.rv" for name in scanner], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")

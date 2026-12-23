@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import contract_coverage
 import docs_api
 import stdlib_progress
 
@@ -46,10 +47,17 @@ def main():
     assert {"json.decode_lines", "json.next_record"} <= set(functions["json"]["rustv"])
     assert {"json.parse", "json.parse_bytes", "json.next", "json.array", "json.at",
             "json.int", "json.real", "json.text", "json.bool", "json.is_null", "json.is_i64",
-            "json.get", "json.with_field", "json.pointer", "json.remove_at", "json.replace_at",
+            "json.get", "json.keys", "json.with_field", "json.pointer", "json.remove_at", "json.replace_at",
             "json.redact_keys"} <= set(functions["json"]["rustv"])
     assert not any(item["name"] in {"json.Stream", "json.Value"} for item in api)
     assert not functions["storage"]["other"]
+    assert "storage.keys" in functions["storage"]["rustv"]
+    root = docs_api.ROOT / "core"
+    assert dict(contract_coverage.sdk_symbols(root / "json_value.rv"))["keys"] == "keys"
+    assert dict(contract_coverage.sdk_symbols(root / "storage_list.rv"))["keys"] == "__rv_local_9_slot_list_keys"
+    names = [match[2] for match, _ in docs_api.rustv_headers(
+        "// Example\nmodule local_ops;\nfn hidden() {}\npub fn visible() {}")]
+    assert names == ["visible"]
     assert len(functions["storage"]["rustv"]) == 8
     assert not any(item["name"] == "storage.Save" for item in api)
     assert "fs.watch_paths" in functions["fs"]["rustv"]

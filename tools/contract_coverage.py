@@ -56,6 +56,16 @@ def definitions(path):
             owner = trait or impl
 
 
+def sdk_symbols(path):
+    """Keep source names for reports and use the emitted names for probes."""
+    # See symbol in bootstrap/modules.rs. A local SDK module can define
+    # the same function as another source compiled into this output.
+    module = docs_api.source_module(path.read_text(encoding="utf-8"))
+    prefix = f"__rv_local_{len(module.encode('utf-8'))}_{module}_" if module else ""
+    for name in definitions(path):
+        yield name, prefix + name
+
+
 def inputs(root=ROOT):
     # Expand the actual build rules, including multi-file modules. The empty
     # goal prints Make's database without running a build or changing the SDK.
@@ -172,13 +182,13 @@ class Measurement:
         def symbols(sources):
             names = {}
             for source in sources:
-                for name in definitions(self.root / source):
+                for name, symbol in sdk_symbols(self.root / source):
                     key = public_sources.get(source, "") + "." + name
                     if key not in self.public:
                         key = source + "/" + name
-                    if name in names or not re.fullmatch(r"[\w./]+", key):
+                    if symbol in names or not re.fullmatch(r"[\w./]+", key):
                         raise ValueError(f"Ambiguous SDK function {source}/{name}")
-                    names[name] = key
+                    names[symbol] = key
                     origin = source + "/" + name
                     if self.origins.setdefault(key, origin) != origin:
                         raise ValueError(f"Ambiguous SDK origin for {key}")

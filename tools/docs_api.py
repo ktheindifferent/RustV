@@ -150,6 +150,7 @@ def rustv_sources():
     yield "json", ROOT / "core/json_access.rv"
     yield "json", ROOT / "core/json_compact.rv"
     yield "storage", ROOT / "core/storage.rv"
+    yield "storage", ROOT / "core/storage_list.rv"
     yield "toml", ROOT / "core/toml_document.rv"
     yield "toml", ROOT / "core/toml_edit.rv"
     yield "toml", ROOT / "core/toml_tables.rv"
@@ -191,9 +192,17 @@ def lantern_sources(root=ROOT):
     yield core / "texture_pixel.rv"
 
 
+def source_module(code):
+    """Read the optional local module name at the start of an SDK source."""
+    header = re.match(r"(?:\s|//[^\n]*\n)*module\s+(\w+)\s*;", code)
+    return header[1] if header else ""
+
+
 def rustv_headers(code):
     """Return public declarations and their type parameters in source order."""
-    for match in re.finditer(r"^(fn|(?:(?:copy|eq|ord) )*struct) (\w+)(?:<([^>]+)>)?\(", code, re.MULTILINE):
+    # A named local module exports only declarations marked pub.
+    prefix = r"^pub[ \t]+" if source_module(code) else "^"
+    for match in re.finditer(prefix + r"(fn|(?:(?:copy|eq|ord) )*struct) (\w+)(?:<([^>]+)>)?\(", code, re.MULTILINE):
         # A RustV library can keep a helper inside the generated module.
         # The enclosing SDK module exports only the public entry points.
         if match[2].startswith("_"):
