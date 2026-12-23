@@ -477,6 +477,28 @@ The separate `stdlib.fs` tests use real file watches. On Linux, a full
 inotify watch quota can cause a watch to fail with a space error even
 when the test directory has free disk space.
 
+## Check stream and filter bounds
+
+```sh
+python3 tools/contracts.py stdlib.io_policy stdlib.io --stage 2 --seed 87622 --cases 1024 --sdk-coverage
+python3 tools/contracts.py stdlib.dsp stdlib.dsp_frames --stage 2 --seed 837956 --cases 1024 --sdk-coverage
+```
+
+The [stream tests](../tests/contracts/stdlib/io_policy.rv) supply callbacks
+to the same RustV functions used by the file and terminal drivers. They
+try short exact reads, oversized replies, interrupted requests and skips
+past the requested distance. They also check whether the next record
+can be read after a failed one. Limits on UTF-8 lines count bytes.
+
+The [filter tests](../tests/contracts/stdlib/dsp.rv) vary sample rates,
+frequencies, channel counts and gains. For a two-sample moving average,
+they compute each channel’s output directly from neighboring samples.
+They also check frequency response, invalid coefficients, single-precision
+output range and overflow in both passes of a zero-phase filter. The
+[frame-count tests](../tests/contracts/stdlib/dsp_frames.rv) pass
+lengths directly to the RustV helper. This covers the 16,777,216-sample
+limit and checks padding without allocating a large signal.
+
 ## Check image formats
 
 ```sh

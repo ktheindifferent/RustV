@@ -2,6 +2,8 @@
 // Run synchronously on the worker. The callbacks own the OS buffers and
 // keep the reader locked across short reads and interrupted system calls.
 use std error;
+use std bytes as buf;
+use std text as utf8;
 
 host fn invalid_size(text message) -> error.Error;
 host fn plain(error.Error issue) -> text;
@@ -23,7 +25,9 @@ fn read_chunk_detailed(int size, mut fn(int) -> result<bytes,error.Error> read)
     if !_positive(size) {
         return err(invalid_size("read size must be between 1 byte and 16 MiB"));
     }
-    read(size)
+    let data = read(size)?;
+    if buf.len(data) > size { return err(invalid_size("chunk exceeds requested size")); }
+    ok(data)
 }
 
 fn read_chunk(int size, mut fn(int) -> result<bytes,error.Error> read) -> result<bytes> {
@@ -36,7 +40,11 @@ fn read_chunk(int size, mut fn(int) -> result<bytes,error.Error> read) -> result
 // Zero-length requests still visit the handle to check its lifetime.
 fn _block(int size, bool exact, mut fn(int,bool) -> result<bytes> receive) -> result<bytes> {
     if size > MAX_BYTES { return err("read size exceeds 16 MiB"); }
-    receive(size,exact)
+    let data = receive(size,exact)?;
+    let count = buf.len(data);
+    if count > size { return err("block exceeds requested size"); }
+    if exact && count != size { return err("short exact read"); }
+    ok(data)
 }
 
 fn read_up_to(int size, mut fn(int,bool) -> result<bytes> receive) -> result<bytes> {
@@ -73,11 +81,15 @@ fn _distance(bool standard, int length) -> result<option<i64>> {
 fn skip(option<i64> distance, int length,
         mut fn(option<i64>,int) -> result<option<int>> advance) -> result<int> {
     if is_some(distance) {
-        if let some(count) = advance(distance,length)? { return ok(count); }
+        if let some(count) = advance(distance,length)? {
+            if count > length { return err("skip exceeds requested length"); }
+            return ok(count);
+        }
     }
     let some(count) = advance(none(),length)? else {
         return err("stream did not report the number of bytes consumed");
     };
+    if count > length { return err("skip exceeds requested length"); }
     ok(count)
 }
 
@@ -100,8 +112,12 @@ fn next_line(_Suffix end) -> option<int> {
 // terminating on the first error has no reason to wait for a delimiter.
 fn _record(int delimiter, int limit, bool line, bool recover,
            mut fn(option<int>) -> result<_Suffix> receive) -> result<option<int>> {
-    let extra = if line { 2 } else { 1 };
-    let end = receive(some(limit + extra))?;
+    // File producers also enter here directly. Validate before adding
+    // the bytes reserved for a possible delimiter or CRLF.
+    if !_positive(limit) { return err("record limit must be between 1 byte and 16 MiB"); }
+    let budget = limit + if line { 2 } else { 1 };
+    let end = receive(some(budget))?;
+    if end.count > budget { return err("record exceeds read budget"); }
     let some(count) = _content(end,delimiter,line) else { return ok(none()); };
     if count <= limit { return ok(some(count)); }
     if recover && end.last != delimiter { receive(none())?; }
@@ -112,14 +128,22 @@ fn _record(int delimiter, int limit, bool line, bool recover,
 fn next_line_bounded(int maximum, mut fn(int) -> result<option<text>> read)
     -> result<option<text>> {
     if !_positive(maximum) { return err("line limit must be between 1 byte and 16 MiB"); }
-    read(maximum)
+    let row = read(maximum)?;
+    if let some(value) = row {
+        if utf8.byte_len(value) > maximum { return err(f"line exceeds {maximum} bytes"); }
+    }
+    ok(row)
 }
 
 fn read_until(int delimiter, int maximum, mut fn(u8,int) -> result<option<bytes>> read)
     -> result<option<bytes>> {
     let some(byte) = to_u8(delimiter) else { return err("delimiter must fit in one byte"); };
     if !_positive(maximum) { return err("record limit must be between 1 byte and 16 MiB"); }
-    read(byte,maximum)
+    let row = read(byte,maximum)?;
+    if let some(value) = row {
+        if buf.len(value) > maximum { return err(f"record exceeds {maximum} bytes"); }
+    }
+    ok(row)
 }
 
 // A prompt counts the line ending against its budget. Unlike a stream

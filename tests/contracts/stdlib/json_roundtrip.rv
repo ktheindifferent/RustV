@@ -22,6 +22,12 @@ fn check_json_double(text source, int expected) -> result<unit> {
     let some((first, tail)) = json.next_record::<f64>(record)? else { return err("missing number"); };
     if math.bits64(first) != expected || json.offset(tail) != 2 + text.byte_len(source) ||
         json.buffered(tail) != 6 { return err("typed record extent or value"); }
+    let some((value, remaining)) = json.next(record)? else { return err("missing JSON value"); };
+    let some(streamed) = json.real(value) else { return err("missing real value"); };
+    if math.bits64(streamed) != expected || json.offset(remaining) != json.offset(tail) ||
+        json.buffered(remaining) != json.buffered(tail) || json.offset(record) != 0 {
+        return err("dynamic stream extent or value");
+    }
     let saved = json.encode(tree);
     let again = json.parse(saved)?;
     let some(roundtrip) = json.real(again) else { return err("lost number"); };
@@ -164,6 +170,11 @@ fn test_json_single_precision() -> result<unit> {
         err("$[1]: number out of range at line 1 column 7"));
     trials(|n| {
         let digits = int_text(n);
+        if n != 0 {
+            let too_large = json.stream(digits + "e309 true");
+            test.expect(is_err(json.next(too_large)), "stream accepted an overflowing real");
+            test.equal(json.offset(too_large), 0);
+        }
         let exponent = draw(n, 0) % 81;
         let scale = if n % 2 == 0 { "e-" } else { "e+" };
         let sign = if n % 3 == 0 { "-" } else { "" };
@@ -173,12 +184,25 @@ fn test_json_single_precision() -> result<unit> {
             if math.bits(parsed?) != math.bits(expected) { return err("direct rounding for " + raw); }
         } else if is_ok(parsed) { return err("accepted overflow for " + raw); }
         let tree = json.parse(raw)?;
+        // Keep a decimal exponent distinct from a literal integer, even
+        // for 0e0. Check both neighboring entries through JSON pointers.
+        test.equal(json.int(tree),none());
+        let pair = json.parse("[" + digits + "," + raw + "]")?;
+        test.equal(json.decode_at::<int>(pair,"/0")?,n);
+        test.equal(json.int(json.parse(digits)?),some(n));
+        test.expect(is_err(json.decode_at::<f32>(pair,"/2")),"past last entry");
+        let selected = json.decode_at::<f32>(pair,"/1");
         let some(wide) = json.real(tree) else { return err("tree value"); };
         let expected = math.narrow(wide);
         let from_tree = json.from_value::<f32>(tree);
         if math.finite(expected) {
-            if math.bits(from_tree?) != math.bits(expected) { return err("narrowing from tree"); }
-        } else if is_ok(from_tree) { return err("tree overflow"); }
+            if math.bits(from_tree?) != math.bits(expected) || math.bits(selected?) != math.bits(expected) {
+                return err("narrowing from tree");
+            }
+        } else {
+            if is_ok(from_tree) { return err("tree overflow"); }
+            test.equal(selected,err("$[1]: number out of range"));
+        }
         if is_ok(json.decode::<f32>(raw + ".")) || is_ok(json.decode::<f32>("false")) ||
             is_ok(json.from_value::<f32>(json.parse("null")?)) { return err("wrong single input type"); }
         ok(())

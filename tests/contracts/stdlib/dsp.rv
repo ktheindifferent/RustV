@@ -202,3 +202,158 @@ fn test_dsp_invalid_limits() -> result<unit> {
     test.equal(d.process(future,[0f64])?.samples,[0f64]);
     ok(())
 }
+
+// The center frequency, gain and slope all vary. Checking the endpoints
+// and the center catches swapped pass bands and amplitude/power mistakes.
+fn test_dsp_generated_responses() -> result<unit> {
+    trials(|n| {
+        let rate = math.real(8000+draw(n,0)%88001);
+        let cut = rate*math.real(128+draw(n,1)%257)/1024f64;
+        let q = math.real(4+draw(n,2)%33)/8f64;
+        let slope = math.real(4+draw(n,3)%13)/16f64;
+        let db = math.real(draw(n,4)%145)/4f64-18f64;
+        let gain = math.pow64(10f64,db/20f64);
+        let low = d.low_pass(rate,cut,q)?;
+        let high = d.high_pass(rate,cut,q)?;
+        let band = d.band_pass(rate,cut,q)?;
+        let notch = d.notch(rate,cut,q)?;
+        let all = d.all_pass(rate,cut,q)?;
+        let peak = d.peaking(rate,cut,q,db)?;
+        let bass = d.low_shelf(rate,cut,slope,db)?;
+        let treble = d.high_shelf(rate,cut,slope,db)?;
+        for (stage,center) in [(low,q),(high,q),(band,1f64),(notch,0f64),(all,1f64),
+            (peak,gain),(bass,math.sqrt64(gain)),(treble,math.sqrt64(gain))] {
+            let terms = d.coefficients(stage);
+            test.equal(list_len(terms),6);
+            for term in terms { test.expect(math.finite64(term),"finite coefficient"); }
+            test.equal(terms[3],1f64);
+            test.close64(d.response([stage],rate,cut)?.magnitude,center,2e-10f64);
+        }
+        for (stage,dc,nyquist) in [(low,1f64,0f64),(high,0f64,1f64),(band,0f64,0f64),
+            (bass,gain,1f64),(treble,1f64,gain)] {
+            test.close64(d.response([stage],rate,0f64)?.magnitude,dc,2e-10f64);
+            test.close64(d.response([stage],rate,rate/2f64)?.magnitude,nyquist,2e-10f64);
+        }
+        let probe = rate*math.real(draw(n,5)%513)/1024f64;
+        let flat = d.response([all],rate,probe)?;
+        test.close64(flat.real*flat.real+flat.imaginary*flat.imaginary,1f64,2e-10f64);
+        test.expect(math.abs64(flat.phase) <= math.pi64(),"phase bound");
+        ok(())
+    })
+}
+
+// Two passes of a two-sample average give weights 1/4, 1/2 and 1/4.
+// Odd reflection preserves the first and last frames of each channel.
+fn test_dsp_average_reference() -> result<unit> {
+    trials(|n| {
+        let width = 1+n%8;
+        let frames = 2+draw(n,0)%15;
+        let samples = [for i in 0..frames*width { math.real(draw(n,1+i)%1024)/16f64-32f64 }];
+        let average = d.biquad([2f64,2f64,0f64],[4f64,0f64,0f64])?;
+        let state = d.cascade([average],width)?;
+        test.equal(d.channels(state),width);
+        test.equal(d.sections(state),[average]);
+        let ready = d.prime(state,samples[..width])?;
+        let streamed = d.process(ready,samples)?;
+        let pcm = d.process_pcm(ready,[for x in samples { math.narrow(x) }])?;
+        let smooth = d.zero_phase([average],width,samples,1)?;
+        test.equal(list_len(streamed.samples),frames*width);
+        test.equal(list_len(smooth),frames*width);
+        test.equal(list_len(pcm.samples),frames*width);
+        for i,x in samples {
+            let last = if i < width { x } else { samples[i-width] };
+            let expected = (last+x)/2f64;
+            test.equal(streamed.samples[i],expected);
+            test.equal(pcm.samples[i],math.narrow(expected));
+            let offline = if i < width || i+width >= frames*width { x }
+                else { (last+2f64*x+samples[i+width])/4f64 };
+            test.equal(smooth[i],offline);
+        }
+        test.equal(d.reset(streamed.next),state);
+        test.expect(is_err(d.prime(state,samples[..width-1])),"short prime frame");
+        test.expect(is_err(d.zero_phase([average],width,samples,frames)),"padding at length");
+        ok(())
+    })
+}
+
+// Generate unstable sections, nonfinite coefficients and extreme sizes.
+// A first-order pole is stable precisely when its magnitude is below 1.
+fn test_dsp_generated_bounds() -> result<unit> {
+    trials(|n| {
+        let one = [1f64,0f64,0f64];
+        let x = math.from_bits64(n);
+        let section = d.biquad(one,[1f64,x,0f64]);
+        test.equal(is_ok(section),math.finite64(x) && math.abs64(x) < 1f64);
+        let bad = math.from_bits64(0x7ff0000000000000 | (n & 0xfffffffffffff));
+        let short = one[..n%3];
+        test.expect(is_err(d.biquad(short,one)) && is_err(d.biquad(one,short)),"coefficient count");
+        test.expect(is_err(d.low_pass(bad,25f64,1f64)),"nonfinite rate");
+        test.expect(is_err(d.high_pass(100f64,25f64,bad)),"invalid high pass Q");
+        test.expect(is_err(d.all_pass(100f64,bad,1f64)),"invalid all pass frequency");
+        test.expect(is_err(d.butterworth_low_pass(100f64,bad,3)),"invalid cutoff");
+        test.expect(is_err(d.biquad([1f64,bad,0f64],one)),"nonfinite numerator");
+        test.expect(is_err(d.biquad(one,[bad,0f64,0f64])),"nonfinite denominator");
+        test.expect(is_err(d.notch(100f64,bad,1f64)),"nonfinite frequency");
+        test.expect(is_err(d.band_pass(100f64,25f64,bad)),"nonfinite Q");
+        test.expect(is_err(d.peaking(100f64,25f64,1f64,bad)),"nonfinite gain");
+        test.expect(is_err(d.low_shelf(100f64,25f64,bad,0f64)),"nonfinite slope");
+        let extreme = if n%2 == 0 { 1e12f64 } else { -1e12f64 };
+        test.expect(is_err(d.high_shelf(100f64,25f64,1f64,extreme)),"unrepresentable gain");
+        let order = [0,1,2,31,32,33,n,MAX_INT][n%8];
+        let fits = order > 0 && order <= 32;
+        test.equal(is_ok(d.butterworth_low_pass(100f64,25f64,order)),fits);
+        test.equal(is_ok(d.butterworth_high_pass(100f64,25f64,order)),fits);
+        let identity = d.biquad(one,one)?;
+        let width = [0,1,63,64,65,n,MAX_INT][n%7];
+        test.equal(is_ok(d.cascade([identity],width)),width >= 1 && width <= 64);
+        let depth = [0,1,63,64,65][n%5];
+        let stages = [for i in 0..depth { identity }];
+        test.equal(is_ok(d.cascade(stages,1)),depth >= 1 && depth <= 64);
+        test.expect(is_err(d.response([],100f64,0f64)),"empty response");
+        test.expect(is_err(d.response([identity],100f64,bad)),"invalid response frequency");
+        let stereo = d.cascade([identity],2)?;
+        let unpaired = [for i in 0..(1+2*(n%17)) { math.real(i) }];
+        test.expect(is_err(d.process(stereo,unpaired)),"partial double frame");
+        test.expect(is_err(d.process_pcm(stereo,[for frame in unpaired { math.narrow(frame) }])),"partial PCM frame");
+        let base = d.cascade([identity],1)?;
+        test.expect(is_err(d.prime(base,[bad])),"bad initial sample");
+        test.expect(is_err(d.process(base,[bad])),"bad input sample");
+        test.expect(is_err(d.process_pcm(base,[math.narrow(bad)])),"bad PCM sample");
+        test.expect(is_err(d.zero_phase([identity],1,[0f64,bad],1)),"bad reflected sample");
+        let scale = d.biquad([1e100f64,0f64,0f64],one)?;
+        test.expect(is_err(d.process_pcm(d.cascade([scale],1)?,[1.0])),"PCM output overflow");
+        test.equal(d.process(base,[3f64])?.samples,[3f64]);
+        ok(())
+    })
+}
+
+// An otherwise valid gain may overflow at initialisation, during the
+// forward pass, or only after reversal. No partial signal may escape.
+fn test_dsp_intermediate_limits() -> result<unit> {
+    trials(|n| {
+        let rate = math.real(8000+n%40001);
+        let tiny = math.from_bits64(1+draw(n,1)%65535);
+        test.expect(is_err(d.butterworth_low_pass(rate,tiny,1)),"rounded unit pole");
+        test.expect(is_err(d.butterworth_low_pass(rate,tiny,2)),"rounded low cutoff");
+        test.expect(is_err(d.butterworth_high_pass(rate,tiny,2)),"rounded high cutoff");
+        test.expect(is_err(d.peaking(rate,rate/4f64,0f64,3f64)),"zero Q");
+        test.expect(is_err(d.low_shelf(rate,0f64,1f64,3f64)),"zero shelf frequency");
+        let value = if n%2 == 0 { 1e200f64 } else { -1e200f64 };
+        let huge = d.biquad([value,0f64,0f64],[1f64,0f64,0f64])?;
+        let filter = d.cascade([huge],1)?;
+        // The current output remains finite. Only the stored delay overflows.
+        let late = d.biquad([1f64,value,0f64],[1f64,0f64,0f64])?;
+        let delayed = d.cascade([late],1)?;
+        test.expect(is_err(d.process(delayed,[value])),"overflow in delayed sample");
+        test.equal(d.process(delayed,[0f64])?.samples,[0f64]);
+        test.expect(is_err(d.response([huge,huge],rate,0f64)),"nonfinite response");
+        test.expect(is_err(d.prime(filter,[value])),"nonfinite equilibrium");
+        test.expect(is_err(d.zero_phase([huge],0,[0f64],0)),"missing channel");
+        test.expect(is_err(d.zero_phase([huge],2,[0f64],0)),"incomplete frame");
+        test.expect(is_err(d.zero_phase([huge],1,[0f64,value],0)),"forward overflow");
+        test.expect(is_err(d.zero_phase([huge],1,[0f64,1f64],0)),"reverse equilibrium overflow");
+        test.expect(is_err(d.zero_phase([huge],1,[1f64,0f64],0)),"reverse overflow");
+        test.equal(d.process(filter,[0f64])?.samples,[0f64]);
+        ok(())
+    })
+}

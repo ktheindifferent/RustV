@@ -93,6 +93,13 @@ changing the module. The [filter guide](../docs/api/dsp.md) records the
 coefficient signs, frequency units and padding rules.
 
 Run `python3 tools/contracts.py stdlib.dsp stdlib.pcm stdlib.resample`.
+For generated response and overflow checks, run
+`python3 tools/contracts.py stdlib.dsp stdlib.dsp_frames --seed 837956 --cases 1024 --sdk-coverage`.
+Keep the moving-average reference independent of the implementation.
+Exercise overflow in the initial state, the forward pass and the reverse
+pass separately, including a finite sample that overflows binary32.
+Link `_frames` directly in `stdlib.dsp_frames` to exercise length guards
+including unpadded and padded frame counts without allocating the samples.
 The tests compare a separate direct-form recurrence, whole and chunked
 signals, endpoint extension and transfer functions. For independent
 checks use rows from `dsp.coefficients` with SciPy `sosfilt` and

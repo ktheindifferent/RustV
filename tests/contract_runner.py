@@ -48,6 +48,17 @@ assert all(call.startswith("fs.") for call in files["calls"])
 policy, = contracts.select(report["suites"], ["stdlib.fs_policy"])
 assert {"test_stamped_callback_bounds", "test_directory_display_budget", "test_publish_order"} <= set(policy["properties"])
 assert set(contracts.COMPANIONS[policy["name"]]) == {"fs_paths", "fs_read", "fs_write"}
+streams, = contracts.select(report["suites"], ["stdlib.io_policy"])
+assert {"test_stream_reply_limits", "test_record_budget_limits", "test_stream_record_recovery",
+        "test_stream_seek_fallback", "test_stream_prompt_limits"} <= set(streams["properties"])
+assert contracts.COMPANIONS[streams["name"]] == ("io_read",)
+sizes, = contracts.select(report["suites"], ["stdlib.dsp_frames"])
+assert "test_filter_frame_limits" in sizes["properties"]
+assert contracts.COMPANIONS[sizes["name"]] == ("dsp",)
+filters, = contracts.select(report["suites"], ["stdlib.dsp"])
+assert {"test_dsp_generated_responses", "test_dsp_average_reference",
+        "test_dsp_generated_bounds", "test_dsp_intermediate_limits"} <= set(filters["properties"])
+assert {"dsp.response", "dsp.process_pcm", "dsp.zero_phase"} <= set(filters["calls"])
 packed, = contracts.select(report["suites"], ["stdlib.quantized"])
 assert {"tensor.quantized_rows", "tensor.quantized_bits", "transformer.decode_quantized",
         "transformer.quantized_cache"} <= set(packed["calls"])

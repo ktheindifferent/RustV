@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise the length check directly. The public API receives a list,
+// so generating these sizes there would require large allocations.
+use std test;
+
+fn test_filter_frame_limits() -> result<unit> {
+    trials(|n| {
+        let channels = 1 + draw(n,0)%64;
+        let max = 16777216;
+        let complete = max - max%channels;
+        for count in [0,1,channels,complete,complete+1,complete+channels,
+                      max-1,max,max+1,n,MAX_INT] {
+            let expected: result<int> = if count%channels != 0 { err("incomplete interleaved frame") }
+                else if count > max { err("filter block exceeds 16777216 samples") }
+                else { ok(count/channels) };
+            test.equal(_frames(count,channels),expected);
+        }
+        // Padding may make a valid block too long for the second pass.
+        let frames = complete/channels;
+        test.equal(_frames(frames*channels,channels)?,frames);
+        test.equal(_frames((frames+2)*channels,channels),err("filter block exceeds 16777216 samples"));
+        ok(())
+    })
+}

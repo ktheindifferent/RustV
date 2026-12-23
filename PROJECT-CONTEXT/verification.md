@@ -296,6 +296,22 @@ inotify tests enabled. If watch
 registration fails with ENOSPC, check the per-user quota separately from
 disk usage and repeat the checks in an isolated guest when needed.
 
+Run `python3 tools/contracts.py stdlib.io_policy stdlib.io --stage 2 --cases 1024 --seed 87622 --sdk-coverage`.
+The direct tests substitute callbacks for `core/io_read.rv` host functions.
+A caller of `_record` can bypass `next_line_bounded`, so check the limit
+before reserving bytes for CRLF. Keep both the request bounds and the
+returned lengths under test. Invalid replies come from test callbacks.
+Native reads already bound the buffers they supply.
+For local frames, bind a short relative name in a private directory
+under the test working directory. The full path of a nested checkout
+or temporary directory can exceed the Unix socket address limit.
+
+In `stdlib.json_roundtrip` exercise both entries of a generated
+integer and exponent pair and reject the next array index. Check that
+`json.decode_at` reports the exact path on a narrowing overflow.
+Compare both stream cursors with the byte length, including when a
+generated exponent would overflow and the input must stay untouched.
+
 Run `python3 tools/contracts.py stdlib.json_limits stdlib.json --stage 2 --cases 1536 --seed 18446744073709551615 --measure-stdlib`.
 Use both locals and freshly parsed arguments in the JSON limit tests.
 `compiler/reads.rv` can replace reads on locals with borrowed access, so

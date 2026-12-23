@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The RustV stream policy runs unchanged against in-memory callbacks.
+use std error;
+use std test;
+use std text;
+
+fn invalid_size(text message) -> error.Error { error.with_code(error.new(message),"invalid") }
+fn plain(error.Error issue) -> text { error.message(issue) }
+
+fn test_stream_reply_limits() -> result<unit> {
+    trials(|n| {
+        let width = 1 + n%96;
+        let long = sample_bytes(n,width+1);
+        let short = long[..width-1];
+        let exact = long[..width];
+        test.expect(is_err(read_chunk(width,|size| ok(long))),"long chunk");
+        test.expect(is_err(read_up_to(width,|size,full| ok(long))),"long block");
+        test.expect(is_err(read_exact(width,|size,full| ok(short))),"short block");
+        test.expect(is_err(read_exact(width,|size,full| ok(long))),"long exact read");
+        test.equal(read_exact(width,|size,full| ok(exact))?,exact);
+        test.equal(read_up_to(width,|size,full| ok(short))?,short);
+        test.equal(read_chunk(width,|size| ok(short))?,short);
+        test.expect(is_err(next_line_bounded(width,|limit| ok(some(text.repeat("a",width-1)+"雪")))),
+            "overlong UTF-8 line");
+        test.expect(is_err(read_until(0,width,|delimiter,limit| ok(some(long)))),"overlong record");
+        test.expect(is_err(skip(none(),width,|seek,count| ok(some(width+1)))),"overlong skip");
+        test.expect(is_err(skip(some(1i64),1,|seek,count| ok(some(MAX_INT)))),"overlong seek");
+        ok(())
+    })
+}
+
+fn test_record_budget_limits() -> result<unit> {
+    trials(|n| {
+        let line = n%2 == 0;
+        let mut visits = 0;
+        let excessive = _record(10,MAX_INT,line,false,|budget| {
+            visits += 1;
+            ok(_Suffix(0,0,0))
+        });
+        test.expect(is_err(excessive),"record budget must fit");
+        test.equal(visits,0);
+        ok(())
+    })
+}
+
+fn test_stream_block_sizes() -> result<unit> {
+    trials(|n| {
+        let size = [0,1,16777215,16777216,16777217,MAX_INT,n,draw(n,1)%16777217][n%8];
+        let valid = size > 0 && size <= 16777216;
+        let mut attempts = 0;
+        let result = read_chunk_detailed(size,|count| {
+            attempts += 1;
+            test.equal(count,size);
+            err(error.with_code(error.new("reader closed"),"closed"))
+        });
+        let err(problem) = result else { return err("accepted chunk"); };
+        test.equal(error.code(problem),some(if valid { "closed" } else { "invalid" }));
+        test.equal(attempts,if valid { 1 } else { 0 });
+        let mut blocks = 0;
+        let first = read_up_to(size,|count,full| {
+            blocks += 1;
+            test.equal((count,full),(size,false));
+            err("reader closed")
+        });
+        let second = read_exact(size,|count,full| {
+            blocks += 1;
+            test.equal((count,full),(size,true));
+            err("reader closed")
+        });
+        test.equal(blocks,if size > MAX_BYTES { 0 } else { 2 });
+        test.equal(first,second);
+        if size <= MAX_BYTES { test.equal(first,err("reader closed")); }
+        else { test.equal(first,err("read size exceeds 16 MiB")); }
+        let ready = read_chunk(0,|count| ok(b""));
+        test.expect(is_err(ready),"zero-length chunk cannot signal EOF");
+
+        let limit = if n == MAX_INT { n } else { n+1 };
+        test.equal(read_all(n,|count| {
+            test.equal(count,limit);
+            ok(n)
+        }),ok(()));
+        test.equal(is_ok(read_all(n,|count| ok(count))),n == MAX_INT);
+        test.equal(read_all(n,|count| err("input failed")),err("input failed"));
+        ok(())
+    })
+}
+
+fn test_stream_interruptions() -> result<unit> {
+    trials(|n| {
+        let repeats = n%19;
+        let fail = n%3 == 0;
+        let mut visits = 0;
+        let result = _retry(|| {
+            visits += 1;
+            if visits <= repeats { return ok(none()); }
+            if fail { return err(error.new("input error")); }
+            ok(some(n))
+        });
+        test.equal(visits,repeats+1);
+        if let err(issue) = result {
+            test.equal(error.message(issue),"input error");
+            test.expect(fail,"failed retry");
+        } else if let ok(count) = result {
+            test.equal(count,n);
+            test.expect(!fail,"retried hard error");
+        }
+        ok(())
+    })
+}
+
+fn test_stream_seek_fallback() -> result<unit> {
+    trials(|n| {
+        let within = n <= 0x7fffffffffffffff;
+        let mut visits = 0;
+        let moved = seek_tail(n,|delta| {
+            visits += 1;
+            test.equal(to_i64(n),some(-delta));
+            ok(42)
+        });
+        test.equal(visits,if within { 1 } else { 0 });
+        test.equal(is_ok(moved),within);
+        let direct = _distance(false,n);
+        test.equal(is_ok(direct),within);
+        if within { test.equal(direct?,to_i64(n)); }
+        test.equal(_distance(true,n)?,none());
+
+        let count = n & 0x7fffffffffffffff;
+        let offset = to_i64(count);
+        let short = draw(n,0)%(count+1);
+        let which = n%6;
+        let mut calls = 0;
+        let result = skip(offset,count,|distance,width| {
+            calls += 1;
+            test.equal(width,count);
+            if calls == 1 {
+                test.equal(distance,offset);
+                if which == 0 { return ok(some(count)); }
+                if which == 1 { return err("seek failed"); }
+                return ok(none());
+            }
+            test.expect(!is_some(distance),"retried seek");
+            if which == 2 { return err("drain failed"); }
+            if which == 3 { return ok(none()); }
+            ok(some(short))
+        });
+        test.equal(calls,if which < 2 { 1 } else { 2 });
+        let expected = match which {
+            0 { ok(count) }
+            1 { err("seek failed") }
+            2 { err("drain failed") }
+            3 { err("stream did not report the number of bytes consumed") }
+            _ { ok(short) }
+        };
+        test.equal(result,expected);
+        test.equal(skip(none(),n,|distance,width| {
+            test.equal(width,n);
+            test.expect(!is_some(distance),"standard input seek");
+            ok(some(short))
+        })?,short);
+        ok(())
+    })
+}
+
+fn test_stream_record_recovery() -> result<unit> {
+    trials(|n| {
+        let line = n & 1 == 0;
+        let recover = n & 2 != 0;
+        let delimiter = if line { 10 } else { draw(n,0)%256 };
+        let limit = 1+draw(n,1)%128;
+        let extra = if line { 2 } else { 1 };
+        let size = draw(n,2)%(limit+extra+1);
+        let ended = size != 0 && n & 4 != 0;
+        let cr = ended && line && size >= 2 && n & 8 != 0;
+        let content = if cr { size-2 } else if ended { size-1 } else { size };
+        let last = if ended { delimiter } else { delimiter^1 };
+        let prior = if cr { 13 } else { 65 };
+        let end = _Suffix(size,last,prior);
+        let discard = recover && !ended && content > limit;
+        let mut reads = 0;
+        let found = _record(delimiter,limit,line,recover,|budget| {
+            reads += 1;
+            if reads == 1 {
+                test.equal(budget,some(limit+extra));
+                return ok(end);
+            }
+            test.expect(!is_some(budget),"second bounded read");
+            ok(_Suffix(0,0,0))
+        });
+        test.equal(reads,if discard { 2 } else { 1 });
+        if content > limit {
+            let kind = if line { "line" } else { "record" };
+            test.equal(found,err(f"{kind} exceeds {limit} bytes"));
+        } else if size == 0 { test.equal(found,ok(none())); }
+        else { test.equal(found,ok(some(content))); }
+        if line { test.equal(next_line(end),if size == 0 { none() } else { some(content) }); }
+        test.equal(_record(delimiter,limit,line,true,|budget| err("record failure")),err("record failure"));
+        test.equal(_record(delimiter,limit,line,true,|budget| {
+            if is_some(budget) { return ok(_Suffix(limit+1,delimiter^1,65)); }
+            err("drain failed")
+        }),err("drain failed"));
+        test.expect(is_err(_record(delimiter,limit,line,false,|budget| ok(_Suffix(limit+extra+1,delimiter,13)))),
+            "record outside callback budget");
+        ok(())
+    })
+}
+
+fn test_stream_record_requests() -> result<unit> {
+    trials(|n| {
+        let limit = [0,1,16777216,16777217,n,draw(n,0)%16777216][n%6];
+        let delimiter = [0,10,255,256,n,MAX_INT][draw(n,1)%6];
+        let fits = limit >= 1 && limit <= 16777216;
+        let mut lines = 0;
+        let line = next_line_bounded(limit,|count| {
+            lines += 1;
+            test.equal(count,limit);
+            ok(some("x"))
+        });
+        test.equal(lines,if fits { 1 } else { 0 });
+        test.equal(is_ok(line),fits);
+        let mut records = 0;
+        let part = read_until(delimiter,limit,|stop,count| {
+            records += 1;
+            test.equal(some(stop),to_u8(delimiter));
+            test.equal(count,limit);
+            ok(some(b"x"))
+        });
+        test.equal(records,if fits && delimiter < 256 { 1 } else { 0 });
+        test.equal(is_ok(part),fits && delimiter < 256);
+        test.equal(next_line_bounded(1,|count| ok(none())),ok(none()));
+        test.equal(read_until(255,1,|stop,count| ok(none())),ok(none()));
+        test.equal(next_line_bounded(1,|count| err("closed")),err("closed"));
+        test.equal(read_until(10,1,|stop,count| err("closed")),err("closed"));
+        ok(())
+    })
+}
+
+fn test_stream_prompt_limits() -> result<unit> {
+    trials(|n| {
+        let size = [0,1,65535,65536,65537,n][n%6];
+        let plain_input = prompt_line(|hidden,limit| {
+            test.equal((hidden,limit),(false,65537));
+            ok(size)
+        });
+        let secret = secret_line(|hidden,limit| {
+            test.equal((hidden,limit),(true,65537));
+            ok(size)
+        });
+        if size > 65536 {
+            test.equal(plain_input,err("terminal input exceeds 64 KiB"));
+            test.equal(secret,err("secret exceeds 64 KiB"));
+        } else {
+            test.equal(plain_input,ok(size > 0));
+            test.equal(secret,plain_input);
+        }
+        test.equal(secret_line(|hidden,limit| err("read failed")),err("read failed"));
+        let prefix = if n%2 == 0 { 0 } else { draw(n,0)%32+1 };
+        let suffix = draw(n,1)%32;
+        let mut visits = 0;
+        let cut = _ending(prefix+suffix,|i| {
+            visits += 1;
+            test.equal(i,prefix+suffix-visits);
+            if i < prefix { return 65; }
+            if draw(n,i)%2 == 0 { 10 } else { 13 }
+        });
+        test.equal(cut,prefix);
+        test.equal(visits,if prefix == 0 { suffix } else { suffix+1 });
+        ok(())
+    })
+}
+
+fn test_stream_tail_completion() -> result<unit> {
+    trials(|n| {
+        let count = if n%8 == 1 { MAX_INT } else { n%11 };
+        let size = draw(n,1)%32;
+        let rows = [for i in 0..size { "雪-" + int_text(i) }];
+        let mut calls = 0;
+        let actual = tail_lines(count,|| {
+            let index = calls;
+            calls += 1;
+            if index == size { return ok(none()); }
+            ok(some(rows[index]))
+        })?;
+        test.equal(calls,size+1);
+        let first = if count >= size { 0 } else { size-count };
+        test.equal(actual,rows[first..]);
+        let stop = draw(n,2)%(size+1);
+        let mut reads = 0;
+        let broken = tail_lines(count,|| {
+            reads += 1;
+            if reads == stop+1 { return err("last line failed"); }
+            ok(some("earlier"))
+        });
+        test.equal(broken,err("last line failed"));
+        test.equal(reads,stop+1);
+        ok(())
+    })
+}
