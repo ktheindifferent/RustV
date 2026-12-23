@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// FILE_NOTIFY_INFORMATION is a chain of variable-length UTF-16
+// records. Preserve native UTF-16 including unmatched surrogate units.
+use std bytes as buf;
+
+struct Notice(text kind, list<u16> name, option<list<u16>> previous);
+
+fn _word(bytes data, int at) -> int {
+    byte_at(data, at) | (byte_at(data, at + 1) << 8)
+}
+
+fn _dword(bytes data, int at) -> int {
+    _word(data, at) | (_word(data, at + 2) << 16)
+}
+
+fn _action(int action) -> text {
+    if action == 1 { return "create"; }
+    if action == 2 { return "remove"; }
+    if action == 3 { return "modify"; }
+    if action == 4 || action == 5 { return "rename"; }
+    "other"
+}
+
+// Report a move out immediately. Only the next record from this
+// directory can supply its destination, even in a later completion.
+fn notices(bytes data, mut option<list<u16>> pending)
+        -> result<(list<Notice>, option<list<u16>>)> {
+    let mut events = list<Notice>();
+    let mut at = 0;
+    loop {
+        let remaining = buf.len(data) - at;
+        if remaining < 12 { return err("truncated directory notification"); }
+        let next = _dword(data, at);
+        let action = _dword(data, at + 4);
+        let size = _dword(data, at + 8);
+        if size == 0 || size % 2 != 0 || size > remaining - 12 {
+            return err("invalid directory notification name length");
+        }
+        // Wine may pack adjacent names with no DWORD padding. Each
+        // read here uses bytes, so a code-unit boundary is enough.
+        if next != 0 && (next % 2 != 0 || next < 12 + size || next > remaining) {
+            return err("invalid directory notification offset");
+        }
+        let mut name = list<u16>();
+        let mut i = at + 12;
+        while i < at + 12 + size {
+            let unit = _word(data, i);
+            if unit == 0 { return err("NUL in directory notification"); }
+            push(name, option_unwrap_or(to_u16(unit), 0u16));
+            i += 2;
+        }
+        let previous = if action == 5 { pending } else { none() };
+        pending = if action == 4 { some(name) } else { none() };
+        push(events, Notice(_action(action), name, previous));
+        if next == 0 { return ok((events, pending)); }
+        at += next;
+    }
+}

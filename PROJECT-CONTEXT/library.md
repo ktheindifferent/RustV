@@ -945,12 +945,24 @@ across reads. A move out of scope can lack a destination. Always report
 the first half. `watch_linux.rs` uses the existing rustix bindings, polls
 a shutdown socket with the inotify descriptor and installs a replacement
 only after all its roots register. Mark a lost watch stale so the next
-request with the same roots registers again. Other platforms still use
-`watch_notify.rs`. Run `make check-standard` for the live move, native
+request with the same roots registers again. Run `make check-standard` for the live move, native
 filename, queue overflow and failed registration tests. Use
 `python3 tools/contracts.py stdlib.inotify --stage 2` on any host for
 the event rules. The synthetic source in `tests/contracts/inotify_host.rv`
 can split a rename across reads, inject loss and fail a recursive add.
+
+On Windows, `core/watch_windows.rv` reads the counted UTF-16 names from
+`ReadDirectoryChangesW`. Keep pending rename halves per directory. Some
+implementations pack records on two-byte boundaries. Read the headers
+as bytes and reject any offset that overlaps the name. Run
+`python3 tools/contracts.py stdlib.watch_windows --stage 2` on any host.
+`watch_windows.rs` uses one private completion port per active set and
+one outstanding read per directory handle. Cancel and drain all packets
+on shutdown and partial registration. Each completion returns one
+allocation. Keep the shutdown packet null. Run `python3 tests/file_streams.py`
+on Windows for recursive edits, replacement and file filtering. Use a
+native Windows runner for existing subdirectories. Wine can miss edits
+below them. Other platforms still use `watch_notify.rs`.
 
 ## Tasks
 

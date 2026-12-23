@@ -3,7 +3,10 @@
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[path = "watch_linux.rs"]
 mod backend;
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[cfg(windows)]
+#[path = "watch_windows.rs"]
+mod backend;
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
 #[path = "watch_notify.rs"]
 mod backend;
 

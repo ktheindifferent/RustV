@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std test;
+
+fn expect_edit(fs.Watcher w, path leaf) -> result<unit> {
+    for i in 0..48 {
+        let some(event) = fs.watch_next(w, 5000) else { break; };
+        if event.kind == "rescan" { return err(event.message); }
+        for name in event.paths {
+            if fs.file_name(name) == some(leaf) { return ok(()); }
+        }
+    }
+    err("missing edit to " + fs.display(leaf))
+}
+
+fn main() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let root = fs.join(tmp.path, "edits 🌱");
+    let deep = fs.join(fs.join(root, "one"), "two");
+    fs.create_dirs(deep)?;
+    let w = fs.watcher()?;
+    test.expect(fs.watch_paths(w, [root], [])?, "recursive watch");
+    let name = path("a🌳.txt");
+    let first = fs.join_path(deep, name);
+    test.expect(fs.create_text(first, "start")?, "create");
+    expect_edit(w, name)?;
+
+    // Failure after registering a valid path leaves the old tree live.
+    let valid = fs.join(tmp.path, "new");
+    fs.create_dirs(valid)?;
+    test.expect(is_err(fs.watch_paths(w, [valid, fs.join(tmp.path, "zzz-missing")], [])),
+                "missing root accepted");
+    let next = path("another");
+    fs.replace_text(fs.join_path(deep, next), "still watching")?;
+    expect_edit(w, next)?;
+
+    // Listen to one file only. The containing directory can be noisy.
+    test.expect(fs.watch_paths(w, [], [first])?, "watch file");
+    while fs.watch_change(w, 20) {}
+    fs.replace_text(fs.join(deep, "sibling"), "outside")?;
+    test.expect(!fs.watch_change(w, 100), "unrelated event");
+    fs.remove_file(first)?;
+    expect_edit(w, name)?;
+    test.expect(!fs.watch_paths(w, [], [])?, "clear");
+    print("watched");
+    ok(())
+}

@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std encoding;
+use std bytes;
+
+fn test_windows_notification_names_and_renames() -> result<unit> {
+    let old = hex"000000000400000004000000410000d8";
+    let new = hex"000000000500000002000000ffdf";
+    let (start, pending) = notices(old, none())?;
+    test.equal(list_len(start), 1);
+    test.equal(start[0].kind, "rename");
+    test.equal(start[0].name, [65u16, 0xd800u16]);
+    test.equal(pending, some(start[0].name));
+    let (end, cleared) = notices(new, pending)?;
+    test.equal(end[0].previous, pending);
+    test.equal(end[0].name, [0xdfffu16]);
+    test.equal(cleared, none());
+    let first = hex"10000000040000000200000042000909";
+    let (pair, done) = notices(bytes.concat(first, new), none())?;
+    test.equal(list_len(pair), 2);
+    test.equal(pair[1].previous, some([66u16]));
+    test.equal(done, none());
+    let packed = hex"0e00000004000000020000004200";
+    let (close, empty) = notices(bytes.concat(packed, new), none())?;
+    test.equal(close[1].previous, some([66u16]));
+    test.equal(empty, none());
+    let edit = hex"1000000003000000040000003cd831df";
+    let (both, last) = notices(bytes.concat(edit, new), pending)?;
+    test.equal(both[0].kind, "modify");
+    test.equal(both[0].name, [0xd83cu16, 0xdf31u16]);
+    test.equal(both[1].previous, none());
+    test.equal(last, none());
+    trials(|n| {
+        let k = n % 7;
+        let unit = 1 + draw(n, 1) % 65535;
+        let data = bytes.join([hex"00000000", encoding.uint_le(k, 4)?, hex"02000000",
+                               encoding.uint_le(unit, 2)?], b"");
+        let (events, next) = notices(data, pending)?;
+        let kinds = ["other", "create", "remove", "modify", "rename", "rename", "other"];
+        test.equal(events[0].kind, kinds[k]);
+        test.equal(events[0].name, [option_unwrap_or(to_u16(unit), 0u16)]);
+        test.equal(events[0].previous, if k == 5 { pending } else { none() });
+        test.equal(next, if k == 4 { some(events[0].name) } else { none() });
+        test.expect(is_err(notices(data[..n % 14], none())), "truncated notification");
+        ok(())
+    })
+}
+
+fn test_windows_notification_bounds() -> result<unit> {
+    for data in [hex"000000000100000000000000",
+                 hex"00000000010000000100000000",
+                 hex"0000000001000000020000000000",
+                 hex"0000000001000000feffffff0100",
+                 hex"10000000010000000200000001000000",
+                 hex"08000000010000000200000001000000",
+                 hex"0f000000010000000200000001000000",
+                 hex"fcffffff010000000200000001000000"] {
+        test.expect(is_err(notices(data, none())), "invalid directory notification");
+    }
+    ok(())
+}

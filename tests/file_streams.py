@@ -25,6 +25,11 @@ with tempfile.TemporaryDirectory() as directory:
         assert subprocess.check_output([app], cwd=work, encoding="utf-8", timeout=25) == "streams\n"
         (work / "edits/note").unlink()
 
+    if os.name == "nt" or sys.platform.startswith("linux"):
+        subprocess.run([stages[-1], "build", ROOT / "tests/watch_tree.rv", "-o", app],
+                       check=True, timeout=120)
+        assert subprocess.check_output([app], cwd=work, encoding="utf-8", timeout=25) == "watched\n"
+
     doc = (ROOT / "docs/api/fs.md").read_text(encoding="utf-8")
     example = work / "example.rv"
     for heading in ("Stream a file in the background", "Watch for edits"):

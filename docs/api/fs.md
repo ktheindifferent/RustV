@@ -493,7 +493,7 @@ Create a native change watcher with no paths registered. Failure to initialize t
 
 Replace the watched roots with recursive and shallow lists. A recursive root covers its descendants. To watch two nested directories without monitoring an entire tree, include both in the shallow list. Either order works. The result is true if any paths are watched. Registration failures propagate.
 
-On Linux and Android, a failed replacement leaves the current watches in place. Recursive watches skip symbolic links inside the tree. A move within the tree can report the original path first, then both paths together.
+On Linux, Android and Windows, a failed replacement leaves the current watches in place. A move within the tree can report the original path first, then both paths together. Linux and Android skip symbolic links inside recursive watches. Windows keeps native UTF-16 names and can watch an individual file through its parent directory.
 
 ### `fs.watch_change`
 

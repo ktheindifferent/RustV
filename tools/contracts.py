@@ -44,6 +44,7 @@ COMPANIONS = {
     "stdlib.inotify": ("inotify",),
     "stdlib.platform": ("archive", "glob_walk"),
     "stdlib.playback": ("audio", "wav"),
+    "stdlib.watch_windows": ("watch_windows",),
     "stdlib.windows_arguments": ("windows_arguments",),
     "stdlib.xml_input": ("xml",),
     "stdlib.zip_layout": ("zip_layout",),

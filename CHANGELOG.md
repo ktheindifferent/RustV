@@ -188,7 +188,7 @@
 
 ### Fixed
 
-- [`fs.watch_paths`](docs/api/fs.md#fswatch_paths) now keeps nested shallow watches in either order. Previously, listing a parent first could hide edits inside its child directory. Linux and Android now use RustV to handle inotify events. A failed replacement keeps the previous watches active. Recursive monitoring skips symbolic links below each selected root. Installed SDK checks exercise both orders, streamed JSON and Unicode interpolation.
+- [`fs.watch_paths`](docs/api/fs.md#fswatch_paths) now keeps nested shallow watches in either order. Previously, listing a parent first could hide edits inside its child directory. RustV now processes inotify events on Linux and Android and directory notifications on Windows, including names with unpaired UTF-16 surrogates. A failed replacement on these platforms keeps the previous watches active. Linux and Android skip symbolic links below each selected root. Installed SDK checks exercise both orders, streamed JSON and Unicode interpolation.
 
 - The [language guide](docs/language.md#import-a-module-from-a-dependency) now includes both libraries, the manifest and expected output for same-named modules. The guide tests include the private-field helper and the two-package project.
 
