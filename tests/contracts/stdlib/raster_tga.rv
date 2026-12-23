@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std raster;
+use std test;
+
+fn test_tga_packets() -> result<unit> {
+    // Palette starts at index 4. The first sample is the lower right one.
+    let map = hex"0001010400020018000000000200020008100000ff00ff0004040405";
+    test.equal(image_bytes(raster.decode_as(map,"TGA")?),hex"00ff00ffff0000ffff0000ffff0000ff");
+    let missing = hex"0001010400020018000000000100010008200000ff00ff0003";
+    test.expect(is_err(raster.decode_as(missing,"tga")),"invalid palette offset");
+    let gray = hex"00000b000000000000000000030001001028814080001020";
+    test.equal(image_bytes(raster.decode_as(gray,"tga")?),hex"404040804040408010101020");
+    let direct = hex"00000200000000000000000002000100102100fc1f00";
+    test.equal(image_bytes(raster.decode_as(direct,"tga")?),hex"ff0000ff0000ff00");
+    let split = hex"0000030000000000000000000100050008600103050204";
+    test.equal(image_bytes(raster.decode_as(split,"tga")?),hex"010101ff020202ff030303ff040404ff050505ff");
+    let head = hex"00000a000000000000000000010001001820";
+    test.expect(is_err(raster.decode_as(bytes.concat(head,hex"81010203"),"tga")),"long run");
+    test.expect(is_err(raster.decode_as(bytes.concat(head,hex"000102"),"tga")),"short raw");
+    trials(|n| {
+        let width = 1 + draw(n,0) % 257;
+        let color = draw(n,1) & 0xffffffff;
+        let source = image_from_pixels(width,2,[color;2 * width])?;
+        let data = raster.encode(source,"tga")?;
+        test.equal(data[2],10);
+        test.equal(bytes.len(data),18 + 2 * 5 * ((width + 127) / 128));
+        test.equal(image_bytes(raster.decode_as(data,"tga")?),image_bytes(source));
+        ok(())
+    })
+}

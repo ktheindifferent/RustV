@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// TGA images. A palette can begin at a nonzero index. Pixel order in
+// the file can differ from RGBA storage in both axes and between rows.
+use native;
+
+copy struct _Tga(int w, int h, int kind, int flags, int stride, int depth,
+                 int first, int count, int palette, int start, bool packed);
+
+fn _tga_layout(native.View data) -> result<_Tga> {
+    if native.length(data) < 18 { return err("truncated TGA header"); }
+    let map = native.u8(data, 1);
+    let code = native.u8(data, 2);
+    let kind = code & 7;
+    let first = _read16(data, 3);
+    let count = _read16(data, 5);
+    let entry = native.u8(data, 7);
+    let w = _read16(data, 12);
+    let h = _read16(data, 14);
+    let bits = native.u8(data, 16);
+    let flags = native.u8(data, 17);
+    let alpha = flags & 15;
+    dimensions(w, h)?;
+    if map > 1 || code > 11 || kind < 1 || kind > 3 || (flags >> 6) == 3 {
+        return err("unsupported TGA header");
+    }
+    if map == 1 && (count == 0 || first + count > 65536 ||
+                    (entry != 15 && entry != 16 && entry != 24 && entry != 32)) {
+        return err("invalid TGA palette");
+    }
+    if kind == 1 && (map != 1 || (bits != 8 && bits != 16)) {
+        return err("invalid TGA indices");
+    }
+    let depth = if kind == 1 { entry } else { bits };
+    if kind == 3 {
+        if !((bits == 8 && alpha == 0) || (bits == 16 && alpha == 8)) {
+            return err("invalid TGA grayscale depth");
+        }
+    } else if !(((depth == 15 || depth == 16) && alpha <= 1) ||
+                (depth == 24 && alpha == 0) || (depth == 32 && (alpha == 0 || alpha == 8))) {
+        return err("invalid TGA color depth");
+    }
+    let palette = 18 + native.u8(data, 0);
+    let start = palette + map * count * ((entry + 7) / 8);
+    let stride = (bits + 7) / 8;
+    let pixels = w * h;
+    let minimum = if code > 8 { ((pixels + 127) / 128) * (stride + 1) } else { pixels * stride };
+    if start + minimum > native.length(data) { return err("truncated TGA pixels"); }
+    ok(_Tga(w, h, kind, flags, stride, depth, first, count, palette, start, code > 8))
+}
+
+fn _tga_color(native.View data, mut int at, _Tga t) -> result<int> {
+    if t.kind == 3 {
+        let alpha = if t.stride == 2 { native.u8(data, at + 1) } else { 255 };
+        return ok(native.u8(data, at) * 0x01010100 + alpha);
+    }
+    if t.kind == 1 {
+        let index = if t.stride == 2 { _read16(data, at) } else { native.u8(data, at) };
+        if index < t.first || index >= t.first + t.count { return err("invalid TGA palette index"); }
+        at = t.palette + (index - t.first) * ((t.depth + 7) / 8);
+    }
+    if t.depth <= 16 {
+        let value = _read16(data, at);
+        let red = ((((value >> 10) & 31) * 255) + 15) / 31;
+        let green = ((((value >> 5) & 31) * 255) + 15) / 31;
+        let blue = (((value & 31) * 255) + 15) / 31;
+        let alpha = if (t.flags & 15) == 1 && value < 32768 { 0 } else { 255 };
+        return ok((red << 24) | (green << 16) | (blue << 8) | alpha);
+    }
+    let alpha = if t.depth == 32 { native.u8(data, at + 3) } else { 255 };
+    ok((native.u8(data, at + 2) << 24) | (native.u8(data, at + 1) << 16) |
+       (native.u8(data, at) << 8) | alpha)
+}
+
+fn _tga_row(_Tga t, mut int y) -> int {
+    let step = 1 << (t.flags >> 6);
+    if step > 1 {
+        for pass in 0..step {
+            let rows = (t.h + step - 1 - pass) / step;
+            if y < rows {
+                y = y * step + pass;
+                break;
+            }
+            y -= rows;
+        }
+    }
+    if (t.flags & 32) != 0 { y } else { t.h - 1 - y }
+}
+
+fn _tga_pixels(native.View data, native.Buffer out, _Tga t) -> result<unit> {
+    let mut pos = t.start;
+    let mut n = 0;
+    let total = t.w * t.h;
+    while n < total {
+        let mut run = total - n;
+        let mut repeated = false;
+        if t.packed {
+            if pos >= native.length(data) { return err("missing TGA packet"); }
+            let tag = native.u8(data, pos);
+            pos += 1;
+            run = 1 + (tag & 127);
+            repeated = tag >= 128;
+        }
+        let samples = if repeated { 1 } else { run };
+        if run > total - n || pos + samples * t.stride > native.length(data) {
+            return err("invalid TGA packet length");
+        }
+        let mut color = 0;
+        for i in 0..run {
+            if !repeated || i == 0 {
+                color = _word(_tga_color(data, pos, t)?);
+                pos += t.stride;
+            }
+            let x = if (t.flags & 16) != 0 { t.w - 1 - (n % t.w) } else { n % t.w };
+            let y = _tga_row(t, n / t.w);
+            native.put_u32(out, 4 * (y * t.w + x), color);
+            n += 1;
+        }
+    }
+    ok(())
+}
+
+fn _read_tga(native.View data) -> result<image> {
+    let layout = _tga_layout(data)?;
+    canvas(layout.w, layout.h, |out| { _tga_pixels(data, out, layout) })
+}
+
+// Restrict runs to one row. Stop a literal packet before the first pair
+// so the next packet can use a repeated color.
+fn _tga_run(native.View data, int at, int end) -> int {
+    let pixel = native.u32(data, 4 * at);
+    let mut n = 1;
+    while at + n < end && n < 128 && native.u32(data, 4 * (at + n)) == pixel { n += 1; }
+    n
+}
+
+fn _write_tga(image source) -> result<bytes> {
+    let (w, h) = shape(source)?;
+    let limit = 18 + 5 * w * h;
+    encode_pixels(source, limit, |data, out| {
+        native.fill_u8(out, 0, 18, 0);
+        native.put_u8(out, 2, 10);
+        _little16(out, 12, w);
+        _little16(out, 14, h);
+        native.put_u8(out, 16, 32);
+        native.put_u8(out, 17, 40);
+        let mut pos = 18;
+        for y in 0..h {
+            let end = (y + 1) * w;
+            let mut at = y * w;
+            while at < end {
+                let mut count = _tga_run(data, at, end);
+                let repeat = count > 1;
+                if !repeat {
+                    while at + count < end && count < 128 && _tga_run(data, at + count, end) == 1 {
+                        count += 1;
+                    }
+                }
+                let flag = if repeat { 128 } else { 0 };
+                native.put_u8(out, pos, flag + count - 1);
+                pos += 1;
+                let samples = if repeat { 1 } else { count };
+                for i in 0..samples {
+                    let p = 4 * (at + i);
+                    native.put_u8(out, pos, native.u8(data, p + 2));
+                    native.put_u8(out, pos + 1, native.u8(data, p + 1));
+                    native.put_u8(out, pos + 2, native.u8(data, p));
+                    native.put_u8(out, pos + 3, native.u8(data, p + 3));
+                    pos += 4;
+                }
+                at += count;
+            }
+        }
+        ok(pos)
+    })
+}

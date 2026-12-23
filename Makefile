@@ -349,8 +349,8 @@ build/csv.rs: $(CSV_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(CSV_SOURCES))
 
 RASTER_SOURCES := core/raster.rv core/raster_resize.rv core/raster_format.rv core/raster_qoi.rv \
-	core/raster_png.rv core/raster_png_write.rv core/raster_farbfeld.rv core/inflate.rv \
-	core/deflate.rv
+	core/raster_png.rv core/raster_png_write.rv core/raster_farbfeld.rv core/raster_tga.rv \
+	core/inflate.rv core/deflate.rv
 build/raster.rs: $(RASTER_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(RASTER_SOURCES))
 

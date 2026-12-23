@@ -38,6 +38,7 @@ The following formats also work on native, web and playground targets.
 | Extension | Behavior |
 |---|---|
 | `ff` | Read big-endian 16-bit RGBA. Round samples to the nearest byte. Writing duplicates each byte into both halves of the sample. |
+| `tga` | Use `decode_as` for TGA. Read palette, grayscale and true-color samples. Write 32-bit BGRA with run-length packets and a top-left origin. |
 
 ### `raster.decode`
 
