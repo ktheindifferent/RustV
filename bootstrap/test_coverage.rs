@@ -16,6 +16,7 @@ const HEADER: &str = "TN:RustV\n";
 struct Line {
     probes: Vec<usize>,
     tests: usize,
+    in_trial: bool,
 }
 
 struct Decision {
@@ -191,6 +192,9 @@ impl Coverage {
             for arm in source.decisions.values_mut().flat_map(|d| &mut d.arms) {
                 if reached(arm) {
                     arm.tests += 1;
+                    if self.trials && !arm.in_trial {
+                        arm.in_trial = arm.probes.iter().any(|&id| hits[id] == 2);
+                    }
                 }
             }
             if let Some((test, root)) = trace {
@@ -232,13 +236,23 @@ impl Coverage {
             };
             println!("  {name}  {hits}/{}{label}", lines.len());
             let mut records = String::new();
-            let (mut found, mut hit) = (0usize, 0usize);
+            let (mut found, mut hit, mut sampled) = (0usize, 0usize, 0usize);
             for (block, decision) in entry.decisions.values().enumerate() {
                 let reached = decision.arms.iter().any(|arm| arm.tests > 0);
                 for (arm, outcome) in decision.arms.iter().enumerate() {
                     found += 1;
                     if outcome.tests != 0 {
                         hit += 1;
+                        if outcome.in_trial {
+                            sampled += 1;
+                        } else if self.trials {
+                            println!(
+                                "    {}:{}  example only {}  {block},{arm}",
+                                decision.line,
+                                decision.column,
+                                decision.label(arm)
+                            );
+                        }
                     } else {
                         println!(
                             "    {}:{}  missed {}",
@@ -256,6 +270,11 @@ impl Coverage {
                         writeln!(records, "BRDA:{},{block},{arm},{tests}", decision.line).unwrap();
                     }
                 }
+            }
+            if self.trials {
+                // Distinguish a fully sampled file from an older driver
+                // without trial outcome reporting. Keep LCOV unchanged.
+                println!("    trial outcomes {sampled}/{found}");
             }
             branches += found;
             taken += hit;

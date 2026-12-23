@@ -74,12 +74,18 @@ A direct call alone does not establish that a test ran the function.
 Expand **Compiler coverage by function** to search by name or source file.
 The list shows partial coverage first, then untouched and complete functions.
 A complete function has hits on every measured line and branch outcome in
-this run. Choose **Show missed locations** for the uncovered lines and
+this run. Choose **Show coverage gaps** for the uncovered lines and
 outcomes. For example, `12:5 if false` means the false branch at line 12,
 column 5 was never taken. If column labels are unavailable, the report
-shows the line and zero-based LCOV block and arm instead. The counts cover
-all tests, with a separate count of lines reached during input trials when
-available. Locations belong to the source snapshot in the report.
+shows the line and zero-based LCOV block and arm instead. Locations
+belong to the source snapshot in the report.
+
+For a measured run, choose **Outside trials only** to find functions
+where setup, final checks or fixed examples reached additional lines
+or outcomes. A function can be complete across all tests and still
+appear in this filter. Expand its gaps for both lists. Rebuild all
+three compiler stages for trial outcome counts. Older reports may have
+only the number of lines reached in trials.
 
 Select a suite name to inspect it. **Add to selection** keeps any suites
 you already checked. **Copy command** uses the recorded settings and

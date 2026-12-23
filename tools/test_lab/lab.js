@@ -235,7 +235,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const term = query.value.trim().toLowerCase();
         let count = 0;
         for (const {row, search} of entries) {
-          row.hidden = !search.includes(term) || (status.value !== 'all' && row.dataset.state !== status.value);
+          const matches = status.value === 'outside' ? row.hasAttribute('data-outside')
+            : status.value === 'all' || row.dataset.state === status.value;
+          row.hidden = !search.includes(term) || !matches;
           if (!row.hidden) count++;
         }
         $('#path-count').textContent = count + ' of ' + entries.length;

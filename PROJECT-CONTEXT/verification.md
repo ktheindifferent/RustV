@@ -301,6 +301,15 @@ for unmeasured cases and older reports. Rebuild the three drivers and run
 `python3 tests/test_coverage.py` and `python3 tests/contract_runner.py`
 when changing either output format.
 
+With `RUSTV_CONTRACT_PROBES=1`, the driver also summarizes trial
+outcomes in LCOV block and arm order. Each example-only outcome must
+have a positive LCOV count and a matching source line. Its absence is
+meaningful only with the per-file trial totals. Keep those totals and
+locations optional in saved reports. Run
+`python3 tools/contracts.py compiler --cases 1 --measure-stdlib`
+to compare fixed and generated coverage, then `python3 tests/test_lab.py --browser`
+for both report formats.
+
 The runner snapshots the RustV tests and all RustV files under `core`,
 `compiler` and `stdlib` before discovery. A port can add tests while an
 instrumented SDK is compiling. `standard_functions` in `tools/contract_coverage.py`

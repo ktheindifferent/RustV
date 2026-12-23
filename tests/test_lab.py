@@ -229,6 +229,26 @@ def export(work):
         failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
         assert failed.returncode and b"Invalid compiler coverage" in failed.stderr, failed
         assert page.read_text(encoding="utf-8") == html
+    # Current measured reports identify locations seen only outside trials.
+    sample.update(example_lines=[10], trial_taken=0, example_outcomes=[dict(site, arm=0, label="if true")])
+    coverage.update(trial_lines=1, trial_taken=0)
+    source.write_text(json.dumps(focused), encoding="utf-8")
+    subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
+    html = page.read_text(encoding="utf-8")
+    assert "Input trials reached 1/3 lines and 0/2 outcomes" in html
+    assert "Outside trials only (1)" in html and "data-outside" in html
+    assert "Lines reached only outside input trials</b> 10" in html and "9:17 if true" in html
+    for changes, location in [({"trial_lines": 0}, {}), ({"trial_taken": 1}, {}),
+                              ({}, {"trial_taken": 2}), ({}, {"example_lines": [11]}),
+                              ({}, {"example_lines": []}), ({}, {"example_outcomes": [site]}),
+                              ({}, {"example_outcomes": []}), ({}, {"trial_taken": None})]:
+        invalid = dict(coverage, functions=[dict(sample, **location)], **changes)
+        source.write_text(json.dumps(dict(focused, coverage=invalid)), encoding="utf-8")
+        failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        assert failed.returncode and b"Invalid compiler coverage" in failed.stderr, failed
+        assert page.read_text(encoding="utf-8") == html
+    if "--browser" in sys.argv:
+        (work / "trials.html").write_text(html, encoding="utf-8")
     # A previous report can predate both new inventory counts.
     fixture.pop("coverage")
     fixture.pop("kernels")

@@ -248,10 +248,43 @@ fn main() {
     assert (stats["lines"], stats["hit"], stats["branches"], stats["taken"]) == (3, 2, 4, 1)
     a, b = stats["functions"]
     assert a == dict(name="compiler.first", source="compiler/two  words.rv", start=1,
-                     lines=2, hit=1, trial_lines=0, branches=2, taken=1, uncovered=[3],
+                     lines=2, hit=1, trial_lines=0, example_lines=[2], branches=2, taken=1, uncovered=[3],
                      unobserved=[dict(line=2, block=0, arm=1, column=4, label="if false")])
     assert b["name"] == "compiler.last" and b["trial_lines"] == b["lines"] == b["hit"] == 1
     assert [site["label"] for site in b["unobserved"]] == ["match arm 1", "match arm 2"]
+    assert stats["trial_lines"] == 1 and "trial_taken" not in stats
+    assert b["example_lines"] == [] and "example_outcomes" not in b
+    # The optional trial trailer distinguishes fixed examples from hits
+    # inside a property. Only outcomes already taken in LCOV are eligible.
+    site = "    2:4  example only if true  0,0"
+    counts = "    trial outcomes 0/4"
+
+    def trial_report(*locations):
+        log = f"RustV line coverage\n  {example}  2/3  missed 3\n" + "\n".join(locations) + "\n"
+        outcome_trace = contracts.CoverageTrace()
+        outcome_trace.extend(trace)
+        contracts.read_results(BytesIO(log.encode()), traces=outcome_trace)
+        return contracts.read_coverage(lcov, functions, outcome_trace, rows, True)
+
+    info = trial_report(site, counts)
+    assert info["trial_taken"] == 0
+    item = info["functions"][0]
+    assert item["trial_taken"] == 0 and item["example_outcomes"] == [
+        dict(line=2, column=4, label="if true", block=0, arm=0)]
+    assert not info["functions"][1]["example_outcomes"]
+    sampled = trial_report("    trial outcomes 1/4")
+    assert sampled["trial_taken"] == sampled["functions"][0]["trial_taken"] == 1
+    assert not sampled["functions"][0]["example_outcomes"]
+    for inconsistent in [(counts,), (site,), (site, site, counts), (site, counts, counts),
+                         (site, "    trial outcomes 1/4"), (site, "    trial outcomes 0/5"),
+                         (site.replace("0,0", "0,1"), counts), (site.replace("2:4", "3:4"), counts),
+                         (site.replace(":4", ":0"), counts), (site.replace("if true", "bad"), counts)]:
+        try:
+            trial_report(*inconsistent)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"accepted inconsistent trial outcomes {inconsistent}")
     notes.misses[example.name].pop()
     stale = contracts.read_coverage(lcov, functions, notes, rows, True)
     assert stale["functions"][0]["unobserved"] == [dict(line=2, block=0, arm=1)]

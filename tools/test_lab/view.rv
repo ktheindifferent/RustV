@@ -273,32 +273,50 @@ fn source_summary(Sources src, list<text> direct, list<text> untouched, option<T
         source_group("Shared across targets",src.shared) + "</details>"
 }
 
+fn outcome_locations(text heading, list<Outcome> sites) -> text {
+    if list_len(sites) == 0 { return ""; }
+    let mut arms = list<text>();
+    for site in sites {
+        if let some(label) = site.label {
+            let column = option_unwrap_or(site.column,0);
+            push(arms,f"<code>{site.line}:{column} {escape(label)}</code>");
+        } else {
+            push(arms,f"<code>Line {site.line} · block {site.block}, arm {site.arm}</code>");
+        }
+    }
+    f"<p><b>{heading}</b></p><div class='outcomes'>" + text_join(arms,"") + "</div>"
+}
+
+fn line_locations(text heading, list<int> lines) -> text {
+    if list_len(lines) == 0 { return ""; }
+    let numbers = text_join([for line in lines { int_text(line) }],", ");
+    f"<p><b>{heading}</b> {numbers}</p>"
+}
+
 fn compiler_locations(FunctionCoverage item) -> text {
     let mut summary = f"<code>{escape(item.source)}:{item.start}</code>";
     summary += f"<span>{item.hit}/{item.lines} lines</span>";
     if item.branches > 0 { summary += f"<span>{item.taken}/{item.branches} outcomes</span>"; }
     if let some(count) = item.trial_lines {
         let label = if count == 1 { "line" } else { "lines" };
-        summary += f"<span>{count} {label} in input trials</span>";
-    }
-    let mut detail = "";
-    if list_len(item.uncovered) > 0 {
-        let numbers = text_join([for line in item.uncovered { int_text(line) }],", ");
-        detail += f"<p><b>Missed lines</b> {numbers}</p>";
-    }
-    if list_len(item.unobserved) > 0 {
-        let mut arms = list<text>();
-        for site in item.unobserved {
-            if let some(label) = site.label {
-                let column = option_unwrap_or(site.column,0);
-                push(arms,f"<code>{site.line}:{column} {escape(label)}</code>");
-            } else {
-                push(arms,f"<code>Line {site.line} · block {site.block}, arm {site.arm}</code>");
+        let mut trials = f"{count} {label}";
+        if let some(taken) = item.trial_taken {
+            if item.branches > 0 {
+                let kind = if taken == 1 { "outcome" } else { "outcomes" };
+                trials += f" and {taken} {kind}";
             }
         }
-        detail += "<p><b>Missed outcomes</b></p><div class='outcomes'>" + text_join(arms,"") + "</div>";
+        summary += f"<span>{trials} in input trials</span>";
     }
-    if detail != "" { detail = "<details><summary>Show missed locations</summary>" + detail + "</details>"; }
+    let mut detail = line_locations("Missed lines",item.uncovered) +
+                     outcome_locations("Missed outcomes",item.unobserved);
+    if let some(lines) = item.example_lines {
+        detail += line_locations("Lines reached only outside input trials",lines);
+    }
+    if let some(outcomes) = item.example_outcomes {
+        detail += outcome_locations("Outcomes reached only outside input trials",outcomes);
+    }
+    if detail != "" { detail = "<details><summary>Show coverage gaps</summary>" + detail + "</details>"; }
     "<div class='path-info'><div class='path-counts'>" + summary + "</div>" + detail + "</div>"
 }
 
@@ -308,11 +326,16 @@ fn compiler_summary(Coverage cov) -> text {
     let mut partial = list<text>();
     let mut absent = list<text>();
     let mut complete = list<text>();
+    let mut outside = 0;
     for item in items {
         let state = if item.hit == 0 { "untouched" }
             else if item.hit < item.lines || item.taken < item.branches { "partial" }
             else { "complete" };
-        let row = f"<div class='path-row' data-state='{state}' data-key='{escape(item.name)}'><div class='chips'>" +
+        let extra = option_unwrap_or(item.trial_lines,item.hit) < item.hit ||
+                    option_unwrap_or(item.trial_taken,item.taken) < item.taken;
+        if extra { outside += 1; }
+        let flag = if extra { " data-outside" } else { "" };
+        let row = f"<div class='path-row' data-state='{state}' data-key='{escape(item.name)}'{flag}><div class='chips'>" +
             function_chip(item.name,false) + "</div>" + compiler_locations(item) + "</div>";
         if state == "untouched" { push(absent,row); }
         else if state == "partial" { push(partial,row); }
@@ -321,11 +344,22 @@ fn compiler_summary(Coverage cov) -> text {
     let tone = if list_len(complete) == list_len(items) { "helpers" } else { "incomplete" };
     let summary = f"Compiler coverage by function · {list_len(complete)} complete";
     let gaps = if tone == "helpers" { "" } else { f" · {list_len(partial)} partial · {list_len(absent)} untouched" };
-    f"<details class='gaps by-function {tone}'><summary>{summary}{gaps}</summary>" +
+    let mut sampled = "";
+    if let some(n) = cov.trial_lines {
+        let mut detail = f"{n}/{cov.lines} lines";
+        if let some(taken) = cov.trial_taken { detail += f" and {taken}/{cov.branches} outcomes"; }
+        let note = if outside == 0 { "" } else { " Some hits came only from setup or fixed examples." };
+        sampled = f"<p>Input trials reached {detail}.{note}</p>";
+    }
+    let filter = if is_some(cov.trial_lines) || outside > 0 {
+        f"<option value='outside'>Outside trials only ({outside})</option>"
+    } else { "" };
+    f"<details class='gaps by-function {tone}'><summary>{summary}{gaps}</summary>" + sampled +
         "<p>Line and outcome counts include all tests in this run. Locations use the recorded source version.</p>" +
         "<div class='path-filters'><input id='path-search' type='search' placeholder='Find a function or file' aria-label='Find compiler function or file'>" +
         "<select id='path-status' aria-label='Compiler coverage status'><option value='all'>All functions</option>" +
-        "<option value='partial'>Partial</option><option value='untouched'>Untouched</option><option value='complete'>Complete</option></select>" +
+        "<option value='partial'>Partial</option><option value='untouched'>Untouched</option><option value='complete'>Complete</option>" +
+        filter + "</select>" +
         f"<output id='path-count'>{list_len(items)} of {list_len(items)}</output></div>" +
         "<div class='paths' tabindex='0' role='region' aria-label='Compiler functions'>" +
         text_join(partial,"") + text_join(absent,"") + text_join(complete,"") + "</div></details>"

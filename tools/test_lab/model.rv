@@ -14,9 +14,12 @@ json sparse struct Suite(text name, text source, list<text> cases, list<text> ca
 json sparse struct Outcome(int line, int block, int arm, option<int> column, option<text> label);
 json sparse struct FunctionCoverage(text name, text source, int start, int lines, int hit,
                                     int branches, int taken, list<int> uncovered,
-                                    list<Outcome> unobserved, option<int> trial_lines);
+                                    list<Outcome> unobserved, option<int> trial_lines,
+                                    option<list<int>> example_lines, option<int> trial_taken,
+                                    option<list<Outcome>> example_outcomes);
 json sparse struct Coverage(int lines, int hit, int branches, int taken, list<text> missed,
-                            option<list<FunctionCoverage>> functions);
+                            option<list<FunctionCoverage>> functions, option<int> trial_lines,
+                            option<int> trial_taken);
 json struct Entries(int public, int executed, list<text> missing);
 json sparse struct Sources(int total, int executed, list<text> missing, list<text> unassigned,
                            list<text> shared, option<list<text>> examples_only, option<int> trial_executed);
@@ -136,7 +139,10 @@ fn entry_count(Report report) -> int {
 // Only newer drivers record source locations. If available they must
 // account for the same lines and outcomes as the report totals.
 fn valid_functions(Coverage cov, int count) -> bool {
-    let some(items) = cov.functions else { return true; };
+    let sampled = is_some(cov.trial_lines);
+    let outcomes = is_some(cov.trial_taken);
+    if outcomes && !sampled { return false; }
+    let some(items) = cov.functions else { return !sampled; };
     if list_len(items) != count { return false; }
     let mut names = set<text>();
     let mut missed = set<text>();
@@ -144,6 +150,8 @@ fn valid_functions(Coverage cov, int count) -> bool {
     let mut hits = 0;
     let mut branches = 0;
     let mut taken = 0;
+    let mut trial_lines = 0;
+    let mut trial_taken = 0;
     for item in items {
         if !text.starts_with(item.name,"compiler.") || set_contains(names,item.name) ||
            !text.starts_with(item.source,"compiler/") || !text.ends_with(item.source,".rv") ||
@@ -159,8 +167,27 @@ fn valid_functions(Coverage cov, int count) -> bool {
             if line < item.start || line <= last { return false; }
             last = line;
         }
+        // Older reports have trial line counts without the locations.
+        if is_some(item.example_lines) != sampled || is_some(item.trial_taken) != outcomes ||
+           is_some(item.example_outcomes) != outcomes { return false; }
+        if let some(extra) = item.example_lines {
+            let some(n) = item.trial_lines else { return false; };
+            if list_len(extra) != item.hit - n { return false; }
+            let missing = set_from(item.uncovered);
+            last = 0;
+            for line in extra {
+                if line < item.start || line <= last || set_contains(missing,line) { return false; }
+                last = line;
+            }
+            trial_lines += n;
+        }
+        let additional = option_unwrap_or(item.example_outcomes,[]);
+        if let some(n) = item.trial_taken {
+            if n > item.taken || list_len(additional) != item.taken - n { return false; }
+            trial_taken += n;
+        }
         let mut seen = set<(int,int)>();
-        for outcome in item.unobserved {
+        for outcome in [..item.unobserved,..additional] {
             let key = (outcome.block,outcome.arm);
             if outcome.line < item.start || set_contains(seen,key) ||
                is_some(outcome.label) != is_some(outcome.column) ||
@@ -174,7 +201,8 @@ fn valid_functions(Coverage cov, int count) -> bool {
     }
     if set_len(missed) != list_len(cov.missed) ||
        missed != set_from([for name in cov.missed { "compiler."+name }]) { return false; }
-    lines == cov.lines && hits == cov.hit && branches == cov.branches && taken == cov.taken
+    lines == cov.lines && hits == cov.hit && branches == cov.branches && taken == cov.taken &&
+        trial_lines == option_unwrap_or(cov.trial_lines,0) && trial_taken == option_unwrap_or(cov.trial_taken,0)
 }
 
 fn read_report(path file) -> result<Report> {

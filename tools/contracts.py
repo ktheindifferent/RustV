@@ -243,23 +243,54 @@ def catalog(root=ROOT):
 class CoverageTrace(list):
     """Case rows and optional source labels from the driver's branch summary."""
 
+    LABEL = r"(if true|if false|\? continue|\? propagate|match arm \d+)"
+
     def __init__(self):
         super().__init__()
         self.misses = {}
+        self.outcomes = {}
 
     def locations(self, log):
         # The driver writes LCOV and its summary in the same block and
         # outcome order. Only attach labels for an unambiguous source.
-        current = None
+        current = source = None
         for raw in log:
             row = raw.decode("utf-8", "replace").rstrip("\r\n")
             header = re.fullmatch(r"  (.+)  \d+/\d+(?:  missed .*)?", row)
             if header:
-                name = Path(header[1]).name
+                source = Path(header[1]).resolve()
+                name = source.name
                 current = self.misses[name] = [] if name not in self.misses else None
-            match = re.fullmatch(r"    (\d+):(\d+)  missed (if true|if false|\? continue|\? propagate|match arm \d+)", row)
+            if source and (row.startswith("    trial outcomes") or re.match(r"    \d+:\d+  example only ", row)):
+                self.outcomes.setdefault(source, []).append(row)
+            match = re.fullmatch(r"    (\d+):(\d+)  missed " + self.LABEL, row)
             if match and current is not None:
                 current.append((int(match[1]), int(match[2]), match[3]))
+
+    def trial_outcomes(self, path, decisions):
+        """Return example-only sites, or None for a driver without trial totals."""
+        if not self.outcomes:
+            return None
+        rows = self.outcomes.get(path, [])
+        if not rows and not decisions:
+            return {}
+        summary = rows and re.fullmatch(r"    trial outcomes (\d+)/(\d+)", rows[-1])
+        if not summary:
+            raise ValueError(f"Missing trial outcomes in {path.name}")
+        examples = {}
+        for row in rows[:-1]:
+            match = re.fullmatch(r"    (\d+):(\d+)  example only " + self.LABEL + r"  (\d+),(\d+)", row)
+            if not match:
+                raise ValueError(f"Invalid trial outcome in {path.name}")
+            line, column, block, arm = map(int, (match[1], match[2], match[4], match[5]))
+            key = block, arm
+            if not column or key in examples or decisions.get(key) != (line, True):
+                raise ValueError(f"Inconsistent trial outcome at {path.name}:{line}")
+            examples[key] = dict(line=line, column=column, label=match[3], block=block, arm=arm)
+        taken = sum(hit for _, hit in decisions.values())
+        if (int(summary[1]), int(summary[2])) != (taken - len(examples), len(decisions)):
+            raise ValueError(f"Trial outcomes disagree with LCOV in {path.name}")
+        return examples
 
 
 def compiler_coverage(functions, owners, sampled, traces, contents):
@@ -270,7 +301,9 @@ def compiler_coverage(functions, owners, sampled, traces, contents):
         rows[key] = dict(name=key, source="compiler/" + path.name, start=start, lines=0, hit=0,
                          branches=0, taken=0, uncovered=[], unobserved=[])
         if sampled is not None:
-            rows[key]["trial_lines"] = 0
+            rows[key].update(trial_lines=0, example_lines=[])
+            if getattr(traces, "outcomes", None):
+                rows[key].update(trial_taken=0, example_outcomes=[])
     for path, (line_counts, decisions) in contents.items():
         def owner(number):
             key = owners[path].get(number)
@@ -283,16 +316,25 @@ def compiler_coverage(functions, owners, sampled, traces, contents):
             item["lines"] += 1
             if count:
                 item["hit"] += 1
-                if sampled is not None and (path, line) in sampled:
-                    item["trial_lines"] += 1
+                if sampled is not None:
+                    if (path, line) in sampled:
+                        item["trial_lines"] += 1
+                    else:
+                        item["example_lines"].append(line)
             else:
                 item["uncovered"].append(line)
         missing = []
+        examples = traces.trial_outcomes(path, decisions) if getattr(traces, "outcomes", None) else None
         for (block, arm), (line, taken) in decisions.items():
             item = owner(line)
             item["branches"] += 1
             if taken:
                 item["taken"] += 1
+                if sampled is not None and examples is not None:
+                    if (block, arm) in examples:
+                        item["example_outcomes"].append(examples[block, arm])
+                    else:
+                        item["trial_taken"] += 1
             else:
                 site = dict(line=line, block=block, arm=arm)
                 item["unobserved"].append(site)
@@ -407,7 +449,11 @@ def read_coverage(report, functions, traces, results, compiler):
               if not any(start <= n < end for n in files.get(path, ()))]
     coverage = dict(lines=lines, hit=hits, branches=branches, taken=taken, missed=sorted(missed))
     if compiler:
-        coverage["functions"] = compiler_coverage(functions, owners, trial_lines, traces, contents)
+        rows = coverage["functions"] = compiler_coverage(functions, owners, trial_lines, traces, contents)
+        if trial_lines is not None:
+            coverage["trial_lines"] = sum(row["trial_lines"] for row in rows)
+            if getattr(traces, "outcomes", None):
+                coverage["trial_taken"] = sum(row["trial_taken"] for row in rows)
     return coverage
 
 
@@ -768,6 +814,9 @@ def execute(report, args, measurement, root=ROOT):
                 for case in s.get("properties", ()):
                     row = s["results"].get(case)
                     if row and row["passed"] and not row.get("inputs"):
+                    if "trial_taken" in coverage:
+                        print("During input trials {trial_lines}/{lines} lines, "
+                              "{trial_taken}/{branches} outcomes".format(**coverage))
                         row.update(passed=False, trial=None, detail=f"No input trials for {case}")
                         s["passed"] = False
                 success &= s["passed"]

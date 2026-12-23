@@ -70,6 +70,17 @@ async function test(browser) {
     await page.keyboard.press("Escape");
     await page.setViewportSize({width: 1280, height: 800});
 
+    await page.goto(pathToFileURL("trials.html").href);
+    await page.click(".by-function > summary");
+    await page.selectOption("#path-status", "outside");
+    assert.equal(await page.textContent("#path-count"), "1 of 1");
+    await page.click(".path-row .lookup");
+    await page.click("#function-suites .path-info summary");
+    assert.deepEqual(await page.locator("#function-suites .outcomes code").allTextContents(),
+                     ["9:17 if false", "9:17 if true"]);
+    assert.match(await page.textContent("#function-suites .path-info"), /Lines reached only outside input trials 10/);
+    await page.keyboard.press("Escape");
+
     // The live runner has since renamed the suite. An old report may
     // still show its hits, but cannot select it or launch an empty plan.
     await page.goto(fs.readFileSync(0, "utf8"));
