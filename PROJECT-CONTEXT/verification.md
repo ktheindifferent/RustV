@@ -799,6 +799,13 @@ slots inside the arity and decimal tokens beginning with zero. Uniform
 64-bit draws alone missed three outcomes in `operator_end`,
 `projected_type` and `float_candidate` for this seed.
 
+Run `python3 tools/contracts.py compiler.floats --stage 1 --replay 14107186579627998266`.
+The byte reader in `compiler/floats.rv` must agree with `is_float` in
+`bootstrap/literals.rs` even on a malformed token supplied directly.
+A failed `f32` or `f64` suffix test used to hide a later marker. Replay
+`0` to check all 65,536 suffix byte pairs and the two-byte read limit.
+This tests the helper separately from tokenization.
+
 The graph contracts in `tests/contracts/compiler/graphs.rv` compare
 invalidation and cycle detection against a transitive closure on small
 random graphs. A missing declaration ID invalidates the current snapshot.

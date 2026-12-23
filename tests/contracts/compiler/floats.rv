@@ -65,3 +65,29 @@ fn test_compiler_float_reader_extent() -> result<unit> {
         ok(())
     })
 }
+
+// A malformed suffix can hide a marker at either of its last two
+// positions. The seed compiler checks the whole token for markers.
+fn test_compiler_float_suffix_lookahead() -> result<unit> {
+    trials(|n| {
+        let a = (n>>8)&255;
+        let b = n&255;
+        let typical = [(a,b),(a,46),(46,b),(a,69),(69,b),(a,101),(101,b),
+                       (51,50),(54,52),(51,52),(54,50)];
+        // Edge input zero tries every possible pair, including non-UTF-8.
+        let count = if n == 0 { 65536 } else { list_len(typical) };
+        for pair in 0..count {
+            let (left,right) = if n == 0 { (pair>>8,pair&255) } else { typical[pair] };
+            let tail = option_ok_or(bytes.from_octets([102,left,right]),"float tail")?;
+            let data = bytes.concat(b"7",tail);
+            let found = bytes.contains(data,46) || bytes.contains(data,69) || bytes.contains(data,101)
+                        || tail == b"f32" || tail == b"f64";
+            test.equal(float_candidate(4,|i| data[i]),found);
+            let base = bytes.concat(b"0x",tail);
+            test.equal(float_candidate(5,|i| base[i]),false);
+            // Neither lookahead byte may influence a shorter slice.
+            test.equal(float_candidate(2,|i| data[..2][i]),false);
+        }
+        ok(())
+    })
+}

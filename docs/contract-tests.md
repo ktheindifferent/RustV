@@ -1123,7 +1123,10 @@ python3 tests/compiler_fuzz.py --floats --native --seed 0 --cases 10000
 ```
 
 The [RustV tests](../tests/contracts/compiler/floats.rv) check that
-the numeric reader stays within the supplied bytes. They also compare
+the numeric reader stays within the supplied bytes. Replay
+`python3 tools/contracts.py compiler.floats --replay 14107186579627998266`
+to check a decimal point after an incomplete suffix. Replay `0` to
+try every possible pair of bytes following `f`. The tests also compare
 emitted literals with exact multiples of one eighth. The
 [table checks](../tests/contracts/compiler/tables.rv) compare signed
 and unsigned bounds with bit masks, test the final representable
