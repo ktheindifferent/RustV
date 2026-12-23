@@ -56,7 +56,9 @@ fn definition_ranges(words: &[&str]) -> Vec<(usize, usize)> {
                         }
                         end += 1;
                     }
-                    if end >= name + 2 && words.get(end) == Some(&if block { "}" } else { ";" }) {
+                    if end >= name + 2 && (!block || nesting == 1)
+                        && words.get(end) == Some(&if block { "}" } else { ";" })
+                    {
                         ranges.push((name, end));
                         pos = end;
                     }

@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_body_snapshots() -> result<unit> {
+    trials(|n| {
+        let pad = [";";n%17];
+        let depth = 1+draw(n,1)%9;
+        let first = list_len(pad);
+        let head = [..pad,"{","value","}",";"];
+        let second = list_len(head);
+        let word = if n%2 == 0 { "embed_text" } else { "embed_bytes" };
+        let words = [..head,..["{";depth],word,..["}";depth],";"];
+        let end = list_len(words)-2;
+        let bodies = function_bodies(words,[first,second]);
+        test.equal(list_len(bodies),2);
+        test.equal((bodies[0].opening,bodies[0].closing,bodies[0].external_input),
+                   (first,first+2,false));
+        test.equal((bodies[1].opening,bodies[1].closing,bodies[1].external_input),
+                   (second,end,true));
+        // A partial result would let a later edit skip an unknown body.
+        for stop in [second,second+depth,end] {
+            test.equal(list_len(function_bodies(words[..stop],[first,second])),0);
+        }
+        for stale in [first+1,second-1,end,list_len(words),MAX_INT] {
+            test.equal(list_len(function_bodies(words,[first,stale])),0);
+        }
+        test.equal(list_len(function_bodies([], [MAX_INT])),0);
+        ok(())
+    })
+}
+
+fn test_compiler_dependency_ranges() -> result<unit> {
+    trials(|n| {
+        let name = "Item"+int_text(n);
+        let first = n%9;
+        let prefix = [";";first];
+        let levels = 1+draw(n,0)%7;
+        for keyword in ["impl","trait"] {
+            let header = [..prefix,keyword,name,"<","T",">"];
+            let block = [..header,..["{";levels],"type","Local","=","T",";",..["}";levels]];
+            let size = list_len(block);
+            let all = [..block,"pub","type","Alias","=",name,";"];
+            test.equal(definition_ranges(all),[(first+1,size-1),(size+2,size+5)]);
+            for incomplete in [header,[..header,"}"],block[..size-1]] {
+                test.equal(definition_ranges(incomplete),list<(int,int)>());
+            }
+            let later = [..header,"}","type",name,"=","int",";"];
+            let after = list_len(header);
+            test.equal(definition_ranges(later),[(after+2,after+5)]);
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_shared_layout_edges() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%11;
+        let seed = LayoutRule(0,1,[]);
+        let mut rules = [seed,seed];
+        for i in 1..count {
+            // Two active rules may put the same target on the work
+            // stack. A repeated condition must be counted twice.
+            push(rules,LayoutRule(0,i+1,[i-1]));
+            push(rules,LayoutRule(0,i+1,[i-1,i-1]));
+        }
+        push(rules,LayoutRule(0,count+1,[MAX_INT]));
+        let first = solve_layout(1,count+1,rules);
+        test.equal(first.active,[..[true;count],false]);
+        test.equal(first.cycle,[]);
+        list_reverse(rules);
+        let reverse = solve_layout(1,count+1,rules);
+        test.equal(reverse.active,first.active);
+        test.equal(reverse.cycle,[]);
+        ok(())
+    })
+}
+
+fn test_compiler_spelling_transpositions() -> result<unit> {
+    trials(|n| {
+        let prefix = [for i in 0..n%18 { 10+draw(n,i)%16 }];
+        let suffix = [for i in 0..draw(n,22)%17 { 30+draw(n,24+i)%16 }];
+        let a = [..prefix,0,1,2,..suffix];
+        let b = [..prefix,3,2,1,..suffix];
+        let c = [..prefix,3,4,5,..suffix];
+        let size = list_len(a);
+        for limit in [0,1,2,3,MAX_INT] {
+            let stop = if limit < 2 { limit+1 } else { 3 };
+            let two = if limit == 0 { 1 } else { 2 };
+            test.equal(spelling_distance(size,size,limit,|i,j| a[i] == b[j]),two);
+            test.equal(spelling_distance(size,size,limit,|i,j| b[i] == a[j]),two);
+            test.equal(spelling_distance(size,size,limit,|i,j| a[i] == c[j]),stop);
+            test.equal(spelling_distance(size,size,limit,|i,j| a[i] == a[j]),0);
+            test.equal(spelling_distance(MAX_INT,0,limit,|i,j| false),stop);
+        }
+        ok(())
+    })
+}

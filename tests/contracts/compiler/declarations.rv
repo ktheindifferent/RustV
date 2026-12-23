@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_field_positions() -> result<unit> {
+    trials(|n| {
+        let name = "Entry"+int_text(n);
+        let depth = 1+n%6;
+        let mut tokens = ["struct",name,"<","T",">","(","fn","("];
+        for _ in 0..depth { list_extend(tokens,["list","<"]); }
+        list_extend(tokens,["T",..[">";depth],",","int",")","-",">","result","<","T",",","text",">"]);
+        let callback = list_len(tokens);
+        list_extend(tokens,["read",",","(","T",",","int",")"]);
+        let pair = list_len(tokens);
+        list_extend(tokens,["pair",")",";"]);
+        test.equal(record_layout(tokens),some([callback,pair]));
+        test.equal(record_layout([..tokens[..pair+1],",",")",";"]),some([callback,pair]));
+        for stop in [0,4,5,6,7,callback,callback+1,pair,pair+1,pair+2] {
+            test.expect(is_none(record_layout(tokens[..stop])),"partial record");
+        }
+        let mut other = tokens;
+        for (index,word) in [(0,"enum"),(5,"{"),(6,">"),(pair+2,"}")] {
+            other[index] = word;
+            test.expect(is_none(record_layout(other)),"invalid record delimiter");
+            other[index] = tokens[index];
+        }
+        let broken = ["struct",name,"(","list","<","T","item",";"];
+        test.expect(is_none(record_layout(broken)),"unclosed field type");
+        test.equal(record_layout(["struct",name,"(",")",";"]),some(list<int>()));
+        ok(())
+    })
+}
+
+fn test_compiler_generated_units() -> result<unit> {
+    trials(|n| {
+        let name = "Box"+int_text(n);
+        let field = "p_v"+int_text(draw(n,0));
+        let item = field+": T";
+        let ty = "rv_"+name;
+        let signature = ty+"<T>";
+        let public_fields = "pub struct "+signature+" { pub "+item+" }\n ";
+        for sync in [true,false] {
+            for restricted in [true,false] {
+                let visibility = if restricted { "pub(crate) " } else { "pub " };
+                let method = if sync { "fn " } else { "async fn " };
+                let code = render_record(name,"",sync,restricted,"<T>","<T>",["pub "+item],[item],[field]);
+                let function = method+signature+"("+item+") -> "+signature+" { "+ty+" { "+field+" } }\n";
+                test.equal(code,public_fields+visibility+function);
+                let exported = if restricted { list<text>() } else { [ty] };
+                let bound = if restricted { [ty] } else { list<text>() };
+                let file = "source_"+int_text(n);
+                let root = "mod "+file+" { use super::*;\n"+code+"\n}\n";
+                test.equal(source_unit(n,code,exported,bound),
+                           root+visibility+"use self::"+file+"::{"+ty+"};\n");
+                test.equal(source_unit(n,code,[],[]),root);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_nested_declarations() -> result<unit> {
+    trials(|n| {
+        let base = n%10;
+        let prefix = [";";base];
+        let args = ["<","fn","(","T",")","-",">","array","<","T",",",
+                    "(", "1","<","<","3",")",">",">"];
+        let owner = "Item"+int_text(n);
+        let decl = [..prefix,"pkg",".","Trait",..args,"for",owner,"{"];
+        let end = list_len(decl);
+        test.equal(after_arguments(decl,base+3,end),end-3);
+        test.equal(implementation_owner(decl,base,end),end-2);
+        test.equal(implementation_owner(decl,base,end-2),base);
+        test.equal(after_arguments([..prefix,"<",")",">","{"],base,base+4),base+3);
+        let cut = base+4+draw(n,1)%(list_len(args)-1);
+        test.equal(after_arguments(decl,base+3,cut),cut);
+
+        let depth = 1+draw(n,2)%9;
+        let head = [..prefix,"{","Empty",",",owner,"{","field",":"];
+        let nested = [..head,..["(";depth],"int",",","text",..[")";depth]];
+        let close = list_len(nested);
+        let all = [..nested,"}",",","Last","}"];
+        let variants = variant_spans(all,base);
+        test.equal([for v in variants { (v.name,v.close) }],
+                   [(base+1,base+1),(base+3,close),(close+2,close+2)]);
+        for size in [list_len(head),close-1,close,close+1] {
+            let partial = variant_spans(all[..size],base);
+            test.equal(list_len(partial),2);
+            let expected = if size <= close { size } else { close };
+            test.equal((partial[1].name,partial[1].close),(base+3,expected));
+        }
+        for (open,last) in [(base,base),(base+1,base),(MAX_INT,MAX_INT)] {
+            test.equal(parameter_spans(open,last,|i| 44,|i| i),list<(int,int,int)>());
+        }
+        ok(())
+    })
+}

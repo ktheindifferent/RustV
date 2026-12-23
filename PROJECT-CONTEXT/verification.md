@@ -425,6 +425,14 @@ token positions across shifted prefixes and truncated lists. In
 the 32-bit limit in `decimal_length`. A shift in parentheses inside the
 dimension must not close the array type.
 
+Run `python3 tools/contracts.py compiler.snapshots compiler.declarations compiler.headers compiler.graphs --seed 6914378 --cases 1024`,
+`python3 tests/edit_sessions.py` and `python3 tests/incremental.py`.
+Return no body spans when an opening brace is stale. An unmatched closing
+brace cannot finish a block declaration in `compiler/dependencies.rv`.
+Keep `bootstrap/frontend.rs` and `bootstrap/dependencies.rs` aligned.
+The spelling matcher supports at most two edits and reports three for
+larger distances at that threshold.
+
 Run `python3 tools/contracts.py compiler.dispatch compiler.calls compiler.callbacks compiler.parameters compiler.types --seed 524122 --cases 1024`
 plus `python3 tests/method_checks.py`, `python3 tests/invocations.py` and
 `python3 tests/capabilities.py`. Match the saved receiver in

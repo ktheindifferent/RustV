@@ -242,6 +242,7 @@
 
 - The playground checks its 128 KiB output limit before copying each part of a regex replacement, including the unchanged suffix.
 
+- [Incremental checks](tests/contracts/compiler/snapshots.rv) discard incomplete body ranges and ignore stray closing braces in trait and implementation headers. [Declaration tests](tests/contracts/compiler/declarations.rv) check nested fields, incomplete variants and module visibility.
 - [Method rendering](tests/contracts/compiler/dispatch.rv) keeps a saved receiver in scope even with no argument setup. The compiler skips widening for unknown integer widths and rejects missing target columns.
 - [Expression rendering](tests/contracts/compiler/expressions.rv) now checks that every operation reads earlier operands exactly once and contributes to the final result. Literal tests check separator placement and overflow across bases 2, 8, 10 and 16.
 - [Argument planning](tests/contracts/compiler/parameters.rv) rejects invalid or duplicate positions and checks missing arguments without allocating for an unverified parameter count. Closure rendering ignores stale hints when the number of inputs changes.

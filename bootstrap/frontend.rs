@@ -109,6 +109,9 @@ use super::scanner::function_bodies;
 fn function_bodies(words: &mut Vec<String>, openings: Vec<usize>) -> Vec<Body> {
     let mut result = vec![];
     for open in openings {
+        if words.get(open).map(String::as_str) != Some("{") {
+            return vec![];
+        }
         let mut depth = 1;
         let mut external = false;
         let mut close = open + 1;
