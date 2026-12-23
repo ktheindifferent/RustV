@@ -263,6 +263,14 @@ flush per generated edit. Check `storage.persistent()` again after a write
 inside each trial so a session-only run measures all eight entry points.
 Check real files with `python3 tests/storage.py`.
 
+Run `python3 tools/contracts.py stdlib.json_limits stdlib.json --stage 2 --cases 1536 --seed 18446744073709551615 --measure-stdlib`.
+Use both locals and freshly parsed arguments in the JSON limit tests.
+`compiler/reads.rv` can replace reads on locals with borrowed access, so
+those calls alone can miss the owned RustV entry. Check 127 open containers,
+the next rejected level and a split between surrogate escapes. List extra
+module suites explicitly in `EXTRA_MODULE_SUITES` in `tools/contracts.py`
+so utilities imported for test inputs do not inflate direct-call coverage.
+
 Run `python3 tools/contracts.py stdlib.datagrid stdlib.json --stage 2 --cases 2048 --seed 18446744073709551615`
 for virtual rows and table events. Keep row counts independent of
 allocation. A one-row view may end at the maximum coordinate. Only its

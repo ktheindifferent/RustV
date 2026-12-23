@@ -29,6 +29,9 @@ MAX_INT = (1 << 64) - 1
 NON_CODE = contract_coverage.NON_CODE
 CASE = re.compile(r"^fn (test_\w+)\(\)", re.M)
 DECLARATION = re.compile(r"^(?:pub )?fn (\w+)\b", re.M)
+# Extra suites name their target explicitly. Incidental imports, including
+# utilities used to construct test inputs, do not count toward that target.
+EXTRA_MODULE_SUITES = {"stdlib.json_limits": "json", "stdlib.storage_session": "storage"}
 # On-disk saves and temporary preview sessions exercise the same public
 # module in separate programs. Preview settings are process-wide.
 STORAGE_SUITES = {"stdlib.storage", "stdlib.storage_session"}
@@ -226,7 +229,7 @@ def catalog(root=ROOT):
                 pattern = rf"\b{alias or 'lantern'}\.(\w+)\s*(?:::<|\()"
                 calls.update(lantern[fn] for fn in re.findall(pattern, source) if fn in lantern)
         elif area == "stdlib":
-            mod = "storage" if name in STORAGE_SUITES else path.stem
+            mod = EXTRA_MODULE_SUITES.get(name, path.stem)
             for module, alias in re.findall(r"\buse std (\w+)(?: as (\w+))?;", source):
                 if module == mod:
                     pattern = rf"\b{alias or mod}\.(\w+)\s*(?:::<|\()"

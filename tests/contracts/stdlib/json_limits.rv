@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std encoding;
+use std json;
+use std math;
+use std text;
+use std test;
+
+// Printable ASCII makes every prefix of the escape sequence a legal
+// place to split a chunk, even inside a four-digit code unit.
+fn json_escape_unit(int unit) -> text {
+    let mut out = "\\u";
+    for shift in [12, 8, 4, 0] {
+        text_push_codepoint(out, text_byte_at("0123456789aBcDeF", (unit >> shift) & 15));
+    }
+    out
+}
+
+fn test_json_surrogate_chunks() -> result<unit> {
+    trials(|n| {
+        let pair = n & 0xfffff;
+        let high = json_escape_unit(0xd800 + (pair >> 10));
+        let low = json_escape_unit(0xdc00 + (pair & 1023));
+        let some(scalar) = text.from_codepoint(0x10000 + pair) else { return err("supplementary scalar"); };
+        let escaped = "\"" + high + low + "\"";
+        let literal = "\"" + scalar + "\"";
+        let value = json.parse(escaped)?;
+        test.equal(json.text(value), some(scalar));
+        test.equal(json.encode(value), literal);
+        test.equal(text.byte_len(json.encode(value)), 6);
+        test.equal(json.parse_bytes(encoding.bytes(literal))?, value);
+        let cut = 1 + n % 13;
+        let chunk = json.feed(json.buffer(), encoding.bytes(escaped[..cut]))?;
+        test.equal((json.offset(chunk), json.buffered(chunk)), (0, cut));
+        test.expect(is_none(json.next(chunk)?), "partial surrogate pair");
+        test.expect(is_err(json.next(json.finish(chunk))), "unfinished quoted string");
+        let ready = json.feed(chunk, encoding.bytes(escaped[cut..] + " null"))?;
+        let some((first, rest)) = json.next(ready)? else { return err("missing pair"); };
+        test.equal((first, json.offset(rest), json.buffered(rest)), (value, 14, 5));
+        let some((last, end)) = json.next(rest)? else { return err("missing null"); };
+        test.expect(json.is_null(last), "extra record");
+        test.equal((json.offset(end), json.buffered(end)), (19, 0));
+        test.equal((json.offset(chunk), json.buffered(chunk)), (0, cut));
+        for bad in [low, high, low + high, high + high, high + "\\uE000", high + "x", low + low] {
+            let raw = "\"" + bad + "\"";
+            test.expect(is_err(json.parse(raw)), "invalid pair " + bad);
+            test.expect(is_err(json.next(json.stream(raw))), "stream accepted " + bad);
+        }
+        ok(())
+    })
+}
+
+fn test_json_mixed_depth_edits() -> result<unit> {
+    trials(|n| {
+        // The parser permits 127 open containers. Count the innermost
+        // array separately, and use both wrapper types on the same path.
+        let wrappers = if n % 8 == 0 { 126 } else { n % 32 };
+        let mut prefix = "";
+        let mut suffix = "";
+        let mut path = "";
+        for i in 0..wrappers {
+            if (i + n % 2) % 2 == 0 {
+                prefix += "[null,";
+                suffix = ",false]" + suffix;
+                path += "/1";
+            } else {
+                prefix += "{\"a/b~\":";
+                suffix = ",\"z\":true}" + suffix;
+                path += "/a~1b~0";
+            }
+        }
+        let number = int_text(n);
+        let body = "[false," + number + ",true]";
+        let raw = prefix + body + suffix;
+        let tree = json.parse(raw)?;
+        test.equal(json.encode(tree), raw);
+        let some(items) = json.pointer(tree, path) else { return err("missing nested array"); };
+        let item = json.parse(number)?;
+        test.equal(json.at(items, 1), some(item));
+        test.equal(json.pointer(tree, path + "/1"), some(item));
+        let changed = json.replace_at(tree, path + "/1", json.parse("null")?)?;
+        let shorter = json.remove_at(tree, path + "/1")?;
+        test.equal(json.encode(changed), prefix + "[false,null,true]" + suffix);
+        test.equal(json.encode(shorter), prefix + "[false,true]" + suffix);
+        test.equal(json.pointer(shorter, path + "/2"), none());
+        for index in [3, 4 + n % 1024, MAX_INT] {
+            let key = path + "/" + int_text(index);
+            test.equal(json.at(items, index), none());
+            test.equal(json.pointer(tree, key), none());
+            test.expect(is_err(json.remove_at(tree, key)), "remove beyond end");
+            test.expect(is_err(json.replace_at(tree, key, item)), "replace beyond end");
+        }
+        test.equal(json.encode(tree), raw);
+        if wrappers == 126 {
+            let deep = "[" + raw + "]";
+            test.expect(is_err(json.parse_bytes(encoding.bytes(deep))), "128 nested containers");
+            test.expect(is_err(json.next(json.stream(deep))), "stream depth");
+        }
+        ok(())
+    })
+}
+
+fn test_json_numeric_extremes() -> result<unit> {
+    trials(|n| {
+        let digits = int_text(n);
+        let node = json.parse(digits)?;
+        test.equal(json.int(node), some(n));
+        test.equal(json.is_i64(node), n < 0x8000000000000000);
+        test.equal(json.encode(node), digits);
+        test.equal(json.real(node), some(math.real(n)));
+        let negative = json.parse("-" + digits)?;
+        test.equal(json.int(negative), none());
+        test.equal(json.is_i64(negative), n != 0 && n <= 0x8000000000000000);
+        let some(value) = json.real(negative) else { return err("negative number lost"); };
+        test.equal(math.bits64(value), math.bits64(math.real(n)) | 0x8000000000000000);
+
+        // Extra significant places beyond the integer range switch to a
+        // real. A zero significand stays zero even at the exponent limit.
+        let tail = int_text(n % 100000);
+        let huge = "2" + text.repeat("0", 19 - text.byte_len(tail)) + tail;
+        let large = json.parse(huge)?;
+        test.equal(json.int(large), none());
+        test.equal(json.is_i64(large), false);
+        let some(real) = json.real(large) else { return err("wide decimal lost"); };
+        test.expect(real >= 2e19f64 && real <= 2.00000000000002e19f64, "wide decimal range");
+        let exponent = int_text(309 + n % 10000);
+        for e in [exponent, "2147483647", "2147483648", digits + "9999"] {
+            let power = "E+" + e;
+            test.expect(is_err(json.parse("1" + power)), "positive exponent overflow");
+            test.expect(is_err(json.parse("-1" + power)), "negative magnitude overflow");
+            test.equal(json.encode(json.parse("-0" + power)?), "-0.0");
+            test.equal(json.encode(json.parse("0" + power)?), "0.0");
+        }
+        let down = "e-" + int_text(325 + n % 10000);
+        test.equal(json.encode(json.parse("-1" + down)?), "-0.0");
+        test.equal(json.encode(json.parse("1" + down)?), "0.0");
+        // Move the decimal point without changing a power of two.
+        let power = 1 << (n % 32);
+        let shift = n % 8;
+        let scaled = int_text(power) + text.repeat("0", shift) + ".0e-" + int_text(shift);
+        test.equal(json.real(json.parse(scaled)?), some(math.real(power)));
+        let unsigned = json.parse("18446744073709551616")?;
+        test.equal(json.int(unsigned), none());
+        test.equal(json.real(unsigned), some(18446744073709551616.0f64));
+        ok(())
+    })
+}
+
+fn test_json_recursive_field_bounds() -> result<unit> {
+    trials(|n| {
+        let number = int_text(n);
+        let delimiters = ["-", "_", "/", " ", "λ", ".", ":"];
+        let sep = delimiters[n % list_len(delimiters)];
+        let label = "DEBUG" + sep + number;
+        let child = "{\"" + label + "\":true,\"internalValue\":false,\"preDEBUG\":" + number + "}";
+        let raw = "{\"a\":[" + child + ",null],\"b\":" + child + "}";
+        let tree = json.parse(raw)?;
+        let clean = json.redact_keys(tree, ["ternal"], ["debug"]);
+        let kept = "{\"preDEBUG\":" + number + "}";
+        test.equal(json.encode(clean), "{\"a\":[" + kept + ",null],\"b\":" + kept + "}");
+        let segment = json.pointer_text(["a", "0", label]);
+        test.equal(json.pointer(clean, segment), none());
+        test.equal(json.pointer(tree, segment), some(json.parse("true")?));
+        test.equal(json.redact_keys(clean, ["ternal"], ["debug"]), clean);
+        test.equal(json.redact_keys(tree, [], []), tree);
+        let key = sample_text(draw(n, 31)) + "/~" + number;
+        let quoted = json.encode(json.value(key)?);
+        let copy = json.with_field(json.parse("{}")?, key, clean)?;
+        test.equal(json.pointer(copy, json.pointer_text([key])), some(clean));
+        test.equal(json.get(copy, key), some(clean));
+        test.equal(json.keys(copy), some([key]));
+        let encoded = json.encode(copy);
+        test.equal(encoded, "{" + quoted + ":" + json.encode(clean) + "}");
+        test.equal(text.byte_len(encoded), 3 + text.byte_len(quoted) + text.byte_len(json.encode(clean)));
+        test.equal(json.parse_bytes(encoding.bytes(encoded))?, copy);
+        test.equal(json.encode(tree), raw);
+        let scalar = json.parse(number)?;
+        test.equal(json.with_field(scalar, key, clean), err("expected a JSON object"));
+        test.equal(json.array(scalar), err("expected a JSON array"));
+        test.equal(json.at(scalar, n), none());
+        test.equal(json.get(scalar, key), none());
+        test.equal(json.keys(scalar), none());
+        test.equal(json.text(scalar), none());
+        test.equal(json.bool(scalar), none());
+        test.equal(json.real(copy), none());
+        ok(())
+    })
+}
+
+fn test_json_borrowed_and_owned_reads() -> result<unit> {
+    trials(|n| {
+        let digits = int_text(n);
+        let name = sample_text(n) + "/~";
+        let quoted = json.encode(json.value(name)?);
+        let path = json.pointer_text([name]);
+        let object = "{" + quoted + ":" + digits + "}";
+        // Simple locals can lower to borrowed reads. A fresh parse
+        // calls the RustV entry that takes ownership of the value.
+        for raw in [digits, "-" + digits, digits + ".0", "-0", "null", "false",
+                    "true", quoted, object, "[" + digits + "]"] {
+            let local = json.parse(raw)?;
+            test.equal(json.is_null(local), json.is_null(json.parse(raw)?));
+            test.equal(json.bool(local), json.bool(json.parse(raw)?));
+            test.equal(json.text(local), json.text(json.parse(raw)?));
+            test.equal(json.int(local), json.int(json.parse(raw)?));
+            test.equal(json.is_i64(local), json.is_i64(json.parse(raw)?));
+            test.equal(json.real(local), json.real(json.parse(raw)?));
+            test.equal(json.get(local, name), json.get(json.parse(raw)?, name));
+            test.equal(json.pointer(local, path), json.pointer(json.parse(raw)?, path));
+            test.equal(local, json.parse(raw)?);
+        }
+        ok(())
+    })
+}

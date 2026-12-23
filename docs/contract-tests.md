@@ -202,6 +202,13 @@ ones and reject repeated, unknown or out-of-range fields. Run
 `python3 tools/contracts.py compiler.record_metadata compiler.syntax language.records`
 to test both the compiler helpers and their behavior in a compiled program.
 
+The [JSON limit tests](../tests/contracts/stdlib/json_limits.rv) split
+surrogate pairs at different byte offsets and check which bytes remain
+after each read. They also check signed zero, exponent overflow, field
+removal and edits at the 127-container limit. Reads on local variables
+must agree with reads on newly parsed values. Run
+`python3 tools/contracts.py stdlib.json_limits stdlib.json --stage 2 --cases 1536`.
+
 The [disk](../tests/contracts/stdlib/disk.rv) and
 [FAT](../tests/contracts/stdlib/fat.rv) properties build small images in
 memory. They compare padded sectors and file ranges with the input bytes.

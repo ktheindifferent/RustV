@@ -32,6 +32,9 @@ fields, = contracts.select(report["suites"], ["kernel.fields"])
 assert "kernel.native.put_bits" in fields["calls"]
 assert "test_kernel_bit_fields" in fields["cases"]
 assert len(contracts.select(report["suites"], ["stdlib.bytes"])[0]["calls"]) == 35
+limits, = contracts.select(report["suites"], ["stdlib.json_limits"])
+assert {"json.parse", "json.pointer", "json.replace_at", "json.remove_at"} <= set(limits["calls"])
+assert all(call.startswith("json.") for call in limits["calls"])
 assert len(contracts.select(report["suites"], ["compiler.inference", "compiler.inference"])) == 1
 for bad in [["--cases", "0"], ["--cases", "100001"], ["--replay", "-1"], ["--measure-stdlib"], ["--require-all"],
             ["--seed", str(1 << 64)], ["--timeout", "0"], ["../stdlib"], ["--strict", "compiler"]]:
