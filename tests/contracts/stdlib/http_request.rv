@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std webapp;
+
+fn test_request_targets() -> result<unit> {
+    for scheme in ["http", "https", "file", "", "ftp"] {
+        for host in [false, true] {
+            for credentials in [false, true] {
+                let valid = host && !credentials && (scheme == "http" || scheme == "https");
+                test.equal(is_ok(_request_target(scheme, host, credentials)), valid);
+                test.equal(is_ok(_public_target(scheme, host, credentials, false)), valid);
+                test.equal(is_ok(_public_target(scheme, host, credentials, true)), valid && scheme == "https");
+            }
+        }
+    }
+    for name in ["connection", "content-length", "host", "keep-alive", "proxy-connection",
+                 "te", "trailer", "transfer-encoding", "upgrade"] {
+        test.expect(is_err(_sensitive_header(name)), name);
+    }
+    for name in ["authorization", "proxy-authorization", "cookie"] {
+        test.expect(_sensitive_header(name)?, name);
+    }
+    test.expect(!_sensitive_header("x-test")?, "ordinary header");
+    ok(())
+}
+
+fn test_form_encoding() -> result<unit> {
+    test.equal(_form_body(0, |i, v, j| 256), "");
+    test.equal(_form_body(2, |i, v, j| 256), "=&=");
+    test.equal(_form_field(|i| text_byte_at(" +$%&/~?*=-_.09Az\0雪", i)),
+               "+%2B%24%25%26%2F%7E%3F*%3D-_.09Az%00%E9%9B%AA");
+    trials(|n| {
+        let a = sample_text(n);
+        let b = sample_text(draw(n, 2));
+        let expected = webapp.encode_query([(a, b)])?;
+        test.equal(_form_pair(|i| text_byte_at(a, i), |i| text_byte_at(b, i)), expected);
+        test.equal(_append_query("", |i| text_byte_at(a, i), |i| text_byte_at(b, i)), expected);
+        test.equal(_append_query("q=%2f", |i| text_byte_at(a, i), |i| text_byte_at(b, i)),
+                   "q=%2f&" + expected);
+        let body = _form_body(2, |i, v, j| {
+            if v && i == 1 { 256 }
+            else if v { text_byte_at(b, j) }
+            else { text_byte_at(a, j) }
+        });
+        test.equal(body, webapp.encode_query([(a, b), (a, "")])?);
+        ok(())
+    })
+}
+
+fn target(text header, text relation) -> option<text> {
+    _link_target(|i| text_byte_at(header, i), |j| text_byte_at(relation, j))
+}
+
+fn test_link_headers() -> result<unit> {
+    let first = " <prev>; title=\"quoted, \\\"; rel=next; value\"; rel=prev, ";
+    let next = "<a,b;c>; title=\"last\"; ReL \t= \"one\tNEXT two\"  ";
+    for relation in ["one", "next", "TWO"] {
+        test.equal(target(first + next, relation), some("a,b;c"));
+    }
+    test.equal(target(first + next, "prev"), some("prev"));
+    test.equal(target(first + next, "next two"), none());
+    test.equal(target("<a>; rel=\"n\\ext\", <b>; rel=next", "NEXT"), some("a"));
+    test.equal(target(",xx, <a> ;rel=next;foo, ", "next"), some("a"));
+    test.equal(target("<>; rel=next", "next"), some(""));
+    for header in ["", "\t", "a; rel=next", "<a; rel=next", "<a> rel=next", "<a>; rel",
+                   "<a>; rel=", "<a>; rel=\"", "<a>; rel=\"next", "<a>; rel=\"next\\",
+                   "<a>; rel=\"next\\\"", "<a>; rel=\"next\"\"b\"", "<a>; rel = \"\"",
+                   "<a>; rel=next1", "<a>; rev=next", "<a>; title=\"; rel=next;\""] {
+        test.equal(target(header, "next"), none());
+    }
+    test.equal(target("<a>; rel=\"  \"", ""), none());
+    trials(|n| {
+        let id = int_text(n);
+        test.equal(target(first + "<" + id + ">;rel=next", "next"), some(id));
+        test.equal(target("<a>;rel=next", "prefix" + sample_text(n)), none());
+        ok(())
+    })
+}

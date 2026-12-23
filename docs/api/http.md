@@ -69,7 +69,7 @@ Look up one response header by name, ignoring case. Missing values and values th
 
 ### `http.link`
 
-Find a target by relation in the response’s Link headers. The result can be relative. A missing relation gives `none()`.
+Find the first matching target in the response’s Link headers. A quoted `rel` can list several relations separated by spaces. Matching ignores ASCII case. Commas in a target and semicolons in a quoted title stay inside their fields. The result can be relative. A missing relation gives `none()`.
 
 ## Limit retries
 
@@ -131,7 +131,7 @@ Start a reusable request. The method is uppercased and the absolute HTTP or HTTP
 
 ### `http.query`
 
-Append a query pair using UTF-8 form encoding. Duplicate keys retain their order. Pass unescaped text.
+Append a query pair using UTF-8 form encoding. Existing escapes stay intact and duplicate keys retain their order. Pass unescaped text. As in `http.form_body`, a space becomes `+`, a literal plus becomes `%2B`, `*` stays literal and `~` becomes `%7E`.
 
 ### `http.set_header`
 

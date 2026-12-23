@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The transport supplies the parsed URL components. Public downloads
+// recheck every redirect against the scheme of the original request.
+fn _request_target(text scheme, bool host, bool credentials) -> result<unit> {
+    if !host || (scheme != "http" && scheme != "https") {
+        return err("expected an absolute HTTP or HTTPS URL");
+    }
+    if credentials { return err("omit credentials from the request URL"); }
+    ok(())
+}
+
+fn _public_target(text scheme, bool host, bool credentials, bool secure) -> result<unit> {
+    if (secure && scheme != "https") || is_err(_request_target(scheme, host, credentials)) {
+        return err("public GET requires an anonymous HTTP(S) URL within the allowed protocols");
+    }
+    ok(())
+}
+
+// The host header parser has already checked and lowercased the name.
+// Mark credentials as sensitive and leave framing to the transport.
+fn _sensitive_header(text name) -> result<bool> {
+    if name == "connection" || name == "content-length" || name == "host" ||
+       name == "keep-alive" || name == "proxy-connection" || name == "te" ||
+       name == "trailer" || name == "transfer-encoding" || name == "upgrade" {
+        return err("transport controls this HTTP header");
+    }
+    ok(name == "authorization" || name == "proxy-authorization" || name == "cookie")
+}
+
+fn _form_digit(int value) -> int {
+    if value < 10 { value + 48 } else { value + 55 }
+}
+
+// Escape UTF-8 bytes directly. Form fields differ from path segments
+// for the space, asterisk and tilde bytes. A plus sign always escapes.
+fn _form_field(fn(int) -> int read) -> text {
+    let mut encoded = "";
+    let mut i = 0;
+    let mut c = read(0);
+    while c != 256 {
+        if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+            c == 45 || c == 46 || c == 95 || c == 42 {
+            text_push_codepoint(encoded, c);
+        } else if c == 32 {
+            text_push_codepoint(encoded, 43);
+        } else {
+            text_push_codepoint(encoded, 37);
+            text_push_codepoint(encoded, _form_digit(c >> 4));
+            text_push_codepoint(encoded, _form_digit(c & 15));
+        }
+        i += 1;
+        c = read(i);
+    }
+    encoded
+}
+
+fn _form_pair(fn(int) -> int name, fn(int) -> int value) -> text {
+    _form_field(|i| name(i)) + "=" + _form_field(|i| value(i))
+}
+
+fn _append_query(text query, fn(int) -> int name, fn(int) -> int value) -> text {
+    let suffix = _form_pair(|i| name(i), |i| value(i));
+    if query == "" { return suffix; }
+    query + "&" + suffix
+}
+
+// Preserve order and repeated keys. A request body has no server-side
+// form decoding limits, and an empty list produces an empty body.
+fn _form_body(int count, fn(int, bool, int) -> int read) -> text {
+    let mut out = "";
+    for i in 0..count {
+        if i != 0 { text_push_codepoint(out, 38); }
+        text_append(out, _form_pair(|j| read(i, false, j), |j| read(i, true, j)));
+    }
+    out
+}

@@ -90,16 +90,12 @@ async fn body_bytes(mut response: reqwest::Response, limit: u64) -> Result<Vec<u
 }
 
 fn public_url(url: &reqwest::Url, https_only: bool) -> Result<(), String> {
-    if !(url.scheme() == "https" || url.scheme() == "http" && !https_only)
-        || url.host().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return Err(
-            "public GET requires an anonymous HTTP(S) URL within the allowed protocols".into(),
-        );
-    }
-    Ok(())
+    policy::rustv::rv__public_target(
+        url.scheme().to_owned(),
+        url.host().is_some(),
+        !url.username().is_empty() || url.password().is_some(),
+        https_only,
+    )
 }
 
 pub fn rv_get_public_bytes(
@@ -201,8 +197,15 @@ pub fn rv_get_retry_all(
     )
 }
 
-mod retry {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/http_retry.rs"));
+mod policy {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/http_policy.rs"));
+}
+
+fn byte(value: &str, index: u64) -> u64 {
+    value
+        .as_bytes()
+        .get(index as usize)
+        .map_or(256, |&c| u64::from(c))
 }
 
 fn retry_delay(
@@ -233,7 +236,7 @@ fn retry_delay(
             header("x-ratelimit-reset"),
         )
     };
-    retry::rustv::rv__retry_delay(
+    policy::rustv::rv__retry_delay(
         u64::from(status),
         policy.all_errors,
         policy.delay_seconds,
@@ -319,43 +322,10 @@ pub async fn rv_header(response: Response, name: String) -> Option<String> {
 pub async fn rv_link(response: Response, relation: String) -> Option<String> {
     for value in response.headers.get_all("link") {
         let value = value.to_str().ok()?;
-        let mut quoted = false;
-        let mut bracket = false;
-        let mut escape = false;
-        for item in value.split(|c| {
-            if escape {
-                escape = false;
-                return false;
-            }
-            match c {
-                '\\' if quoted => escape = true,
-                '"' if !bracket => quoted = !quoted,
-                '<' if !quoted => bracket = true,
-                '>' if !quoted => bracket = false,
-                ',' if !quoted && !bracket => return true,
-                _ => {}
-            }
-            false
-        }) {
-            if let Some((target, params)) = item
-                .trim()
-                .strip_prefix('<')
-                .and_then(|s| s.split_once('>'))
-            {
-                if params
-                    .split(';')
-                    .filter_map(|param| param.trim().split_once('='))
-                    .any(|(k, v)| {
-                        k.trim().eq_ignore_ascii_case("rel")
-                            && v.trim()
-                                .trim_matches('"')
-                                .split_ascii_whitespace()
-                                .any(|rel| rel.eq_ignore_ascii_case(&relation))
-                    })
-                {
-                    return Some(target.into());
-                }
-            }
+        if let Some(target) =
+            policy::rustv::rv__link_target(|i| byte(value, i), |i| byte(&relation, i))
+        {
+            return Some(target);
         }
     }
     None

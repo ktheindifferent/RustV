@@ -28,6 +28,7 @@ DECLARATION = re.compile(r"^(?:pub )?fn (\w+)\b", re.M)
 # adapters or require very large files. Keep these out of the SDK tally.
 COMPANIONS = {
     "stdlib.digest_bytes": ("digest_blocks", "sha256"),
+    "stdlib.http_request": ("http_link", "http_request"),
     "stdlib.http_retry": ("calendar", "http_retry"),
     "stdlib.identity": ("file_identity",),
     "stdlib.platform": ("archive", "glob_walk"),

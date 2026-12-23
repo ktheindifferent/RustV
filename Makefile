@@ -238,8 +238,9 @@ DIGEST_SOURCES := core/digest_blocks.rv core/sha1.rv core/sha1_api.rv core/uuid_
 build/digests.rs: $(DIGEST_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(DIGEST_SOURCES))
 
-build/http_retry.rs: core/calendar.rv core/http_retry.rv build/rustv0 Makefile
-	$(call emit_source,build/rustv0 emit-sync core/calendar.rv core/http_retry.rv)
+HTTP_POLICY := core/calendar.rv core/http_link.rv core/http_request.rv core/http_retry.rv
+build/http_policy.rs: $(HTTP_POLICY) build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync $(HTTP_POLICY))
 
 build/bytes.rs: $(BYTE_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(BYTE_SOURCES))
@@ -313,7 +314,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-SDK_SUPPORT := build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_retry.rs
+SDK_SUPPORT := build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/compression.rs build/digests.rs build/table_summary.rs
 SDK_SUPPORT += build/zip_writer.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
@@ -720,8 +721,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/calendar_time.py
 	python3 tests/glob_paths.py
 	python3 tests/windows_arguments.py
-	build/rustv2 emit-sync core/calendar.rv core/http_retry.rv -o build/http_retry-stage2.rs
-	cmp build/http_retry.rs build/http_retry-stage2.rs
+	build/rustv2 emit-sync $(HTTP_POLICY) -o build/http_policy-stage2.rs
+	cmp build/http_policy.rs build/http_policy-stage2.rs
 	build/rustv2 emit-module core/http.rv -o build/http-stage2.rs
 	cmp build/http.rs build/http-stage2.rs
 	python3 tests/http_retry.py

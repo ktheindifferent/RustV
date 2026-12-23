@@ -83,7 +83,8 @@ def main():
         exe = source.with_name("check" + SUFFIX)
         generated = []
         for stage in STAGES:
-            subprocess.run([stage, "emit-sync", ROOT / "core/calendar.rv", ROOT / "core/http_retry.rv",
+            modules = ("calendar", "http_link", "http_request", "http_retry")
+            subprocess.run([stage, "emit-sync", *(ROOT / f"core/{m}.rv" for m in modules),
                             "-o", source], check=True, timeout=30)
             generated.append(source.read_bytes())
         assert len(set(generated)) == 1

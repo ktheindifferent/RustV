@@ -259,6 +259,19 @@ using `--data-libs` and is a transitive dependency of Arrow in full kits.
 
 ### Request retries
 
+The full and optional clients compile `core/http_request.rv`, `core/http_link.rv`
+and the retry sources together into `http_policy.rs`. The HTTP adapter lends
+UTF-8 bytes to the form encoder and visible header bytes to the Link parser.
+Both readers return 256 at end of input. Preserve existing escapes when
+appending a query. The client can send more fields than the bounded server
+decoder accepts. The Rust adapter still parses URLs and header names,
+sets the sensitive bit and owns connections. RustV checks schemes and
+credentials on each public redirect and classifies normalized header names.
+
+Run `python3 tools/contracts.py stdlib.http_request --stage 2` for policy and
+form parity with `webapp`. Run `python3 tests/http_client.py` for wire bytes,
+multiple Link headers and quoted delimiters.
+
 `core/calendar.rv` counts Gregorian days starting at year zero.
 `core/http_retry.rv` checks the three [HTTP date forms](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.7),
 including weekdays. Preserve the 1970–2069 two-digit year window and the

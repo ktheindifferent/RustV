@@ -13,7 +13,8 @@ fn requests(text base, http.Client pool) -> result<unit> {
     if let ok(_) = http.request("GET", "http://name:secret@localhost/") { return err("userinfo"); }
     if let ok(_) = http.request("bad method", base) { return err("method"); }
     let original = http.request("get", f"{base}/echo?a=1#discard")?;
-    for name in ["Host", "connection", "Content-Length", "transfer-encoding", "bad name"] {
+    for name in ["Host", "connection", "Content-Length", "transfer-encoding", "bad name",
+                 "Keep-Alive", "proxy-connection", "tE", "Trailer", "Upgrade"] {
         if let ok(_) = http.set_header(original, name, "x") { return err("managed header"); }
     }
     if let ok(_) = http.set_header(original, "X-Test", "a\r\nsplit") { return err("split header"); }
@@ -28,6 +29,18 @@ fn requests(text base, http.Client pool) -> result<unit> {
     if http.header(a, "Content-Length") != some("10") || http.header(a, "content-length") != some("10") {
         return err("response header lookup");
     }
+    let escaped = http.request("GET", f"{base}/echo?x=%2f%2B#drop")?;
+    let query = http.query(http.query(escaped, "", "~* '雪/"), "x", "\0");
+    if http.send(pool, query, 256)?.body != "/echo?x=%2f%2B&=%7E*+%27%E9%9B%AA%2F&x=%00 " {
+        return err("escaped query");
+    }
+    let blank = http.query(http.request("GET", f"{base}/echo?")?, "", "");
+    if http.send(pool, blank, 16)?.body != "/echo?= " { return err("empty query"); }
+    let links = http.send(pool, http.request("GET", f"{base}/links")?, 0)?;
+    if http.link(links, "next") != some("target,a;b") || http.link(links, "LAST") != some("target,a;b") ||
+       http.link(links, "PREV") != some("prev") || http.link(links, "a") != none() {
+        return err("quoted Link parameters");
+    }
     let post = http.request("POST", f"{base}/echo")?;
     let text = http.send(pool, http.text_body(post, "snow 雪"), 64)?;
     if text.status != 201 || text.body != "snow 雪" ||
@@ -39,6 +52,12 @@ fn requests(text base, http.Client pool) -> result<unit> {
     let encoded = http.send(pool, form, 128)?;
     if encoded.body != "x=1&x=a+b&%26=%C3%A9" ||
        http.header(encoded, "content-type") != some("application/x-www-form-urlencoded") { return err("form"); }
+    let nothing = list<(text, text)>();
+    if http.send(pool, http.form_body(post, nothing), 0)?.body != "" { return err("empty form"); }
+    let odd = http.form_body(post, [("", ""), ("*~ +", "a\0b"), ("", "🦀&=")]);
+    if http.send(pool, odd, 128)?.body != "=&*%7E+%2B=a%00b&=%F0%9F%A6%80%26%3D" {
+        return err("form bytes");
+    }
     let call_json = http.json_body(post, Item("milk", 7))?;
     let response = http.open(pool, call_json, 128)?;
     let value: Item = http.read_json(response)?;

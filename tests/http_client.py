@@ -51,6 +51,11 @@ class Service(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/echo":
             self.reply((self.path + " " + self.headers.get("X-Test", "")).encode())
+        elif path == "/links":
+            self.reply(b"", headers=[
+                ("Link", '<wrong>; title="a; rel=next; b", <prev>; REL=prev'),
+                ("Link", r'<target,a;b>; title="a, \"quote\""; ReL="last NEXT"'),
+            ])
         elif path == "/redirect":
             self.reply(b"", status=302, headers=[("Location", "/never")])
         elif path == "/bad-json":

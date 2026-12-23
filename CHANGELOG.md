@@ -166,7 +166,7 @@
 - All targets parse and format `url.ip` literals in RustV, including IPv4-mapped IPv6 addresses, canonical zero-run compression and network-order octets.
 
 - [RFC 3339 parsing and formatting](docs/api/time.md#timeparse_rfc3339) and [file modification times](docs/api/file_metadata.md) use a shared RustV calendar. Package-only upgrades of `file_metadata` no longer require a precompiled `chrono` library. Rust hosts can still request it with `--data-libs`.
-- The full SDK and optional HTTP client now share a RustV implementation of [retry delays](docs/api/http.md#httpget_retry_all), including HTTP dates, rate-limit resets and server delay limits.
+- The full SDK and optional HTTP client use RustV for [form and query encoding](docs/api/http.md#httpquery), request URL and header checks, Link parsing and [retry delays](docs/api/http.md#httpget_retry_all), including HTTP dates, rate-limit resets and server delay limits.
 - [Byte search](docs/api/bytes.md#bytesfind), splits, prefix and suffix checks, set membership and histograms now run in RustV in the SDK and standalone synchronous modules. File searches reuse the same matcher across read boundaries and can take [longer on large files](PROJECT-CONTEXT/migration.md#byte-search). The SDK and browser builds no longer depend directly on `memchr`.
 - Native, compiled web and playground programs share RustV implementations of [integer fields](docs/api/encoding.md#encodinguint_le), UTF-16 decoding, hexadecimal, Base64, [SHA-1](docs/api/encoding.md#encodingsha1) and [SHA-256](docs/api/encoding.md#encodingsha256). The SDK uses the same code for file digests, GitBox storage, component verification and build cache records. Existing files and receipts remain compatible. Large files can take [longer to hash](PROJECT-CONTEXT/migration.md#file-digests). The browser builds no longer need the `hex`, `base64`, `sha1` or `sha2` crates. Run `python3 tools/stdlib_progress.py` to inspect remaining dependencies.
 
@@ -197,6 +197,8 @@
 - An incomplete array type with an interpolated length now reports the invalid length at the same token in every compiler stage.
 
 - A filesystem glob with an internal root prefix longer than the pattern now produces an empty result. This prevents a stale starting position from returning the root as a match.
+
+- [`http.link`](docs/api/http.md#httplink) ignores relation names inside quoted titles, so a semicolon in a title can no longer misdirect pagination.
 
 - The optional [HTTP client](docs/portable-sdk.md#add-the-http-client) shares the SDK's runtime on macOS. This fixes a panic on the first download in development kits with ZIP support.
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Reusable outbound requests and a shared, bounded response cursor.
-use super::Response;
+use super::{byte, policy::rustv as policy, Response};
 use crate::task_channels::{rv_cancel, rv_cancellation, Cancellation};
 use hyper::body::Bytes;
 use reqwest::{
@@ -70,12 +70,11 @@ pub async fn rv_request(method: String, address: String) -> Result<Call, String>
     let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes())
         .map_err(|_| "invalid HTTP method")?;
     let mut address = Url::parse(&address).map_err(|e| e.to_string())?;
-    if !matches!(address.scheme(), "http" | "https") || address.host().is_none() {
-        return Err("expected an absolute HTTP or HTTPS URL".into());
-    }
-    if !address.username().is_empty() || address.password().is_some() {
-        return Err("omit credentials from the request URL".into());
-    }
+    policy::rv__request_target(
+        address.scheme().to_owned(),
+        address.host().is_some(),
+        !address.username().is_empty() || address.password().is_some(),
+    )?;
     address.set_fragment(None);
     Ok(Call {
         method,
@@ -86,33 +85,20 @@ pub async fn rv_request(method: String, address: String) -> Result<Call, String>
 }
 
 pub async fn rv_query(mut call: Call, name: String, value: String) -> Call {
-    call.address.query_pairs_mut().append_pair(&name, &value);
+    let query = policy::rv__append_query(
+        call.address.query().unwrap_or_default().to_owned(),
+        |i| byte(&name, i),
+        |i| byte(&value, i),
+    );
+    call.address.set_query(Some(&query));
     call
 }
 
 pub async fn rv_set_header(mut call: Call, name: String, value: String) -> Result<Call, String> {
     let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| "invalid HTTP header name")?;
-    if matches!(
-        name.as_str(),
-        "connection"
-            | "content-length"
-            | "host"
-            | "keep-alive"
-            | "proxy-connection"
-            | "te"
-            | "trailer"
-            | "transfer-encoding"
-            | "upgrade"
-    ) {
-        return Err("transport controls this HTTP header".into());
-    }
+    let sensitive = policy::rv__sensitive_header(name.as_str().to_owned())?;
     let mut value = HeaderValue::from_str(&value).map_err(|_| "invalid HTTP header value")?;
-    if matches!(
-        name.as_str(),
-        "authorization" | "proxy-authorization" | "cookie"
-    ) {
-        value.set_sensitive(true);
-    }
+    value.set_sensitive(sensitive);
     call.headers.insert(name, value);
     Ok(call)
 }
@@ -134,11 +120,12 @@ pub async fn rv_json_body<T: serde::Serialize>(mut call: Call, value: T) -> Resu
 }
 
 pub async fn rv_form_body(mut call: Call, fields: RvList<(String, String)>) -> Call {
-    let mut encoded = url::form_urlencoded::Serializer::new(String::new());
-    for (name, value) in fields.elements() {
-        encoded.append_pair(&name, &value);
-    }
-    call.content = Some((encoded.finish().into(), "application/x-www-form-urlencoded"));
+    let fields = fields.as_slice();
+    let encoded = policy::rv__form_body(fields.len() as u64, |i, value, j| {
+        let pair = &fields[i as usize];
+        byte(if value { &pair.1 } else { &pair.0 }, j)
+    });
+    call.content = Some((encoded.into(), "application/x-www-form-urlencoded"));
     call
 }
 
