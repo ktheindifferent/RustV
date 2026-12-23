@@ -190,6 +190,51 @@ fn test_csv_writer_aliases() -> result<unit> {
     })
 }
 
+csv struct CsvLabel(text label);
+csv struct CsvMissing(int missing);
+
+fn test_csv_reader_state() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"pending.csv");
+    let format = csv.dialect();
+    let header = [b"label",b"active"];
+    let first = [b"first",b"true"];
+    fs.create_text(file,"label,active\nfirst,true\nshort\nsecond,false\nthird,true\n")?;
+    let single = csv.reader(some(file),format)?;
+    test.equal(csv.read(single)?,some(first));
+    let err(expected) = csv.read(single) else { return err("missing width error"); };
+    trials(|n| {
+        let input = csv.reader(some(file),format)?;
+        let alias = input;
+        test.equal(csv.read_many(input,2+n%64)?,[first]);
+        test.equal(csv.headers(alias)?,header);
+        test.equal(csv.skip(input,0)?,0);
+        test.expect(is_err(csv.read_many(input,0)), "limit before deferred error");
+        test.expect(is_err(csv.read_record::<CsvMissing>(alias)), "missing field");
+        let problem = match n%4 {
+            0 { let err(e) = csv.read(alias) else { return err("read"); }; e }
+            1 { let err(e) = csv.read_many(alias,3) else { return err("batch"); }; e }
+            2 { let err(e) = csv.skip(alias,1) else { return err("skip"); }; e }
+            _ { let err(e) = csv.read_record::<CsvBlock>(alias) else { return err("record"); }; e }
+        };
+        test.equal(problem,expected);
+        let some(row) = csv.read_record::<CsvLabel>(input)? else { return err("second"); };
+        test.equal(row.label,"second");
+        let some(last) = csv.read_record::<CsvBlock>(alias)? else { return err("third"); };
+        test.equal((last.label,last.active),("third",true));
+        test.equal(csv.read(input)?,none());
+        test.equal(csv.headers(input)?,header);
+        let mut no_header = format;
+        no_header.headers = false;
+        let all = csv.reader(some(file),no_header)?;
+        test.equal(csv.headers(all)?,header);
+        test.equal(csv.headers(all)?,header);
+        test.equal(csv.read(all)?,some(header));
+        test.equal(csv.read(all)?,some(first));
+        ok(())
+    })
+}
+
 fn test_csv_indexed_limits() -> result<unit> {
     let temp = fs.temporary()?;
     let file = fs.join(temp.path,"data.csv");

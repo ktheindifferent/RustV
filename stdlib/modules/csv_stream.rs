@@ -44,28 +44,16 @@ impl<R: Read> Records<R> {
         self.cursor.p_reader.p_format.p_headers
     }
 
-    fn advance(&mut self, header: bool) -> Result<(), String> {
-        self.cursor =
-            codec::rv__advance(self.cursor.clone(), header, || read_block(&mut self.source));
-        match self.cursor.p_reader.p_error.take() {
-            Some(problem) => Err(problem),
-            None => Ok(()),
-        }
-    }
-
     fn headers(&mut self) -> Result<Fields, String> {
-        self.advance(true)?;
-        Ok(self
-            .cursor
-            .p_first
-            .clone()
-            .unwrap_or_else(|| Fields::new(Vec::new())))
+        let (next, result) = codec::rv_headers(self.cursor.clone(), || read_block(&mut self.source));
+        self.cursor = next;
+        result
     }
 
     fn next(&mut self) -> Result<Option<Fields>, String> {
-        self.advance(false)?;
-        let reader = &self.cursor.p_reader;
-        Ok(reader.p_ready.then(|| reader.p_fields.clone()))
+        let (next, result) = codec::rv_read(self.cursor.clone(), || read_block(&mut self.source));
+        self.cursor = next;
+        result
     }
 
     fn position(&self) -> codec::rv__Location {
@@ -171,20 +159,12 @@ fn create_index(reader: &mut Records<File>, out: &mut impl Write) -> Result<(), 
 struct Cursor {
     reader: Records<Source>,
     index: Option<Index>,
-    pending: Option<String>,
     checked: Option<(TypeId, codec::rv__Layout)>,
 }
 
 impl Cursor {
     fn count(&self) -> Option<u64> {
         self.index.as_ref().map(|i| offsets::rv_rows(i.layout))
-    }
-
-    fn advance(&mut self) -> Result<Option<Fields>, String> {
-        if let Some(error) = self.pending.take() {
-            return Err(error);
-        }
-        self.reader.next()
     }
 
     fn seek(&mut self, row: u64) -> Result<(), String> {
@@ -202,7 +182,6 @@ impl Cursor {
             .len();
         self.reader
             .seek(offsets::rv_position(word, size)?, entry.p_record)?;
-        self.pending = None;
         Ok(())
     }
 }
@@ -271,7 +250,6 @@ fn open(
     Ok(Input(Arc::new(Mutex::new(Cursor {
         reader,
         index,
-        pending: None,
         checked: None,
     }))))
 }
@@ -304,7 +282,6 @@ pub fn rv_index_memory(file: PathBuf, dialect: Dialect) -> TaskFuture<Result<Inp
         Ok(Input(Arc::new(Mutex::new(Cursor {
             reader: Records::new(Source(Some(source)), dialect)?,
             index: Some(index),
-            pending: None,
             checked: None,
         }))))
     }))
@@ -312,9 +289,9 @@ pub fn rv_index_memory(file: PathBuf, dialect: Dialect) -> TaskFuture<Result<Inp
 
 pub fn rv_lookup(input: Input, positions: RvList<u64>) -> TaskFuture<Result<Rows, String>> {
     input.with(move |c| {
-        codec::rv__lookup(codec::RvList::from_shared(positions.into_shared()), |position| {
+        codec::rv_lookup(codec::RvList::from_shared(positions.into_shared()), |position| {
             c.seek(position)?;
-            c.advance()
+            c.reader.next()
         })
         .map(from_rows)
     })
@@ -337,41 +314,48 @@ pub fn rv_read_record<T: Record + Send + 'static>(
 ) -> TaskFuture<Result<Option<T>, String>> {
     input.with(|c| {
         let id = TypeId::of::<T>();
-        let layout = match &c.checked {
-            Some((checked, layout)) if *checked == id => layout.clone(),
-            _ => {
-                let header = if c.reader.has_headers() {
-                    Some(c.reader.headers()?)
-                } else {
-                    None
-                };
-                let layout = codec::rv__layout(schema::<T>(), header)?;
-                c.checked = Some((id, layout.clone()));
-                layout
-            }
-        };
-        let Some(fields) = c.advance()? else {
-            return Ok(None);
-        };
-        let values = codec::rv__cells(layout, fields, c.reader.position().p_record)?;
-        decode_record(values).map(Some)
+        let cached = c.checked.as_ref().and_then(|(previous, layout)| {
+            (*previous == id).then(|| layout.clone())
+        });
+        let reader = &mut c.reader;
+        let (next, layout, result) = codec::rv_read_record(
+            reader.cursor.clone(),
+            cached,
+            schema::<T>,
+            || read_block(&mut reader.source),
+        );
+        reader.cursor = next;
+        if let Some(checked) = layout {
+            c.checked = Some((id, checked));
+        }
+        result?.map(decode_record::<T>).transpose()
     })
 }
 
 pub fn rv_read(input: Input) -> TaskFuture<Result<Option<Row>, String>> {
-    input.with(|c| Ok(c.advance()?.map(into_row)))
+    input.with(|c| Ok(c.reader.next()?.map(into_row)))
 }
 
 pub fn rv_read_many(input: Input, limit: u64) -> TaskFuture<Result<Rows, String>> {
     input.with(move |c| {
-        let batch = codec::rv__batch(limit, || c.advance())?;
-        c.pending = batch.p_pending;
-        Ok(from_rows(batch.p_rows))
+        let reader = &mut c.reader;
+        let (next, batch) = codec::rv_read_many(reader.cursor.clone(), limit, || {
+            read_block(&mut reader.source)
+        });
+        reader.cursor = next;
+        batch.map(from_rows)
     })
 }
 
 pub fn rv_skip(input: Input, limit: u64) -> TaskFuture<Result<u64, String>> {
-    input.with(move |c| codec::rv__skip(limit, || Ok(c.advance()?.is_some())))
+    input.with(move |c| {
+        let reader = &mut c.reader;
+        let (next, count) = codec::rv_skip(reader.cursor.clone(), limit, || {
+            read_block(&mut reader.source)
+        });
+        reader.cursor = next;
+        count
+    })
 }
 
 pub fn rv_create_index(
@@ -573,7 +557,7 @@ mod host {
     ) -> Result<Option<(u64, u64, u64, Row)>, String> {
         input
             .with(|c| {
-                let Some(fields) = c.advance()? else {
+                let Some(fields) = c.reader.next()? else {
                     return Ok(None);
                 };
                 let pos = c.reader.position();

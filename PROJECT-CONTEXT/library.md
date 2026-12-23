@@ -417,7 +417,12 @@ the three targets in `tests/language_programs.py`. Use `--playground`
 for the browser worker and `--web build/lantern-local/rustv1` for
 compiled WebAssembly.
 
-`core/csv_cursor.rv` owns header replay, batch limits and deferred errors.
+`core/csv_cursor.rv` owns raw and typed reads, header replay, batch
+limits and deferred errors. Return both the updated cursor and the
+operation result, including on failure. A partial batch saves a single
+error for the next data read. Header probes and zero skips preserve it.
+Only cache a layout after all field names have been checked. Compare
+mixed reads and aliases with `python3 tools/contracts.py stdlib.csv`.
 Preserve the first row when probing a headerless input. A seek warms
 the header cache before resetting the parser so validation keeps the
 original width. `core/csv_file.rv` implements the text-only reader as

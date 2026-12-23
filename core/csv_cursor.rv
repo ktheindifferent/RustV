@@ -2,10 +2,10 @@
 // A header probe on a headerless stream must leave the first row available.
 use std bytes as buf;
 
-struct _Stream(_Decoder reader, option<list<bytes>> first, bool replay);
+struct _Stream(_Decoder reader, option<list<bytes>> first, bool replay, option<text> pending);
 
 fn _stream(Dialect spec) -> result<_Stream> {
-    ok(_Stream(_decoder(_input(spec)?), none(), false))
+    ok(_Stream(_decoder(_input(spec)?), none(), false, none()))
 }
 
 fn _advance(mut _Stream stream, bool header, mut fn() -> result<bytes> fill) -> _Stream {
@@ -45,7 +45,7 @@ fn _advance(mut _Stream stream, bool header, mut fn() -> result<bytes> fill) -> 
 
 fn _seek(_Stream stream, int offset, int record) -> _Stream {
     let where = _Location(offset, 1, record);
-    _Stream(_at(stream.reader.format, where, stream.reader.width), stream.first, false)
+    _Stream(_at(stream.reader.format, where, stream.reader.width), stream.first, false, none())
 }
 
 fn _cost(list<bytes> row, int per_field) -> int {
@@ -54,30 +54,100 @@ fn _cost(list<bytes> row, int per_field) -> int {
     size
 }
 
-struct _Batch(list<list<bytes>> rows, option<text> pending);
+// Return cursor state on failure as well as success. Each parse error
+// belongs to one physical row. A header probe leaves a deferred error
+// for the next data read, and a successful seek starts a fresh sequence.
+fn headers(mut _Stream stream, mut fn() -> result<bytes> fill)
+    -> (_Stream, result<list<bytes>>) {
+    stream = _advance(stream, true, fill);
+    if let some(problem) = stream.reader.error {
+        stream.reader.error = none();
+        return (stream, err(problem));
+    }
+    let names = option_unwrap_or(stream.first, list<bytes>());
+    (stream, ok(names))
+}
 
-fn _batch(int limit, mut fn() -> result<option<list<bytes>>> read) -> result<_Batch> {
-    if limit == 0 || limit > 65536 { return err("CSV batch must contain 1 to 65536 rows"); }
+fn read(mut _Stream stream, mut fn() -> result<bytes> fill)
+    -> (_Stream, result<option<list<bytes>>>) {
+    if let some(problem) = stream.pending {
+        stream.pending = none();
+        return (stream, err(problem));
+    }
+    stream = _advance(stream, false, fill);
+    if let some(problem) = stream.reader.error {
+        stream.reader.error = none();
+        return (stream, err(problem));
+    }
+    let row = if stream.reader.ready { some(stream.reader.fields) } else { none() };
+    (stream, ok(row))
+}
+
+fn read_many(mut _Stream stream, int limit, mut fn() -> result<bytes> fill)
+    -> (_Stream, result<list<list<bytes>>>) {
+    if limit == 0 || limit > 65536 {
+        return (stream, err("CSV batch must contain 1 to 65536 rows"));
+    }
     let mut rows = list<list<bytes>>();
     let mut size = 0;
     for i in 0..limit {
-        match read() {
-            ok(item) {
-                let some(row) = item else { break; };
+        let (next, item) = read(stream, fill);
+        stream = next;
+        match item {
+            ok(value) {
+                let some(row) = value else { break; };
                 size += _cost(row, 1);
                 push(rows, row);
                 if size >= 4 * 1024 * 1024 { break; }
             }
             err(reason) {
-                if list_len(rows) == 0 { return err(reason); }
-                return ok(_Batch(rows, some(reason)));
+                if list_len(rows) == 0 { return (stream, err(reason)); }
+                stream.pending = some(reason);
+                break;
             }
         }
     }
-    ok(_Batch(rows, none()))
+    (stream, ok(rows))
 }
 
-fn _lookup(list<int> positions, mut fn(int) -> result<option<list<bytes>>> read)
+// Build a layout without consuming a data row on an invalid schema.
+// Only a successfully checked schema can replace the worker's cache.
+fn read_record(mut _Stream stream, option<_Layout> cached, fn() -> _Schema schema,
+               mut fn() -> result<bytes> fill)
+    -> (_Stream, option<_Layout>, result<option<list<_Value>>>) {
+    let plan = if let some(known) = cached {
+        known
+    } else {
+        let mut names: option<list<bytes>> = none();
+        if stream.reader.format.headers {
+            let (next, columns) = headers(stream, fill);
+            stream = next;
+            match columns {
+                ok(row) { names = some(row); }
+                err(problem) { return (stream, none(), err(problem)); }
+            }
+        }
+        match _layout(schema(), names) {
+            ok(checked) { checked }
+            err(problem) { return (stream, none(), err(problem)); }
+        }
+    };
+    let (next, item) = read(stream, fill);
+    let decoded = match item {
+        err(problem) { err(problem) }
+        ok(record) {
+            if let some(row) = record {
+                match _cells(plan, row, next.reader.start.record) {
+                    ok(values) { ok(some(values)) }
+                    err(reason) { err(reason) }
+                }
+            } else { ok(none()) }
+        }
+    };
+    (next, some(plan), decoded)
+}
+
+fn lookup(list<int> positions, mut fn(int) -> result<option<list<bytes>>> read)
     -> result<list<list<bytes>>> {
     if list_len(positions) > 4096 { return err("CSV lookup exceeds 4096 rows"); }
     let mut rows = list<list<bytes>>();
@@ -93,8 +163,19 @@ fn _lookup(list<int> positions, mut fn(int) -> result<option<list<bytes>>> read)
     ok(rows)
 }
 
-fn _skip(int limit, mut fn() -> result<bool> advance) -> result<int> {
+fn skip(mut _Stream stream, int limit, mut fn() -> result<bytes> fill)
+    -> (_Stream, result<int>) {
     let mut count = 0;
-    while count < limit && advance()? { count += 1; }
-    ok(count)
+    while count < limit {
+        let (next, item) = read(stream, fill);
+        stream = next;
+        match item {
+            err(problem) { return (stream, err(problem)); }
+            ok(row) {
+                if is_none(row) { break; }
+                count += 1;
+            }
+        }
+    }
+    (stream, ok(count))
 }

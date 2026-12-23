@@ -301,7 +301,7 @@ Consume up to `limit` records and return the number skipped. An early EOF gives 
 
 ### `csv.read_many`
 
-Read up to the requested row count, which must be between 1 and 65,536. A batch can stop near 4 MiB or before an error, which is then reported on the next read. An empty successful batch means EOF.
+Read up to the requested row count, which must be between 1 and 65,536. A batch can stop near 4 MiB or before an error. After a partial batch, the next data read or positive skip reports that error once. A header request or `skip(input, 0)` leaves it pending. An empty successful batch means EOF.
 
 ## Fetch rows by index
 
