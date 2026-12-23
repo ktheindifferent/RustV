@@ -162,3 +162,190 @@ fn test_compiler_inherited_requirements() -> result<unit> {
         ok(())
     })
 }
+
+// A contract describes each method independently of implementation order.
+// An arity or label error must still point at the supplied declaration.
+fn test_compiler_contract_labels() -> result<unit> {
+    trials(|n| {
+        let name = "Reader"+int_text(n);
+        let arity = 1+n%5;
+        let labels = [for i in 0..arity { "arg"+int_text(draw(n,i))+"_"+int_text(i) }];
+        let method = "get"+int_text(n);
+        let optional = Requirement("fallback",[],true);
+        let getter = Requirement(method,labels,false);
+        let prefix = [for i in 0..(draw(n,7)%5) { Requirement("id"+int_text(i),[],false) }];
+        let must = [getter,optional,..prefix];
+        let provided = [..prefix,getter];
+        test.equal(check_contract(name,must,provided).message,"");
+        test.equal(check_contract(name,must,[optional,..provided]).message,"");
+        let at = list_len(prefix);
+        let missing = check_contract(name,must,prefix);
+        test.equal((missing.index,missing.message),(at,"missing method "+method+" for trait "+name));
+        let pos = draw(n,8)%arity;
+        let mut renamed = labels;
+        renamed[pos] = "unknown";
+        let heading = "method "+name+"."+method;
+        let issue = check_contract(name,must,[..prefix,Requirement(method,renamed,false)]);
+        test.equal((issue.index,issue.message),(at,heading+" needs parameter "+labels[pos]+" at position "+int_text(pos+1)));
+        for bad in [labels[..pos],[..labels,"extra"]] {
+            let wrong = check_contract(name,must,[..prefix,Requirement(method,bad,false)]);
+            let suffix = if arity == 1 { " argument" } else { " arguments" };
+            test.equal((wrong.index,wrong.message),(at,heading+" expects "+int_text(arity)+suffix));
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_requirement_implications() -> result<unit> {
+    trials(|n| {
+        let name = "Element"+int_text(n);
+        let numeric = ["number","add","eq","<="];
+        let relations = [("integer",[..numeric,"ord","hash"]),("float",[..numeric,"signed"]),
+                         ("signed",numeric),("number",numeric),("ord",["eq","<="]),("hash",["eq"])];
+        let other = "Custom"+int_text(draw(n,0));
+        for (given,supports) in relations {
+            for needed in [..supports,other] {
+                let expected = needed != other;
+                let proved = match bound_proof(given,needed) {
+                    BoundProof::Implied { true }
+                    BoundProof::Missing { false }
+                    BoundProof::Conflict { return err("unexpected conflict"); }
+                };
+                test.equal(proved,expected);
+                test.equal(parameter_problem(name,["show",given],needed) == "",expected);
+            }
+        }
+        for denied in ["integer","hash","ord"] {
+            for (a,b) in [("float",denied),(denied,"float")] {
+                let BoundProof::Conflict = bound_proof(a,b) else { return err("incompatible pair"); };
+                test.equal(parameter_problem(name,[a],b),
+                    "the \x60"+a+"\x60 bound on "+name+" excludes \x60"+b+"\x60");
+                let parsed = parse_bounds([a,"+",b,","],0,name,false,[]);
+                test.equal((parsed.next,parsed.error),(3,"float cannot be combined with integer, ord or hash for "+name));
+            }
+        }
+        let member = "Self::"+name;
+        test.equal(parameter_problem(member,["show"],"<="),
+            "associated type "+member+" requires \x60ord\x60 on its trait declaration");
+        test.equal(parameter_problem("Self",["eq"],other),
+            "default method requires \x60Self: "+other+"\x60, which the trait does not guarantee");
+        test.equal(parameter_problem(name,[other,"eq"],"<="),
+            "declare \x60"+name+": "+other+" + ord\x60 in the type parameters");
+        let at = n%6;
+        let prefix = [";";at];
+        for (word,code) in [("signed","RvSigned"),("float","RvFloat"),("integer","RvInteger"),("show","RvTextPart")] {
+            let input = [..prefix,word,"+",other,","];
+            let parsed = parse_bounds(input,at,name,false,[other]);
+            test.equal((parsed.code,parsed.next,parsed.error),(" + "+code+" + rv_"+other,at+3,""));
+        }
+        let unavailable = parse_bounds([..prefix,other,"+","show",","],at,name,true,[other]);
+        test.equal((unavailable.next,unavailable.error),(at+3,"show requires the text runtime"));
+        ok(())
+    })
+}
+
+// Check each operation against an independent table for primitive types
+// and a generated record. A diagnostic must have a nonempty message.
+fn test_compiler_concrete_bounds() -> result<unit> {
+    trials(|n| {
+        let index = n%4;
+        let signed = ["i8","i16","i32","i64"][index];
+        let unsigned = ["u8","u16","u32","int"][index];
+        let real = ["f32","f64"][n%2];
+        let record = "Data"+int_text(draw(n,0));
+        let integer = ["number","add","show","integer","eq","hash","ord","<=","json","send"];
+        let printable = ["eq","show","hash","ord","<=","json","send"];
+        let rows = [(signed,[..integer,"signed"]),(unsigned,integer),
+                    (real,["number","add","show","float","signed","eq","<=","json","send"]),
+                    ("text",[..printable,"add"]),("bool",printable),("fn",["send"])];
+        for bound in [..integer,"signed","float"] {
+            for (kind,accepted) in rows {
+                let expected = if list_contains(accepted,bound) { "accept" } else { "reject" };
+                test.equal(rule_kind(bound_rule(kind,bound,false,false)),expected);
+            }
+            let inferred = rule_kind(bound_rule(record,bound,true,false));
+            test.equal(inferred,if bound == "send" { "elements" } else { "reject" });
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_where_positions() -> result<unit> {
+    trials(|n| {
+        let param = "T"+int_text(n);
+        let custom = "Trait"+int_text(draw(n,0));
+        let prefix = [";";n%5];
+        let open = list_len(prefix)+2;
+        let head = [..prefix,"fn","check","<",param,",","U",":","eq",">","(",param,"value",")"];
+        let field = [custom,"<","fn","(","(",param,",","int",")",")","-",">","U",",",param,">"];
+        let keyword = list_len(head);
+        let first = keyword+3;
+        let next = first+list_len(field);
+        let words = [..head,"where","U",":",..field,",",param,":","send",",",param,":","show","{","}"];
+        let clauses = where_clauses(words);
+        test.equal(list_len(clauses),1);
+        let clause = clauses[0];
+        test.equal((clause.keyword,clause.end,clause.error),(keyword,list_len(words)-2,""));
+        test.equal(list_len(clause.bounds),3);
+        for i,b in clause.bounds {
+            let insert = if i == 0 { open+6 } else { open+2 };
+            let start = [first,next+3,next+7][i];
+            let end = [next,next+4,next+8][i];
+            test.equal((b.insert,b.append,b.start,b.end),(insert,i != 1,start,end));
+            test.equal(bound_end(words,b.start,clause.end),end);
+        }
+        for close in ["]",")"] {
+            let short = [..prefix,..field,close,",","bad"];
+            test.equal(bound_end(short,list_len(prefix),list_len(short)),list_len(short)-3);
+        }
+        let malformed = [..prefix,"<",",",param,">","where",param,":","eq"];
+        let pos = list_len(prefix);
+        let broken = where_predicates(malformed,pos,pos+4,list_len(malformed));
+        test.equal((broken.end,broken.error),(pos+5,"unknown type parameter "+param+" in where clause"));
+        for (suffix,reason) in [(["where"],"expected a type parameter after where"),
+                    (["where",param],"expected : after "+param+" in where clause"),
+                    (["where",param,":"],"expected a bound for "+param+" in where clause")] {
+            let short = [..head,..suffix];
+            let result = where_predicates(short,open,keyword,list_len(short));
+            test.equal((result.end,result.error),(list_len(short),reason));
+        }
+        ok(())
+    })
+}
+
+// An unknown receiver uses the first compatible implementation. Trait
+// declarations serve as a fallback only when there is no concrete one.
+fn test_compiler_method_candidates() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%9;
+        let at = draw(n,0)%count;
+        let trait_item = MethodCandidate(false,false,true,true,true);
+        let associated = MethodCandidate(false,true,false,true,true);
+        let direct = MethodCandidate(true,false,false,true,true);
+        let hidden = MethodCandidate(true,false,false,false,true);
+        let mismatched = MethodCandidate(true,false,false,true,false);
+        let skip = [associated;count];
+        let MethodChoice::Missing = select_method(false,false,skip) else { return err("associated method used"); };
+        let choices = [..skip[..at],trait_item,..skip[at..],trait_item];
+        let MethodChoice::Use(selected) = select_method(false,false,choices) else { return err("no fallback"); };
+        test.equal(selected,at);
+        let prefix = [..choices,..skip];
+        let offset = list_len(prefix);
+        let MethodChoice::Use(chosen) = select_method(false,false,[..prefix,direct,..choices,direct])
+            else { return err("equivalent candidates"); };
+        test.equal(chosen,offset);
+        for bad in [hidden,mismatched] {
+            let MethodChoice::Ambiguous = select_method(false,false,[..prefix,direct,..skip,bad])
+                else { return err("incompatible signatures"); };
+        }
+        for known in [true,false] {
+            let MethodChoice::Hidden(index) = select_method(known,false,[..prefix,hidden])
+                else { return err("visibility"); };
+            test.equal(index,offset);
+        }
+        let MethodChoice::WrongReceiver(wrong) = select_method(true,true,[..prefix,direct])
+            else { return err("wrong receiver"); };
+        test.equal(wrong,offset);
+        ok(())
+    })
+}

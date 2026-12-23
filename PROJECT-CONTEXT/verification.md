@@ -403,6 +403,12 @@ token positions across shifted prefixes and truncated lists. In
 the 32-bit limit in `decimal_length`. A shift in parentheses inside the
 dimension must not close the array type.
 
+Run `python3 tools/contracts.py compiler.bounds compiler.calls --seed 265411 --cases 1024`
+to check method selection, parameter suggestions and `where` insertion
+positions. Keep the concrete type table independent of the implication
+rules. A numeric bound permits comparison even when it cannot establish
+total ordering.
+
 The declaration fuzzer found a stage disagreement with
 `python3 tests/compiler_fuzz.py --declarations --seed 20344765 --cases 1`.
 When a closing angle is missing, the type parser can see an interpolation
