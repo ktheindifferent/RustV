@@ -33,6 +33,7 @@ DECLARATION = re.compile(r"^(?:(?:pub|export) )?fn (\w+)\b", re.M)
 # Extra suites name their target explicitly. Incidental imports, including
 # utilities used to construct test inputs, do not count toward that target.
 EXTRA_MODULE_SUITES = {
+    "stdlib.arduino_math": ("arduino",),
     "stdlib.csv_records": ("csv",),
     "stdlib.fs_bounds": ("fs",),
     "stdlib.fs_stream": ("fs",),

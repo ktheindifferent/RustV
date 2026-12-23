@@ -351,9 +351,16 @@ decode the upper limit of each array and EEPROM comparison. The tests
 distinguish a direct access that must stop on failure from an optional
 read that must return an absent value.
 
+The [AVR instruction tests](../tests/contracts/stdlib/arduino_math.rv)
+compile small sketches and decode the instructions that compute each
+result. They compare 16-bit checked, saturating and wrapping operations
+with wider integer arithmetic. They also simulate empty and ready serial
+ports and a clock tick between loads, check interrupt vectors, and reject
+unexpected memory accesses. Run `make check-arduino` for full programs in QEMU.
+
 ```sh
 python3 tools/contracts.py stdlib.disk stdlib.fat stdlib.fat_info stdlib.initrd kernel.initrd --cases 256
-python3 tools/contracts.py stdlib.arduino --seed 35781 --cases 256
+python3 tools/contracts.py stdlib.arduino stdlib.arduino_math --seed 35781 --cases 256
 ```
 
 The [statistics tests](../tests/contracts/stdlib/stats_series.rv) choose

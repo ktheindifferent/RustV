@@ -39,6 +39,10 @@ for target, group in contract_coverage.CODEC_MODULES.items():
     public = {"kernel." + name for stem in group for exported, name in
               contract_kernels.DECLARATION.findall((ROOT / f"core/{stem}.rv").read_text()) if exported}
     assert public and public <= set(suite["calls"]), public - set(suite["calls"])
+avr, = contracts.select(report["suites"], ["stdlib.arduino_math"])
+assert {"arduino.compile", "arduino.profile"} <= set(avr["calls"])
+assert {"test_avr_math_results", "test_avr_clock_reads", "test_avr_poll_flags",
+        "test_avr_masks_and_logic", "test_avr_interrupt_writes"} <= set(avr["cases"])
 assert len(contracts.select(report["suites"], ["stdlib.bytes"])[0]["calls"]) == 35
 limits, = contracts.select(report["suites"], ["stdlib.json_limits"])
 assert {"json.parse", "json.pointer", "json.replace_at", "json.remove_at"} <= set(limits["calls"])

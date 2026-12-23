@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Decode the small instruction subset used by these one-expression AVR
+// sketches. Stop at the end of setup and reject all unexpected accesses.
+// tests/arduino_qemu.rv checks complete boards with a separate emulator.
+use std arduino as a;
+use std bytes as buf;
+use std test;
+
+copy struct AvrInputs(int status, int octet, int millis, int ticks, bool interrupt);
+
+fn avr_word(bytes image, int pc) -> int {
+    image[pc*2] | (image[pc*2+1]<<8)
+}
+
+fn avr_relative(int pc, int encoded, int span) -> result<int> {
+    if encoded < span/2 { return ok(pc+encoded); }
+    if span-encoded > pc { return err("jump before reset"); }
+    ok(pc-(span-encoded))
+}
+
+// Decode the two calls in the reset sequence. The clock-enabled image
+// has vectors and an interrupt handler before the reset code.
+fn avr_setup(bytes image) -> result<(int,int)> {
+    let words = buf.len(image)/2;
+    if buf.len(image)%2 != 0 || words < 13 { return err("short AVR image"); }
+    for i in 0..words-4 {
+        if avr_word(image,i) == 0x940e && avr_word(image,i+2) == 0x940e &&
+            avr_word(image,i+4) == 0xcffd {
+            let begin = avr_word(image,i+1);
+            let end = avr_word(image,i+3);
+            if begin < i+5 || begin >= end || end >= words || avr_word(image,end) != 0x9508 {
+                return err("invalid setup or cycle address");
+            }
+            return ok((begin,end));
+        }
+    }
+    err("missing startup calls")
+}
+
+fn avr_result(a.Program program, AvrInputs input, bool timed, bool checked) -> result<(int,int)> {
+    let image = program.flash;
+    let info = a.profile(program.target);
+    let size = if checked { 3 } else { 2 };
+    let base = if program.target == a.Board::Mega2560 { 512 } else { 256 };
+    let first = base + (if timed { 2 } else { 0 });
+    if program.static_ram != first-base+size || buf.len(image) > info.flash ||
+        program.static_ram+program.stack > info.ram { return err("AVR storage budget"); }
+    let (begin,end) = avr_setup(image)?;
+    let mut pc = begin;
+    let mut r = array[0;32];
+    let mut ram = array[0;3];
+    let mut stack = array[0;2];
+    let mut depth = 0;
+    let mut written = 0;
+    let mut carry = false;
+    let mut zero = false;
+    let mut consumed = false;
+    let mut stamp = input.millis;
+    // Even restoring division takes fewer than 512 instructions here.
+    for step in 0..512 {
+        if pc < begin || pc >= end { return err("control left setup"); }
+        let code = avr_word(image,pc);
+        pc += 1;
+        let pair = code&0xfc00;
+        let single = code&0xfe0f;
+        let d = (code>>4)&31;
+        let s = (code&15)|((code>>5)&16);
+        let imm = (code&15)|((code>>4)&240);
+        if code == 0x9508 {
+            if pc != end || depth != 0 || written != size || r[1] != 0 {
+                return err("unfinished store, unbalanced stack or clobbered zero register");
+            }
+            if (input.status >= 128) != consumed { return err("UART consumption"); }
+            return ok((ram[0]+256*ram[1],ram[2]));
+        } else if code == 0x940c {
+            if pc >= end { return err("truncated absolute jump"); }
+            pc = avr_word(image,pc);
+        } else if (code&0xf000) == 0xc000 {
+            pc = avr_relative(pc,code&4095,4096)?;
+        } else if pair == 0xf000 || pair == 0xf400 {
+            let flag = code&7;
+            if flag > 1 { return err("unknown status flag"); }
+            let set = if flag == 0 { carry } else { zero };
+            if set == (pair == 0xf000) { pc = avr_relative(pc,(code>>3)&127,128)?; }
+        } else if (code&0xfe08) == 0xfe00 {
+            // SBRS in the UART poll skips a one-word relative jump.
+            if pc >= end || (avr_word(image,pc)&0xf000) != 0xc000 { return err("invalid skip"); }
+            if (r[d]&(1<<(code&7))) != 0 { pc += 1; }
+        } else if single == 0x920f {
+            if depth == 2 { return err("operand stack overflow"); }
+            stack[depth] = r[d];
+            depth += 1;
+        } else if single == 0x900f {
+            if depth == 0 { return err("operand stack underflow"); }
+            depth -= 1;
+            r[d] = stack[depth];
+        } else if single == 0x9200 || single == 0x9000 {
+            if pc >= end { return err("truncated data address"); }
+            let at = avr_word(image,pc);
+            pc += 1;
+            if single == 0x9200 {
+                if written >= size || at != first+written { return err("unexpected write address"); }
+                ram[written] = r[d];
+                written += 1;
+            } else if at == 0xc0 {
+                r[d] = input.status;
+            } else if at == 0xc6 {
+                if consumed || input.status < 128 { return err("read from empty UART"); }
+                consumed = true;
+                r[d] = input.octet;
+            } else if timed && (at == base || at == base+1) {
+                // On request, interrupt after the first pair of loads.
+                if at == base { r[d] = stamp&255; }
+                else {
+                    r[d] = stamp>>8;
+                    if input.interrupt { stamp = (input.millis+1)&65535; }
+                }
+            } else if timed && (at == 0x84 || at == 0x85) {
+                r[d] = if at == 0x84 { input.ticks&255 } else { input.ticks>>8 };
+            } else { return err(f"unexpected read address {at}"); }
+        } else if (code&0xf000) == 0xe000 {
+            r[16+(d&15)] = imm;
+        } else if (code&0xf000) == 0x6000 || (code&0xf000) == 0x7000 {
+            let reg = 16+(d&15);
+            r[reg] = if (code&0xf000) == 0x6000 { r[reg]|imm } else { r[reg]&imm };
+            zero = r[reg] == 0;
+        } else if (code&0xff00) == 0x0100 {
+            let dest = (d&15)*2;
+            let source = (s&15)*2;
+            r[dest] = r[source];
+            r[dest+1] = r[source+1];
+        } else if pair == 0x2c00 { r[d] = r[s]; }
+        else if pair == 0x9c00 {
+            let product = r[d]*r[s];
+            r[0] = product&255;
+            r[1] = product>>8;
+            zero = product == 0;
+            carry = product >= 32768;
+        } else if pair == 0x0c00 || pair == 0x1c00 {
+            let total = r[d]+r[s]+(if pair == 0x1c00 && carry { 1 } else { 0 });
+            carry = total >= 256;
+            r[d] = total&255;
+            zero = r[d] == 0;
+        } else if pair == 0x1800 || pair == 0x0800 || pair == 0x1400 || pair == 0x0400 {
+            let chained = pair == 0x0800 || pair == 0x0400;
+            let sub = r[s]+(if chained && carry { 1 } else { 0 });
+            let difference = (256+r[d]-sub)&255;
+            carry = r[d] < sub;
+            zero = difference == 0 && (!chained || zero);
+            if pair == 0x1800 || pair == 0x0800 { r[d] = difference; }
+        } else if pair == 0x2000 || pair == 0x2400 || pair == 0x2800 {
+            r[d] = if pair == 0x2000 { r[d]&r[s] } else if pair == 0x2400 { r[d]^r[s] } else { r[d]|r[s] };
+            zero = r[d] == 0;
+        } else if single == 0x9406 || single == 0x9407 {
+            let high = if single == 0x9407 && carry { 128 } else { 0 };
+            carry = (r[d]&1) != 0;
+            r[d] = (r[d]>>1)+high;
+            zero = r[d] == 0;
+        } else if single == 0x940a {
+            r[d] = (r[d]+255)&255;
+            zero = r[d] == 0;
+        } else if code == 0x9700 {
+            zero = r[24] == 0 && r[25] == 0;
+            carry = false;
+        } else { return err(f"unexpected instruction {code}"); }
+    }
+    err("AVR instruction limit")
+}
+
+fn avr_board(int n) -> a.Board {
+    [a.Board::Uno,a.Board::Nano,a.Board::Duemilanove168,a.Board::Mega2560][draw(n,8)%4]
+}
+
+fn test_avr_math_results() -> result<unit> {
+    trials(|n| {
+        let x = if (n&1) == 0 { n&65535 } else { draw(n,0)&65535 };
+        let values = [0,1,2,7,15,16,17,255,256,32768,65535,draw(n,1)&65535];
+        let y = values[draw(n,2)%list_len(values)];
+        let ops = ["checked_add","checked_sub","checked_mul","checked_div","checked_rem",
+                   "checked_div_euclid","checked_rem_euclid","checked_shl","checked_shr",
+                   "saturating_add","saturating_sub","saturating_mul",
+                   "wrapping_add","wrapping_sub","wrapping_mul"];
+        let which = draw(n,3)%list_len(ops);
+        let method = ops[which];
+        let checked = which < 9;
+        let shift = which == 7 || which == 8;
+        let suffix = if shift { "" } else { "u16" };
+        let start = "use std math as m; fn setup() { let value = m.";
+        let end = "; } fn cycle() {}";
+        let code = start + f"{method}({x}u16,{y}{suffix})" + end;
+        let board = avr_board(n);
+        let program = a.compile(board,code)?;
+        let (value,flag) = avr_result(program,AvrInputs(0,0,0,0,false),false,checked)?;
+        let (raw,valid) = match which {
+            0 | 9 | 12 { (x+y,x+y <= 65535) }
+            1 | 10 | 13 { (65536+x-y,x >= y) }
+            2 | 11 | 14 { (x*y,x*y <= 65535) }
+            3 | 5 { (if y == 0 { 0 } else { x/y },y != 0) }
+            4 | 6 { (if y == 0 { 0 } else { x%y },y != 0) }
+            7 { (if y >= 16 { 0 } else { x<<y },y < 16) }
+            _ { (if y >= 16 { 0 } else { x>>y },y < 16) }
+        };
+        let expected = if valid || which >= 12 { raw&65535 }
+            else if checked || which == 10 { 0 } else { 65535 };
+        if value != expected || flag != (if checked && valid { 1 } else { 0 }) {
+            return err(f"{method}({x},{y}) computed {value}, flag {flag}");
+        }
+        let bad = if shift { f"{method}({x}u16,{y}u16)" } else { f"{method}({x}u16,{y})" };
+        test.expect(is_err(a.compile(board,start+bad+end)),"incorrect operand type");
+        ok(())
+    })
+}
+
+fn test_avr_clock_reads() -> result<unit> {
+    trials(|n| {
+        let board = avr_board(n);
+        let now = [0,255,256,65535,n&65535][draw(n,0)%5];
+        let ticks = [0,1,2,1998,1999,2000,65535,draw(n,2)%2000][draw(n,1)%8];
+        let fine = (n&1) == 0;
+        let name = if fine { "micros" } else { "millis" };
+        let code = f"host fn {name}() -> u16; fn setup() " + "{ let value = " + name +
+            "(); } fn cycle() {}";
+        let program = a.compile(board,code)?;
+        let mega = board == a.Board::Mega2560;
+        let slots = if mega { 57 } else { 26 };
+        let compare = if mega { 17 } else { 11 };
+        test.equal(program.stack,if mega { 9 } else { 7 });
+        test.expect(buf.len(program.flash) > 4*slots,"short interrupt table");
+        for i in 1..slots {
+            test.equal(avr_word(program.flash,i*2),0x940c);
+            test.equal(avr_word(program.flash,i*2+1),2*(if i == compare { slots } else { i }));
+        }
+        for interrupt in [false,true] {
+            let input = AvrInputs(0,0,now,ticks,interrupt);
+            let stamp = now+(if interrupt { 1 } else { 0 });
+            let subtick = if ticks > 1999 { 999 } else { ticks/2 };
+            let expected = if fine { stamp*1000+subtick } else { stamp };
+            test.equal(avr_result(program,input,true,false)?,(expected&65535,0));
+        }
+        ok(())
+    })
+}
+
+fn test_avr_poll_flags() -> result<unit> {
+    trials(|n| {
+        let source = "host fn serial_poll() -> u16; fn setup() { let value = serial_poll(); } fn cycle() {}";
+        let program = a.compile(avr_board(n),source)?;
+        let octet = n&255;
+        let status = draw(n,1)&127;
+        let flags = (status>>2)&7;
+        for ready in [false,true] {
+            let bits = if ready { 128+status } else { status };
+            let expected = if ready { 256*flags+octet } else { 65535 };
+            test.equal(avr_result(program,AvrInputs(bits,octet,0,0,false),false,false)?,(expected,0));
+        }
+        ok(())
+    })
+}
+
+fn test_avr_masks_and_logic() -> result<unit> {
+    trials(|n| {
+        let board = avr_board(n);
+        let x = n&65535;
+        let y = if n%7 == 0 { x } else { draw(n,1)&65535 };
+        let z = draw(n,2)&65535;
+        let mask = f"({x}u16 & {y}u16) | {z}u16";
+        let logic = f"{x}u16 == {y}u16 || {x}u16 < {y}u16 && {z}u16 != 0u16";
+        let answer = if x == y || (x < y && z != 0) { 1 } else { 0 };
+        let start = "fn setup() { let value = ";
+        let end = "; } fn cycle() {}";
+        for (expression,expected) in [(mask,(x&y)|z),(logic,answer)] {
+            let program = a.compile(board,start+expression+end)?;
+            test.equal(avr_result(program,AvrInputs(0,0,0,0,false),false,false)?,(expected,0));
+        }
+        // The right operand would halt on division by zero. Its code
+        // must be skipped on both short-circuit paths.
+        let zero = "1u16 / 0u16 == 1u16";
+        let check = if x%2 == 0 { "true || " } else { "false && " };
+        let skipped = a.compile(board,start+check+zero+end)?;
+        test.equal(avr_result(skipped,AvrInputs(0,0,0,0,false),false,false)?,
+                   (if x%2 == 0 { 1 } else { 0 },0));
+        ok(())
+    })
+}
+
+fn test_avr_interrupt_writes() -> result<unit> {
+    let header = "host fn millis() -> u16; host fn eeprom_update(int at,u16 value); " +
+        "host fn delay_ms(u16 n); host fn spi_begin(int hz,int mode); fn setup() { ";
+    let end = "} fn cycle() {}";
+    trials(|n| {
+        let board = avr_board(n);
+        let at = draw(n,1)%a.profile(board).eeprom;
+        let task = f"delay_ms({n&65535}u16); eeprom_update({at},{n&255}u16);";
+        let image = a.compile(board,header+task+end)?;
+        // Save SREG, disable interrupts, set EEMPE and EEPE in the
+        // protected interval, then restore the previous SREG value.
+        test.expect(buf.contains_window(image.flash,10,hex"0fb7f894fa9af99a0fbf"),"unprotected EEPROM write");
+        test.expect(buf.contains_window(image.flash,4,hex"3197f1f7"),"delay counter loop");
+        let unsupported = (125000<<(n%7))+1;
+        let bad = header+f"spi_begin({unsupported},0);"+end;
+        test.expect(is_err(a.compile(board,bad)),"rounded unsupported SPI clock");
+        ok(())
+    })
+}
