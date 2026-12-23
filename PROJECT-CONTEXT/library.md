@@ -929,6 +929,11 @@ record and checks the browser byte budget before copying each span.
 `regex_text.rs` adapts text storage. `replace.rs` owns blocking I/O.
 Preserve its reader and writer locks across the stream.
 
+The [timestamp example](../docs/standard.md#examples) uses the native
+clock and the RustV matcher and date formatter. Keep the optional Rust
+host data libraries separate from these RustV imports. The portable SDK
+test runs `tests/regex_time.rv` and checks the clock round trip offline.
+
 Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/regex.rv`,
 `build/rustv1 run tests/regex_time.rv`, `python3 tests/streams.py` and
 `echo "[]" | node tests/docs_worker.cjs` after rebuilding the playground.

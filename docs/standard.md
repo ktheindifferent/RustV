@@ -455,7 +455,7 @@ Use `fs` to append a suffix without converting a native Unix filename to UTF-8. 
 
 `regex.find_all(pattern, text)` returns a list of non-overlapping matches in input order. Each `regex.Match` has the matched `text` and zero-based UTF-8 byte offsets `start` (inclusive) and `end` (exclusive). An empty pattern matches each character boundary, including the end. Use the byte offsets to keep punctuation between successive matches. See the [regular expression guide](api/regex.md).
 
-Use `regex` to validate text and `time` to label diagnostics with UTC timestamps. The SDK precompiles the underlying `regex` and `chrono` crates.
+This native example checks a diagnostic label before reading the system clock. RustV handles the regular expression and formats the UTC timestamp. Run it with the full or portable SDK.
 
 ```rustv
 use std regex;
@@ -466,7 +466,16 @@ fn timestamp_for(text label) -> result<text> {
     if !regex.is_match(pattern, label) { return err("invalid label"); }
     return time.now_rfc3339();
 }
+
+fn main() -> result<unit> {
+    let label = "build_42";
+    let stamp = timestamp_for(label)?;
+    print(f"{stamp} {label}");
+    ok(())
+}
 ```
+
+Try changing the label to `"42_build"` to see the validation error. The pattern requires a lowercase ASCII letter at the start.
 
 `time.format_utc(seconds, nanos)` accepts a Unix seconds count and a subsecond remainder below 1,000,000,000. It preserves fractional precision with an explicit `+00:00` offset. `time.format_rfc3339(unix_ms)` returns UTC text with three fractional digits and a trailing `Z`. `time.parse_rfc3339(text)` accepts explicit offsets and discards submillisecond precision. Both return a result. The supported UTC range runs from the Unix epoch through year 9999. Invalid dates, earlier instants and leap seconds return errors. [RustV clock implementation](../core/time.rv)
 
