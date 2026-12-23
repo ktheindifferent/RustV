@@ -225,6 +225,7 @@
 
 ### Fixed
 
+- [CSV writers](docs/api/csv.md#csvencode_rows) preserve literal escape bytes inside quoted fields, including a final escape before the closing quote. This prevents a reader from dropping bytes or merging fields and records. [Record tests](docs/contract-tests.md#check-csv-records) check all four quoting modes, integer limits, aliases, malformed text and output block boundaries.
 - The API catalog and generated tests distinguish `json.keys` and `storage.keys` when both compile into the same module. Each operation now reports its own RustV source and test coverage.
 - Linux Lantern SDKs now include the replay files beside [Lantern examples](docs/lantern.md), including Loop Room, Print Studio, Signal Desk and Tide Pool.
 

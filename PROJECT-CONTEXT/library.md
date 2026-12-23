@@ -399,6 +399,13 @@ offsets valid. The browser uses the same parser with a 16,384-field
 limit in `playground/data.rs`. Run
 `printf '[]' | node tests/docs_worker.cjs` to check both limits.
 
+Inside quotes, `_unquote` consumes an explicit escape in either quote
+mode. In `_put_line`, count these extra bytes even before a delimiter
+forces quoting, then include them only for fields that actually wrap.
+Keep the implicit backslash prefix for embedded quotes distinct from
+an explicit escape. Check trailing escapes and the following record with
+`python3 tools/contracts.py stdlib.csv_records --stage 2 --replay 0`.
+
 The scanner consumes one optional UTF-8 signature at stream offset zero.
 Both `row` and the default byte writer in `core/csv_output.rv` quote a
 leading U+FEFF in the first field, since any record may start a file.

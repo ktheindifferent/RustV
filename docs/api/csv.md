@@ -168,6 +168,8 @@ Encode the supplied byte rows, including any header you provide. Choose `necessa
 
 The default `necessary` style quotes a first field beginning with `EF BB BF`. If you disable quoting, a reader can consume those bytes as a file signature.
 
+Set `escape` to a byte distinct from `quote` to read and write escaped fields. Inside a quoted field, the writer doubles each literal escape byte so the reader preserves it, even at the end of the field. With `double_quote` enabled, embedded quotes still use two quote bytes. With it disabled, set `escape` on both the reader and the writer to use that byte before each embedded quote.
+
 ### `csv.decode_rows`
 
 Parse all records as byte fields and skip the first row when `headers` is true. Use `flexible` to allow varying widths. This preserves non-UTF-8 fields. For a width error, the diagnostic gives the zero-based record and byte offset and a one-based line number. Each line feed advances the physical line even inside a quoted field or with a custom record end.

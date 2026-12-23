@@ -292,6 +292,15 @@ actual readings on each side and check the missing value separately.
 Keep the independent linear calibration and recompute the scratchpad
 CRC before testing a bad DS18B20 configuration or temperature.
 
+Run `python3 tools/contracts.py stdlib.csv stdlib.csv_records --stage 2 --seed 48167 --cases 1024 --timeout 1200 --sdk-coverage`.
+The second suite checks integer widths, alias and default handling,
+invalid UTF-8 and exact field diagnostics. Compare generated escape
+sequences byte for byte in memory and on disk. Replays 0, 1 and 2 put
+the record end one byte below, at and above a 16 KiB block boundary.
+Keep the two-row case in `tests/csv_bytes.rv` for browser coverage.
+Replay 0 also writes past the staging buffer before a width error.
+Every alias must close without publishing the incomplete file.
+
 Run `python3 tools/contracts.py stdlib.mqtt stdlib.mqtt_session --stage 2 --seed 231772 --cases 512 --sdk-coverage`.
 The packet tests build independent length prefixes and use 16 filters
 to reach a one-MiB body. The limit on 4,096 completed packets applies

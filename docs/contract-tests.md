@@ -367,6 +367,24 @@ which operands overflow a generic eight-bit addition. Each check requires
 the expected exit status and diagnostic. A crash, timeout or unexpected success fails the
 case. Valid controls must continue normally.
 
+## Check CSV records
+
+```sh
+python3 tools/contracts.py stdlib.csv stdlib.csv_records --stage 2 --seed 48167 --cases 1024 --timeout 1200 --sdk-coverage
+python3 tools/contracts.py stdlib.csv_records --stage 2 --replay 0
+```
+
+The [record tests](../tests/contracts/stdlib/csv_records.rv) check all
+eight integer widths at their limits and one value beyond, including
+the exact record and field reported on failure. They vary column order,
+aliases, missing and empty cells, invalid UTF-8 and the quoting policy.
+The writer checks compare exact bytes in memory and on disk before
+reading the records back. Replay inputs `0`, `1` and `2` place the end of
+an escaped row just below, at and just above the 16 KiB block boundary.
+The next row must remain intact. Failed writes through a second handle
+must close the writer for both handles and leave the previous file
+unchanged, even after the writer has flushed a large row to staging.
+
 ## Check packed records
 
 ```sh

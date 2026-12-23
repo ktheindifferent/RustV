@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std csv;
+use std bytes as buf;
+use std encoding;
+use std fs;
+use std io;
+use std math;
+use std text;
+use std test;
+
+csv strict struct CsvSignal(alias("delta") alias("old") i64 change,
+                            default("base") option<text> label, default(false) bool active);
+csv struct CsvDatum<T>(T value);
+csv struct CsvBounds(i8 a, i16 b, i32 c, i64 d, u8 e, u16 f, u32 g, int h);
+
+fn csv_convert<T: csv>(list<T> source, csv.Dialect dialect) -> result<list<T>> {
+    let bytes = csv.encode_with(source,dialect)?;
+    csv.decode_with(bytes,dialect)
+}
+
+fn test_csv_signed_field_limits() -> result<unit> {
+    let header = "a,b,c,d,e,f,g,h\n";
+    let maxima = ["127","32767","2147483647","9223372036854775807","255","65535","4294967295","18446744073709551615"];
+    let minima = ["-128","-32768","-2147483648","-9223372036854775808","0","0","0","0"];
+    let too_high = ["128","32768","2147483648","9223372036854775808","256","65536","4294967296","18446744073709551616"];
+    let too_low = ["-129","-32769","-2147483649","-9223372036854775809","-1","-1","-1","-1"];
+    trials(|n| {
+        let fields = [for i in 0..8 { if (n >> i) & 1 == 0 { minima[i] } else { maxima[i] } }];
+        let data = header+text_join(fields,",")+"\n";
+        let rows = csv.decode::<CsvBounds>(data)?;
+        test.equal(list_len(rows),1);
+        let row = rows[0];
+        test.equal(to_i64(row.a),some(parse_i64(fields[0])?));
+        test.equal(to_i64(row.b),some(parse_i64(fields[1])?));
+        test.equal(to_i64(row.c),some(parse_i64(fields[2])?));
+        test.equal(row.d,parse_i64(fields[3])?);
+        test.equal(to_int(row.e),some(parse_int(fields[4])?));
+        test.equal(to_int(row.f),some(parse_int(fields[5])?));
+        test.equal(to_int(row.g),some(parse_int(fields[6])?));
+        test.equal(row.h,parse_int(fields[7])?);
+        test.equal(csv.encode(rows)?,data);
+        // A typed CSV hexadecimal sign follows the 0x prefix.
+        let spellings = ["0x-80","0x+7f","0x7F","0x-0","0x00","0x+00"];
+        let signed = csv.decode::<CsvDatum<i8>>("value\n"+text_join(spellings,"\n")+"\n")?;
+        test.equal(csv.encode(signed)?,"value\n-128\n127\n127\n0\n0\n0\n");
+        let invalid = ["0x-81","0x80","0x+80","0x","0x-","0xff","-0x1","0xg"];
+        test.expect(is_err(csv.decode::<CsvDatum<i8>>("value\n"+invalid[n%8]+"\n")),
+                    "accepted invalid hexadecimal field");
+        let i = draw(n,0)%8;
+        let names = csv.columns::<CsvBounds>();
+        for broken in [too_high[i],too_low[i],"","1.0"," 1","1e0"] {
+            let mut changed = fields;
+            changed[i] = broken;
+            let err(problem) = csv.decode::<CsvBounds>(data+text_join(changed,",")+"\n")
+                else { return err("accepted invalid integer field"); };
+            test.equal(problem,"CSV record 3 field \""+names[i]+"\": expected an integer");
+        }
+        ok(())
+    })
+}
+
+fn test_csv_header_mapping() -> result<unit> {
+    let names = ["change","old","delta"];
+    trials(|n| {
+        let index = draw(n,1)%3;
+        let name = names[index];
+        let other = names[(index+1)%3];
+        let value = math.i64_from_bits(n);
+        let digits = i64_text(value);
+        let label = "v"+int_text(draw(n,2));
+        let active = n & 1 != 0;
+        let flag = if active { "true" } else { "false" };
+        let missing = csv.decode::<CsvSignal>(name+"\n"+digits+"\n")?;
+        test.equal(list_len(missing),1);
+        test.equal(missing[0].change,value);
+        test.equal(missing[0].label,some("base"));
+        test.equal(missing[0].active,false);
+        let encoded = "active,label,"+name+"\n"+flag+",,"+digits+"\n"+flag+","+label+","+digits+"\n";
+        let rows = csv.decode::<CsvSignal>(encoded)?;
+        test.equal(list_len(rows),2);
+        test.equal(rows[0].label,none());
+        test.equal(rows[1].label,some(label));
+        for record in rows {
+            test.equal(record.active,active);
+            test.equal(record.change,value);
+        }
+        test.equal(csv.encode(rows)?,"change,label,active\n"+digits+",,"+flag+"\n"+digits+","+label+","+flag+"\n");
+        let mut spec = csv.dialect();
+        spec.headers = n & 2 != 0;
+        spec.delimiter = if n & 4 == 0 { 9 } else { 59 };
+        let copy = csv_convert(rows,spec)?;
+        test.equal(list_len(copy),2);
+        test.equal(copy[0].label,none());
+        test.equal(copy[1].label,some(label));
+        test.equal(copy[1].change,value);
+
+        let err(collision) = csv.decode::<CsvSignal>(name+",label,"+other+"\n")
+            else { return err("accepted duplicate alias"); };
+        test.equal(collision,"CSV header column 3: duplicate column \"change\" (including aliases)");
+        let err(required) = csv.decode::<CsvSignal>("label\n"+label+"\n")
+            else { return err("accepted missing required column"); };
+        test.equal(required,"CSV header: missing column \"change\"");
+        let err(unknown) = csv.decode::<CsvSignal>(name+",extra\n"+digits+",-\n")
+            else { return err("accepted unexpected column"); };
+        test.equal(unknown,"CSV header column 2: unknown field \"extra\"");
+        let err(repeated) = csv.decode::<CsvDatum<text>>("value,value\n")
+            else { return err("accepted repeated column"); };
+        test.equal(repeated,"CSV header: duplicate column \"value\"");
+        let err(flag_error) = csv.decode::<CsvSignal>(name+",active\n"+digits+",TRUE\n")
+            else { return err("accepted malformed boolean"); };
+        test.equal(flag_error,"CSV record 2 field \"active\": expected true or false");
+        ok(())
+    })
+}
+
+fn test_csv_raw_columns() -> result<unit> {
+    trials(|n| {
+        let invalid = [hex"ff",hex"80",hex"c0af",hex"e282",hex"eda080",hex"f4908080"][n%6];
+        let ascii = encoding.bytes(int_text(n));
+        let mut spec = csv.dialect();
+        spec.flexible = n & 1 == 0;
+        let prefix = b"noise,value\n";
+        let valid = buf.join([prefix,invalid,b",",ascii,b"\n"],b"");
+        let rows = csv.decode_with::<CsvDatum<int>>(valid,spec)?;
+        test.equal(list_len(rows),1);
+        test.equal(rows[0].value,n);
+        let data = buf.join([prefix,ascii,b",",invalid,b"\n"],b"");
+        let err(bad) = csv.decode_with::<CsvDatum<text>>(data,spec)
+            else { return err("accepted malformed field"); };
+        test.equal(bad,"CSV record 2 field \"value\": expected UTF-8 text");
+        let header = buf.join([b"value,",invalid,b"\n"],b"");
+        let err(title) = csv.decode_with::<CsvDatum<int>>(header,spec)
+            else { return err("accepted malformed header"); };
+        test.equal(title,"CSV header column 2: expected UTF-8 text");
+        for wide in [false,true] {
+            let extra = if wide { b"a,b,c\n" } else { b"only\n" };
+            let err(width) = csv.decode_with::<CsvDatum<int>>(buf.concat(valid,extra),spec)
+                else { return err("accepted typed row width"); };
+            test.equal(width,"CSV record 3: expected 2 columns, found "+(if wide { "3" } else { "1" }));
+        }
+        spec.headers = false;
+        let err(positional) = csv.decode_with::<CsvDatum<text>>(b"a,b\n",spec)
+            else { return err("accepted extra positional field"); };
+        test.equal(positional,"CSV record 1: expected 1 columns, found 2");
+        ok(())
+    })
+}
+
+// Generate individual escaped tokens and their raw spellings. Always
+// include a final escape immediately before the closing quote.
+fn test_csv_literal_escape() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"escaped.csv");
+    trials(|n| {
+        let mut spec = csv.dialect();
+        spec.headers = false;
+        let escape = [92,33,126,0,255][draw(n,0)%5];
+        spec.escape = some(escape);
+        spec.double_quote = n & 1 != 0;
+        let quote_prefix = if spec.double_quote { 34 } else { escape };
+        let mut field = [97,44];
+        let mut encoded = [34,97,44];
+        let alphabet = [34,escape,44,0,10,13,65,92,254,255];
+        for i in 0..(n%24) {
+            let c = alphabet[draw(n,i+1)%list_len(alphabet)];
+            push(field,c);
+            if c == 34 { push(encoded,quote_prefix); }
+            else if c == escape { push(encoded,escape); }
+            push(encoded,c);
+        }
+        push(field,escape);
+        let a = option_ok_or(buf.from_octets(field),"arbitrary field")?;
+        let row = [a,b"ok"];
+        let plain = [b"next",b"row"];
+        let expected = option_ok_or(buf.from_octets([..encoded,escape,escape,34,44,111,107,10]),
+                                   "escaped field")?;
+        let both = buf.concat(expected,b"next,row\n");
+        test.equal(csv.encode_rows([row,plain],spec)?,both);
+        test.equal(csv.decode_rows(both,spec)?,[row,plain]);
+        let output = csv.writer(some(file),spec)?;
+        csv.write(output,row)?;
+        csv.write_many(output,[plain])?;
+        csv.finish(output)?;
+        test.equal(io.read_all(io.open(file)?,buf.len(both))?,both);
+
+        spec.escape = some(92);
+        let digits = int_text(n);
+        let item = CsvDatum("a,\\"+digits+"\\");
+        let text_line = "\"a,\\\\"+digits+"\\\\\"\n";
+        test.equal(csv.encode_with([item],spec)?,encoding.bytes(text_line));
+        test.equal(csv_convert([item],spec)?[0].value,item.value);
+        let typed = csv.writer(some(file),spec)?;
+        csv.write_record(typed,item)?;
+        csv.finish(typed)?;
+        test.equal(io.read_all(io.open(file)?,256)?,encoding.bytes(text_line));
+        if spec.double_quote {
+            let simple = [b"a\\b",b"c"];
+            test.equal(csv.encode_rows([simple],spec)?,b"a\\b,c\n");
+        }
+        // With no explicit escape the default dialect preserves
+        // backslashes verbatim even when the delimiter forces quoting.
+        spec.escape = none();
+        spec.double_quote = true;
+        test.equal(csv.encode_with([item],spec)?,encoding.bytes("\""+item.value+"\"\n"));
+        test.equal(csv_convert([item],spec)?[0].value,item.value);
+        ok(())
+    })
+}
+
+// Include a second line after escaped cells that end on either side
+// of the output block boundary. Only some draws need a full block.
+fn test_csv_escape_blocks() -> result<unit> {
+    trials(|n| {
+        let mut spec = csv.dialect();
+        spec.headers = false;
+        spec.double_quote = n & 1 != 0;
+        spec.escape = some(92);
+        spec.crlf = n & 2 != 0;
+        let end = if spec.crlf { "\r\n" } else { "\n" };
+        let first = "begin"+end;
+        // Two quotes, a comma, two escape bytes and a record end.
+        let used = buf.len(encoding.bytes(first+","+end))+4;
+        let size = if n % 32 < 3 { 16383 + n%3 - used } else { draw(n,0)%128 };
+        let cell = text.repeat("x",size);
+        let field = cell+",\\";
+        let expected = first+"\""+cell+",\\\\\""+end+"last"+end;
+        let rows = [[b"begin"],[encoding.bytes(field)],[b"last"]];
+        let items = [CsvDatum("begin"),CsvDatum(field),CsvDatum("last")];
+        let bytes = csv.encode_rows(rows,spec)?;
+        test.equal(bytes,encoding.bytes(expected));
+        test.equal(csv.decode_rows(bytes,spec)?,rows);
+        test.equal(csv.encode_with(items,spec)?,bytes);
+        let typed = csv.decode_with::<CsvDatum<text>>(bytes,spec)?;
+        test.equal(list_len(typed),3);
+        test.equal(typed[1].value,field);
+        test.equal(typed[2].value,"last");
+
+        let bom = hex"efbbbf";
+        let raw = buf.join([bom,encoding.bytes(int_text(n)),b"\\"],b"");
+        let marked = csv.encode_rows([[raw]],spec)?;
+        let quoted = buf.join([b"\"",raw,b"\\\"",encoding.bytes(end)],b"");
+        test.equal(marked,quoted);
+        test.equal(csv.decode_rows(buf.concat(bom,marked),spec)?,[[raw]]);
+        ok(())
+    })
+}
+
+fn test_csv_quote_modes() -> result<unit> {
+    trials(|n| {
+        let mut spec = csv.dialect();
+        spec.headers = false;
+        spec.delimiter = 59;
+        spec.quote = 39;
+        spec.escape = some(126);
+        spec.crlf = n & 1 != 0;
+        spec.double_quote = n & 2 != 0;
+        let custom = n & 4 != 0;
+        if custom { spec.record_end = some(124); }
+        let end = if custom { "|" } else if spec.crlf { "\r\n" } else { "\n" };
+        let mixed = if spec.double_quote { "a''b" } else { "a~'b" };
+        // Raw value, spelling inside quotes, numeric and necessary.
+        let choices = [("cat","cat",false,false),("","",false,false),("π","π",false,false),
+                       ("a;b","a;b",false,true),("a'b",mixed,false,true),("a~b","a~~b",false,!spec.double_quote),
+                       ("+1.0","+1.0",true,false),("-.4e+3","-.4e+3",true,false),
+                       ("-inf","-inf",true,false),("NaN","NaN",true,false),
+                       ("0x12","0x12",false,false),(" 1"," 1",false,false),("2e","2e",false,false),
+                       ("a|b","a|b",false,custom),("\r","\r",false,!custom),("\n","\n",false,!custom)];
+        let order = [for i in 0..8 { draw(n,i)%list_len(choices) }];
+        for style in ["necessary","always","never","non_numeric"] {
+            spec.quote_style = style;
+            spec.quoting = n%7 != 0;
+            let mut raw = list<bytes>();
+            let mut wanted = list<text>();
+            for index in order {
+                let (value,inside,numeric,required) = choices[index];
+                let wrap = spec.quoting && (style == "always" || (style == "non_numeric" && !numeric) ||
+                                           (style == "necessary" && required));
+                push(raw,encoding.bytes(value));
+                push(wanted,if wrap { "'"+inside+"'" } else { value });
+            }
+            let expected = encoding.bytes(text_join(wanted,";")+end);
+            let bytes = csv.encode_rows([raw],spec)?;
+            test.equal(bytes,expected);
+            if spec.quoting && style != "never" {
+                test.equal(csv.decode_rows(bytes,spec)?,[raw]);
+            }
+            let blank = encoding.bytes("''"+end);
+            test.equal(csv.encode_rows([[b""]],spec)?,blank);
+            test.equal(csv.encode_rows([list<bytes>()],spec)?,blank);
+        }
+        ok(())
+    })
+}
+
+fn test_csv_dialect_limits() -> result<unit> {
+    trials(|n| {
+        let invalid = if n%2 == 0 { 256+draw(n,0)%1000 } else { MAX_INT };
+        let row = CsvDatum("x");
+        let message = "CSV control byte "+int_text(invalid)+" exceeds 255";
+        for case in 0..4 {
+            let mut spec = csv.dialect();
+            if case == 0 { spec.delimiter = invalid; }
+            else if case == 1 { spec.quote = invalid; }
+            else if case == 2 { spec.record_end = some(invalid); }
+            else { spec.escape = some(invalid); }
+            test.equal(csv.encode_rows([[b"foo"]],spec),err(message));
+            test.equal(csv.encode_with([row],spec),err(message));
+            let err(input) = csv.decode_with::<CsvDatum<text>>(b"value\nx\n",spec)
+                else { return err("accepted invalid byte control"); };
+            test.equal(input,message);
+        }
+        let mut spec = csv.dialect();
+        spec.quote_style = "bad"+int_text(n);
+        test.equal(csv.encode_with([row],spec),err("unknown CSV quote style"));
+        spec = csv.dialect();
+        spec.headers = false;
+        let count = 1+draw(n,1)%8;
+        let fields = [for i in 0..count { encoding.bytes(int_text(i)) }];
+        test.expect(is_err(csv.encode_rows([fields,[..fields,b"x"]],spec)),"unexpected field count");
+        spec.flexible = true;
+        let rows = [fields,[..fields,b"x"]];
+        test.equal(csv.decode_rows(csv.encode_rows(rows,spec)?,spec)?,rows);
+        ok(())
+    })
+}
+
+fn test_csv_rejected_writes() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"staged.csv");
+    let original = b"previous,record\n";
+    io.with_writer(file, |sink| io.write(sink,original))?;
+    trials(|n| {
+        let mut spec = csv.dialect();
+        spec.headers = n & 1 != 0;
+        spec.escape = some(92);
+        spec.double_quote = n & 2 != 0;
+        let mut invalid = spec;
+        invalid.escape = some(256+draw(n,1)%256);
+        let err(reason) = csv.writer(some(file),invalid) else { return err("accepted escape byte"); };
+        test.equal(reason,"CSV control byte "+int_text(option_unwrap_or(invalid.escape,0))+" exceeds 255");
+        let out = csv.writer(some(file),spec)?;
+        let other = out;
+        let size = 1+draw(n,0)%8;
+        let field = if n%32 == 0 { encoding.bytes(text.repeat("a,\\",4096)) } else { b"x,\\" };
+        let row = [for i in 0..size { field }];
+        let mismatch = err("cannot change the CSV output schema");
+        if n%5 < 2 {
+            csv.write(other,row)?;
+            let bad = if n & 1 == 0 { [..row,b"extra"] } else { row[..size-1] };
+            let expected = "CSV error: found record with "+int_text(list_len(bad))+
+                           " fields, but the previous record has "+int_text(size)+" fields";
+            if n%5 == 0 { test.equal(csv.write(out,bad),err(expected)); }
+            else { test.equal(csv.write_many(out,[row,bad,row]),err(expected)); }
+        } else {
+            csv.write_record(out,CsvDatum(n))?;
+            if n%5 == 2 { test.equal(csv.write_record(other,CsvDatum(int_text(n))),mismatch); }
+            else if n%5 == 3 { test.equal(csv.write(other,row),mismatch); }
+            else { test.equal(csv.write_many(other,[]),mismatch); }
+        }
+        test.equal(csv.finish(other),err("CSV output is closed"));
+        test.equal(csv.write(out,row),err("CSV output is closed"));
+        test.equal(io.read_all(io.open(file)?,buf.len(original))?,original);
+        ok(())
+    })
+}

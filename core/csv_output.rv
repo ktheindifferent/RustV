@@ -5,7 +5,7 @@ use std bytes as buf;
 copy enum _Style { Always, Necessary, Never, NonNumeric }
 
 copy struct _Output(int delimiter, int quote, int escape, bool double_quote, _Style style,
-                    int end, bool crlf);
+                    int end, bool crlf, bool has_escape);
 
 fn _control(int value) -> result<int> {
     if value > 255 { return err("CSV control byte " + int_text(value) + " exceeds 255"); }
@@ -26,7 +26,7 @@ fn _output(Dialect spec) -> result<_Output> {
     let escape = _control(option_unwrap_or(spec.escape, 92))?;
     let use_style = if spec.quoting { style } else { _Style::Never };
     ok(_Output(delimiter, quote, escape, spec.double_quote, use_style, end,
-        spec.crlf && spec.record_end == none()))
+        spec.crlf && spec.record_end == none(), is_some(spec.escape)))
 }
 
 fn _width(option<int> first, int count, bool flexible, text where) -> result<option<int>> {
@@ -76,6 +76,10 @@ fn _put_line(mut _Lines lines, list<bytes> row, _Output format, bool more) -> _L
     let blank = fields == 0 || (fields == 1 && buf.len(row[0]) == 0);
     let mut length = if blank { 3 } else { fields };
     if format.crlf { length += 1; }
+    // The reader consumes an explicit escape inside quoted fields,
+    // including when embedded quotes use doubling. Leave ordinary
+    // backslashes alone when no escape byte was configured.
+    let escape = if format.has_escape { format.escape } else { 256 };
     let mut quotes = list<bool>();
     if !blank {
         for column, field in row {
@@ -84,14 +88,15 @@ fn _put_line(mut _Lines lines, list<bytes> row, _Output format, bool more) -> _L
                 (format.style == _Style::Necessary && column == 0 && buf.starts_with(field, hex"efbbbf")) ||
                 (format.style == _Style::NonNumeric && !_numeric(buf.len(field), |i| byte_at(field, i)));
             length += buf.len(field);
+            let mut prefixes = 0;
             if wrap || format.style == _Style::Necessary {
                 for i in 0..buf.len(field) {
                     let c = byte_at(field, i);
-                    if c == format.quote { length += 1; }
+                    if c == format.quote || c == escape { prefixes += 1; }
                     if !wrap && _special(c, format) { wrap = true; }
                 }
             }
-            if wrap { length += 2; }
+            if wrap { length += 2 + prefixes; }
             push(quotes, wrap);
         }
     }
@@ -124,8 +129,8 @@ fn _put_line(mut _Lines lines, list<bytes> row, _Output format, bool more) -> _L
             let field = row[i];
             for j in 0..buf.len(field) {
                 let c = byte_at(field, j);
-                if wrap && c == format.quote {
-                    lines.data[at] = prefix;
+                if wrap && (c == format.quote || c == escape) {
+                    lines.data[at] = if c == format.quote { prefix } else { c };
                     at += 1;
                 }
                 lines.data[at] = c;
