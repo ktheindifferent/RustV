@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Row-major symmetric weights. Each row starts on a byte boundary.
+// Four-bit codes use the low nibble first. Each group has its own scale.
+use std math;
+use std bytes as buf;
+
+eq struct Quantized(private int rows, private int columns, private int bits, private int group,
+    private bytes codes, private Tensor scales);
+
+fn quantized_shape(Quantized matrix) -> list<int> { [matrix.rows, matrix.columns] }
+fn quantized_bits(Quantized matrix) -> int { matrix.bits }
+fn quantized_group(Quantized matrix) -> int { matrix.group }
+fn quantized_codes(Quantized matrix) -> bytes { matrix.codes }
+fn quantized_scales(Quantized matrix) -> Tensor { matrix.scales }
+
+fn _qgroups(int bits, int width, int group) -> result<int> {
+    if bits != 4 && bits != 8 { return err("expected 4 or 8 bits per weight"); }
+    if group == 0 || group > 16777216 { return err("quantization group outside 1..16777216"); }
+    ok((width - 1) / group + 1)
+}
+
+fn _qstride(int columns, int bits) -> int {
+    if bits == 4 { (columns + 1) / 2 } else { columns }
+}
+
+// The unused most-negative code would break symmetry. Reject it along
+// with nonzero padding so every packed row has one representation.
+fn from_quantized(bytes codes, Tensor scales, int columns, int bits, int group) -> result<Quantized> {
+    if rank(scales) != 2 { return err("expected a scale matrix"); }
+    let rows = scales.dims[0];
+    _size([rows, columns])?;
+    let groups = _qgroups(bits, columns, group)?;
+    let stride = _qstride(columns, bits);
+    if scales.dims[1] != groups || buf.len(codes) != rows * stride {
+        return err("quantized weights and scales have inconsistent shapes");
+    }
+    let limit = math.real((1 << (bits - 1)) - 1);
+    for scale in scales.values {
+        if scale <= 0f64 || !math.finite64(scale * limit) { return err("invalid quantization scale"); }
+    }
+    for row in 0..rows {
+        let start = row * stride;
+        for i in 0..stride {
+            let code = codes[start + i];
+            if (bits == 8 && code == 128) || (bits == 4 && ((code & 15) == 8 || code >> 4 == 8)) {
+                return err("reserved quantized weight code");
+            }
+        }
+        if bits == 4 && columns % 2 != 0 && codes[start + stride - 1] > 15 {
+            return err("nonzero padding at end of four-bit row");
+        }
+    }
+    ok(Quantized(rows, columns, bits, group, codes, scales))
+}
+
+fn quantize(Tensor matrix, int bits, int group) -> result<Quantized> {
+    if rank(matrix) != 2 { return err("quantization requires a matrix"); }
+    let rows = matrix.dims[0];
+    let columns = matrix.dims[1];
+    let groups = _qgroups(bits, columns, group)?;
+    let limit = (1 << (bits - 1)) - 1;
+    let mut scales = list<f64>();
+    let mut chunks = list<bytes>();
+    let mut octets = list<int>();
+    for row in 0..rows {
+        let start = row * columns;
+        let mut low = 0;
+        for block in 0..groups {
+            let first = block * group;
+            let end = if group > columns - first { columns } else { first + group };
+            let mut peak = 0f64;
+            for i in first..end {
+                peak = math.max64(peak, math.abs64(matrix.values[start + i]));
+            }
+            // Round scales before choosing codes. Serializing as F32 then
+            // preserves the exact values used by inference.
+            let scale = if peak == 0f64 { 1f64 }
+                else { math.widen(math.narrow(peak / math.real(limit))) };
+            if scale <= 0f64 || !math.finite64(scale) {
+                return err("weight scale outside the positive F32 range");
+            }
+            push(scales, scale);
+            for i in first..end {
+                let value = matrix.values[start + i];
+                let magnitude = math.min64(math.real(limit), math.abs64(value) / scale);
+                let some(q) = math.truncate_u64(math.round64(magnitude))
+                    else { return err("invalid quantization level"); };
+                let code = if value < 0f64 && q != 0 { (1 << bits) - q } else { q };
+                if bits == 8 { push(octets, code); }
+                else if i % 2 == 0 {
+                    low = code;
+                    if i + 1 == columns { push(octets, low); }
+                } else { push(octets, low | (code << 4)); }
+                if list_len(octets) == 8192 {
+                    push(chunks, option_ok_or(buf.from_octets(octets), "invalid packed codes")?);
+                    octets = list<int>();
+                }
+            }
+        }
+    }
+    if list_len(octets) != 0 {
+        push(chunks, option_ok_or(buf.from_octets(octets), "invalid final codes")?);
+    }
+    ok(Quantized(rows, columns, bits, group, buf.join(chunks, b""), Tensor([rows,groups], scales)))
+}
+
+fn _qnumber(int octet, int column, int bits, f64 scale) -> f64 {
+    let code = if bits == 4 { (octet >> (4 * (column % 2))) & 15 } else { octet };
+    let base = 1 << bits;
+    if code < base / 2 { math.real(code) * scale } else { -math.real(base - code) * scale }
+}
+
+fn _qrow(Quantized matrix, int row) -> list<f64> {
+    let width = matrix.columns;
+    let groups = matrix.scales.dims[1];
+    let stride = _qstride(width, matrix.bits);
+    let per_byte = 8 / matrix.bits;
+    let mut out = list<f64>();
+    for block in 0..groups {
+        let scale = matrix.scales.values[row * groups + block];
+        let start = block * matrix.group;
+        let end = if matrix.group > width - start { width } else { start + matrix.group };
+        for i in start..end {
+            let octet = matrix.codes[row * stride + i / per_byte];
+            push(out, _qnumber(octet, i, matrix.bits, scale));
+        }
+    }
+    out
+}
+
+fn quantized_rows(Quantized matrix, list<int> rows) -> result<Tensor> {
+    let dims = [list_len(rows), matrix.columns];
+    _size(dims)?;
+    for row in rows {
+        if row >= matrix.rows { return err("row outside quantized matrix"); }
+    }
+    let mut out = list<f64>();
+    for row in rows {
+        for value in _qrow(matrix, row) { push(out, value); }
+    }
+    ok(Tensor(dims, out))
+}
+
+fn dequantize(Quantized matrix) -> Tensor {
+    let mut out = list<f64>();
+    for row in 0..matrix.rows {
+        for value in _qrow(matrix, row) { push(out, value); }
+    }
+    Tensor(quantized_shape(matrix), out)
+}
+
+// Each output channel owns one contiguous weight row. Decode the
+// coefficient at its point of use and accumulate in feature order.
+fn quantized_linear(Tensor input, Quantized weights) -> result<Tensor> {
+    let width = weights.columns;
+    let depth = rank(input);
+    if depth == 0 || input.dims[depth - 1] != width {
+        return err("linear input must end in the quantized row width");
+    }
+    let mut dims = input.dims;
+    dims[depth - 1] = weights.rows;
+    _size(dims)?;
+    let groups = weights.scales.dims[1];
+    let stride = _qstride(width, weights.bits);
+    let per_byte = 8 / weights.bits;
+    let mut values = list<f64>();
+    for j in 0..size(input) / width {
+        for row in 0..weights.rows {
+            let mut sum = 0f64;
+            for block in 0..groups {
+                let scale = weights.scales.values[row * groups + block];
+                let start = block * weights.group;
+                let end = if weights.group > width - start { width } else { start + weights.group };
+                for k in start..end {
+                    let octet = weights.codes[row * stride + k / per_byte];
+                    let value = _qnumber(octet, k, weights.bits, scale);
+                    sum += input.values[j * width + k] * value;
+                }
+            }
+            push(values, sum);
+        }
+    }
+    _checked(dims, values)
+}

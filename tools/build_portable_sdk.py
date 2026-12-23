@@ -77,6 +77,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.extend(calendar)
         if name == "random":
             sources.append(ROOT / "core/random_host.rv")
+        if name == "tensor":
+            sources.append(ROOT / "core/tensor_quantized.rv")
         if name == "autodiff":
             sources.append(ROOT / "core/autodiff_ops.rv")
         if name == "disk":

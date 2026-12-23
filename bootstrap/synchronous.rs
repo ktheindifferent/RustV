@@ -375,6 +375,9 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 inputs.push((Path::new("core/byte_segments.rv"), include_str!("../core/byte_segments.rv")));
                 inputs.push((Path::new("core/utf8_decode.rv"), include_str!("../core/utf8_decode.rv")));
             }
+            if name == "tensor" {
+                inputs.push((Path::new("core/tensor_quantized.rv"), include_str!("../core/tensor_quantized.rv")));
+            }
             if name == "autodiff" {
                 inputs.push((Path::new("core/autodiff_ops.rv"), include_str!("../core/autodiff_ops.rv")));
             }

@@ -89,3 +89,36 @@ build/rustv1 test examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/f
 The [trainer](../examples/ai/learn_flags.rv) starts from a fixed seed. It uses three blocks, two heads per block, a width of 16 and a feed-forward width of 32. It scores the sixth position and compares that prediction to the correct flag. It takes 300 Adam steps with 32 examples each, saves the optimizer at step 150 in memory and restores it before continuing. An optional output path writes the final model in F32. The sample applications embed the copy in `examples/ai` at build time.
 
 The included model answers 142 of 144 held-out questions correctly after reloading. Try `ash jade dune gold ? dune`. The correct answer is gold, but the model assigns over 98% to jade. Replace jade with blue and it gives blue over 97%. These are results on a fixed, tiny task. A high score can accompany a wrong answer even with a vocabulary of eleven words.
+
+## Compare weight formats
+
+[Compact Flags](../examples/ai/compact_flags.rv) packs a trained model, saves it in memory, checks the reloaded weights and scores every held-out question. Run it without arguments to compare four and eight bits with 16 weights per scale.
+
+```sh
+build/rustv1 run examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/compact_flags.rv
+```
+
+To keep a checkpoint, give the bit width, the maximum group size and a destination. Use `--packed` with the [question tool](../examples/ai/ask_flags.rv) to run from that file.
+
+```sh
+build/rustv1 run examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/compact_flags.rv -- 4 8 build/flags-q4.safetensors
+build/rustv1 run examples/ai/flags.rv examples/ai/ask_flags.rv -- --packed build/flags-q4.safetensors pine red reed blue '?' reed
+```
+
+These measurements use the supplied 6,608-parameter model and all 144 held-out questions. File sizes include the SafeTensors directory, metadata and scales. Agreement counts identical top choices, even when both models are wrong.
+
+| Format | Group width | File bytes | Correct | Agreement with F32 |
+| --- | ---: | ---: | ---: | ---: |
+| F32 | — | 28,120 | 142 | 144 |
+| 8 bits | 4 | 16,656 | 142 | 144 |
+| 8 bits | 8 | 13,328 | 142 | 144 |
+| 8 bits | 16 | 11,668 | 142 | 144 |
+| 8 bits | 32 | 11,468 | 142 | 144 |
+| 4 bits | 4 | 13,312 | 142 | 144 |
+| 4 bits | 8 | 10,008 | 142 | 144 |
+| 4 bits | 16 | 8,340 | 141 | 142 |
+| 4 bits | 32 | 8,148 | 142 | 143 |
+
+A match on the top choice can hide a change in confidence. For example, at four bits and group width eight, all top choices match but the largest absolute logit difference is about 1.64. The eight-bit version at group width 16 brings that difference below 0.068. Choose settings using a separate validation set for your own model. These numbers measure storage and prediction changes on one fixture. They do not predict latency or peak memory.
+
+The [compressed decoder](api/transformer.md#run-a-compressed-decoder) uses ordinary floating-point attention and cache operations. Keep the dense weights and training state if you plan to resume learning.

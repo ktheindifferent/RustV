@@ -40,6 +40,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.stats_columns": "stats",
     "stdlib.stats_series": "stats",
     "stdlib.storage_session": "storage",
+    "stdlib.tensor_quantized": "tensor",
     "stdlib.text_decimal": "text",
     "stdlib.ui_view": "ui",
 }

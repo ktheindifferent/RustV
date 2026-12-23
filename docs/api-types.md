@@ -894,6 +894,10 @@ A [decoder configuration](api/transformer.md). The constructor takes `int vocabu
 
 A checked configuration and named weights. Use `transformer.config` and `transformer.weights` to inspect them.
 
+### `transformer.QuantizedModel`
+
+An inference model with [grouped four-bit or eight-bit weights](api/transformer.md#run-a-compressed-decoder). Read its configuration with `transformer.quantized_config` and its matrices with `transformer.quantized_weights`.
+
 ### `transformer.Plan`
 
 A reusable computation graph for a configuration, sequence length and selected output positions. The model, batch and labels are inputs to each run.
@@ -901,6 +905,10 @@ A reusable computation graph for a configuration, sequence length and selected o
 ### `transformer.Cache`
 
 A decoder’s saved keys and values for a single prompt. Read the token count with `transformer.length` and the latest scores with `transformer.logits`.
+
+### `tensor.Quantized`
+
+A [packed matrix](api/tensor.md#store-weights-in-four-or-eight-bits) with one scale per group of columns. Use `tensor.quantized_shape` for the original dimensions and `tensor.quantized_codes` and `tensor.quantized_scales` for the stored values.
 
 ### `tensor.Tensor`
 

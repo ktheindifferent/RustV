@@ -2,9 +2,18 @@
 // Try "pine red reed blue ? pine". The model answers with one word.
 use local flags;
 use std io;
+use std fs;
+use std transformer as tf;
 
 fn main() -> result<unit> {
-    let arguments = args();
+    let mut arguments = args();
+    let compact = if list_len(arguments) != 0 && arguments[0] == path("--packed") {
+        if list_len(arguments) < 2 { return err("--packed needs a SafeTensors file"); }
+        let model = tf.decode_quantized(fs.read_regular_bounded(arguments[1],1048576)?)?;
+        if tf.quantized_config(model) != flags.config() { return err("incompatible flag model"); }
+        arguments = arguments[2..];
+        some(model)
+    } else { none() };
     let mut question = "pine red reed blue ? pine";
     if list_len(arguments) != 0 {
         let mut pieces = list<text>();
@@ -12,8 +21,11 @@ fn main() -> result<unit> {
         question = text_join(pieces," ");
     }
     let ids = flags.parse(flags.dictionary()?,question)?;
-    let m = flags.load(embed_bytes("flags.safetensors"))?;
-    let (answer,probabilities) = flags.answer(m,ids)?;
+    let (answer,probabilities) = if let some(loaded) = compact {
+        flags.rank(tf.quantized_cache(loaded,ids)?)?
+    } else {
+        flags.answer(flags.load(embed_bytes("flags.safetensors"))?,ids)?
+    };
     io.write_line(f"{question}   {answer}")?;
     let words = flags.words();
     for i in 6..10 {

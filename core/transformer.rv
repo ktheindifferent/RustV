@@ -10,7 +10,12 @@ use std math;
 eq struct Config(int vocabulary, int context, int width, int heads, int layers, int hidden, f64 dropout);
 eq struct Model(private Config setup, private map<text,tensor.Tensor> values);
 eq struct Plan(private Config setup, private int steps, private int count, private autodiff.Graph graph);
-eq struct Cache(private Model model, private int used, private list<tensor.Tensor> keys,
+// The cache contains one set of parameters. A packed cache needs no
+// dense copy of the embeddings or the projection matrices.
+eq struct QuantizedModel(private Config setup, private int bits, private int group,
+    private map<text,tensor.Quantized> values);
+eq struct _Weights(Config setup, map<text,tensor.Tensor> dense, map<text,tensor.Quantized> packed);
+eq struct Cache(private _Weights model, private int used, private list<tensor.Tensor> keys,
     private list<tensor.Tensor> values, private option<tensor.Tensor> scores);
 
 fn _validate(Config c) -> result<unit> {
@@ -159,16 +164,57 @@ fn train(Plan p, autodiff.Adam state, tensor.Tensor ids, tensor.Tensor labels,
 
 // Each cached head has shape [heads, used, head width]. One append only
 // computes the new query, key, value and residual path at each layer.
-fn _param(Model m, text name) -> result<tensor.Tensor> {
-    option_ok_or(map_get(m.values,name), f"missing decoder parameter {name}")
+fn _table(text name) -> bool { name == "embedding" || name == "position" }
+
+// A projection is stored one output channel per row, while token and
+// position lookup tables keep the dense row order.
+fn quantize(Model model, int bits, int group) -> result<QuantizedModel> {
+    let mut packed = map<text,tensor.Quantized>();
+    for name, data in model.values {
+        let rows = if _table(name) { data } else { tensor.permute(data,[1,0])? };
+        put(packed,name,tensor.quantize(rows,bits,group)?);
+    }
+    ok(QuantizedModel(model.setup,bits,group,packed))
 }
 
-fn _heads(Model m, tensor.Tensor x, text name) -> result<tensor.Tensor> {
+fn quantized_config(QuantizedModel model) -> Config { model.setup }
+fn quantized_weights(QuantizedModel model) -> map<text,tensor.Quantized> { model.values }
+
+fn dequantize(QuantizedModel model) -> result<Model> {
+    let mut values = map<text,tensor.Tensor>();
+    for name, data in model.values {
+        let rows = tensor.dequantize(data);
+        put(values,name,if _table(name) { rows } else { tensor.permute(rows,[1,0])? });
+    }
+    from_weights(model.setup,values)
+}
+
+fn _linear(_Weights m, tensor.Tensor x, text name) -> result<tensor.Tensor> {
+    if let some(weight) = map_get(m.packed,name) { return tensor.quantized_linear(x,weight); }
+    let dense = option_ok_or(map_get(m.dense,name),f"missing decoder parameter {name}")?;
+    tensor.matmul(x,dense)
+}
+
+fn _row(_Weights m, text name, int index) -> result<tensor.Tensor> {
+    if let some(weight) = map_get(m.packed,name) { return tensor.quantized_rows(weight,[index]); }
+    let dense = option_ok_or(map_get(m.dense,name),f"missing decoder parameter {name}")?;
+    tensor.gather(dense,0,[index])
+}
+
+fn _heads(_Weights m, tensor.Tensor x, text name) -> result<tensor.Tensor> {
     let c = m.setup;
-    tensor.reshape(tensor.matmul(x,_param(m,name)?)?,[c.heads,1,c.width/c.heads])
+    tensor.reshape(_linear(m,x,name)?,[c.heads,1,c.width/c.heads])
 }
 
 fn cache(Model model, list<int> prompt) -> result<Cache> {
+    _prefill(_Weights(model.setup,model.values,map<text,tensor.Quantized>()),prompt)
+}
+
+fn quantized_cache(QuantizedModel model, list<int> prompt) -> result<Cache> {
+    _prefill(_Weights(model.setup,map<text,tensor.Tensor>(),model.values),prompt)
+}
+
+fn _prefill(_Weights model, list<int> prompt) -> result<Cache> {
     if list_len(prompt) > model.setup.context { return err("prompt exceeds decoder context"); }
     let mut state = Cache(model,0,list<tensor.Tensor>(),list<tensor.Tensor>(),none());
     for id in prompt { state = push_token(state,id)?; }
@@ -184,8 +230,8 @@ fn push_token(Cache state, int id) -> result<Cache> {
     if state.used >= c.context { return err("decoder context is full"); }
     if id >= c.vocabulary { return err("token outside vocabulary"); }
     if (state.used+1) * c.layers * c.width * 2 > 16777216 { return err("decoder cache is too large"); }
-    let tokens = tensor.gather(_param(m,"embedding")?,0,[id])?;
-    let positions = tensor.gather(_param(m,"position")?,0,[state.used])?;
+    let tokens = _row(m,"embedding",id)?;
+    let positions = _row(m,"position",state.used)?;
     let mut x = tensor.add(tokens,positions)?;
     let mut keys = list<tensor.Tensor>();
     let mut values = list<tensor.Tensor>();
@@ -203,12 +249,12 @@ fn push_token(Cache state, int id) -> result<Cache> {
         push(values,v);
         // There are no future positions in the cache.
         let z = tensor.reshape(tensor.attention(q,k,v,false)?,[1,c.width])?;
-        let sum = tensor.add(x,tensor.matmul(z,_param(m,prefix+"o")?)?)?;
-        let up = tensor.matmul(tensor.layer_norm(sum,1e-5f64)?,_param(m,prefix+"up")?)?;
+        let sum = tensor.add(x,_linear(m,z,prefix+"o")?)?;
+        let up = _linear(m,tensor.layer_norm(sum,1e-5f64)?,prefix+"up")?;
         let hidden = tensor.map_values(up,|a| math.max64(0f64,a))?;
-        x = tensor.add(sum,tensor.matmul(hidden,_param(m,prefix+"down")?)?)?;
+        x = tensor.add(sum,_linear(m,hidden,prefix+"down")?)?;
     }
-    let scores = tensor.matmul(tensor.layer_norm(x,1e-5f64)?,_param(m,"projection")?)?;
+    let scores = _linear(m,tensor.layer_norm(x,1e-5f64)?,"projection")?;
     ok(Cache(m,state.used+1,keys,values,some(tensor.reshape(scores,[c.vocabulary])?)))
 }
 
@@ -235,27 +281,48 @@ fn _float(text dtype) -> bool {
     dtype == "F64" || dtype == "F32" || dtype == "F16" || dtype == "BF16"
 }
 
-fn encode(Model m, text dtype) -> result<bytes> {
-    if !_float(dtype) { return err("expected floating point decoder weights"); }
-    let c = m.setup;
-    let info = map["format" => "rustv-decoder-v1",
+fn _metadata(Config c, text format) -> map<text,text> {
+    map["format" => format,
         "vocabulary" => int_text(c.vocabulary), "context" => int_text(c.context),
         "width" => int_text(c.width), "heads" => int_text(c.heads),
         "layers" => int_text(c.layers), "hidden" => int_text(c.hidden),
-        "dropout_bits" => int_text(math.bits64(c.dropout))];
-    safetensors.encode(m.values,dtype,info)
+        "dropout_bits" => int_text(math.bits64(c.dropout))]
+}
+
+fn encode(Model m, text dtype) -> result<bytes> {
+    if !_float(dtype) { return err("expected floating point decoder weights"); }
+    safetensors.encode(m.values,dtype,_metadata(m.setup,"rustv-decoder-v1"))
+}
+
+fn encode_quantized(QuantizedModel model) -> result<bytes> {
+    let mut info = _metadata(model.setup,"rustv-decoder-quantized-v1");
+    put(info,"bits",int_text(model.bits));
+    put(info,"group",int_text(model.group));
+    let mut sources = list<safetensors.Source>();
+    for name, matrix in model.values {
+        let shape = tensor.quantized_shape(matrix);
+        let stride = if model.bits == 8 { shape[1] } else { (shape[1]+1)/2 };
+        push(sources,safetensors.Source(name+".codes","U8",[shape[0],stride],tensor.quantized_codes(matrix)));
+        push(sources,safetensors.source(name+".scales",tensor.quantized_scales(matrix),"F32")?);
+    }
+    safetensors.build(sources,info)
 }
 
 fn _number(map<text,text> info, text name) -> result<int> {
     parse_int(option_ok_or(map_get(info,name),f"missing decoder metadata {name}")?)
 }
 
-fn inspect(safetensors.Archive archive) -> result<Config> {
+fn _configuration(safetensors.Archive archive, text format) -> result<Config> {
     let info = safetensors.metadata(archive);
-    if map_get(info,"format") != some("rustv-decoder-v1") { return err("unknown decoder format"); }
+    if map_get(info,"format") != some(format) { return err("unknown decoder format"); }
     let c = Config(_number(info,"vocabulary")?,_number(info,"context")?,_number(info,"width")?,
         _number(info,"heads")?,_number(info,"layers")?,_number(info,"hidden")?,
         math.from_bits64(_number(info,"dropout_bits")?));
+    ok(c)
+}
+
+fn inspect(safetensors.Archive archive) -> result<Config> {
+    let c = _configuration(archive,"rustv-decoder-v1")?;
     // Check the whole directory before converting any weights.
     let expected = shapes(c)?;
     let items = safetensors.entries(archive);
@@ -272,4 +339,44 @@ fn decode(bytes data) -> result<Model> {
     let archive = safetensors.parse(data)?;
     let c = inspect(archive)?;
     ok(Model(c,safetensors.tensors(archive)?))
+}
+
+fn inspect_quantized(safetensors.Archive archive) -> result<(Config,int,int)> {
+    let c = _configuration(archive,"rustv-decoder-quantized-v1")?;
+    let info = safetensors.metadata(archive);
+    let bits = _number(info,"bits")?;
+    let group = _number(info,"group")?;
+    if (bits != 4 && bits != 8) || group == 0 || group > 16777216 {
+        return err("invalid decoder quantization settings");
+    }
+    let expected = shapes(c)?;
+    if list_len(safetensors.entries(archive)) != 2*map_len(expected) {
+        return err("wrong number of quantized decoder weights");
+    }
+    for name, dims in expected {
+        let rows = if _table(name) { dims[0] } else { dims[1] };
+        let columns = if _table(name) { dims[1] } else { dims[0] };
+        let stride = if bits == 8 { columns } else { (columns+1)/2 };
+        let codes = option_ok_or(safetensors.stat(archive,name+".codes"),"missing weight codes")?;
+        let scales = option_ok_or(safetensors.stat(archive,name+".scales"),"missing weight scales")?;
+        if codes.dtype != "U8" || codes.shape != [rows,stride] ||
+            scales.dtype != "F32" || scales.shape != [rows,1+(columns-1)/group] {
+            return err(f"invalid quantized decoder weight {name}");
+        }
+    }
+    ok((c,bits,group))
+}
+
+
+fn decode_quantized(bytes data) -> result<QuantizedModel> {
+    let archive = safetensors.parse(data)?;
+    let (c,bits,group) = inspect_quantized(archive)?;
+    let mut values = map<text,tensor.Quantized>();
+    for name, dims in shapes(c)? {
+        let columns = if _table(name) { dims[1] } else { dims[0] };
+        let codes = safetensors.raw(archive,name+".codes")?;
+        let scales = safetensors.read(archive,name+".scales")?;
+        put(values,name,tensor.from_quantized(codes,scales,columns,bits,group)?);
+    }
+    ok(QuantizedModel(c,bits,group,values))
 }

@@ -58,7 +58,7 @@ COMPILER_SOURCES += core/layout.rv stdlib/modules/layout_types.rs
 COMPILER_SOURCES += core/forms.rv stdlib/modules/forms_types.rs
 COMPILER_SOURCES += core/navigation.rv stdlib/modules/navigation_types.rs
 COMPILER_SOURCES += core/neural.rv stdlib/modules/neural_types.rs
-COMPILER_SOURCES += core/tensor.rv stdlib/modules/tensor_types.rs
+COMPILER_SOURCES += core/tensor.rv core/tensor_quantized.rv stdlib/modules/tensor_types.rs
 COMPILER_SOURCES += core/numeric.rv stdlib/modules/numeric_types.rs
 COMPILER_SOURCES += core/stats.rv core/stats_series.rv stdlib/modules/stats_types.rs
 COMPILER_SOURCES += core/grid.rv stdlib/modules/grid_types.rs
@@ -244,6 +244,7 @@ build/fat.rs: core/fat_tables.rv
 build/uefi.rs: core/uefi_serial.rv core/uefi_ata.rv core/uefi_io.rv
 build/ui.rs: core/ui_view.rv
 build/autodiff.rs: core/autodiff_ops.rv
+build/tensor.rs: core/tensor_quantized.rv
 build/random.rs: core/random_host.rv
 
 SEEDED_SOURCES := core/random_draw.rv core/seeded.rv
@@ -633,7 +634,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/navigation.rs build/navigation-stage2.rs
 	build/rustv2 emit-module core/neural.rv -o build/neural-stage2.rs
 	cmp build/neural.rs build/neural-stage2.rs
-	build/rustv2 emit-module core/tensor.rv -o build/tensor-stage2.rs
+	build/rustv2 emit-module core/tensor.rv core/tensor_quantized.rv -o build/tensor-stage2.rs
 	cmp build/tensor.rs build/tensor-stage2.rs
 	build/rustv2 emit-module core/numeric.rv -o build/numeric-stage2.rs
 	cmp build/numeric.rs build/numeric-stage2.rs
@@ -1038,7 +1039,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/iter_pipelines.py
 	python3 tests/validation.py
 	python3 tests/matrix.py
-	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/tensor.rv tests/contracts/stdlib/neural.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/tensor.rv tests/contracts/stdlib/tensor_quantized.rv tests/contracts/stdlib/neural.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/autodiff.rv tests/contracts/stdlib/safetensors.rv tests/contracts/stdlib/tokenizer.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/transformer.rv
 	build/rustv1 check --fast examples/ai/ink.rv examples/ai/learn_ink.rv
@@ -1046,6 +1047,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/rustv1 test examples/ai/tokens.rv
 	build/rustv1 check --fast examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/learn_flags.rv
 	build/rustv1 check --fast examples/ai/flags.rv examples/ai/ask_flags.rv
+	build/rustv1 check --fast examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/compact_flags.rv
 	build/rustv1 test examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/flags_test.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/navigation.rv tests/contracts/stdlib/layout.rv tests/contracts/stdlib/forms.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/ui.rv tests/contracts/stdlib/datagrid.rv

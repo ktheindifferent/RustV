@@ -30,6 +30,19 @@ Run `python3 tests/docs.py` after `make compiler-lantern docs` to compare the `t
 
 `core/transformer.rv` has two paths. The graph scores selected positions for prediction and backpropagation. A cache computes only the new query, appending immutable key and value tensors along the time axis. Appending copies prior rows. Keep attention scaling, normalization epsilon and head ordering identical. `python3 tools/contracts.py stdlib.transformer --stage 2 --cases 256` compares prefixes, derivatives, chunked sampling and archive validation.
 
+`core/tensor_quantized.rv` stores signed levels in row order with
+symmetric limits, F32 scales and low nibbles first. Start each row at
+a new byte even for odd widths. The compact path in `core/transformer.rv`
+transposes projections so each dot product reads one contiguous row.
+Read lookup tables in their original order. Share cache and sampling
+logic with dense models and keep accumulation in feature order for
+exact agreement with expanded weights. Compare directory checks with
+payload validation separately. Run
+`python3 tools/contracts.py stdlib.tensor_quantized stdlib.transformer --stage 2 --cases 256`.
+[Checkpoint measurements](../docs/text-models.md#compare-weight-formats)
+use `examples/ai/compact_flags.rv`. Recheck them when changing the fixture
+or storage format.
+
 [Flagwatch](../docs/text-models.md#train-and-check-flagwatch) uses a fixed split by assignment before generating prompt variants. Rebuild the fixture with the documented trainer. The bundled F32 file has two known held-out misses. If intentionally retraining, check `examples/ai/flags_test.rv`, the M shortcut and score in `examples/ai/flag_lab.rv`, the guide and the screenshot together. Re-run `examples/ai/flag_lab.json` in Lantern after changes.
 
 ## Weighted navigation

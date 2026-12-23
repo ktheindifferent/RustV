@@ -340,3 +340,77 @@ Cross-correlate `[batch,height,width,channels]` with filters shaped `[height,wid
 ### `tensor.max_pool2d`
 
 Take each channel’s maximum independently over square windows. Supply a positive window and stride. The input uses the same channels-last layout as `conv2d`. There is no padding.
+
+## Store weights in four or eight bits
+
+A linear layer with two outputs and three inputs has two weight rows. Pack those rows once and keep the activations as ordinary tensors. A zero weight stays zero. A group of zeros uses scale one. Use [the compact decoder](transformer.md#run-a-compressed-decoder) to apply the same operations to a language model.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let weights = t.from_rows([[7f64, 0f64, -7f64], [0f64, 14f64, 0f64]])?;
+    let small = t.quantize(weights, 4, 3)?;
+    let (rows, width) = (t.quantized_shape(small)[0], t.quantized_shape(small)[1]);
+    let group = t.quantized_group(small);
+    let bits = t.quantized_bits(small);
+    let copy = t.from_quantized(t.quantized_codes(small), t.quantized_scales(small), width, bits, group)?;
+    let input = t.from_rows([[3f64, 2f64, 1f64]])?;
+    let scores = t.quantized_linear(input, copy)?;
+    let second = t.quantized_rows(copy, [1])?;
+    print(f"{rows} rows of {width} weights at {bits} bits");
+    print(f"same values {t.dequantize(copy) == weights}");
+    print(f"selected row {t.size(second)} values");
+    print(f"best output {t.top_k(scores,1)?[0]}");
+    ok(())
+}
+```
+
+```text
+2 rows of 3 weights at 4 bits
+same values true
+selected row 3 values
+best output 1
+```
+
+### `tensor.quantize`
+
+Pack a rank-two tensor in row order. Choose 4 or 8 bits and a group width from 1 to 16,777,216. Groups start over at each row. A group can be shorter at the end. With limits 7 and 127 respectively, the scale is the largest absolute value in a nonzero group divided by the limit, rounded to F32. A scale that overflows or rounds to zero gives an error. Divide each weight by its scale, clip to the signed range and round to the nearest integer with ties away from zero.
+
+Each code stores a signed number from −7 to 7 or −127 to 127 in two's complement. The first four-bit code uses the low half of a byte, the next the high half. A row with an odd number of four-bit codes ends with a zero high half. Group boundaries do not add padding.
+
+### `tensor.quantized_shape`
+
+Return `[rows, columns]` in the original matrix order.
+
+### `tensor.quantized_bits`
+
+Return 4 or 8, the width of a single code.
+
+### `tensor.quantized_group`
+
+Return the maximum number of adjacent columns sharing one scale in a row.
+
+### `tensor.quantized_codes`
+
+Get the packed bytes. Each row takes `columns` bytes at eight bits and `(columns + 1) / 2` at four bits.
+
+### `tensor.quantized_scales`
+
+Get a positive scale tensor of shape `[rows, groups]`. There are `1 + (columns - 1) / group` groups per row.
+
+### `tensor.from_quantized`
+
+Reconstruct a checked matrix from packed bytes, scale tensor, column count, bit width and group width. Reject invalid shapes and lengths, nonpositive scales, scales that overflow when multiplied by the largest level, reserved codes (−8 or −128) and nonzero padding. The restored shape must meet the usual tensor size limit.
+
+### `tensor.quantized_rows`
+
+Decode selected rows only. A nonempty list of valid indices produces a matrix in the requested order. Repeated indices are allowed.
+
+### `tensor.quantized_linear`
+
+Multiply the input by the transpose of the weight matrix, decoding one weight at a time and accumulating in `f64`. Each weight row represents one output. The final dimension of the input must equal the row width. Replace that dimension with the number of rows and preserve any batch axes. Vectors are accepted. Incompatible shapes, oversized results or nonfinite outputs return an error.
+
+### `tensor.dequantize`
+
+Expand the whole matrix into a dense tensor using each signed level times its scale. Quantization generally loses precision. Retain the original weights if you need them for training.

@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compare storage and predictions on the held-out questions. Optionally
+// write one verified SafeTensors checkpoint for an inference-only app.
+use local flags;
+use local flag_samples;
+use std transformer as tf;
+use std tensor as t;
+use std math;
+use std bytes as buf;
+use std io;
+
+fn compare(tf.Model original, bytes file, int bits, int group) -> result<bytes> {
+    let packed = tf.quantize(original,bits,group)?;
+    let body = tf.encode_quantized(packed)?;
+    let loaded = tf.decode_quantized(body)?;
+    if loaded != packed { return err("packed checkpoint changed on reload"); }
+    let cases = flag_samples.rows(2);
+    let mut exact = 0;
+    let mut hits = 0;
+    let mut baseline = 0;
+    let mut worst = 0f64;
+    for row in cases {
+        let base = tf.cache(original,row.tokens)?;
+        let state = tf.quantized_cache(loaded,row.tokens)?;
+        let a = option_ok_or(tf.logits(base),"missing baseline scores")?;
+        let b = option_ok_or(tf.logits(state),"missing quantized scores")?;
+        let old = t.top_k(a,1)?[0];
+        let next = t.top_k(b,1)?[0];
+        if old == row.answer { baseline += 1; }
+        if next == row.answer { hits += 1; }
+        if old == next { exact += 1; }
+        let diff = t.data(t.subtract(a,b)?);
+        for value in diff { worst = math.max64(worst,math.abs64(value)); }
+    }
+    let count = list_len(cases);
+    io.write_line(f"{bits} bits   group {group}   {buf.len(body)} bytes   {hits}/{count} correct")?;
+    io.write_line(f"  F32   {buf.len(file)} bytes   {baseline}/{count} correct")?;
+    io.write_line(f"  Same prediction {exact}/{count}   largest logit difference {worst:.5}")?;
+    ok(body)
+}
+
+fn main() -> result<unit> {
+    let file = embed_bytes("flags.safetensors");
+    let model = flags.load(file)?;
+    let arguments = args();
+    if list_len(arguments) == 0 {
+        for bits in [4,8] { let _ = compare(model,file,bits,16)?; }
+        return ok(());
+    }
+    if list_len(arguments) != 3 { return err("compact_flags [BITS GROUP OUTPUT.safetensors]"); }
+    let bits = parse_int(path_text(arguments[0])?)?;
+    let group = parse_int(path_text(arguments[1])?)?;
+    let body = compare(model,file,bits,group)?;
+    let writer = io.stage(arguments[2])?;
+    io.write(writer,body)?;
+    io.commit(writer)
+}

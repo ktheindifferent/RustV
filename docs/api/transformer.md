@@ -177,3 +177,65 @@ Check a parsed [SafeTensors directory](safetensors.md) against the model format 
 ### `transformer.decode`
 
 Read the configuration from metadata, check the complete directory against the expected names, floating data types and dimensions, then load the weights. Reject nonfinite values and unknown model formats.
+
+## Run a compressed decoder
+
+Store grouped four-bit or eight-bit weights for inference. The decoder reads just the token and position rows it needs. It multiplies directly against [packed weights](tensor.md#store-weights-in-four-or-eight-bits), keeping the activations, attention and key/value cache in double precision.
+
+```rustv playground
+use std transformer as tf;
+use std safetensors as st;
+
+fn main() -> result<unit> {
+    let config = tf.Config(3, 2, 2, 1, 1, 2, 0f64);
+    let small = tf.quantize(tf.create(config, 12)?, 4, 8)?;
+    let bytes_out = tf.encode_quantized(small)?;
+    let (_, bits, group) = tf.inspect_quantized(st.parse(bytes_out)?)?;
+    let loaded = tf.decode_quantized(bytes_out)?;
+    let cache = tf.quantized_cache(loaded, [2, 1])?;
+    let reference = tf.cache(tf.dequantize(loaded)?, [2, 1])?;
+    let weights = tf.quantized_weights(loaded);
+    print(f"{bits} bits per weight in groups of {group}");
+    print(f"{map_len(weights)} matrices for {tf.quantized_config(loaded).layers} layer");
+    print(f"matching logits {tf.logits(cache) == tf.logits(reference)}");
+    ok(())
+}
+```
+
+```text
+4 bits per weight in groups of 8
+9 matrices for 1 layer
+matching logits true
+```
+
+### `transformer.quantize`
+
+Convert a dense model to a `transformer.QuantizedModel`. Supply bits per weight and columns per group as for `tensor.quantize`. Smaller groups can preserve more detail but add scale values. [Compare checkpoints](../text-models.md#compare-weight-formats) against your own validation data. Preserve the original model and optimizer state for training.
+
+### `transformer.quantized_config`
+
+Read the decoder configuration, including its vocabulary and context limit.
+
+### `transformer.quantized_weights`
+
+Return a map of `tensor.Quantized` matrices. Token and position embeddings keep their row order. Each remaining matrix is transposed relative to `transformer.shapes`, with one output channel per row.
+
+### `transformer.quantized_cache`
+
+Begin a cache using the compressed parameters and a list of prompt IDs. Use `transformer.push_token`, `transformer.logits` and `transformer.generate` as for a dense model. Appending retains the same packed weights. An empty prompt has no scores until the first token arrives.
+
+### `transformer.dequantize`
+
+Expand a compressed model into dense tensors with the original axes. This gives the same inference weights as the packed path. Rounding during compression is irreversible.
+
+### `transformer.encode_quantized`
+
+Write a SafeTensors archive with `format` set to `rustv-decoder-quantized-v1`. It uses the dense configuration metadata plus decimal `bits` and `group` strings. Each matrix has two entries. For a matrix with `r` rows and `c` columns in quantized order, `NAME.codes` is U8 with shape `[r, ceil(c * bits / 8)]`. `NAME.scales` is F32 with shape `[r, ceil(c / group)]`. Padding, signed codes and scale order follow [the tensor format](tensor.md#store-weights-in-four-or-eight-bits).
+
+### `transformer.inspect_quantized`
+
+Check the configuration, settings, names, types and shapes of the entire parsed archive. Return `(config, bits, group)`. The payload remains unread.
+
+### `transformer.decode_quantized`
+
+Read an archive, validate the directory, then check all scales, codes and row padding. The returned model contains packed weights only. For floating-point archives use `transformer.decode`.

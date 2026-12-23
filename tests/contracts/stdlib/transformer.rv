@@ -327,3 +327,85 @@ fn test_transformer_loss_and_updates() -> result<unit> {
         ok(())
     })
 }
+
+fn test_transformer_quantized_cache() -> result<unit> {
+    let c = tf.Config(9,10,6,3,2,11,0.125f64);
+    let model = tf.create(c,5489)?;
+    for bits in [4,8] {
+        let small = tf.quantize(model,bits,5)?;
+        let dense = tf.dequantize(small)?;
+        let prompt = [8,0,5,7];
+        let weights = tf.quantized_weights(small);
+        let some(down) = map_get(weights,"block.1.down") else { return err("missing projection"); };
+        if tf.quantized_config(small) != c || t.quantized_shape(down) != [6,11] ||
+            t.quantized_bits(down) != bits || t.quantized_group(down) != 5 ||
+            is_ok(tf.quantized_cache(small,[9])) || is_ok(tf.quantized_cache(small,[for i in 0..11 { i%9 }])) {
+            return err("packed decoder shape or bounds");
+        }
+        let file = tf.encode_quantized(small)?;
+        let saved = st.parse(file)?;
+        if tf.inspect_quantized(saved)? != (c,bits,5) || list_len(st.entries(saved)) != 30 ||
+            tf.decode_quantized(file)? != small || is_ok(tf.decode(file)) ||
+            is_ok(tf.decode_quantized(tf.encode(model,"F32")?)) {
+            return err("quantized model round trip");
+        }
+        let mut left = tf.quantized_cache(small,[])?;
+        let mut right = tf.cache(dense,[])?;
+        for id in prompt {
+            left = tf.push_token(left,id)?;
+            right = tf.push_token(right,id)?;
+            if tf.logits(left) != tf.logits(right) { return err("different prefix logits"); }
+        }
+        let (finish,ids) = tf.generate(left,6,4,0.85f64,0.9f64,23,none())?;
+        let (reference,expected) = tf.generate(right,6,4,0.85f64,0.9f64,23,none())?;
+        let (middle,early) = tf.generate(tf.quantized_cache(small,prompt)?,2,4,0.85f64,0.9f64,23,none())?;
+        let (again,late) = tf.generate(middle,4,4,0.85f64,0.9f64,23,none())?;
+        if tf.length(left) != 4 || tf.length(finish) != 10 || finish != again ||
+            tf.logits(reference) != tf.logits(finish) || ids != expected || ids[..2] != early ||
+            ids[2..] != late || is_ok(tf.push_token(finish,1)) {
+            return err("quantized continuation");
+        }
+    }
+    ok(())
+}
+
+fn test_transformer_quantized_archive() -> result<unit> {
+    let c = tf.Config(3,2,3,1,1,5,0f64);
+    let small = tf.quantize(tf.create(c,82)?,4,2)?;
+    let file = tf.encode_quantized(small)?;
+    let archive = st.parse(file)?;
+    let info = st.metadata(archive);
+    for mode in 0..11 {
+        let mut meta = info;
+        if mode == 0 { put(meta,"bits","5"); }
+        if mode == 1 { put(meta,"group","0"); }
+        if mode == 2 { put(meta,"width","9"); }
+        if mode == 3 { put(meta,"format","other"); }
+        let mut parts = list<st.Source>();
+        for entry in st.entries(archive) {
+            let mut content = st.raw(archive,entry.name)?;
+            let mut name = entry.name;
+            let mut dtype = entry.dtype;
+            let mut dims = entry.shape;
+            if name == "embedding.codes" {
+                if mode == 4 { continue; }
+                if mode == 5 { name = "token.codes"; }
+                if mode == 6 { dtype = "I8"; }
+                if mode == 7 { dims = [2,3]; }
+                if mode == 8 { content[0] = 8; }
+                if mode == 9 { content[1] |= 16; }
+            }
+            if mode == 10 && name == "projection.scales" {
+                for i in 0..4 { content[i] = 0; }
+            }
+            push(parts,st.Source(name,dtype,dims,content));
+        }
+        let bad = st.build(parts,meta)?;
+        if is_ok(tf.decode_quantized(bad)) ||
+            (mode < 8 && is_ok(tf.inspect_quantized(st.parse(bad)?))) {
+            return err(f"accepted malformed quantized archive {mode}");
+        }
+    }
+    if is_ok(tf.decode_quantized(file[..buf.len(file)-1])) { return err("truncated weights"); }
+    ok(())
+}
