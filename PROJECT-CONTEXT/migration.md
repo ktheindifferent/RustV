@@ -201,6 +201,14 @@ retains data after LF and holds the lock and timeout for one message.
 a connected pair and split frames with
 `python3 tools/contracts.py stdlib.io stdlib.io_frame`.
 
+`core/fs_stream.rv` runs the producer loop for `fs.lines` and `fs.chunks`.
+Validate size, allocate the channel and open the input before launch so
+setup errors reach the caller. Check closure before each read, release
+the worker before each send and stop after one terminal error. The host
+in `stdlib/modules/file_stream.rs` spawns the task and supplies a line
+reader that stops on overflow. Run `python3 tools/contracts.py stdlib.fs_stream`
+and `python3 tests/file_streams.py`.
+
 ### Terminal
 
 `core/terminal.rv` formats ANSI foreground escapes. Keep unpadded channels

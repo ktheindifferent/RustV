@@ -101,7 +101,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt dsp editing elf encoding error_context fat firmware forms fs geo glob graph grid history html http http_json http_stream ids initrd io iter json json_records layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel pcm pe physics random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams system task tensor terminal test time tokenizer toml transformer tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt dsp editing elf encoding error_context fat firmware forms fs fs_stream geo glob graph grid history html http http_json http_stream ids initrd io iter json json_records layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel pcm pe physics random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams system task tensor terminal test time tokenizer toml transformer tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -889,6 +889,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/csv_file.rs build/csv_file-stage2.rs
 	build/rustv2 emit-module core/fs.rv -o build/fs-stage2.rs
 	cmp build/fs.rs build/fs-stage2.rs
+	build/rustv2 emit-module core/fs_stream.rv -o build/fs_stream-stage2.rs
+	cmp build/fs_stream.rs build/fs_stream-stage2.rs
 	build/rustv2 emit-sync --inline $(CSV_SOURCES) -o build/csv-stage2.rs
 	cmp build/csv.rs build/csv-stage2.rs
 	build/rustv2 emit-module core/regex.rv -o build/regex-stage2.rs

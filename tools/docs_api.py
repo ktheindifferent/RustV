@@ -166,6 +166,7 @@ def rustv_sources():
     yield "fs", ROOT / "core/fs_paths.rv"
     yield "fs", ROOT / "core/fs_read.rv"
     yield "fs", ROOT / "core/fs_write.rv"
+    yield "fs", ROOT / "core/fs_stream.rv"
     yield "io", ROOT / "core/io_read.rv"
     yield "io", ROOT / "core/io_write.rv"
     yield "io", ROOT / "core/io_frame.rv"

@@ -457,7 +457,7 @@ fn main() -> result<unit> {
 }
 ```
 
-Opening the file can fail before you receive the queue. A read error arrives as the last `err` message. End of file closes the queue. Call `task.close` on a receiver to stop reading early. Use these helpers for regular files.
+Opening the file can fail before you receive the queue. A read error arrives as the last `err` message. The producer stops on the first oversized line without waiting for another delimiter. End of file closes the queue. Call `task.close` on a receiver to stop reading early. Use these helpers for regular files.
 
 ### `fs.lines`
 

@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A producer waits for space in the channel after releasing its file worker.
+// End of file closes the sender. A failure sends one last item first.
+use std io;
+use std task;
+use std bytes;
+
+host fn start_lines(io.Reader input, int limit, task.Sender<result<text>> sender);
+host fn start_chunks(io.Reader input, int limit, task.Sender<result<bytes>> sender);
+host fn closed<T>(task.Sender<T> sender) -> bool;
+host fn line(io.Reader input, int limit) -> result<option<text>>;
+
+fn _valid(int size) -> result<unit> {
+    if size == 0 || size > 16777216 {
+        return err("stream size must be between 1 byte and 16 MiB");
+    }
+    ok(())
+}
+
+fn lines(path path, int max_bytes, int capacity) -> result<task.Receiver<result<text>>> {
+    _valid(max_bytes)?;
+    let queue: task.Channel<result<text>> = task.channel_of(capacity)?;
+    let input = io.open(path)?;
+    start_lines(input,max_bytes,queue.sender);
+    ok(queue.receiver)
+}
+
+fn chunks(path path, int size, int capacity) -> result<task.Receiver<result<bytes>>> {
+    _valid(size)?;
+    let queue: task.Channel<result<bytes>> = task.channel_of(capacity)?;
+    let input = io.open(path)?;
+    start_chunks(input,size,queue.sender);
+    ok(queue.receiver)
+}
+
+fn _produce<T: send>(task.Sender<result<T>> sender, fn() -> result<option<T>> read) {
+    while !closed(sender) {
+        match read() {
+            ok(none()) { break; }
+            ok(some(item)) {
+                if is_err(task.send(sender,ok(item))) { break; }
+            }
+            err(issue) {
+                task.send(sender,err(issue));
+                break;
+            }
+        }
+    }
+}
+
+fn _lines(io.Reader input, int limit, task.Sender<result<text>> sender) {
+    _produce(sender,|| line(input,limit))
+}
+
+fn _chunks(io.Reader input, int limit, task.Sender<result<bytes>> sender) {
+    _produce(sender,|| {
+        let part = io.read_up_to(input,limit)?;
+        if bytes.len(part) == 0 { ok(none()) } else { ok(some(part)) }
+    })
+}
