@@ -529,6 +529,13 @@ and `Value::compact_len` visit the same tokens and stop at the first
 token beyond the supplied budget. Only the writer retains the output.
 Keep key order and UTF-8 byte counts consistent with SQLite snapshots.
 
+`json.value` constructs the dynamic tree in RustV. The scanner and the
+typed writers use separate runtimes, so `stdlib/modules/json_value.rs`
+adapts their lists, maps and scalar constructors. Keep sign handling
+and the distinction between a widened single and a decimal round trip
+in `core/json_encode.rv`. The `test_record_value` trials check these
+conversions and nesting without parsing a printed float.
+
 The record writer in `core/json_encode.rv` consumes the same ordered
 `core/record_values.rv` tree as TOML. Its explicit stack holds one
 cursor per open container. Direct encoding preserves numeric width and

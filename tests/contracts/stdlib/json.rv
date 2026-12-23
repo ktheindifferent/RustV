@@ -335,3 +335,47 @@ fn test_dynamic_json_values() -> result<unit> {
         ok(())
     })
 }
+
+fn test_record_value() -> result<unit> {
+    test.equal(json.encode(json.value(-9223372036854775808i64)?), "-9223372036854775808");
+    test.equal(json.int(json.value(0i64)?), some(0));
+    test.equal(json.int(json.value(9223372036854775807i64)?), some(9223372036854775807));
+    test.equal(json.int(json.value(MAX_INT)?), some(MAX_INT));
+    test.equal(json.encode(json.value([math.from_bits64(0x8000000000000000),
+                                      math.from_bits64(0x7ff0000000000000)])?), "[-0.0,null]");
+    test.equal(json.encode(json.value(0.1)?), "0.10000000149011612");
+    test.equal(json.encode(json.value([list<int>(), [1, 2], []])?), "[[],[1,2],[]]");
+    test.equal(json.encode(json.value(map<int, text>())?), "{}");
+    trials(|n| {
+        let single = math.from_bits(n & 0xffffffff);
+        let wide = math.from_bits64(n);
+        let a = json.value(single)?;
+        let b = json.value(wide)?;
+        if math.finite(single) {
+            let some(number) = json.real(a) else { return err("lost single"); };
+            test.equal(math.bits64(number), math.bits64(math.widen(single)));
+        } else { test.expect(json.is_null(a), "non-finite single"); }
+        if math.finite64(wide) {
+            let some(number) = json.real(b) else { return err("lost double"); };
+            test.equal(math.bits64(number), n);
+        } else { test.expect(json.is_null(b), "non-finite double"); }
+
+        let signed = math.i64_from_bits(n);
+        let integer = json.value(signed)?;
+        test.equal(json.encode(integer), f"{signed}");
+        if signed >= 0i64 { test.equal(json.int(integer), some(n)); }
+        else { test.equal(json.int(integer), none()); }
+
+        let title = sample_text(n);
+        let row = JsonEntry(title, n, none());
+        let mut groups = map<int, list<JsonGroup>>();
+        put(groups, n, [JsonGroup([row, row], true), JsonGroup([], false)]);
+        let tree = json.value(groups)?;
+        test.equal(tree, json.parse(json.encode_record(groups)?)?);
+        let base = "/" + int_text(n);
+        test.equal(json.pointer(tree, base + "/0/rows/1/title"), some(json.value(title)?));
+        test.equal(json.pointer(tree, base + "/0/rows/0/note"), some(json.parse("null")?));
+        test.equal(json.pointer(tree, base + "/1/rows"), some(json.parse("[]")?));
+        ok(())
+    })
+}

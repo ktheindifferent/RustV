@@ -10,6 +10,40 @@ mod values {
     mod host {
         include!("record_values.rs");
 
+        use crate::json_scan::rustv::{rv_Value as Tree, rv__Node as Node, RvList, RvMap};
+
+        pub(super) async fn rv_null_node() -> Tree {
+            Tree(Node::v_Null)
+        }
+
+        pub(super) async fn rv_flag_node(value: bool) -> Tree {
+            Tree(Node::v_Flag(value))
+        }
+
+        pub(super) async fn rv_unsigned_node(value: u64) -> Tree {
+            Tree(Node::v_Unsigned(value))
+        }
+
+        pub(super) async fn rv_negative_node(value: i64) -> Tree {
+            Tree(Node::v_Negative(value))
+        }
+
+        pub(super) async fn rv_real_node(value: f64) -> Tree {
+            Tree(Node::v_Real(value))
+        }
+
+        pub(super) async fn rv_text_node(value: String) -> Tree {
+            Tree(Node::v_String(value))
+        }
+
+        pub(super) async fn rv_array_node(items: super::RvList<Tree>) -> Tree {
+            Tree(Node::v_Array(RvList::new(items.into_vec())))
+        }
+
+        pub(super) async fn rv_object_node(fields: super::RvMap<String, Tree>) -> Tree {
+            Tree(Node::v_Object(RvMap::from(fields.into_map())))
+        }
+
         pub(super) async fn rv_quoted_json(value: String) -> String {
             crate::json_scan::rustv::rv__json_string(value)
         }
@@ -24,13 +58,7 @@ mod values {
 
 pub use values::{
     rv_encode_lines, rv_encode_pretty, rv_encode_record, rv_encode_record_pretty, rv_fixed,
-    rv_number_between,
+    rv_number_between, rv_value,
 };
 
 include!("json_model.rs");
-
-pub async fn rv_value<T: serde::Serialize>(value: T) -> Result<Value, String> {
-    serde_json::to_value(value)
-        .map(Value::from)
-        .map_err(|error| error.to_string())
-}

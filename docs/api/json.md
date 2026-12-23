@@ -110,7 +110,9 @@ Extract a JSON string as text. Other values yield `none()`. To serialize a value
 
 ### `json.value`
 
-Convert a serializable RustV value to its dynamic JSON representation. Unsupported shapes or map keys can return serialization errors.
+Convert a value with the `json` bound to a dynamic JSON tree. Nonnegative integers stay exact, including the largest `int`. A finite `f32` widens to `f64` and non-finite numbers become `null`. Objects use sorted text keys. Unsupported map keys return an error.
+
+Use `json.encode_record` directly to preserve declaration order and the shorter spelling of an `f32`.
 
 ### `json.with_field`
 
