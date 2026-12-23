@@ -12,6 +12,7 @@ use std pe;
 use std disk;
 use std fat;
 use std initrd;
+use std hash;
 use std io;
 
 fn command(path tool, list<path> arguments) -> result<int> {
@@ -168,6 +169,81 @@ fn serial_checks(path sdk, path root, path esp, path target, path log) -> result
         path("--pci"),path("--stack"),path("65536"),path("-o"),target];
     if command(sdk,flags)? != 0 { return err("monitor source compilation failed"); }
     talk(esp,log,false,0,"EKS",serial_monitor)
+}
+
+fn ata_boot(path esp, path log, bool display, text disk, int code, text trace) -> result<unit> {
+    let mut options = machine(esp,log,display,"max",1,false,"none")?;
+    if disk != "" {
+        let file = text_replace(disk,",",",,");
+        for option in ["-device","isa-ide,id=channel",
+            "-drive","if=none,format=raw,snapshot=on,id=unit,rerror=report,file="+file,
+            "-device","ide-hd,drive=unit,bus=channel.0,unit=0,serial=RUSTV01"] {
+            push(options,option);
+        }
+    }
+    let status = command(path("timeout"), [for arg in options { path(arg) }])?;
+    let debug = fs.read_text_bounded(log,1024)?;
+    if status != code*2+1 || debug != trace {
+        return err(f"QEMU ATA exit {status}, trace {debug}, expected status {code}");
+    }
+    print(f"QEMU ATA    kernel status {code}   trace {debug}");
+    ok(())
+}
+
+fn tiny_disk() -> result<bytes> {
+    buffer.build(4096, 0, [
+        buffer.Patch(509, b"started"), buffer.Patch(1021, b"middle"),
+        buffer.Patch(1534, b"ended"), buffer.Patch(3584, b"RVTail")
+    ])
+}
+
+fn ata_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
+    let kernel = path("tests/native_ata.rv");
+    let flags = [kernel,path("--ata"),path("--emulator"),path("--paging"),path("--pci"),
+        path("--acpi"),path("--stack"),path("65536"),path("-o"),target];
+    if command(sdk,flags)? != 0 { return err("ATA source compilation failed"); }
+    let image = fs.join(root,"tiny.raw");
+    let disk = path_text(image)?;
+    let contents = tiny_disk()?;
+    let writer = io.stage(image)?;
+    io.write(writer,contents)?;
+    io.commit(writer)?;
+    ata_boot(esp,log,true,disk,45,"EAPKD")?;
+    ata_boot(esp,log,false,"",46,"EAPKD")?;
+    let config = fs.join(root,"failure.conf");
+    fs.replace_text(config,"[inject-error]\nevent = \"read_aio\"\nsector = \"3\"\n"+
+        "errno = \"5\"\nonce = \"off\"\nimmediately = \"off\"\n")?;
+    ata_boot(esp,log,false,"blkdebug:"+path_text(config)?+":"+disk,47,"EAPKD")?;
+    if fs.read_regular_bounded(image,4096)? != contents { return err("disk fixture changed"); }
+    // Move the tail marker to 0x10012345 on a sparse disk to exercise
+    // a high task-file byte that cannot fit in a legacy command.
+    let wide = path_text(fs.join(root,"wide.raw"))?;
+    let copy = [path("if="+disk),path("of="+wide),path("bs=512")];
+    if command(path("dd"),copy)? != 0 ||
+        command(path("dd"),[..copy,path("skip=7"),path("seek=268510021"),path("count=1"),
+            path("conv=notrunc")])? != 0 { return err("cannot make sparse disk"); }
+    ata_boot(esp,log,false,wide,48,"EAPKD")?;
+    let end = fs.join(root,"limit.txt");
+    fs.replace_text(end,"past-end")?;
+    let bad = [kernel,path("--ata"),path("--resource"),end,path("--emulator"),path("-o"),target];
+    if command(sdk,bad)? != 0 { return err("ATA limit test compilation failed"); }
+    ata_boot(esp,log,false,disk,121,"EKD")?;
+    let scan = path("examples/os/disk_survey.rv");
+    let sums = fs.join(root,"sums.bin");
+    let reference = buffer.build(8,0,[buffer.uint(0,hash.crc32(contents),4,true)?,
+        buffer.uint(4,hash.adler32(contents),4,true)?])?;
+    let save = io.stage(sums)?;
+    io.write(save,reference)?;
+    io.commit(save)?;
+    let survey = [scan,path("--emulator"),path("--ata"),path("--paging"),path("--stack"),
+        path("65536"),path("--resource"),sums,path("-o"),target];
+    if command(sdk,survey)? != 0 { return err("disk survey compilation failed"); }
+    ata_boot(esp,log,true,disk,0,"EPKD")?;
+    // The same expected sums must not pass on a different sample.
+    ata_boot(esp,log,false,wide,69,"EPKD")?;
+    let standalone = [scan,path("--emulator"),path("--ata"),path("-o"),target];
+    if command(sdk,standalone)? != 0 { return err("disk survey standalone compilation failed"); }
+    ata_boot(esp,log,true,wide,0,"EKD")
 }
 
 fn named_files(path sdk, path volume, path target, path log, path message) -> result<unit> {
@@ -389,6 +465,7 @@ fn main() -> result<unit> {
     packed_files(sdk, root.path, esp, target, log)?;
     boot_filesystem(sdk, root.path, esp, target, log)?;
     serial_checks(sdk,root.path,esp,target,log)?;
+    ata_checks(sdk,root.path,esp,target,log)?;
     // Split an arrow across the first two chunks and fill the three-slot mailbox.
     fs.replace_text(resource, "0123456789ABCDEF→ received\n" +
         "Reader pauses until the display releases the messages.\nEnd\n")?;

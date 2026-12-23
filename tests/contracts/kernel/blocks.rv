@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+export fn test_kernel_blocks_projection(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let sector = 512 << (n % 8);
+    let blocks = _draw(n,0) % 600;
+    let offset = _draw(n,1) % (sector*(blocks+1));
+    let length = _draw(n,2) % (sector*16);
+    let found = native.block_range(blocks,sector,offset,length);
+    let fits = offset+length <= blocks*sector;
+    if is_some(found) != fits { return violation(report,b"byte range bounds"); }
+    if let some(s) = found {
+        let first = offset/sector;
+        let stop = if length == 0 { first } else { (offset+length+sector-1)/sector };
+        if s.sector != sector || s.length != length || s.first != first || s.count != stop-first ||
+            is_some(native.block_part(s,stop)) || is_some(native.block_part(s,~0)) ||
+            (first > 0 && is_some(native.block_part(s,first-1))) {
+            return violation(report,b"first or last sector");
+        }
+        let mut copied = 0;
+        for lba in first..stop {
+            let some(p) = native.block_part(s,lba) else { return violation(report,b"missing part"); };
+            if p.input >= sector || p.length == 0 || p.input + p.length > sector ||
+                p.output != copied || lba*sector+p.input != offset+copied {
+                return violation(report,b"non-contiguous parts");
+            }
+            copied += p.length;
+        }
+        if copied != length { return violation(report,b"short byte range"); }
+    }
+    let some(full) = native.block_range(~0,sector,~0,~0) else {
+        return violation(report,b"wide capacity");
+    };
+    let last = full.first + full.count - 1;
+    let some(head) = native.block_part(full,full.first) else { return violation(report,b"wide head"); };
+    let some(tail) = native.block_part(full,last) else { return violation(report,b"wide tail"); };
+    if head.input != sector-1 || head.length != 1 || tail.input != 0 ||
+        tail.length != sector-2 || tail.output + tail.length != ~0 ||
+        native.block_range(last,sector,~0,~0) != none() ||
+        native.block_range(0,sector,1,0) != none() || native.block_range(0,sector,0,0) == none() ||
+        native.block_range(~0,sector-1,0,1) != none() || native.block_range(1,131072,0,0) != none() ||
+        native.block_range(1,256,0,0) != none() || native.block_range(0,0,0,0) != none() {
+        return violation(report,b"wide bounds or sector size");
+    }
+    return 0;
+}
+
+export fn test_kernel_blocks_copy(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    // Fill the simulated disk once and supply the sectors in reverse order.
+    for i in 0..4096 { native.put_u8(work,i,((i*17+i/512) ^ n) & 255); }
+    let size = 512 << (n%3);
+    let start = _draw(n,1)%4096;
+    let length = _draw(n,2)%(4096-start)+1;
+    let some(s) = native.block_range(4096/size,size,start,length) else {
+        return violation(report,b"valid range");
+    };
+    let disk = native.view(work);
+    if native.block_copy(out,s,s.first,native.slice(disk,0,size-1)) ||
+        native.block_copy(out,s,~0,native.slice(disk,0,size)) ||
+        native.block_copy(native.region(out,0,length-1),s,s.first,native.slice(disk,0,size)) ||
+        !guard(out,0) { return violation(report,b"failed copy wrote bytes"); }
+    for i in 0..s.count {
+        let lba = s.first+s.count-i-1;
+        if !native.block_copy(out,s,lba,native.slice(disk,lba*size,size)) {
+            return violation(report,b"sector copy");
+        }
+    }
+    if !native.equal(native.slice(native.view(out),0,length),native.slice(disk,start,length)) ||
+        !guard(out,length) { return violation(report,b"reconstructed range"); }
+    return 0;
+}
+
+// Match the independently specified CRC-32/ISO-HDLC and Adler-32 check
+// vectors, then split generated input at every possible byte boundary.
+export fn test_kernel_blocks_checksums(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if native.crc32(b"123456789") != 0xcbf43926 || native.adler32(b"123456789") != 0x091e01de ||
+        native.crc32(b"") != 0 || native.adler32(b"") != 1 {
+        return violation(report,b"CRC-32 or Adler-32 reference vector");
+    }
+    let crc = native.crc32(data);
+    let adler = native.adler32(data);
+    let size = native.length(data);
+    for i in 0..size+1 {
+        let a = native.slice(data,0,i);
+        let b = native.slice(data,i,size-i);
+        if native.crc32_append(native.crc32(a),b) != crc ||
+            native.adler32_append(native.adler32(a),b) != adler {
+            return violation(report,b"streaming checksum");
+        }
+    }
+    return 0;
+}

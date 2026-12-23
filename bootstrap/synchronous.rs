@@ -145,6 +145,7 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
     };
     let sources = [
         (Path::new("core/native_fields.rv"), include_str!("../core/native_fields.rv")),
+        (Path::new("core/native_checksum.rv"), include_str!("../core/native_checksum.rv")),
         (Path::new("core/native_boot.rv"), include_str!("../core/native_boot.rv")),
         (Path::new("core/native_acpi.rv"), include_str!("../core/native_acpi.rv")),
         (Path::new("core/native_tables.rv"), include_str!("../core/native_tables.rv")),
@@ -158,13 +159,15 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         (Path::new("core/native_console.rv"), include_str!("../core/native_console.rv")),
         (Path::new("core/native_serial.rv"), include_str!("../core/native_serial.rv")),
         (Path::new("core/native_input.rv"), include_str!("../core/native_input.rv")),
+        (Path::new("core/native_ata.rv"), include_str!("../core/native_ata.rv")),
+        (Path::new("core/native_blocks.rv"), include_str!("../core/native_blocks.rv")),
         (Path::new("core/native_work.rv"), include_str!("../core/native_work.rv")),
         (Path::new("core/native_mailbox.rv"), include_str!("../core/native_mailbox.rv")),
         (Path::new("core/fat_tables.rv"), include_str!("../core/fat_tables.rv")),
         (Path::new("core/native_fat.rv"), include_str!("../core/native_fat.rv")),
     ];
     let items = compile_sources(&sources, &mut libraries)?;
-    Ok(format!("\nuse super::super::{{rustv_modules, RvAdd, RvInteger, RvNumber, RvArray, RvWriteIndex}};\n{items}
+    Ok(format!("\nuse super::super::{{rustv_modules, RvPropagate, RvAdd, RvInteger, RvNumber, RvArray, RvWriteIndex}};\n{items}
         pub type Allocation = rv_Allocation;
         pub type HeapStats = rv_HeapStats;
         pub type PageFlags = rv_PageFlags;
@@ -203,6 +206,11 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type SerialEvent = rv_SerialEvent;
         pub type SerialReply = rv_SerialReply;
         pub type LineState = rv_LineState;
+        pub type AtaDrive = rv_AtaDrive;
+        pub type AtaEvent = rv_AtaEvent;
+        pub type AtaReply = rv_AtaReply;
+        pub type BlockRange = rv_BlockRange;
+        pub type BlockPart = rv_BlockPart;
         pub type BootInfo = rv_BootInfo;
         pub type MemoryRegion = rv_MemoryRegion;
         pub type FrameStats = rv_FrameStats;
@@ -345,6 +353,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             }
             if name == "uefi" {
                 inputs.push((Path::new("core/uefi_serial.rv"), include_str!("../core/uefi_serial.rv")));
+                inputs.push((Path::new("core/uefi_ata.rv"), include_str!("../core/uefi_ata.rv")));
             }
             if name == "ui" {
                 inputs.push((Path::new("core/ui_view.rv"), include_str!("../core/ui_view.rv")));

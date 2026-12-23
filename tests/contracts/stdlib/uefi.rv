@@ -212,6 +212,21 @@ fn test_uefi_generated_table_entry() -> result<unit> {
         let port = option_ok_or(pe.offset(serial,0x1920,5),"missing serial loader")?;
         test.equal(uart[port..port+5],hex"baff030000");
         test.equal(packed[port..port+5],hex"cccccccccc");
+        let storage = uefi.with_ata(devices);
+        test.equal(uefi.with_ata(storage),storage);
+        test.equal(uefi.with_pci(uefi.with_ata(pick)),storage);
+        test.equal(uefi.summary(storage),uefi.summary(pick));
+        let ata = uefi.application(storage,config,resource)?;
+        let reader = pe.parse(ata)?;
+        test.equal(pe.header(reader).image_size,pe.header(parsed).image_size);
+        test.equal(buf.len(ata),buf.len(packed));
+        test.equal(ata[code_offset..],packed[code_offset..]);
+        test.equal(ata[port..port+8],hex"baf6030000b002ee");
+        test.expect(is_some(buf.find(ata,hex"baf0010000b900010000fc66f36d")), "PIO sector transfer");
+        test.expect(is_err(uefi.application(uefi.with_serial(storage),config,resource)),
+            "serial callback on ATA entry");
+        test.expect(is_err(uefi.application(uefi.with_ata(terminal),config,resource)),
+            "ATA callback on serial entry");
         let guid = hex"00b2f54cb868a54c9eecb23e3f50029a";
         test.expect(is_some(buf.find(packed, guid)), "missing PCI I/O protocol");
         test.equal(buf.find(original, guid), none());

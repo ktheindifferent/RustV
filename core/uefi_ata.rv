@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read-only primary ATA PIO adapter. The serial and ATA entry signatures
+// share the same part of the first code page and cannot be selected together.
+use std buffer as b;
+
+const ATA_ENTRY = 0x1870;
+const ATA_CALL = 0x18a0;
+const ATA_ISSUE = 0x1920;
+const ATA_LOW = 0x1980;
+const ATA_WAIT = 0x1b00;
+const ATA_READY = 0x1b70;
+const ATA_TIMEOUT = 0x1b80;
+const ATA_ABSENT = 0x1b90;
+const ATA_ERROR = 0x1ba0;
+const ATA_REPORT = 0x1bc0;
+const ATA_STOP = 0x1be0;
+
+fn _ata_entry() -> int { ATA_ENTRY }
+
+// R12 holds two adjacent sectors, R14 the boot record, R15 the current
+// task file. EBX carries the report. Reserve four stack arguments below
+// the two sectors and restore them before every System V call.
+fn _ata_init(bool emulator) -> _Block {
+    let mut x = _Block(ATA_ENTRY, hex"4881ec200400004c8d642420");
+    x = _emit(x, hex"4c89e731c0b980000000f348ab");
+    x = _signal(x, emulator, 68); // D
+    x = _emit(x, hex"41bfa0ec0000"); // IDENTIFY DEVICE, master
+    _relative(x, hex"e9", ATA_ISSUE)
+}
+
+fn _ata_call(int entry) -> _Block {
+    let mut x = _Block(ATA_CALL, hex"4c893c244c8964240848c74424100004000048895c2418");
+    x = _invoke(x, entry);
+    x = _emit(x, hex"4883f87f");
+    x = _relative(x, hex"0f86", ATA_STOP); // exit 0..127
+    // Only READ SECTORS and READ SECTORS EXT may follow identification.
+    x = _emit(x, hex"4989c780fc20");
+    x = _relative(x, hex"0f84", ATA_ISSUE);
+    x = _emit(x, hex"80fc24");
+    x = _relative(x, hex"0f84", ATA_ISSUE);
+    _relative(_emit(x, hex"b879000000"), hex"e9", ATA_STOP)
+}
+
+// Write count in CL then the three consecutive LBA bytes in EAX.
+// Leave the task file untouched until the selected device is idle.
+fn _ata_address(_Block block) -> _Block {
+    let mut x = _emit(block, hex"baf201000091ee91"); // count at 1f2
+    x = _emit(x, hex"ffc2eec1e808ffc2eec1e808ffc2ee"); // 1f3..1f5
+    x
+}
+
+fn _ata_issue() -> _Block {
+    let mut x = _Block(ATA_ISSUE, hex"baf6030000b002ee"); // 3f6, nIEN
+    x = _emit(x, hex"baf60100004489f8ee31ed"); // drive/head, phase 0
+    x = _relative(x, hex"e8", ATA_WAIT);
+    x = _relative(_emit(x, hex"85db"), hex"0f85", ATA_CALL);
+    x = _emit(x, hex"4c89f880fc24");
+    x = _relative(x, hex"0f85", ATA_LOW);
+    // The 48-bit command takes the high half first. High count is zero.
+    x = _ata_address(_emit(x, hex"48c1e82831c9"));
+    _relative(x, hex"e9", ATA_LOW)
+}
+
+fn _ata_low() -> _Block {
+    // One sector per read. Zero the count and LBA for IDENTIFY.
+    let mut x = _Block(ATA_LOW, hex"4c89f831c9663da0ec0f95c148c1e810");
+    x = _ata_address(x);
+    x = _emit(x, hex"b2f74489f888e0eebd08000000"); // command, phase 8
+    x = _relative(x, hex"e8", ATA_WAIT);
+    x = _relative(_emit(x, hex"85db"), hex"0f85", ATA_CALL);
+    // IDENTIFY always goes in the first half, data in the second.
+    x = _emit(x, hex"4c89e7664181ffa0ec74074881c700020000");
+    x = _emit(x, hex"baf0010000b900010000fc66f36d"); // INSW x 256
+    x = _relative(_emit(x, hex"bd10000000"), hex"e8", ATA_WAIT);
+    _relative(x, hex"e9", ATA_CALL)
+}
+
+// Poll alternate status. The initial reads let device selection, command
+// issue and end of data settle. Check BSY before considering other bits.
+// EBP is 0 before issue, 8 before data, and 16 after the last word.
+fn _ata_wait() -> result<_Block> {
+    let mut x = _Block(ATA_WAIT, hex"baf6030000b90f000000ece2fd");
+    x = _emit(x, hex"b900001000");
+    let sample = _here(x);
+    x = _relative(_emit(x, hex"ec84c0"), hex"0f84", ATA_ABSENT);
+    x = _relative(_emit(x, hex"3cff"), hex"0f84", ATA_ABSENT);
+    x = _relative(_emit(x, hex"a880"), hex"0f85", ATA_WAIT + 80);
+    // Ignore a stale error until the new command has been issued.
+    x = _emit(x, hex"85ed7408a821");
+    x = _relative(x, hex"0f85", ATA_ERROR);
+    x = _emit(x, hex"0fb6d831ebf6c308"); // phase bit 3 must match DRQ
+    x = _relative(x, hex"0f84", ATA_READY);
+    x = _relative(x, hex"e9", ATA_WAIT + 80);
+    // The retry loop has a finite budget per phase.
+    let retry = _Block(ATA_WAIT + 80, hex"f390ffc9");
+    let again = _relative(_relative(retry, hex"0f85", sample), hex"e9", ATA_TIMEOUT);
+    ok(_Block(ATA_WAIT, b.build(112, 0xcc, [b.Patch(0, x.data), b.Patch(80, again.data)])?))
+}
+
+fn _ata_parts(int entry, bool emulator) -> result<list<b.Patch>> {
+    let timeout = _relative(_Block(ATA_TIMEOUT, hex"bb02000000"), hex"e9", ATA_REPORT);
+    let absent = _relative(_Block(ATA_ABSENT, hex"bb01000000"), hex"e9", ATA_REPORT);
+    // Keep the failing status in AH while reading the error register.
+    let mut fault = _Block(ATA_ERROR, hex"88c4baf1010000ec0fb6d8c1e31080cb0388e0");
+    fault = _relative(fault, hex"e9", ATA_REPORT);
+    ok([
+        _part(_ata_init(emulator)), _part(_ata_call(entry)),
+        _part(_ata_issue()), _part(_ata_low()), _part(_ata_wait()?),
+        _part(_Block(ATA_READY, hex"31dbc3")),
+        _part(timeout), _part(absent), _part(fault),
+        _part(_Block(ATA_REPORT, hex"88c7c3")), // status in BH
+        _part(_stop(_Block(ATA_STOP, b""), emulator))
+    ])
+}

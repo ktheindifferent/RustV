@@ -193,6 +193,51 @@ The source command verifies the signature and rejects `--serial` with precompile
 
 The serial adapter has been tested in QEMU with OVMF. Run the example there. A successful debug trace adds `S` after `K`. A missing port or stuck transmitter produces `U` and status 123. An invalid callback result stops with status 122. `--emulator` enables the debug and exit ports independently of serial I/O.
 
+## Read a second disk
+
+[Disk Survey](../examples/os/disk_survey.rv) boots from a virtual EFI disk and reads a separate ATA drive **after firmware exit**. The two disks have different roles. Changing the data disk needs no rebuild. Use the 64 KiB [sample volume](#read-a-fat-volume-after-boot) for a first run.
+
+```sh
+make compiler-os
+build/rustv1 run examples/os/cabinet_data.rv -- build/survey.fat
+build/rustv-os --ata --paging --stack 65536 examples/os/disk_survey.rv -o build/disk_survey.img
+qemu-system-x86_64 -nodefaults -machine q35,accel=tcg -cpu max -m 256M \
+  -nic none -no-reboot -vga std -display gtk -serial none \
+  -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+  -drive if=pflash,format=raw,unit=1,snapshot=on,file=/usr/share/OVMF/OVMF_VARS_4M.fd \
+  -drive if=virtio,format=raw,readonly=on,file=build/disk_survey.img \
+  -device isa-ide,id=channel \
+  -drive if=none,format=raw,snapshot=on,id=unit,file=build/survey.fat \
+  -device ide-hd,drive=unit,bus=channel.0,unit=0
+```
+
+![Disk Survey showing a 128-sector ATA disk, a chart of nonzero byte counts and two checksums](assets/disk-survey.png)
+
+The kernel samples up to 128 sectors evenly, including the first and last. The graph shows how many bytes in each sample are nonzero. The checksums cover the concatenated samples, which include the whole disk only for disks of at most 128 sectors. Supply `--resource sums.bin` to compare against an expected CRC-32 and Adler-32, each four bytes little-endian in that order. Status 69 means a mismatch. Omit the resource for a visual inspection.
+
+### Write a disk callback
+
+```rustv
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work,
+    native.AtaEvent event, native.View sector) -> native.AtaReply {
+    if event.fault != 0 { return native.ata_exit(60 + event.fault); }
+    let some(drive) = event.drive else { return native.ata_exit(65); };
+    if event.opened { return native.ata_read(drive.sectors - 1); }
+    if !native.put_u32(work,0,native.crc32(sector)) { return native.ata_exit(66); }
+    native.ata_exit(0)
+}
+```
+
+Build the source with `rustv-os --ata`. After optional page setup, the adapter sends IDENTIFY DEVICE and calls `kernel` with `opened` set. Check `fault` first. The first successful call provides the identification bytes. Subsequent calls provide the 512 bytes at the requested LBA. Each return asks for a single read or stops with a status between 0 and 127. The source command checks the signature. It rejects precompiled inputs and a simultaneous `--serial` entry. You may combine `--ata` with `--acpi`, `--pci` and `--paging`.
+
+Keep persistent data in `work`. The incoming view lasts for one call. A failed transfer supplies an empty view. No further reads are allowed after failure. See [event fields and codes](api/native.md#handle-an-ata-transfer). The adapter reserves 1,056 bytes of stack in addition to the kernel's own stack usage. Use [block ranges](api/native.md#plan-a-byte-range-on-a-block-device) to combine partial sectors. An out-of-range request or invalid reply stops the wrapper with 121. Under `--emulator` the adapter adds `D` to the trace after `K`.
+
+This experimental adapter targets the QEMU primary ATA master on ports `0x1f0` through `0x1f7` and `0x3f6`. It uses programmed I/O, supports LBA28 and LBA48, and requires 512-byte logical sectors. Each polling phase has a limit of 1,048,576 status checks. The limit counts polls, so it gives no wall-clock guarantee. The adapter issues no disk writes. AHCI, NVMe, secondary drives, interrupts and physical hardware are outside the tested configuration.
+
+For the device protocol see the [ATA8-ACS working draft](https://crs.s3lab.io/cs4348/2024/fall/_static/read/hardware/ATA8-ACS.pdf) and [ATA PIO register guide](https://wiki.osdev.org/ATA_PIO_Mode). For the raw entry convention see [uefi.with_ata](api/uefi.md#select-a-disk-entry).
+
 ## Write a kernel
 
 For an ordinary one-shot entry, define `kernel` with these three parameters, in order. The names are up to you. Every file that uses borrowed buffers needs `use native;`. This example fills the display with gray when one is available and returns a status.

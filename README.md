@@ -250,6 +250,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [Byte pair tokenizer](docs/api/tokenizer.md) | Train a vocabulary and [convert files](examples/ai/tokens.rv) to 16-bit token IDs and back. |
 | [Ink Lab](docs/learning.md) | Train a convolutional network, save its weights and draw on an interactive pad in Lantern. |
 | [Shape classifier](examples/shape_classifier.rv) | Run `build/rustv1 run examples/shape_classifier.rv -- build/marks.rvn` to train and reload a small network. |
+| [Disk Survey](docs/kernels.md#read-a-second-disk) | Boot a read-only RustV disk sampler in QEMU. Read a separate ATA drive after firmware exit and plot nonzero byte counts and display two checksums. |
 | [Serial monitor](docs/kernels.md#run-an-interactive-serial-monitor) | Boot a RustV prompt in QEMU, inspect memory and PCI devices, and browse the sample volume with `ls` and `cat`. |
 | [Cabinet](examples/os/cabinet.rv) | [Browse a FAT volume](docs/kernels.md#read-a-fat-volume-after-boot) and preview files in a kernel. |
 | [Temperature display](examples/os/scope.rv) | [Share a packed record](docs/kernels.md#share-a-binary-record) between a hosted program and a kernel, then boot a chart of the readings. |

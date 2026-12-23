@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read-only ATA task files and IDENTIFY DEVICE data. The caller supplies
+// the 512-byte identification sector followed by one data sector. Keep
+// device discovery separate from the transport so it works in host tests.
+use native;
+
+copy struct AtaDrive(int sectors, int logical, int physical, bool extended, bool checksum,
+    private int device);
+copy struct AtaEvent(bool opened, int lba, int fault, int status, int error, option<AtaDrive> drive,
+    private int task);
+copy struct AtaReply(private int value, private bool reading);
+
+fn ata_identify(native.View page) -> option<AtaDrive> {
+    if native.length(page) != 512 { return none(); }
+    // Reject packet devices, incomplete responses and CHS-only drives.
+    let config = native.u16(page, 0);
+    if (config & 0x8004) != 0 || (native.u16(page, 98) & 512) == 0 { return none(); }
+    let checksum = native.u8(page, 510) == 0xa5;
+    if checksum {
+        let mut total = 0;
+        for i in 0..512 { total += native.u8(page, i); }
+        if total % 256 != 0 { return none(); }
+    }
+    let extended = (native.u16(page, 166) & 0xc400) == 0x4400;
+    let sectors = if extended { native.u64(page, 200) } else { native.u32(page, 120) };
+    let limit = if extended { 0xffffffffffff } else { 0xfffffff };
+    if sectors == 0 || sectors > limit { return none(); }
+    let sizes = native.u16(page, 212);
+    let mut logical = 512;
+    let mut power = 0;
+    if (sizes & 0xc000) == 0x4000 {
+        if (sizes & 0x1000) != 0 {
+            logical = 2 * native.u32(page, 234);
+            if logical <= 512 { return none(); }
+        }
+        if (sizes & 0x2000) != 0 { power = sizes & 15; }
+    }
+    some(AtaDrive(sectors, logical, logical << power, extended, checksum, config))
+}
+
+// ATA strings store the first character in the high byte of a word.
+// Strip trailing padding and reject control characters before any write.
+fn _ata_text(native.View page, int at, int size, native.Buffer out) -> option<int> {
+    if native.length(page) != 512 { return none(); }
+    let mut count = size;
+    while count > 0 {
+        let c = native.u8(page, at + ((count - 1) ^ 1));
+        if c != 0 && c != 32 { break; }
+        count -= 1;
+    }
+    if native.capacity(out) < count { return none(); }
+    for i in 0..count {
+        let c = native.u8(page, at + (i ^ 1));
+        if c < 32 || c > 126 { return none(); }
+    }
+    for i in 0..count { native.put_u8(out, i, native.u8(page, at + (i ^ 1))); }
+    some(count)
+}
+
+fn ata_model(native.View page, native.Buffer out) -> option<int> { _ata_text(page, 54, 40, out) }
+fn ata_revision(native.View page, native.Buffer out) -> option<int> { _ata_text(page, 46, 8, out) }
+fn ata_serial(native.View page, native.Buffer out) -> option<int> { _ata_text(page, 20, 20, out) }
+
+// A task uses device/head in bits 0..7, opcode in 8..15 and LBA in
+// 16..63. Codes below 128 mean exit. The adapter also checks the opcode.
+fn ata_start() -> int { 0xeca0 }
+
+fn _ata_task(AtaDrive info, int lba) -> option<int> {
+    let limit = if info.extended { 0xffffffffffff } else { 0xfffffff };
+    if info.logical != 512 || lba >= info.sectors || info.sectors > limit { return none(); }
+    if info.extended { return some((lba << 16) | 0x24e0); }
+    some((lba << 16) | 0x20e0 | (lba >> 24))
+}
+
+fn ata_event(native.View pair, int task, int report) -> option<AtaEvent> {
+    let opened = task == ata_start();
+    let lba = task >> 16;
+    let fault = report & 255;
+    if native.length(pair) != 1024 || report > 0xffffff || fault > 3 ||
+        (fault == 0 && report != 0) { return none(); }
+    let status = (report >> 8) & 255;
+    let error = report >> 16;
+    if opened && fault != 0 { return some(AtaEvent(true, 0, fault, status, error, none(), task)); }
+    let info = ata_identify(native.slice(pair, 0, 512));
+    if let some(drive) = info {
+        if drive.logical == 512 {
+            if !opened && _ata_task(drive, lba) != some(task) { return none(); }
+            return some(AtaEvent(opened, lba, fault, status, error, info, task));
+        }
+    }
+    if !opened { return none(); }
+    some(AtaEvent(true, 0, 4, 0, 0, info, task))
+}
+
+// Never deliver stale data after a timeout or device error.
+fn ata_data(native.View pair, AtaEvent event) -> native.View {
+    if native.length(pair) != 1024 || event.fault != 0 { return native.slice(pair, 0, 0); }
+    native.slice(pair, if event.opened { 0 } else { 512 }, 512)
+}
+
+fn ata_read(int lba) -> AtaReply { AtaReply(lba, true) }
+fn ata_exit(int status) -> AtaReply { AtaReply(status, false) }
+
+fn ata_control(AtaEvent event, AtaReply reply) -> option<int> {
+    if !reply.reading {
+        if reply.value > 127 { return none(); }
+        return some(reply.value);
+    }
+    if event.fault != 0 { return none(); }
+    _ata_task(event.drive?, reply.value)
+}

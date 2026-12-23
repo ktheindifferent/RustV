@@ -189,3 +189,33 @@ serial image
 Select a polling COM1 adapter. Enabling it changes the entry convention. Only use a callback compiled for that convention. The linker cannot check its machine-level signature. This option can be combined with the firmware inventory and page setup options. Applying it twice has the same effect as applying it once.
 
 After optional paging, the adapter passes the three standard spans, a 64-bit [event word](native.md#handle-a-serial-event) and a writable output span of 4,096 bytes using the x86-64 System V calling convention. The 64-bit return value is the result of `native.serial_control`. The output span is cleared before every call. The stack reservation includes 4,128 bytes for output and arguments. The workspace persists until the program stops.
+
+## Select a disk entry
+
+Use [rustv-os --ata](../kernels.md#read-a-second-disk) to check the RustV kernel signature. To assemble a PE image from a lower-level entry, select the callback convention before writing it. Here the callback returns zero immediately.
+
+```rustv playground
+use std elf;
+use std pe;
+use std uefi;
+
+fn main() -> result<unit> {
+    let code = elf.Part(".text",6,16,hex"31c0c3",0);
+    let start = elf.Symbol("handler",1,2,0,1,0,3);
+    let file = elf.relocatable64(62,true,[code],[start],list<elf.Relocation>())?;
+    let program = uefi.with_ata(uefi.link(file,"handler")?);
+    let image = pe.parse(uefi.application(program,uefi.defaults(),b"")?)?;
+    if pe.header(image).image_size > 0 { print("disk image"); }
+    ok(())
+}
+```
+
+```text
+disk image
+```
+
+### `uefi.with_ata`
+
+Select a polling adapter for read-only access to the primary ATA master. This is idempotent and compatible with ACPI, PCI and paging. The serial and disk callbacks share code space and have different signatures. `uefi.application` rejects a program with both selected.
+
+The x86-64 System V entry takes the ordinary three spans, a task word, a read-only pair of sectors and a report word. The four extra stack arguments are the task, pair address, pair length (1,024) and report. Use [native.ata_event](native.md#handle-an-ata-transfer) to interpret them and return the 64-bit result of `native.ata_control`. The linker cannot verify a machine-level signature. The adapter reserves 1,056 stack bytes for the sectors and arguments.

@@ -1637,3 +1637,142 @@ Supply the startup and continuation flags, optional byte and error bits. This co
 ### `native.SerialReply`
 
 Supply the writer, continuation flag and optional exit status. Use `native.serial_control` to validate a constructed reply. Prefer the three named actions in a kernel.
+
+## Plan a byte range on a block device
+
+Ask for only the sectors covering a byte range. This example uses one incoming 512-byte sector at a time to assemble 1,030 bytes beginning at offset 509. Keep `out` between calls and supply LBAs 0 through 3 once each. The caller tracks completion.
+
+```rustv
+use native;
+
+export fn gather(native.Buffer out, int sectors, int lba, native.View sector) -> int {
+    let some(span) = native.block_range(sectors,512,509,1030) else { return 0; };
+    let some(part) = native.block_part(span,lba) else { return 0; };
+    if lba == 0 && part != native.BlockPart(509,0,3) { return 0; }
+    if !native.block_copy(out,span,lba,sector) { return 0; }
+    return part.length;
+}
+```
+
+### `native.block_range`
+
+Supply the number of blocks, sector size in bytes, absolute byte offset and byte length. The sector size must be a power of two from 512 through 65,536. For a nonempty range, read `count` consecutive sectors starting at `first`. An empty range has zero sectors and may start exactly at the end of the device. Division and remainders keep the check valid even if the disk byte size or end offset exceeds the integer range.
+
+### `native.block_part`
+
+Project one absolute logical block address (LBA) onto the requested range. The part starts at `input` in the sector and at `output` in the assembled result. An LBA outside the range returns `none()`.
+
+### `native.block_copy`
+
+Copy that part into a buffer sized for at least the full byte range. Supply exactly one whole sector. On invalid input the function returns `false` without changing the destination. Delivering sectors out of order works. A duplicate replaces the previous bytes for that LBA.
+
+### `native.BlockPart`
+
+Build a description of a copy from an input offset to an output offset with a byte length. Use `native.block_part` to derive checked offsets for a particular range.
+
+## Inspect an ATA device
+
+IDENTIFY DEVICE returns 256 little-endian words. ATA stores each pair of characters in the opposite byte order. Extract text into separate storage and consume the returned prefix.
+
+```rustv
+use native;
+
+export fn identify(native.View page, native.Buffer out) -> int {
+    let some(info) = native.ata_identify(page) else { return 0; };
+    if native.capacity(out) < 68 { return 0; }
+    let some(a) = native.ata_model(page,native.region(out,0,40)) else { return 0; };
+    let some(b) = native.ata_serial(page,native.region(out,a,20)) else { return 0; };
+    let some(c) = native.ata_revision(page,native.region(out,a+b,8)) else { return 0; };
+    if info.logical == 512 { return a+b+c; }
+    return 0;
+}
+```
+
+### `native.ata_identify`
+
+Decode an exact 512-byte IDENTIFY DEVICE response. Require an ATA device, a complete response, LBA support and a nonzero sector count in range. Prefer the extended count when word 83 is valid and advertises LBA48. Interpret the logical and physical sector sizes in words 106 and 117–118. Verify the sum of all bytes when word 255 contains the `0xa5` signature. This parser can describe larger logical sectors than the [boot adapter](../kernels.md#read-a-second-disk) can transfer.
+
+### `native.ata_model`
+
+Copy up to 40 model bytes. All three text readers strip trailing spaces and zeros, reject remaining bytes outside printable ASCII and return the byte count without adding a terminator. Use a separate destination. A short page, invalid text or insufficient capacity returns `none()` before writing. Call `native.ata_identify` separately to validate the device fields.
+
+### `native.ata_serial`
+
+Copy the serial number from words 10 through 19, up to 20 bytes.
+
+### `native.ata_revision`
+
+Copy the firmware revision from words 23 through 26, up to eight bytes.
+
+## Handle an ATA transfer
+
+The [source adapter](../kernels.md#read-a-second-disk) supplies a typed event and a single borrowed sector. A simulator can drive the same protocol using two adjacent 512-byte buffers. This example requests sector zero after a successful identification and then checks its boot signature.
+
+```rustv
+use native;
+
+export fn transfer(native.View pair, int task, int report) -> int {
+    let some(e) = native.ata_event(pair,task,report) else { return 121; };
+    let page = native.ata_data(pair,e);
+    let mut reply = native.ata_exit(1);
+    if e.fault == 0 {
+        if task == native.ata_start() { reply = native.ata_read(0); }
+        else if e.lba == 0 && native.u16(page,510) == 0xaa55 { reply = native.ata_exit(0); }
+    }
+    let some(next) = native.ata_control(e,reply) else { return 121; };
+    return next;
+}
+```
+
+### `native.ata_start`
+
+Return the initial identification command `0xeca0`. The EFI adapter issues it once before calling the kernel.
+
+### `native.ata_event`
+
+Decode the task word and report against a 1,024-byte view. Keep the identification response in the first half across all reads. The second half holds the latest sector. Report zero indicates success. On a transport fault, the low byte is 1 for no device, 2 for a polling timeout or 3 for a device error. The next two bytes carry the observed status and error. A successful identification with unusable geometry or an invalid page produces fault 4. Reserved report bits, a wrong buffer size or inconsistent commands fail decoding.
+
+### `native.ata_data`
+
+Borrow the identification page on opening or the data page after a read. Return an empty view on any fault or a wrong buffer length. Pass the pair from the same event.
+
+### `native.ata_read`
+
+Ask for one sector at a zero-based absolute LBA. Validation happens when the adapter processes the reply. A failed event can only be followed by an exit.
+
+### `native.ata_exit`
+
+Request a stop with status 0 through 127. In emulator mode the debug exit device receives this status.
+
+### `native.ata_control`
+
+Encode a validated reply for the adapter. A read must fit the identified capacity. Bits 0 through 7 hold the drive/head register, bits 8 through 15 select READ SECTORS (`0x20`) or READ SECTORS EXT (`0x24`), and bits 16 through 63 hold the LBA. A stop is the status alone. An invalid action returns `none()`. The generated source wrapper stops with 121 in this case.
+
+## Check borrowed byte streams
+
+Feed chunks in order. The state is the previous published sum, so there is no separate finalization step.
+
+```rustv
+use native;
+
+export fn verify(native.View first, native.View rest, int crc, int adler) -> bool {
+    return native.crc32_append(native.crc32(first),rest) == crc &&
+        native.adler32_append(native.adler32(first),rest) == adler;
+}
+```
+
+### `native.crc32`
+
+Compute the IEEE CRC-32 used by gzip. The empty view has value zero.
+
+### `native.crc32_append`
+
+Continue from the low 32 bits of the previous CRC. Start with zero.
+
+### `native.adler32`
+
+Compute Adler-32 over a complete view. The empty view has value one.
+
+### `native.adler32_append`
+
+Continue from the previous Adler-32 value. Start with one.

@@ -2746,6 +2746,26 @@ A checked 32-bit pixel layout, independent of the backing buffer. Pitch counts p
 
 `int width` · `int height` · `int pitch` · `int format` · `int size`
 
+### `native.BlockRange`
+
+A [byte range](api/native.md#plan-a-byte-range-on-a-block-device) projected onto whole sectors. Read `int count` blocks starting at LBA `int first`. Each block contains `int sector` bytes. The requested result has `int length` bytes.
+
+### `native.BlockPart`
+
+One contiguous run of `int length` bytes from byte offset `int input` within a sector to offset `int output` within the result.
+
+### `native.AtaDrive`
+
+The [device description](api/native.md#inspect-an-ata-device) has `int sectors` addressable logical sectors, `int logical` bytes per logical sector and `int physical` bytes per physical sector. The `bool extended` flag indicates LBA48 and `bool checksum` indicates a verified identification checksum.
+
+### `native.AtaEvent`
+
+One [disk event](api/native.md#handle-an-ata-transfer). The `bool opened` flag marks the identification response. Subsequent responses give the requested `int lba`. Check `int fault` before reading. The adapter captures `int status` and `int error` on transport faults. The `option<native.AtaDrive> drive` field is present when identification succeeded, even if the logical sector size is unsupported.
+
+### `native.AtaReply`
+
+A read or exit action. Construct one with `native.ata_read` or `native.ata_exit`.
+
 ### `native.Writer`
 
 Allocation-free [byte output](api/native.md#format-into-a-fixed-buffer) with `int size` bytes committed and a sticky `bool failed` flag. The caller retains the buffer.

@@ -444,7 +444,8 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "packed": [(ROOT / "core/packed.rv").read_text()],
                  "elf": [(ROOT / "core/elf.rv").read_text()],
                  "pe": [(ROOT / "core/pe.rv").read_text()],
-                 "uefi": [(ROOT / "core/uefi.rv").read_text(), (ROOT / "core/uefi_serial.rv").read_text()],
+                 "uefi": [(ROOT / "core/uefi.rv").read_text(), (ROOT / "core/uefi_serial.rv").read_text(),
+                          (ROOT / "core/uefi_ata.rv").read_text()],
                  "arduino": [(ROOT / f"core/{name}.rv").read_text()
                              for name in ("arduino", "arduino_blocks", "arduino_avr")],
                  "firmware": [(ROOT / "core/firmware.rv").read_text()],

@@ -110,3 +110,25 @@ cable. `tests/native_serial.rv` checks delivery of all 256 values with
 and without a display. A missing port adds `U` to the trace and stops with
 123. [The monitor](../docs/kernels.md#run-an-interactive-serial-monitor)
 covers command editing, file reads across callbacks and an unpaged boot.
+
+## ATA and block access
+
+`rustv-os --ata` uses the source adapter in `examples/os/compile.rv`.
+`core/uefi_ata.rv` shares space in the first page with the serial adapter.
+Keep them mutually exclusive. The System V register arguments stay the
+same. R14 holds the boot header, R12 the sector pair, R15 the task and
+EBX the report. Rebuild the four stack arguments before every call.
+`core/native_ata.rv` checks device geometry and actions outside the port
+code. The first sector is reserved for identification. Never expose stale
+data on a fault. The tested device is the primary QEMU ISA IDE master
+with 512-byte logical sectors. See [Disk Survey](../docs/kernels.md#read-a-second-disk).
+
+`core/native_blocks.rv` projects byte ranges without forming the capacity
+or end offset in bytes. `core/native_checksum.rv` holds the algorithms
+shared with the `core/checksum.rv` slice exports. Run
+`python3 tests/checksums.py build/rustv0 build/rustv1 build/rustv2`,
+`python3 tools/contracts.py kernel.ata kernel.blocks stdlib.uefi --stage 2 --cases 256`
+and `make check-os`. The QEMU suite uses `dd` for a sparse image with a
+marker at LBA `0x10012345`, plus `blkdebug` for a read error. Keep the
+generated image sparse. `tests/native_ata.rv` exercises range assembly
+and `examples/os/disk_survey.rv` verifies checksums against hosted results.

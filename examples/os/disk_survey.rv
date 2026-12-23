@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Sample a separate disk after the firmware exits. Each bar counts nonzero
+// bytes in one sector. Concatenate the samples in disk order for both sums.
+use native;
+
+const BG = 0x102339;
+const PANEL = 0x193551;
+const WHITE = 0xe7f4fb;
+const AQUA = 0x67dec3;
+const AMBER = 0xf6ca6a;
+const DIM = 0x839fbd;
+
+fn samples(int total) -> int {
+    if total > 128 { return 128; }
+    total
+}
+
+fn position(int i, int total) -> int {
+    if total <= 128 { return i; }
+    // IDENTIFY limits total to 48 bits. Include both endpoints.
+    i * (total - 1) / 127
+}
+
+fn survey(native.Buffer pixels, native.Surface s, native.View result, native.AtaDrive disk) -> bool {
+    let mut scale = s.width / 336;
+    if s.height / 216 < scale { scale = s.height / 216; }
+    if scale == 0 { return false; }
+    let x = (s.width - 336*scale)/2;
+    let y = (s.height - 216*scale)/2;
+    if !native.surface_fill(pixels,s,0,0,s.width,s.height,BG) ||
+        !native.surface_fill(pixels,s,x+8*scale,y+86*scale,320*scale,92*scale,PANEL) ||
+        !native.surface_fill(pixels,s,x+8*scale,y+86*scale,2*scale,92*scale,AQUA) { return false; }
+    let some(header) = native.console(s,x+16*scale,y+8*scale,306*scale,18*scale,scale*2)
+        else { return false; };
+    let title = native.console_write(pixels,native.console_colors(header,AQUA,BG),b"DISK SURVEY");
+    let some(label) = native.console(s,x+210*scale,y+12*scale,108*scale,9*scale,scale)
+        else { return false; };
+    let kind = if disk.extended { b"READ ONLY / LBA48" } else { b"READ ONLY / LBA28" };
+    let tag = native.console_write(pixels,native.console_colors(label,AMBER,BG),kind);
+    let some(body) = native.console(s,x+16*scale,y+34*scale,306*scale,45*scale,scale)
+        else { return false; };
+    let mut c = native.console_colors(body,WHITE,BG);
+    let length = native.u8(result,0);
+    if length != 0 { c = native.console_write(pixels,c,native.slice(result,1,length)); }
+    else { c = native.console_write(pixels,c,b"ATA DISK"); }
+    c = native.console_write(pixels,c,b"\n\nSECTORS   ");
+    c = native.console_number(pixels,c,disk.sectors,10,1);
+    c = native.console_write(pixels,c,b"\nLOGICAL   ");
+    c = native.console_number(pixels,c,disk.logical,10,1);
+    c = native.console_write(pixels,c,b" BYTES     PHYSICAL   ");
+    c = native.console_number(pixels,c,disk.physical,10,1);
+    c = native.console_write(pixels,c,b" BYTES");
+    let count = samples(disk.sectors);
+    let some(key) = native.console(s,x+16*scale,y+94*scale,306*scale,9*scale,scale)
+        else { return false; };
+    let mut k = native.console_colors(key,WHITE,PANEL);
+    k = native.console_number(pixels,k,count,10,1);
+    k = native.console_write(pixels,k,b" SAMPLES    NONZERO BYTES / SECTOR     0 - 512");
+    for i in 0..count {
+        let left = 18 + i*300/count;
+        let width = 18 + (i+1)*300/count - left - 1;
+        let value = native.u16(result,64+i*2);
+        let height = if value == 0 { 1 } else { 1 + (value*52+511)/512 };
+        let ink = if value == 0 { DIM } else { if value > 384 { AMBER } else { AQUA } };
+        if !native.surface_fill(pixels,s,x+left*scale,y+(168-height)*scale,width*scale,height*scale,ink) {
+            return false;
+        }
+    }
+    let some(footer) = native.console(s,x+16*scale,y+192*scale,306*scale,9*scale,scale)
+        else { return false; };
+    let mut f = native.console_colors(footer,AMBER,BG);
+    f = native.console_write(pixels,f,b"CRC-32   ");
+    f = native.console_number(pixels,f,native.u32(result,48),16,8);
+    f = native.console_write(pixels,f,b"      ADLER-32   ");
+    f = native.console_number(pixels,f,native.u32(result,52),16,8);
+    !title.failed && !tag.failed && !c.failed && !k.failed && !f.failed
+}
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work,
+    native.AtaEvent event, native.View sector) -> native.AtaReply {
+    if event.fault != 0 { return native.ata_exit(60+event.fault); }
+    let some(disk) = event.drive else { return native.ata_exit(65); };
+    if native.capacity(work) < 320 { return native.ata_exit(66); }
+    if event.opened {
+        // The two transfer sectors are borrowed only until this call returns.
+        native.fill_u8(work,0,320,0);
+        if let some(n) = native.ata_model(sector,native.region(work,1,40)) { native.put_u8(work,0,n); }
+        native.put_u32(work,52,1);
+        return native.ata_read(0);
+    }
+    let result = native.view(work);
+    let i = native.u8(result,41);
+    if i >= samples(disk.sectors) || event.lba != position(i,disk.sectors) {
+        return native.ata_exit(67);
+    }
+    let mut density = 0;
+    for offset in 0..512 {
+        if native.u8(sector,offset) != 0 { density += 1; }
+    }
+    native.put_u16(work,64+2*i,density);
+    native.put_u32(work,48,native.crc32_append(native.u32(result,48),sector));
+    native.put_u32(work,52,native.adler32_append(native.u32(result,52),sector));
+    if i+1 < samples(disk.sectors) {
+        native.put_u8(work,41,i+1);
+        return native.ata_read(position(i+1,disk.sectors));
+    }
+    if let some(s) = native.boot_surface(boot) {
+        if !survey(video,s,result,disk) { return native.ata_exit(68); }
+    }
+    // A supplied resource may contain the expected pair of little-endian sums.
+    let sums = native.boot_resource(boot);
+    if native.length(sums) != 0 && !native.equal(sums,native.slice(result,48,8)) {
+        return native.ata_exit(69);
+    }
+    native.ata_exit(0)
+}

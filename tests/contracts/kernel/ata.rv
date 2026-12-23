@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+fn ata_fixture(native.Buffer work, bool extended, int sectors) -> native.View {
+    native.fill_u8(work,0,512,0);
+    native.put_u16(work,0,0x40);
+    native.put_u16(work,98,0x200);
+    native.put_u16(work,166,if extended { 0x4400 } else { 0x4000 });
+    native.put_u32(work,120,if extended { 0xfffffff } else { sectors });
+    native.put_u64(work,200,if extended { sectors } else { ~0 });
+    native.copy(work,54,b"uRts V X  ",0,10);
+    native.copy(work,20,b"1A 2",0,4);
+    native.copy(work,46,b"10",0,2);
+    native.slice(native.view(work),0,512)
+}
+
+export fn test_kernel_ata_identify(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let ext = n%2 == 0;
+    let count = _draw(n,1) % (if ext { 0xffffffffffff } else { 0xfffffff }) + 1;
+    let page = ata_fixture(work,ext,count);
+    let some(record) = native.ata_identify(page) else { return violation(report,b"missing device"); };
+    if record.sectors != count || record.logical != 512 || record.physical != 512 ||
+        record.extended != ext || record.checksum ||
+        is_some(native.ata_identify(native.slice(page,0,n%512))) ||
+        is_some(native.ata_identify(native.view(work))) {
+        return violation(report,b"capacity or size");
+    }
+    if is_some(native.ata_model(page,native.region(out,0,6))) || !guard(out,0) ||
+        native.ata_model(page,out) != some(7) || !guard(out,7) ||
+        !native.equal(native.slice(native.view(out),0,7),b"RustV X") ||
+        native.ata_revision(page,native.region(out,7,2)) != some(2) ||
+        native.ata_serial(page,native.region(out,9,3)) != some(3) ||
+        !native.equal(native.slice(native.view(out),7,5),b"01A12") || !guard(out,12) {
+        return violation(report,b"word-swapped text");
+    }
+    native.put_u8(work,56,10);
+    if is_some(native.ata_model(page,native.region(out,12,40))) || !guard(out,12) {
+        return violation(report,b"invalid text copied");
+    }
+    let power = n%9;
+    native.put_u16(work,212,0x7000+power);
+    native.put_u32(work,234,2048);
+    native.put_u8(work,510,0xa5);
+    let mut sum = 0;
+    for i in 0..511 { sum += native.u8(page,i); }
+    native.put_u8(work,511,(256-sum%256)%256);
+    let some(big) = native.ata_identify(page) else { return violation(report,b"IDENTIFY checksum"); };
+    if !big.checksum || big.logical != 4096 || big.physical != (4096 << power) {
+        return violation(report,b"logical or physical sector");
+    }
+    let pair = native.slice(native.view(work),0,1024);
+    let some(refused) = native.ata_event(pair,native.ata_start(),0) else {
+        return violation(report,b"unsupported transport");
+    };
+    if refused.drive != some(big) || refused.fault != 4 || !refused.opened ||
+        is_some(native.ata_control(refused,native.ata_read(0))) ||
+        native.length(native.ata_data(pair,refused)) != 0 { return violation(report,b"unsupported data"); }
+    let offset = n%510;
+    native.put_u8(work,offset,native.u8(page,offset) ^ 1);
+    if is_some(native.ata_identify(page)) { return violation(report,b"checksum mismatch"); }
+    return 0;
+}
+
+export fn test_kernel_ata_tasks(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let ext = n%2 == 1;
+    let count = if ext { 0xffffffffffff } else { 0xfffffff };
+    let page = ata_fixture(work,ext,count);
+    let pair = native.slice(native.view(work),0,1024);
+    let start = native.ata_start();
+    let some(event) = native.ata_event(pair,start,0) else { return violation(report,b"opening"); };
+    let lba = if n%4 < 2 { count-1 } else { _draw(n,1)%count };
+    let task = (lba << 16) | (if ext { 0x24e0 } else { 0x20e0 + lba/0x1000000 });
+    if !event.opened || event.fault != 0 || event.lba != 0 || start != 0xeca0 ||
+        !native.equal(native.ata_data(pair,event),page) ||
+        native.ata_control(event,native.ata_read(lba)) != some(task) ||
+        is_some(native.ata_control(event,native.ata_read(count))) ||
+        is_some(native.ata_control(event,native.ata_read(~0))) ||
+        is_some(native.ata_control(event,native.ata_exit(128))) ||
+        native.ata_control(event,native.ata_exit(n%128)) != some(n%128) {
+        return violation(report,b"ATA read or exit command");
+    }
+    let some(reading) = native.ata_event(pair,task,0) else { return violation(report,b"read event"); };
+    if reading.opened || reading.fault != 0 || reading.lba != lba || reading.drive != event.drive ||
+        native.length(native.ata_data(page,reading)) != 0 ||
+        !native.equal(native.ata_data(pair,reading),native.slice(pair,512,512)) ||
+        is_some(native.ata_event(pair,task ^ 1,0)) ||
+        is_some(native.ata_event(page,task,0)) || is_some(native.ata_event(pair,task,256)) ||
+        is_some(native.ata_event(pair,task,4)) || is_some(native.ata_event(pair,start,~0)) {
+        return violation(report,b"inconsistent task or report");
+    }
+    let fault = 1+n%3;
+    let status = n%256;
+    let error = n/256%256;
+    let code = fault+256*status+65536*error;
+    for i in 0..2 {
+        let some(failed) = native.ata_event(pair,if i == 0 { start } else { task },code) else {
+            return violation(report,b"missing device fault");
+        };
+        if failed.fault != fault || failed.status != status || failed.error != error ||
+            failed.opened != (i==0) || is_some(failed.drive) != (i==1) ||
+            is_some(native.ata_control(failed,native.ata_read(lba))) ||
+            native.ata_control(failed,native.ata_exit(127)) != some(127) ||
+            native.length(native.ata_data(pair,failed)) != 0 {
+            return violation(report,b"fault leaked stale data");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_ata_invalid(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let ext = n%2 == 1;
+    let page = ata_fixture(work,ext,4096);
+    let mode = n/2%6;
+    if mode == 0 { native.put_u16(work,0,0x8040); }
+    else if mode == 1 { native.put_u16(work,0,0x44); }
+    else if mode == 2 { native.put_u16(work,98,0); }
+    else if mode == 3 { native.put_u16(work,212,0x5000); native.put_u32(work,234,256); }
+    else if mode == 4 { native.put_u64(work,200,0); native.put_u32(work,120,0); }
+    else { native.put_u64(work,200,0x1000000000000); native.put_u32(work,120,0x10000000); }
+    let pair = native.slice(native.view(work),0,1024);
+    let some(event) = native.ata_event(pair,native.ata_start(),0) else {
+        return violation(report,b"bad IDENTIFY not reported");
+    };
+    if event.fault != 4 || !event.opened || is_some(event.drive) || is_some(native.ata_identify(page)) ||
+        is_some(native.ata_event(pair,0x20e0,0)) || is_some(native.ata_event(pair,0x24e0,0)) ||
+        native.length(native.ata_data(pair,event)) != 0 { return violation(report,b"bad drive"); }
+    return 0;
+}

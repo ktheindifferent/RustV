@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Scatter an unaligned byte range across whole sector reads. Avoid
+// multiplying the disk size by its sector size, even for an empty range.
+use native;
+
+copy struct BlockRange(int first, int count, int length, int sector, private int start);
+copy struct BlockPart(int input, int output, int length);
+
+fn block_range(int blocks, int sector, int offset, int length) -> option<BlockRange> {
+    if sector < 512 || sector > 65536 || (sector & (sector - 1)) != 0 { return none(); }
+    let first = offset / sector;
+    let start = offset % sector;
+    if first > blocks || (first == blocks && start != 0) { return none(); }
+    if length == 0 { return some(BlockRange(first, 0, 0, sector, start)); }
+    let whole = length / sector;
+    let tail = length % sector + start;
+    let count = whole + (tail + sector - 1) / sector;
+    if count > blocks - first { return none(); }
+    some(BlockRange(first, count, length, sector, start))
+}
+
+fn block_part(BlockRange span, int lba) -> option<BlockPart> {
+    // Public fields may be changed on a mutable copy. Recheck the
+    // geometry before using the count as a bound for multiplication.
+    if lba < span.first || lba - span.first >= span.count || span.length == 0 ||
+        span.sector < 512 || span.sector > 65536 || (span.sector & (span.sector - 1)) != 0 ||
+        span.start >= span.sector || span.count > ~0 - span.first { return none(); }
+    let tail = span.length % span.sector + span.start;
+    if span.count != span.length / span.sector + (tail + span.sector - 1) / span.sector {
+        return none();
+    }
+    let i = lba - span.first;
+    let input = if i == 0 { span.start } else { 0 };
+    // The part before this sector always fits in the requested length.
+    let output = if i == 0 { 0 } else { (i - 1) * span.sector + (span.sector - span.start) };
+    let room = span.sector - input;
+    let left = span.length - output;
+    some(BlockPart(input, output, if left < room { left } else { room }))
+}
+
+fn block_copy(native.Buffer out, BlockRange span, int lba, native.View data) -> bool {
+    if native.length(data) != span.sector || native.capacity(out) < span.length { return false; }
+    let some(part) = block_part(span, lba) else { return false; };
+    native.copy(out, part.output, data, part.input, part.length)
+}

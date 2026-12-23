@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The device contents are independent of the EFI image. Read one range
+// that crosses three boundaries, followed by the last disk sector.
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.AtaEvent e,
+    native.View data) -> native.AtaReply {
+    if e.fault != 0 {
+        if native.length(data) != 0 { return native.ata_exit(51); }
+        if e.opened && e.fault == 1 { return native.ata_exit(46); }
+        if !e.opened && e.fault == 3 && e.error != 0 && e.lba == 3 { return native.ata_exit(47); }
+        return native.ata_exit(60 + e.fault);
+    }
+    let some(disk) = e.drive else { return native.ata_exit(52); };
+    let some(info) = native.boot_info(boot) else { return native.ata_exit(53); };
+    if native.capacity(video) != info.framebuffer_size || native.length(data) != 512 ||
+        disk.sectors < 8 || disk.logical != 512 || native.capacity(work) < 1200 { return native.ata_exit(54); }
+    if e.opened {
+        let some(size) = native.ata_serial(data, work) else { return native.ata_exit(55); };
+        if !native.equal(native.slice(native.view(work), 0, size), b"RUSTV01") { return native.ata_exit(56); }
+        if native.equal(native.boot_resource(boot), b"past-end") { return native.ata_read(disk.sectors); }
+        native.put_u64(work, 0, 0);
+        return native.ata_read(0);
+    }
+    let pos = native.u64(native.view(work), 0);
+    if pos == 4 {
+        if e.lba != disk.sectors - 1 || !native.equal(native.slice(data, 0, 6), b"RVTail") {
+            return native.ata_exit(57);
+        }
+        if e.lba >= 0x10000000 { return native.ata_exit(48); }
+        return native.ata_exit(45);
+    }
+    let some(span) = native.block_range(disk.sectors, 512, 509, 1030) else { return native.ata_exit(58); };
+    if pos != e.lba || !native.block_copy(native.region(work, 16, 1030), span, e.lba, data) {
+        return native.ata_exit(59);
+    }
+    native.put_u64(work, 0, pos + 1);
+    if pos + 1 < span.count { return native.ata_read(pos + 1); }
+    let result = native.slice(native.view(work), 16, 1030);
+    if !native.equal(native.slice(result, 0, 7), b"started") ||
+        !native.equal(native.slice(result, 512, 6), b"middle") ||
+        !native.equal(native.slice(result, 1025, 5), b"ended") { return native.ata_exit(65); }
+    native.ata_read(disk.sectors - 1)
+}
