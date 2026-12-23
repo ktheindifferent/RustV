@@ -232,6 +232,12 @@ to compare anchored expressions with reachable prefix lengths in a small
 alphabet. Keep its class tables independent of the engine. The offset
 tests distinguish one Unicode scalar from one byte on empty matches.
 
+Run `python3 tools/contracts.py stdlib.buffer compiler.reads --seed 401702 --cases 4096`
+and `python3 tests/value_transfers.py`. Buffer tests reach 262,144 chunks
+and 128 MiB, then check the next write. Generated sequences compare each
+writer snapshot with a flat list. Preserve the emitted call checks for
+byte literals, repeated reads and local error propagation.
+
 Run `python3 tools/contracts.py stdlib.matrix --seed 123456 --cases 4096`
 and `python3 tests/matrix.py`. Replay input `0` uses the smallest subnormal.
 Two equal entries previously produced a direction of length √2 and a fit

@@ -346,3 +346,33 @@ fn test_compiler_read_cutoffs() -> result<unit> {
     test.equal(rebind_argument(["x", "=", "y", ";"], 0), 0);
     ok(())
 }
+
+fn test_compiler_byte_arguments() -> result<unit> {
+    trials(|n| {
+        let prefix = ["b","hex"][n%2];
+        let name = [prefix,"target","b","hex"][draw(n,0)%4];
+        let literal = ["\"\"","\"00ff\"","\"10\"","\"abcdef\""][draw(n,1)%4];
+        let start = n % 9;
+        let mut tokens = [";";start];
+        let before = [name,"=","buf",".","append","("];
+        let args = if n%3 == 0 { [prefix,literal,",",name] } else { [name,",",prefix,literal] };
+        list_extend(tokens,before);
+        list_extend(tokens,args);
+        let at = start + if n%3 == 0 { 9 } else { 6 };
+        if draw(n,2)%2 == 0 { push(tokens,","); }
+        push(tokens,")");
+        if draw(n,3)%2 == 0 { push(tokens,"?"); }
+        push(tokens,";");
+        test.equal(rebind_argument(tokens,start),at);
+        for end in start..list_len(tokens) {
+            test.equal(rebind_argument(tokens[..end],start),0);
+        }
+        // Bare b and hex still name locals. A format expression could
+        // evaluate another read, so it cannot be treated as raw bytes.
+        for bad in [[name,",",name],[name,",","f","\"{x}\""],[name,",",prefix,literal,".","len","(",")"],
+                    [name,",",prefix,literal,",",name],[name,",",prefix,literal,"+",literal]] {
+            test.equal(rebind_argument([..before,..bad,")",";"],0),0);
+        }
+        ok(())
+    })
+}

@@ -73,7 +73,9 @@ pub(super) fn rebind_argument(words: Arc<Vec<String>>, first: usize) -> Option<u
     pos += 1;
     while word(pos) != ")" {
         let arg = word(pos);
-        if arg == "(" && word(pos + 1) == ")" {
+        if (arg == "(" && word(pos + 1) == ")")
+            || (matches!(arg, "b" | "hex") && word(pos + 1).starts_with('"'))
+        {
             pos += 2;
         } else {
             if !identifier(arg) && !arg.starts_with(|c: char| c.is_ascii_digit() || c == '"') { return None; }

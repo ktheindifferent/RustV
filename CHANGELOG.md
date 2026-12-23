@@ -205,6 +205,8 @@
 
 ### Fixed
 
+- Assignments such as `w = buffer.append(w, b"x")?` can reuse the writer with byte and hex literals. This avoids copying all preceding chunks on each append. [Buffer tests](tests/contracts/stdlib/buffer.rv) check saved writers, overlapping patches and exact capacity limits.
+
 - [Incremental JSON streams](docs/api/json.md#feed-a-stream-in-chunks) wait for another chunk after a minus sign, decimal point or incomplete exponent. Finishing still reports a truncated number.
 - Rust hosts linking the standard SDK can include `emit-sync --slices` code with native numeric tables again. This fixes the Lantern build with the built-in console font.
 - `rustv check --fast` now reports `E0109` on a type parameter used with type arguments, including inside a `where` clause. [Generated diagnostics](docs/contract-tests.md#check-pattern-matching-and-diagnostics) verify the source span and check that a generic record in the same position still compiles.

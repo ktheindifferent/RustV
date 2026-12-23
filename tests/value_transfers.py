@@ -37,6 +37,10 @@ with TemporaryDirectory(prefix="RustV value transfer ") as folder:
                      nested, "rv_suffix(p_back,", "rv_suffix(Clone::clone(&p_saved),",
                      "rv_repeat(Clone::clone(&p_items),"):
             assert call in code, (mode, call)
+        # A complete byte literal does not read the local named b. A
+        # local try block can still observe b if the call fails.
+        assert code.count("rv_byte_step(p_b,") == 2, mode
+        assert code.count("rv_byte_step(Clone::clone(&p_b),") == 1, mode
         # The async adapter lends the original list on each invocation.
         # The call must still snapshot its contents before appending.
         captured = "(*p_again)" if mode == "emit-module" else "p_again"
