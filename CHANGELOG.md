@@ -242,7 +242,7 @@
 
 - The type checker treats out-of-range callback inputs, incomplete type argument tables and invalid type links as unknown. Looking up the largest integer index no longer overflows.
 
-- The compilers reject stale pattern positions and skip list and value transfer optimizations on incomplete input. Assignment lookahead checks its starting position. Constant folding skips invalid integer widths and values outside their declared range, including zero-width shifts.
+- The compilers reject stale pattern positions and skip list and value transfer optimizations on incomplete input. Assignment lookahead checks its starting position. [Transfer tests](tests/contracts/compiler/transfers.rv) check nested returns, captures and writes through indexed places at the 64-token and 384-token scan limits. Constant folding skips invalid integer widths and values outside their declared range, including zero-width shifts.
 
 - The playground now accepts a single [fill character](docs/language.md#put-values-into-text) before an alignment marker, including emoji. For example, `f"{42:🌱>4}"` produces `🌱🌱42` on every target.
 

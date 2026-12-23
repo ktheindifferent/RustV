@@ -408,6 +408,12 @@ token positions across shifted prefixes and truncated lists. In
 the 32-bit limit in `decimal_length`. A shift in parentheses inside the
 dimension must not close the array type.
 
+Run `python3 tools/contracts.py compiler.transfers compiler.reads --seed 961711 --cases 1024`
+and `python3 tests/value_transfers.py`. The return and last-input scans
+in `compiler/transfers.rv` include a token at distance 64. The local-list
+scan starts at the first token after the declaration and stops before
+distance 384. Keep closing delimiters on both sides of those limits.
+
 Run `python3 tools/contracts.py compiler.borrowed compiler.reads compiler.view_reads --seed 88311 --cases 512`
 and `python3 tests/borrowed_reads.py`, `python3 tests/indexed_reads.py`
 and `python3 tests/buffer_reads.py` for borrowed reads. Generated inputs

@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A returned call can consume its final arguments only on the paths
+// where all arguments run before control leaves the current block.
+use std test;
+
+fn transfer_end(list<text> words, int first, bool explicit, text module) -> int {
+    return_end(words,first,explicit,|name| name == module)
+}
+
+fn test_compiler_return_transfers() -> result<unit> {
+    trials(|n| {
+        let name = "item"+int_text(n);
+        let module = "library"+int_text(draw(n,0));
+        let field = "key"+int_text(draw(n,1));
+        let slot = int_text(n%8);
+        let pad = [";";n%8];
+        let first = list_len(pad);
+        let nested = [module,".","read","(",name,".",slot,")"];
+        let other = ["Value",":",":","Held","(",name,".",field,")"];
+        let sign = if n%2 == 0 { "+" } else { "-" };
+        let tuple = ["(",..nested,",",..other,sign,int_text(n),")"];
+        let outer = ["pack","(",..tuple,",",name,")",".",slot];
+        let ctor = ["Row",":",":","New","(",..nested,sign,..other,")"];
+        for explicit in [false,true] {
+            let end = if explicit { [";","}"] } else { ["}"] };
+            for body in [[name],nested,other,tuple,outer,ctor] {
+                let stream = [..pad,..body,..end];
+                let stop = first+list_len(body);
+                test.equal(transfer_end(stream,first,explicit,module),stop);
+                test.equal(transfer_end(stream,first,!explicit,module),0);
+                test.equal(transfer_end(stream[..stop],first,explicit,module),0);
+                test.equal(transfer_end(stream,MAX_INT,explicit,module),0);
+                if body == nested || body == tuple || body == outer || body == ctor {
+                    test.equal(transfer_end(stream,first,explicit,""),0);
+                }
+            }
+            let call = ["get","(",name,")"];
+            for tail in [["?"],[".",field],["[",slot,"]"],[sign,name]] {
+                test.equal(transfer_end([..pad,..call,..tail,..end],first,explicit,module),0);
+            }
+            for arg in [[name,"?"],[name,"[",slot,"]"],[name,".",field,".","run","(",")"],
+                        [name,".",sign],["|",name,"|",name],[field,":",name],["-",slot]] {
+                let stream = [..pad,"pack","(",..arg,")",..end];
+                test.equal(transfer_end(stream,first,explicit,module),0);
+            }
+            for short in [[name,":",field],["?","("],["(",name,"."],["(",name,".","#"],
+                          ["(",name,")",".",slot],["(",..call]] {
+                test.equal(transfer_end([..pad,..short],first,explicit,module),0);
+            }
+        }
+        // The outer close counts against the 64-token budget. A trailing
+        // comma just inside the budget must not displace the return marker.
+        let count = 1+n%40;
+        let mut args = [..pad,"build","("];
+        for i in 0..count { list_extend(args,[name,","]); }
+        for trailing in [true,false] {
+            let before = if trailing { args } else { args[..list_len(args)-1] };
+            let width = 2*count + if trailing { 1 } else { 0 };
+            let expected = if width <= 64 { list_len(before)+1 } else { 0 };
+            test.equal(transfer_end([..before,")","}"],first,false,module),expected);
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_last_input() -> result<unit> {
+    trials(|n| {
+        let name = "item"+int_text(n);
+        let field = "field"+int_text(draw(n,0));
+        let dest = "row"+int_text(draw(n,1));
+        let key = "key"+int_text(draw(n,2));
+        let pad = [";";n%12];
+        let immutable = ["let",dest,"="];
+        let mutable = ["let","mut",dest,"="];
+        let call = ["push","(",dest,".",field,","];
+        let insert = ["map_insert","(",dest,",",key,","];
+        for start in [immutable,mutable,call,insert] {
+            let binding = start[0] == "let";
+            let tail = if binding { [";"] } else if n%2 == 0 { [",",")",";"] } else { [")",";"] };
+            let input = list_len(pad)+list_len(start);
+            let statement = [..pad,..start,name,..tail];
+            let words = [..statement,"}"];
+            test.equal(final_input(words,list_len(pad),0),input);
+            test.equal(final_input(words,list_len(pad),1),0);
+            test.equal(final_input(words,MAX_INT,0),0);
+            test.equal(final_input([..pad,..start,int_text(n),..tail,"}"],list_len(pad),0),0);
+            if !binding {
+                test.equal(final_input([..pad,..start,dest,..tail,"}"],list_len(pad),0),0);
+            }
+            for i in list_len(pad)..list_len(words) {
+                test.equal(final_input(words[..i],list_len(pad),0),0);
+            }
+            for more in [[name,".",field],["spawn"],["fn"],["{"],["|"],["||"],["@{"]] {
+                let after = [..statement,..more,"}"];
+                test.equal(final_input(after,list_len(pad),0),0);
+            }
+            let room = 63-list_len(tail);
+            for distance in [room,room+1,n%72] {
+                let gap = [";";distance];
+                let body = [..statement,..gap,"}"];
+                let expected = if distance <= room { input } else { 0 };
+                test.equal(final_input(body,list_len(pad),0),expected);
+            }
+        }
+        for malformed in [["let",dest,":",name,";"],["let",dest,"=",name,".",key,";"],
+                          ["push",dest,".",name,";"],["push","(",dest,")",";"],
+                          [..call,name,"+",key,")",";"]] {
+            test.equal(final_input([..pad,..malformed,"}"],list_len(pad),0),0);
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_block_transfer_scope() -> result<unit> {
+    trials(|n| {
+        let name = "item"+int_text(n);
+        let value = int_text(draw(n,0));
+        let pad = [";";n%6];
+        let block = list_len(pad)+1;
+        for head in [["let"],["let","mut"]] {
+            let local = [..pad,"{",..head,name,"=",value,";"];
+            let input = ["push","(","dst",",",name,")",";","}"];
+            for width in [60,61,n%70] {
+                let prefix = [..local,..[";";width]];
+                let first = list_len(prefix);
+                let expected = if width <= 60 { first+4 } else { 0 };
+                let stream = [..prefix,..input];
+                test.equal(final_input(stream,first,block),expected);
+                test.equal(final_input(stream,first,block+1),0);
+                test.equal(final_input(stream,first,first),0);
+                test.equal(final_input(stream,first,MAX_INT),0);
+            }
+            for marker in ["{","}","@{","|","||"] {
+                let stream = [..local,marker,..input];
+                test.equal(final_input(stream,list_len(local)+1,block),0);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_local_vector() -> result<unit> {
+    trials(|n| {
+        let name = "list"+int_text(n);
+        let index = "offset"+int_text(draw(n,0));
+        let digits = int_text(n);
+        let binding = ["let","mut",name,"=","[","]",";"];
+        let first = list_len(binding);
+        let write = ["push","(",name,",",digits,")",";"];
+        let length = ["list_len","(",name,")",";"];
+        let mut body = [..binding,"{",..write,..length];
+        let slot = if n%2 == 0 { index } else { digits };
+        let op = ["+","-","&","%"][n%4];
+        list_extend(body,[name,"[",slot,"]",";",name,"[",index,op,digits,"]",";","}"]);
+        let stop = list_len(body);
+        test.equal(local_list([..body,"}"],2,first),stop);
+        test.equal(local_list([..body,name,"}"],2,first),stop);
+        test.equal(local_list([..body,"return",name,";","}"],2,first),stop+1);
+        test.equal(local_list([..binding,..length,"}"],2,first),0);
+        for ending in [[name,";",index,"}"],["{","return",name,";","}","}"],
+                       ["||"],["|"],["@{"],["spawn"],["push","="],["list_len","="],
+                       [name,"[","#","]"],[name,"[",index,"*",digits,"]"],
+                       [name,"[",index,op,index,"]"],["object",".",name,"[",slot,"]"],
+                       ["object",".","push","(",name,",",slot,")"],["use","(",name,")"]] {
+            test.equal(local_list([..body,..ending,";","}"],2,first),0);
+        }
+        for update in [["="],["+="],["&","="],["<","<="],[">",">","="]] {
+            let after = [..body,name,"[",index,op,digits,"]",..update,digits,";","}"];
+            test.equal(local_list(after,2,first),0);
+        }
+        // The closing token itself has to be inside the 384-token window.
+        for width in [383,384,350+n%64] {
+            let gap = [";";width-(stop-first)];
+            let expected = if width < 384 { first+width } else { 0 };
+            test.equal(local_list([..body,..gap,"}"],2,first),expected);
+            test.equal(local_list([..body,..gap,name,"}"],2,first),expected);
+        }
+        ok(())
+    })
+}
