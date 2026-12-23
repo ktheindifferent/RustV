@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// View a read-only FAT volume supplied directly or as the "image" member
+// of a boot archive. An optional "path" member selects a file or folder.
+use native;
+
+const BG = 0x121d31;
+const CARD = 0x20324a;
+const GOLD = 0xf5c679;
+const WHITE = 0xe8eef6;
+const TEAL = 0x78dbc6;
+
+copy struct Page(native.Console lines, native.Console status);
+
+fn page(native.Buffer video, native.Surface screen, native.FatVolume volume,
+    native.View path) -> option<Page> {
+    let mut scale = screen.width / 320;
+    if screen.height / 200 < scale { scale = screen.height / 200; }
+    if scale == 0 { return none(); }
+    let x = (screen.width - 320 * scale) / 2;
+    let y = (screen.height - 200 * scale) / 2;
+    if !native.surface_fill(video,screen,0,0,screen.width,screen.height,BG) ||
+        !native.surface_fill(video,screen,x + 8*scale,y + 50*scale,304*scale,123*scale,CARD) ||
+        !native.surface_fill(video,screen,x + 8*scale,y + 50*scale,2*scale,123*scale,TEAL) {
+        return none();
+    }
+    let some(title) = native.console(screen,x + 16*scale,y + 8*scale,288*scale,18*scale,2*scale)
+        else { return none(); };
+    let mut t = native.console_write(video,native.console_colors(title,TEAL,BG),b"BOOT FILES    FAT");
+    t = native.console_number(video,t,volume.bits,10,2);
+    let some(location) = native.console(screen,x + 16*scale,y + 32*scale,288*scale,9*scale,scale)
+        else { return none(); };
+    let mut p = native.console_colors(location,GOLD,BG);
+    if native.length(path) == 0 || native.u8(path,0) != 47 { p = native.console_write(video,p,b"/"); }
+    p = native.console_write(video,p,path);
+    if p.failed || t.failed { return none(); }
+    let some(lines) = native.console(screen,x + 16*scale,y + 57*scale,288*scale,108*scale,scale)
+        else { return none(); };
+    let some(status) = native.console(screen,x + 16*scale,y + 181*scale,288*scale,9*scale,scale)
+        else { return none(); };
+    some(Page(native.console_colors(lines,WHITE,CARD),native.console_colors(status,TEAL,BG)))
+}
+
+fn directory(native.Buffer video, native.View image, native.FatEntry folder,
+    native.Buffer scratch, mut option<Page> display) -> int {
+    let mut cursor = 0;
+    let mut count = 0;
+    for i in 0..12 {
+        let some(item) = native.fat_next(image,folder,cursor,scratch) else { return 44; };
+        if item.done { break; }
+        if i == 11 {
+            if let some(p) = display {
+                let more = native.console_write(video,p.lines,b"   ...");
+                if more.failed { return 44; }
+            }
+            break;
+        }
+        cursor = item.next;
+        count += 1;
+        let name = native.fat_name(native.view(scratch),item);
+        if native.length(name) == 0 { return 44; }
+        if let some(p) = display {
+            let mut next = p;
+            let mut c = native.console_colors(p.lines,if item.directory { GOLD } else { TEAL },CARD);
+            if item.directory {
+                c = native.console_write(video,c,b"     DIR");
+            } else {
+                c = native.console_number(video,c,item.size,10,8);
+            }
+            c = native.console_write(video,c,b"   ");
+            c = native.console_colors(c,WHITE,CARD);
+            let shown = if native.length(name) > 34 { native.fat_alias(native.view(scratch),item) } else { name };
+            c = native.console_write(video,c,shown);
+            next.lines = native.console_write(video,c,b"\n");
+            if next.lines.failed { return 44; }
+            display = some(next);
+        }
+    }
+    if let some(p) = display {
+        let mut footer = native.console_number(video,p.status,count,10,1);
+        footer = native.console_write(video,footer,b" SHOWN   /   SIZE IN BYTES   /   READ ONLY");
+        if footer.failed { return 44; }
+    }
+    40
+}
+
+fn preview(native.Buffer video, native.View image, native.FatEntry entry,
+    native.Buffer scratch, option<Page> display) -> int {
+    let mut length = entry.size;
+    if length > 512 { length = 512; }
+    let data = native.region(scratch,0,length);
+    if !native.fat_read(image,entry,0,data) { return 44; }
+    let contents = native.view(data);
+    let first = native.fat_span(image,entry,0);
+    if length != 0 && (native.length(first) == 0 || native.u8(first,0) != native.u8(contents,0)) {
+        return 44;
+    }
+    if let some(p) = display {
+        let mut c = p.lines;
+        if native.utf8_count(contents) != none() {
+            c = native.console_write(video,c,contents);
+        } else {
+            // A partial UTF-8 scalar at the preview boundary is binary too.
+            for i in 0..length {
+                if i == 128 { break; }
+                c = native.console_number(video,c,native.u8(contents,i),16,2);
+                c = native.console_write(video,c,b" ");
+            }
+        }
+        let mut footer = native.console_number(video,p.status,entry.size,10,1);
+        footer = native.console_write(video,footer,b" BYTES   /   PREVIEW   /   READ ONLY");
+        if c.failed || footer.failed { return 44; }
+    }
+    41
+}
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    let resource = native.boot_resource(boot);
+    let mut image = resource;
+    let mut path = b"";
+    if let some(disk) = native.initrd_find(resource,b"image") {
+        image = native.initrd_data(resource,disk);
+        if let some(location) = native.initrd_find(resource,b"path") {
+            path = native.initrd_data(resource,location);
+            let mut end = native.length(path);
+            while end > 0 && (native.u8(path,end - 1) == 10 || native.u8(path,end - 1) == 13) { end -= 1; }
+            path = native.slice(path,0,end);
+        }
+    }
+    let some(volume) = native.fat_mount(image) else { return 42; };
+    let scratch = native.region(work,0,native.fat_name_bytes());
+    let some(entry) = native.fat_open(image,path,scratch) else { return 43; };
+    let mut display: option<Page> = none();
+    if let some(surface) = native.boot_surface(boot) {
+        display = page(video,surface,volume,path);
+        if display == none() { return 44; }
+    }
+    if entry.directory { return directory(video,image,entry,scratch,display); }
+    preview(video,image,entry,scratch,display)
+}

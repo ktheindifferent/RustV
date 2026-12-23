@@ -1115,6 +1115,62 @@ export fn prepare(native.View boot, native.Buffer arena, int layout, int bits) -
 
 Prepare an identity mapping for the current EFI image and its optional framebuffer. Supply the 1 MiB arena immediately below the workspace, the boot record, three page-aligned image-relative byte offsets for constants, writable globals and the boot record, and the CPU physical width. The stack begins one guard page above the workspace. Returns the root address on success. Discard the entire arena on failure. The EFI adapter installs the tables after this call returns.
 
+## Browse an in-memory FAT volume
+
+Use the [hosted FAT tools](fat.md) to build and check a volume. These native functions work directly on a borrowed image. The first byte must be the volume boot sector. For a partition inside a disk, pass a slice starting at its boot sector. Keep the image unchanged, its entries associated with that image, and all output and scratch memory disjoint from the image and path. A kernel can use these functions after leaving firmware boot services. See the [directory viewer](../kernels.md#read-a-fat-volume-after-boot).
+
+```rustv
+use native;
+
+export fn read_prefix(native.View image, native.Buffer names, native.Buffer output) -> bool {
+    if native.capacity(names) < native.fat_name_bytes() { return false; }
+    let some(info) = native.fat_mount(image) else { return false; };
+    let some(folder) = native.fat_open(image,b"/",names) else { return false; };
+    let some(first) = native.fat_next(image,folder,0,names) else { return false; };
+    if first.done || native.length(native.fat_name(native.view(names),first)) == 0 ||
+        native.length(native.fat_alias(native.view(names),first)) == 0 { return false; }
+    let some(item) = native.fat_open(image,b"Read me.txt",names) else { return false; };
+    if item.directory || item.size == 0 || info.clusters == 0 { return false; }
+    let head = native.fat_span(image,item,0);
+    if native.length(head) == 0 || native.capacity(output) > item.size { return false; }
+    return native.fat_read(image,item,0,output);
+}
+```
+
+### `native.fat_mount`
+
+Check the BIOS parameter block, table capacity, reserved entries, active or mirrored FAT and root chain. Return the geometry. Accept FAT12, FAT16 or FAT32 with 512 to 4096 bytes per sector, at most 64 KiB per cluster and up to four copies of the table. This inspects one volume. For a complete ownership scan that identifies cross-links and lost clusters, use [fat.check](fat.md) on the host.
+
+### `native.fat_name_bytes`
+
+Return the required scratch size in bytes. The current 800-byte workspace holds both a long name and a short alias in UTF-8. It can be reused for every lookup and enumeration step. Copy names out before reusing the buffer.
+
+### `native.fat_open`
+
+Resolve a UTF-8 path and validate the selected allocation chain. Empty input or a single slash selects the root. Use an optional leading slash and single slashes between components. Reject empty components, dot entries, invalid characters, duplicate matches, ancestor loops, missing files and malformed chains. The limits are 16,384 path bytes, 64 components, 255 UTF-16 units per component and 2 MiB per directory.
+
+Lookup accepts VFAT names and CP437 short aliases. ASCII letters ignore case. All other scalars must match exactly. A broken long-name sequence falls back to its valid short alias. The scratch buffer holds both names on success except for the root.
+
+### `native.fat_next`
+
+Pass an opened directory, cursor zero and the scratch buffer. For each result with `done` false, read its names and use `next` as the next cursor. Skip deleted slots, volume labels and the two dot entries. A result with `done` true is the normal end. None signals an error. Enumeration validates the parent chain and entry metadata. Payload chains are checked when opening or reading the file.
+
+### `native.fat_name`
+
+Borrow the displayed UTF-8 name from the scratch view used by the most recent successful lookup or enumeration. Damaged long names yield their short alias. The root and end marker have empty names.
+
+### `native.fat_alias`
+
+Borrow the decoded short name, including any extension, from that same scratch view. Neither name has a terminating NUL.
+
+### `native.fat_span`
+
+Borrow the contiguous run beginning at a byte offset in a file. The run ends at a fragment boundary or at the recorded length. An empty view means end of file, an invalid range, a directory or damaged metadata. Advance by the returned length for the next run.
+
+### `native.fat_read`
+
+Fill the whole destination starting at a byte offset, following fragments as needed. Use `native.region` to choose the exact count. An empty output at EOF succeeds. A range past EOF, directory, changed short entry or damaged chain fails before copying. Keep the image and output disjoint. Both read helpers recheck the entry and chain on each call, so prefer large windows when reading a long file.
+
 ## Read named boot files
 
 Pass the bytes from `native.boot_resource` or any other borrowed archive to this function. It checks the first entry, then looks up a file by its exact UTF-8 name. See [Pack files for a kernel](initrd.md) for the host writer and the archive limits.

@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read-only FAT12/16/32 over a borrowed volume. Keep the image unchanged
+// while using its entries. Names share one caller-supplied work area.
+use native;
+
+copy struct FatVolume(int bits, int sector_size, int cluster_size, int sectors, int clusters,
+    int root_cluster, int root_entries, int serial, int hidden, private int table);
+copy struct FatEntry(int cluster, int size, int attributes, bool directory, bool done,
+    int next, int name_size, int alias_size, bool long_name,
+    private int record, private int start, private int check);
+
+fn _fat_word(native.View data, int pos, int width) -> int {
+    if width == 1 { return native.u8(data,pos); }
+    if width == 2 { return native.u16(data,pos); }
+    native.u32(data,pos)
+}
+
+fn _fat_layout(native.View data, bool mirror) -> option<_FatBpb> {
+    let b = _fat_bpb(native.length(data), |at, width| _fat_word(data,at,width));
+    if b.error != 0 { return none(); }
+    if mirror && b.mirror && b.copies > 1 {
+        let size = ((b.clusters + 2) * b.bits + 7) / 8;
+        let head = native.slice(data,b.table,size);
+        for i in 1..b.copies {
+            let extra = b.table + i * b.blocks * b.sector;
+            if !native.equal(head,native.slice(data,extra,size)) { return none(); }
+        }
+    }
+    some(b)
+}
+
+fn _fat_follow(native.View data, _FatBpb b, int cluster) -> int {
+    _fat_link(b.bits,b.table,cluster,|pos, n| _fat_word(data,pos,n))
+}
+
+fn _fat_address(_FatBpb b, int cluster) -> int {
+    b.start + (cluster - 2) * b.per_cluster * b.sector
+}
+
+// Count before copying or exposing any payload. Brent's cycle check uses
+// two cluster numbers even for fragmented files. A file must end exactly
+// at its recorded allocation length. Directories are capped at 2 MiB.
+fn _fat_chain_size(native.View data, _FatBpb b, int first, bool directory, int size) -> option<int> {
+    if first == 0 {
+        if directory && b.bits != 32 { return some(b.roots * 32); }
+        if !directory && size == 0 { return some(0); }
+        return none();
+    }
+    let width = b.sector * b.per_cluster;
+    let limit = if directory { 2097152 / width } else { (size + width - 1) / width };
+    if !directory && limit > b.clusters { return none(); }
+    let mut cluster = first;
+    let mut anchor = first;
+    let mut stride = 1;
+    let mut left = stride;
+    for i in 0..limit {
+        if i >= b.clusters || !_fat_valid(b.bits,b.clusters,cluster) { return none(); }
+        let next = _fat_follow(data,b,cluster);
+        if next >= _fat_mask(b.bits) - 7 {
+            if !directory && i + 1 != limit { return none(); }
+            return some((i + 1) * width);
+        }
+        if next == anchor { return none(); }
+        left -= 1;
+        if left == 0 {
+            stride *= 2;
+            left = stride;
+            anchor = next;
+        }
+        cluster = next;
+    }
+    none()
+}
+
+fn fat_mount(native.View data) -> option<FatVolume> {
+    let some(b) = _fat_layout(data,true) else { return none(); };
+    if _fat_chain_size(data,b,b.first,true,0) == none() { return none(); }
+    let ext = if b.bits == 32 { 64 } else { 36 };
+    let serial = if native.u8(data,ext + 2) == 0x29 { native.u32(data,ext + 3) } else { 0 };
+    some(FatVolume(b.bits,b.sector,b.per_cluster * b.sector,b.total,b.clusters,
+        b.first,b.roots,serial,native.u32(data,28),b.table))
+}
+
+fn _fat_root(_FatBpb b) -> FatEntry {
+    FatEntry(b.first,0,16,true,false,0,0,0,false,0,0,0)
+}
+
+fn _fat_cluster(native.View data, _FatBpb b, int at) -> int {
+    let low = native.u16(data,at + 26);
+    if b.bits != 32 { return low; }
+    low | ((native.u16(data,at + 20) & 4095) << 16)
+}
+
+fn _fat_recheck(native.View data, _FatBpb b, FatEntry entry) -> bool {
+    if entry.done { return false; }
+    if entry.record == 0 { return entry == _fat_root(b); }
+    let at = entry.record;
+    if at < b.root || at > b.sector * b.total - 32 || (at & 31) != 0 { return false; }
+    let first = native.u8(data,at);
+    first != 0 && first != 229 && native.u8(data,at + 11) == entry.attributes &&
+        entry.directory == ((entry.attributes & 16) != 0) &&
+        entry.cluster == _fat_cluster(data,b,at) && entry.size == native.u32(data,at + 28) &&
+        entry.check == _fat_checksum(|i| native.u8(data,at + i))
+}
+
+fn _fat_data_layout(native.View data, FatEntry file, int offset, int size) -> option<_FatBpb> {
+    if file.directory || offset > file.size || size > file.size - offset { return none(); }
+    let some(b) = _fat_layout(data,false) else { return none(); };
+    if !_fat_recheck(data,b,file) || _fat_chain_size(data,b,file.cluster,false,file.size) == none() {
+        return none();
+    }
+    some(b)
+}
+
+fn _fat_skip(native.View data, _FatBpb b, int first, int n) -> int {
+    let mut cluster = first;
+    for _ in 0..n { cluster = _fat_follow(data,b,cluster); }
+    cluster
+}
+
+fn fat_span(native.View data, FatEntry file, int offset) -> native.View {
+    let some(b) = _fat_data_layout(data,file,offset,1) else { return b""; };
+    let width = b.sector * b.per_cluster;
+    let first = _fat_skip(data,b,file.cluster,offset / width);
+    let mut cluster = first;
+    let mut length = width - offset % width;
+    while length < file.size - offset {
+        if _fat_follow(data,b,cluster) != cluster + 1 { break; }
+        cluster += 1;
+        length += width;
+    }
+    if length > file.size - offset { length = file.size - offset; }
+    native.slice(data,_fat_address(b,first) + offset % width,length)
+}
+
+fn fat_read(native.View data, FatEntry file, int offset, native.Buffer output) -> bool {
+    let size = native.capacity(output);
+    let some(b) = _fat_data_layout(data,file,offset,size) else { return false; };
+    if size == 0 { return true; }
+    let width = b.sector * b.per_cluster;
+    let mut cluster = _fat_skip(data,b,file.cluster,offset / width);
+    let mut within = offset % width;
+    let mut written = 0;
+    while written < size {
+        if !_fat_valid(b.bits,b.clusters,cluster) { return false; }
+        let mut count = width - within;
+        if size - written < count { count = size - written; }
+        if !native.copy(output,written,data,_fat_address(b,cluster) + within,count) { return false; }
+        written += count;
+        if written < size { cluster = _fat_follow(data,b,cluster); }
+        within = 0;
+    }
+    true
+}
+
+// Up to 255 UTF-16 code units use at most 765 UTF-8 bytes. A CP437
+// alias needs 33 bytes plus its separating dot. Keep both available.
+fn fat_name_bytes() -> int { 800 }
+
+fn fat_name(native.View scratch, FatEntry entry) -> native.View {
+    if entry.done || entry.name_size > 765 || native.length(scratch) < fat_name_bytes() { return b""; }
+    native.slice(scratch,0,entry.name_size)
+}
+
+fn fat_alias(native.View scratch, FatEntry entry) -> native.View {
+    if entry.done || entry.alias_size > 34 || native.length(scratch) < fat_name_bytes() { return b""; }
+    native.slice(scratch,766,entry.alias_size)
+}
+
+fn _fat_alias(native.View data, int at, native.Buffer scratch) -> int {
+    let flags = native.u8(data,at + 12);
+    let mut pos = 766;
+    for part in 0..2 {
+        let first = if part == 0 { 0 } else { 8 };
+        let mut end = if part == 0 { 8 } else { 11 };
+        while end > first && native.u8(data,at + end - 1) == 32 { end -= 1; }
+        if first == end {
+            if part == 0 { return 0; }
+            break;
+        }
+        if part == 1 { native.put_u8(scratch,pos,46); pos += 1; }
+        for i in first..end {
+            let mut ch = native.u8(data,at + i);
+            if i == 0 && ch == 5 { ch = 229; }
+            if _fat_forbidden(ch) || ch == 46 { return 0; }
+            if ch >= 65 && ch <= 90 && (flags & (8 << part)) != 0 { ch += 32; }
+            let size = native.put_utf8(scratch,pos,_fat_oem(ch));
+            if size == 0 { return 0; }
+            pos += size;
+        }
+    }
+    pos - 766
+}
+
+// Offsets are collected in physical directory order. Decode the pieces
+// in reverse. A surrogate pair may straddle a directory or cluster boundary.
+fn _fat_long(native.View data, array<int,20> pieces, int count, native.Buffer scratch) -> int {
+    let mut pos = 0;
+    let mut high = 0;
+    let mut last = 0;
+    let mut ended = false;
+    for i in 0..count * 13 {
+        let part = i % 13;
+        let at = pieces[count - 1 - i/13];
+        let off = if part < 5 { 1 } else if part < 11 { 4 } else { 6 };
+        let unit16 = native.u16(data,at + off + part * 2);
+        if ended {
+            if unit16 != 65535 { return 0; }
+            continue;
+        }
+        if unit16 == 0 { ended = true; continue; }
+        if i >= 255 || _fat_forbidden(unit16) { return 0; }
+        let mut scalar = unit16;
+        if high != 0 {
+            if unit16 < 0xdc00 || unit16 > 0xdfff { return 0; }
+            scalar = 0x10000 + (high - 0xd800) * 1024 + (unit16 - 0xdc00);
+            high = 0;
+        } else if unit16 >= 0xd800 && unit16 <= 0xdbff {
+            high = unit16;
+            continue;
+        } else if unit16 >= 0xdc00 && unit16 <= 0xdfff { return 0; }
+        let width = native.put_utf8(scratch,pos,scalar);
+        if width == 0 { return 0; }
+        pos += width;
+        last = scalar;
+    }
+    if high != 0 || last == 32 || last == 46 { return 0; }
+    pos
+}
+
+fn _fat_record(native.View data, _FatBpb b, int at, int start, int next,
+    array<int,20> pieces, int count, int check, native.Buffer scratch) -> option<FatEntry> {
+    let attr = native.u8(data,at + 11);
+    let dir = (attr & 16) != 0;
+    let cluster = _fat_cluster(data,b,at);
+    let size = native.u32(data,at + 28);
+    if dir && size != 0 || size > b.clusters * b.sector * b.per_cluster ||
+        ((dir || size != 0 || cluster != 0) && !_fat_valid(b.bits,b.clusters,cluster)) {
+        return none();
+    }
+    let short = _fat_alias(data,at,scratch);
+    if short == 0 { return none(); }
+    let sum = _fat_checksum(|i| native.u8(data,at + i));
+    let mut length = 0;
+    if count != 0 && sum == check { length = _fat_long(data,pieces,count,scratch); }
+    let long_name = length != 0;
+    if !long_name {
+        if !native.copy(scratch,0,native.view(scratch),766,short) { return none(); }
+        length = short;
+    }
+    some(FatEntry(cluster,size,attr,dir,false,next,length,short,long_name,at,start,sum))
+}
+
+// Scan a validated directory chain once for a complete component.
+// When wanted is empty, stop at the next live record for enumeration.
+fn _fat_scan(native.View data, _FatBpb b, int first, int capacity, int cursor,
+    native.View wanted, native.Buffer scratch) -> option<FatEntry> {
+    let slots = capacity / 32;
+    if cursor > slots || native.capacity(scratch) < fat_name_bytes() { return none(); }
+    let per_cluster = b.per_cluster * b.sector / 32;
+    let mut cluster = first;
+    if first != 0 && cursor < slots { cluster = _fat_skip(data,b,first,cursor / per_cluster); }
+    let mut pieces = array[0;20];
+    let mut count = 0;
+    let mut pending = 0;
+    let mut check = 0;
+    let mut found = FatEntry(0,0,0,false,true,slots,0,0,false,0,0,0);
+    for i in cursor..slots {
+        let mut at = b.root + i * 32;
+        if first != 0 {
+            if i != cursor && i % per_cluster == 0 { cluster = _fat_follow(data,b,cluster); }
+            if !_fat_valid(b.bits,b.clusters,cluster) { return none(); }
+            at = _fat_address(b,cluster) + (i % per_cluster) * 32;
+        }
+        let code = native.u8(data,at);
+        if code == 0 { break; }
+        if code == 229 { pending = 0; count = 0; continue; }
+        let attr = native.u8(data,at + 11);
+        if attr == 15 {
+            let seq = code & 63;
+            if (code & 64) != 0 {
+                count = 0;
+                pending = seq;
+                check = native.u8(data,at + 13);
+            }
+            if seq == 0 || seq > 20 || code >= 128 || seq != pending ||
+                check != native.u8(data,at + 13) || native.u8(data,at + 12) != 0 ||
+                native.u16(data,at + 26) != 0 || count >= 20 {
+                pending = 0;
+                count = 0;
+                continue;
+            }
+            pieces[count] = at;
+            count += 1;
+            pending -= 1;
+            continue;
+        }
+        let prefix = if pending == 0 { count } else { 0 };
+        pending = 0;
+        count = 0;
+        if (attr & 8) != 0 {
+            if (attr & 16) != 0 { return none(); }
+            continue;
+        }
+        let short = native.slice(data,at,11);
+        if native.equal(short,b".          ") || native.equal(short,b"..         ") {
+            if (attr & 16) == 0 { return none(); }
+            continue;
+        }
+        let some(item) = _fat_record(data,b,at,i - prefix,i + 1,pieces,prefix,check,scratch)
+            else { return none(); };
+        if native.length(wanted) == 0 { return some(item); }
+        if native.equal_ascii_case(fat_name(native.view(scratch),item),wanted) ||
+            native.equal_ascii_case(fat_alias(native.view(scratch),item),wanted) {
+            if !found.done { return none(); }
+            found = item;
+        }
+    }
+    some(found)
+}
+
+fn fat_next(native.View data, FatEntry folder, int cursor, native.Buffer scratch) -> option<FatEntry> {
+    if !folder.directory { return none(); }
+    let some(b) = _fat_layout(data,false) else { return none(); };
+    if !_fat_recheck(data,b,folder) { return none(); }
+    let some(size) = _fat_chain_size(data,b,folder.cluster,true,0) else { return none(); };
+    _fat_scan(data,b,folder.cluster,size,cursor,b"",scratch)
+}
+
+fn _fat_component(native.View name) -> bool {
+    let n = native.length(name);
+    if n == 0 || n > 765 || native.u8(name,n-1) == 46 || native.u8(name,n-1) == 32 { return false; }
+    let mut units = 0;
+    let mut pos = 0;
+    while pos < n {
+        let some(scalar) = native.utf8_codepoint(name,pos) else { return false; };
+        if _fat_forbidden(scalar) { return false; }
+        units += if scalar > 65535 { 2 } else { 1 };
+        if units > 255 { return false; }
+        pos += native.utf8_width(name,pos);
+    }
+    true
+}
+
+fn fat_open(native.View data, native.View path, native.Buffer scratch) -> option<FatEntry> {
+    let n = native.length(path);
+    if n > 16384 || native.capacity(scratch) < fat_name_bytes() { return none(); }
+    let some(b) = _fat_layout(data,true) else { return none(); };
+    let mut folder = _fat_root(b);
+    let mut start = if n > 0 && native.u8(path,0) == 47 { 1 } else { 0 };
+    let mut seen = array[0;64];
+    for depth in 0..64 {
+        let some(size) = _fat_chain_size(data,b,folder.cluster,true,0) else { return none(); };
+        if start == n && depth == 0 { return some(folder); }
+        let mut end = start;
+        while end < n && native.u8(path,end) != 47 { end += 1; }
+        let part = native.slice(path,start,end - start);
+        if !_fat_component(part) { return none(); }
+        let some(item) = _fat_scan(data,b,folder.cluster,size,0,part,scratch) else { return none(); };
+        if item.done { return none(); }
+        seen[depth] = folder.cluster;
+        if item.cluster != 0 {
+            for i in 0..depth + 1 { if seen[i] == item.cluster { return none(); } }
+        }
+        if end == n {
+            if _fat_chain_size(data,b,item.cluster,item.directory,item.size) == none() { return none(); }
+            // The search scanned past the match to rule out ambiguous names.
+            // Decode the selected record again so its two names own scratch.
+            let some(selected) = _fat_scan(data,b,folder.cluster,size,item.start,b"",scratch)
+                else { return none(); };
+            if selected != item { return none(); }
+            return some(selected);
+        }
+        if !item.directory { return none(); }
+        folder = item;
+        start = end + 1;
+    }
+    none()
+}

@@ -247,6 +247,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [Byte pair tokenizer](docs/api/tokenizer.md) | Train a vocabulary and [convert files](examples/ai/tokens.rv) to 16-bit token IDs and back. |
 | [Ink Lab](docs/learning.md) | Train a convolutional network, save its weights and draw on an interactive pad in Lantern. |
 | [Shape classifier](examples/shape_classifier.rv) | Run `build/rustv1 run examples/shape_classifier.rv -- build/marks.rvn` to train and reload a small network. |
+| [Cabinet](examples/os/cabinet.rv) | [Browse a FAT volume](docs/kernels.md#read-a-fat-volume-after-boot) and preview files in a kernel. |
 | [Temperature display](examples/os/scope.rv) | [Share a packed record](docs/kernels.md#share-a-binary-record) between a hosted program and a kernel, then boot a chart of the readings. |
 | [System inventory](examples/os/inventory.rv) | Display PCI addresses, interrupt capacities and memory totals with a [freestanding console](docs/kernels.md#print-a-boot-log). |
 | [Boot log](examples/os/logbook.rv) | [Run cooperative jobs](docs/kernels.md#run-cooperative-jobs) and route UTF-8 messages through a bounded mailbox. |

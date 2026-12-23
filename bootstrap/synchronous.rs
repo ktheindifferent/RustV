@@ -158,6 +158,8 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         (Path::new("core/native_console.rv"), include_str!("../core/native_console.rv")),
         (Path::new("core/native_work.rv"), include_str!("../core/native_work.rv")),
         (Path::new("core/native_mailbox.rv"), include_str!("../core/native_mailbox.rv")),
+        (Path::new("core/fat_tables.rv"), include_str!("../core/fat_tables.rv")),
+        (Path::new("core/native_fat.rv"), include_str!("../core/native_fat.rv")),
     ];
     let items = compile_sources(&sources, &mut libraries)?;
     Ok(format!("\nuse super::super::{{rustv_modules, RvAdd, RvInteger, RvNumber, RvArray, RvWriteIndex}};\n{items}
@@ -193,6 +195,8 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type WorkStats = rv_WorkStats;
         pub type MailStats = rv_MailStats;
         pub type Message = rv_Message;
+        pub type FatVolume = rv_FatVolume;
+        pub type FatEntry = rv_FatEntry;
         pub type BootInfo = rv_BootInfo;
         pub type MemoryRegion = rv_MemoryRegion;
         pub type FrameStats = rv_FrameStats;
@@ -320,6 +324,9 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             }
             if name == "autodiff" {
                 inputs.push((Path::new("core/autodiff_ops.rv"), include_str!("../core/autodiff_ops.rv")));
+            }
+            if name == "fat" {
+                inputs.push((Path::new("core/fat_tables.rv"), include_str!("../core/fat_tables.rv")));
             }
             if name == "initrd" {
                 inputs.push((Path::new("core/cpio.rv"), include_str!("../core/cpio.rv")));

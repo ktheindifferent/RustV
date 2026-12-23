@@ -77,6 +77,31 @@ build/rustv-os -r build/files.cpio examples/os/boot_card.rv -o build/boot.img
 
 In a kernel, pass `native.boot_resource(boot)` to [`native.initrd_find`](api/native.md#read-named-boot-files) and read the matching entry with `native.initrd_data`. Both names and contents borrow the existing memory. To enumerate files, validate once with `native.initrd_count`, start at offset zero and follow each entry's `next` field. The reader uses a 16 KiB name table on the stack during validation.
 
+## Read a FAT volume after boot
+
+[Cabinet](../examples/os/cabinet.rv) uses the [native FAT reader](api/native.md#browse-an-in-memory-fat-volume) on bytes already in memory. Build a separate data volume with [the example writer](../examples/os/cabinet_data.rv). It contains seven files and fits in 64 KiB. The outer boot disk still has its own GPT and EFI system partition.
+
+```sh
+make compiler-os
+build/rustv1 run examples/os/cabinet_data.rv -- build/survey.fat
+build/rustv-os examples/os/cabinet.rv --paging --stack 65536 \
+    --resource build/survey.fat -o build/cabinet.img
+```
+
+[Boot the disk](#run-in-qemu) using `build/cabinet.img`. The viewer lists up to eleven entries. Each row has a directory marker or a byte count. Names over 34 bytes use the short alias to keep the row on one line.
+
+![Cabinet listing the root of the survey volume](assets/cabinet.png)
+
+To preview one file, put the data volume and an entry path inside a [named archive](#pack-named-boot-files). The example removes a final line break from the path. Set it to a folder to list that directory instead.
+
+```sh
+printf '%s\n' 'Survey notes/Morning report.txt' > build/entry.txt
+build/rustv-os examples/os/cabinet.rv --paging --stack 65536 \
+    --file image=build/survey.fat --file path=build/entry.txt -o build/report.img
+```
+
+The viewer reads up to 512 bytes. An invalid UTF-8 prefix switches to a hex preview of up to 128 bytes. The kernel reads the supplied volume without a heap, firmware calls or a storage driver. The boot resource limit is 32 MiB including any archive overhead. For a larger volume, call the same functions from a native library with a borrowed view.
+
 ## Build a boot disk
 
 Choose an `.img` output to get a complete GPT disk with an EFI System Partition and two matching allocation tables. The host command uses [`std disk`](api/disk.md) and [`std fat`](api/fat.md), then reads the application back before committing the output file.

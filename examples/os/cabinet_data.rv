@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build a small data volume on the host. No loop device is required.
+use std fat;
+use std io;
+
+fn main() -> result<unit> {
+    let argv = args();
+    if list_len(argv) != 1 { return err("cabinet_data OUTPUT.fat"); }
+    let note = b"Harbor survey / shift 04\n\nWest pier       7.2 knots\nReed cove       5.1 knots\nSouth hill     12.6 knots\n\nNext report at 06:30.\n";
+    let files = [
+        fat.Source("Survey notes/Morning report.txt",false,note),
+        fat.Source("Survey notes/Station map.txt",false,b"North channel\n"),
+        fat.Source("Survey notes/sample.bin",false,hex"abff0123"),
+        fat.Source("Read me.txt",false,b"Select a file in Survey notes to preview it.\n"),
+        fat.Source("Archive",true,b""),
+        fat.Source("Measurements/hourly.csv",false,b"hour,wind\n1,8\n2,7\n3,5\n"),
+        fat.Source("Measurements/last.txt",false,b"03:00"),
+        fat.Source("Station index.txt",false,b"West pier\nReed cove\nSouth hill\n")
+    ];
+    let image = fat.build(12,128,0,0x53454131,"SURVEY",files)?;
+    let mounted = fat.parse(image)?;
+    let report = fat.check(mounted)?;
+    if report.lost != 0 || fat.read(mounted,"survey notes/morning report.txt")? != note {
+        return err("could not verify sample volume");
+    }
+    let out = io.stage(argv[0])?;
+    io.write(out,image)?;
+    io.commit(out)?;
+    print(f"FAT12   {report.files} files   {report.directories} directories");
+    ok(())
+}

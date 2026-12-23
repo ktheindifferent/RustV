@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+// A tiny two-copy FAT12 volume. File clusters are in logical order
+// 2, 4, 3. Cluster 5 contains the directory entry for that file.
+fn _fs_link(native.Buffer image, int cluster, int value) {
+    for table in array[512,1024] {
+        let pos = table + cluster * 3 / 2;
+        let old = native.u16(native.view(image),pos);
+        let link = if cluster % 2 == 0 { (old & 0xf000) | value } else { (old & 15) | (value << 4) };
+        native.put_u16(image,pos,link);
+    }
+}
+
+fn _fs_record(native.Buffer image, int pos, native.View alias, int flags, int cluster, int size) {
+    native.fill_u8(image,pos,32,0);
+    native.copy(image,pos,alias,0,11);
+    native.put_u8(image,pos + 11,flags);
+    native.put_u16(image,pos + 26,cluster);
+    native.put_u32(image,pos + 28,size);
+}
+
+fn _fs_image(native.Buffer image, int n) -> int {
+    native.fill_u8(image,0,4096,0);
+    native.put_u8(image,0,0xeb);
+    native.put_u16(image,11,512);
+    native.put_u8(image,13,1);
+    native.put_u16(image,14,1);
+    native.put_u8(image,16,2);
+    native.put_u16(image,17,16);
+    native.put_u16(image,19,8);
+    native.put_u8(image,21,0xf8);
+    native.put_u16(image,22,1);
+    native.put_u8(image,38,41);
+    native.put_u32(image,39,0x12345678);
+    native.put_u16(image,510,0xaa55);
+    _fs_link(image,0,0xff8);
+    _fs_link(image,1,0xfff);
+    _fs_link(image,2,4);
+    _fs_link(image,3,0xff8 + n % 8);
+    _fs_link(image,4,3);
+    _fs_link(image,5,0xfff);
+    _fs_record(image,1536,b"LABEL      ",8,0,0);
+    _fs_record(image,1568,b"LOGS       ",16,5,0);
+    _fs_record(image,1600,b"EMPTY   BIN",32,0,0);
+    _fs_record(image,3584,b".          ",16,5,0);
+    _fs_record(image,3616,b"..         ",16,0,0);
+    native.put_u8(image,3648,229);
+    let size = 1025 + n % 512;
+    _fs_record(image,3680,b"REPORT  DAT",32,2,size);
+    for i in 0..size {
+        let at = if i < 512 { 2048 + i } else if i < 1024 { 3072 + i - 512 } else { 2560 + i - 1024 };
+        native.put_u8(image,at,((n & 255) + i * 17 + i / 512) & 255);
+    }
+    size
+}
+
+export fn test_kernel_fat_reads(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = _fs_image(out,n);
+    let image = native.view(out);
+    let scratch = native.region(work,3,native.fat_name_bytes());
+    let memory = native.view(scratch);
+    let some(v) = native.fat_mount(image) else { return violation(report,b"mount"); };
+    if v.bits != 12 || v.sector_size != 512 || v.cluster_size != 512 || v.sectors != 8 ||
+        v.clusters != 4 || v.root_entries != 16 || v.root_cluster != 0 || v.serial != 0x12345678 {
+        return violation(report,b"geometry");
+    }
+    let some(root) = native.fat_open(image,b"/",scratch) else { return violation(report,b"root"); };
+    let some(dir) = native.fat_next(image,root,0,scratch) else { return violation(report,b"subdirectory"); };
+    if !dir.directory || dir.cluster != 5 || dir.next != 2 ||
+        !native.equal(native.fat_name(memory,dir),b"LOGS") { return violation(report,b"dir name"); }
+    let some(zero) = native.fat_next(image,root,dir.next,scratch) else { return violation(report,b"empty"); };
+    let some(end) = native.fat_next(image,root,zero.next,scratch) else { return violation(report,b"sentinel"); };
+    if !end.done || zero.size != 0 || !native.fat_read(image,zero,0,native.region(work,0,0)) ||
+        native.fat_read(image,zero,1,native.region(work,0,0)) || native.fat_next(image,root,~0,scratch) != none() {
+        return violation(report,b"directory end or empty file");
+    }
+    let some(item) = native.fat_open(image,b"/logs/Report.Dat",scratch) else { return violation(report,b"open"); };
+    if item.size != size || item.cluster != 2 || item.directory || item.done || item.long_name ||
+        !native.equal(native.fat_alias(memory,item),b"REPORT.DAT") ||
+        !native.equal(native.fat_name(memory,item),b"REPORT.DAT") ||
+        native.fat_next(image,dir,0,scratch) != some(item) || native.fat_next(image,item,0,scratch) != none() {
+        return violation(report,b"file metadata");
+    }
+    let offset = _draw(n,1) % (size + 1);
+    let length = _draw(n,2) % (size - offset + 1);
+    let selected = native.region(work,960,length);
+    if !native.fat_read(image,item,offset,selected) { return violation(report,b"range read"); }
+    for i in 0..length {
+        let j = offset + i;
+        let value = ((n & 255) + j * 17 + j / 512) & 255;
+        if native.u8(native.view(selected),i) != value { return violation(report,b"range contents"); }
+    }
+    if native.u8(native.view(work),959) != 165 || native.u8(native.view(work),960 + length) != 165 ||
+        native.u8(native.view(work),2) != 165 || native.u8(native.view(work),803) != 165 {
+        return violation(report,b"output boundaries");
+    }
+    let span = native.fat_span(image,item,offset);
+    let available = 512 - offset % 512;
+    let expected = if size - offset < available { size - offset } else { available };
+    if native.length(span) != expected || native.fat_read(image,item,~0,selected) ||
+        native.fat_read(image,dir,0,selected) || !native.fat_read(image,item,offset,native.region(work,960,expected)) ||
+        !native.equal(span,native.slice(native.view(work),960,expected)) {
+        return violation(report,b"fragment span");
+    }
+    0
+}
+
+export fn test_kernel_fat_damage(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = _fs_image(out,n);
+    let image = native.view(out);
+    let scratch = native.region(work,0,800);
+    let some(item) = native.fat_open(image,b"LOGS/REPORT.DAT",scratch) else { return violation(report,b"open"); };
+    let some(root) = native.fat_open(image,b"",scratch) else { return violation(report,b"open root"); };
+    let dst = native.region(work,1000,size);
+    let cut = n % 4096;
+    if native.fat_mount(native.slice(image,0,cut)) != none() ||
+        native.fat_open(image,b"",native.region(work,0,799)) != none() ||
+        native.fat_open(image,b"//LOGS",scratch) != none() ||
+        native.fat_open(image,b"LOGS/",scratch) != none() ||
+        native.fat_open(image,b"LOGS/../LOGS",scratch) != none() ||
+        native.fat_open(image,b"LOGS//REPORT.DAT",scratch) != none() ||
+        native.fat_open(image,b"./EMPTY.BIN",scratch) != none() ||
+        native.fat_open(image,b"EMPTY.BIN/LOGS",scratch) != none() ||
+        native.fat_open(image,b"LOGS/REPORT.DAT ",scratch) != none() ||
+        native.fat_open(image,hex"c080",scratch) != none() ||
+        native.fat_read(image,item,1,dst) || native.fat_read(image,item,0,native.region(work,1000,size+1)) {
+        return violation(report,b"invalid range or path");
+    }
+    native.put_u8(out,1027,3);
+    if native.fat_mount(image) != none() || native.fat_open(image,b"",scratch) != none() {
+        return violation(report,b"mirror mismatch");
+    }
+    _fs_link(out,2,4);
+    let links = array[0,1,2,4,5,7,0xff0,0xff6,0xff7,0xff8,0xfff];
+    // Cluster 5 has a valid end marker but would cross-link a directory.
+    // Use it here as the beginning of a cycle instead.
+    _fs_link(out,5,4);
+    _fs_link(out,4,links[n % array_len(links)]);
+    if native.fat_read(image,item,0,dst) || native.length(native.fat_span(image,item,0)) != 0 {
+        return violation(report,b"short cyclic or invalid file");
+    }
+    _fs_link(out,5,5);
+    if native.fat_open(image,b"LOGS",scratch) != none() { return violation(report,b"directory cycle"); }
+    _fs_link(out,5,0xfff);
+    _fs_link(out,4,3);
+    _fs_link(out,3,2);
+    if native.fat_read(image,item,0,dst) || native.fat_open(image,b"LOGS/REPORT.DAT",scratch) != none() {
+        return violation(report,b"last link should be EOC");
+    }
+    _fs_link(out,3,0xfff);
+    native.put_u32(out,3680 + 28,size - 1);
+    if native.fat_read(image,item,0,dst) { return violation(report,b"changed entry"); }
+    for i in 0..size {
+        if native.u8(native.view(dst),i) != 165 { return violation(report,b"rejected read changed output"); }
+    }
+    _fs_record(out,1632,b"EMPTY   BIN",32,0,0);
+    if native.fat_open(image,b"empty.bin",scratch) != none() { return violation(report,b"ambiguous path"); }
+    _fs_record(out,1632,b"..         ",32,0,0);
+    if native.fat_next(image,root,3,scratch) != none() { return violation(report,b"regular dot entry"); }
+    _fs_record(out,1632,b"LABEL      ",24,0,0);
+    if native.fat_next(image,root,3,scratch) != none() { return violation(report,b"directory label"); }
+    0
+}
+
+fn _fs_long(native.Buffer out, int at, int seq, int sum) {
+    native.fill_u8(out,at,32,255);
+    native.put_u8(out,at,seq);
+    native.put_u8(out,at + 11,15);
+    native.put_u8(out,at + 12,0);
+    native.put_u8(out,at + 13,sum);
+    native.put_u16(out,at + 26,0);
+}
+
+export fn test_kernel_fat_long_names(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    _fs_image(out,n);
+    let image = native.view(out);
+    let scratch = native.region(work,0,800);
+    let memory = native.view(scratch);
+    let alias = b"GLOBE~1 TXT";
+    let mut sum = 0;
+    for i in 0..11 {
+        sum = ((sum / 2) + (sum % 2)*128 + native.u8(alias,i)) % 256;
+    }
+    _fs_long(out,1632,66,sum);
+    _fs_long(out,1664,1,sum);
+    _fs_record(out,1696,alias,32,0,0);
+    let offsets = array[1,3,5,7,9,14,16,18,20,22,24,28,30];
+    for i in 0..12 { native.put_u16(out,1664 + offsets[i],97 + i); }
+    native.put_u16(out,1694,0xd83c);
+    native.put_u16(out,1633,0xdf10);
+    native.put_u16(out,1635,0);
+    let full = hex"6162636465666768696a6b6cf09f8c90";
+    let some(item) = native.fat_open(image,full,scratch) else { return violation(report,b"split surrogate"); };
+    if !item.long_name || !native.equal(native.fat_name(memory,item),full) ||
+        !native.equal(native.fat_alias(memory,item),b"GLOBE~1.TXT") ||
+        native.fat_open(image,b"globe~1.txt",scratch) != some(item) {
+        return violation(report,b"long and short access");
+    }
+    if n % 6 == 0 { native.put_u8(out,1645,sum ^ 1); }
+    else if n % 6 == 1 { native.put_u8(out,1664,2); }
+    else if n % 6 == 2 { native.put_u16(out,1633,0); }
+    else if n % 6 == 3 { native.put_u16(out,1637,99); }
+    else if n % 6 == 4 { native.put_u16(out,1665,47); }
+    else { native.put_u16(out,1658,3); }
+    if native.fat_open(image,full,scratch) != none() { return violation(report,b"damaged VFAT accepted"); }
+    let some(simple) = native.fat_open(image,b"GLOBE~1.TXT",scratch) else { return violation(report,b"fallback"); };
+    if simple.long_name || !native.equal(native.fat_name(memory,simple),b"GLOBE~1.TXT") {
+        return violation(report,b"alias fallback");
+    }
+    _fs_record(out,1728,hex"4341469020202020545854",32,0,0);
+    native.put_u8(out,1740,24);
+    let some(cafe) = native.fat_open(image,hex"636166c3892e747874",scratch) else {
+        return violation(report,b"OEM short name");
+    };
+    if !native.equal(native.fat_name(memory,cafe),hex"636166c3892e747874") ||
+        native.fat_open(image,hex"636166c3a92e747874",scratch) != none() {
+        return violation(report,b"ASCII-only folding");
+    }
+    0
+}

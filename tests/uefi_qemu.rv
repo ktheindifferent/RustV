@@ -174,6 +174,39 @@ fn packed_files(path sdk, path root, path volume, path target, path log) -> resu
     ok(())
 }
 
+fn boot_filesystem(path sdk, path root, path volume, path target, path log) -> result<unit> {
+    let image = fs.join(root,"sample volume.fat");
+    if command(path("build/rustv1"),[path("run"),path("examples/os/cabinet_data.rv"),
+        path("--"),image])? != 0 { return err("sample FAT volume failed"); }
+    let mut data = fs.read_regular_bounded(image,65536)?;
+    let disk = fat.parse(data)?;
+    if fat.geometry(disk).bits != 12 || fat.check(disk)?.lost != 0 {
+        return err("invalid hosted FAT volume");
+    }
+    let kernel = path("examples/os/cabinet.rv");
+    let options = [kernel,path("--emulator"),path("--paging"),path("--stack"),path("65536"),
+        path("--resource"),image,path("-o"),target];
+    if command(sdk,options)? != 0 { return err("root listing compilation failed"); }
+    boot(volume,log,true,40,"EPK")?;
+    let location = fs.join(root,"entry name.txt");
+    fs.replace_text(location,"survey NOTES/Morning report.txt\r\n")?;
+    let archive = [kernel,path("--emulator"),path("--paging"),path("--stack"),path("65536"),
+        path("--file"),path("image=" + path_text(image)?),path("--file"),path("path=" + path_text(location)?),
+        path("-o"),target];
+    if command(sdk,archive)? != 0 { return err("file preview compilation failed"); }
+    boot(volume,log,true,41,"EPK")?;
+    boot(volume,log,false,41,"EPK")?;
+    fs.replace_text(location,"Survey notes/../Read me.txt")?;
+    if command(sdk,archive)? != 0 { return err("bad path compilation failed"); }
+    boot(volume,log,false,43,"EPK")?;
+    data[510] = 0;
+    let writer = io.stage(image)?;
+    io.write(writer,data)?;
+    io.commit(writer)?;
+    if command(sdk,options)? != 0 { return err("damaged volume compilation failed"); }
+    boot(volume,log,true,42,"EPK")
+}
+
 fn main() -> result<unit> {
     let root = fs.temporary_in(path("build"))?;
     let esp = fs.join(root.path, "volume");
@@ -250,6 +283,7 @@ fn main() -> result<unit> {
     boot(esp, log, true, 23, "EPK")?;
     named_files(sdk, esp, target, log, resource)?;
     packed_files(sdk, root.path, esp, target, log)?;
+    boot_filesystem(sdk, root.path, esp, target, log)?;
     // Split an arrow across the first two chunks and fill the three-slot mailbox.
     fs.replace_text(resource, "0123456789ABCDEF→ received\n" +
         "Reader pauses until the display releases the messages.\nEnd\n")?;

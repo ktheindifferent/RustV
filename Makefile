@@ -36,7 +36,7 @@ COMPILER_SOURCES += core/packed.rv stdlib/modules/packed_types.rs
 COMPILER_SOURCES += core/sensors.rv stdlib/modules/sensors_types.rs
 COMPILER_SOURCES += core/datagrid.rv stdlib/modules/datagrid_types.rs
 COMPILER_SOURCES += core/tokenizer.rv stdlib/modules/tokenizer_types.rs
-COMPILER_SOURCES += core/fat.rv stdlib/modules/fat_types.rs
+COMPILER_SOURCES += core/fat.rv core/fat_tables.rv stdlib/modules/fat_types.rs
 COMPILER_SOURCES += core/disk.rv stdlib/modules/disk_types.rs
 COMPILER_SOURCES += core/buffer.rv stdlib/modules/buffer_types.rs
 COMPILER_SOURCES += core/elf.rv stdlib/modules/elf_types.rs
@@ -236,6 +236,7 @@ build/source.rs: compiler/scanner.rv compiler/integers.rv compiler/escapes.rv co
 build/arduino.rs: core/arduino_blocks.rv core/arduino_avr.rv
 build/physics.rs: core/physics_contacts.rv core/physics_solver.rv
 build/initrd.rs: core/cpio.rv
+build/fat.rs: core/fat_tables.rv
 build/autodiff.rs: core/autodiff_ops.rv
 build/random.rs: core/random_host.rv
 
@@ -545,7 +546,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/json_scan.rs build/json_scan-stage2.rs
 	build/rustv2 emit-module core/matrix.rv -o build/matrix-stage2.rs
 	cmp build/matrix.rs build/matrix-stage2.rs
-	build/rustv2 emit-module core/fat.rv -o build/fat-stage2.rs
+	build/rustv2 emit-module core/fat.rv core/fat_tables.rv -o build/fat-stage2.rs
 	cmp build/fat.rs build/fat-stage2.rs
 	build/rustv2 emit-module core/tokenizer.rv -o build/tokenizer-stage2.rs
 	cmp build/tokenizer.rs build/tokenizer-stage2.rs

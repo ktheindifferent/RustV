@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// BPB and allocation table arithmetic for std fat and native views.
+// The callback reads one, two or four little-endian bytes. No read is
+// issued until its complete range fits the supplied volume.
+copy struct _FatBpb(int error, int bits, int sector, int per_cluster, int total, int clusters,
+    int reserved, int copies, int blocks, int first, int roots, int table, int root, int start, bool mirror);
+
+fn _fat_bits(int count) -> int {
+    if count < 4085 { return 12; }
+    if count < 65525 { return 16; }
+    32
+}
+
+fn _fat_mask(int bits) -> int {
+    if bits == 12 { return 0xfff; }
+    if bits == 16 { return 0xffff; }
+    0x0fffffff
+}
+
+fn _fat_valid(int bits, int clusters, int i) -> bool {
+    i >= 2 && i < clusters + 2 && i < _fat_mask(bits) - 15
+}
+
+fn _fat_link(int width, int table, int cluster, fn(int,int) -> int load_uint) -> int {
+    let at = table + cluster * width / 8;
+    if width == 12 { return (load_uint(at,2) >> (cluster % 2 * 4)) & 0xfff; }
+    load_uint(at,width / 8) & _fat_mask(width)
+}
+
+fn _fat_error(int error) -> _FatBpb {
+    _FatBpb(error,0,0,0,0,0,0,0,0,0,0,0,0,0,false)
+}
+
+fn _fat_bpb(int n, fn(int,int) -> int load_uint) -> _FatBpb {
+    if n < 512 || load_uint(510,2) != 0xaa55 || (load_uint(0,1) != 0xe9 && load_uint(0,1) != 0xeb) {
+        return _fat_error(1);
+    }
+    let sector = load_uint(11,2);
+    let per_cluster = load_uint(13,1);
+    let reserved = load_uint(14,2);
+    let copies = load_uint(16,1);
+    let roots = load_uint(17,2);
+    let small = load_uint(19,2);
+    let total = if small == 0 { load_uint(32,4) } else { small };
+    let narrow = load_uint(22,2);
+    let blocks = if narrow == 0 { load_uint(36,4) } else { narrow };
+    let media = load_uint(21,1);
+    if sector < 512 || sector > 4096 || (sector & (sector - 1)) != 0 ||
+        per_cluster == 0 || (per_cluster & (per_cluster - 1)) != 0 ||
+        sector * per_cluster > 65536 || copies == 0 || copies > 4 || reserved == 0 ||
+        total == 0 || total > n / sector || blocks == 0 || (media != 0xf0 && media < 0xf8) {
+        return _fat_error(2);
+    }
+    let root = reserved + copies * blocks;
+    let start = root + (roots * 32 + sector - 1) / sector;
+    if start >= total { return _fat_error(3); }
+    let clusters = (total - start) / per_cluster;
+    let bits = _fat_bits(clusters);
+    if clusters == 0 || blocks * sector * 8 / bits < clusters + 2 { return _fat_error(4); }
+    let mut first = 0;
+    let mut active = 0;
+    let mut mirror = true;
+    if bits == 32 {
+        if roots != 0 || narrow != 0 || load_uint(42,2) != 0 { return _fat_error(5); }
+        first = load_uint(44,4);
+        let flags = load_uint(40,2);
+        if (flags & 128) != 0 {
+            mirror = false;
+            active = flags & 15;
+            if active >= copies { return _fat_error(6); }
+        }
+        if !_fat_valid(bits,clusters,first) { return _fat_error(8); }
+    } else if narrow == 0 || roots == 0 { return _fat_error(7); }
+    let table = (reserved + active * blocks) * sector;
+    let marker = _fat_mask(bits);
+    if _fat_link(bits,table,0,load_uint) != ((marker & ~255) | media) { return _fat_error(9); }
+    // The two high bits of the second FAT16/32 entry can be status flags.
+    let required = if bits == 12 { marker } else { marker >> 2 };
+    if (_fat_link(bits,table,1,load_uint) & required) < required - 7 { return _fat_error(10); }
+    _FatBpb(0,bits,sector,per_cluster,total,clusters,reserved,copies,blocks,first,roots,
+        table,root * sector,start * sector,mirror)
+}
+
+fn _fat_forbidden(int ch) -> bool {
+    ch < 32 || ch == 34 || ch == 42 || ch == 47 || ch == 58 || ch == 60 ||
+        ch == 62 || ch == 63 || ch == 92 || ch == 124 || ch == 0xffff
+}
+
+fn _fat_checksum(fn(int) -> int load_byte) -> int {
+    let mut check = 0;
+    for i in 0..11 {
+        check = (((check >> 1) | ((check & 1) << 7)) + load_byte(i)) & 255;
+    }
+    check
+}
+
+// Common OEM short names use CP437. The high half is shared with
+// the borrowed reader, which cannot construct text or allocate a list.
+fn _fat_oem(int value) -> int {
+    match value {
+        128 { 199 } 129 { 252 } 130 { 233 } 131 { 226 } 132 { 228 } 133 { 224 } 134 { 229 } 135 { 231 }
+        136 { 234 } 137 { 235 } 138 { 232 } 139 { 239 } 140 { 238 } 141 { 236 } 142 { 196 } 143 { 197 }
+        144 { 201 } 145 { 230 } 146 { 198 } 147 { 244 } 148 { 246 } 149 { 242 } 150 { 251 } 151 { 249 }
+        152 { 255 } 153 { 214 } 154 { 220 } 155 { 162 } 156 { 163 } 157 { 165 } 158 { 8359 } 159 { 402 }
+        160 { 225 } 161 { 237 } 162 { 243 } 163 { 250 } 164 { 241 } 165 { 209 } 166 { 170 } 167 { 186 }
+        168 { 191 } 169 { 8976 } 170 { 172 } 171 { 189 } 172 { 188 } 173 { 161 } 174 { 171 } 175 { 187 }
+        176 { 9617 } 177 { 9618 } 178 { 9619 } 179 { 9474 } 180 { 9508 } 181 { 9569 } 182 { 9570 } 183 { 9558 }
+        184 { 9557 } 185 { 9571 } 186 { 9553 } 187 { 9559 } 188 { 9565 } 189 { 9564 } 190 { 9563 } 191 { 9488 }
+        192 { 9492 } 193 { 9524 } 194 { 9516 } 195 { 9500 } 196 { 9472 } 197 { 9532 } 198 { 9566 } 199 { 9567 }
+        200 { 9562 } 201 { 9556 } 202 { 9577 } 203 { 9574 } 204 { 9568 } 205 { 9552 } 206 { 9580 } 207 { 9575 }
+        208 { 9576 } 209 { 9572 } 210 { 9573 } 211 { 9561 } 212 { 9560 } 213 { 9554 } 214 { 9555 } 215 { 9579 }
+        216 { 9578 } 217 { 9496 } 218 { 9484 } 219 { 9608 } 220 { 9604 } 221 { 9612 } 222 { 9616 } 223 { 9600 }
+        224 { 945 } 225 { 223 } 226 { 915 } 227 { 960 } 228 { 931 } 229 { 963 } 230 { 181 } 231 { 964 }
+        232 { 934 } 233 { 920 } 234 { 937 } 235 { 948 } 236 { 8734 } 237 { 966 } 238 { 949 } 239 { 8745 }
+        240 { 8801 } 241 { 177 } 242 { 8805 } 243 { 8804 } 244 { 8992 } 245 { 8993 } 246 { 247 } 247 { 8776 }
+        248 { 176 } 249 { 8729 } 250 { 183 } 251 { 8730 } 252 { 8319 } 253 { 178 } 254 { 9632 } 255 { 160 }
+        _ { value }
+    }
+}

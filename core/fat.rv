@@ -29,120 +29,67 @@ fn _field(int at, int n, int width) -> b.Patch {
     b.Patch(at, encoding.u64_le(n)[..width])
 }
 
-fn _bits(int count) -> int {
-    if count < 4085 { return 12; }
-    if count < 65525 { return 16; }
-    32
-}
-
-fn _mask(int bits) -> int {
-    if bits == 12 { return 0xfff; }
-    if bits == 16 { return 0xffff; }
-    0x0fffffff
-}
-
 // Common OEM short names use code page 437. VFAT names are UTF-16.
 fn _oem(bytes raw) -> text {
     let mut out = "";
     for i in 0..buf.len(raw) {
         let n = raw[i];
-        if n >= 128 {
-            let high = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»" +
-                "░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀" +
-                "αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ";
-            text_push_codepoint(out, text.codepoints(high)[n - 128]);
-        } else { text_push_codepoint(out, n); }
+        text_push_codepoint(out, _fat_oem(n));
     }
     text.trim_end(out)
 }
 
 fn _link(Volume v, int cluster) -> int {
-    let width = v.layout.bits;
-    let at = v.table + cluster * width / 8;
-    if width == 12 { return (_read(v.data, at, 2) >> (cluster % 2 * 4)) & 0xfff; }
-    _read(v.data, at, width / 8) & _mask(width)
+    _fat_link(v.layout.bits, v.table, cluster, |at, width| _read(v.data, at, width))
 }
 
 fn _valid_cluster(Geometry g, int i) -> bool {
-    i >= 2 && i < g.clusters + 2 && i < _mask(g.bits) - 15
+    _fat_valid(g.bits, g.clusters, i)
 }
 
 fn parse(bytes data) -> result<Volume> {
-    let n = buf.len(data);
-    if n < 512 || n > MAX_VOLUME || _read(data, 510, 2) != 0xaa55 ||
-        (data[0] != 0xe9 && data[0] != 0xeb) { return err("invalid FAT boot sector"); }
-    let sector = _read(data, 11, 2);
-    let per_cluster = data[13];
-    let reserved = _read(data, 14, 2);
-    let copies = data[16];
-    let roots = _read(data, 17, 2);
-    let small = _read(data, 19, 2);
-    let total = if small == 0 { _read(data, 32, 4) } else { small };
-    let narrow = _read(data, 22, 2);
-    let blocks = if narrow == 0 { _read(data, 36, 4) } else { narrow };
-    if sector < 512 || sector > 4096 || (sector & (sector - 1)) != 0 ||
-        per_cluster == 0 || (per_cluster & (per_cluster - 1)) != 0 ||
-        sector * per_cluster > 65536 || copies == 0 || copies > 4 || reserved == 0 ||
-        total == 0 || total > n / sector || blocks == 0 || (data[21] != 0xf0 && data[21] < 0xf8) {
-        return err("invalid FAT geometry");
+    if buf.len(data) > MAX_VOLUME { return err("invalid FAT boot sector"); }
+    let header = _fat_bpb(buf.len(data), |at, width| _read(data, at, width));
+    if header.error != 0 {
+        return err(match header.error {
+            1 { "invalid FAT boot sector" }
+            2 { "invalid FAT geometry" }
+            3 { "no FAT data sectors" }
+            4 { "insufficient FAT capacity" }
+            5 { "invalid FAT32 BPB" }
+            6 { "invalid active FAT index" }
+            7 { "missing FAT12/16 root or table" }
+            8 { "invalid FAT32 root cluster" }
+            9 { "FAT media marker mismatch" }
+            _ { "invalid reserved FAT entries" }
+        });
     }
-    let root = reserved + copies * blocks;
-    let start = root + (roots * 32 + sector - 1) / sector;
-    if start >= total { return err("no FAT data sectors"); }
-    let clusters = (total - start) / per_cluster;
-    let bits = _bits(clusters);
-    if clusters == 0 || blocks * sector * 8 / bits < clusters + 2 {
-        return err("insufficient FAT capacity");
-    }
-    let mut ext = 36;
-    let mut first = 0;
-    let mut active = 0;
-    let mut mirror = true;
-    if bits == 32 {
-        if roots != 0 || narrow != 0 || _read(data, 42, 2) != 0 { return err("invalid FAT32 BPB"); }
-        ext = 64;
-        first = _read(data, 44, 4);
-        let flags = _read(data, 40, 2);
-        if (flags & 128) != 0 {
-            mirror = false;
-            active = flags & 15;
-            if active >= copies { return err("invalid active FAT index"); }
-        }
-    } else if narrow == 0 || roots == 0 { return err("missing FAT12/16 root or table"); }
+    let ext = if header.bits == 32 { 64 } else { 36 };
     let mut serial = 0;
     let mut label = "";
     if data[ext + 2] == 0x29 {
         serial = _read(data, ext + 3, 4);
         label = _oem(data[ext + 7..ext + 18]);
     }
-    let g = Geometry(bits, sector, per_cluster * sector, total, clusters, reserved,
-        copies, blocks, first, roots, _read(data, 28, 4), serial, label);
-    if bits == 32 && !_valid_cluster(g, first) { return err("invalid FAT32 root cluster"); }
-    let table = (reserved + active * blocks) * sector;
-    let v = Volume(data, g, table, root * sector, start * sector);
-    let marker = _mask(bits);
-    if _link(v, 0) != ((marker & ~255) | data[21]) { return err("FAT media marker mismatch"); }
-    // The two high bits of the second FAT16/32 entry can be status flags.
-    let required = if bits == 12 { marker } else { marker >> 2 };
-    if (_link(v, 1) & required) < required - 7 {
-        return err("invalid reserved FAT entries");
-    }
-    if mirror && copies > 1 {
-        let size = ((clusters + 2) * bits + 7) / 8;
-        let reference = data[table..table + size];
-        for copy_index in 1..copies {
-            let pos = table + copy_index * blocks * sector;
+    let g = Geometry(header.bits, header.sector, header.per_cluster * header.sector,
+        header.total, header.clusters, header.reserved, header.copies, header.blocks,
+        header.first, header.roots, _read(data, 28, 4), serial, label);
+    if header.mirror && header.copies > 1 {
+        let size = ((header.clusters + 2) * header.bits + 7) / 8;
+        let reference = data[header.table..header.table + size];
+        for copy_index in 1..header.copies {
+            let pos = header.table + copy_index * header.blocks * header.sector;
             if data[pos..pos + size] != reference { return err("FAT mirrors differ"); }
         }
     }
-    ok(v)
+    ok(Volume(data, g, header.table, header.root, header.start))
 }
 
 fn geometry(Volume v) -> Geometry { v.layout }
 
 fn _chain(Volume v, int first, int limit) -> result<list<int>> {
     let g = v.layout;
-    let mask = _mask(g.bits);
+    let mask = _fat_mask(g.bits);
     let mut chain_out = list<int>();
     let mut seen = set<int>();
     let mut cluster = first;
@@ -195,8 +142,7 @@ fn _component(text name) -> bool {
         return false;
     }
     for ch in text.iter_codepoints(name) {
-        if ch < 32 || ch == 34 || ch == 42 || ch == 47 || ch == 58 || ch == 60 || ch == 62 ||
-            ch == 63 || ch == 92 || ch == 124 || ch == 0xffff { return false; }
+        if _fat_forbidden(ch) { return false; }
     }
     true
 }
@@ -212,13 +158,7 @@ fn _components(text name) -> result<list<text>> {
     ok(items)
 }
 
-fn _checksum(bytes alias) -> int {
-    let mut check = 0;
-    for i in 0..11 {
-        check = (((check >> 1) | ((check & 1) << 7)) + alias[i]) & 255;
-    }
-    check
-}
+fn _checksum(bytes alias) -> int { _fat_checksum(|i| alias[i]) }
 
 fn _short(bytes raw, int flags) -> result<text> {
     let mut stem = raw[..8];
@@ -418,7 +358,7 @@ fn check(Volume v) -> result<Report> {
     }
     let mut free = 0;
     let mut bad = 0;
-    let invalid = _mask(v.layout.bits) - 8;
+    let invalid = _fat_mask(v.layout.bits) - 8;
     for cluster in 2..v.layout.clusters + 2 {
         let link = _link(v, cluster);
         if link == 0 { free += 1; }
@@ -454,7 +394,7 @@ fn _shape(int bits, int sectors, int hidden, int serial, text label) -> result<G
             else { low = mid + 1; }
         }
         let clusters = (sectors - fixed - 2 * low) / step;
-        if clusters > 0 && _bits(clusters) == bits && clusters + 1 < _mask(bits) - 15 &&
+        if clusters > 0 && _fat_bits(clusters) == bits && clusters + 1 < _fat_mask(bits) - 15 &&
             low * 4096 >= (clusters + 2) * bits {
             return ok(Geometry(bits, 512, step * 512, sectors, clusters, reserved, 2,
                 low, if bits == 32 { 2 } else { 0 }, roots, hidden, serial, label));
@@ -656,7 +596,7 @@ fn _directory_bytes(list<_Node> nodes, int index, bytes label) -> result<bytes> 
 
 fn _table(Geometry g, list<_Node> nodes, int media) -> result<bytes> {
     let mut data = b.fill(g.fat_sectors * 512, 0)?;
-    let marker = _mask(g.bits);
+    let marker = _fat_mask(g.bits);
     let mut ends = set<int>();
     let mut total = 2;
     for node in nodes {

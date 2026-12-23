@@ -79,6 +79,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/random_host.rv")
         if name == "autodiff":
             sources.append(ROOT / "core/autodiff_ops.rv")
+        if name == "fat":
+            sources.append(ROOT / "core/fat_tables.rv")
         if name == "initrd":
             sources.append(ROOT / "core/cpio.rv")
         if name == "physics":

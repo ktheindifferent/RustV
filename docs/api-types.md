@@ -2590,6 +2590,14 @@ A [firmware copy request](api/native.md#supply-a-firmware-collector) with a phys
 
 `int physical` · `int offset` · `int size`
 
+### `native.FatVolume`
+
+Read-only geometry of one [FAT image](api/native.md#browse-an-in-memory-fat-volume). `int bits` is the table width. `int sector_size` and `int cluster_size` are byte sizes. `int sectors` counts all volume sectors and `int clusters` counts data clusters. The root uses `int root_cluster` on FAT32 or `int root_entries` fixed slots on FAT12 and FAT16. `int serial` is zero without an extended signature. `int hidden` is the BPB's hidden sector count. Offsets remain relative to the supplied volume.
+
+### `native.FatEntry`
+
+A borrowed directory record. `int cluster` is the first cluster, `int size` the declared file length and `int attributes` the raw flags. `bool directory` marks folders. For enumeration, stop when `bool done` is true or pass `int next` as the next cursor. `int name_size` and `int alias_size` are the lengths of the UTF-8 names in the current scratch area. `bool long_name` reports a validated VFAT name.
+
 ### `native.BootFile`
 
 One borrowed archive entry. The offset of the next record and the payload size count bytes. Keep the original view unchanged while using this entry.

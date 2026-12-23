@@ -23,8 +23,8 @@ def sources(root):
 
 
 def native_sources(root):
-    # native_algorithms also compiles the cpio reader used by std.initrd.
-    return [*sorted((root / "core").glob("native_*.rv")), root / "core/cpio.rv"]
+    # Share the allocation table and archive readers with the hosted modules.
+    return [*sorted((root / "core").glob("native_*.rv")), root / "core/cpio.rv", root / "core/fat_tables.rv"]
 
 
 def functions(root):
