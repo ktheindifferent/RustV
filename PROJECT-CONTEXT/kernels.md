@@ -217,5 +217,14 @@ Run `python3 tools/contracts.py kernel.ata kernel.serial stdlib.uefi --stage 2 -
 and `make check-os`. `tests/native_io.rv` covers full output, chained
 reads, device faults and an absent drive. `tests/uefi_qemu.rv` exercises
 the [disk browser](../docs/kernels.md#browse-a-disk-over-serial) with
-a multi-packet map and a file larger than the output buffer. Keep disk
-bytes escaped. Input and output are polled, with one outstanding action.
+a multi-packet map and a file larger than the output buffer. For `mbr`
+and `use mbr N`, byte 23 of `browser.rvp` marks an MBR selection. Validate
+all slots on LBA zero before changing the volume. The serial tests cover
+primary slots 1 and 4, a missing slot, an extended container, a protective
+MBR and overlapping entries. Keep disk bytes escaped. Input and output
+are polled, with one outstanding action.
+
+QEMU connects the serial socket before OVMF starts. The first greeting
+can take over 30 seconds under load. Keep the longer greeting allowance
+separate from command timeouts. Always wait for the supervisor after a
+failed dialog. Dropping its handle first can leave the emulator running.

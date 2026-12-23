@@ -79,10 +79,25 @@ fn boot_machine(path esp, path log, bool display, text cpu, int threads,
 }
 
 fn serial_until(net.Connection tty, bytes suffix, int limit) -> result<bytes> {
+    serial_receive(tty, suffix, limit, 20000)
+}
+
+// QEMU connects before OVMF starts. Give the firmware and the guest
+// time to boot within the existing 60 second process deadline.
+fn serial_ready(net.Connection tty, bytes greeting) -> result<unit> {
+    match serial_receive(tty, greeting, 65536, 45000) {
+        ok(_) { ok(()) }
+        err(why) { err("waiting for kernel greeting: " + why) }
+    }
+}
+
+fn serial_receive(net.Connection tty, bytes suffix, int limit, int wait_ms) -> result<bytes> {
     let mut data = b"";
     while buf.len(data) <= limit {
         if buf.ends_with(data,suffix) { return ok(data); }
-        let some(part) = net.tcp_read(tty,4096,20000)? else { return err("serial timeout"); };
+        let some(part) = net.tcp_read(tty,4096,wait_ms)? else {
+            return err(f"serial timeout after {buf.len(data)} bytes");
+        };
         if buf.len(part) == 0 { return err("early serial EOF"); }
         data = buf.concat(data,part);
     }
@@ -92,7 +107,7 @@ fn serial_until(net.Connection tty, bytes suffix, int limit) -> result<bytes> {
 fn serial_echo(net.Connection tty) -> result<unit> {
     // Firmware may have written its own banner. Only send input after
     // both the initial callback and its continuation have completed.
-    let _ = serial_until(tty,b"serial\r\n0011 ready\r\n",65536)?;
+    serial_ready(tty,b"serial\r\n0011 ready\r\n")?;
     let mut packet = b" ";
     for i in 0..256 {
         packet[0] = i;
@@ -108,21 +123,30 @@ fn talk(path esp, path log, bool display, int code, text trace,
     talk_disk(esp,log,display,code,trace,"",dialog)
 }
 
+fn serial_dialog(net.Listener room, fn(net.Connection) -> result<unit> dialog) -> result<unit> {
+    let some(tty) = net.tcp_accept(room,12000)?
+        else { return err("QEMU did not open the serial connection"); };
+    let outcome = dialog(tty);
+    net.tcp_close(tty);
+    outcome
+}
+
 fn talk_disk(path esp, path log, bool display, int code, text trace, text disk,
     fn(net.Connection) -> result<unit> dialog) -> result<unit> {
     let room = net.tcp_listen("127.0.0.1:0")?;
     let serial = "tcp:"+room.address+",nodelay=on";
     let options = disk_options(machine(esp,log,display,"max",2,false,serial)?,disk);
     let child = process.start_program(path("timeout"),[for arg in options { path(arg) }])?;
-    let peer = net.tcp_accept(room,12000)?;
+    let outcome = serial_dialog(room,dialog);
     net.listener_close(room);
-    let some(tty) = peer else { return err("QEMU did not open the serial connection"); };
-    let outcome = dialog(tty);
-    net.tcp_close(tty);
-    outcome?;
+    // Reap timeout even on a failed handshake. Dropping its handle
+    // first would kill the supervisor and leave QEMU running.
     while let some(line) = process.next_line(child)? { stderr(line); }
     let status = process.finish(child)?;
     let debug = fs.read_text_bounded(log,1024)?;
+    if let err(why) = outcome {
+        return err(f"QEMU serial case {code}, exit {status}, trace {debug}, {why}");
+    }
     if status != code*2+1 || debug != trace {
         return err(f"QEMU serial exit {status}, trace {debug}");
     }
@@ -138,7 +162,7 @@ fn reply_contains(net.Connection tty, bytes keys, bytes wanted) -> result<unit> 
 }
 
 fn serial_monitor(net.Connection tty) -> result<unit> {
-    let _ = serial_until(tty,b"RustV monitor   /   type help\r\nrv> ",65536)?;
+    serial_ready(tty,b"RustV monitor   /   type help\r\nrv> ")?;
     // Move left in "hép", delete the accent, insert "el" and submit.
     reply_contains(tty,hex"68c3a9701b5b447f656c0d0a",b"ls [folder]   cat file")?;
     reply_contains(tty,b"info\r",b"Data volume      FAT12")?;
@@ -349,7 +373,7 @@ fn stream_checks(path sdk, path root, path esp, path target, path log) -> result
 }
 
 fn paired_transfer(net.Connection tty) -> result<unit> {
-    let _ = serial_until(tty,b"device ready\r\n",65536)?;
+    serial_ready(tty,b"device ready\r\n")?;
     let data = tiny_disk()?;
     let expected = buf.concat(buffer.fill(4096,35)?,buf.concat(data[..512],data[3584..]));
     for i in 0..2 {
@@ -363,14 +387,14 @@ fn paired_transfer(net.Connection tty) -> result<unit> {
 }
 
 fn paired_offline(net.Connection tty) -> result<unit> {
-    let _ = serial_until(tty,b"offline\r\n",65536)?;
+    serial_ready(tty,b"offline\r\n")?;
     net.tcp_write(tty,b"q",5000)?;
     let _ = serial_until(tty,b"bye\r\n",64)?;
     ok(())
 }
 
 fn paired_fault(net.Connection tty) -> result<unit> {
-    let _ = serial_until(tty,b"device ready\r\n",65536)?;
+    serial_ready(tty,b"device ready\r\n")?;
     net.tcp_write(tty,b"r",5000)?;
     let data = tiny_disk()?;
     let expected = buf.concat(buffer.fill(4096,35)?,data[..512]);
@@ -380,7 +404,7 @@ fn paired_fault(net.Connection tty) -> result<unit> {
 }
 
 fn paired_reject(net.Connection tty) -> result<unit> {
-    let _ = serial_until(tty,b"device ready\r\n",65536)?;
+    serial_ready(tty,b"device ready\r\n")?;
     net.tcp_write(tty,b"x",5000)?;
     if let some(extra) = net.tcp_read(tty,16,20000)? {
         if buf.len(extra) != 0 { return err("rejected read leaked serial output"); }
@@ -425,9 +449,11 @@ fn browser_bytes() -> result<bytes> {
 }
 
 fn browser_dialog(net.Connection tty) -> result<unit> {
-    let _ = serial_until(tty,b"Type help for commands\r\ndisk> ",65536)?;
+    serial_ready(tty,b"Type help for commands\r\ndisk> ")?;
     browser_command(tty,b"map",b"Weather reports 108")?;
     browser_command(tty,b"use 7",b"GPT slot 7")?;
+    browser_command(tty,b"mbr",b"Protective MBR")?;
+    browser_command(tty,b"use mbr 1",b"Protective MBR")?;
     browser_command(tty,b"use 5",b"No such GPT slot")?;
     browser_command(tty,b"info",b"GPT slot 7")?;
     browser_command(tty,b"ls",b"<DIR>        Trip log")?;
@@ -459,6 +485,43 @@ fn browser_dialog(net.Connection tty) -> result<unit> {
     ok(())
 }
 
+fn legacy_dialog(net.Connection tty) -> result<unit> {
+    serial_ready(tty,b"Type help for commands\r\ndisk> ")?;
+    let rows = browser_reply(tty,b"mbr")?;
+    if is_none(buf.find(rows,b"1      64")) || is_none(buf.find(rows,b"01   active")) ||
+        is_none(buf.find(rows,b"4      384")) || is_none(buf.find(rows,b"End of MBR")) {
+        return err("primary MBR slot numbers or flags");
+    }
+    browser_command(tty,b"use mbr 1",b"MBR slot 1   LBA 64   sectors 192")?;
+    browser_command(tty,b"read 506 16 Trip log/Water levels.txt",b"jjjjboundaryjjjj")?;
+    browser_command(tty,b"use mbr",b"Expected a decimal MBR slot")?;
+    browser_command(tty,b"use mbr 1 2",b"Expected a decimal MBR slot")?;
+    browser_command(tty,b"use mbr 65537",b"MBR slot out of range")?;
+    browser_command(tty,b"use mbr 0",b"MBR slot out of range")?;
+    browser_command(tty,b"mbr 1",b"Unexpected argument")?;
+    browser_command(tty,b"use mbr 2",b"No such MBR slot")?;
+    browser_command(tty,b"use mbr 3",b"Extended partition")?;
+    browser_command(tty,b"use 4",b"GPT error")?;
+    browser_command(tty,b"info",b"MBR slot 1")?;
+    browser_command(tty,b"use mbr 4",b"MBR slot 4   LBA 384   sectors 128")?;
+    browser_command(tty,b"ls",b"Route.txt")?;
+    browser_command(tty,b"cat Route.txt",b"South inlet")?;
+    browser_command(tty,b"use 0",b"Raw volume   LBA 0   sectors 512")?;
+    net.tcp_write(tty,b"quit\r",5000)?;
+    let _ = serial_until(tty,b"Stopped\r\n",256)?;
+    ok(())
+}
+
+fn damaged_dialog(net.Connection tty) -> result<unit> {
+    serial_ready(tty,b"Type help for commands\r\ndisk> ")?;
+    browser_command(tty,b"mbr",b"Invalid MBR")?;
+    browser_command(tty,b"use mbr 1",b"Invalid MBR")?;
+    browser_command(tty,b"info",b"Raw volume")?;
+    net.tcp_write(tty,b"quit\r",5000)?;
+    let _ = serial_until(tty,b"Stopped\r\n",256)?;
+    ok(())
+}
+
 fn browser_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
     let image = fs.join(root,"browser.raw");
     let kind = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7";
@@ -483,7 +546,21 @@ fn browser_checks(path sdk, path root, path esp, path target, path log) -> resul
         path("--ata"),path("--paging"),path("--emulator"),path("--workspace"),path("40960"),
         path("--stack"),path("65536"),path("-o"),target];
     if command(sdk,flags)? != 0 { return err("disk browser compilation failed"); }
-    talk_disk(esp,log,false,0,"EPKSD",path_text(image)?,browser_dialog)
+    talk_disk(esp,log,false,0,"EPKSD",path_text(image)?,browser_dialog)?;
+    let last = fat.build(12,128,384,12,"ROUTE",[fat.Source("Route.txt",false,b"South inlet")])?;
+    let mut patches = [
+        buffer.uint(446,128,1,true)?,buffer.uint(450,1,1,true)?,
+        buffer.uint(454,64,4,true)?,buffer.uint(458,192,4,true)?,
+        buffer.uint(482,15,1,true)?,buffer.uint(486,256,4,true)?,buffer.uint(490,128,4,true)?,
+        buffer.uint(498,1,1,true)?,buffer.uint(502,384,4,true)?,buffer.uint(506,128,4,true)?,
+        buffer.Patch(510,hex"55aa"),buffer.Patch(64*512,source),buffer.Patch(384*512,last)
+    ];
+    write_fixture(image,buffer.build(512*512,0,patches)?)?;
+    talk_disk(esp,log,false,0,"EPKSD",path_text(image)?,legacy_dialog)?;
+    // A second slot overlapping the first invalidates the whole table.
+    push(patches,buffer.Patch(466,hex"010000004100000001000000"));
+    write_fixture(image,buffer.build(512*512,0,patches)?)?;
+    talk_disk(esp,log,false,0,"EPKSD",path_text(image)?,damaged_dialog)
 }
 
 fn named_files(path sdk, path volume, path target, path log, path message) -> result<unit> {

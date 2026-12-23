@@ -344,6 +344,28 @@ quit
 
 The 26-byte read gives `North channel    8.4 knots`. CRC-32 for the whole file is `167764f8`. `use 0` returns to the raw disk. A failed lookup preserves the previous selection. `info` includes the number of sector reads. `cat` streams the entire file. For large files start with `stat` and use `read OFFSET COUNT PATH` to limit output. The browser escapes binary data and accepts spaces in paths without quotes. A missing disk leaves the console available. In a normal image `quit` stops the kernel. Close QEMU from the host, or use [emulator mode](#run-in-qemu) for an automated exit.
 
+### Select a primary MBR partition
+
+For a disk with a [master boot record](api/native.md#inspect-primary-mbr-slots), use `mbr` to show the original slot numbers, starting sectors, lengths, hexadecimal types and active flags. `use mbr SLOT` selects a primary partition. The command validates the entire table before changing the selection. It skips empty slots and refuses extended partition containers and protective entries. Use `map` on a GPT disk.
+
+To try both volumes in the [two-partition sample](#describe-a-partition-table), build `legacy.raw` as shown there. In the QEMU command change `file=build/volumes.raw` to `file=build/legacy.raw`. Use the same browser boot disk.
+
+```text
+mbr
+use mbr 1
+ls Records
+cat Records/Levels.csv
+use mbr 3
+info
+use mbr 4
+cat Read me.txt
+crc Read me.txt
+use 0
+quit
+```
+
+After the empty slot 3, `info` still shows slot 1. The file in slot 4 has CRC-32 `173730c5`. Both `use 0` and a fresh boot start with the whole disk.
+
 ### Write a combined callback
 
 Selecting both flags requires a source kernel with this signature.

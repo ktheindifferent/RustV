@@ -9,6 +9,7 @@ const SHOW = 3;
 const CHECK = 4;
 const STAT = 5;
 const LIST = 6;
+const PRIMARY = 7;
 const STORE = 1280;
 
 fn stop(native.Writer w, int code) -> native.IoReply {
@@ -43,7 +44,8 @@ fn describe(native.Buffer work, Browser state, native.Buffer out,
     if state.blocks == 0 { return prompt(work,state,out,w,b"No readable disk"); }
     if state.slot == 0 { w = native.write_bytes(out,w,b"Raw volume"); }
     else {
-        w = native.write_bytes(out,w,b"GPT slot ");
+        if state.legacy == 1 { w = native.write_bytes(out,w,b"MBR slot "); }
+        else { w = native.write_bytes(out,w,b"GPT slot "); }
         w = native.write_number(out,w,state.slot,10,1);
     }
     w = native.write_bytes(out,w,b"   LBA ");
@@ -60,6 +62,43 @@ fn pad(native.Buffer out, mut native.Writer w, int column) -> native.Writer {
     w
 }
 
+// Read all four primary slots from LBA zero. A bad or missing slot
+// leaves the current volume selected. Containers are never FAT volumes.
+fn primary(native.Buffer work, mut Browser state, native.Buffer out, mut native.Writer w,
+    native.AtaEvent disk, native.View sector) -> native.IoReply {
+    let some(drive) = disk.drive else { return stop(w,17); };
+    let some(table) = native.mbr_table(sector,drive.sectors)
+        else { return prompt(work,state,out,w,b"Invalid MBR"); };
+    if table.protective {
+        return prompt(work,state,out,w,b"Protective MBR   use map for GPT partitions");
+    }
+    if state.target != 0 {
+        let some(entry) = native.mbr_entry(sector,drive.sectors,state.target)
+            else { return prompt(work,state,out,w,b"No such MBR slot"); };
+        if entry.kind == 0xee { return prompt(work,state,out,w,b"Protective entry"); }
+        if entry.kind == 5 || entry.kind == 0x0f || entry.kind == 0x85 {
+            return prompt(work,state,out,w,b"Extended partition");
+        }
+        state.legacy = 1;
+        state.slot = entry.slot;
+        state.first = entry.start;
+        state.blocks = entry.sectors;
+        return describe(work,state,out,w);
+    }
+    w = native.write_bytes(out,w,b"Slot   First LBA         Sectors           Type\r\n");
+    for slot in 1..5 {
+        let some(entry) = native.mbr_entry(sector,drive.sectors,slot) else { continue; };
+        let begin = w.size;
+        w = native.write_number(out,w,slot,10,1);
+        w = native.write_number(out,pad(out,w,begin+7),entry.start,10,1);
+        w = native.write_number(out,pad(out,w,begin+25),entry.sectors,10,1);
+        w = native.write_number(out,pad(out,w,begin+43),entry.kind,16,2);
+        if entry.active { w = native.write_bytes(out,w,b"   active"); }
+        w = native.write_bytes(out,w,b"\r\n");
+    }
+    prompt(work,state,out,w,b"End of MBR")
+}
+
 // Keep the old selection until both GPT copies have been checked and
 // the requested slot is known to exist. A listing can span many packets.
 fn partitions(native.Buffer work, mut Browser state, native.Buffer out,
@@ -69,6 +108,7 @@ fn partitions(native.Buffer work, mut Browser state, native.Buffer out,
     if state.job == SELECT {
         let some(entry) = native.gpt_entry(reader,table,state.target)
             else { return prompt(work,state,out,w,b"No such GPT slot"); };
+        state.legacy = 0;
         state.slot = entry.slot;
         state.first = entry.start;
         state.blocks = entry.sectors;
@@ -132,6 +172,7 @@ fn transfer(native.Buffer work, mut Browser state, native.Buffer out, mut native
     native.AtaEvent disk, native.View sector) -> native.IoReply {
     state.reads += 1;
     if disk.fault != 0 { return fault(work,state,out,w,b"Device error ",disk.fault); }
+    if state.job == PRIMARY { return primary(work,state,out,w,disk,sector); }
     if state.job == MAP || state.job == SELECT {
         let step = native.gpt_feed(storage(work),disk.lba,sector);
         if step.fault != 0 { return fault(work,state,out,w,b"GPT error ",step.fault); }
@@ -207,17 +248,28 @@ fn execute(native.Buffer work, mut Browser state, native.Buffer out, mut native.
     let arg = native.command_args(line);
     if native.length(verb) == 0 { return prompt(work,state,out,w,b""); }
     if native.length(arg) != 0 && (native.equal(verb,b"quit") || native.equal(verb,b"help") ||
-        native.equal(verb,b"info") || native.equal(verb,b"map")) {
+        native.equal(verb,b"info") || native.equal(verb,b"map") || native.equal(verb,b"mbr")) {
         return prompt(work,state,out,w,b"Unexpected argument");
     }
     if native.equal(verb,b"help") {
-        w = native.write_bytes(out,w,b"info   map   use SLOT (0 for raw)   quit\r\n");
+        w = native.write_bytes(out,w,b"info   map   use SLOT (0 for raw)   mbr   use mbr SLOT   quit\r\n");
         return prompt(work,state,out,w,b"ls [DIR]   stat FILE   cat FILE   crc FILE   read OFFSET COUNT FILE");
     }
     if native.equal(verb,b"quit") { return stop(native.write_bytes(out,w,b"Stopped\r\n"),0); }
     if native.equal(verb,b"info") { return describe(work,state,out,w); }
     let some(drive) = event.drive else { return prompt(work,state,out,w,b"No readable disk"); };
     if state.blocks == 0 || drive.logical != 512 { return prompt(work,state,out,w,b"No readable disk"); }
+    if native.equal(verb,b"mbr") || (native.equal(verb,b"use") && native.equal(native.command_word(arg),b"mbr")) {
+        state.job = PRIMARY;
+        state.target = 0;
+        if native.equal(verb,b"use") {
+            let some(slot) = native.parse_number(native.command_args(arg),10)
+                else { return prompt(work,state,out,w,b"Expected a decimal MBR slot"); };
+            if slot == 0 || slot > 4 { return prompt(work,state,out,w,b"MBR slot out of range"); }
+            state.target = slot;
+        }
+        return request(work,state,w,0);
+    }
     if native.equal(verb,b"map") || native.equal(verb,b"use") {
         state.job = MAP;
         state.row = 0;
@@ -227,6 +279,7 @@ fn execute(native.Buffer work, mut Browser state, native.Buffer out, mut native.
             if slot == 0 {
                 state.first = 0;
                 state.slot = 0;
+                state.legacy = 0;
                 state.blocks = drive.sectors;
                 return describe(work,state,out,w);
             }
@@ -258,7 +311,7 @@ fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.IoEv
             w = native.write_bytes(out,w,b"\r\nRustV disk browser   /   read only\r\n");
             if disk.fault != 0 { return fault(work,state,out,w,b"Device error ",disk.fault); }
             let some(drive) = disk.drive else { return stop(w,23); };
-            let raw = Browser(0,drive.sectors,0,0,0,0,0,0,0);
+            let raw = Browser(0,drive.sectors,0,0,0,0,0,0,0,0);
             return prompt(work,raw,out,w,b"Type help for commands");
         }
         return transfer(work,state,out,w,disk,sector);
