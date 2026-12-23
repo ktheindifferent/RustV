@@ -6,6 +6,11 @@ requests. Server functions such as `http.listen` and `http.serve` require the
 full SDK. The base portable kit provides [`sdk local_http`](local_http.md) for
 local GET and HEAD requests. Check your installation with `rustv --modules`.
 
+The full SDK and optional client use the same reqwest and Rustls transport.
+If you depend on a local certificate authority, check a request to your service
+when upgrading from the previous full SDK. On Linux, the SDK tests use
+`SSL_CERT_FILE` to trust a test certificate for just one process.
+
 Choose a request by the response you need. `http.get_text` returns the decoded body, while `http.get` exposes the status, headers and size limit. To handle incoming requests, skip to [Serve a local route](#serve-a-local-route).
 
 To try the first three client examples, make a scratch directory with text files named `hello`, `index` and `job`, a small `logo.png` and a file `v1/items` containing `{"items":[1]}`. Run `python3 -m http.server 8080 --bind 127.0.0.1` in that directory. Run each program in a second terminal and stop the server with Ctrl+C when finished. This simple server returns the body without pagination headers.

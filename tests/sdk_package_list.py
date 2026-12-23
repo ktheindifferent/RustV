@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -24,6 +25,17 @@ from sdk_packages import GUIDES, PORTABLE, RELEASE, WORKSPACE, declarations
 
 
 class PackageList(unittest.TestCase):
+    def test_full_and_optional_clients_share_the_host_transport(self):
+        manifest = tomllib.loads((ROOT / "stdlib/modules/Cargo.toml").read_text())
+        self.assertIn("portable-http", manifest["features"]["full"])
+        self.assertIn("dep:reqwest", manifest["features"]["portable-http"])
+        transport = manifest["dependencies"]["reqwest"]
+        self.assertFalse(transport["default-features"])
+        self.assertTrue({"rustls", "json", "blocking"} <= set(transport["features"]))
+        locked = tomllib.loads((ROOT / "stdlib/Cargo.lock").read_text())["package"]
+        self.assertEqual([p["version"] for p in locked if p["name"] == "reqwest"],
+                         [transport["version"].removeprefix("=")])
+
     def test_http_keeps_base_features_and_rejects_a_second_runtime(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

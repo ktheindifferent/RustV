@@ -8,6 +8,7 @@ import tempfile
 import threading
 from urllib.parse import urlsplit
 
+from http_component import fetch
 from library_reference import run_reference
 from module_examples import ROOT, STAGES, SUFFIX
 
@@ -116,6 +117,9 @@ with tempfile.TemporaryDirectory() as directory:
         with peer(check_reuse=True) as base:
             output = subprocess.check_output([app, base], encoding="utf-8", timeout=30)
             assert output == "client\n", (driver, output)
+    if len(STAGES) == 3:
+        # Run the same download and process-local CA checks as the installed component.
+        fetch(STAGES[-1], work)
     with peer() as base:
         run_reference(STAGES[-1], work, "http", {
             "Reuse a client": "/echo?q=a+b sample\nx=a+b&x=2\n",

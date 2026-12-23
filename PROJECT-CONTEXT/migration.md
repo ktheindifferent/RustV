@@ -215,10 +215,11 @@ can use the 0.0.2 compiler.
 
 `anonymous` chooses an unnamed file or a guarded fallback for Linux
 desktop sessions, document extraction and Git LFS. The standard library
-has no direct `tempfile` dependency. Keep the archive while `native-tls`
-requires it on macOS. Check `python3 tools/stdlib_progress.py`
-and `cargo tree --manifest-path stdlib/Cargo.toml --offline --locked
---config build/vendor.toml --workspace --target all -i tempfile`.
+has no `tempfile` dependency on any target. The Rust consumer in
+`ports/gitbox/compat` still uses it for the worker cache and integration
+tests. Keep its archive while that lockfile requires it. Check
+`git grep -l '^name = "tempfile"' -- '*Cargo.lock'` and
+`python3 tools/stdlib_progress.py`.
 
 Run `python3 tests/file_ops.py` after building all three stages and
 [check the package guards](library.md#temporary-files-and-directories).

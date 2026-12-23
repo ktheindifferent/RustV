@@ -158,8 +158,11 @@ the client side of `stdlib/modules/http.rs`. This keeps task and JSON type
 identity and the installed Tokio runtime. Build the kit and the component
 from the same sources. The separate rustc invocation needs `RUSTV_CORE_DIR`
 for [request checks, encoding, Link parsing and retry policy](migration.md#request-retries)
-in `http_policy.rs`. The transport uses the locked
-Rustls configuration of reqwest 0.13. `tools/build_http_component.py`
+in `http_policy.rs`. The `full` feature includes `portable-http` so both clients
+use the same locked reqwest 0.13 with Rustls. Keep `blocking` and `json` for
+Lantern hosts. Test the two builds with `python3 tests/http_client.py` and
+`python3 tests/http_component.py build/kit build/dist`, including the local
+HTTPS fixture on Linux. `tools/build_http_component.py`
 collects Cargo's additional target artifacts by exact filename. Never
 replace a base library to install a component. The driver adds the extra
 search path and tracks it in the link cache only for HTTP imports.
