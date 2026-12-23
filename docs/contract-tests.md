@@ -10,6 +10,7 @@ python3 tools/contracts.py --list
 python3 tools/contracts.py --strict
 python3 tools/contracts.py compiler language --stage 2
 python3 tools/contracts.py stdlib.bytes stdlib.encoding --seed 781273 --cases 1024
+python3 tools/contracts.py kernel.fields kernel.heap --stage 2 --cases 256
 ```
 
 Run `make check-contracts` to build the SDK, check the runner, test the
@@ -60,6 +61,8 @@ the cases. Edits during a run take effect on the next run. Rebuild the SDK
 after editing the library. A compile error, failed assertion, panic,
 timeout, duplicate, missing or unexpected result fails the command.
 Use `--timeout 300` for a five-minute budget per compile-and-test batch.
+For kernels the deadline applies separately to emission, compilation and
+each case.
 
 Each standard library module has its own suite. For example, the
 [graph tests](../tests/contracts/stdlib/graph.rv) compare paths against
@@ -76,6 +79,33 @@ boundaries and arithmetic errors. Each check requires the expected exit
 status and diagnostic. A crash, timeout or unexpected success fails the
 case. Valid controls must continue normally.
 
+## Check native and SDL kernels
+
+```sh
+python3 tools/contracts.py kernel --stage 2 --cases 1024
+python3 tools/contracts.py kernel.boot --replay 18446744073709551615
+```
+
+Select **Kernels** in Test Lab to review these suites. Each test is a
+RustV slice function. The runner compiles the selected tests with
+`emit-sync --slices` and runs each case in its own process. A small
+[Rust adapter](../tests/contracts/kernel_host.rs) supplies bounded
+storage and reports the failing input. The tests need no display, audio
+device or firmware.
+
+The [bit-field tests](../tests/contracts/kernel/fields.rv) check each
+changed bit and both neighboring ranges. The [frame tests](../tests/contracts/kernel/frames.rv)
+compare an exact workspace with a buffer one byte too short. The
+[boot tests](../tests/contracts/kernel/boot.rv) build synthetic memory
+maps and check which pages can be allocated. These tests exercise the
+algorithms through checked slices. Use the platform checks for the host
+bindings, hardware interfaces and complete images.
+
+Every kernel run measures entry into public native functions and exports
+from the SDL, rendering and audio sources. The JSON `kernel` object
+reports these entries separately from helpers and from the standard
+library inventory. An unselected suite can account for missing entries.
+
 ## Measure the standard library
 
 ```sh
@@ -89,6 +119,8 @@ source build with the locked dependencies from the SDK build. The runner
 inserts entry counters in copies of the generated modules under
 `build/contracts/probe`. The normal SDK stays unchanged. The first run
 can use several gigabytes of disk space. Later runs reuse the Cargo cache.
+Each run copies its compiled dependencies before testing, so a second
+build can replace its own artifacts while the first run finishes.
 
 Each hit means a test entered that function at least once, directly or
 through another function. The report separates tracked public entries from
@@ -152,5 +184,6 @@ the reported source comment with `--cases 1`.
 
 - `--list --json` reports cases, source files, explicit function calls and missing names. The standard library denominator comes from the [migration inventory](../tools/stdlib_progress.py). It counts public `std` functions with RustV bodies, including those using host operations. Constructors, prelude built-ins, private helpers, engine bindings and SDK packages are outside that count.
 - Compiler suites link the current `compiler/*.rv` sources into the test program. The runner reads native LCOV data and reports executed compiler lines, branch outcomes and functions with no line hit. A direct call in a test file is a source reference. It does not measure the paths inside an installed library.
-- `--strict` checks the full inventory and fails on missing direct calls or compiler functions with no line hit. Adding `--measure-stdlib` also requires an execution hit on each tracked public RustV library function. Use `--list --strict` for a source-only check. With `--json`, seeds and replay inputs are decimal strings to preserve all 64 bits.
+- `--strict` checks the full inventory and fails on missing direct calls, compiler functions with no line hit or kernel exports with no entry hit. Adding `--measure-stdlib` also requires an execution hit on each tracked public RustV library function. Use `--list --strict` for a source-only check. With `--json`, seeds and replay inputs are decimal strings to preserve all 64 bits.
+- `make check-contracts CONTRACT_FLAGS=--require-all` enables both checks and also requires a hit on each measured helper, compiler line and reported branch outcome. Review the report for the scope of the measurement. A hit alone does not establish correctness or safety on other inputs.
 - Also run the [stage comparisons](toolchain.md#bootstrap) and the [randomized frontend checks](../tests/compiler_fuzz.py) with `python3 tests/compiler_fuzz.py --native --seed 0 --cases 5500`. Review contracts when a port changes. Passing tests cover the inputs exercised by the suite.

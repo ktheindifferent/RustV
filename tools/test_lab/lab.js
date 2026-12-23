@@ -127,7 +127,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (!Number.isInteger(plan.trials) || plan.trials < 1 || plan.trials > 100000 ||
         ![0, 1, 2].includes(plan.stage) ||
-        plan.suites.some(name => !/^(stdlib|compiler|language)\.[a-z][a-z0-9_]*$/.test(name))) {
+        plan.suites.some(name => !/^(stdlib|compiler|language|kernel)\.[a-z][a-z0-9_]*$/.test(name))) {
       throw new Error('Invalid settings for the selected suites.');
     }
     return plan;

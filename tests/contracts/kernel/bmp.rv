@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+export fn test_kernel_bmp_rgba(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let width = 1 + n % 11;
+    let height = 1 + _draw(n, 0) % 9;
+    let length = width * height * 4;
+    let rgba = native.region(work, 0, length);
+    for i in 0..length {
+        native.put_u8(rgba, i, _draw(n, i) & 255);
+    }
+    let plan = sdl_bmp_save_plan(width, height, 32, 0, false);
+    let size = 138 + length;
+    if plan.size != size || plan.header != 138 || plan.pitch != width * 4 ||
+        sdl_bmp_save_plan(~0, height, 32, 0, false).size != 0 ||
+        sdl_bmp_save_plan(1, 1, 4, 17, false).size != 0 ||
+        sdl_bmp_save_plan(0x7fffffff, 0x7fffffff, 32, 0, false).size != 0 ||
+        sdl_bmp_encode(width, height, native.slice(native.view(rgba), 0, length - 1), out) ||
+        sdl_bmp_encode(width, height, native.view(rgba), native.region(out, 0, size - 1)) || !guard(out, 0) {
+        return violation(report, b"BMP planning and rejected sizes");
+    }
+    if !sdl_bmp_encode(width, height, native.view(rgba), out) || !guard(out, size) {
+        return violation(report, b"encoded BMP extent");
+    }
+    let file = native.slice(native.view(out), 0, size);
+    let header = sdl_bmp_open(file);
+    if !sdl_bmp_signature(file) || sdl_bmp_signature(b"B") || sdl_bmp_need(file) != 70 ||
+        sdl_bmp_open(b"bad").error != 1 || sdl_bmp_open(native.slice(file, 0, n % 68 + 2)).error != 2 ||
+        header.error != 0 || header.width != width || header.height != height ||
+        header.pixels != 138 || header.bits != 32 || header.compression != 3 ||
+        sdl_bmp_required(header) != size || sdl_bmp_workspace(header) != 32 {
+        return violation(report, b"BMP v5 header");
+    }
+    for y in 0..height {
+        let row = height - y - 1;
+        if sdl_bmp_line(height, true, y) != y || sdl_bmp_line(height, false, y) != row ||
+            sdl_bmp_line(height, false, ~0) != height {
+            return violation(report, b"top-down and bottom-up BMP line order");
+        }
+        for x in 0..width {
+            let src = 4 * (y * width + x);
+            let dst = 138 + 4 * (row * width + x);
+            for c in 0..4 {
+                let channel = if c == 3 { 3 } else { 2 - c };
+                if native.u8(file, dst + c) != native.u8(native.view(rgba), src + channel) {
+                    return violation(report, b"BMP bottom-up BGRA representation");
+                }
+            }
+        }
+    }
+    let dest = native.region(work, length, length);
+    let scratch = native.region(work, 2 * length, 32);
+    if sdl_bmp_decode(native.slice(file, 0, size - 1), dest, scratch) != 2 ||
+        sdl_bmp_decode(file, native.region(dest, 0, length - 1), scratch) != 12 ||
+        sdl_bmp_decode(file, dest, native.region(scratch, 0, 31)) != 12 || !guard(work, length) ||
+        sdl_bmp_decode(file, dest, scratch) != 0 || !guard(work, 2 * length + 32) ||
+        !native.equal(native.view(dest), native.view(rgba)) {
+        return violation(report, b"BMP round trip or workspace bound");
+    }
+    return 0;
+}
+
+export fn test_kernel_bmp_palette(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let count = native.length(data) / 4;
+    if sdl_bmp_colors(data, count + 1, 4, out, true) ||
+        sdl_bmp_colors(data, 257, 4, out, false) || sdl_bmp_colors(data, count, 3, out, false) ||
+        !guard(out, 0) || !sdl_bmp_colors(data, count, 4, out, false) ||
+        !sdl_bmp_colors(native.view(out), count, 4, work, true) ||
+        !guard(out, 4 * count) || !guard(work, 4 * count) {
+        return violation(report, b"BMP palette size or direction");
+    }
+    for i in 0..count {
+        let at = 4 * i;
+        if native.u8(native.view(out), at + 3) != native.u8(data, at + 3) ||
+            native.u8(native.view(work), at + 3) != 255 ||
+            !native.equal(native.slice(native.view(work), at, 3), native.slice(data, at, 3)) {
+            return violation(report, b"BMP palette color or alpha");
+        }
+    }
+    let w = 1 + n % 8;
+    let packed = hex"21436587";
+    let row = native.region(work, 512, 4);
+    if sdl_bmp_write_row(w, 4, 16, true, packed, native.region(row, 0, 3)) ||
+        !sdl_bmp_write_row(w, 4, 16, true, packed, row) || !guard(work, 516) {
+        return violation(report, b"BMP packed width and padding");
+    }
+    for i in 0..8 {
+        let v = native.u8(native.view(row), i / 2);
+        let entry = if i % 2 == 0 { v >> 4 } else { v & 15 };
+        if entry != (if i < w { i + 1 } else { 0 }) {
+            return violation(report, b"palette bit order or nonzero padding");
+        }
+    }
+    if !sdl_bmp_write_header(w, 1, 32, 0, true, out) { return violation(report, b"legacy header"); }
+    let legacy = sdl_bmp_open(native.view(out));
+    let image = native.region(work, 516, 4 * w);
+    native.fill_u8(image, 0, 4 * w, 0);
+    if !legacy.legacy || sdl_bmp_finish(legacy, image, w * 4 - 1) != 12 ||
+        sdl_bmp_finish(legacy, image, w * 4) != 0 || !guard(work, 516 + 4 * w) {
+        return violation(report, b"legacy pitch");
+    }
+    for i in 0..w {
+        if native.u32(native.view(image), 4 * i) != 0xff000000 {
+            return violation(report, b"unused legacy alpha must be opaque");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_bmp_runs(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let width = 1 + n % 24;
+    if !sdl_bmp_write_header(width, 1, 8, 2, false, out) { return violation(report, b"indexed header"); }
+    native.put_u8(out, 30, 1);
+    native.copy(out, 54, hex"00000000ff800000", 0, 8);
+    native.put_u8(out, 62, width);
+    native.put_u8(out, 63, 1);
+    native.put_u8(out, 64, 0);
+    native.put_u8(out, 65, 1);
+    let file = native.slice(native.view(out), 0, 66);
+    let image = sdl_bmp_open(file);
+    let pitch = (width + 3) / 4 * 4;
+    if image.error != 0 || image.compression != 1 || image.colors != 2 ||
+        image.pitch != pitch || sdl_bmp_required(image) != 64 || sdl_bmp_workspace(image) != 32 + pitch ||
+        !native.equal(sdl_bmp_message(2), b"Incomplete BMP data") ||
+        sdl_bmp_packet(8, hex"0003") != 6 || sdl_bmp_packet(4, hex"0003") != 4 ||
+        sdl_bmp_packet(8, hex"0002") != 4 || sdl_bmp_packet(1, b"ab") != 0 {
+        return violation(report, b"BMP run or packet size");
+    }
+    let start = SdlBmpRun(0, 0, 0);
+    if sdl_bmp_run(image, start, hex"0002", work, pitch).status != 2 ||
+        sdl_bmp_run(image, start, hex"0002ff00", work, pitch).status != 11 ||
+        sdl_bmp_run(image, start, hex"0102", work, pitch).status != 10 ||
+        sdl_bmp_run(image, SdlBmpRun(width, 0, 0), hex"0101", work, pitch).status != 11 ||
+        sdl_bmp_run(image, start, hex"0001", work, pitch).status != 1 || !guard(work, 0) {
+        return violation(report, b"invalid RLE extent or palette entry");
+    }
+    let scratch = native.region(work, 4 * width, 32 + pitch);
+    let decoded = native.region(work, 0, 4 * width);
+    if sdl_bmp_decode(file, decoded, scratch) != 0 || !guard(work, 4 * width + 32 + pitch) {
+        return violation(report, b"compressed BMP decoding");
+    }
+    for i in 0..width {
+        if !native.equal(native.slice(native.view(decoded), i * 4, 4), hex"0080ffff") {
+            return violation(report, b"repeated palette index");
+        }
+    }
+    return 0;
+}

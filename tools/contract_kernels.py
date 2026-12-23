@@ -1,0 +1,128 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Run RustV native, SDL, rendering and audio kernels through their checked slice adapters."""
+import os
+from pathlib import Path
+import re
+import shutil
+import tempfile
+from types import SimpleNamespace
+
+import contract_coverage
+
+ROOT = Path(__file__).resolve().parents[1]
+TESTS = Path("tests/contracts")
+CASE = re.compile(r"^export fn (test_\w+)\(", re.M)
+DECLARATION = re.compile(r"^(export )?fn (\w+)\b", re.M)
+
+
+def sources(root):
+    # Same order as SDL_KERNELS, followed by the audio and lighting modules.
+    extra = ("mesh", "ink", "stamp", "sound", "notes", "light_pass")
+    return [*sorted((root / "stdlib/sdl/src").glob("*.rv")),
+            *(root / "core" / f"{name}.rv" for name in extra)]
+
+
+def functions(root):
+    names = {}
+    for file in sources(root):
+        for exported, name in DECLARATION.findall(file.read_text(encoding="utf-8")):
+            if name in names:
+                raise ValueError(f"duplicate kernel function {name}")
+            names[name] = bool(exported)
+    # The slice ABI embeds these RustV definitions under native. Non-private
+    # names are callable from the kernel source, with no export modifier.
+    for file in sorted((root / "core").glob("native_*.rv")):
+        for _, name in DECLARATION.findall(file.read_text(encoding="utf-8")):
+            if "native." + name in names:
+                raise ValueError(f"duplicate native function {name}")
+            names["native." + name] = not name.startswith("_")
+    return names
+
+
+def declarations(cases, root):
+    # Share the fixed values from the ordinary test harness. Only the
+    # unsigned constant expressions used for edges are needed here.
+    code = (root / TESTS / "support.rv").read_text(encoding="utf-8")
+    edges = re.search(r"let edges = \[([^]]+)\];", code)
+    if not edges or not re.fullmatch(r"[,\s0-9a-fx<\-]+", edges[1].replace("MAX_INT", "0")):
+        raise ValueError("unrecognized fixed inputs in tests/contracts/support.rv")
+    literals = edges[1].replace("MAX_INT", "u64::MAX")
+    rows = []
+    for name in cases:
+        kind = "Arrays" if name.startswith("test_kernel_typed_") else "Bytes"
+        rows.append(f'    ("{name}", Case::{kind}(rustv::rv_{name})),')
+    table = "\n".join(rows)
+    return f"const EDGES: &[u64] = &[{literals}];\nconst CASES: &[(&str, Case)] = &[\n{table}\n];\n"
+
+
+def build(work, suites, stage, invoke, timeout, root, names):
+    driver = ROOT / "build" / f"rustv{stage}"
+    module = work / "kernel.rs"
+    command = [driver, "emit-sync", "--slices", *sources(root), root / "core/random_draw.rv",
+               root / TESTS / "kernel_support.rv", *(root / s["source"] for s in suites), "-o", module]
+    env = dict(os.environ, TMPDIR=str(work))
+    code, (_, details) = invoke(command, work, env, timeout)
+    if code:
+        return details or f"Kernel emission failed (exit {code})"
+    # The exported wrappers are outside inner. Count the actual RustV
+    # bodies, excluding the prelude, wrappers, random draws and fixtures.
+    body, marker, wrappers = module.read_text(encoding="utf-8").partition("\npub use inner::")
+    if not marker:
+        raise ValueError("missing slice adapter exports")
+    # The native implementation lives inside the compiler's own prelude.
+    # Bound its probes to that module even if another import also compiles
+    # several source files into a nested source_0, source_1, ... sequence.
+    start = body.index("pub mod native {")
+    end = body.index("pub type Allocation = rv_Allocation;", start)
+    embedded = {name.removeprefix("native."): "kernel." + name for name in names
+                if name.startswith("native.")}
+    outer = {name: "kernel." + name for name in names if not name.startswith("native.")}
+    marked = body[:start] + contract_coverage.instrument(body[start:end], embedded)
+    marked += contract_coverage.instrument(body[end:], outer)
+    module.write_text(marked + marker + wrappers, encoding="utf-8")
+    table = declarations((name for suite in suites for name in suite["cases"]), root)
+    (work / "cases.rs").write_text(table, encoding="utf-8")
+    shutil.copyfile(root / TESTS / "kernel_host.rs", work / "kernel_host.rs")
+    command = ["rustc", "--edition=2021", "-C", "overflow-checks=yes", "-C", "opt-level=1",
+               "-C", "debug-assertions=yes", "kernel_host.rs",
+               "-o", work / ("checks.exe" if os.name == "nt" else "checks")]
+    code, (_, details) = invoke(command, work, env, timeout)
+    if code:
+        return details or f"Kernel adapter build failed (exit {code})"
+    return ""
+
+
+def run(suites, args, invoke, root):
+    names = functions(root)
+    public = {"kernel." + name for name, exported in names.items() if exported}
+    helpers = {"kernel." + name for name, exported in names.items() if not exported}
+    with tempfile.TemporaryDirectory(dir=ROOT / "build/contracts") as tmp:
+        work = Path(tmp)
+        try:
+            problem = build(work, suites, args.stage, invoke, args.timeout, root, names)
+        except (OSError, ValueError) as error:
+            problem = f"Kernel adapter build failed: {error}"
+        hits = set()
+        env = dict(os.environ, TMPDIR=tmp, RUSTV_SEED=str(args.seed), RUSTV_CASES=str(args.cases))
+        env.pop("RUSTV_REPLAY", None)
+        if args.replay is not None:
+            env["RUSTV_REPLAY"] = str(args.replay)
+        program = work / ("checks.exe" if os.name == "nt" else "checks")
+        for suite in suites:
+            suite.update(error=problem, results={}, passed=not problem)
+            if problem:
+                continue
+            for case in suite["cases"]:
+                observed = SimpleNamespace(hits=set())
+                status, (rows, details) = invoke([program, case], work, env, args.timeout, observed)
+                hits.update(observed.hits)
+                if set(rows) != {case} or (status and rows[case]["passed"]):
+                    last = re.search(r"Last input (\d+)", details)
+                    result = dict(passed=False, trial=last[1] if last else None,
+                                  detail=details or f"Incomplete kernel run (exit {status})")
+                else:
+                    result = rows[case]
+                suite["results"][case] = result
+                suite["passed"] &= result["passed"]
+    return dict(public=len(public), executed=len(public & hits), helpers=len(helpers),
+                observed=len(helpers & hits), missing=sorted(public - hits), untouched=sorted(helpers - hits))

@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+export fn test_kernel_packed_rows(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = 1 + n % 13;
+    let rows = SdlRows(SdlPlane(w, 1, 4 * w), false);
+    let short = SdlRows(SdlPlane(w, 1, 2 * w), false);
+    let triple = SdlRows(SdlPlane(w, 1, 3 * w), false);
+    let argb = pixel_format(work, 0, 0x16362004);
+    let abgr = pixel_format(work, 32, 0x16762004);
+    let rgb565 = pixel_format(work, 64, 0x15151002);
+    let rgb24 = pixel_format(work, 96, 0x17101803);
+    let color = n & 0xffffffff;
+    let storage = native.region(work, 128, 4 * w);
+    for i in 0..w { native.put_u32(storage, i * 4, _draw(n, i)); }
+    native.put_u32(storage, 0, color);
+    let pixels = native.view(storage);
+    let copy = SdlCopy(0, 0xffffffff, 0);
+    let key = SdlCopy(1024, 0xffffffff, color ^ 0xff000000);
+    if !sdl_packed_mode(32, 0) || sdl_packed_mode(8, 0) || sdl_packed_mode(16, 16) ||
+        sdl_blit_packed(pixels, rows, argb, native.region(out, 0, 4 * w - 1), rows, abgr, copy, false) ||
+        sdl_blit_packed(pixels, rows, argb, out, rows, b"", copy, true) || !guard(out, 0) ||
+        !sdl_blit_packed(pixels, rows, argb, out, rows, abgr, key, false) ||
+        native.u32(native.view(out), 0) != 0xa5a5a5a5 || !guard(out, 4 * w) {
+        return violation(report, b"packed extent or key ignores alpha");
+    }
+    if !sdl_blit_packed(pixels, rows, argb, out, rows, abgr, copy, n % 2 == 0) ||
+        !sdl_blit_packed(pixels, rows, argb, native.region(out, 64, 2 * w), short, rgb565, copy, false) ||
+        !sdl_blit_packed(pixels, rows, argb, native.region(out, 128, 3 * w), triple, rgb24, copy, false) ||
+        !guard(out, 128 + 3 * w) {
+        return violation(report, b"packed RGB conversion");
+    }
+    let reduced = native.slice(native.view(out), 64, 2 * w);
+    let rgb = native.slice(native.view(out), 128, 3 * w);
+    if !sdl_blit_packed(reduced, short, rgb565, native.region(out, 192, 4 * w), rows, argb, copy, false) ||
+        !sdl_blit_packed(rgb, triple, rgb24, native.region(out, 256, 4 * w), rows, argb, copy, true) ||
+        !guard(out, 256 + 4 * w) {
+        return violation(report, b"RGB expansion");
+    }
+    for i in 0..w {
+        let word = native.u32(pixels, 4 * i);
+        let r = (word >> 16) & 255;
+        let g = (word >> 8) & 255;
+        let b = word & 255;
+        let want = (word & 0xff00ff00) | (b << 16) | r;
+        let bits = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+        let expanded = native.u32(native.view(out), 192 + 4 * i);
+        if native.u32(native.view(out), i * 4) != want || native.u16(reduced, 2 * i) != bits ||
+            native.u8(rgb, 3 * i) != r || native.u8(rgb, 3 * i + 1) != g || native.u8(rgb, 3 * i + 2) != b ||
+            (expanded & 0xf8fcf8) != (word & 0xf8fcf8) || expanded >> 24 != 255 ||
+            native.u32(native.view(out), 256 + 4 * i) != (word | 0xff000000) {
+            return violation(report, b"swizzle, RGB565 quantization or RGB24 order");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_generated_rows(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let argb = 0x16362004;
+    let abgr = 0x16762004;
+    let src = SdlRows(SdlPlane(1, 1, 4), false);
+    let dst = SdlRows(SdlPlane(3, 2, 12), true);
+    let rgba = n & 0xffffffff;
+    native.put_u32(work, 0, rgba);
+    let pixel = native.slice(native.view(work), 0, 4);
+    let op = SdlCopy(2048, 0xffffffff, 0);
+    if sdl_generated_mode(argb, abgr, 0) != 1 || sdl_generated_mode(argb, abgr, 1024) != 0 ||
+        sdl_generated_mode(argb, argb, 19) != 6 ||
+        sdl_blit_generated(pixel, src, argb, native.region(out, 0, 23), dst, argb, op) ||
+        sdl_blit_generated(pixel, src, argb, out, dst, argb, SdlCopy(1, 0, 0)) ||
+        !guard(out, 0) || !sdl_blit_generated(pixel, src, 0x16462004, out, dst, abgr, op) ||
+        !guard(out, 24) {
+        return violation(report, b"generated copy modes or extent");
+    }
+    let alpha = rgba & 255;
+    let word = (alpha << 24) | (((rgba >> 8) & 255) << 16) | (((rgba >> 16) & 255) << 8) | (rgba >> 24);
+    for i in 0..6 {
+        if native.u32(native.view(out), 4 * i) != word {
+            return violation(report, b"scaled RGBA to ABGR");
+        }
+    }
+    let opaque = SdlCopy(0, 0xffffffff, 0);
+    let blend = SdlCopy(16, 0xffffffff, 0);
+    if !sdl_blit_generated(pixel, src, argb, out, src, argb, opaque) ||
+        native.u32(native.view(out), 0) != rgba ||
+        !sdl_blit_generated(pixel, src, argb, out, src, argb, blend) {
+        return violation(report, b"generated direct copy or blend");
+    }
+    let a = rgba >> 24;
+    let mixed = native.u32(native.view(out), 0);
+    if mixed >> 24 != a + (255 - a) * a / 255 {
+        return violation(report, b"blended alpha");
+    }
+    for c in 0..3 {
+        let old = (rgba >> (8 * c)) & 255;
+        if ((mixed >> (8 * c)) & 255) != old * a / 255 + old * (255 - a) / 255 {
+            return violation(report, b"independent product rounding");
+        }
+    }
+    return 0;
+}

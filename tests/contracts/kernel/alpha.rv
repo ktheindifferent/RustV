@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+export fn test_kernel_alpha_over(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let argb = pixel_format(work, 0, 0x16362004);
+    let abgr = pixel_format(work, 32, 0x16762004);
+    let row = SdlRows(SdlPlane(1, 1, 4), false);
+    let source = n & 0xffffffff;
+    let old = _draw(n, 0) & 0xffffffff;
+    let opacity = source >> 24;
+    let op = SdlCopy(16, 0xffffffff, 0);
+    native.put_u32(work, 64, source);
+    let pixel = native.slice(native.view(work), 64, 4);
+    if !sdl_alpha_mode(16, true) || sdl_alpha_mode(18, true) || !sdl_alpha_mode(18, false) ||
+        sdl_blit_alpha(pixel, row, argb, native.region(out, 0, 3), row, argb, b"", b"", op, false) ||
+        sdl_blit_alpha(b"abc", row, argb, out, row, argb, b"", b"", op, true) ||
+        !guard(out, 0) {
+        return violation(report, b"alpha transfer mode or size");
+    }
+    native.put_u32(out, 0, old);
+    native.put_u32(out, 4, old);
+    if !sdl_blit_alpha(pixel, row, argb, out, row, argb, b"", b"", op, false) ||
+        !sdl_blit_alpha(pixel, row, argb, native.region(out, 4, 4), row, abgr, b"", b"", op, true) ||
+        !guard(out, 8) {
+        return violation(report, b"alpha transfer extent");
+    }
+    for k in 0..2 {
+        let mixed = native.u32(native.view(out), 4 * k);
+        for c in 0..4 {
+            let lane = if k == 1 && c < 3 { 2 - c } else { c };
+            let s = if c == 3 { 255 } else { (source >> (8 * lane)) & 255 };
+            let d = (old >> (8 * c)) & 255;
+            let expected = (s * opacity + d * (255 - opacity)) / 255;
+            if ((mixed >> (8 * c)) & 255) != expected {
+                return violation(report, b"per-pixel source over or channel permutation");
+            }
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_alpha_uniform(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let rgb = pixel_format(work, 0, 0x16161804);
+    let short = pixel_format(work, 32, 0x15151002);
+    let argb = pixel_format(work, 64, 0x16362004);
+    let rgba = pixel_format(work, 96, 0x16462004);
+    let row = SdlRows(SdlPlane(1, 1, 4), false);
+    let front = native.region(work, 128, 4);
+    let pixel = native.view(front);
+    let alpha = n & 255;
+    let opacity = SdlCopy(18, 0xffffff00 | alpha, 0);
+    let half = SdlCopy(18, 0xffffff80, 0);
+    let blend = SdlCopy(16, 0xffffffff, 0);
+    native.fill_u8(out, 0, 16, 0);
+    native.put_u32(front, 0, 0x00ff0000);
+    if !sdl_blit_alpha(pixel, row, rgb, out, row, rgb, b"", b"", half, false) ||
+        native.u32(native.view(out), 0) != 0xff7f0000 ||
+        !sdl_blit_alpha(pixel, row, rgb, native.region(out, 4, 4), row, rgb, b"", b"", opacity, true) ||
+        native.u32(native.view(out), 4) != (0xff000000 | (alpha << 16)) {
+        return violation(report, b"uniform alpha halfway or 8-bit fade");
+    }
+    native.put_u16(front, 0, 0xf800);
+    let narrow = native.slice(pixel, 0, 2);
+    if !sdl_blit_alpha(narrow, row, short, native.region(out, 8, 2), row, short, b"", b"", half, false) ||
+        native.u16(native.view(out), 8) != 0x7800 ||
+        !sdl_blit_alpha(narrow, row, short, native.region(out, 10, 2), row, short, b"", b"", opacity, true) ||
+        native.u16(native.view(out), 10) != ((31 * (alpha >> 3) / 32) << 11) {
+        return violation(report, b"RGB565 alpha quantization");
+    }
+    native.put_u32(front, 0, (alpha << 24) | 0xff0000);
+    let red = if alpha >= 248 { 31 } else { 31 * (alpha >> 3) / 32 };
+    if !sdl_blit_alpha(pixel, row, argb, native.region(out, 12, 2), row, short, b"", b"", blend, false) ||
+        native.u16(native.view(out), 12) != (red << 11) {
+        return violation(report, b"ARGB to RGB565 opacity");
+    }
+    native.put_u32(front, 0, 0xff000000 | alpha);
+    if !sdl_blit_alpha(pixel, row, rgba, native.region(out, 14, 2), row, short, b"", b"", blend, false) ||
+        native.u16(native.view(out), 14) != ((alpha >> 3) << 11) || !guard(out, 16) {
+        return violation(report, b"RGBA to RGB565 or extent");
+    }
+    return 0;
+}

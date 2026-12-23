@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Slice ABI adapter. The properties, checks and pseudo-random draws live in RustV.
+#![forbid(unsafe_code)]
+use std::{env, panic, process};
+
+include!("kernel.rs");
+#[derive(Clone, Copy)]
+enum Case {
+    Bytes(fn(u64, &[u8], &mut [u8], &mut [u8], &mut [u8]) -> u64),
+    Arrays(fn(u64, &mut [u32], &mut [f32], &mut [f64], &mut [u8], &mut [u8]) -> u64),
+}
+include!("cases.rs");
+
+fn trial(case: Case, input: u64) -> Result<(), String> {
+    const GUARD: usize = 16;
+    const LENGTH: usize = 4096;
+    let size = (input % 513) as usize;
+    let mut data = [0u8; 512];
+    for (i, chunk) in data[..size].chunks_mut(8).enumerate() {
+        let word = rustv::rv_contract_draw(input, i as u64).to_le_bytes();
+        chunk.copy_from_slice(&word[..chunk.len()]);
+    }
+    let mut report = [0u8; 256];
+    let mut output = [0xa5; GUARD + LENGTH + GUARD];
+    let mut work = [0xa5; GUARD + LENGTH + GUARD];
+    let scratch = &mut work[GUARD..GUARD + LENGTH];
+    let length = match case {
+        Case::Bytes(run) => run(
+            input,
+            &data[..size],
+            &mut output[GUARD..GUARD + LENGTH],
+            scratch,
+            &mut report,
+        ),
+        Case::Arrays(run) => {
+            let mut words = [0xa5a5a5a5; 256];
+            let mut singles = [0.0; 256];
+            let mut doubles = [0.0; 256];
+            run(
+                input,
+                &mut words,
+                &mut singles,
+                &mut doubles,
+                scratch,
+                &mut report,
+            )
+        }
+    };
+    for storage in [&output, &work] {
+        if storage[..GUARD] != [0xa5; GUARD] || storage[GUARD + LENGTH..] != [0xa5; GUARD] {
+            return Err("kernel modified guard bytes".into());
+        }
+    }
+    if length > report.len() as u64 {
+        return Err("invalid failure message length".into());
+    }
+    if length > 0 {
+        return Err(String::from_utf8_lossy(&report[..length as usize]).into_owned());
+    }
+    Ok(())
+}
+
+fn main() {
+    let name = env::args().nth(1).expect("missing test name");
+    let (_, case) = CASES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .expect("unknown kernel test");
+    let seed: u64 = env::var("RUSTV_SEED").unwrap().parse().unwrap();
+    let count: u64 = env::var("RUSTV_CASES").unwrap().parse().unwrap();
+    let run = |n| {
+        eprintln!("RustV trial {n}");
+        if let Err(error) = trial(*case, n) {
+            panic!("{error}");
+        }
+    };
+    let status = panic::catch_unwind(|| {
+        if let Ok(input) = env::var("RUSTV_REPLAY") {
+            run(input.parse().unwrap());
+        } else {
+            for &n in EDGES {
+                run(n);
+            }
+            for i in 0..count {
+                run(rustv::rv_contract_draw(seed, i));
+            }
+        }
+    });
+    if status.is_err() {
+        eprintln!("FAILED  {name}");
+        process::exit(1);
+    }
+    eprintln!("ok  {name}");
+}

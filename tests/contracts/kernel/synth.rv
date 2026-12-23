@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_instrument(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if pitch(b"A4") != 440.0 || pitch(b"a5") != 880.0 || pitch(b"Bb3") != pitch(b"A#3") ||
+        pitch(b"A9") != 0.0 || pitch(b"") != 0.0 || pitch(b"c#-1") != 0.0 {
+        return violation(report, b"pitch spelling, octave or range");
+    }
+    let note = pitch(data);
+    if !math.finite(note) || note < 0.0 || note >= 9000.0 { return violation(report, b"unbounded pitch"); }
+    let count = 8 + n % 241;
+    let size = count * 8;
+    let dst = native.region(out, 0, size);
+    let kind = 1 + n % 6;
+    let frequency = math.from_int(20 + _draw(n, 0) % 8980);
+    if add_note(dst, 0, frequency, 1.0) || add_note(dst, kind, 9000.0, 1.0) ||
+        add_note(dst, kind, frequency, math.from_bits(0x7fc00000)) ||
+        add_note(native.region(out, 0, size - 1), kind, frequency, 1.0) || !guard(out, 0) {
+        return violation(report, b"bad instrument, gain, frequency or stereo size");
+    }
+    native.fill_u8(dst, 0, size, 0);
+    if !add_note(dst, kind, frequency, 0.5) || !guard(out, size) {
+        return violation(report, b"note output extent");
+    }
+    let audio = native.view(dst);
+    let mut peak = 0.0;
+    for i in 0..count {
+        let x = native.f32(audio, 8 * i);
+        if !math.finite(x) || x != native.f32(audio, 8 * i + 4) || math.abs(x) > 1.0 ||
+            ((i == 0 || i == count - 1) && x != 0.0) {
+            return violation(report, b"note channels, envelope or sample bound");
+        }
+        peak = math.max(peak, math.abs(x));
+    }
+    let levels = clip_levels(audio);
+    if levels.peak != peak || !math.finite(levels.rms) || levels.rms < 0.0 || levels.rms > peak ||
+        clip_levels(b"bad").peak != 0.0 || !clip_waveform(native.region(work, 0, 4), audio) ||
+        native.f32(native.view(work), 0) != peak || !guard(work, 4) {
+        return violation(report, b"clip peak, RMS or thumbnail");
+    }
+    return 0;
+}
+
+export fn test_kernel_voice(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = 1 + n % 60;
+    let frames = native.region(out, 0, size * 8);
+    native.put_f32(work, 0, 1.0);
+    native.put_f32(work, 4, -1.0);
+    native.put_f32(work, 8, 0.0);
+    native.put_f32(work, 12, 0.5);
+    let samples = native.slice(native.view(work), 0, 16);
+    let levels = clip_levels(samples);
+    if levels.peak != 1.0 || levels.rms != 0.75 ||
+        mix_voice(frames, samples, 7999, 0.0f64, 1.0, 0.0, 1.0, false) != -1.0f64 ||
+        mix_voice(frames, samples, 44100, 4294967296.0f64, 1.0, 0.0, 1.0, true) != -1.0f64 ||
+        mix_voice(frames, samples, 44100, 2.0f64, 1.0, 0.0, 1.0, false) != -1.0f64 ||
+        !guard(out, 0) {
+        return violation(report, b"voice cursor, rate or exact clip RMS");
+    }
+    native.fill_u8(frames, 0, size * 8, 0);
+    let pos = mix_voice(frames, samples, 44100, 0.5f64, 0.5, -1.0, 1.0, true);
+    if pos != (if size % 2 == 0 { 2.5f64 } else { 1.5f64 }) || !guard(out, size * 8) {
+        return violation(report, b"loop cursor or write extent");
+    }
+    for i in 0..size {
+        if native.f32(native.view(frames), 8 * i) != 0.25 || native.f32(native.view(frames), 8 * i + 4) != 0.0 {
+            return violation(report, b"interpolation at loop boundary or left pan");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_burst(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let count = n % 193 + 2;
+    let size = count * 8;
+    let a = native.region(out, 0, size);
+    let b = native.region(work, 0, size);
+    let noise = n & 1 != 0;
+    if mix_burst(a, false, n, 19.0, 1.0, 1.0) ||
+        mix_burst(a, true, n, 20.0, 1.0, -1.0) ||
+        mix_burst(native.region(out, 0, size + 1), noise, n, 220.0, 1.0, 1.0) || !guard(out, 0) {
+        return violation(report, b"burst validation");
+    }
+    native.fill_u8(a, 0, size, 0);
+    native.fill_u8(b, 0, size, 0);
+    if !mix_burst(a, noise, n, 220.0, 0.5, 0.25) || !mix_burst(b, noise, n, 220.0, 0.5, 0.25) ||
+        !native.equal(native.view(a), native.view(b)) || !guard(out, size) || !guard(work, size) {
+        return violation(report, b"burst replay or output limit");
+    }
+    for i in 0..count {
+        let sample = native.f32(native.view(a), i * 8);
+        let bound = (1.0 - math.from_int(i) / math.from_int(count)) * 0.125;
+        if !math.finite(sample) || math.abs(sample) > bound ||
+            sample != native.f32(native.view(a), i * 8 + 4) {
+            return violation(report, b"burst channel or decay bound");
+        }
+    }
+    return 0;
+}

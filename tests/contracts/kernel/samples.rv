@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_sample_widths(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let width = if (n & 1) == 0 { 2 } else { 4 };
+    let size = native.length(data) / width * width;
+    let src = native.slice(data, 0, size);
+    let dst = native.region(out, 0, size);
+    if sdl_swap_audio(dst, src, ~0) || sdl_swap_audio(out, src, width) ||
+        sdl_convert_samples(dst, src, 0, 8, 0) || sdl_convert_samples(dst, src, 8, 8, 3) ||
+        !guard(out, 0) || !sdl_swap_audio(dst, src, width) || !guard(out, size) {
+        return violation(report, b"sample widths and lengths");
+    }
+    for i in 0..size {
+        if native.u8(native.view(dst), i) != native.u8(src, i ^ (width - 1)) {
+            return violation(report, b"byte order within each sample");
+        }
+    }
+    let length = native.length(data);
+    let floats = native.region(work, 0, length * 4);
+    let pcm = native.region(out, 0, length);
+    let real = if native.little_endian() { 0x8120 } else { 0x9120 };
+    let mode = n % 3;
+    if !sdl_convert_samples(floats, data, 8, real, mode) || !guard(work, 4 * length) ||
+        !sdl_convert_samples(pcm, native.view(floats), real, 8, mode) ||
+        !native.equal(native.view(pcm), data) || !guard(out, length) {
+        return violation(report, b"unsigned PCM normalization and round trip");
+    }
+    for i in 0..length {
+        let expected = (math.from_int(native.u8(data, i)) - 128.0) / 128.0;
+        if native.f32(native.view(floats), i * 4) != expected {
+            return violation(report, b"PCM scale");
+        }
+    }
+    let words = native.region(out, 0, length * 2);
+    if !sdl_convert_samples(words, native.view(floats), real, 0x9010, mode) ||
+        !sdl_convert_samples(floats, native.view(words), 0x9010, 0x9020, mode) {
+        return violation(report, b"wide PCM conversion");
+    }
+    for i in 0..length {
+        let raw = native.u8(data, i) ^ 128;
+        if native.u8(native.view(words), i * 2) != raw || native.u8(native.view(words), i * 2 + 1) != 0 ||
+            sdl_io_integer(native.slice(native.view(floats), i * 4, 4), true) != raw << 24 {
+            return violation(report, b"16 and 32-bit big endian expansion");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_audio_channels(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let layout = SdlChannels(8, 2);
+    let mapping = native.region(work, 0, 8);
+    if !native.put_u32(mapping, 0, 0) || !native.put_u32(mapping, 4, 1) ||
+        !sdl_default_channels(native.view(mapping), 2) || sdl_channel_map(native.view(mapping), 2) != 0x21 ||
+        sdl_channel_map(native.view(mapping), n % 2) != 0xffffffff || sdl_channel_map(b"", 9) != 0xffffffff ||
+        !native.put_u32(mapping, 0, 1) || !native.put_u32(mapping, 4, ~0) ||
+        sdl_default_channels(native.view(mapping), 2) || sdl_channel_map(native.view(mapping), 2) != 0x92 {
+        return violation(report, b"channel order, silence and map size");
+    }
+    let size = native.length(data) / 2 * 2;
+    let src = native.slice(data, 0, size);
+    let dst = native.region(out, 0, size);
+    let scratch = native.region(work, 8, 0);
+    let success = sdl_convert_audio(dst, src, scratch, layout, layout, native.view(mapping), b"", 1.0, 0, false);
+    if success != (size != 0) || !guard(out, size) ||
+        sdl_convert_audio(dst, src, scratch, layout, layout, b"", b"", 0.5, 0, false) ||
+        sdl_convert_audio(dst, src, work, layout, layout, b"!", b"", 1.0, 0, false) {
+        return violation(report, b"channel conversion preconditions");
+    }
+    for i in 0..size / 2 {
+        if native.u8(native.view(dst), 2 * i) != native.u8(src, 2 * i + 1) ||
+            native.u8(native.view(dst), 2 * i + 1) != 128 {
+            return violation(report, b"lane substitution");
+        }
+    }
+    let frames = native.length(data);
+    let stereo = native.region(out, 0, 2 * frames);
+    let mixed = sdl_convert_audio(stereo, data, work, SdlChannels(8, 1), layout, b"", b"", 1.0, 0, false);
+    if mixed != (frames != 0) || !guard(out, 2 * frames) {
+        return violation(report, b"mono to stereo expansion");
+    }
+    for i in 0..frames {
+        let v = native.u8(data, i);
+        if native.u8(native.view(stereo), 2 * i) != v || native.u8(native.view(stereo), 2 * i + 1) != v {
+            return violation(report, b"duplicated mono samples");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_mixing(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = native.length(data);
+    let samples = native.region(out, 0, size);
+    if sdl_mix_audio(out, data, 8, 1.0) || sdl_mix_audio(samples, data, ~0, 1.0) ||
+        !guard(out, 0) || !sdl_mix_audio(samples, data, 8, 1.0) || !guard(out, size) {
+        return violation(report, b"mixer size and unsupported format");
+    }
+    for i in 0..size {
+        let sum = 37 + native.u8(data, i);
+        if native.u8(native.view(samples), i) != (if sum > 255 { 255 } else { sum }) {
+            return violation(report, b"unsigned mixer saturation");
+        }
+    }
+    let stereo = native.region(work, 0, 4);
+    if !native.copy(stereo, 0, hex"ff7f0080", 0, 4) ||
+        !sdl_mix_audio(stereo, hex"0100ffff", 0x8010, 1.0) ||
+        !native.equal(native.view(stereo), hex"ff7f0080") ||
+        !native.copy(stereo, 0, hex"7ffffffe", 0, 4) ||
+        !sdl_mix_audio(stereo, hex"00000003", 0x9020, 1.0) ||
+        !native.equal(native.view(stereo), hex"7fffffff") ||
+        !sdl_mix_audio(stereo, hex"80ff0001", 0x8008, 1.0) ||
+        !native.equal(native.view(stereo), hex"fffeff00") ||
+        !native.copy(stereo, 0, hex"0000403f", 0, 4) ||
+        !sdl_mix_audio(stereo, hex"0000003f", 0x8120, 1.0) ||
+        !native.equal(native.view(stereo), hex"0000803f") || !guard(work, 4) {
+        return violation(report, b"signed and floating mixer saturation");
+    }
+    return 0;
+}

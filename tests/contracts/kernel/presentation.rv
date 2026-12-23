@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_viewports(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let one = SdlPoint2(1.0, 1.0);
+    let display = sdl_presentation(2, 320.0, 180.0, 640.0, 480.0, one);
+    let box = display.bounds;
+    let reduced = sdl_presentation(4, 320.0, 180.0, 100.0, 60.0, one);
+    if box.x != 0.0 || box.y != 60.0 || box.w != 640.0 || box.h != 360.0 ||
+        display.scale.x != 2.0 || display.ratio.y != 2.0 || reduced.bounds.x != -110.0 ||
+        reduced.bounds.y != -60.0 || sdl_presentation(2, 0.0, 100.0, 8.0, 8.0, one).ratio.x != 0.0 {
+        return violation(report, b"letterbox, integer reduction or empty width");
+    }
+    let x = math.from_int(n & 4095) - 2048.0;
+    let y = math.from_int((n >> 12) & 4095) - 2048.0;
+    let view = SdlWindowMap(SdlFRect(0.0, 0.0, 320.0, 180.0), box,
+        SdlPoint2(2.0, 1.0), SdlPoint2(0.5, 2.0), SdlPoint2(3.0, -1.0), true);
+    let window = sdl_to_window(view, x, y);
+    let local = sdl_from_window(view, window.x, window.y, false);
+    let delta = sdl_from_window(view, x, y, true);
+    let bounds = sdl_pixel_rect(SdlFRect(-0.75, 1.25, 3.25, -1.0), display.scale, one, SdlPoint2(50.0, 80.0), true);
+    if window.x != (x + 3.0) * 0.5 || window.y != 60.0 + 4.0 * (y - 1.0) ||
+        local.x != x || local.y != y || delta.x != x * 2.0 || delta.y != y / 4.0 ||
+        bounds.x != -1.0 || bounds.y != 3.0 || bounds.w != 7.0 || bounds.h != 80.0 {
+        return violation(report, b"window inverse, translation-free delta or viewport rounding");
+    }
+    return 0;
+}
+
+export fn test_kernel_rotation(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let center = SdlPoint2(1.5, 1.0);
+    let turn = sdl_rotation(3, 2, 90.0f64, center);
+    let source = b"abcdef";
+    let from = SdlPlane(3, 2, 3);
+    let to = SdlPlane(2, 3, 2);
+    if sdl_quadrant(-90.0f64) != 3i64 || sdl_quadrant(0.1f64) != -1i64 ||
+        sdl_quadrant(720.0f64) != 0i64 || turn.quarter != 1i64 ||
+        turn.bounds.w != 2i64 || turn.bounds.h != 3i64 ||
+        sdl_rotation(~0, 1, 0.0f64, center).bounds.w != 0i64 ||
+        sdl_rotate(source, from, native.region(out, 0, 5), to, 1, turn, center, false, false, false) ||
+        sdl_rotate(source, from, out, from, 1, turn, center, false, false, false) || !guard(out, 0) ||
+        !sdl_rotate(source, from, out, to, 1, turn, center, false, false, false) ||
+        !native.equal(native.slice(native.view(out), 0, 6), b"daebfc") || !guard(out, 6) {
+        return violation(report, b"clockwise quarter-turn or destination shape");
+    }
+    // Interpolation of a constant image can only preserve a pixel or skip it.
+    let middle = SdlPoint2(4.0, 4.0);
+    let angle = math.real(n % 89 + 1);
+    let spin = sdl_rotation(8, 8, angle, middle);
+    let w = math.i64_bits(spin.bounds.w);
+    let h = math.i64_bits(spin.bounds.h);
+    if w < 7 || h < 7 || w > 12 || h > 12 { return violation(report, b"rotated bounds"); }
+    let color = n & 0xffffff;
+    native.fill_u32(work, 0, 64, color);
+    let dst = native.region(out, 6, 4 * w * h);
+    if !sdl_rotate(native.slice(native.view(work), 0, 256), SdlPlane(8, 8, 32),
+        dst, SdlPlane(w, h, w * 4), 4, spin, middle, n % 2 == 0, n % 3 == 0, true) ||
+        !guard(out, 6 + 4 * w * h) {
+        return violation(report, b"rotated workspace extent");
+    }
+    let mut painted = 0;
+    for i in 0..w * h {
+        let pixel = native.u32(native.view(dst), 4 * i);
+        if pixel == color { painted += 1; }
+        else if pixel != 0xa5a5a5a5 { return violation(report, b"constant color interpolation"); }
+    }
+    if painted < 32 || painted > 64 { return violation(report, b"rotated coverage"); }
+    return 0;
+}

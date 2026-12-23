@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_typed_regions(int n, native.U32Buffer words, native.F32Buffer singles,
+    native.F64Buffer doubles, native.Buffer work, native.Buffer report) -> int {
+    let at = n % 254 + 1;
+    let w = native.u32_view(words);
+    let s = native.f32_view(singles);
+    let d = native.f64_view(doubles);
+    let word = n & 0xffffffff;
+    let value = math.from_int(n & 65535) / 256.0;
+    let real = math.real(n & 0xffffffff);
+    if native.u32_length(w) != 256 || native.f32_length(s) != 256 || native.f64_length(d) != 256 ||
+        native.u32_length(native.u32_slice(w, at, ~0)) != 0 ||
+        native.f32_length(native.f32_slice(s, ~0, 1)) != 0 ||
+        native.f64_length(native.f64_slice(d, 255, 2)) != 0 ||
+        native.u32_set(words, at, 0x100000000) || native.u32_get(w, at) != 0xa5a5a5a5 ||
+        native.u32_set(words, 256, 0) || native.f32_set(singles, ~0, value) || native.f64_set(doubles, 256, real) ||
+        native.u32_get(w, 256) != 0 || native.f32_get(s, 256) != 0.0 || native.f64_get(d, ~0) != 0.0f64 {
+        return violation(report, b"typed storage length, narrowing or stale index");
+    }
+    let integers = native.u32_region(words, at, 1);
+    let x = native.f32_region(singles, at, 1);
+    let y = native.f64_region(doubles, at, 1);
+    if !native.u32_set(integers, 0, word) || !native.f32_set(x, 0, value) || !native.f64_set(y, 0, real) ||
+        native.u32_set(integers, 1, 1) || native.f32_set(x, 1, 1.0) || native.f64_set(y, 1, 1.0f64) ||
+        native.u32_get(w, at) != word || native.f32_get(s, at) != value || native.f64_get(d, at) != real ||
+        native.u32_get(w, at + 1) != 0xa5a5a5a5 || native.u32_get(w, at - 1) != 0xa5a5a5a5 ||
+        native.f32_get(s, at + 1) != 0.0 || native.f64_get(d, at + 1) != 0.0f64 {
+        return violation(report, b"typed region changed adjacent elements or lost precision");
+    }
+    return 0;
+}
+
+export fn test_kernel_typed_lighting(int n, native.U32Buffer words, native.F32Buffer singles,
+    native.F64Buffer doubles, native.Buffer work, native.Buffer report) -> int {
+    let pixels = native.u32_region(words, 0, 64);
+    let row = native.u32_region(words, 128, 24);
+    let raw = native.u32_view(words);
+    let center = n % 64;
+    let alpha = (n & 255) << 24;
+    let color = _draw(n, 1) & 0xffffff;
+    for i in 0..64 { native.u32_set(pixels, i, alpha); }
+    native.put_f32(work, 0, math.from_int(center % 8));
+    native.put_f32(work, 4, math.from_int(center / 8));
+    native.put_f32(work, 8, 0.5);
+    native.put_u32(work, 12, color);
+    native.put_f32(work, 16, math.from_bits(0x7fc00000));
+    let lamps = native.slice(native.view(work), 0, 20);
+    if illuminate(pixels, 8, 8, 8, 8, lamps, row, 0, true) != 0 ||
+        illuminate(pixels, ~0, 8, 8, 8, b"", row, 0, true) != 0 ||
+        illuminate(pixels, 8, 8, 8, 8, b"", native.u32_region(words, 128, 23), 0, true) != 0 ||
+        native.u32_get(raw, center) != alpha || native.u32_get(raw, 128) != 0xa5a5a5a5 {
+        return violation(report, b"invalid lamp, frame size or short energy row");
+    }
+    native.put_f32(work, 16, 1.0);
+    let done = illuminate(pixels, 8, 8, 8, 8, lamps, row, 0, true);
+    if done < 65 || done > 66 || native.u32_get(raw, 64) != 0xa5a5a5a5 ||
+        native.u32_get(raw, 127) != 0xa5a5a5a5 || native.u32_get(raw, 152) != 0xa5a5a5a5 {
+        return violation(report, b"light work count or row overrun");
+    }
+    for i in 0..64 {
+        if native.u32_get(raw, i) != (if i == center { alpha | color } else { alpha }) {
+            return violation(report, b"subpixel radius changed a neighbor or alpha");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_typed_grading(int n, native.U32Buffer words, native.F32Buffer singles,
+    native.F64Buffer doubles, native.Buffer work, native.Buffer report) -> int {
+    let width = 1 + n % 16;
+    let count = width * 4;
+    let pixels = native.u32_region(words, 0, count);
+    let view = native.u32_view(words);
+    let color = _draw(n, 0) & 0xffffffff;
+    for i in 0..count { native.u32_set(pixels, i, color); }
+    if grade(pixels, width, 4, 4, 2.1, 0.0, 0.0) ||
+        grade(pixels, width, 4, 4, 1.0, math.from_bits(0x7f800000), 0.0) ||
+        grade(pixels, width, 5, 4, 1.0, 0.0, 0.0) ||
+        !grade(pixels, width, 4, 4, 1.0, 0.0, 0.0) || native.u32_get(view, 0) != color ||
+        !grade(pixels, width, 4, 4, 0.0, 0.0, 1.0) || native.u32_get(view, count) != 0xa5a5a5a5 {
+        return violation(report, b"grade limits or identity");
+    }
+    let gray = (54 * ((color >> 16) & 255) + 183 * ((color >> 8) & 255) + 19 * (color & 255) + 128) / 256;
+    for i in 0..count {
+        let want = (color & 0xff000000) | (if i / width % 2 == 0 { gray * 0x010101 } else { 0 });
+        if native.u32_get(view, i) != want { return violation(report, b"luma rounding, scanline or alpha"); }
+    }
+    return 0;
+}

@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_pointer_motion(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let zero = SdlPoint2(0.0, 0.0);
+    let cursor = SdlPoint2(8.0, 4.0);
+    let area = SdlRect(0i64, 0i64, 16i64, 8i64);
+    let size = SdlPoint2(16.0, 8.0);
+    let x = math.from_int(n & 255) / 4.0 - 32.0;
+    let y = math.from_int((n >> 8) & 255) / 4.0 - 32.0;
+    let input = SdlPoint2(x, y);
+    let inside = x >= 0.0 && x < 16.0 && y >= 0.0 && y < 8.0;
+    if sdl_pointer_inside(input, size, false) != inside || !sdl_pointer_inside(input, size, true) {
+        return violation(report, b"capture and outer edges");
+    }
+    let rest = SdlPoint2(-0.5, 0.75);
+    let wheel = sdl_wheel(rest, input, true);
+    if wheel.amount.x != wheel.steps.x || wheel.amount.y != wheel.steps.y ||
+        wheel.steps.x + wheel.residual.x != x - 0.5 || wheel.steps.y + wheel.residual.y != y + 0.75 ||
+        wheel.residual.x <= -1.0 || wheel.residual.x >= 1.0 ||
+        wheel.residual.y <= -1.0 || wheel.residual.y >= 1.0 ||
+        sdl_wheel(rest, input, false).amount.y != y {
+        return violation(report, b"wheel steps and residual");
+    }
+    let state = SdlPointerState(cursor, cursor, zero, rest, 0.0f64, 0.0f64, true);
+    let motion = sdl_pointer_motion(state, input, 1.0, true, true, false, true, area);
+    let point = motion.state.position;
+    if !sdl_pointer_inside(point, size, false) ||
+        motion.delta.x != wheel.steps.x || motion.delta.y != wheel.steps.y ||
+        motion.state.accumulated.x != motion.delta.x || motion.state.travel_y != math.widen(motion.delta.y) ||
+        motion.send != (motion.delta.x != 0.0 || motion.delta.y != 0.0) ||
+        sdl_pointer_motion(state, cursor, 1.0, false, false, false, true, area).send {
+        return violation(report, b"motion scaling and clipping");
+    }
+    let count = n & 255;
+    let clicks = sdl_pointer_clicks(199, 100, 100, count, 2.0f64, -2.0f64, 2i64);
+    if clicks != (if count < 255 { count + 1 } else { 255 }) ||
+        sdl_pointer_clicks(200, 100, 100, count, 0.0f64, 0.0f64, 2i64) != 1 ||
+        sdl_pointer_clicks(110, 100, 100, n, -2.5f64, 0.0f64, 2i64) != 1 {
+        return violation(report, b"click distance, delay and saturation");
+    }
+    return 0;
+}
+
+export fn test_kernel_touch(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let owner = SdlContact(0, 0, false);
+    let input = SdlContact(n, n ^ 15, true);
+    let other = SdlContact(n, n ^ 14, true);
+    let active = sdl_touch_owner(owner, input, true);
+    let unchanged = sdl_touch_owner(active, other, false);
+    let policy = SdlTouchPolicy(false, false, true, true, true, true);
+    let x = math.from_int(n & 255) / 64.0 - 1.0;
+    let y = math.from_int((n >> 8) & 255) / 64.0 - 1.0;
+    let pt = SdlPoint2(x, y);
+    let first = sdl_touch_pointer(owner, input, policy, pt, 16i64, 8i64, true, false);
+    let last = sdl_touch_pointer(active, input, policy, pt, 16i64, 8i64, false, false);
+    if !unchanged.active || unchanged.finger != input.finger || sdl_touch_owner(active, input, false).active ||
+        !first.press || !first.move_pointer || first.release || !first.accept || !first.track ||
+        first.position.x < 0.0 || first.position.x > 15.0 || first.position.y < 0.0 || first.position.y > 7.0 ||
+        !last.release || last.press || last.move_pointer ||
+        sdl_touch_pointer(active, other, policy, pt, 16i64, 8i64, false, false).release {
+        return violation(report, b"finger ownership and pixel boundaries");
+    }
+    let zero = SdlTouchSample(SdlPoint2(0.0, 0.0), 0.0);
+    let current = SdlTouchSample(pt, 0.5);
+    let start = sdl_touch_change(zero, current, true, true, false);
+    let move = sdl_touch_change(zero, current, true, false, true);
+    let stop = sdl_touch_change(current, zero, true, false, false);
+    if !start.send || !start.begin || !start.cancel || !move.send || move.delta.x != x ||
+        move.delta.y != y || !stop.send || stop.sample.position.x != x || stop.sample.pressure != 0.0 ||
+        sdl_touch_change(current, current, true, false, true).send {
+        return violation(report, b"finger lifecycle");
+    }
+    return 0;
+}
+
+export fn test_kernel_pen(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let id = 1 + n % 65535;
+    let index = n % 9;
+    let position = SdlPoint2(math.from_int(n & 31), math.from_int((n >> 5) & 15));
+    let size = SdlPoint2(32.0, 16.0);
+    let press = SdlPenCommand(0, 0, position, 0.5, true, true, true);
+    let axis = SdlPenCommand(1, index, position, 0.5, false, false, false);
+    let button = SdlPenCommand(3, index, position, 0.0, true, false, false);
+    let change = sdl_pen_change(0, position, 0.0, false, press);
+    let pressure = sdl_pen_change(0, position, 0.0, false, axis);
+    let action = sdl_pen_change(0, position, 0.0, false, button);
+    if sdl_pen_capability(index) != (if index > 5 { 0 } else { 1 << index }) ||
+        sdl_pen_capability(~0) != 0 || change.flags != 0x40000001 || !change.send ||
+        pressure.send != (index < 7) || pressure.value != (if index < 7 { 0.5 } else { 0.0 }) ||
+        action.send != (index >= 1 && index <= 5) || action.enter != action.send {
+        return violation(report, b"axis and button limits");
+    }
+    let owner = sdl_pen_owner(0, id, true);
+    let route = sdl_pen_route(0, id, press, position, size, true, true);
+    let foreign = sdl_pen_route(owner, id + 1, press, position, size, true, true);
+    if owner != id || sdl_pen_owner(owner, id + 1, false) != id || sdl_pen_owner(owner, id, false) != 0 ||
+        !route.touch || !route.move_pointer || route.mouse_button != 1 ||
+        route.normalized.x * size.x != position.x || route.normalized.y * size.y != position.y ||
+        foreign.touch || foreign.move_pointer || foreign.mouse_button != 0 {
+        return violation(report, b"pen release and normalized coordinates");
+    }
+    return 0;
+}

@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_sampling_rates(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let from = 8000 + n % 184001;
+    let to = 8000 + _draw(n, 0) % 184001;
+    let rate = sdl_resample_rate(from, to);
+    let scale = 4294967296i64;
+    let frames = math.i64_from_bits(n % 4096);
+    let output = sdl_resample_output(frames, rate, 0i64);
+    let input = sdl_resample_input(output.frames, rate, 0i64);
+    let expected = ((from << 32) + to - 1) / to;
+    if rate != math.i64_from_bits(expected) || output.frames < 0i64 || output.offset < 0i64 ||
+        output.offset >= rate || output.frames * rate != frames * scale + output.offset ||
+        input > frames || (frames > 0i64 && input <= 0i64) ||
+        sdl_resample_input(output.frames + 1i64, rate, 0i64) <= frames ||
+        sdl_resample_rate(0, to) != 0i64 || sdl_resample_rate(from, ~0) != 0i64 ||
+        sdl_resample_input(9223372036854775807i64, rate, 0i64) != 2147483647i64 ||
+        sdl_resample_output(-1i64, rate, 0i64).frames != 0i64 ||
+        sdl_resample_output(frames, 0i64, -1i64).offset != -1i64 {
+        return violation(report, b"fixed-point frame budget");
+    }
+    return 0;
+}
+
+export fn test_kernel_resampling(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let wing = 5 + n % 2;
+    let channels = 1 + (n >> 1) % 8;
+    let frames = 1 + (n >> 8) % 32;
+    let width = 4 * channels;
+    let stride = frames * width;
+    let bytes = (frames + wing * 2) * width;
+    let taps = native.region(work, 0, wing * 256);
+    let input = native.region(work, wing * 256, bytes);
+    let real = math.from_int((n >> 16) % 257) / 256.0;
+    for i in 0..bytes / 4 {
+        if !native.put_f32(input, 4 * i, real) { return violation(report, b"resampling fixture"); }
+    }
+    if sdl_resample_filter(taps, 7) || sdl_resample_filter(native.region(work, 0, wing * 256 - 1), wing) ||
+        !sdl_resample_filter(taps, wing) || !guard(work, wing * 256 + bytes) {
+        return violation(report, b"filter size and wing");
+    }
+    let table = native.view(taps);
+    let src = native.view(input);
+    let dst = native.region(out, 0, stride);
+    let rate = 4294967296i64;
+    let mode = n % 3;
+    if sdl_resample(dst, src, table, 0, rate, 0i64, mode).frames != -1i64 ||
+        sdl_resample(dst, src, table, channels, rate, rate, mode).frames != -1i64 ||
+        sdl_resample(dst, src, table, channels, rate, -4294967297i64, mode).frames != -1i64 ||
+        sdl_resample(dst, src, b"", channels, rate, 0i64, mode).frames != -1i64 ||
+        sdl_resample(native.region(out, 0, stride + width), src, table, channels, rate, 0i64, mode).frames != -1i64 ||
+        !guard(out, 0) {
+        return violation(report, b"resampling request outside input");
+    }
+    let result = sdl_resample(dst, src, table, channels, rate, 0i64, mode);
+    if result.frames != math.i64_from_bits(frames) || result.offset != 0i64 || !guard(out, stride) {
+        return violation(report, b"resampling phase or destination");
+    }
+    for i in 0..stride / 4 {
+        let value = native.f32(native.view(dst), 4 * i);
+        if !(value >= real - 0.0001 && value <= real + 0.0001) {
+            return violation(report, b"constant signal at unit rate");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_audio_batches(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = native.length(data) % 113;
+    let src = native.slice(data, 0, size);
+    let from = SdlAudioSpec(8, 1, 22050);
+    let to = SdlAudioSpec(8, 1, 44100);
+    let plan = sdl_audio_plan(size, from, to);
+    let first = sdl_audio_batch(size, from, to, 0, false);
+    if !plan.valid || plan.frames != 2 * size || plan.size != plan.frames || plan.work > 4096 ||
+        !first.output.valid || first.keep > size || first.output.frames > plan.frames ||
+        sdl_audio_plan(~0, from, to).valid || sdl_audio_plan(size, SdlAudioSpec(8, 9, 8000), to).valid ||
+        sdl_audio_batch(size, from, from, 1, true).output.valid ||
+        sdl_audio_batch(size, from, to, ~0, false).output.valid {
+        return violation(report, b"batch validation and frame count");
+    }
+    let second = sdl_audio_batch(first.keep, from, to, first.next, true);
+    if !second.output.valid || first.output.size + second.output.size != plan.size ||
+        second.keep != 0 || second.next != 0 {
+        return violation(report, b"partial batch and flush");
+    }
+    let dst = native.region(out, 0, plan.size);
+    if sdl_push_audio(dst, src, work, from, to, 0, true, b"!") ||
+        (plan.work > 0 && sdl_convert_clip(dst, src, native.region(work, 0, plan.work - 1), from, to)) ||
+        sdl_convert_clip(out, src, work, from, to) || !guard(out, 0) || !guard(work, 0) ||
+        !sdl_convert_clip(dst, src, work, from, to) || !guard(out, plan.size) || !guard(work, plan.work) {
+        return violation(report, b"clip plan does not match work and output buffers");
+    }
+    let head = native.region(out, plan.size, first.output.size);
+    let tail = native.region(out, plan.size + first.output.size, second.output.size);
+    if !sdl_push_audio(head, src, work, from, to, 0, false, b"") ||
+        !sdl_push_audio(tail, native.slice(src, size - first.keep, first.keep), work, from, to, first.next, true, b"") ||
+        !native.equal(native.view(dst), native.slice(native.view(out), plan.size, plan.size)) ||
+        !guard(out, 2 * plan.size) {
+        return violation(report, b"streamed audio differs from whole-clip conversion");
+    }
+    return 0;
+}

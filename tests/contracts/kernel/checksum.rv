@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_checksums(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if sdl_crc32(0, b"123456789") != 0xcbf43926 || sdl_crc16(0, b"123456789") != 0xbb3d {
+        return violation(report, b"CRC check vector");
+    }
+    let size = native.length(data);
+    let split = _draw(n, 70) % (size + 1);
+    let first = native.slice(data, 0, split);
+    let last = native.slice(data, split, size - split);
+    let small = sdl_crc16(n, data);
+    let large = sdl_crc32(n, data);
+    if small > 65535 || large > 0xffffffff ||
+        sdl_crc16(sdl_crc16(n & 65535, first), last) != small ||
+        sdl_crc32(sdl_crc32(n & 0xffffffff, first), last) != large ||
+        sdl_crc16(n, b"") != (n & 65535) || sdl_crc32(n, b"") != (n & 0xffffffff) {
+        return violation(report, b"seed or chunk boundary");
+    }
+    if sdl_murmur3(b"", 0) != 0 || sdl_murmur3(b"foo", 0) != 0xf6a5c420 ||
+        sdl_murmur3(b"hello", 0) != 0x248bfa47 || sdl_murmur3(b"abc", 42) != 0x4e4f1e68 {
+        return violation(report, b"Murmur3 check vector");
+    }
+    let offset = 1 + n % 7;
+    if !native.copy(out, offset, data, 0, size) { return violation(report, b"copy to unaligned address"); }
+    let unaligned = native.slice(native.view(out), offset, size);
+    let digest = sdl_murmur3(data, n);
+    if digest > 0xffffffff || digest != sdl_murmur3(unaligned, n & 0xffffffff) ||
+        native.u8(native.view(out), offset - 1) != 0xa5 || !guard(out, offset + size) {
+        return violation(report, b"unaligned tail or seed mask");
+    }
+    return 0;
+}
+
+export fn test_kernel_random(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let draw = sdl_rand_bits(n);
+    let low = (n & 0xffffffff) * 0xff1cd035 + 5;
+    let high = (((n >> 32) * 0xff1cd035) + (low >> 32)) & 0xffffffff;
+    if draw.word != high || draw.state != ((high << 32) | (low & 0xffffffff)) {
+        return violation(report, b"state carry");
+    }
+    let limit = n & 0x7fffffff;
+    let bounded = sdl_rand(n, math.i64_from_bits(limit));
+    let negative = sdl_rand(n, -1i64);
+    let zero = sdl_rand(n, 0i64);
+    let large = sdl_rand(n, 2147483648i64);
+    let unit = sdl_randf(n);
+    if negative.state != n || negative.word != 0 || large.state != n || large.word != 0 ||
+        zero.state != draw.state || zero.word != 0 || bounded.state != draw.state ||
+        bounded.word != (high * limit) >> 32 || (limit > 0 && bounded.word >= limit) ||
+        unit.state != draw.state || unit.value < 0.0 || unit.value >= 1.0 ||
+        unit.value * 16777216.0 != math.from_int(high >> 8) {
+        return violation(report, b"bounded draws");
+    }
+    return 0;
+}

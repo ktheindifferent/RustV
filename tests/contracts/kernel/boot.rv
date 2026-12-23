@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+// Two padded firmware descriptors. Page zero, display and system
+// tables are inside conventional memory. The executable lies outside it.
+fn boot_fixture(native.Buffer dst, int tag) {
+    native.fill_u8(dst, 0, 264, 0);
+    native.copy(dst, 0, b"RUSTVOS1", 0, 8);
+    native.put_u32(dst, 8, 1);
+    native.put_u32(dst, 12, 160);
+    native.put_u64(dst, 16, 20 * 4096);
+    native.put_u64(dst, 24, 16);
+    native.put_u32(dst, 32, 2);
+    native.put_u32(dst, 36, 2);
+    native.put_u32(dst, 40, 2);
+    native.put_u32(dst, 44, 1);
+    native.put_u64(dst, 48, 168);
+    native.put_u64(dst, 56, 96);
+    native.put_u64(dst, 64, 48);
+    native.put_u32(dst, 72, 1);
+    native.put_u64(dst, 88, 0x200000);
+    native.put_u64(dst, 96, 18 * 4096);
+    native.put_u64(dst, 104, 0x201000);
+    native.put_u64(dst, 112, 4096);
+    native.put_u64(dst, 120, 21 * 4096 + 7);
+    native.put_u64(dst, 128, 65536);
+    native.put_u64(dst, 136, 160);
+    native.put_u64(dst, 144, 8);
+    native.put_u64(dst, 152, 22 * 4096 + 5);
+    native.put_u64(dst, 160, tag);
+    native.put_u32(dst, 168, 7);
+    native.put_u64(dst, 192, 24);
+    native.put_u32(dst, 216, 7);
+    native.put_u64(dst, 224, 24 * 4096);
+    native.put_u64(dst, 240, 4);
+    native.put_u64(dst, 248, 1 << 63);
+}
+
+export fn test_kernel_boot_record(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let buf = native.region(work, 0, 264);
+    let record = native.view(buf);
+    let tag = _draw(n, 0);
+    boot_fixture(buf, tag);
+    if !native.little_endian() {
+        if native.boot_info(record) != none() { return violation(report, b"unsupported boot byte order"); }
+        return 0;
+    }
+    let some(info) = native.boot_info(record) else { return violation(report, b"valid boot record"); };
+    let some(screen) = native.boot_surface(record) else { return violation(report, b"boot display"); };
+    let some(region) = native.boot_region(record, 0) else { return violation(report, b"boot descriptor"); };
+    if info.image_base != 0x200000 || info.workspace != 0x201000 || info.workspace_size != 4096 ||
+        info.stack_size != 65536 || info.region_count != 2 || info.descriptor_size != 48 ||
+        screen.size != 16 || screen.width != 2 || screen.pitch != 2 || screen.format != 1 ||
+        region.kind != 7 || region.physical != 0 || region.pages != 24 ||
+        native.boot_free_pages(record) != some(24) || native.boot_region(record, 2) != none() ||
+        native.boot_region(record, ~0) != none() || native.length(native.boot_resource(record)) != 8 ||
+        native.u64(native.boot_resource(record), 0) != tag || native.length(native.boot_map(record)) != 96 ||
+        !guard(work, 264) {
+        return violation(report, b"boot offsets, descriptor count or resource bounds");
+    }
+    let truncated = native.slice(record, 0, n % 264);
+    if native.boot_info(truncated) != none() || native.length(native.boot_map(truncated)) != 0 ||
+        native.length(native.boot_resource(truncated)) != 0 || native.boot_surface(truncated) != none() {
+        return violation(report, b"partial boot record exposed a region");
+    }
+    native.put_u64(buf, 144, if n < 9 { 9 } else { n });
+    if native.boot_info(record) != none() || native.boot_free_pages(record) != none() ||
+        native.length(native.boot_resource(record)) != 0 {
+        return violation(report, b"resource overlaps boot map");
+    }
+    return 0;
+}
+
+export fn test_kernel_frame_import(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.little_endian() { return 0; }
+    let buf = native.region(work, 0, 264);
+    let record = native.view(buf);
+    boot_fixture(buf, n);
+    let pool = native.region(out, 0, 56);
+    let states = native.view(pool);
+    if !native.frame_from_boot(pool, 0, 32, record) || !guard(out, 56) {
+        return violation(report, b"boot frame import");
+    }
+    let some(stats) = native.frame_stats(states) else { return violation(report, b"frame import stats"); };
+    if stats.used != 0 || stats.free != 20 || stats.pages != 32 {
+        return violation(report, b"boot reservation accounting");
+    }
+    for i in 0..32 {
+        let free = i > 0 && (i < 20 || i == 23);
+        if native.frame_state(states, i * 4096) != some(if free { 1 } else { 0 }) {
+            return violation(report, b"firmware, framebuffer, page zero or hole made allocatable");
+        }
+    }
+    // A failed import invalidates the pool even when it had a valid header.
+    native.put_u64(buf, 224, (n % 24) * 4096);
+    if native.frame_from_boot(pool, 0, 32, record) || native.frame_stats(states) != none() ||
+        native.frame_alloc(pool, 1, 1) != none() || !guard(out, 56) {
+        return violation(report, b"overlapping maps reused the old frame pool");
+    }
+    native.put_u64(buf, 192, ~0);
+    if native.boot_region(record, 0) != none() || native.boot_free_pages(record) != none() {
+        return violation(report, b"invalid descriptor extent");
+    }
+    return 0;
+}
+
+export fn test_kernel_frame_alloc(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let pages = 3 + n % 64;
+    let first = 1 + _draw(n, 0) % 16;
+    let base = first * 4096;
+    let bytes = 48 + (pages + 3) / 4;
+    let pool = native.region(out, 0, bytes);
+    let view = native.view(pool);
+    if native.frame_bytes(pages) != some(bytes) || native.frame_bytes(0) != none() ||
+        native.frame_bytes(67108865) != none() || native.frame_bytes(67108864) != some(16777264) ||
+        native.frame_init(native.region(out, 0, bytes - 1), base, pages) ||
+        native.frame_init(pool, base + 1, pages) || native.frame_init(pool, ~4095, 2) ||
+        !guard(out, 0) || !native.frame_init(pool, base, pages) || !guard(out, bytes) {
+        return violation(report, b"frame map size or base alignment");
+    }
+    let blocked = _draw(n, 1) % pages;
+    let at = base + blocked * 4096;
+    if !native.frame_reserve(pool, at, 1) || native.frame_reserve(pool, at, 1) ||
+        native.frame_reserve(pool, base, ~0) || native.frame_alloc(pool, 1, 3) != none() ||
+        native.frame_alloc(pool, 0, 1) != none() || native.frame_state(view, at + 1) != none() ||
+        native.frame_state(view, base + pages * 4096) != none() {
+        return violation(report, b"frame reservation or invalid page");
+    }
+    let count = 1 + _draw(n, 2) % pages;
+    let align = 1 << (_draw(n, 3) % 6);
+    let mut expected = pages;
+    for i in 0..pages {
+        if (first + i) % align == 0 && i + count <= pages && (blocked < i || blocked >= i + count) {
+            expected = i;
+            break;
+        }
+    }
+    let allocated = native.frame_alloc(pool, count, align);
+    if expected == pages {
+        if allocated != none() { return violation(report, b"frame allocation crossed a reserved page"); }
+    } else {
+        let address = base + expected * 4096;
+        if allocated != some(address) || native.frame_state(view, address) != some(2) ||
+            native.frame_free(pool, address, count - 1) || native.frame_free(pool, address + 4096, count) {
+            return violation(report, b"aligned frame start or partial release");
+        }
+        for i in 1..count {
+            if native.frame_state(view, address + 4096 * i) != some(3) {
+                return violation(report, b"missing frame continuation");
+            }
+        }
+        if !native.frame_free(pool, address, count) || native.frame_free(pool, address, count) {
+            return violation(report, b"frame release or duplicate release");
+        }
+    }
+    let some(stats) = native.frame_stats(view) else { return violation(report, b"frame accounting"); };
+    if stats.free != pages - 1 || stats.used != 0 || native.frame_state(view, at) != some(0) ||
+        !guard(out, bytes) {
+        return violation(report, b"frame usage, reservation or write extent");
+    }
+    return 0;
+}

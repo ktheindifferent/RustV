@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_frame_strip(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = 1 + n % 8;
+    let h = 17 + _draw(n, 1) % 5;
+    let c = n & 255;
+    let length = w * h * 4;
+    let size = sdl_pixel_bytes(b"nv12", w, h);
+    let needed = sdl_frame_workspace(w, h, b"rgba32", b"srgb", b"nv12", b"bt709_full");
+    let source = native.region(work, 0, length);
+    let scratch = native.region(work, length, needed);
+    native.fill_u8(source, 0, length, c);
+    let src = native.view(source);
+    let encoded = native.region(out, 0, size);
+    if needed != 1088 + 16 * w * 4 || sdl_frame_workspace(w, h, b"iyuv", b"bt601", b"nv12", b"bt601") != 0 ||
+        sdl_frame_workspace(0, h, b"rgba32", b"srgb", b"nv12", b"bt709_full") != 0 ||
+        sdl_convert_frame(src, encoded, w, h, b"rgba32", b"srgb", b"nv12", b"bt709_full",
+            native.region(scratch, 0, needed - 1), true) || !guard(out, 0) ||
+        !sdl_convert_frame(src, encoded, w, h, b"rgba32", b"srgb", b"nv12", b"bt709_full", scratch, true) ||
+        !guard(out, size) || !guard(work, length + needed) {
+        return violation(report, b"strip workspace and short-buffer rejection");
+    }
+    let decoded = native.region(out, size, length);
+    if !sdl_convert_frame(native.view(encoded), decoded, w, h, b"nv12", b"bt709_full", b"rgba32", b"srgb",
+        scratch, false) || !guard(out, size + length) {
+        return violation(report, b"video strip decode or extent");
+    }
+    for i in 0..length {
+        if native.u8(native.view(decoded), i) != (if i % 4 == 3 { 255 } else { c }) {
+            return violation(report, b"gray changed across strip boundary");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_rgb_pixels(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = 1 + n % 41;
+    let length = 4 * w;
+    for i in 0..length { native.put_u8(work, i, _draw(n, i) & 255); }
+    let input = native.slice(native.view(work), 0, length);
+    let scratch = native.region(work, length, 1088);
+    let target = native.region(out, 0, length);
+    if sdl_rgb_format(b"rgb565") != 0x15151002 || sdl_rgb_format(b"rgba") != 0 ||
+        sdl_rgb_transfer(b"srgb") != 13 || sdl_rgb_transfer(b"hdr10") != 16 ||
+        sdl_rgb_transfer(b"") != 0 ||
+        sdl_convert_pixels(input, out, w, 1, b"rgba32", b"srgb", b"bgra32", b"srgb", scratch, true) ||
+        sdl_convert_pixels(input, target, w, 1, b"rgba32", b"srgb", b"bgra32", b"srgb",
+            native.region(scratch, 0, 63), true) || !guard(out, 0) ||
+        !sdl_convert_pixels(input, target, w, 1, b"rgba32", b"srgb", b"bgra32", b"srgb", scratch, true) ||
+        !guard(out, length) {
+        return violation(report, b"RGB transfer name, row or scratch size");
+    }
+    for i in 0..length {
+        let j = if i % 2 == 0 { i ^ 2 } else { i };
+        if native.u8(native.view(target), i) != native.u8(input, j) {
+            return violation(report, b"portable RGBA to BGRA byte order");
+        }
+    }
+    let floats = native.region(out, length, 4 * length);
+    if !sdl_convert_pixels(input, floats, w, 1, b"rgba32", b"srgb", b"rgba128_float", b"linear", scratch, true) ||
+        !sdl_convert_pixels(native.view(floats), target, w, 1, b"rgba128_float", b"linear", b"rgba32", b"srgb", scratch, true) ||
+        !native.equal(input, native.view(target)) || !guard(out, length * 5) || !guard(work, length + 1088) {
+        return violation(report, b"sRGB conversion through linear float");
+    }
+    return 0;
+}
+
+export fn test_kernel_texture(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let texture = SdlPlane(4, 4, 0);
+    let rect = SdlRect(1i64, 1i64, 2i64, 2i64);
+    let all = SdlRect(0i64, 0i64, 4i64, 4i64);
+    let iyuv = 0x56555949;
+    let plan = sdl_texture_plan(iyuv, texture, rect, 1, -2i64, 1i64, 1i64);
+    if plan.y.length != 4 || !plan.y.rows.bottom_up || plan.u.length != 1 || plan.v.length != 1 ||
+        sdl_texture_plan(iyuv, texture, rect, 0, -2i64, 0i64, 0i64).y.length != 0 ||
+        sdl_texture_plan(iyuv, texture, rect, 1, -9223372036854775808i64, 1i64, 1i64).y.length != 0 ||
+        sdl_texture_route(texture, all, 4, 4) != 1 || sdl_texture_route(texture, rect, 4, 4) != 2 ||
+        sdl_texture_route(texture, rect, 0, 4) != 0 || sdl_row_bytes(b"yuy2", 3) != 8 ||
+        sdl_row_bytes(b"rgba32", 3) != 12 || sdl_row_bytes(b"rgba32", ~0) != 0 {
+        return violation(report, b"split plane plan, row bytes or crop route");
+    }
+    let luma = hex"03040102";
+    if sdl_texture_write(iyuv, out, texture, rect, 1, luma, -2i64, b"u", 1i64, b"", 1i64) ||
+        !guard(out, 0) || !sdl_texture_write(iyuv, out, texture, rect, 1, luma, -2i64, b"u", 1i64, b"v", 1i64) ||
+        !native.equal(native.slice(native.view(out), 0, 16), hex"a5a5a5a5a50102a5a50304a5a5a5a5a5") ||
+        !native.equal(native.slice(native.view(out), 16, 8), b"uuuuvvvv") || !guard(out, 24) {
+        return violation(report, b"bottom-up luma or odd patch chroma extension");
+    }
+    let x = math.i64_from_bits(n % 3);
+    let patch = SdlRect(x, 0i64, 2i64, 1i64);
+    if sdl_frame_update(work, 4, 1, b"yuy2", patch, b"abc", 0) || !guard(work, 0) ||
+        !sdl_frame_update(work, 4, 1, b"yuy2", patch, b"abcd", 0) || !guard(work, 8) {
+        return violation(report, b"packed update size");
+    }
+    let expected = if x == 0i64 { hex"61626364a5a5a5a5" }
+        else if x == 1i64 { hex"a56261646362a564" } else { hex"a5a5a5a561626364" };
+    if !native.equal(native.slice(native.view(work), 0, 8), expected) {
+        return violation(report, b"packed patch changed other luma samples");
+    }
+    return 0;
+}

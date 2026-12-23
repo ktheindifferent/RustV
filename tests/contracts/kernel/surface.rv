@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_flip(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let bytes = 1 + n % 4;
+    let width = 2 + _draw(n, 0) % 19;
+    let pitch = width * bytes + 3;
+    let height = 1 + n % 7;
+    let size = pitch * height;
+    let plane = native.region(out, 0, size);
+    for i in 0..size { native.put_u8(plane, i, _draw(n, i) & 255); }
+    native.copy(work, 0, native.view(plane), 0, size);
+    if sdl_flip_horizontal(plane, 0, width, bytes) || sdl_flip_horizontal(plane, pitch, ~0, bytes) ||
+        sdl_flip_horizontal(plane, pitch, width, 0) || !sdl_flip_horizontal(plane, pitch, width, bytes) ||
+        !sdl_flip_vertical(plane, pitch) || !guard(out, size) {
+        return violation(report, b"invalid flip or length");
+    }
+    for y in 0..height {
+        for i in 0..pitch {
+            let mirror = if i < bytes * width { (width - 1 - i / bytes) * bytes + i % bytes } else { i };
+            let expected = native.u8(native.view(work), (height - 1 - y) * pitch + mirror);
+            if native.u8(native.view(plane), y * pitch + i) != expected {
+                return violation(report, b"horizontal pixel, vertical row or padding");
+            }
+        }
+    }
+    if !sdl_flip_vertical(plane, pitch) || !sdl_flip_horizontal(plane, pitch, width, bytes) ||
+        !native.equal(native.view(plane), native.slice(native.view(work), 0, size)) || !guard(out, size) {
+        return violation(report, b"flip inverse");
+    }
+    return 0;
+}
+
+export fn test_kernel_pixel_rows(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let width = 1 + n % 10;
+    let height = 1 + _draw(n, 0) % 9;
+    let pitch = width + 3;
+    let length = (height - 1) * pitch + width;
+    let short = native.region(out, 0, length - 1);
+    native.fill_u8(work, 0, length, 1);
+    if sdl_copy_rows(native.view(work), short, pitch, pitch, width, height, false) ||
+        sdl_copy_rows(native.view(work), out, pitch, pitch, width, ~0, true) ||
+        !sdl_copy_rows(b"", short, 0, 0, 0, ~0, true) || !guard(out, 0) ||
+        !sdl_copy_rows(native.view(work), out, pitch, pitch, width, height, n % 2 == 0) ||
+        !guard(out, length) {
+        return violation(report, b"short copy or height overflow");
+    }
+    for i in 0..length {
+        let expected = if i % pitch < width { 1 } else { 0xa5 };
+        if native.u8(native.view(out), i) != expected {
+            return violation(report, b"changed row padding");
+        }
+    }
+    // Copy down one row in place. Visiting rows in reverse preserves unread input.
+    for y in 0..height { native.put_u8(work, y * pitch, y + 1); }
+    if !sdl_copy_rows(native.view(work), native.region(work, pitch, length), pitch, pitch, width, height, true) {
+        return violation(report, b"rejected overlapping copy");
+    }
+    for y in 0..height {
+        if native.u8(native.view(work), (y + 1) * pitch) != y + 1 {
+            return violation(report, b"overwrote an unread source row");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_premultiply(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let high = n % 2 == 0;
+    let alpha = if high { 3 } else { 0 };
+    let size = native.length(data) / 4 * 4;
+    let colors = native.slice(data, 0, size);
+    if sdl_premultiply_row(b"rgb", out, high) ||
+        sdl_premultiply_row(b"rgba", native.region(out, 0, 3), high) || !guard(out, 0) ||
+        !sdl_premultiply_row(colors, out, high) || !guard(out, size) {
+        return violation(report, b"integer premultiply extent");
+    }
+    for i in 0..size / 4 {
+        let before = native.u32(colors, 4 * i);
+        let after = native.u32(native.view(out), 4 * i);
+        let a = (before >> (alpha * 8)) & 255;
+        for c in 0..4 {
+            let v = (before >> (c * 8)) & 255;
+            let want = if c == alpha { a } else { v * a / 255 };
+            if ((after >> (c * 8)) & 255) != want {
+                return violation(report, b"integer component or alpha changed");
+            }
+        }
+    }
+    let a = math.from_int(n & 255) / 255.0;
+    native.put_f32(work, 0, a);
+    native.put_f32(work, 4, 0.5);
+    native.put_f32(work, 8, 0.0);
+    native.put_f32(work, 12, 1.0);
+    let input = native.slice(native.view(work), 0, 16);
+    if sdl_premultiply_float_row(native.slice(input, 0, 15), work) ||
+        sdl_premultiply_float_row(input, native.region(work, 0, 15)) ||
+        !sdl_premultiply_float_row(input, work) || !guard(work, 16) ||
+        native.f32(input, 0) != a || native.f32(input, 4) != 0.5 * a ||
+        native.f32(input, 8) != 0.0 || native.f32(input, 12) != a {
+        return violation(report, b"float premultiply in place");
+    }
+    return 0;
+}

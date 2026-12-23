@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+export fn test_kernel_screen_rows(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = 2 + n % 9;
+    let h = 2 + _draw(n, 0) % 9;
+    let pitch = w + 2;
+    let format = n % 2;
+    let size = pitch * h * 4;
+    if native.surface(w, h, w - 1, format) != none() || native.surface(w, h, pitch, 2) != none() ||
+        native.surface(1, ~0, 1, 0) != none() || native.surface(0, h, pitch, 0) != none() {
+        return violation(report, b"invalid screen pitch, format or extent");
+    }
+    let some(s) = native.surface(w, h, pitch, format) else { return violation(report, b"valid screen"); };
+    let frame = native.region(out, 0, size);
+    let image = native.view(frame);
+    if s.size != size || native.surface_fill(frame, s, 1, 0, w, h, 0) ||
+        native.surface_fill(frame, s, 0, 0, w, h, 0x1000000) ||
+        native.surface_fill(native.region(frame, 0, size - 1), s, 0, 0, 1, 1, 0) ||
+        native.surface_move(frame, s, 0, 0, w, h, 0, 1) ||
+        native.surface_read(image, s, w, h - 1) != none() || native.surface_read(image, s, 0, ~0) != none() ||
+        !native.surface_fill(frame, s, w, h, 0, 0, 0) || !guard(out, 0) {
+        return violation(report, b"invalid rectangle or short screen");
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let color = _draw(n, y * w + x) & 0xffffff;
+            let at = 4 * (y * pitch + x);
+            if !native.surface_fill(frame, s, x, y, 1, 1, color) ||
+                native.u8(image, at + 2 * format) != color >> 16 ||
+                native.u8(image, at + 1) != ((color >> 8) & 255) ||
+                native.u8(image, at + 2 - 2 * format) != (color & 255) || native.u8(image, at + 3) != 0 {
+                return violation(report, b"surface byte layout");
+            }
+        }
+    }
+    if !native.surface_move(frame, s, 0, 0, w - 1, h - 1, 1, 1) || !guard(out, size) {
+        return violation(report, b"overlapping rectangle");
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let pos = if x == 0 || y == 0 { y * w + x } else { (y - 1) * w + x - 1 };
+            if native.surface_read(image, s, x, y) != some(_draw(n, pos) & 0xffffff) {
+                return violation(report, b"surface move did not preserve source snapshot");
+            }
+        }
+        if native.u64(image, 4 * (y * pitch + w)) != 0xa5a5a5a5a5a5a5a5 {
+            return violation(report, b"changed screen padding");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_screen_blend(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let some(s) = native.surface(2, 2, 2, n % 2) else { return violation(report, b"small screen"); };
+    let before = _draw(n, 0) & 0xffffff;
+    let alpha = n & 255;
+    let frame = native.region(out, 0, 16);
+    native.put_u8(work, 0, 255);
+    native.put_u8(work, 1, 0);
+    native.put_u8(work, 2, 128);
+    native.put_u8(work, 3, alpha);
+    let pixel = native.slice(native.view(work), 0, 4);
+    if native.surface_blend(frame, s, 0, 0, 1, 1, pixel, 3) ||
+        native.surface_blend(frame, s, 0, 0, 1, 2, pixel, 4) ||
+        native.surface_blend(frame, s, ~0, 0, 1, 1, pixel, 4) || !guard(out, 0) ||
+        !native.surface_fill(frame, s, 0, 0, 2, 2, before) ||
+        !native.surface_blend(frame, s, 1, 0, 1, 1, pixel, 4) || !guard(out, 16) {
+        return violation(report, b"screen blend bounds");
+    }
+    let mut expected = 0;
+    for i in 0..3 {
+        let original = (before >> (16 - 8 * i)) & 255;
+        let weighted = native.u8(pixel, i) * alpha + original * (255 - alpha);
+        let rounded = weighted / 255 + (if weighted % 255 >= 128 { 1 } else { 0 });
+        expected = (expected << 8) | rounded;
+    }
+    for i in 0..4 {
+        if native.surface_read(native.view(frame), s, i % 2, i / 2) != some(if i == 1 { expected } else { before }) {
+            return violation(report, b"straight-alpha rounding or adjacent pixel");
+        }
+    }
+    return 0;
+}

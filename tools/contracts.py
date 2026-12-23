@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 
+import contract_kernels
 import stdlib_progress
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,6 +58,9 @@ def snapshot(destination, source=ROOT):
     """Use the same test and frontend sources for discovery and execution."""
     files = list((source / "tests/contracts").rglob("*.rv"))
     files.extend((source / "compiler").glob("*.rv"))
+    files.extend(contract_kernels.sources(source))
+    files.extend((source / "core").glob("native_*.rv"))
+    files.extend([source / "core/random_draw.rv", source / "tests/contracts/kernel_host.rs"])
     files.extend(source / "core" / f"{name}.rv"
                  for name in set().union(*COMPANIONS.values()))
     for path in files:
@@ -120,6 +124,7 @@ def compiler_functions(root=ROOT):
 def catalog(root=ROOT):
     public = {key: set(group["rustv"]) for key, group in stdlib_progress.functions().items()}
     compiler = compiler_functions(root)
+    kernels = {name for name, public_fn in contract_kernels.functions(root).items() if public_fn}
     suites = []
     seen = set()
     covered = set()
@@ -127,8 +132,8 @@ def catalog(root=ROOT):
         area = path.parent.name
         name = f"{area}.{path.stem}"
         source = NON_CODE.sub('""', path.read_text(encoding="utf-8"))
-        cases = CASE.findall(source)
-        if not cases or not re.fullmatch(r"(stdlib|compiler|language)\.[a-z][a-z0-9_]*", name):
+        cases = (contract_kernels.CASE if area == "kernel" else CASE).findall(source)
+        if not cases or not re.fullmatch(r"(stdlib|compiler|language|kernel)\.[a-z][a-z0-9_]*", name):
             raise ValueError(f"invalid or empty contract suite {path}")
         for case in cases:
             if case in seen:
@@ -138,6 +143,9 @@ def catalog(root=ROOT):
         if area == "compiler":
             direct = set(re.findall(r"(?<![\w.])(\w+)\s*\(", source))
             calls = {"compiler." + fn for fn in direct & compiler.keys()}
+        elif area == "kernel":
+            direct = set(re.findall(r"(?<![\w.])((?:native\.)?\w+)\s*\(", source))
+            calls = {"kernel." + fn for fn in direct & kernels}
         elif area == "stdlib":
             mod = path.stem
             for module, alias in re.findall(r"\buse std (\w+)(?: as (\w+))?;", source):
@@ -149,8 +157,9 @@ def catalog(root=ROOT):
                            cases=cases, calls=sorted(calls)))
     std = set().union(*public.values())
     frontend = {"compiler." + name for name in compiler}
-    return dict(suites=suites, stdlib=len(std), compiler=len(frontend),
-                missing=sorted((std | frontend) - covered))
+    exports = {"kernel." + name for name in kernels}
+    return dict(suites=suites, stdlib=len(std), compiler=len(frontend), kernels=len(exports),
+                missing=sorted((std | frontend | exports) - covered))
 
 
 def read_coverage(report, functions):
@@ -326,14 +335,44 @@ def batches(group, area):
         yield normal[offset:offset + 8]
 
 
+def coverage_gaps(report):
+    """Explain why an otherwise successful measured run is incomplete."""
+    gaps = []
+    coverage = report.get("coverage")
+    if not coverage or not coverage["lines"] or not coverage["branches"]:
+        gaps.append("No compiler coverage")
+    else:
+        if coverage["hit"] != coverage["lines"]:
+            gaps.append("Compiler lines {hit}/{lines}".format(**coverage))
+        if coverage["taken"] != coverage["branches"]:
+            gaps.append("Compiler branches {taken}/{branches}".format(**coverage))
+    for area in ("library", "kernel"):
+        entries = report.get(area)
+        if not entries or not entries["public"]:
+            gaps.append(f"No {area} coverage")
+        elif entries["untouched"]:
+            gaps.append(f"No {area} helper hit: " + ", ".join(entries["untouched"]))
+    return gaps
+
+
 def execute(report, args, measurement, root=ROOT):
     success = True
     suites = report["suites"]
     start = time.monotonic()
-    for area in ("compiler", "language", "stdlib"):
+    for area in ("compiler", "language", "kernel", "stdlib"):
         group = [s for s in suites if s["name"].startswith(area + ".")]
         for batch in batches(group, area):
-            coverage = run_batch(batch, args, measurement, root)
+            if area == "kernel":
+                kernel = report["kernel"] = contract_kernels.run(batch, args, invoke, root)
+                if args.strict and kernel["missing"]:
+                    success = False
+                if not args.json:
+                    print("Kernel entries {executed}/{public}, additional bodies {observed}/{helpers}".format(**kernel))
+                    if args.strict and kernel["missing"]:
+                        print("No kernel hit:", ", ".join(kernel["missing"]))
+                coverage = None
+            else:
+                coverage = run_batch(batch, args, measurement, root)
             if coverage:
                 report["coverage"] = coverage
                 if args.strict and coverage["missed"]:
@@ -370,6 +409,12 @@ def execute(report, args, measurement, root=ROOT):
             print(f'{len(library["source_only"])} additional bodies reached only through direct source tests')
             if library["missing"] and args.strict:
                 print("No library hit:", ", ".join(library["missing"]))
+    if args.require_all:
+        gaps = coverage_gaps(report)
+        if gaps:
+            success = False
+            if not args.json:
+                print("\n".join(gaps))
     return success
 
 
@@ -377,7 +422,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suites", nargs="*", help="area or suite, e.g. compiler stdlib.bytes")
     parser.add_argument("--list", action="store_true", help="show inventory without running tests")
-    parser.add_argument("--strict", action="store_true", help="require all std and compiler functions")
+    parser.add_argument("--strict", action="store_true", help="require all std, kernel and compiler functions")
+    parser.add_argument("--require-all", action="store_true",
+                        help="include --strict --measure-stdlib and require all measured helpers, "
+                             "compiler lines and branch outcomes")
     parser.add_argument("--measure-stdlib", action="store_true",
                         help="build an isolated SDK with RustV function entry probes")
     parser.add_argument("--json", action="store_true")
@@ -388,6 +436,8 @@ def main():
     parser.add_argument("--replay", type=int, help="run just this input in each property")
     parser.add_argument("--timeout", type=int, default=180, help="seconds per compile-and-test batch")
     args = parser.parse_args()
+    if args.require_all:
+        args.strict = args.measure_stdlib = True
     if not 0 <= args.seed <= MAX_INT or args.replay is not None and not 0 <= args.replay <= MAX_INT:
         parser.error("seed and replay input must fit unsigned 64-bit integers")
     if not 1 <= args.cases <= 100000 or not 1 <= args.timeout <= 3600:
@@ -423,7 +473,7 @@ def run(args, parser, root):
                   replay=None if args.replay is None else str(args.replay))
     success = bool(suites) and not (args.strict and report["missing"])
     if not args.json:
-        print(f'{report["stdlib"]} std and {report["compiler"]} compiler functions, '
+        print(f'{report["stdlib"]} std, {report["kernels"]} kernel and {report["compiler"]} compiler functions, '
               f'{len(report["missing"])} without direct calls in the full inventory', flush=True)
         if args.strict and report["missing"]:
             print("Missing:", ", ".join(report["missing"]))

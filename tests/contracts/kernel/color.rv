@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_transfer(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let x = math.from_int(n & 65535) / 65535.0;
+    let linear = sdl_srgb_to_linear(x);
+    let srgb = sdl_srgb_from_linear(linear);
+    let nits = sdl_pq_to_nits(x);
+    let pq = sdl_pq_from_nits(nits);
+    if !math.finite(linear) || !math.finite(srgb) || linear < 0.0 || linear > 1.0 ||
+        math.abs(srgb - x) > 0.000001 || math.abs(sdl_srgb_to_linear(0.5) - 0.21404114) > 0.000001 ||
+        !math.finite(nits) || nits < 0.0 || nits > 10000.0 || !math.finite(pq) ||
+        math.abs(pq - x) > 0.00003 || math.abs(sdl_pq_to_nits(0.5) - 92.246) > 0.01 ||
+        sdl_pq_from_nits(12000.0) != 1.0 || sdl_pq_from_nits(-1.0) != sdl_pq_from_nits(0.0) {
+        return violation(report, b"transfer endpoints, reference gray or inverse tolerance");
+    }
+    let matrix = sdl_color_matrix(6, 1);
+    let gray = SdlTriple(x, x, x);
+    let transformed = sdl_primaries(gray, matrix);
+    let short = sdl_primaries(gray, native.slice(matrix, 0, n % 36));
+    if native.length(matrix) != 36 || !native.equal(matrix, sdl_color_matrix(7, 1)) ||
+        native.length(sdl_color_matrix(~0, ~0)) != 0 ||
+        short.red != x || short.green != x || short.blue != x ||
+        math.abs(transformed.red - x) > 0.00001 || math.abs(transformed.green - x) > 0.00001 ||
+        math.abs(transformed.blue - x) > 0.00001 {
+        return violation(report, b"neutral gray and short color matrices");
+    }
+    let sd = sdl_ycbcr_matrix(2, 576i64, 8);
+    let hd = sdl_ycbcr_matrix(2, 577i64, 8);
+    if native.length(sd) != 64 || native.length(hd) != 64 || native.equal(sd, hd) ||
+        !native.equal(sd, sdl_ycbcr_matrix(6, 576i64, 8)) ||
+        !native.equal(hd, sdl_ycbcr_matrix(1, 576i64, 8)) ||
+        native.length(sdl_ycbcr_matrix(2, 1i64, 64)) != 0 ||
+        native.length(sdl_ycbcr_matrix(0xff000006, 1i64, 8)) != 0 {
+        return violation(report, b"YCbCr defaults, depth or range");
+    }
+    return 0;
+}
+
+export fn test_kernel_binary16(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let bits = n & 65535;
+    let expected = if (bits & 0x7fff) > 0x7c00 { bits | 0x200 } else { bits };
+    if sdl_to_half(sdl_from_half(bits)) != expected ||
+        math.bits(sdl_from_half(1)) != 0x33800000 ||
+        math.bits(sdl_from_half(0x8000)) != 0x80000000 ||
+        sdl_from_half(0x7bff) != 65504.0 || sdl_to_half(65520.0) != 0x7c00 ||
+        sdl_to_half(1.00048828125) != 0x3c00 || sdl_to_half(1.00146484375) != 0x3c02 ||
+        sdl_to_half(math.from_bits(0x33000000)) != 0 ||
+        sdl_to_half(math.from_bits(0x33000001)) != 1 {
+        return violation(report, b"binary16 round trip, ties, signed zero or subnormals");
+    }
+    return 0;
+}

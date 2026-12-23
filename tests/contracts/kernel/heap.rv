@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+export fn test_kernel_heap_fit(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let base = if n % 2 == 0 { n & 4095 } else { ~1023 };
+    let heap = native.region(out, 0, 1024);
+    let bytes = native.view(heap);
+    let align = 1 << (n % 11);
+    let size = 1 + _draw(n, 0) % 1024;
+    if native.heap_init(native.region(out, 0, 88), 0) || native.heap_init(heap, ~1022) ||
+        !guard(out, 0) || !native.heap_init(heap, base) {
+        return violation(report, b"heap minimum or address range");
+    }
+    let some(empty) = native.heap_stats(bytes) else { return violation(report, b"missing heap header"); };
+    if empty.base != base || empty.size != 1024 || empty.blocks != 0 || empty.used != 0 ||
+        empty.available != 936 || empty.largest != 936 || !native.copy(work, 0, bytes, 0, 1024) ||
+        native.heap_alloc(heap, 0, align) != none() || native.heap_alloc(heap, 1, 3) != none() ||
+        native.heap_alloc(heap, ~0, align) != none() ||
+        !native.equal(native.slice(native.view(work), 0, 1024), bytes) {
+        return violation(report, b"heap initial accounting or failed request changed bytes");
+    }
+    // Search all possible payload offsets without adding the size to an address.
+    let mut offset = 88;
+    while offset < 1024 && (base + offset) % align != 0 { offset += 1; }
+    let result = native.heap_alloc(heap, size, align);
+    if size > 1024 - offset {
+        if result != none() || !native.equal(bytes, native.slice(native.view(work), 0, 1024)) ||
+            !guard(out, 1024) { return violation(report, b"allocation beyond aligned extent"); }
+        return 0;
+    }
+    let some(block) = result else { return violation(report, b"missed valid aligned allocation"); };
+    if block.offset != offset || block.address != base + offset || block.size != size || block.alignment != align ||
+        native.heap_lookup(bytes, block.address) != some(block) || native.heap_lookup(bytes, block.address - 1) != none() ||
+        !native.heap_free(heap, block) || native.heap_free(heap, block) || !guard(out, 1024) {
+        return violation(report, b"allocation position, lookup or duplicate free");
+    }
+    let some(stats) = native.heap_stats(bytes) else { return violation(report, b"damaged heap after free"); };
+    if stats.used != 0 || stats.blocks != 0 || stats.largest != 936 || stats.peak != size {
+        return violation(report, b"free span coalescing or peak usage");
+    }
+    return 0;
+}
+
+export fn test_kernel_heap_resize(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let heap = native.region(out, 0, 2048);
+    let bytes = native.view(heap);
+    let size = 1 + n % 192;
+    let align = 1 << (n % 6);
+    let length = 256 + _draw(n, 1) % 512;
+    if !native.heap_init(heap, n % 1024) { return violation(report, b"heap init"); }
+    let some(a) = native.heap_alloc(heap, size, align) else { return violation(report, b"first allocation"); };
+    let some(b) = native.heap_alloc(heap, 128, 8) else { return violation(report, b"neighbor allocation"); };
+    let payload = native.heap_region(heap, a);
+    let neighbor = native.heap_region(heap, b);
+    if native.capacity(payload) != size || native.capacity(neighbor) != 128 ||
+        !native.fill_u8(neighbor, 0, 128, 0x7d) || native.put_u8(payload, size, 0) {
+        return violation(report, b"payload slice sizes");
+    }
+    for i in 0..size { native.put_u8(payload, i, _draw(n, i) & 255); }
+    if native.heap_resize(heap, a, ~0) != none() || native.heap_resize(heap, a, size) != some(a) {
+        return violation(report, b"invalid or no-op resize");
+    }
+    let some(grown) = native.heap_resize(heap, a, length) else { return violation(report, b"resize to larger free span"); };
+    let new_data = native.heap_view(bytes, grown);
+    if native.length(new_data) != length || grown.address % align != 0 ||
+        native.length(native.heap_view(bytes, a)) != 0 || native.capacity(native.heap_region(heap, a)) != 0 ||
+        native.heap_free(heap, a) || native.heap_resize(heap, a, 1) != none() {
+        return violation(report, b"old handle remained live after resize");
+    }
+    for i in 0..length {
+        if native.u8(new_data, i) != (if i < size { _draw(n, i) & 255 } else { 0 }) {
+            return violation(report, b"resize prefix or newly exposed bytes");
+        }
+    }
+    for i in 0..128 {
+        if native.u8(native.heap_view(bytes, b), i) != 0x7d {
+            return violation(report, b"resize changed another allocation");
+        }
+    }
+    let some(shrunk) = native.heap_resize(heap, grown, size) else { return violation(report, b"shrink"); };
+    if !native.heap_free(heap, b) || !native.heap_free(heap, shrunk) || !guard(out, 2048) {
+        return violation(report, b"release after move");
+    }
+    let some(stats) = native.heap_stats(bytes) else { return violation(report, b"invalid heap after release"); };
+    if stats.used != 0 || stats.peak != length + 128 || stats.largest != 1960 {
+        return violation(report, b"resize peak or fragmented free space");
+    }
+    return 0;
+}
+
+export fn test_kernel_heap_metadata(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = 89 + n % 512;
+    let buf = native.region(out, 0, size);
+    let view = native.view(buf);
+    if !native.heap_init(buf, 0) { return violation(report, b"small heap init"); }
+    let some(first) = native.heap_alloc(buf, size - 88, 1) else { return violation(report, b"exact allocation"); };
+    let payload = native.heap_region(buf, first);
+    native.fill_u8(payload, 0, size - 88, 0xfe);
+    if !native.heap_free(buf, first) { return violation(report, b"exact release"); }
+    let some(next) = native.heap_alloc(buf, size - 88, 1) else { return violation(report, b"exact reuse"); };
+    if next.address != first.address || next == first || native.heap_free(buf, first) {
+        return violation(report, b"generation did not change on reuse");
+    }
+    let zeroed = native.heap_view(view, next);
+    for i in 0..size - 88 {
+        if native.u8(zeroed, i) != 0 { return violation(report, b"reused payload retained old bytes"); }
+    }
+    // An inconsistent extent must be rejected before changing any header.
+    native.put_u64(buf, 48, if n % 2 == 0 { ~0 } else { size - 49 });
+    native.copy(work, 0, view, 0, size);
+    if native.heap_stats(view) != none() || native.heap_lookup(view, next.address) != none() ||
+        native.heap_free(buf, next) || native.heap_alloc(buf, 1, 1) != none() ||
+        native.heap_resize(buf, next, size) != none() ||
+        !native.equal(view, native.slice(native.view(work), 0, size)) || !guard(out, size) {
+        return violation(report, b"accepted invalid block extent or changed rejected metadata");
+    }
+    return 0;
+}

@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_transfer_policy(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let argb = 0x16362004;
+    let abgr = 0x16762004;
+    let fast = SdlTransfer(argb, abgr, false, true, false, false, true, 31);
+    let same = SdlTransfer(argb, argb, true, true, false, false, true, 31);
+    let fallback = SdlTransfer(argb, abgr, false, true, false, false, true, 0);
+    let bad = SdlTransfer(argb, 0, false, true, false, false, true, 31);
+    if sdl_blit_route(fast, 0, 255) != 6 || sdl_blit_route(same, 0, 255) != 2 ||
+        sdl_blit_route(fast, 16, 255) != 5 || sdl_blit_route(fallback, 16, 255) != 3 ||
+        sdl_blit_route(bad, n, n) != 0 {
+        return violation(report, b"transfer route or invalid target");
+    }
+    let x = n % 15;
+    let rect = SdlRect(math.i64_from_bits(x), 2i64, 2i64, 2i64);
+    let packed = sdl_blit_origin(rect, 16, 4, -64i64, 32, 4);
+    let bits = sdl_blit_origin(rect, 16, 4, 4i64, 2, 0);
+    if !packed.valid || packed.offset != math.i64_from_bits(4 * x) - 128i64 || packed.skip != -72i64 ||
+        !bits.valid || bits.offset != math.i64_from_bits(8 + x / 4) || bits.leading != x % 4 ||
+        sdl_blit_origin(rect, 16, 4, -2147483648i64, 32, 4).valid ||
+        sdl_blit_origin(rect, 16, 3, 64i64, 32, 4).valid ||
+        sdl_blit_origin(rect, 16, 4, 64i64, 33, 4).valid {
+        return violation(report, b"negative pitch, clipped range or sub-byte origin");
+    }
+    return 0;
+}
+
+export fn test_kernel_blit_window(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let rgba = pixel_format(work, 0, 0x16462004);
+    let wide = pixel_format(work, 32, 0x16772004);
+    let buffer = native.region(work, 64, 16);
+    let cache = native.region(work, 80, 0);
+    let src = native.view(buffer);
+    for i in 0..4 { native.put_u32(buffer, 4 * i, _draw(n, i)); }
+    let plane = SdlPlane(2, 2, 8);
+    let from = SdlRows(plane, true);
+    let to = SdlRows(plane, false);
+    let copy = SdlCopy(0, 0xffffffff, 0);
+    if sdl_blit_pixels(src, from, rgba, b"", native.region(out, 0, 15), to, wide, b"", copy, cache) ||
+        sdl_blit_window(src, from, rgba, b"", out, to, wide, b"", copy, cache, SdlBlitWindow(2, 2, ~0, 0)) ||
+        !guard(out, 0) || !sdl_blit_pixels(src, from, rgba, b"", out, to, wide, b"", copy, cache) ||
+        !guard(out, 16) {
+        return violation(report, b"blit capacity or window offset");
+    }
+    let back = native.region(out, 16, 16);
+    if !sdl_blit_pixels(native.slice(native.view(out), 0, 16), to, wide, b"", back, to, rgba, b"", copy, cache) {
+        return violation(report, b"ten-bit input");
+    }
+    for i in 0..4 {
+        let p = native.u32(src, 4 * (i ^ 2));
+        let alpha = (p & 255) / 85 * 85;
+        if native.u32(native.view(back), 4 * i) != ((p & 0xffffff00) | alpha) {
+            return violation(report, b"bottom-up ten-bit channel or opacity");
+        }
+    }
+    let offset = n % 3;
+    let crop = SdlBlitWindow(4, 4, offset, 1);
+    if !sdl_blit_window(src, from, rgba, b"", back, to, rgba, b"", copy, cache, crop) || !guard(out, 32) {
+        return violation(report, b"clipped blit extent");
+    }
+    for y in 0..2 {
+        for x in 0..2 {
+            let source = (1 - y) * 2 + (x + offset) / 2;
+            if native.u32(native.view(back), 4 * (2 * y + x)) != native.u32(src, source * 4) {
+                return violation(report, b"clipped blit lost original sampling phase");
+            }
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_blit_float(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let rgba = pixel_format(work, 0, 0x16462004);
+    let floats = pixel_format(work, 32, 0x1b208010);
+    let color = n & 0xffffffff;
+    native.put_u32(work, 64, color);
+    let pixel = native.slice(native.view(work), 64, 4);
+    let cache = native.region(work, 68, 0);
+    let row = SdlRows(SdlPlane(1, 1, 4), false);
+    let wide = SdlRows(SdlPlane(1, 1, 16), false);
+    let copy = SdlCopy(0, 0xffffffff, 0);
+    let linear = SdlLight(8, 1.0);
+    let normal = SdlTone(0, 1.0, 1.0, 1.0);
+    if sdl_blit_float(pixel, row, rgba, b"", native.region(out, 0, 15), wide, floats, b"", copy,
+        cache, linear, linear, normal, b"", b"") || !guard(out, 0) ||
+        !sdl_blit_float(pixel, row, rgba, b"", out, wide, floats, b"", copy,
+        cache, linear, linear, normal, b"", b"") || !guard(out, 16) {
+        return violation(report, b"float output byte count");
+    }
+    let result = native.slice(native.view(out), 0, 16);
+    for i in 0..4 {
+        let v = math.from_int((color >> (24 - 8 * i)) & 255) / 255.0;
+        if native.f32(result, 4 * i) != v { return violation(report, b"float component order"); }
+    }
+    let dst = native.region(out, 16, 4);
+    if !sdl_blit_float(result, wide, floats, b"", dst, row, rgba, b"", copy,
+        cache, linear, linear, normal, b"", b"") ||
+        native.u32(native.view(dst), 0) != color || !guard(out, 20) {
+        return violation(report, b"float channel round trip");
+    }
+    return 0;
+}
+
+export fn test_kernel_tinted_rgb565(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let rgba = pixel_format(work, 0, 0x16462004);
+    let rgb = pixel_format(work, 32, 0x15151002);
+    let cache = native.region(work, 64, 0);
+    let row = SdlRows(SdlPlane(1, 1, 4), false);
+    let red = n & 255;
+    let tint = SdlCopy(1, (red << 24) | 255, 0);
+    let copy = SdlCopy(0, 0xffffffff, 0);
+    let word = native.region(out, 0, 2);
+    let dst = native.region(out, 2, 4);
+    if !sdl_blit_pixels(hex"ffffffff", row, rgba, b"", word, row, rgb, b"", tint, cache) ||
+        native.u16(native.view(word), 0) != ((red >> 3) << 11) ||
+        !sdl_blit_pixels(native.view(word), row, rgb, b"", dst, row, rgba, b"", copy, cache) ||
+        native.u32(native.view(dst), 0) != ((((red & 248) | (red >> 5)) << 24) | 255) ||
+        !guard(out, 6) {
+        return violation(report, b"tint before RGB565 quantization and bit replication");
+    }
+    return 0;
+}

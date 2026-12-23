@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+export fn test_kernel_image_scale(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let width = 2 + n % 7;
+    let zoom = if n % 2 == 0 { 2 } else { 4 };
+    let count = width * zoom;
+    let from = SdlPlane(width, 1, 4 * width);
+    let to = SdlPlane(count, 2, 4 * count + 1);
+    let size = 2 * to.pitch - 1;
+    for i in 0..from.pitch { native.put_u8(work, i, _draw(n, i) & 255); }
+    let src = native.slice(native.view(work), 0, from.pitch);
+    let short = native.region(out, 0, size - 1);
+    let target = native.region(out, 0, size);
+    if sdl_nearest(src, from, short, to, 4, true) || sdl_nearest(src, from, out, to, 5, false) ||
+        sdl_bilinear(src, from, short, to, false, true) ||
+        sdl_bilinear(src, SdlPlane(~0, 1, ~0), out, to, true, false) || !guard(out, 0) ||
+        !sdl_nearest(src, from, target, to, 4, true) || !guard(out, size) {
+        return violation(report, b"scale capacity or invalid format");
+    }
+    for y in 0..2 {
+        for x in 0..count {
+            if native.u32(native.view(out), y * to.pitch + 4 * x) != native.u32(src, 4 * (x / zoom)) {
+                return violation(report, b"nearest zoom");
+            }
+        }
+    }
+    let precise = n % 3 == 0;
+    let comparison = native.region(work, 256, size);
+    if !sdl_bilinear(src, from, target, to, precise, true) ||
+        !sdl_bilinear(src, from, comparison, to, precise, false) ||
+        !native.equal(native.view(target), native.view(comparison)) ||
+        native.u8(native.view(out), 4 * count) != 0xa5 || !guard(out, size) || !guard(work, 256 + size) {
+        return violation(report, b"optimized and scalar interpolation disagree");
+    }
+    // Sampling at pixel centers, with the edge colors extended outward.
+    let unit = 2 * zoom;
+    for x in 0..count {
+        let step = if 2 * x + 1 < zoom { 0 } else { 2 * x + 1 - zoom };
+        let left = step / unit;
+        let right = if left + 1 == width { left } else { left + 1 };
+        let weight = step % unit;
+        for c in 0..4 {
+            let p = native.u8(src, 4 * left + c);
+            let q = native.u8(src, 4 * right + c);
+            let expected = (p * (unit - weight) + q * weight) / unit;
+            if native.u8(native.view(target), 4 * x + c) != expected ||
+                native.u8(native.view(target), to.pitch + 4 * x + c) != expected {
+                return violation(report, b"bilinear edge or component rounding");
+            }
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_stretch(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let format = 0x16362004;
+    let src = SdlPlane(10, 7, 44);
+    let target = SdlPlane(4, 4, 16);
+    let roi = SdlRect(2i64, 1i64, 4i64, 3i64);
+    let full = SdlRect(0i64, 0i64, 4i64, 4i64);
+    let window = sdl_stretch_window(src, roi, format);
+    if window.offset != 52 || window.length != 104 || window.pixels.pitch != 44 ||
+        sdl_stretch_window(SdlPlane(10, 7, 39), roi, format).length != 0 ||
+        sdl_stretch_route(src, roi, format, target, full, format, 1) != 2 ||
+        sdl_stretch_route(src, roi, format, target, full, format, 0) != 1 ||
+        sdl_stretch_route(src, roi, format, target, roi, format, 0) != 8 ||
+        sdl_stretch_route(src, roi, format, target, roi, format, ~0) != 5 {
+        return violation(report, b"stretch crop or byte range");
+    }
+    let bits = SdlPlane(5, 1, 1);
+    let doubled = SdlPlane(10, 1, 2);
+    let index = SdlBitmap(1, false, 2);
+    let source = n & 255;
+    native.put_u8(work, 0, source);
+    let plane = native.slice(native.view(work), 0, 1);
+    if sdl_scale_indices(plane, bits, index, out, doubled, 8) ||
+        sdl_scale_indices(plane, bits, index, native.region(out, 0, 1), doubled, 1) ||
+        !guard(out, 0) || !sdl_scale_indices(plane, bits, index, out, doubled, 1) || !guard(out, 2) {
+        return violation(report, b"indexed scale leading bit or capacity");
+    }
+    for i in 0..16 {
+        let bit = 7 - i % 8;
+        let expect = if i == 0 || i > 10 { (0xa5 >> bit) & 1 } else { (source >> (5 - (i - 1) / 2)) & 1 };
+        if ((native.u8(native.view(out), i / 8) >> bit) & 1) != expect {
+            return violation(report, b"scaled index or neighboring bit");
+        }
+    }
+    return 0;
+}

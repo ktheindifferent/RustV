@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+export fn test_kernel_record_offsets(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let limit = native.length(data);
+    let offset = _draw(n, 0) % 516;
+    let stride = _draw(n, 1) % 33;
+    let width = _draw(n, 2) % 16;
+    let index = n % 64;
+    let expected = offset + index * stride;
+    let valid = stride > 0 && width <= stride && expected + width <= limit;
+    let want = if valid { some(expected) } else { none() };
+    if native.record_offset(limit, offset, index, stride, width) != want ||
+        native.record_offset(~0, 1, ~0, 1, 0) != none() ||
+        native.record_offset(~0, 0, 1, ~0, 0) != some(~0) ||
+        native.record_offset(~0, 0, 1, ~0, 1) != none() ||
+        native.contains_range(limit, offset, width) != (offset + width <= limit) ||
+        !native.contains_range(~0, n, ~n) || native.contains_range(~0, ~0, 1) {
+        return violation(report, b"record stride, end or overflow");
+    }
+    return 0;
+}
+
+export fn test_kernel_byte_fields(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let width = n % 8 + 1;
+    let value = _draw(n, 0) >> (64 - width * 8);
+    let first = _draw(n, 1) % 17;
+    let limit = first + width;
+    let row = native.region(out, 0, limit);
+    if native.put_uint(row, first + 1, value, width, true) ||
+        native.put_uint(row, first, 0, 0, true) || native.put_uint(row, ~0, value, width, false) ||
+        native.put_uint(row, 0, ~0, 1, false) || !guard(out, 0) ||
+        native.read_uint(data, ~0, width, false) != none() || native.read_uint(data, 0, 9, true) != none() {
+        return violation(report, b"invalid byte field changed output");
+    }
+    for order in 0..2 {
+        let little = order != 0;
+        if !native.put_uint(row, first, value, width, little) ||
+            native.read_uint(native.view(row), first, width, little) != some(value) ||
+            native.read_uint(native.view(row), first + 1, width, little) != none() || !guard(out, limit) {
+            return violation(report, b"byte extent or value");
+        }
+        for i in 0..limit {
+            let shift = if i < first { 0 } else if little { i - first } else { limit - 1 - i };
+            let expected = if i < first { 0xa5 } else { (value >> (8 * shift)) & 255 };
+            if native.u8(native.view(out), i) != expected { return violation(report, b"byte order or prefix"); }
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_bit_fields(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let first = n % 8;
+    let count = 1 + _draw(n, 0) % 64;
+    let value = _draw(n, 1) >> (64 - count);
+    let last = first + count;
+    let size = (last + 7) / 8;
+    let row = native.region(out, 0, size);
+    if native.put_bits(row, 0, 0, 0, 0, false) || native.put_bits(row, 0, 0, 0, 65, true) ||
+        native.put_bits(row, 0, 8, 0, 1, true) || native.put_bits(row, 0, 0, 4, 2, false) ||
+        native.put_bits(row, 1, first, value, count, true) || !guard(out, 0) ||
+        native.read_bits(data, ~0, first, count, true) != none() ||
+        native.read_bits(data, 0, ~0, 1, false) != none() {
+        return violation(report, b"bit range or input fit");
+    }
+    for order in 0..2 {
+        let lsb = order == 1;
+        native.fill_u8(row, 0, size, 0xa5);
+        if !native.put_bits(row, 0, first, value, count, lsb) ||
+            native.read_bits(native.view(row), 0, first, count, lsb) != some(value) || !guard(out, size) {
+            return violation(report, b"bit-field inverse or extent");
+        }
+        for pos in 0..size * 8 {
+            let shift = if lsb { pos % 8 } else { 7 - pos % 8 };
+            let expected = if pos < first || pos >= last { (0xa5 >> shift) & 1 }
+                else if lsb { (value >> (pos - first)) & 1 } else { (value >> (last - pos - 1)) & 1 };
+            if ((native.u8(native.view(row), pos / 8) >> shift) & 1) != expected {
+                return violation(report, b"adjacent bits or bit order");
+            }
+        }
+    }
+    return 0;
+}

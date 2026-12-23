@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+export fn test_kernel_pixel_layout(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let rgba = n & 0xffffffff;
+    let argb = 0x16362004;
+    let masks = sdl_pixel_masks(argb);
+    if !masks.valid || masks.bpp != 32 || masks.red != 0xff0000 || masks.green != 0xff00 ||
+        masks.blue != 255 || masks.alpha != 0xff000000 ||
+        sdl_format_for_masks(32, masks.red, masks.green, masks.blue, masks.alpha) != argb ||
+        sdl_format_for_masks(16, 0xf800, 0x7e0, 31, 0) != 0x15151002 ||
+        sdl_format_for_masks(64, n, n, 0, 0) != 0 || sdl_colorspace(argb) != 0x120005a0 ||
+        sdl_colorspace(0x30313050) != 0x12002600 {
+        return violation(report, b"pixel masks and color space");
+    }
+    let short = native.region(out, 0, 31);
+    if sdl_init_format(short, argb, masks) || sdl_init_format(out, 0, sdl_pixel_masks(0x16002004)) ||
+        !guard(out, 0) || sdl_pack(native.view(short), n, true) != 0 ||
+        sdl_unpack(native.view(short), n) != 0 || !sdl_init_format(out, argb, masks) || !guard(out, 32) {
+        return violation(report, b"pixel layout extent or invalid mask");
+    }
+    let info = native.view(out);
+    let alpha = sdl_alpha8888(info);
+    let word = (rgba >> 8) | ((rgba & 255) << 24);
+    if alpha.mask != 0xff000000 || alpha.shift != 24 ||
+        sdl_pack(info, rgba, true) != word || sdl_pack(info, rgba, false) != (word | 0xff000000) ||
+        sdl_unpack(info, word) != rgba {
+        return violation(report, b"ARGB8888 byte order");
+    }
+    let rgb = 0x15151002;
+    let bits = n & 65535;
+    if !sdl_init_format(work, rgb, sdl_pixel_masks(rgb)) || !guard(work, 32) {
+        return violation(report, b"RGB565 format");
+    }
+    let color = sdl_unpack(native.view(work), bits);
+    if color & 255 != 255 || sdl_pack(native.view(work), color, true) != bits ||
+        sdl_pack(native.view(work), 0xff000000, true) != 0xf800 ||
+        sdl_pack(native.view(work), 0x00ff0000, false) != 0x7e0 {
+        return violation(report, b"RGB565 quantization");
+    }
+    return 0;
+}
+
+export fn test_kernel_palette(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    sdl_dither(native.region(out, 0, 1023));
+    if !guard(out, 0) { return violation(report, b"changed undersized palette"); }
+    let palette = native.region(out, 0, 1024);
+    sdl_dither(palette);
+    let colors = native.view(palette);
+    let alpha = sdl_detect_palette(colors);
+    let mixed = sdl_detect_palette(hex"11223300445566ff");
+    let i = n % 256;
+    let color = sdl_palette_color(colors, i);
+    if !alpha.opaque || !alpha.has_alpha || mixed.opaque || !mixed.has_alpha ||
+        !guard(out, 1024) || sdl_palette_color(colors, 0) != 255 ||
+        sdl_palette_color(colors, 255) != 0xffffffff || sdl_palette_color(colors, 256) != 0 ||
+        sdl_palette_color(colors, ~0) != 0 || sdl_find_color(colors, color) != i ||
+        (color & 255) != 255 || (color >> 29) != (i >> 5) ||
+        ((color >> 21) & 7) != ((i >> 2) & 7) || ((color >> 8) & 255) != (i & 3) * 85 {
+        return violation(report, b"3-3-2 palette or alpha detection");
+    }
+    if !sdl_same_palette(native.slice(colors, 0, 4 * i), colors) ||
+        sdl_same_palette(colors, native.slice(colors, 0, 4 * i)) ||
+        sdl_same_palette(native.slice(colors, 0, 4 * i + 1), colors) ||
+        sdl_find_color(hex"0000000000000002", 1) != 0 {
+        return violation(report, b"palette prefix, partial word or nearest tie");
+    }
+    // Exhaust the candidate entries independently, including the alpha lane.
+    let best = sdl_find_color(data, n);
+    let count = native.length(data) / 4;
+    if (count == 0 && best != 0) || (count != 0 && best >= count) {
+        return violation(report, b"palette index outside complete entries");
+    }
+    let mut minimum = 260101;
+    for k in 0..count {
+        let mut distance = 0;
+        for c in 0..4 {
+            let a = native.u8(data, 4 * k + c);
+            let b = (n >> (24 - 8 * c)) & 255;
+            let delta = if a < b { b - a } else { a - b };
+            distance += delta * delta;
+        }
+        if k == best && distance >= minimum { return violation(report, b"later palette tie"); }
+        if k > best && distance < minimum { return violation(report, b"closer palette entry"); }
+        if distance < minimum { minimum = distance; }
+    }
+    return 0;
+}
+
+export fn test_kernel_blend_fields(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let src = n & 15;
+    let dst = (n >> 4) & 15;
+    let a = (n >> 8) & 15;
+    let b = (n >> 12) & 15;
+    let id = sdl_compose_blend(src, dst, 1, a, b, 1);
+    if sdl_compose_blend(2, 1, 1, 2, 1, 1) != 0 ||
+        sdl_compose_blend(5, 6, 1, 2, 6, 1) != 1 ||
+        sdl_blend_field(id, 0) != 1 || sdl_blend_field(id, 4) != src ||
+        sdl_blend_field(id, 8) != dst || sdl_blend_field(id, 16) != 1 ||
+        sdl_blend_field(id, 20) != a || sdl_blend_field(id, 24) != b ||
+        sdl_blend_field(id, 29) != 0 || sdl_blend_field(id, ~0) != 0 {
+        return violation(report, b"blend expansion, packing or shift limits");
+    }
+    return 0;
+}

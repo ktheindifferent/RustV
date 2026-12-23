@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 
+import cargo_build
 import docs_api
 import prepare_libgit2
 import stdlib_progress
@@ -130,6 +131,20 @@ class Measurement:
                     missing=sorted(self.public - self.hits), untouched=sorted(self.helpers - observed))
 
 
+def copy_dependencies(events, deps, direct):
+    """Pin Cargo's exact artifacts for the whole lifetime of one test SDK."""
+    deps.mkdir()
+    for line in events.splitlines():
+        event = json.loads(line)
+        if event["reason"] != "compiler-artifact" or event["target"]["name"] in direct:
+            continue
+        for lib in map(Path, event["filenames"]):
+            if lib.suffix in {".rlib", ".so", ".dylib", ".dll"}:
+                # Another probe build may replace or rewrite the same path
+                # after Cargo exits. A symlink would change a running SDK.
+                shutil.copy2(lib, deps / lib.name)
+
+
 def compile_sdk(sdk, stage):
     """Use locked, offline dependencies in a separate Cargo target directory."""
     patched, _ = prepare_libgit2.prepare(ROOT, CACHE)
@@ -166,15 +181,8 @@ def compile_sdk(sdk, stage):
                *[arg for name in crates + packages for arg in ("-p", name)]]
     # Follow Cargo's artifact records. Some toolchains use per-crate output
     # directories and keeping old artifacts on the search path is unreliable.
-    deps = sdk / "stdlib-deps"
-    deps.mkdir()
-    for line in subprocess.check_output(command, cwd=ROOT, env=env, text=True).splitlines():
-        event = json.loads(line)
-        if event["reason"] != "compiler-artifact" or event["target"]["name"] in crates + packages:
-            continue
-        for lib in map(Path, event["filenames"]):
-            if lib.suffix in {".rlib", ".so", ".dylib", ".dll"}:
-                (deps / lib.name).symlink_to(lib)
+    events = subprocess.check_output(command, cwd=ROOT, env=env, text=True)
+    copy_dependencies(events, sdk / "stdlib-deps", crates + packages)
     (sdk / "packages").mkdir()
     for name in crates + packages:
         library = f"lib{name}.rlib"
@@ -192,5 +200,9 @@ def measure(stage):
     with tempfile.TemporaryDirectory(dir=CACHE) as directory:
         result = Measurement(Path(directory))
         result.generate()
-        compile_sdk(result.sdk, stage)
+        # Cargo releases its own lock before we can copy its outputs. Keep
+        # writers out until this SDK is independent, then run tests in parallel.
+        with (CACHE / "build.lock").open("a+b") as guard:
+            cargo_build.lock_build(guard)
+            compile_sdk(result.sdk, stage)
         yield result

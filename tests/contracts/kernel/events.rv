@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+export fn test_kernel_event_queue(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let kind = n & 65535;
+    let bit = sdl_event_bit(n);
+    if bit.page != kind / 256 || bit.word != kind % 256 / 32 ||
+        bit.mask != 1 << (kind % 32) || bit.mask > 0x80000000 {
+        return violation(report, b"event bit address");
+    }
+    let bits = _draw(n, 0) & 0xffffffff;
+    let off = sdl_event_toggle(kind, bits, false);
+    let on = sdl_event_toggle(kind, off.bits, true);
+    let again = sdl_event_toggle(kind, on.bits, true);
+    if off.bits != (bits | bit.mask) || off.changed != ((bits & bit.mask) == 0) ||
+        off.flush != off.changed || !on.changed || on.bits != (bits & (~bit.mask)) ||
+        again.changed || on.flush || again.bits != on.bits {
+        return violation(report, b"disable mask");
+    }
+    let controls = sdl_event_toggle(0x650, ~0, true);
+    if controls.sources != 0x1d || !sdl_event_toggle(0x1000, 0, false).drag {
+        return violation(report, b"dependent event routing");
+    }
+    let used = _draw(n, 1) % 32769;
+    let count = n % 32770;
+    let base = sdl_event_base(used, count);
+    let fits = count > 0 && used + count <= 32768;
+    if base != (if fits { 32768 + used } else { 0 }) ||
+        sdl_event_base(~0, 1) != 0 || sdl_event_base(1, ~0) != 0 {
+        return violation(report, b"user event allocation");
+    }
+    let take = n % 2 == 0;
+    let query = SdlEventQuery(0x100, 0x7f00, true, take, true);
+    let read = sdl_event_read(query, kind, n, 0);
+    let selected = kind >= 0x100 && kind <= 0x7f00;
+    if read.write != selected || read.cut != (selected && take) ||
+        (kind != 0x7f00 && read.count != selected) ||
+        sdl_event_read(query, 0x7f00, 2, 0).count ||
+        !sdl_event_read(query, 0x7f00, 2, 1).count ||
+        sdl_event_read(query, 0x7f00, n, 65535).skipped != 65535 {
+        return violation(report, b"queue removal or poll sentinel");
+    }
+    return 0;
+}
+
+export fn test_kernel_event_routing(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let kind = n & 65535;
+    let group = sdl_event_category(kind);
+    let route = sdl_event_window(kind);
+    if group > 37 || route > 4 || sdl_event_category(0x100) != 27 ||
+        sdl_event_category(0x301) != 5 || sdl_event_window(0x702) != 2 ||
+        sdl_event_window(0x710) != 3 || sdl_event_window(0x300) != 1 ||
+        sdl_event_window(0x600) != 0 || sdl_event_window(~0) != 4 ||
+        sdl_event_category(~0) != 0 || (kind >= 0x8000 && (group != 28 || route != 1)) {
+        return violation(report, b"event category and window source");
+    }
+    let active = SdlWindowState(0, n, 4, 16, 8, 32, 16, 1, false, 0, false, false);
+    let close = SdlWindowState(8, n, 4, 16, 8, 32, 16, 1, true, 1, false, true);
+    let moved = sdl_window_change(active, 0x205, n ^ 1, 4);
+    let refresh = sdl_window_change(active, 0x206, 16, 8);
+    let resize = sdl_window_change(active, 0x206, n, 8);
+    let changed = sdl_window_change(active, 0x213, n, 0);
+    if !moved.position || !moved.clear_display || !moved.dispatch || !moved.replace ||
+        sdl_window_change(active, 0x205, n, 4).dispatch || refresh.dispatch || !refresh.refresh ||
+        resize.dispatch != (n != 16) || !resize.size || !resize.replace ||
+        changed.display != (n > 1) || changed.dispatch != changed.display ||
+        sdl_window_change(close, 0x202, n, 0).dispatch ||
+        !sdl_window_change(close, 0x219, n, 0).dispatch ||
+        sdl_window_change(active, 0x203, n, 0).flags != 8 ||
+        sdl_window_change(active, 0x217, n, 0).flags != 1 {
+        return violation(report, b"coalescing, display selection and window lifetime");
+    }
+    return 0;
+}

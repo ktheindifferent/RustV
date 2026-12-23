@@ -232,6 +232,19 @@ When changing the files embedded by `bootstrap/synchronous.rs`, update
 the shared input list in `tools/contract_coverage.py` for the text module
 inside `build/unicode_text.rs`. The SDK calls those definitions directly.
 
+The `kernel` area uses [checked slice tests](../tests/contracts/kernel/fields.rv).
+Keep `tools/contract_kernels.py` aligned with `SDL_KERNELS`, the rendering
+and audio sources and the `native_algorithms` prelude. Probe the native
+module separately from the outer source modules. Count a hit inside the
+body and exclude adapters, the random generator and test fixtures.
+`tests/contracts/kernel_host.rs` gives each input fresh storage. Export
+`test_kernel_*` for byte slices or `test_kernel_typed_*` for typed arrays.
+Return zero on success or the byte count from `violation` on failure.
+Run `python3 tools/contracts.py kernel --stage 2 --cases 256` after ABI
+changes. `make check-contracts CONTRACT_FLAGS=--require-all` also fails on
+unobserved helpers, compiler lines or branch outcomes. Keep the native
+platform and emulator checks for behavior outside the slice adapter.
+
 The declaration fuzzer found a stage disagreement with
 `python3 tests/compiler_fuzz.py --declarations --seed 20344765 --cases 1`.
 When a closing angle is missing, the type parser can see an interpolation
@@ -281,6 +294,11 @@ dependencies change. Runtime probes and native compiler LCOV cover
 different builds. Report unobserved internal bodies separately from
 missing public calls. Keep the Cargo target directory and SDK version
 separate so a test binary cannot replace the user's normal build.
+Hold the probe cache lock through the Cargo build and dependency copies.
+Two measured builds may share a target directory. Symlinks into it left
+an earlier test SDK unable to load its modules when Cargo rewrote a
+dependency. The runner regression replaces and removes artifacts after
+copying. The tests themselves can still run concurrently.
 
 Some private helpers are only called by Windows or real devices. The
 runner's `COMPANIONS` links source files directly, using `FRAGMENTS`

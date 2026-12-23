@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_calendar(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let epoch = sdl_civil_day(1970i64, 1i64, 1i64);
+    let leap = sdl_civil_day(2000i64, 2i64, 29i64);
+    if epoch.days != 0i64 || epoch.weekday != 4i64 || epoch.ordinal != 0i64 ||
+        leap.days != 11016i64 || leap.ordinal != 59i64 || leap.length != 29i64 ||
+        sdl_month_days(1900i64, 2i64) != 28i64 || sdl_month_days(2000i64, 13i64) != 0i64 ||
+        sdl_civil_day(-2147483649i64, 1i64, 1i64).weekday != -1i64 {
+        return violation(report, b"Gregorian calendar");
+    }
+    let instant = math.i64_from_bits(n);
+    let dt = sdl_utc(instant);
+    let split = sdl_split_second(instant);
+    let stamp = sdl_timestamp(dt);
+    let date = sdl_civil_day(dt.year, dt.month, dt.day);
+    let zero = sdl_civil_day(dt.year, 1i64, 1i64);
+    if stamp.error != 0 || stamp.nanos != instant || dt.offset != 0i64 ||
+        dt.hour < 0i64 || dt.hour > 23i64 || dt.minute < 0i64 || dt.minute > 59i64 ||
+        dt.second < 0i64 || dt.second > 59i64 || dt.nanosecond != split.fraction ||
+        split.fraction < 0i64 || split.fraction >= 1000000000i64 ||
+        date.days * 86400i64 + dt.hour * 3600i64 + dt.minute * 60i64 + dt.second != split.seconds ||
+        date.ordinal != date.days - zero.days || date.weekday < 0i64 || date.weekday >= 7i64 ||
+        dt.day < 1i64 || dt.day > sdl_month_days(dt.year, dt.month) {
+        return violation(report, b"UTC nanosecond round trip");
+    }
+    let ticks = sdl_to_filetime(instant);
+    if sdl_from_filetime(ticks) != instant / 100i64 * 100i64 ||
+        sdl_to_filetime(0i64) != 116444736000000000 ||
+        sdl_from_filetime(0) != -9223372036854775800i64 ||
+        sdl_from_filetime(~0) != 9223372036854775800i64 {
+        return violation(report, b"FILETIME epoch, truncation and saturation");
+    }
+    let bad = SdlDateTime(dt.year, dt.month, date.length + 1i64, dt.hour, dt.minute,
+        dt.second, dt.nanosecond, dt.offset);
+    let invalid = SdlDateTime(dt.year, dt.month, dt.day, dt.hour, dt.minute,
+        dt.second, 1000000000i64, dt.offset);
+    let max = SdlDateTime(2262i64, 4i64, 11i64, 23i64, 47i64, 16i64, 854775808i64, 0i64);
+    let min = SdlDateTime(1677i64, 9i64, 21i64, 0i64, 12i64, 43i64, 145224191i64, 0i64);
+    if sdl_timestamp(bad).error != 2 || sdl_timestamp(invalid).error != 6 ||
+        sdl_timestamp(max).error != 8 || sdl_timestamp(max).nanos != 9223372036854775807i64 ||
+        sdl_timestamp(min).error != 8 || sdl_timestamp(min).nanos != -9223372036854775808i64 {
+        return violation(report, b"invalid day and nanosecond, saturated timestamp");
+    }
+    return 0;
+}
+
+export fn test_kernel_timers(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let frequency = 1 + n % 0xffffffff;
+    let delta = _draw(n, 0) & 0xffffffff;
+    let millis = (n & 1) == 1;
+    let units = if millis { 1000 } else { 1000000000 };
+    let rate = sdl_tick_rate(frequency, millis, false);
+    let fixed = sdl_tick_rate(frequency, millis, true);
+    let now = math.wrapping_add(n, delta);
+    let exact = delta * units / frequency;
+    let approximate = sdl_ticks(n, now, fixed);
+    if rate.denominator == 0 || rate.numerator * frequency != rate.denominator * units ||
+        fixed.denominator != 0x100000000 || sdl_ticks(n, now, rate) != exact ||
+        approximate > exact || exact - approximate > 1 ||
+        sdl_ticks(~2, 1, SdlTickRate(5, 1)) != 20 || sdl_ticks(0, n, SdlTickRate(1, 0)) != 0 ||
+        sdl_tick_rate(0, false, false).numerator != 0 || sdl_tick_rate(~0, true, true).numerator != 0 {
+        return violation(report, b"counter rollover, reduced and fixed-point scales");
+    }
+    let remaining = n % 10000001;
+    let longest = _draw(n, 1) % 5000001;
+    let sleep = sdl_precise_wait(remaining, longest, false);
+    let tail = sdl_precise_wait(remaining, longest, true);
+    if sleep.nanos > remaining || sleep.nanos > 1000000 || !tail.tail ||
+        tail.nanos != (if remaining > 1000000 { 1000000 } else { 0 }) ||
+        (!sleep.tail && (sleep.nanos != 1000000 || remaining <= longest)) ||
+        sdl_precise_wait(1100000, 1300000, false).nanos != 800000 ||
+        sdl_precise_wait(0, ~0, false).nanos != 0 {
+        return violation(report, b"wait budget");
+    }
+    return 0;
+}

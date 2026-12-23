@@ -12,13 +12,17 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import contracts
 import contract_coverage
+import contract_kernels
 
 report = contracts.catalog()
-assert report["stdlib"] and report["compiler"]
-assert not [name for name in report["missing"] if name.startswith("compiler.")], report["missing"]
+assert report["stdlib"] and report["compiler"] and report["kernels"]
+assert not [name for name in report["missing"] if name.startswith(("compiler.", "kernel."))], report["missing"]
+fields, = contracts.select(report["suites"], ["kernel.fields"])
+assert "kernel.native.put_bits" in fields["calls"]
+assert "test_kernel_bit_fields" in fields["cases"]
 assert len(contracts.select(report["suites"], ["stdlib.bytes"])[0]["calls"]) == 35
 assert len(contracts.select(report["suites"], ["compiler.inference", "compiler.inference"])) == 1
-for bad in [["--cases", "0"], ["--cases", "100001"], ["--replay", "-1"], ["--measure-stdlib"],
+for bad in [["--cases", "0"], ["--cases", "100001"], ["--replay", "-1"], ["--measure-stdlib"], ["--require-all"],
             ["--seed", str(1 << 64)], ["--timeout", "0"], ["../stdlib"], ["--strict", "compiler"]]:
     proc = subprocess.run([sys.executable, contracts.__file__, "--list", *bad],
                           capture_output=True, timeout=30)
@@ -66,9 +70,35 @@ measured.source_hits.update(["core/example.rv/defer", "example.identity", "core/
 measured.helpers.add("core/extra.rv/f")
 assert measured.report()["source_only"] == ["core/extra.rv/f"]
 assert measured.report()["executed"] == 1 and measured.report()["observed"] == 2
+incomplete = dict(coverage=dict(lines=5, hit=4, branches=2, taken=1),
+                  library=dict(public=2, untouched=["first"]), kernel=dict(public=1, untouched=["second"]))
+assert len(contracts.coverage_gaps(incomplete)) == 4
+assert len(contracts.coverage_gaps({})) == 3
+incomplete["coverage"].update(hit=5, taken=2)
+for key in ("library", "kernel"):
+    incomplete[key]["untouched"].clear()
+assert not contracts.coverage_gaps(incomplete)
 contracts.BUILD.mkdir(exist_ok=True, parents=True)
 with tempfile.TemporaryDirectory(dir=contracts.BUILD) as directory:
     work = Path(directory)
+    # Simulate two measured runs sharing a Cargo target directory. An
+    # in-place rewrite and a replacement must both leave the first SDK usable.
+    lib, plugin = work / "libdependency.rlib", work / "libplugin.so"
+    deps = work / "stdlib-deps"
+    lib.write_bytes(b"first")
+    plugin.write_bytes(b"original")
+    events = "\n".join(map(json.dumps, [
+        dict(reason="compiler-artifact", target=dict(name="dependency"),
+             filenames=[str(lib), str(plugin), "ignored.rmeta"]),
+        dict(reason="compiler-artifact", target=dict(name="rustv_std"), filenames=["direct.rlib"]),
+        dict(reason="build-finished", success=True),
+    ]))
+    contract_coverage.copy_dependencies(events, deps, ["rustv_std"])
+    lib.write_bytes(b"second")
+    plugin.unlink()
+    assert (deps / lib.name).read_bytes() == b"first"
+    assert (deps / plugin.name).read_bytes() == b"original"
+    assert len(list(deps.iterdir())) == 2
     for module in contracts.FRAGMENTS:
         src = (ROOT / "core" / f"{module}.rv").read_text(encoding="utf-8").splitlines()
         excerpt = contracts.companion(module, work).read_text(encoding="utf-8").splitlines()
@@ -127,6 +157,10 @@ fn test_third() -> bool { true }
     source = first / suite["source"]
     source.write_text("fn test_original() -> bool { true }", encoding="utf-8")
     contracts.snapshot(frozen, first)
+    for entry in ("tests/contracts/kernel_host.rs", "core/native_fields.rv", "core/random_draw.rv",
+                  "tests/contracts/kernel/boot.rv", "core/light_pass.rv"):
+        assert (frozen / entry).read_bytes() == (ROOT / entry).read_bytes()
+    assert contract_kernels.functions(frozen) == contract_kernels.functions(ROOT)
     suite = contracts.select(contracts.catalog(frozen)["suites"], ["language.probe"])[0]
     source.write_text("fn test_replaced() -> bool { true }", encoding="utf-8")
     contracts.run_batch([suite], options, root=frozen)
@@ -137,4 +171,35 @@ fn test_third() -> bool { true }
     source.write_text("fn test_broken( {", encoding="utf-8")
     contracts.run_batch([suite], options, root=first)
     assert suite["error"] and not suite["passed"], suite
+    # The slice ABI has no process or assertion API. Check its failure
+    # channel and replay through the same result reader as a native test.
+    source = frozen / "tests/contracts/kernel/probe.rv"
+    source.write_text('''use native;
+export fn test_kernel_probe(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.contains_range(~0, n, 1) { return violation(report, b"end offset"); }
+    return 0;
+}
+''', encoding="utf-8")
+    suite, = contracts.select(contracts.catalog(frozen)["suites"], ["kernel.probe"])
+    options.replay = None
+
+    def exercise(command, directory, env, timeout, measurement=None):
+        if command[-1] == "test_kernel_probe":
+            for n in (7, contracts.MAX_INT):
+                replay = dict(env, RUSTV_REPLAY=str(n))
+                code, (rows, _) = contracts.invoke(command, directory, replay, timeout, measurement)
+                result = rows["test_kernel_probe"]
+                assert (code == 0) == result["passed"] == (n == 7), result
+                if n != 7:
+                    assert result["trial"] == str(n) and "end offset" in result["detail"], result
+        return contracts.invoke(command, directory, env, timeout, measurement)
+
+    kernel = contract_kernels.run([suite], options, exercise, frozen)
+    assert not suite["passed"] and not suite["error"], suite
+    assert suite["results"]["test_kernel_probe"]["trial"] == str(contracts.MAX_INT)
+    assert kernel["executed"] == 1 and "kernel.native.contains_range" not in kernel["missing"]
+    assert kernel["public"] == report["kernels"] and kernel["untouched"]
+    contract_kernels.run([suite], options, lambda *a: (1, ({}, "emission failed")), frozen)
+    assert not suite["passed"] and suite["error"] == "emission failed" and not suite["results"]
 print("Contract discovery, invalid inputs, isolation, replay and incomplete runs passed")

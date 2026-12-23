@@ -11,6 +11,7 @@ fn group_name(text area) -> text {
     match area {
         "stdlib" { "Standard library" }
         "compiler" { "Compiler" }
+        "kernel" { "Kernels" }
         _ { "Language" }
     }
 }
@@ -44,7 +45,8 @@ fn metrics(Report catalog, Report shown) -> text {
         else if failed == 1 { "1 suite needs review" }
         else if failed > 0 { f"{failed} suites need review" }
         else { f"{list_len(shown.suites)} of {list_len(catalog.suites)} suites run" };
-    let count = catalog.stdlib + catalog.compiler;
+    let kernels = option_unwrap_or(catalog.kernels,0);
+    let count = catalog.stdlib + catalog.compiler + kernels;
     let covered = count - list_len(catalog.missing);
     let mut out = metric("Tests passed","check",tone,passed,cases,detail);
     if let some(lib) = shown.library {
@@ -52,7 +54,11 @@ fn metrics(Report catalog, Report shown) -> text {
             f"{lib.observed} of {lib.helpers} additional bodies hit");
     } else {
         out += metric("Direct calls","branch","blue",covered,count,
-            f"{catalog.stdlib} library · {catalog.compiler} compiler");
+            f"{catalog.stdlib} std · {kernels} kernel · {catalog.compiler} compiler");
+    }
+    if let some(kernel) = shown.kernel {
+        out += metric("Kernel entries","kernel","teal",kernel.executed,kernel.public,
+            f"{kernel.observed} of {kernel.helpers} additional bodies hit");
     }
     if let some(cov) = shown.coverage {
         out += metric("Compiler lines","code","purple",cov.hit,cov.lines,
@@ -63,7 +69,8 @@ fn metrics(Report catalog, Report shown) -> text {
         out += metric("Compiler lines","code","purple",0,0,"Run a compiler suite");
         out += metric("Branch outcomes","fork","amber",0,0,"Run a compiler suite");
     }
-    "<section class='metrics' aria-label='Coverage'>" + out + "</section>"
+    let layout = if is_some(shown.kernel) { "metrics with-kernels" } else { "metrics" };
+    f"<section class='{layout}' aria-label='Coverage'>" + out + "</section>"
 }
 
 fn suite_row(Suite suite, int i) -> text {
@@ -155,23 +162,29 @@ fn render(Report catalog, list<Report> history, int index) -> text {
     }
     push(out,"</div>" + metrics(catalog,shown));
     let mut missing = catalog.missing;
+    let mut untouched = list<text>();
     if let some(cov) = shown.coverage {
         for name in cov.missed { push(missing,"No measured hit in compiler."+name); }
     }
     if let some(lib) = shown.library {
         for name in lib.missing { push(missing,"No measured hit in stdlib."+name); }
+        for name in lib.untouched { push(untouched,name); }
+    }
+    if let some(kernel) = shown.kernel {
+        for name in kernel.missing { push(missing,"No measured hit in "+name); }
+        for name in kernel.untouched { push(untouched,name); }
     }
     if list_len(missing) > 0 {
         push(out,f"<details class='gaps'><summary>{list_len(missing)} coverage gaps</summary><div class='chips'>");
         for name in missing { push(out,f"<code>{escape(name)}</code>"); }
         push(out,"</div></details>");
     }
+    if list_len(untouched) > 0 {
+        push(out,f"<details class='gaps helpers'><summary>{list_len(untouched)} additional bodies without a hit</summary><div class='chips'>");
+        for name in untouched { push(out,f"<code>{escape(name)}</code>"); }
+        push(out,"</div></details>");
+    }
     if let some(lib) = shown.library {
-        if list_len(lib.untouched) > 0 {
-            push(out,f"<details class='gaps helpers'><summary>{list_len(lib.untouched)} additional bodies without a hit</summary><div class='chips'>");
-            for name in lib.untouched { push(out,f"<code>{escape(name)}</code>"); }
-            push(out,"</div></details>");
-        }
         let direct = option_unwrap_or(lib.source_only,list<text>());
         if list_len(direct) > 0 {
             push(out,f"<details class='gaps helpers'><summary>{list_len(direct)} helpers reached only through direct source tests</summary><div class='chips'>");

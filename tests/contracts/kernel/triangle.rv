@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_triangles(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let side = 2 + n % 13;
+    let span = math.i64_from_bits(side * 2);
+    let size = 4 * side * side;
+    let plane = SdlPlane(side, side, side * 4);
+    let dst = native.region(out, 0, size);
+    let id = 0x16462004;
+    if !sdl_init_format(work, id, sdl_pixel_masks(id)) { return violation(report, b"triangle layout"); }
+    let fmt = native.slice(native.view(work), 0, 32);
+    let a = SdlCorner(0i64, 0i64, 0i64, 0i64, 0xff0000ff);
+    let b = SdlCorner(span, 0i64, 0i64, 0i64, 0x00ff00ff);
+    let c = SdlCorner(0i64, span, 0i64, 0i64, 0x0000ffff);
+    let first = if n & 1 == 0 { SdlFace(a, b, c) } else { SdlFace(a, c, b) };
+    let bounds = sdl_triangle_bounds(first);
+    let e = sdl_triangle_edges(first, bounds.area, 0i64, 0i64);
+    let empty = sdl_triangle_edges(SdlFace(a, a, a), 0i64, 0i64, 0i64);
+    let far = SdlCorner(-9223372036854775808i64, 0i64, 0i64, 0i64, 0);
+    if sdl_triangle_bounds(SdlFace(far, b, c)).area != 0i64 ||
+        bounds.box.w != span / 2i64 || bounds.box.h != span / 2i64 ||
+        e.area != span * span || e.row.a + e.row.b + e.row.c != e.area ||
+        sdl_fill_triangle(dst, plane, fmt, b"", first, empty) ||
+        sdl_fill_triangle(native.region(out, 0, size - 1), plane, fmt, b"", first, e) ||
+        !guard(out, 0) || !sdl_fill_triangle(dst, plane, fmt, b"", first, e) {
+        return violation(report, b"triangle bounds, area or capacity");
+    }
+    for y in 0..side {
+        for x in 0..side {
+            let u = 2 * x + 1;
+            let v = 2 * y + 1;
+            let scale = 2 * side;
+            let expected = if u + v >= scale { 0xa5a5a5a5 } else {
+                let r = (scale - u - v) * 255 / scale;
+                let g = u * 255 / scale;
+                let blue = v * 255 / scale;
+                (r << 24) | (g << 16) | (blue << 8) | 255
+            };
+            if native.u32(native.view(dst), (y * side + x) * 4) != expected {
+                return violation(report, b"shared diagonal, winding or barycentric color");
+            }
+        }
+    }
+    let d = SdlCorner(span, span, 0i64, 0i64, 0xffffffff);
+    let f = SdlCorner(0i64, span, 0i64, 0i64, 0xffffffff);
+    let g = SdlCorner(span, 0i64, 0i64, 0i64, 0xffffffff);
+    let second = SdlFace(d, f, g);
+    let edge = sdl_triangle_edges(second, sdl_triangle_bounds(second).area, 0i64, 0i64);
+    let pixel = n & 0xffffffff;
+    native.put_u32(work, 32, pixel);
+    let image = native.slice(native.view(work), 32, 4);
+    let texture = SdlTexture(n % 2 == 0, true, false, false, false, 0, 0);
+    let from = SdlPlane(1, 1, 4);
+    if sdl_blit_triangle(b"", from, fmt, b"", dst, plane, fmt, texture, second, edge) ||
+        !sdl_blit_triangle(image, from, fmt, b"", dst, plane, fmt, texture, second, edge) ||
+        !guard(out, size) {
+        return violation(report, b"triangle texture extent");
+    }
+    for y in 0..side {
+        for x in 0..side {
+            if x + y + 1 >= side && native.u32(native.view(dst), 4 * (y * side + x)) != pixel {
+                return violation(report, b"missing pixel on the complementary triangle");
+            }
+        }
+    }
+    return 0;
+}

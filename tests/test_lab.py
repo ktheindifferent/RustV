@@ -28,6 +28,9 @@ def export(work):
                               helpers=2, observed=1, missing=["example.size"],
                               source_only=["core/example.rv/source_only"],
                               untouched=["core/example.rv/<b>hidden</b>"])
+    fixture["kernel"] = dict(public=fixture["kernels"], executed=fixture["kernels"] - 1,
+                             helpers=3, observed=2, missing=["kernel.example"],
+                             untouched=["kernel._fixture"])
     suite.update(passed=False, results={
         suite["cases"][0]: dict(passed=False, trial=LIMIT,
                                 detail="</pre><script>bad()</script> & '\"")
@@ -41,6 +44,9 @@ def export(work):
     assert "core/example.rv/&lt;b&gt;hidden&lt;/b&gt;" in html
     assert "core/example.rv/source_only" in html
     assert "No measured hit in stdlib.example.size" in html
+    assert "No measured hit in kernel.example" in html and "kernel._fixture" in html
+    assert "Kernel entries" in html and "data-area='kernel'" in html
+    assert 'data-group="kernel"' in html
     assert "data-trial='" + LIMIT + "'" in html and "data-state='failed'" in html
     assert "data-state='ready'" in html and "<style>" in html and "<script defer>" in html
     assert "src=" not in html and 'href="/lab.css"' not in html
@@ -50,6 +56,12 @@ def export(work):
     assert failed.returncode and b"Invalid library coverage" in failed.stderr, failed
     assert page.read_text(encoding="utf-8") == html
     fixture.pop("library")
+    fixture["kernel"]["executed"] += 1
+    source.write_text(json.dumps(fixture), encoding="utf-8")
+    failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+    assert failed.returncode and b"Invalid kernel coverage" in failed.stderr, failed
+    assert page.read_text(encoding="utf-8") == html
+    fixture.pop("kernel")
     fixture["coverage"] = dict(lines=1, hit=2, branches=0, taken=0, missed=[])
     source.write_text(json.dumps(fixture), encoding="utf-8")
     failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)

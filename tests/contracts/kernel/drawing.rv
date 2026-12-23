@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+export fn test_kernel_paint(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let pitch = 24;
+    let dst = native.region(out, 0, 120);
+    let plane = SdlPlane(5, 5, pitch);
+    let clip = SdlRect(1i64, 1i64, 3i64, 3i64);
+    let color = n & 0xffffffff;
+    let id = 0x16462004;
+    if !sdl_init_format(work, id, sdl_pixel_masks(id)) { return violation(report, b"RGBA layout"); }
+    let fmt = native.slice(native.view(work), 0, 32);
+    let coords = native.region(work, 32, 16);
+    let rect = native.view(coords);
+    native.put_i32(coords, 0, -2i64);
+    native.put_i32(coords, 4, 2i64);
+    native.put_i32(coords, 8, 7i64);
+    native.put_i32(coords, 12, 1i64);
+    if sdl_fill_rects(dst, pitch, 0, color, clip, rect) != 2 ||
+        sdl_fill_rects(native.region(dst, 0, 24), pitch, 4, color, clip, rect) != 2 ||
+        sdl_blend_rects(dst, plane, fmt, clip, b"x", SdlInk(color, 1, false)) != 2 || !guard(out, 0) ||
+        sdl_fill_rects(dst, pitch, 4, color, clip, rect) != 0 {
+        return violation(report, b"rectangle size validation or fill");
+    }
+    // Start from a known destination and blend non-premultiplied RGBA.
+    let src = _draw(n, 1) & 0xffffffff;
+    if sdl_blend_rects(dst, plane, fmt, clip, rect, SdlInk(src, 1, false)) != 0 {
+        return violation(report, b"RGBA span blend");
+    }
+    let alpha = src & 255;
+    let mut expected = 0;
+    for c in 0..4 {
+        let s = (src >> (8 * c)) & 255;
+        let d = (color >> (8 * c)) & 255;
+        let v = (if c == 0 { alpha } else { s * alpha / 255 }) + (255 - alpha) * d / 255;
+        expected = expected | (v << (8 * c));
+    }
+    for y in 0..5 {
+        for x in 0..6 {
+            let inside = y == 2 && x >= 1 && x < 4;
+            let word = native.u32(native.view(dst), y * pitch + x * 4);
+            if word != (if inside { expected } else { 0xa5a5a5a5 }) {
+                return violation(report, b"clipped blend, padding or per-channel truncation");
+            }
+        }
+    }
+    let count = n % 33;
+    if !sdl_fill_4bit(native.region(work, 48, count), n & 15) ||
+        !guard(out, 120) || !guard(work, 48 + count) {
+        return violation(report, b"packed fill extent");
+    }
+    for i in 0..count {
+        if native.u8(native.view(work), 48 + i) != 17 * (n & 15) {
+            return violation(report, b"packed 4-bit fill");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_strokes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let id = 0x16462004;
+    let color = n & 0xffffffff;
+    let ink = SdlInk(color, 0, true);
+    let clip = SdlRect(0i64, 0i64, 7i64, 7i64);
+    let plane = SdlPlane(7, 7, 28);
+    if !sdl_init_format(work, id, sdl_pixel_masks(id)) { return violation(report, b"stroke layout"); }
+    let fmt = native.slice(native.view(work), 0, 32);
+    let points = native.region(work, 32, 16);
+    let path = native.view(points);
+    native.put_i32(points, 0, 6i64);
+    native.put_i32(points, 4, 6i64);
+    native.put_i32(points, 8, 0i64);
+    native.put_i32(points, 12, 0i64);
+    if sdl_draw_points(out, plane, fmt, clip, b"short", ink) != 2 ||
+        sdl_draw_lines(native.region(out, 0, 195), plane, fmt, clip, path, ink, false) != 2 ||
+        !guard(out, 0) || sdl_draw_lines(out, plane, fmt, clip, path, ink, false) != 0 {
+        return violation(report, b"point or stroke size and stride");
+    }
+    let alpha = n & 255;
+    native.put_i32(points, 0, 0i64);
+    native.put_i32(points, 4, 6i64);
+    native.put_i32(points, 8, -1i64);
+    if sdl_draw_points(out, plane, fmt, clip, path, SdlInk(0xff00ff00 | alpha, 4, false)) != 0 {
+        return violation(report, b"modulated point");
+    }
+    for i in 0..49 {
+        let expected = if i == 42 { 0xa500a5a5 } else if i % 8 == 0 { color } else { 0xa5a5a5a5 };
+        if native.u32(native.view(out), 4 * i) != expected {
+            return violation(report, b"reverse diagonal, clipped or modulated point");
+        }
+    }
+    if !guard(out, 196) { return violation(report, b"stroke output extent"); }
+    return 0;
+}

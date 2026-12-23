@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_chroma_planes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = 1 + n % 15;
+    let h = 1 + _draw(n, 1) % 13;
+    let shape = SdlPlane(w, h, 0);
+    let pairs = (w + 1) / 2;
+    let chroma = pairs * ((h + 1) / 2);
+    let pixels = w * h;
+    let size = pixels + 2 * chroma;
+    let iyuv = sdl_video_format(b"iyuv");
+    let nv = sdl_video_format(b"nv12");
+    let deep = sdl_video_format(b"p010");
+    let planar = sdl_video_layout(iyuv, shape);
+    let uv = sdl_video_layout(nv, shape);
+    let words = sdl_video_layout(deep, shape);
+    if iyuv != 0x56555949 || nv != 0x3231564e || deep != 0x30313050 ||
+        sdl_video_kind(nv) != 2 || sdl_video_kind(~0) != 0 || sdl_video_format(b"nv") != 0 ||
+        planar.length != size || planar.pitch != w || planar.u != pixels || planar.v != pixels + chroma ||
+        uv.length != size || uv.u != pixels || uv.v != pixels + 1 || uv.chroma != pairs * 2 ||
+        words.length != 2 * size || words.chroma != 4 * pairs ||
+        sdl_video_layout(deep, SdlPlane(w, h, 2 * w + 1)).kind != 0 ||
+        sdl_video_layout(nv, SdlPlane(~0, h, 0)).length != 0 ||
+        sdl_pixel_bytes(b"iyuv", w, h) != size || sdl_pixel_bytes(b"rgba32", w, h) != 4 * pixels ||
+        sdl_pixel_bytes(b"nv12", 16384, 4097) != 0 || sdl_pixel_bytes(b"p010", 0, 1) != 0 {
+        return violation(report, b"video size, odd dimensions, pitch or limits");
+    }
+    let bytes = native.region(work, 0, size);
+    for i in 0..size { native.put_u8(bytes, i, _draw(n, i) & 255); }
+    let src = native.view(bytes);
+    if sdl_video_convert(iyuv, src, shape, nv, native.region(out, 0, size - 1), shape) ||
+        !guard(out, 0) || !sdl_video_convert(iyuv, src, shape, nv, out, shape) ||
+        !native.equal(native.slice(src, 0, pixels), native.slice(native.view(out), 0, pixels)) || !guard(out, size) {
+        return violation(report, b"short video plane or changed luma");
+    }
+    for i in 0..chroma {
+        if native.u8(native.view(out), pixels + 2 * i) != native.u8(src, pixels + i) ||
+            native.u8(native.view(out), pixels + 2 * i + 1) != native.u8(src, pixels + chroma + i) {
+            return violation(report, b"NV12 chroma interleave");
+        }
+    }
+    let packed = native.slice(native.view(out), 0, size);
+    let high = native.region(out, size, 2 * size);
+    let restored = native.region(work, size, size);
+    if !sdl_video_convert(nv, packed, shape, deep, high, shape) ||
+        !sdl_video_convert(deep, native.view(high), shape, iyuv, restored, shape) ||
+        !native.equal(native.view(restored), src) || !guard(work, 2 * size) || !guard(out, 3 * size) {
+        return violation(report, b"video depth conversion inverse");
+    }
+    for i in 0..size {
+        if native.u16(native.view(high), 2 * i) != native.u8(packed, i) << 8 {
+            return violation(report, b"P010 high bits");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_video_gray(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = n % 7 + 1;
+    let h = _draw(n, 1) % 20 + 1;
+    let c = _draw(n, 0) & 255;
+    let rgba = 0xff000000 | (c * 0x010101);
+    let frame = SdlPlane(w, h, 0);
+    let rgb = SdlPlane(w, h, w * 4);
+    let size = w * h * 4;
+    let length = sdl_pixel_bytes(b"nv12", w, h);
+    let space = sdl_video_space(b"bt709_full");
+    let format = sdl_video_format(b"nv12");
+    let source = native.region(work, 0, size);
+    native.fill_u32(source, 0, w * h, rgba);
+    let data_in = native.view(source);
+    if space != 0x22100421 || sdl_video_space(b"unknown") != 0 ||
+        sdl_video_rgb(format, space, 0, true) != 0x16161804 ||
+        sdl_video_rgb(format, 0, 0, false) != 0 ||
+        sdl_video_encode(data_in, rgb, format, space, native.region(out, 0, length - 1), frame) ||
+        !guard(out, 0) || !sdl_video_encode(data_in, rgb, format, space, out, frame) || !guard(out, length) {
+        return violation(report, b"video encoding plan or capacity");
+    }
+    let encoded = native.slice(native.view(out), 0, length);
+    for i in 0..length {
+        if native.u8(encoded, i) != (if i < w * h { c } else { 128 }) {
+            return violation(report, b"gray luma or neutral chroma");
+        }
+    }
+    let dst = native.region(work, size, size);
+    if sdl_video_decode(format, space, encoded, frame, 0x16362004, native.region(dst, 0, size - 1), rgb) ||
+        !guard(work, size) || !sdl_video_decode(format, space, encoded, frame, 0x16362004, dst, rgb) ||
+        !native.equal(native.view(dst), data_in) || !guard(work, size * 2) {
+        return violation(report, b"video decoding precision or destination extent");
+    }
+    return 0;
+}
+
+export fn test_kernel_patch(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let id = sdl_video_format(b"iyuv");
+    let plane = SdlPlane(4, 4, 0);
+    let x = n % 4;
+    let y = _draw(n, 1) % 4;
+    let box = SdlRect(math.i64_from_bits(x), math.i64_from_bits(y), 1i64, 1i64);
+    let bytes = hex"000102030405060708090a0b0c0d0e0f1011121314151617";
+    if sdl_video_patch(id, bytes, plane, native.region(out, 0, 23), plane, box) ||
+        !guard(out, 0) || !sdl_video_patch(id, bytes, plane, out, plane, box) || !guard(out, 24) {
+        return violation(report, b"short video patch");
+    }
+    let chroma = y / 2 * 2 + x / 2;
+    for i in 0..24 {
+        let touched = i == 4 * y + x || i == 16 + chroma || i == 20 + chroma;
+        if native.u8(native.view(out), i) != (if touched { i } else { 0xa5 }) {
+            return violation(report, b"patch crossed shared chroma or luma bounds");
+        }
+    }
+    return 0;
+}

@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_io_bounds(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let length = native.length(data);
+    let position = _draw(n, 0) % (length + 1);
+    let available = length - position;
+    let want = _draw(n, 1) % 514;
+    let take = if want < available { want } else { available };
+    let invalid = sdl_io_read(out, data, ~0);
+    if invalid.status != 1 || invalid.count != 0 || !guard(out, 0) {
+        return violation(report, b"invalid read changed destination");
+    }
+    let result = sdl_io_read(native.region(out, 0, want), data, position);
+    if result.position != position + take || result.length != length || result.count != take ||
+        result.status != (if take == want { 0 } else { 2 }) || !guard(out, take) ||
+        !native.equal(native.slice(native.view(out), 0, take), native.slice(data, position, take)) {
+        return violation(report, b"read extent or short read");
+    }
+    let fixed = sdl_io_write(work, length, position, data, false);
+    if fixed.position != length || fixed.length != length || fixed.count != available ||
+        fixed.status != (if position == 0 { 0 } else { 1 }) || !guard(work, length) ||
+        !native.equal(native.slice(native.view(work), position, available), native.slice(data, 0, available)) {
+        return violation(report, b"partial write");
+    }
+    if position > 0 && native.u8(native.view(work), position - 1) != 0xa5 {
+        return violation(report, b"changed prefix");
+    }
+    if length != 0 {
+        let small = native.region(work, length, length - 1);
+        let refused = sdl_io_write(small, 0, 0, data, true);
+        if refused.status != 1 || refused.count != 0 || refused.position != 0 || !guard(work, length) {
+            return violation(report, b"short dynamic write");
+        }
+    }
+    let extended = sdl_io_write(work, length, length, data, true);
+    if extended.status != 0 || extended.count != length || extended.position != 2 * length ||
+        extended.length != 2 * length || !guard(work, 2 * length) ||
+        !native.equal(native.slice(native.view(work), length, length), data) {
+        return violation(report, b"dynamic write");
+    }
+    let length64 = math.i64_from_bits(length);
+    let offset = math.i64_from_bits(n);
+    let seek = sdl_io_seek(length, position, offset, 1);
+    if seek < 0i64 || seek > length64 || sdl_io_seek(length, length + 1, offset, 0) != -1i64 ||
+        sdl_io_seek(length, position, -9223372036854775808i64, 2) != 0i64 ||
+        sdl_io_seek(length, position, length64, 0) != length64 ||
+        sdl_io_seek(length, position, offset, 3) != -1i64 ||
+        sdl_io_seek(length, position, 0i64, 1) != math.i64_from_bits(position) {
+        return violation(report, b"seek beyond limits");
+    }
+    let capacity = sdl_io_capacity(length, position, want, 16, 4096);
+    if capacity < length || capacity > 4096 || capacity < position + want ||
+        (capacity > length && capacity % 16 != 0) ||
+        sdl_io_capacity(length, position, available, 0, 4096) != length ||
+        sdl_io_capacity(length, position, ~0, n, 4096) != 0 ||
+        sdl_io_capacity(0, 0, 32, 16, 48) != 48 {
+        return violation(report, b"block growth");
+    }
+    return 0;
+}
+
+export fn test_kernel_io_words(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let width = 1 << (n & 3);
+    let big = (n & 4) == 0;
+    let mask = (~0) >> (64 - width * 8);
+    let value = _draw(n, 1);
+    let field = native.region(out, 1, width);
+    if !sdl_io_put(field, value, big) || sdl_io_integer(native.view(field), big) != (value & mask) ||
+        native.u8(native.view(out), 0) != 0xa5 || !guard(out, width + 1) {
+        return violation(report, b"word round trip");
+    }
+    for i in 0..width {
+        let index = if big { width - 1 - i } else { i };
+        if native.u8(native.view(out), 1 + index) != ((value >> (i * 8)) & 255) {
+            return violation(report, b"word endianness");
+        }
+    }
+    let invalid = native.region(work, 0, 3);
+    let order = sdl_io_word(b"i32be", true);
+    let signed = sdl_io_extend(value, width, true);
+    let negative = ((value >> (8 * width - 1)) & 1) == 1;
+    if sdl_io_put(invalid, n, big) || sdl_io_integer(native.view(invalid), big) != 0 || !guard(work, 0) ||
+        order.width != 4 || !order.big || sdl_io_word(b"i32be", false).width != 0 ||
+        sdl_io_word(b"u64le", false).width != 8 || sdl_io_word(b"u8", false).width != 1 ||
+        sdl_io_word(b"u16xx", false).width != 0 || sdl_io_extend(value, width, false) != (value & mask) ||
+        (signed & mask) != (value & mask) || (signed >> 63 == 1) != negative ||
+        sdl_io_extend(n, ~0, true) != 0 {
+        return violation(report, b"invalid widths and sign extension");
+    }
+    let word = sdl_io_word(data, big);
+    if word.width > 8 || (word.width != 0 && (word.width & (word.width - 1)) != 0) {
+        return violation(report, b"unknown word size");
+    }
+    return 0;
+}
+
+export fn test_kernel_io_flow(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = 1 + n % 4096;
+    let part = _draw(n, 0) % size;
+    let read = sdl_io_load(math.i64_from_bits(size), size);
+    let write = sdl_io_save(size);
+    if read.request != size || read.operation != 1 || read.writing || read.streaming ||
+        write.request != size || write.operation != 1 || !write.writing || write.streaming ||
+        sdl_io_load(math.i64_from_bits(size), size - 1).operation != 3 ||
+        sdl_io_load(-1i64, 0).operation != 3 || sdl_io_save(0).operation != 0 ||
+        sdl_io_step(read, size + 1, 0).operation != 3 || sdl_io_step(write, 0, 0).operation != 3 {
+        return violation(report, b"request validation");
+    }
+    let waiting = sdl_io_step(write, 0, 3);
+    let partial = if part == 0 { waiting } else { sdl_io_step(waiting, part, 0) };
+    let done = sdl_io_step(partial, size - part, 0);
+    if waiting.operation != 2 || waiting.total != 0 || waiting.request != size ||
+        partial.total != part || partial.request != size - part || done.total != size ||
+        done.request != 0 || done.operation != 0 || sdl_io_step(done, 0, 0).operation != 3 {
+        return violation(report, b"retry, partial write and terminal state");
+    }
+    let mut stream = sdl_io_load(-1i64, size);
+    if !stream.streaming || stream.writing || sdl_io_step(stream, 0, 2).operation != 0 {
+        return violation(report, b"streaming EOF");
+    }
+    for i in 0..4 {
+        if stream.operation != 1 { break; }
+        if stream.capacity > size || stream.request > 1024 || stream.request == 0 ||
+            stream.total + stream.request > stream.capacity {
+            return violation(report, b"stream capacity");
+        }
+        stream = sdl_io_step(stream, stream.request, 0);
+    }
+    if stream.operation != 3 || stream.total != size || stream.request != 0 {
+        return violation(report, b"unconfirmed EOF at the limit");
+    }
+    return 0;
+}

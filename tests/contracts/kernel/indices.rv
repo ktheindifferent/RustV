@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+export fn test_kernel_index_rows(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let bits = 1 << (n % 4);
+    let low = n & 4 != 0;
+    let bitmap = SdlBitmap(bits, low, 0);
+    let width = 1 + _draw(n, 1) % 17;
+    let height = 1 + _draw(n, 2) % 8;
+    let stride = (width * bits + 7) / 8;
+    let size = stride * height;
+    let count = width * height;
+    let indices = native.region(work, 0, count);
+    let limit = 1 << bits;
+    for i in 0..count { native.put_u8(indices, i, _draw(n, i) % limit); }
+    let src = native.view(indices);
+    if sdl_index_bytes(width, height, bitmap) != size || sdl_index_bytes(width, ~0, bitmap) != 0 ||
+        sdl_index_bytes(width, height, SdlBitmap(bits, low, 1)) != 0 ||
+        sdl_pack_indices(src, width, height, bitmap, native.region(out, 0, size - 1)) ||
+        sdl_pack_indices(hex"02", 1, 1, SdlBitmap(1, low, 0), out) || !guard(out, 0) ||
+        !sdl_pack_indices(src, width, height, bitmap, out) || !guard(out, size) {
+        return violation(report, b"index row size, capacity or out-of-range value");
+    }
+    let packed = native.slice(native.view(out), 0, size);
+    for y in 0..height {
+        for x in 0..stride * (8 / bits) {
+            let byte = native.u8(packed, y * stride + x * bits / 8);
+            let k = x % (8 / bits);
+            let pos = if low { k } else { 8 / bits - 1 - k };
+            let expected = if x < width { native.u8(src, y * width + x) } else { 0 };
+            if ((byte >> (pos * bits)) & (limit - 1)) != expected {
+                return violation(report, b"packed index bit order or row padding");
+            }
+        }
+    }
+    let unpacked = native.region(work, count, count);
+    if sdl_unpack_indices(packed, width, height, bitmap, native.region(work, count, count - 1)) ||
+        !guard(work, count) || !sdl_unpack_indices(packed, width, height, bitmap, unpacked) ||
+        !native.equal(src, native.view(unpacked)) || !guard(work, 2 * count) {
+        return violation(report, b"index unpacking or short write");
+    }
+    let colors = native.region(work, 512, 4 * limit);
+    for i in 0..limit { native.put_u32(colors, i * 4, 0x03020100 | i); }
+    let table = native.view(colors);
+    let rgba = native.region(out, size, 4 * count);
+    let cache = native.region(work, 1536, 2048);
+    if sdl_expand_indices(hex"01", 1, 1, SdlBitmap(8, false, 0), b"abcd", rgba) ||
+        !guard(out, size) || !sdl_expand_indices(packed, width, height, bitmap, table, rgba) ||
+        !guard(out, size + 4 * count) || !sdl_palette_indices(native.view(rgba), table, unpacked, cache) ||
+        !native.equal(src, native.view(unpacked)) || !guard(work, 3584) {
+        return violation(report, b"palette expansion, quantization or cache size");
+    }
+    for i in 0..count {
+        if native.u32(native.view(rgba), i * 4) != (0x03020100 | native.u8(src, i)) {
+            return violation(report, b"expanded palette entry");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_indexed_blit(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let palette = hex"ff0000ff00ff00ff";
+    let id = 0x16462004;
+    if !sdl_init_format(work, id, sdl_pixel_masks(id)) { return violation(report, b"palette format"); }
+    let fmt = native.slice(native.view(work), 0, 32);
+    let table = native.region(work, 32, 1024);
+    if sdl_index_map(palette, palette, native.region(out, 0, 255)) || !guard(out, 0) ||
+        !sdl_index_map(palette, hex"00ff00ffff0000ff", out) ||
+        !native.equal(native.slice(native.view(out), 0, 2), hex"0100") || !guard(out, 256) ||
+        sdl_index_colors(palette, fmt, n, native.region(table, 0, 1023)) || !guard(work, 32) ||
+        !sdl_index_colors(palette, fmt, 0xffffffff, table) || !guard(work, 1056) {
+        return violation(report, b"index mapping or slot capacity");
+    }
+    let from = SdlRows(SdlPlane(2, 1, 1), false);
+    let to = SdlRows(SdlPlane(2, 1, 8), false);
+    let bits = SdlBitmap(1, false, 0);
+    let copy = SdlCopy(0, 0xffffffff, 0);
+    let dst = native.region(out, 256, 8);
+    if sdl_index_mode(1, 4, 0, 255) != 1 || sdl_index_mode(1, 4, 18, 128) != 2 ||
+        sdl_index_mode(3, 4, 0, 0) != 0 ||
+        sdl_blit_indexed(hex"40", from, bits, palette, b"abc", dst, to, fmt, copy) || !guard(out, 256) ||
+        !sdl_blit_indexed(hex"40", from, bits, palette, native.view(table), dst, to, fmt, copy) ||
+        native.u32(native.view(dst), 0) != 0xff0000ff || native.u32(native.view(dst), 4) != 0x00ff00ff {
+        return violation(report, b"indexed copy");
+    }
+    let alpha = n & 255;
+    let blend = SdlCopy(18, 0xffffff00 | alpha, 0);
+    if !sdl_blit_indexed(hex"80", from, bits, palette, b"", dst, to, fmt, blend) ||
+        native.u32(native.view(dst), 0) != (((255 - alpha) << 24) | (alpha << 16) | 255) ||
+        native.u32(native.view(dst), 4) != ((alpha << 24) | ((255 - alpha) << 16) | 255) ||
+        !guard(out, 264) {
+        return violation(report, b"indexed source-over opacity");
+    }
+    return 0;
+}

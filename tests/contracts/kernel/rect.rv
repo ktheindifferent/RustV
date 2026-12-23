@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_rectangles(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = math.i64_from_bits(1 + n % 128);
+    let h = math.i64_from_bits(1 + _draw(n, 0) % 128);
+    let x = math.i64_from_bits(_draw(n, 1) % 130);
+    let a = SdlRect(0i64, 0i64, w, h);
+    let b = SdlRect(x, 0i64, w, h);
+    let intersection = sdl_rect_intersection(a, b);
+    let outer = sdl_rect_union(b, a);
+    if !sdl_rect_safe(a) || sdl_rect_safe(SdlRect(-1073741824i64, 0i64, w, h)) ||
+        sdl_rect_safe(SdlRect(x, 0i64, 1073741823i64, h)) ||
+        intersection.found != (x < w) || sdl_rect_overlaps(b, a) != (x < w) ||
+        (intersection.found && (intersection.value.x != x || intersection.value.w != w - x ||
+        intersection.value.y != 0i64 || intersection.value.h != h)) ||
+        outer.x != 0i64 || outer.y != 0i64 || outer.w != w + x || outer.h != h {
+        return violation(report, b"half-open rectangles");
+    }
+    let line = sdl_rect_line(a, -2147483648i64, 0i64, 2147483647i64, 0i64);
+    let diagonal = sdl_rect_line(a, -2147483648i64, -2147483648i64, 2147483647i64, 2147483647i64);
+    let end = (if w < h { w } else { h }) - 1i64;
+    if !line.hit || line.x1 != 0i64 || line.x2 != w - 1i64 || !diagonal.hit ||
+        diagonal.x1 != 0i64 || diagonal.y1 != 0i64 || diagonal.x2 != end || diagonal.y2 != end ||
+        sdl_rect_line(a, 0i64, h, w, h).hit {
+        return violation(report, b"signed 32-bit segment clipping");
+    }
+    let points = sdl_rect_points(data, true, a, true);
+    if points.found && (points.value.x < 0i64 || points.value.y < 0i64 || points.value.w < 1i64 ||
+        points.value.h < 1i64 || points.value.x + points.value.w > w || points.value.y + points.value.h > h) {
+        return violation(report, b"clipped points");
+    }
+    if !native.put_i32(out, 0, 0i64) || !native.put_i32(out, 4, -2i64) ||
+        !native.put_i32(out, 8, w) || !native.put_i32(out, 12, h + 2i64) {
+        return violation(report, b"rectangle fixture");
+    }
+    let bounds = sdl_rect_points(native.slice(native.view(out), 0, 16), false, a, true);
+    let rows = sdl_span(native.slice(native.view(out), 0, 16), w, h);
+    if !bounds.found || bounds.value.w != w + 1i64 || bounds.value.h != h + 5i64 ||
+        !rows.found || rows.value.y != 0i64 || rows.value.h != h || rows.value.w != w ||
+        sdl_span(native.slice(native.view(out), 0, 15), w, h).found ||
+        sdl_rect_points(native.slice(native.view(out), 0, 7), false, a, true).found {
+        return violation(report, b"integer points, rows and truncated records");
+    }
+    return 0;
+}
+
+export fn test_kernel_float_rectangles(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = math.from_int(n & 255) + 0.5;
+    let h = math.from_int((n >> 8) & 255) + 0.25;
+    let a = SdlFRect(0.0, 0.0, w, h);
+    let b = SdlFRect(w, 0.0, w, h);
+    let intersection = sdl_frect_intersection(a, b);
+    let outer = sdl_frect_union(b, a);
+    if !sdl_frect_safe(a) || sdl_frect_safe(SdlFRect(-1073741824.0, 0.0, w, h)) ||
+        sdl_frect_safe(SdlFRect(0.0, 0.0, w, math.from_bits(0x7f800000))) ||
+        !intersection.found || !sdl_frect_overlaps(b, a) || intersection.value.x != w ||
+        intersection.value.w != 0.0 || intersection.value.h != h || outer.x != 0.0 ||
+        outer.y != 0.0 || outer.w != w * 2.0 || outer.h != h ||
+        sdl_frect_overlaps(a, SdlFRect(w + 0.25, 0.0, w, h)) {
+        return violation(report, b"continuous, closed rectangles");
+    }
+    let line = sdl_frect_line(a, -1.0, h, w + 1.0, h);
+    let diagonal = sdl_frect_line(a, -1.0, -1.0, 512.0, 512.0);
+    let end = if w < h { w } else { h };
+    if !line.hit || line.x1 != 0.0 || line.x2 != w || !diagonal.hit ||
+        diagonal.x1 != 0.0 || diagonal.y1 != 0.0 || diagonal.x2 != end || diagonal.y2 != end ||
+        sdl_frect_line(a, 0.0, h + 1.0, w, h + 1.0).hit {
+        return violation(report, b"horizontal and diagonal clipping");
+    }
+    if !native.put_f32(out, 0, 0.0) || !native.put_f32(out, 4, h) ||
+        !native.put_f32(out, 8, w) || !native.put_f32(out, 12, 0.0) {
+        return violation(report, b"float fixture");
+    }
+    let both = sdl_frect_points(native.slice(native.view(out), 0, 16), true, a, true);
+    let one = sdl_frect_points(native.slice(native.view(out), 0, 15), true, a, true);
+    if !both.found || both.value.x != 0.0 || both.value.y != 0.0 || both.value.w != w ||
+        both.value.h != h || !one.found || one.value.y != h || one.value.w != 0.0 ||
+        one.value.h != 0.0 || sdl_frect_points(b"", false, b, true).found {
+        return violation(report, b"point extent or partial float pair");
+    }
+    return 0;
+}

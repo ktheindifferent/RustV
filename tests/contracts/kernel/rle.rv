@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+export fn test_kernel_keyed_runs(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let fmt = pixel_format(work, 0, 0x16362004);
+    let row = SdlRows(SdlPlane(5, 1, 20), false);
+    let area = SdlRect(0i64, 0i64, 5i64, 1i64);
+    let op = SdlCopy(1024, 0xffffffff, 0);
+    let src = native.region(work, 32, 20);
+    native.put_u32(src, 0, 0xff000000);
+    native.put_u32(src, 4, 0xffff0000);
+    native.put_u32(src, 8, (n & 0xffffffff) | 1);
+    native.put_u32(src, 12, 0);
+    native.put_u32(src, 16, 0xff00ff00);
+    let pixels = native.view(src);
+    let size = sdl_rle_encode(pixels, row, fmt, fmt, op, true, native.region(out, 0, 0));
+    if size != 44 || sdl_rle_mode(fmt, fmt, 1024, true) != 1 || sdl_rle_mode(fmt, fmt, 1024, false) != 0 ||
+        sdl_rle_encode(pixels, row, fmt, fmt, op, true, native.region(out, 0, size - 1)) != 0 ||
+        !guard(out, size - 1) || sdl_rle_encode(pixels, row, fmt, fmt, op, true, out) != size ||
+        !guard(out, size) {
+        return violation(report, b"RLE size query, capacity or mode");
+    }
+    let runs = native.slice(native.view(out), 0, size);
+    let dst = native.region(work, 52, 20);
+    if sdl_rle_draw(native.slice(runs, 0, n % size), 5, 1, 1, area, dst, row, fmt, 255) ||
+        sdl_rle_draw(runs, 5, 1, 1, area, dst, row, fmt, 256) || !guard(work, 52) {
+        return violation(report, b"truncated stream or out-of-range alpha");
+    }
+    // Corrupt only the last run. No earlier run may be painted.
+    let original = native.u64(runs, 32);
+    native.put_u64(out, 32, 4 | (2 << 32));
+    if sdl_rle_draw(runs, 5, 1, 1, area, dst, row, fmt, 255) || !guard(work, 52) {
+        return violation(report, b"partially drew a malformed row");
+    }
+    native.put_u64(out, 32, original);
+    if !sdl_rle_draw(runs, 5, 1, 1, area, dst, row, fmt, 255) || !guard(work, 72) {
+        return violation(report, b"RLE output extent");
+    }
+    for i in 0..5 {
+        let word = native.u32(pixels, 4 * i);
+        if native.u32(native.view(dst), 4 * i) != (if i == 0 || i == 3 { 0xa5a5a5a5 } else { word }) {
+            return violation(report, b"RLE key ignored or visible pixel lost");
+        }
+    }
+    native.fill_u8(dst, 0, 20, 0);
+    let fade = n % 255;
+    if !sdl_rle_draw(runs, 5, 1, 1, area, dst, row, fmt, fade) ||
+        native.u32(native.view(dst), 4) != ((255 * fade / 256) << 16) ||
+        native.u32(native.view(dst), 16) != ((255 * fade / 256) << 8) ||
+        native.u32(native.view(dst), 12) != 0 || !guard(work, 72) {
+        return violation(report, b"RLE constant alpha or color key");
+    }
+    return 0;
+}
+
+export fn test_kernel_alpha_runs(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let fmt = pixel_format(work, 0, 0x16362004);
+    let row = SdlRows(SdlPlane(3, 1, 12), false);
+    let area = SdlRect(0i64, 0i64, 3i64, 1i64);
+    let front = native.region(work, 32, 12);
+    let alpha = 1 + n % 254;
+    native.put_u32(front, 0, 0x00ffffff);
+    native.put_u32(front, 4, 0xffabcdef);
+    native.put_u32(front, 8, (alpha << 24) | 0xff0000);
+    let size = sdl_rle_encode(native.view(front), row, fmt, fmt, SdlCopy(16, 0, 0), true, out);
+    if size != 40 || sdl_rle_mode(fmt, fmt, 16, true) != 2 || !guard(out, size) {
+        return violation(report, b"transparent, solid and translucent run lengths");
+    }
+    let dst = native.region(work, 44, 12);
+    native.fill_u32(dst, 0, 3, 0xff0000ff);
+    if !sdl_rle_draw(native.slice(native.view(out), 0, size), 3, 1, 2, area, dst, row, fmt, 255) ||
+        native.u32(native.view(dst), 0) != 0xff0000ff || native.u32(native.view(dst), 4) != 0xffabcdef ||
+        native.u32(native.view(dst), 8) != (0xff000000 | ((255 * alpha / 256) << 16) | (255 * (256 - alpha) / 256)) ||
+        !guard(work, 56) {
+        return violation(report, b"RLE transparent gap, solid copy or translucent factor");
+    }
+    return 0;
+}
