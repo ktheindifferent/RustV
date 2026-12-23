@@ -604,6 +604,13 @@ to check which callbacks run and in what order. Include all five outcomes
 of `result.using` when changing cleanup. Acquisition failure skips both
 callbacks. If both the body and cleanup fail, the body error comes first.
 
+Run `python3 tools/contracts.py stdlib.error --cases 4096` for changes to
+`core/error*.rv` and `stdlib/modules/error_host.rs`. The generated chains
+use the last assigned code at each layer and search from the outermost
+layer. Check the preserved OS number against the original failure in a
+temporary directory. Keep the 20,001-layer walk in
+`tests/structured_errors.rv` separate from the per-input formatting cases.
+
 `language.patterns` checks guard retries, signed domains and snapshots
 of nested rest captures. `language.diagnostics` uses the runner's selected
 driver. Keep each diagnostic file a function of one input so the recovery

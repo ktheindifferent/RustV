@@ -208,6 +208,13 @@ for unequal inputs, stable ordering of tied keys and callbacks that
 must stop at the first error. The lazy iterator tests count input
 requests, including requests that return the end of a stream.
 
+The [structured error tests](../tests/contracts/stdlib/error.rv) build
+chains of up to 16 layers with empty and repeated codes, Unicode filenames
+and positions up to the largest unsigned integer. They compare every
+layer, the nearest match and the exact bytes in both report formats.
+Wrapping a missing file error must preserve the system code and call the
+description once. Run `python3 tools/contracts.py stdlib.error --cases 4096`.
+
 The [record tests](../tests/contracts/language/records.rv) read older
 field names in JSON, CSV and TOML. They compare the exact output of
 the migrated record, distinguish missing values from explicit empty

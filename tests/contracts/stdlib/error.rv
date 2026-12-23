@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
 use std error;
+use std fs;
+use std task;
+use std text;
 
 fn test_error_layers() -> result<unit> {
     trials(|n| {
@@ -67,6 +70,99 @@ fn test_error_results() -> result<unit> {
         let err(message) = error.into_text(error.explain(missing, "read"))
             else { return err("explain"); };
         test.equal(message, "read: " + reason);
+        ok(())
+    })
+}
+
+fn test_error_generated_chains() -> result<unit> {
+    trials(|n| {
+        let count = 1 + n % 16;
+        let mut value = error.new("");
+        let mut messages = list<text>();
+        let mut codes = list<text>();
+        let mut labels = list<text>();
+        let mut bytes = 0;
+        for i in 0..count {
+            let key = draw(n,i);
+            let message = int_text(i) + sample_text(key);
+            let tag = ["","A","B","A"][key % 4];
+            let source = sample_text(key ^ n);
+            let line = [0,1,MAX_INT,key][i % 4];
+            let column = [0,1,MAX_INT,n][(key >> 2) % 4];
+            let site = error.position(source,line,column);
+            let item = if i == 0 { error.new(message) } else { error.context(value,message) };
+            let original = error.at(error.with_code(item,"old"),error.position("old",0,0));
+            value = error.with_code(error.at(original,site),tag);
+            test.equal(error.code(original),some("old"));
+            test.expect(error.location(original) == some(error.position("old",0,0)),"replaced original");
+            test.expect(error.location(value) == some(site),"lost updated location");
+            let mut label = f"[{tag}] {message} at {source}";
+            if line > 0 {
+                label += f":{line}";
+                if column > 0 { label += f":{column}"; }
+            }
+            push(messages,message);
+            push(codes,tag);
+            push(labels,label);
+            bytes += text.byte_len(label);
+        }
+
+        test.equal(error.depth(value),count);
+        test.equal(error.message(error.root(value)),messages[0]);
+        let chain = error.chain(value);
+        test.equal(list_len(chain),count);
+        for j, layer in chain {
+            let i = count-1-j;
+            test.equal(error.message(layer),messages[i]);
+            test.equal(error.code(layer),some(codes[i]));
+            test.equal(is_some(error.cause(layer)),i > 0);
+        }
+        for code in ["","A","B","old"] {
+            let mut nearest = none::<int>();
+            for i, name in codes { if name == code { nearest = some(i); } }
+            let found = error.find_code(value,code);
+            if let some(i) = nearest {
+                let layer = option_ok_or(found,"missing code")?;
+                test.equal(error.message(layer),messages[i]);
+                test.equal(error.depth(layer),i+1);
+            } else { test.expect(is_none(found),"unexpected code"); }
+        }
+        list_reverse(labels);
+        let one = error.report(value);
+        let many = error.render(value);
+        test.equal(one,text_join(labels,": "));
+        test.equal(many,text_join(labels,"\n  caused by "));
+        test.equal(text.byte_len(one),bytes+2*(count-1));
+        test.equal(text.byte_len(many),bytes+13*(count-1));
+        ok(())
+    })
+}
+
+fn test_error_system_cause_and_description() -> result<unit> {
+    let dir = fs.temporary()?;
+    let absent = fs.join(dir.path,"missing");
+    let err(problem) = fs.read_bounded_detailed(absent,1) else { return err("expected missing file"); };
+    let native = error.os_code(problem);
+    test.expect(is_some(native),"missing system code");
+    let before = error.report(problem);
+    trials(|n| {
+        let message = sample_text(n);
+        let calls: task.Slot<int> = task.slot();
+        let cause = error.at(error.with_code(problem,int_text(n)),error.position(message,n,MAX_INT));
+        let result: result<int,error.Error> = err(cause);
+        let detailed = error.with_context(result,|| {
+            test.expect(task.slot_publish(calls,0,n),"called description more than once");
+            message
+        });
+        let err(wrapped) = detailed else { return err("expected detailed error"); };
+        test.equal(task.slot_read(calls).value,some(n));
+        test.equal(error.kind(wrapped),some("not_found"));
+        test.equal(error.os_code(wrapped),native);
+        test.equal(error.os_code(error.root(wrapped)),native);
+        test.equal(error.depth(wrapped),1+error.depth(problem));
+        test.equal(error.message(wrapped),message);
+        test.equal(error.into_text(detailed),err(message+": "+error.report(cause)));
+        test.equal(error.report(problem),before);
         ok(())
     })
 }
