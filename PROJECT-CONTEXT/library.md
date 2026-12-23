@@ -438,6 +438,14 @@ results. `text.decimal32` and `text.decimal` use the binary32 and binary64
 rounding intervals respectively. The compiler uses these spellings for
 decimal literals. Keep support for nonfinite spellings in CSV. Check both widths
 with `python3 tests/decimal_text.py` and `python3 tools/contracts.py stdlib.text`.
+The fast path represents every sixteenth power of ten with a 128-bit
+significand rounded down. `_power` reconstructs intermediate powers,
+losing less than three low units. `_product` drops a final word, so
+the exact product differs by less than four units of the middle word.
+If a carry could change the answer or a halfway case is ambiguous,
+fall back to the exact coefficient. `tests/decimal_text.py` recomputes
+all 44 entries and verifies all 704 powers and the range of shifts.
+
 For exact rounding, keep a prefix longer than any binary64 midpoint
 and a sticky digit for a nonzero suffix. The largest midpoint numerator
 has 54 bits and the largest power of five is 1075, so 780 digits suffice.

@@ -1,11 +1,52 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Compare the shared decimal algorithms with native conversions."""
 from pathlib import Path
+import re
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
 from module_examples import ROOT, STAGES, SUFFIX
+
+
+def normalized(power):
+    """Exact 128-bit significand rounded down and unbiased exponent."""
+    numerator = 10 ** max(0, power)
+    denominator = 10 ** max(0, -power)
+    e = numerator.bit_length() - denominator.bit_length()
+    if numerator << max(0, -e) < denominator << max(0, e):
+        e -= 1
+    scaled = numerator << max(0, 127 - e)
+    return e, scaled // (denominator << max(0, e - 127))
+
+
+def verify_table():
+    source = (ROOT / "core/decimal.rv").read_text(encoding="utf-8")
+    blocks = re.findall(r"(\d+|_) \{ _Power\((\d+), (0x\w+), (0x\w+)\) \}", source)
+    assert len(blocks) == 44
+    for i, (tag, exponent, high, low) in enumerate(blocks):
+        q = 16 * i - 352
+        e, bits = normalized(q)
+        assert tag == (str(i) if i < 43 else "_")
+        assert int(exponent) == e + 1200 and bits == (int(high, 16) << 64 | int(low, 16))
+        for extra in range(16):
+            exact_e, exact_bits = normalized(q + extra)
+            product = bits * 10**extra
+            shift = product.bit_length() - 128
+            assert e + shift == exact_e
+            assert 0 <= exact_bits - (product >> shift) <= 2
+
+    # Check the decimal scale and the final shift for every possible
+    # binary exponent, including subnormals. Only use integer arithmetic.
+    for e in range(-1074, 1024):
+        k = e * 78913 // (1 << 18)
+        a = (1 << max(0, e)) * 10 ** max(0, -k)
+        b = (1 << max(0, -e)) * 10 ** max(0, k)
+        assert b <= a < 10 * b
+        assert 1 <= 62 - e - normalized(17 - k)[0] <= 8
+
+
+verify_table()
 
 
 with TemporaryDirectory(prefix="RustV decimal ") as directory:

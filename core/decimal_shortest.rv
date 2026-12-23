@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Find the shortest decimal inside the exact binary rounding interval.
 use std text as utf8;
+use std math;
 
 // Keep at most 18 central digits and remember whether anything nonzero
 // followed them. The adjacent bounds use the same scale as the centre.
@@ -60,6 +61,10 @@ fn _shortest(int bits, bool small, bool ties_up,
     let inclusive = m % 2 == 0;
     let base = bias + width + 2;
     let e = if exponent == 0 { 1 } else { exponent };
+    if let some(result) = _interval(4 * m, distance, 1200 + e - base,
+                                    inclusive, ties_up, |n, z, s| spell(n, z, s)) {
+        return sign + result;
+    }
     let fraction = e < base;
     let power = if fraction { base - e } else { e - base };
     let scale = if fraction { power } else { 0 };
@@ -70,7 +75,12 @@ fn _shortest(int bits, bool small, bool ties_up,
     let center = _prefix(limbs, drop);
     let low = _prefix(_scaled(4 * m - distance, power, fraction), drop);
     let high = _prefix(_scaled(4 * m + 2, power, fraction), drop);
-    let mut extra = size - drop - 1;
+    let (number, zeros) = _choose(center, low, high, size - drop - 1, inclusive, ties_up);
+    sign + spell(number, drop + zeros, scale)
+}
+
+fn _choose(_Prefix center, _Prefix low, _Prefix high, mut int extra,
+           bool inclusive, bool ties_up) -> (int, int) {
     let mut unit = _power10(extra);
     loop {
         let down = center.digits / unit;
@@ -82,14 +92,47 @@ fn _shortest(int bits, bool small, bool ties_up,
             let twice = (center.digits % unit) * 2;
             let up = twice > unit || (twice == unit && (ties_up || center.tail || down % 2 != 0));
             let mut value = if !lower || (upper && up) { down + 1 } else { down };
-            let mut zeros = drop + extra;
+            let mut zeros = extra;
             while value % 10 == 0 {
                 value /= 10;
                 zeros += 1;
             }
-            return sign + spell(value, zeros, scale);
+            return (value, zeros);
         }
         extra -= 1;
         unit /= 10;
     }
+}
+
+// Locate the three rounding boundaries at one scale. A value just
+// below an integer may cross it if the middle word carries. Defer those
+// cases to the exact representation. Only powers 0 through 55 have an
+// exact 128-bit significand, since 5^56 needs 131 bits.
+fn _boundary(int value, _Power p, int shift, bool exact) -> option<_Prefix> {
+    let (top, middle) = _product(value, p);
+    let mask = (1 << shift) - 1;
+    let tail = top & mask;
+    if tail == mask && middle >= 0xfffffffffffffffc { return none(); }
+    let rest = tail != 0 || middle != 0 || !exact || math.wrapping_mul(value, p.low) != 0;
+    some(_Prefix(top >> shift, rest))
+}
+
+fn _interval(int value, int distance, int binary, bool inclusive, bool ties_up,
+             fn(int, int, int) -> text spell) -> option<text> {
+    // 78913 / 2^18 gives the exact floor of e*log10(2) over the
+    // binary32 and binary64 exponent range. Keep at least 18 digits.
+    let left = math.leading_zeros(value);
+    let e = binary + 63 - left;
+    let index = if e >= 1200 { 369 - (((e - 1200) * 78913) >> 18) }
+        else { 369 + (((1200 - e) * 78913 + 262143) >> 18) };
+    let p = _power(index);
+    let shift = 2462 - e - p.exponent;
+    let exact = index >= 352 && index <= 407;
+    let some(center) = _boundary(value << left, p, shift, exact) else { return none(); };
+    let some(low) = _boundary((value - distance) << left, p, shift, exact) else { return none(); };
+    let some(high) = _boundary((value + 2) << left, p, shift, exact) else { return none(); };
+    let extra = if center.digits >= 1000000000000000000 { 18 } else { 17 };
+    let (number, zeros) = _choose(center, low, high, extra, inclusive, ties_up);
+    if index >= 352 { return some(spell(number, zeros, index - 352)); }
+    some(spell(number, zeros + (352 - index), 0))
 }

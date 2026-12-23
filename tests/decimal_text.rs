@@ -160,6 +160,30 @@ fn main() {
     ] {
         check(field);
     }
+    for exponent in -345..=310 {
+        for n in [
+            1,
+            5,
+            127,
+            1 << 24,
+            1 << 53,
+            1 << 63,
+            9_999_999_999_999_999_999u64,
+        ] {
+            for value in (n - 1)..=(n + 1) {
+                check(&format!("{value}e{exponent}"));
+            }
+        }
+        let power = format!("1e{exponent}");
+        let narrow = power.parse::<f32>().unwrap().to_bits();
+        let wide = power.parse::<f64>().unwrap().to_bits();
+        for bits in narrow.saturating_sub(2)..=narrow + 2 {
+            precision32(f32::from_bits(bits));
+        }
+        for bits in wide.saturating_sub(2)..=wide + 2 {
+            precision(f64::from_bits(bits), 6);
+        }
+    }
     let zeros = "0".repeat(65536);
     check(&format!(".{zeros}1e65537"));
     check(&format!("+1{zeros}e-65536"));

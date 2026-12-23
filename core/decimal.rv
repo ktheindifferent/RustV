@@ -47,6 +47,109 @@ fn _power10(int places) -> int {
     scale
 }
 
+// Exact powers use a 128-bit significand. Other entries truncate toward
+// zero. The binary exponent is biased by 1200 to keep shifts unsigned.
+// Entry i represents 10^(16*i - 352). See tests/decimal_text.py.
+copy struct _Power(int exponent, int high, int low);
+
+fn _block(int i) -> _Power {
+    match i {
+        0 { _Power(30, 0xcd42a11346f34f7d, 0x0092757bf2623727) }
+        1 { _Power(83, 0xe3e27a444d8d98b7, 0xfd1b1b2308169b25) }
+        2 { _Power(136, 0xfd00b897478238d0, 0x8920b098955522b4) }
+        3 { _Power(190, 0x8c71dcd9ba0b4925, 0x9ff0c08b7f1d0b14) }
+        4 { _Power(243, 0x9becce62836ac577, 0x4ee367f9430aec32) }
+        5 { _Power(296, 0xad1c8eab5ee43b66, 0xda3243650005eecf) }
+        6 { _Power(349, 0xc0314325637a1939, 0xfa911155fefb5308) }
+        7 { _Power(402, 0xd5605fcdcf32e1d6, 0xfb1e4a9a90880a64) }
+        8 { _Power(455, 0xece53cec4a314ebd, 0xa4f8bf5635246428) }
+        9 { _Power(509, 0x8380dea93da4bc60, 0x4247cb9e59f71e6d) }
+        10 { _Power(562, 0x91ff83775423cc06, 0x7b6306a34627ddcf) }
+        11 { _Power(615, 0xa21727db38cb002f, 0xb8ada00e5a506a7c) }
+        12 { _Power(668, 0xb3f4e093db73a093, 0x59ed216765690f56) }
+        13 { _Power(721, 0xc7caba6e7c5382c8, 0xfe64a52ee96b8fc0) }
+        14 { _Power(774, 0xddd0467c64bce4a0, 0xac7cb3f6d05ddbde) }
+        15 { _Power(827, 0xf64335bcf065d37d, 0x4d4617b5ff4a16d5) }
+        16 { _Power(881, 0x88b402f7fd75539b, 0x11dbcb0218ebb414) }
+        17 { _Power(934, 0x97c560ba6b0919a5, 0xdccd879fc967d41a) }
+        18 { _Power(987, 0xa87fea27a539e9a5, 0x3f2398d747b36224) }
+        19 { _Power(1040, 0xbb127c53b17ec159, 0x5560c018580d5d52) }
+        20 { _Power(1093, 0xcfb11ead453994ba, 0x67de18eda5814af2) }
+        21 { _Power(1146, 0xe69594bec44de15b, 0x4c2ebe687989a9b3) }
+        22 { _Power(1200, 0x8000000000000000, 0x0000000000000000) }
+        23 { _Power(1253, 0x8e1bc9bf04000000, 0x0000000000000000) }
+        24 { _Power(1306, 0x9dc5ada82b70b59d, 0xf020000000000000) }
+        25 { _Power(1359, 0xaf298d050e4395d6, 0x9670b12b7f410000) }
+        26 { _Power(1412, 0xc2781f49ffcfa6d5, 0x3cbf6b71c76b25fb) }
+        27 { _Power(1465, 0xd7e77a8f87daf7fb, 0xdc33745ec97be906) }
+        28 { _Power(1518, 0xefb3ab16c59b14a2, 0xc5cfe94ef3ea101e) }
+        29 { _Power(1572, 0x850fadc09923329e, 0x03e2cf6bc604ddb0) }
+        30 { _Power(1625, 0x93ba47c980e98cdf, 0xc66f336c36b10137) }
+        31 { _Power(1678, 0xa402b9c5a8d3a6e7, 0x5f16206c9c6209a6) }
+        32 { _Power(1731, 0xb616a12b7fe617aa, 0x577b986b314d6009) }
+        33 { _Power(1784, 0xca28a291859bbf93, 0x7d7b8f7503cfdcfe) }
+        34 { _Power(1837, 0xe070f78d3927556a, 0x85bbe253f47b1417) }
+        35 { _Power(1890, 0xf92e0c3537826145, 0xa7709a56ccdf8a82) }
+        36 { _Power(1944, 0x8a5296ffe33cc92f, 0x82bd6b70d99aaa6f) }
+        37 { _Power(1997, 0x9991a6f3d6bf1765, 0xacca6da1e0a8ef29) }
+        38 { _Power(2050, 0xaa7eebfb9df9de8d, 0xddbb901b98feeab7) }
+        39 { _Power(2103, 0xbd49d14aa79dbc82, 0x4b2d8644d8a74e18) }
+        40 { _Power(2156, 0xd226fc195c6a2f8c, 0x73832eec6fff3111) }
+        41 { _Power(2209, 0xe950df20247c83fd, 0x47c6b82ef32a2069) }
+        42 { _Power(2263, 0x81842f29f2cce375, 0xe6a1158300d46640) }
+        _ { _Power(2316, 0x8fcac257558ee4e6, 0x213a4f0aa5e8a7b1) }
+    }
+}
+
+// Return the high and middle words of the 192-bit product.
+fn _product(int value, _Power p) -> (int, int) {
+    let upper = math.mul_high(value, p.high);
+    let (middle, carry) = math.overflowing_add(
+        math.wrapping_mul(value, p.high), math.mul_high(value, p.low));
+    (if carry { upper + 1 } else { upper }, middle)
+}
+
+// Complete the power with at most fifteen decimal digits. Normalizing
+// multiplies the block's error by less than two, then drops less than
+// one final unit. The exact significand is in [stored, stored + 3).
+fn _power(int index) -> _Power {
+    let block = _block(index / 16);
+    let rest = index % 16;
+    if rest == 0 { return block; }
+    let factor = _power10(rest);
+    let (high, middle) = _product(factor, block);
+    let low = math.wrapping_mul(factor, block.low);
+    let shift = 64 - math.leading_zeros(high);
+    _Power(block.exponent + shift,
+        (high << (64 - shift)) | (middle >> shift),
+        (middle << (64 - shift)) | (low >> shift))
+}
+
+// Round the normalized product once. A truncated low word and the power
+// approximation can add fewer than four units to the middle word. If a
+// carry or an exact halfway case is possible, use the full coefficient.
+fn _short_bits(int digits, int index, bool small) -> option<int> {
+    let p = _power(index);
+    let left = math.leading_zeros(digits);
+    let (top, middle) = _product(digits << left, p);
+    if middle >= 0xfffffffffffffffc { return none(); }
+    let width = if small { 23 } else { 52 };
+    let bias = if small { 127 } else { 1023 };
+    let limit = 2 * bias + 1;
+    let bit = 63 - math.leading_zeros(top);
+    let exponent = p.exponent + (63 - left) + (bit - 62) + bias;
+    if exponent >= 1200 + limit { return some(limit << width); }
+    let extra = if exponent < 1201 { 1201 - exponent } else { 0 };
+    let shift = bit - width + extra;
+    if shift >= 64 { return none(); }
+    let half = 1 << (shift - 1);
+    let tail = top & ((1 << shift) - 1);
+    if tail == half && middle == 0 { return none(); }
+    let encoded = if exponent > 1201 { exponent - 1201 } else { 0 };
+    let bits = (encoded << width) + (top >> shift);
+    some(if tail >= half { bits + 1 } else { bits })
+}
+
 // Represent a binary fraction as an integer times a power of ten. Store
 // base 10^9 limbs from least significant to most significant. Each partial
 // product and carry fits in an unsigned 64-bit word.
@@ -186,6 +289,12 @@ fn _number_bits(list<int> digits, int point, bool small) -> int {
         let b = if power <= 18 { math.real(_power10(power)) }
             else { math.real(_power10(11)) * math.real(_power10(power - 11)) };
         return math.bits64(if multiply { a * b } else { a / b });
+    }
+    if n <= 19 {
+        let mut value = 0;
+        for digit in digits { value = value * 10 + digit; }
+        // point has bias 400. The decimal power index has bias 352.
+        if let some(bits) = _short_bits(value, point - 48 - n, small) { return bits; }
     }
     _round_binary(digits, point, small)
 }
