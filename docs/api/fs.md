@@ -536,6 +536,8 @@ Read exactly `length` bytes at the supplied byte offset. A zero-length read at t
 
 ### `fs.find_stamped`
 
+A match can span two input blocks. An empty pattern matches at byte zero after the file passes its stamp checks.
+
 Return the first matching byte offset, including matches across read boundaries. An empty search matches at zero. A missing sequence gives `ok(none())`. Memory use grows with the search sequence plus a fixed block.
 
 ### `fs.sha256_stamped`

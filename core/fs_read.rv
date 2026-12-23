@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The worker retains the file, the byte vector and any original system
+// error. A successful length check lets it give the vector to the caller.
+use std error;
+
+host fn limit_issue(text message) -> error.Error;
+host fn plain(error.Error issue) -> text;
+
+fn _ceiling(int maximum) -> int {
+    if maximum == 0xffffffffffffffff { return maximum; }
+    maximum + 1
+}
+
+fn _check_size(int size, int maximum) -> result<unit> {
+    if size > maximum { return err("file exceeds size limit"); }
+    ok(())
+}
+
+fn read_bounded_detailed(int maximum, mut fn(int) -> result<int,error.Error> receive)
+    -> result<unit,error.Error> {
+    let count = receive(_ceiling(maximum))?;
+    if let err(reason) = _check_size(count,maximum) { return err(limit_issue(reason)); }
+    ok(())
+}
+
+fn read_bounded(int maximum, mut fn(int) -> result<int,error.Error> receive) -> result<unit> {
+    match read_bounded_detailed(maximum,receive) {
+        ok(_) { ok(()) }
+        err(issue) { err(plain(issue)) }
+    }
+}
+
+// Test the directory entry before opening and the resulting descriptor
+// afterwards. On Linux the open also rejects links and requests nonblocking
+// access, so a replacement FIFO cannot hold the worker.
+fn _regular(bool before, mut fn() -> result<bool> open) -> result<unit> {
+    if !before || !open()? { return err("expected a regular file"); }
+    ok(())
+}
+
+fn read_regular_bounded(int maximum, mut fn(int) -> result<int> receive) -> result<unit> {
+    _check_size(receive(_ceiling(maximum))?, maximum)
+}
+
+fn read_text_bounded(int maximum, mut fn(int) -> result<int> receive,
+                     mut fn() -> result<text> decode) -> result<text> {
+    read_regular_bounded(maximum,receive)?;
+    decode()
+}
+
+fn read_stamped(int size, int maximum, mut fn(int) -> result<bytes> receive) -> result<bytes> {
+    _check_size(size,maximum)?;
+    receive(maximum)
+}
+
+fn read_range_stamped(int size, int offset, int length,
+                      mut fn(int,int) -> result<bytes> receive) -> result<bytes> {
+    if offset > size || length > size - offset { return err("range outside stamped file"); }
+    receive(offset,length)
+}
+
+// Check before closing the reader so a short read takes priority over
+// a subsequent change in the file stamp.
+fn _exact(int actual, int length) -> result<unit> {
+    if actual != length { return err("short read from stamped file"); }
+    ok(())
+}
+
+// Search the last width-1 bytes again with the next block. For long
+// needles enlarge the block, so every iteration adds at least that much
+// new data. Empty inputs still go through the caller's stamp check.
+fn find_stamped(int size, int width,
+                mut fn(int,int,int,int) -> result<option<int>> scan) -> result<option<int>> {
+    if width == 0 { return ok(some(0)); }
+    if width > size { return ok(none()); }
+    let overlap = width - 1;
+    let block = if width > 65536 { width } else { 65536 };
+    let capacity = block + overlap;
+    let mut offset = 0;
+    let mut carry = 0;
+    while offset < size {
+        let amount = if block < size - offset { block } else { size - offset };
+        let keep = if amount < size - offset { overlap } else { 0 };
+        if let some(index) = scan(capacity,carry,amount,keep)? {
+            return ok(some(offset - carry + index));
+        }
+        offset += amount;
+        carry = keep;
+    }
+    ok(none())
+}

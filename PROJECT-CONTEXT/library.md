@@ -1085,6 +1085,13 @@ keeps the native names and open directory iterator on one worker. Leave full
 paths intact for `child_directories` and only convert leaf names for `directory`.
 Use `python3 tools/contracts.py stdlib.fs` to exercise both views.
 
+`core/fs_read.rv` caps reads at one extra byte unless the limit is already
+the maximum integer. A worker owns the vector through the size check, then
+converts it into a string or shared bytes. `stdlib/modules/stamped_read.rs`
+checks identity on both sides of an operation. Keep the short-read check
+inside that interval. `find_stamped` reuses a single block and a compiled
+byte search, carrying one fewer byte than the needle length.
+
 [`core/streams.rv`](../core/streams.rv) defines native `Reader` and `Writer` traits and the file, memory and buffered implementations. Readers return the next state with each chunk. A short read leaves the pipeline open. An empty chunk ends it. `pump` preserves prefetched bytes and queued writes across limits. `transfer` flushes to the underlying writer. The caller retains responsibility for `io.commit` or `io.discard`. File handles share state even in a memory snapshot. Run `python3 tests/stream_traits.py` for custom implementations, copies, error paths and the [reference](../docs/api/streams.md).
 
 `stdlib/temporary/named.rs` supplies file handles and the no-overwrite

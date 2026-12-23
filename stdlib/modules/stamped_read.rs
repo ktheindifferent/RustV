@@ -5,6 +5,7 @@ use super::{
     encoding::Sha256,
     file_stamp::{metadata_stamp, FileStamp},
     fs::{read_limited, regular_reader},
+    fs_read::rustv,
 };
 use rustv_std::{prelude::TaskFuture, worker};
 use std::{
@@ -38,10 +39,9 @@ pub fn rv_read_stamped(
     maximum: u64,
 ) -> TaskFuture<Result<Arc<[u8]>, String>> {
     Box::pin(worker(move || {
-        if stamp.p_size > maximum {
-            return Err("file exceeds size limit".into());
-        }
-        with_file(&path, &stamp, |file| read_limited(file, maximum))
+        rustv::rv_read_stamped(stamp.p_size, maximum, |limit| {
+            with_file(&path, &stamp, |file| read_limited(file, limit))
+        })
     }))
 }
 
@@ -52,20 +52,17 @@ pub fn rv_read_range_stamped(
     length: u64,
 ) -> TaskFuture<Result<Arc<[u8]>, String>> {
     Box::pin(worker(move || {
-        if offset > stamp.p_size || length > stamp.p_size - offset {
-            return Err("range outside stamped file".into());
-        }
-        with_file(&path, &stamp, |file| {
-            file.seek(SeekFrom::Start(offset))
-                .map_err(|e| e.to_string())?;
-            let mut bytes = Vec::new();
-            file.take(length)
-                .read_to_end(&mut bytes)
-                .map_err(|e| e.to_string())?;
-            if bytes.len() as u64 != length {
-                return Err("short read from stamped file".into());
-            }
-            Ok(Arc::from(bytes))
+        rustv::rv_read_range_stamped(stamp.p_size, offset, length, |start, amount| {
+            with_file(&path, &stamp, |file| {
+                file.seek(SeekFrom::Start(start))
+                    .map_err(|e| e.to_string())?;
+                let mut data = Vec::new();
+                file.take(amount)
+                    .read_to_end(&mut data)
+                    .map_err(|e| e.to_string())?;
+                rustv::rv__exact(data.len() as u64, amount)?;
+                Ok(data.into())
+            })
         })
     }))
 }
@@ -91,46 +88,29 @@ pub fn rv_find_stamped(
 ) -> TaskFuture<Result<Option<u64>, String>> {
     Box::pin(worker(move || {
         with_file(&path, &stamp, |file| {
-            find(file, stamp.p_size, &needle).map_err(|e| e.to_string())
+            let mut buffer = Vec::new();
+            let mut search = None;
+            rustv::rv_find_stamped(
+                stamp.p_size,
+                needle.len() as u64,
+                |capacity, carry, count, keep| {
+                    if buffer.is_empty() {
+                        let size = usize::try_from(capacity).map_err(|_| {
+                            io::Error::from(io::ErrorKind::InvalidInput).to_string()
+                        })?;
+                        buffer.try_reserve_exact(size).map_err(|e| e.to_string())?;
+                        buffer.resize(size, 0);
+                    }
+                    let end = (carry + count) as usize;
+                    file.read_exact(&mut buffer[carry as usize..end])
+                        .map_err(|e| e.to_string())?;
+                    let index = search.get_or_insert_with(|| finder(&needle))(&buffer[..end]);
+                    if index.is_none() && keep != 0 {
+                        buffer.copy_within(end - keep as usize..end, 0);
+                    }
+                    Ok(index)
+                },
+            )
         })
     }))
-}
-
-fn find(file: &mut File, size: u64, needle: &[u8]) -> io::Result<Option<u64>> {
-    if needle.is_empty() {
-        return Ok(Some(0));
-    }
-    if needle.len() as u64 > size {
-        return Ok(None);
-    }
-
-    // Keep enough of the last block to cover every possible split match.
-    // Read at least that much new data per iteration even for long patterns.
-    let overlap = needle.len() - 1;
-    let block = (64 * 1024).max(needle.len());
-    let capacity = block
-        .checked_add(overlap)
-        .ok_or(io::ErrorKind::InvalidInput)?;
-    let mut buffer = Vec::new();
-    buffer
-        .try_reserve_exact(capacity)
-        .map_err(io::Error::other)?;
-    buffer.resize(capacity, 0);
-    let search = finder(needle);
-    let mut offset = 0;
-    let mut carry = 0;
-    while offset < size {
-        let next = (size - offset).min(block as u64) as usize;
-        let end = carry + next;
-        file.read_exact(&mut buffer[carry..end])?;
-        if let Some(index) = search(&buffer[..end]) {
-            return Ok(Some(offset - carry as u64 + index));
-        }
-        offset += next as u64;
-        if offset < size {
-            buffer.copy_within(end - overlap..end, 0);
-            carry = overlap;
-        }
-    }
-    Ok(None)
 }

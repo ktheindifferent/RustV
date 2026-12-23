@@ -112,6 +112,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     unicode_sources += [ROOT / f"core/unicode_{part}.rv" for part in
                         ("properties", "grapheme", "words", "sentences", "views", "width", "columns", "normalize")]
     translate("unicode_text", unicode_sources, "emit-sync", "--export-runtime")
+    translate("fs_read", [ROOT / "core/fs_read.rv"], "emit-sync", "--use-runtime", "crate::fs_read")
     translate("error", [ROOT / "core/error.rv"], "emit-sync", "--use-runtime", "crate::error")
     translate("stats_series", [ROOT / "core/stats_series.rv"], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")

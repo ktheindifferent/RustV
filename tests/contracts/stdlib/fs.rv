@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std encoding;
+use std error;
+use std text;
 use std fs;
 use std test;
 
@@ -99,6 +102,56 @@ fn test_fs_native_names_and_directories() -> result<unit> {
         test.equal(file,fs.join(fs.join(base,"a"),suffix));
         test.equal(fs.sibling(file,prefix,".rv")?,fs.join(fs.join(base,"a"),prefix + suffix + ".rv"));
         test.expect(is_err(fs.checked_join(base,prefix + "/../" + suffix)), "embedded parent");
+        ok(())
+    })
+}
+
+fn test_fs_bounded_and_stamped() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let name = fs.join(tmp.path,"bounded");
+    let maximum = 0xffffffffffffffff;
+    test.expect(fs.create_text(name,"")?, "empty file");
+    test.equal(fs.read_regular_bounded(name,0)?,b"");
+    test.equal(fs.read_text_bounded(name,0)?,"");
+    test.equal(fs.read_bounded(name,0)?,b"");
+    let empty = fs.file_stamp(name)?;
+    test.equal(fs.find_stamped(name,empty,b"")?,some(0));
+    test.expect(is_none(fs.find_stamped(name,empty,b"a")?), "empty file");
+    fs.replace_text(name,"雪")?;
+    let stamp = fs.file_stamp(name)?;
+    test.expect(is_err(fs.read_stamped(name,empty,maximum)), "stale stamp");
+    test.equal(fs.read_bounded(name,maximum)?,hex"e99baa");
+    test.equal(fs.read_text_bounded(name,maximum)?,"雪");
+    test.equal(fs.read_regular_bounded(name,maximum)?,hex"e99baa");
+    test.equal(fs.read_range_stamped(name,stamp,3,0)?,b"");
+    test.expect(is_err(fs.read_range_stamped(name,stamp,maximum,1)), "invalid offset");
+    test.expect(is_err(fs.read_range_stamped(name,stamp,2,maximum)), "invalid length");
+    test.expect(is_err(fs.read_text_bounded(tmp.path,maximum)), "regular files only");
+    for limit in [0,1,2] {
+        let err(message) = fs.read_text_bounded(name,limit) else { return err("ignored limit"); };
+        test.equal(message,"file exceeds size limit");
+        let err(issue) = fs.read_bounded_detailed(name,limit) else { return err("accepted extra byte"); };
+        test.equal(error.kind(error.root(issue)),some("limit_exceeded"));
+        test.expect(is_err(fs.read_regular_bounded(name,limit)), "regular read");
+        test.expect(is_err(fs.read_stamped(name,stamp,limit)), "stamped read");
+    }
+    let payload = text.repeat("a",65535) + "BC" + text.repeat("z",70001);
+    fs.replace_text(name,payload)?;
+    let saved = fs.file_stamp(name)?;
+    test.equal(fs.find_stamped(name,saved,b"BC")?,some(65535));
+    test.equal(fs.find_stamped(name,saved,b"Cz")?,some(65536));
+    let long = encoding.bytes("C" + text.repeat("z",70001));
+    test.equal(fs.find_stamped(name,saved,long)?,some(65536));
+    test.expect(is_none(fs.find_stamped(name,saved,b"zzX")?), "absent");
+    test.equal(fs.read_range_stamped(name,saved,65534,4)?,b"aBCz");
+    test.equal(fs.read_stamped(name,saved,saved.size)?,encoding.bytes(payload));
+    let ok(bytes_read) = fs.read_bounded_detailed(name,saved.size) else { return err("exact read"); };
+    test.equal(bytes_read,encoding.bytes(payload));
+    trials(|n| {
+        let start = 65500 + draw(n,0) % 80;
+        let count = draw(n,1) % 80;
+        let expected = encoding.bytes(payload[start..start+count]);
+        test.equal(fs.read_range_stamped(name,saved,start,count)?,expected);
         ok(())
     })
 }

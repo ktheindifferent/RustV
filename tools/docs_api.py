@@ -126,6 +126,8 @@ RUSTV_MODULES = ("algorithms", "archive", "arduino", "audio", "autodiff", "binar
 ADAPTER_SIGNATURES = {
     "fs.application_dir", "fs.checked_join", "fs.child_directories", "fs.directory", "fs.link_kind",
     "fs.permissions", "fs.sibling",
+    "fs.read_bounded_detailed", "fs.read_bounded", "fs.read_regular_bounded", "fs.read_text_bounded",
+    "fs.read_stamped", "fs.read_range_stamped", "fs.find_stamped",
     "json.decode", "json.decode_bytes", "json.from_value", "json.decode_at",
     "json.read_zstd", "json.store_zstd",
     "regex.replace_records",
@@ -151,6 +153,7 @@ def rustv_sources():
     for module in RUSTV_MODULES:
         yield module, ROOT / "core" / f"{module}.rv"
     yield "fs", ROOT / "core/fs_paths.rv"
+    yield "fs", ROOT / "core/fs_read.rv"
     yield "raster", ROOT / "core/raster_resize.rv"
     yield "raster", ROOT / "core/raster_format.rv"
     yield "error", ROOT / "core/error.rv"
