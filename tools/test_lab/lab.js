@@ -303,11 +303,18 @@ document.addEventListener('DOMContentLoaded', () => {
         plan.suites.some(name => !/^(stdlib|compiler|language|kernel|lantern)\.[a-z][a-z0-9_]*$/.test(name))) {
       throw new Error('Invalid settings for the selected suites.');
     }
+    if (plan.from_draw != null) {
+      if (plan.replay !== null) throw new Error('Clear either First draw or Replay input.');
+      if (!unsigned(plan.from_draw) || BigInt(plan.from_draw) + BigInt(plan.trials - 1) > 18446744073709551615n) {
+        throw new Error('First and last draw must be unsigned 64-bit integers.');
+      }
+    }
     return plan;
   }
   function configuration(suites) {
     const plan = {suites, seed: $('#seed').value, stage: Number($('#stage').value),
       trials: Number($('#trials').value), replay: $('#input').value || null, measure: $('#measure').checked};
+    if ($('#from-draw').value) plan.from_draw = $('#from-draw').value;
     if (plan.trials > 10000 || plan.trials < 1 || !Number.isInteger(plan.trials)) {
       throw new Error('Choose 1 to 10,000 generated trials.');
     }
@@ -316,6 +323,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function recorded(trial, full = false) {
     const data = $('#snapshot').dataset;
     return check({suites: full ? [] : [active], require_all: full, seed: data.seed, stage: Number(data.stage),
+      ...(trial === undefined && data.fromDraw ? {from_draw: data.fromDraw} : {}),
       trials: Number(data.trials), replay: trial ?? (data.replay || null), measure: data.measure === 'true'});
   }
   function reproduce(plan) {
@@ -324,6 +332,7 @@ document.addEventListener('DOMContentLoaded', () => {
     return copy(['python3 tools/contracts.py', ...plan.suites, '--stage', plan.stage, '--seed', plan.seed,
       '--timeout', timeout,
       ...(plan.require_all ? ['--require-all'] : plan.measure ? ['--measure-stdlib'] : []),
+      ...(plan.from_draw == null ? [] : ['--from-draw', plan.from_draw]),
       ...(plan.replay === null ? ['--cases', plan.trials] : ['--replay', plan.replay])].join(' '));
   }
 
@@ -443,6 +452,19 @@ document.addEventListener('DOMContentLoaded', () => {
     if (target.closest('#deselect')) {
       selected.clear();
       selection();
+    }
+    const next = target.closest('#next-draws');
+    if (next && live) {
+      const data = $('#snapshot').dataset;
+      $('#seed').value = data.seed;
+      $('#stage').value = data.stage;
+      $('#trials').value = next.dataset.count;
+      $('#from-draw').value = next.dataset.first;
+      $('#input').value = '';
+      $('#measure').checked = data.measure === 'true';
+      settings(true);
+      $('#from-draw').focus();
+      return;
     }
     if (target.closest('.launch')) run([active]);
     const replay = target.closest('.replay');

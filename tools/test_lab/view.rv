@@ -245,7 +245,8 @@ fn summary(Report report) -> text {
     let trials = if let some(input) = report.replay { "Replay "+escape(input) }
         else if report.trials == 1 { f"Seed {escape(report.seed)} · 1 generated trial" }
         else { f"Seed {escape(report.seed)} · {report.trials} generated trials" };
-    f"<span class='stamp {tone}'><i></i>{title}</span> · {trials} · {when}{duration:.2}s"
+    let start = if let some(n) = report.from_draw { " from draw "+escape(n) } else { "" };
+    f"<span class='stamp {tone}'><i></i>{title}</span> · {trials}{start} · {when}{duration:.2}s"
 }
 
 fn source_group(text heading, list<text> names) -> text {
@@ -395,14 +396,29 @@ fn source_notice(Report catalog, Report shown) -> text {
         ". This run covers a different set of RustV sources or tests. Rebuild and rerun to check the current files.</p>"
 }
 
+// Prepare another range of the same length, shortening only the final
+// range. The index can exceed the browser's exact integer range.
+fn next_draws(Report report) -> text {
+    if is_none(report.seconds) || is_some(report.replay) || report.trials > 10000 { return ""; }
+    let ok(start) = parse_int(option_unwrap_or(report.from_draw,"0")) else { return ""; };
+    let remaining = 18446744073709551615 - start;
+    if report.trials > remaining { return ""; }
+    let first = start + report.trials;
+    let available = remaining - report.trials + 1;
+    let count = if available < report.trials { available } else { report.trials };
+    f"<button class='small live-only' id='next-draws' data-first='{first}' data-count='{count}' " +
+        f"title='Load {count} generated inputs starting at draw {first}'>Load next range</button>"
+}
+
 fn render(Report catalog, list<Report> history, int index) -> text {
     let shown = option_unwrap_or(list_get(history,index),catalog);
     let reports = map[for suite in shown.suites { (suite.name,suite) }];
     let mut out = list<text>();
     let replay = escape(option_unwrap_or(shown.replay,""));
+    let start = escape(option_unwrap_or(shown.from_draw,""));
     let measured = if is_some(shown.library) { "true" } else { "false" };
     push(out,f"<div id='snapshot' data-measure='{measured}' data-stage='{shown.stage}' data-seed='{escape(shown.seed)}' " +
-        f"data-timeout='{option_unwrap_or(shown.timeout,180)}' data-trials='{shown.trials}' data-replay='{replay}' " +
+        f"data-timeout='{option_unwrap_or(shown.timeout,180)}' data-trials='{shown.trials}' data-replay='{replay}' data-from-draw='{start}' " +
         f"data-version='{escape(option_unwrap_or(shown.version,""))}'>");
     push(out,"<div class='run-info'><div class='summary'>"+summary(shown));
     if let some(id) = shown.source_id { push(out," · <span>Sources " + source_label(id) + "</span>"); }
@@ -410,6 +426,7 @@ fn render(Report catalog, list<Report> history, int index) -> text {
     if is_some(shown.full_check) {
         push(out,"<button class='small' id='copy-check'>" + icon("copy") + "Copy full check</button>");
     }
+    push(out,next_draws(shown));
     if list_len(history) > 1 {
         push(out,"<label class='history'>"+icon("recent")+"<select id='history' aria-label='Recent runs'>");
         for i, report in history {

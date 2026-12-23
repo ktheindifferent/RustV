@@ -117,11 +117,8 @@ def run(suites, args, invoke, root, sdk=ROOT / "build"):
         except (OSError, ValueError) as error:
             problem = f"Kernel adapter build failed: {error}"
         hits = set()
-        env = dict(os.environ, TMPDIR=tmp, RUSTV_SEED=str(args.seed), RUSTV_CASES=str(args.cases),
-                   RUSTV_TRIAL_TRACE="1")
-        env.pop("RUSTV_REPLAY", None)
-        if args.replay is not None:
-            env["RUSTV_REPLAY"] = str(args.replay)
+        env = contract_coverage.trial_environment(args)
+        env["TMPDIR"] = tmp
         program = work / ("checks.exe" if os.name == "nt" else "checks")
         for suite in suites:
             suite.update(error=problem, results={}, passed=not problem)

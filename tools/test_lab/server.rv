@@ -17,6 +17,13 @@ fn publish(task.Slot<Session> slot, Session state) {
     task.slot_publish(slot,current.revision,state);
 }
 
+// The runner normalizes decimal inputs, including leading zeroes.
+fn same_index(option<text> expected, option<text> actual) -> bool {
+    let some(first) = expected else { return is_none(actual); };
+    let some(second) = actual else { return false; };
+    parse_int(first) == parse_int(second)
+}
+
 // Only this worker writes while active is set. A POST can reserve the
 // next idle revision once, including when two tabs submit simultaneously.
 fn execute(task.Slot<Session> slot, mut Session state, Plan plan) -> result<Report> {
@@ -39,6 +46,10 @@ fn execute(task.Slot<Session> slot, mut Session state, Plan plan) -> result<Repo
     let status = process.finish(child)?;
     if status > 1 { return err("Runner stopped. " + last); }
     let report = read_report(file)?;
+    if report.stage != plan.stage || report.trials != plan.trials || parse_int(report.seed) != parse_int(plan.seed) ||
+        !same_index(plan.replay,report.replay) || !same_index(plan.from_draw,report.from_draw) {
+        return err("The runner returned results for different inputs.");
+    }
     if is_some(report.full_check) != (plan.require_all == some(true)) {
         return err("Unexpected full check result.");
     }

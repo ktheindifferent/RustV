@@ -319,8 +319,8 @@ Keep the sweep outside `trial_group` and skip it for single-input replay.
 Both program suites use `RUSTV_CONTRACT_DRIVER` to build a fixed grammar
 with the selected compiler and SDK. Pass only decimal inputs to that child.
 `trial_inputs` supplies the same input sequence as `trials`.
-Finish each batch with `trial_group` so
-the runner clears stale replay markers. Keep the literal `let edges = [...]`
+Finish each batch with `trial_group` so the runner clears stale replay
+markers. Keep the literal `let edges = [...]`
 declaration in `tests/contracts/support.rv`. The kernel adapter extracts
 those values too. `trial_sequence` in `tools/contracts.py` independently
 checks all 22 values and the indexed draws from `core/random_draw.rv`.
@@ -331,6 +331,17 @@ sequence per reader. The kernel host also closes its final batch.
 or every kernel case. Test Lab accepts older reports without that list.
 Run `python3 tests/contract_runner.py` and `python3 tests/test_lab.py`
 after changing the trial protocol.
+
+`--from-draw INDEX` sets `RUSTV_FROM_DRAW` in the RustV harness and
+`tests/contracts/kernel_host.rs`. Presence skips the fixed inputs, even
+at index 0. Keep the seed and first draw as separate decimal strings
+through `tools/test_lab`. Check the last draw before adding offsets.
+`contract_coverage.trial_environment` clears inherited draw and replay
+settings. To reproduce the final index use
+`python3 tools/contracts.py stdlib.bytes kernel.fields --from-draw 18446744073709551615 --cases 1 --seed 0`.
+The generated input is zero. For a generated-only coverage check run
+`python3 tools/contracts.py --require-all --from-draw 0 --cases 128 --seed 1477271 --timeout 720`.
+Use the default run as well so the boundary checks remain covered.
 
 The native `--coverage-by-test` option prints line ranges before each
 case status. `bootstrap/test_coverage.rs` derives them from the same

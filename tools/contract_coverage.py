@@ -32,6 +32,19 @@ METHOD = re.compile(
 MARK = "RustV measured "
 
 
+def trial_environment(args):
+    """Use the same explicit input window for native and slice tests."""
+    env = dict(os.environ, RUSTV_SEED=str(args.seed), RUSTV_CASES=str(args.cases),
+               RUSTV_TRIAL_TRACE="1")
+    env.pop("RUSTV_REPLAY", None)
+    env.pop("RUSTV_FROM_DRAW", None)
+    if args.replay is not None:
+        env["RUSTV_REPLAY"] = str(args.replay)
+    elif getattr(args, "from_draw", None) is not None:
+        env["RUSTV_FROM_DRAW"] = str(args.from_draw)
+    return env
+
+
 def definitions(path):
     """List source bodies, including distinct read, write and flush methods."""
     owner = ""

@@ -112,6 +112,12 @@ def export(work):
     assert page.read_text(encoding="utf-8") == html
     suite.update(passed=False, results=original)
     fixture.pop("full_check")
+    for draw in (dict(from_draw=""), dict(from_draw="-1"), dict(from_draw=str(1 << 64)),
+                 dict(from_draw=LIMIT, trials=2), dict(from_draw="0", replay="1")):
+        source.write_text(json.dumps({**fixture, **draw}), encoding="utf-8")
+        failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        assert failed.returncode and b"Invalid draw range" in failed.stderr
+        assert page.read_text(encoding="utf-8") == html
     for seconds in (0, 3601):
         source.write_text(json.dumps({**fixture, "timeout": seconds}), encoding="utf-8")
         failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
@@ -353,6 +359,15 @@ def verify_full_trial_gate(work, source, page):
     suite["references"] = dict(test_choose=[dict(name=name, line=7) for name in names])
     html = render(2, 2, True)
     assert "Full check passed" in html and "matched function references and trial hits by suite" not in html
+    assert "id='next-draws' data-first='1' data-count='1'" in html
+    report.update(from_draw=str(int(LIMIT) - 2), trials=2)
+    row.update(inputs=2)
+    assert f"id='next-draws' data-first='{LIMIT}' data-count='1'" in render(2, 2, True)
+    report.update(from_draw=str(int(LIMIT) - 1))
+    assert "id='next-draws'" not in render(2, 2, True)
+    report.update(from_draw=None, replay=LIMIT)
+    row.update(inputs=1)
+    assert "id='next-draws'" not in render(2, 2, True)
 
 
 def exercise(work, server):
@@ -396,6 +411,8 @@ def exercise(work, server):
         request("POST", "/run", 403, plan, **headers)
     for invalid in (dict(stage=3), dict(stage=-1), dict(trials=0), dict(trials=10001),
                     dict(seed="1e9"), dict(seed=str(1 << 64)), dict(replay="-1"),
+                    dict(from_draw="0"), dict(replay=None, from_draw=LIMIT, trials=2),
+                    dict(replay=None, from_draw=str(1 << 64)), dict(replay=None, from_draw="-1"),
                     dict(replay=""), dict(seed=42), dict(measure="yes"), dict(suites=["../bytes"]),
                     dict(suites=["--help"]), dict(suites=["stdlib.bytes"] * 2), dict(extra=True),
                     dict(require_all=True), dict(require_all="true", suites=[])):
@@ -426,7 +443,8 @@ def exercise(work, server):
     assert key not in offline and "data-state='passed'" in offline and "id='history'" not in offline
 
     # An otherwise passing run can still fail the full coverage check.
-    request("POST", "/run", 202, {**plan, "suites": [], "measure": True, "require_all": True})
+    window = {**plan, "suites": [], "measure": True, "require_all": True, "replay": None, "from_draw": LIMIT}
+    request("POST", "/run", 202, window)
     deadline = time.monotonic() + 30
     while True:
         state = json.loads(request("GET", "/state", 200))
@@ -438,6 +456,7 @@ def exercise(work, server):
     offline = (work / "build/contracts/index.html").read_text(encoding="utf-8")
     for view in (request("GET", "/view?0", 200), offline):
         assert "Sources differ." in view and "0123456789ab</code>" in view
+        assert f"data-from-draw='{LIMIT}'" in view and f"1 generated trial from draw {LIMIT}" in view
         assert "Archived suite · Unavailable" in view and "data-name='stdlib.replacement'" in view
         assert "data-name='stdlib.bytes'" in view and "Select stdlib.bytes" not in view
         assert "1 suite run" in view
@@ -448,6 +467,21 @@ def exercise(work, server):
     archived = request("GET", "/view?2", 200)
     assert f"<code>Input {LIMIT}</code>" in archived and "data-trial=" not in archived
     request("POST", "/run", 400, plan)
+    saved_window = (work / "build/contracts/last.json").read_bytes()
+    # The simulated full check returns the preceding draw on purpose.
+    # A mismatched report must leave both history and saved files intact.
+    request("POST", "/run", 202, {**window, "from_draw": "000"})
+    deadline = time.monotonic() + 30
+    while True:
+        state = json.loads(request("GET", "/state", 200))
+        if not state["running"]:
+            break
+        assert time.monotonic() < deadline
+        time.sleep(0.1)
+    assert state["generation"] == 3 and "different inputs" in state["error"], state
+    assert (work / "build/contracts/index.html").read_text(encoding="utf-8") == offline
+    assert (work / "build/contracts/last.json").read_bytes() == saved_window
+    request("GET", "/view?3", 404)
     if "--browser" in sys.argv:
         subprocess.run(["node", ROOT / "tests/test_lab_browser.cjs"], cwd=work,
                        input=origin + "/#" + key, text=True, check=True, timeout=180)
@@ -470,6 +504,8 @@ if "--require-all" not in sys.argv:
 assert "--measure-stdlib" not in sys.argv and "stdlib.bytes" not in sys.argv
 report = json.loads(Path("build/contracts/last.json").read_text(encoding="utf-8"))
 assert all(s["passed"] for s in report["suites"])
+assert "--replay" not in sys.argv and sys.argv[sys.argv.index("--from-draw") + 1] in ("{LIMIT}", "000")
+report.update(from_draw="{LIMIT}", replay=None)
 catalog = json.loads(Path("catalog.json").read_text(encoding="utf-8"))
 catalog["source_id"] = "0123456789abcdef" * 4
 for suite in catalog["suites"]:

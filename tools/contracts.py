@@ -172,7 +172,7 @@ def compiler_functions(root=ROOT):
 
 
 @lru_cache(maxsize=1)
-def trial_sequence(seed, count, replay):
+def trial_sequence(seed, count, replay, from_draw=None):
     """Independent reference for support.rv and the slice kernel adapter."""
     if replay is not None:
         return (str(replay),)
@@ -180,6 +180,9 @@ def trial_sequence(seed, count, replay):
     # or reordering an edge cannot change both the test and its oracle.
     values = [0, 1, 2, 7, 8, 15, 16, 31, 32, 63, 64, 127, 128, 255, 256,
               65535, 65536, 0xffffffff, 1 << 32, 1 << 63, MAX_INT - 1, MAX_INT]
+    if from_draw is not None:
+        values = []
+        seed = (seed + int(from_draw) * 0x9e3779b97f4a7c15) & MAX_INT
     # Indexed SplitMix64, using Python integers and explicit truncation.
     for _ in range(count):
         seed = (seed + 0x9e3779b97f4a7c15) & MAX_INT
@@ -528,7 +531,8 @@ def invoke(command, work, env, timeout, measurement=None, traces=None):
         log.seek(0)
         expected = None
         if env.get("RUSTV_TRIAL_TRACE") == "1" and "RUSTV_SEED" in env and "RUSTV_CASES" in env:
-            expected = trial_sequence(int(env["RUSTV_SEED"]), int(env["RUSTV_CASES"]), env.get("RUSTV_REPLAY"))
+            expected = trial_sequence(int(env["RUSTV_SEED"]), int(env["RUSTV_CASES"]),
+                                      env.get("RUSTV_REPLAY"), env.get("RUSTV_FROM_DRAW"))
         return proc.returncode, read_results(log, measurement, traces, expected)
 
 
@@ -643,13 +647,11 @@ def run_batch(suites, args, measurement=None, root=ROOT):
     if any(suite["name"] == "language.packed" for suite in suites):
         command.extend([tests / "packed_fixture.rv", tests / "packed_reference.rv"])
     command.extend(root / suite["source"] for suite in suites)
-    env = dict(os.environ, RUSTV_SEED=str(args.seed), RUSTV_CASES=str(args.cases),
-               RUSTV_TRIAL_TRACE="1")
+    env = contract_coverage.trial_environment(args)
     generated = {"language.programs", "language.conditions", "language.diagnostics", "language.packed"}
     if any(suite["name"] in generated for suite in suites):
         # Use the selected compiler and SDK for every generated program.
         env["RUSTV_CONTRACT_DRIVER"] = str(driver.resolve())
-    env.pop("RUSTV_REPLAY", None)
     env.pop("RUSTV_CONTRACT_PROBES", None)
     if any(suite["name"] == "stdlib.terminal" for suite in suites):
         # Isolate color detection from the invoking terminal's preferences.
@@ -657,8 +659,6 @@ def run_batch(suites, args, measurement=None, root=ROOT):
                      "TERM", "COLORTERM", "TERM_PROGRAM"):
             env.pop(name, None)
         env.update(CI="1", IGNORE_IS_TERMINAL="1", RUSTV_CONTRACT_TERMINAL="ci")
-    if args.replay is not None:
-        env["RUSTV_REPLAY"] = str(args.replay)
     coverage = None
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         work = Path(tmp)
@@ -953,7 +953,10 @@ def main():
     parser.add_argument("--stage", choices=(0, 1, 2), type=int, default=1)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--cases", type=int, default=64, help="generated trials per property")
-    parser.add_argument("--replay", type=int, help="run just this input in each property")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--replay", type=int, help="run just this input in each property")
+    mode.add_argument("--from-draw", type=int, metavar="INDEX",
+                      help="run only generated inputs starting at this zero-based draw, skipping the fixed boundaries")
     parser.add_argument("--timeout", type=int, default=180, help="seconds per compile-and-test batch")
     args = parser.parse_args()
     if args.require_all:
@@ -962,6 +965,8 @@ def main():
         parser.error("seed and replay input must fit unsigned 64-bit integers")
     if not 1 <= args.cases <= 100000 or not 1 <= args.timeout <= 3600:
         parser.error("choose 1..100000 cases and 1..3600 seconds")
+    if args.from_draw is not None and not 0 <= args.from_draw <= MAX_INT - (args.cases - 1):
+        parser.error("first and last draw must fit unsigned 64-bit integers")
     if args.strict and args.suites:
         parser.error("--strict requires the full inventory")
     if args.measure_stdlib and args.list:
@@ -991,6 +996,8 @@ def run(args, parser, root):
                   version=(ROOT / "VERSION").read_text(encoding="utf-8").strip(),
                   started=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                   replay=None if args.replay is None else str(args.replay))
+    if args.from_draw is not None:
+        report["from_draw"] = str(args.from_draw)
     success = bool(suites) and not (args.strict and report["missing"])
     if not args.json:
         print(f'{report["stdlib"]} std, {report["kernels"]} kernel, {report["lantern_exports"]} Lantern '

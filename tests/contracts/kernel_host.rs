@@ -84,11 +84,17 @@ fn main() {
         if let Ok(input) = env::var("RUSTV_REPLAY") {
             run(input.parse().unwrap());
         } else {
-            for &n in EDGES {
-                run(n);
-            }
+            let first = if let Ok(start) = env::var("RUSTV_FROM_DRAW") {
+                start.parse::<u64>().unwrap()
+            } else {
+                for &n in EDGES {
+                    run(n);
+                }
+                0
+            };
+            assert!(count > 0 && count - 1 <= u64::MAX - first);
             for i in 0..count {
-                run(rustv::rv_contract_draw(seed, i));
+                run(rustv::rv_contract_draw(seed, first + i));
             }
         }
     });

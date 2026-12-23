@@ -101,8 +101,37 @@ async function test(browser) {
     // still show its hits, but cannot select it or launch an empty plan.
     await page.goto(fs.readFileSync(0, "utf8"));
     await page.waitForSelector("#history");
+    // The last valid draw must survive a browser round trip as text.
+    const last = "18446744073709551615";
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+        value: {writeText: async command => { window.copied = command; }}
+    }));
+    assert.equal(await page.locator("#next-draws").count(), 0);
+    await page.click("#copy-check");
+    const command = await page.evaluate(() => window.copied);
+    assert.ok(command.includes("--from-draw " + last + " --cases 1"), command);
+    assert.ok(!command.includes("--replay"), command);
+    await page.click("#configure");
+    await page.fill("#from-draw", last);
+    await page.fill("#trials", "2");
+    await page.click("#verify");
+    assert.match(await page.textContent("#alert"), /First and last draw/);
+    await page.fill("#trials", "1");
+    await page.fill("#input", "0");
+    await page.click("#verify");
+    assert.match(await page.textContent("#alert"), /Clear either/);
+    await page.check("#measure");
+    await page.click("#configure");
     await page.selectOption("#history", "2");
     await page.waitForSelector("#snapshot[data-version='old-version']", {state: "attached"});
+    await page.click("#next-draws");
+    assert.equal(await page.inputValue("#from-draw"), "64");
+    assert.equal(await page.inputValue("#trials"), "64");
+    assert.equal(await page.inputValue("#seed"), "42");
+    assert.equal(await page.inputValue("#input"), "");
+    // The archived fixture predates library measurement.
+    assert.equal(await page.isChecked("#measure"), false);
+    await page.click("#configure");
     await inspect(page, helper);
     assert.ok(await page.isDisabled("#select-related"));
     assert.ok(await page.isDisabled("#copy-related"));

@@ -36,9 +36,9 @@ json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<tex
                           option<int> kernels, option<Library> kernel,
                           option<int> lantern_exports, option<Entries> lantern, option<Sources> sources,
                           option<FullCheck> full_check, option<int> timeout, option<TrialCalls> trial_calls,
-                          option<text> source_id);
+                          option<text> source_id, option<text> from_draw);
 json strict struct Plan(list<text> suites, int stage, text seed, int trials, option<text> replay, bool measure,
-                        option<bool> require_all);
+                        option<bool> require_all, option<text> from_draw);
 
 fn valid_entries(Library lib, int count) -> bool {
     lib.public == count && lib.public <= 1000000000 && lib.executed <= lib.public &&
@@ -254,6 +254,9 @@ fn read_report(path file) -> result<Report> {
     if let some(value) = report.replay {
         if !decimal(value) { return err("Invalid replay input."); }
     }
+    if !valid_draws(report.from_draw,report.trials,report.replay) {
+        return err("Invalid draw range.");
+    }
     if let some(cov) = report.coverage {
         // A saved report can come from another checkout. Validate before
         // subtracting unexecuted lines or computing integer percentages.
@@ -337,6 +340,13 @@ fn decimal(text number) -> bool {
     is_ok(parse_int(number))
 }
 
+fn valid_draws(option<text> start, int trials, option<text> replay) -> bool {
+    let some(value) = start else { return true; };
+    if is_some(replay) || trials == 0 || !decimal(value) { return false; }
+    let ok(first) = parse_int(value) else { return false; };
+    trials - 1 <= 18446744073709551615 - first
+}
+
 fn validate(Plan plan, Report catalog) -> result<unit> {
     if plan.stage > 2 || plan.trials == 0 || plan.trials > 10000 {
         return err("Choose stage 0, 1 or 2 and 1 to 10,000 generated inputs.");
@@ -344,6 +354,9 @@ fn validate(Plan plan, Report catalog) -> result<unit> {
     if !decimal(plan.seed) { return err("Use an unsigned 64-bit seed."); }
     if let some(input) = plan.replay {
         if !decimal(input) { return err("Use an unsigned 64-bit replay input."); }
+    }
+    if !valid_draws(plan.from_draw,plan.trials,plan.replay) {
+        return err("Choose either a replay input or a draw range within unsigned 64-bit indices.");
     }
     if plan.require_all == some(true) && list_len(plan.suites) != 0 {
         return err("A full check must include every suite.");
@@ -364,6 +377,7 @@ fn command(Plan plan, path file) -> list<path> {
                     path("--seed"), path(plan.seed), path("--cases"), path(int_text(plan.trials)),
                     path("--timeout"), path("420")];
     if let some(input) = plan.replay { push(argv,path("--replay")); push(argv,path(input)); }
+    if let some(start) = plan.from_draw { push(argv,path("--from-draw")); push(argv,path(start)); }
     if plan.require_all == some(true) { push(argv,path("--require-all")); }
     else if plan.measure { push(argv,path("--measure-stdlib")); }
     for name in plan.suites { push(argv,path(name)); }

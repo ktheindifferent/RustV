@@ -36,16 +36,25 @@ Search for a module, function or test name. Select a row to inspect its
 test cases and direct calls. Check the boxes for the suites to run.
 Selections survive filtering. **Run all** runs the entire catalog when
 there is no selection. **Run failed** uses the report you are viewing.
-Use **Configure** to choose a stage, seed, trial count or replay input.
-The dashboard accepts up to 10,000 generated trials per property.
+Use **Configure** to choose a stage, seed and trial count. Leave **First draw**
+and **Replay input** empty to include the 22 fixed boundary inputs. Enter
+a **First draw** to try only generated inputs from that zero-based index.
+Use **Replay input** by itself to repeat one input value. The dashboard
+accepts up to 10,000 generated trials per property.
+
+After a run, **Load next range** fills in the following draws under the
+same seed, stage and measurement setting. It keeps your current suite
+selection. Review those settings before you run again. This control
+shortens the last range at the maximum index and disappears after that
+draw, on replays and on reports with more than 10,000 trials.
+
 Select **Measure standard library and Lantern execution** to build a
 separate SDK with runtime probes. Allow time for the first Cargo build.
 
 Choose **Configure** and **Run full check** to run every suite with
 measurement and the requirements of `--require-all`. This uses your stage,
-seed and trial settings and leaves the current selection intact. Clear
-**Replay input** to include the boundary cases and random draws. A single
-replay input can leave required functions or branches untested.
+seed and trial settings and leaves the current selection intact. A single
+replay input or a short range can leave required functions or branches untested.
 Check the trial counts on **Compiler lines** and **Branch outcomes**.
 A line or outcome reached only by a fixed example still leaves a gap.
 If all cases pass but coverage falls short, expand **Unmet requirements**.
@@ -390,10 +399,11 @@ modules normally appear among the missing names.
 
 In a JSON report, each measured case has a `hits` list under
 `suites[].results`. With `--measure-stdlib`, `trial_hits` lists the
-subset entered during at least one input trial. It includes the 22
-boundary cases as well as generated inputs. A replay only measures
-the requested input. The runner matches compiler and directly linked
-source lines to their enclosing functions and checks the per-test
+subset entered during at least one input trial. By default that includes
+the 22 boundary values and the generated inputs. A range only counts its
+selected draws and a replay only counts the requested input.
+The runner matches compiler and directly linked source lines to their
+enclosing functions and checks the per-test
 counts against [LCOV](toolchain.md#measure-line-coverage). A missing or
 inconsistent count fails the batch. A function can appear in several
 cases and contributes once to the corresponding total.
@@ -478,6 +488,23 @@ by default. Choose 1 through 100,000 with `--cases`. Trial *i* receives
 `random.int_at(seed, i)` and the default seed is 42. Input values use
 the full unsigned 64-bit range. Data generators keep allocations small
 even when testing large declared sizes and offsets.
+
+To resume a seed, use `--from-draw INDEX`. The first command below runs
+the boundary inputs and draws 0 through 127. The second continues with
+draws 128 through 255. Use `--from-draw 0` to measure the generated
+inputs alone from the start.
+
+```sh
+python3 tools/contracts.py stdlib.bytes --seed 42 --cases 128
+python3 tools/contracts.py stdlib.bytes --seed 42 --from-draw 128 --cases 128
+```
+
+A draw index selects a position in the random sequence. A replay takes
+the input value at that position. Use one option at a time. The first
+and last indices must fit unsigned 64-bit integers. The JSON report
+stores `from_draw` as a decimal string when you request a range.
+Fixed examples outside properties still run. Each report describes a
+single run, including when `--require-all` checks a range.
 
 The runner checks the exact order of the boundary values and calculates
 the expected seeded values independently. A passing property must finish

@@ -58,6 +58,9 @@ assert targets == ["mod.fetch", "mod.own", "mod.skip"]
 assert sites == {"test_one": [dict(name="mod.fetch", line=2, helper="route"), dict(name="mod.own", line=3)],
                  "test_two": [dict(name="mod.skip", line=4)]}
 for bad in [["--cases", "0"], ["--cases", "100001"], ["--replay", "-1"], ["--measure-stdlib"], ["--require-all"],
+            ["--from-draw", "-1"], ["--from-draw", "0", "--replay", "0"],
+            ["--from-draw", str(contracts.MAX_INT), "--cases", "2"],
+            ["--from-draw", str(1 << 64), "--cases", "1"],
             ["--seed", str(1 << 64)], ["--timeout", "0"], ["../stdlib"], ["--strict", "compiler"]]:
     proc = subprocess.run([sys.executable, contracts.__file__, "--list", *bad],
                           capture_output=True, timeout=30)
@@ -83,6 +86,20 @@ assert not incomplete["passed"] and "Missing coverage" in incomplete["error"]
 # even when the program returned success.
 assert contracts.trial_sequence(0, 2, None)[-2:] == ("16294208416658607535", "7960286522194355700")
 assert contracts.trial_sequence(42, 1, "18446744073709551615") == (str(contracts.MAX_INT),)
+# Adjacent windows must compose even when the seed arithmetic wraps.
+for seed in (0, 42, contracts.MAX_INT):
+    left = contracts.trial_sequence(seed, 37, None, 0)
+    right = contracts.trial_sequence(seed, 64, None, 37)
+    assert left + right == contracts.trial_sequence(seed, 101, None)[22:]
+    assert contracts.trial_sequence(seed, 1, None, "0") == left[:1]
+assert contracts.trial_sequence(0, 1, None, contracts.MAX_INT) == ("0",)
+with patch.dict(os.environ, RUSTV_REPLAY="99", RUSTV_FROM_DRAW="87"):
+    window = Namespace(seed=0, cases=1, replay=None, from_draw=None)
+    clean = contract_coverage.trial_environment(window)
+    assert "RUSTV_REPLAY" not in clean and "RUSTV_FROM_DRAW" not in clean
+    window.from_draw = 0
+    clean = contract_coverage.trial_environment(window)
+    assert clean["RUSTV_FROM_DRAW"] == "0" and "RUSTV_REPLAY" not in clean
 assert fields["properties"] == fields["cases"]
 assert "test_csv_indexed_limits" in contracts.select(report["suites"], ["stdlib.csv"])[0]["properties"]
 
@@ -439,6 +456,14 @@ fn test_third() -> bool { true }
             assert "maximum input" in row["test_first"]["detail"], row
             assert "returned reason" in row["test_second"]["detail"], row
             assert row["test_first"]["trial"] == row["test_second"]["trial"] == str(contracts.MAX_INT)
+    # Neither generated window includes the fixed MAX_INT input. The final
+    # valid index for seed zero must still run its single draw (zero).
+    options.replay = None
+    for first, count in [(0, 3), (contracts.MAX_INT, 1)]:
+        options.from_draw, options.cases = first, count
+        contracts.run_batch([suite], options)
+        assert suite["passed"] and suite["results"]["test_first"]["inputs"] == count, suite
+    options.from_draw = None
     # No replay input should be offered for an independent error after
     # the property has already finished, including a single-input replay.
     source.write_text('''fn test_later() -> result<unit> {
@@ -630,6 +655,11 @@ export fn test_kernel_probe(int n, native.View data, native.Buffer out,
 
     def exercise(command, directory, env, timeout, measurement=None):
         if command[-1] == "test_kernel_probe":
+            for first, count in [(0, 3), (contracts.MAX_INT, 1)]:
+                selected = dict(env, RUSTV_FROM_DRAW=str(first), RUSTV_CASES=str(count))
+                code, (rows, _) = contracts.invoke(command, directory, selected, timeout, measurement)
+                result = rows["test_kernel_probe"]
+                assert code == 0 and result["passed"] and result["inputs"] == count, result
             for n in (7, contracts.MAX_INT):
                 replay = dict(env, RUSTV_REPLAY=str(n))
                 code, (rows, _) = contracts.invoke(command, directory, replay, timeout, measurement)
