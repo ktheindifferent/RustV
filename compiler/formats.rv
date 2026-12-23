@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
 // Return the number of leading scalars used for fill and alignment.
 // A second alignment marker makes the first one the fill. The scanner
 // owns the delimiters. Control characters cannot be used as fill.
@@ -71,4 +73,109 @@ fn format_tail(bytes input, bool aligned) -> result<text> {
     if style == 98 { return ok(output + "b"); }
     if style == 111 { return ok(output + "o"); }
     err(invalid)
+}
+
+// All expressions and literals have already been translated. Append directly
+// to the enclosing expression so a long interpolation grows one buffer.
+fn interpolation_piece(mut text out, text value, bool literal) -> text {
+    if literal {
+        text_append(out, "output.push_str(");
+        text_append(out, value);
+        text_append(out, ");");
+    } else {
+        text_append(out, "RvTextPart::append_to(");
+        text_append(out, value);
+        text_append(out, ", &mut output);");
+    }
+    out
+}
+
+copy enum FieldStyle { Display, Signed, Integer, Float }
+
+// Return the numeric literal and an optional outer alignment. A leading
+// zero pads the number inside its sign. Reserve one column for the %.
+// Otherwise align the complete result, including the %.
+fn percent_literals(text align, text tail) -> (text, text) {
+    let mut number = "";
+    text_append(number, "{:");
+    let mut start = 0;
+    if text_byte_at(tail, 0) == 43 {
+        text_append(number, "+");
+        start = 1;
+    }
+    // Only a canonical width (1..1024) and precision (0..20) can
+    // reach here. Read the digits directly from the ASCII suffix.
+    let mut i = start;
+    let mut width = 0;
+    loop {
+        let c = text_byte_at(tail, i);
+        if c < 48 || c > 57 { break; }
+        width = width * 10 + (c - 48);
+        i += 1;
+    }
+    let mut outer = "";
+    if width > 0 {
+        if text_byte_at(tail, start) == 48 {
+            text_append(number, "0");
+            text_append(number, int_text(width - 1));
+        } else {
+            text_append(outer, "{:");
+            if align == "" { text_append(outer, ">"); }
+            else { text_append(outer, align); }
+            text_append(outer, int_text(width));
+            text_append(outer, "}");
+        }
+    }
+    while i + 1 < utf8.byte_len(tail) {
+        text_push_codepoint(number, text_byte_at(tail, i));
+        i += 1;
+    }
+    text_append(number, "}%");
+    (number, outer)
+}
+
+// The scanner has validated the alignment and canonical ASCII tail. Only
+// these fragments reach format literals. The driver quotes the final one
+// so even an invisible fill character has the same spelling as the seed.
+fn interpolation_field(mut text out, text field, text align, text tail) -> (FieldStyle, text, text) {
+    text_append(out, "{ use ::std::fmt::Write as _; ");
+    let mut style = FieldStyle::Display;
+    if text_contains(tail, ".") {
+        style = FieldStyle::Float;
+        text_append(out, "let part = ");
+        if utf8.ends_with(tail, "%") {
+            let (number, outer) = percent_literals(align, tail);
+            if outer != "" {
+                text_append(out, "format!(\"");
+                text_append(out, number);
+                text_append(out, "\", ");
+            }
+            text_append(out, "(RvFloatPart::decimal(");
+            text_append(out, field);
+            text_append(out, ") * 100.0f64)");
+            if outer == "" { return (style, out, number); }
+            text_append(out, ")");
+            return (style, out, outer);
+        }
+        text_append(out, "RvFloatPart::decimal(");
+    } else if utf8.ends_with(tail, "x") || utf8.ends_with(tail, "X") ||
+              utf8.ends_with(tail, "o") || utf8.ends_with(tail, "b") {
+        style = FieldStyle::Integer;
+        text_append(out, "let part = RvIntegerPart::integer(");
+    } else if utf8.starts_with(tail, "+") {
+        style = FieldStyle::Signed;
+        text_append(out, "fn signed<T: RvNumber>(value: T) -> T { value } ");
+        text_append(out, "let part = RvTextPart::display(signed(");
+    } else {
+        text_append(out, "let part = RvTextPart::display(");
+    }
+    text_append(out, field);
+    text_append(out, ")");
+    if style == FieldStyle::Signed { text_append(out, ")"); }
+    let mut literal = "";
+    text_append(literal, "{:");
+    text_append(literal, align);
+    text_append(literal, tail);
+    text_append(literal, "}");
+    (style, out, literal)
 }

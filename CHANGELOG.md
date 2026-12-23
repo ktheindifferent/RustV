@@ -109,7 +109,7 @@
 
 - [Regular expressions](docs/api/regex.md#use-captures-in-a-replacement) now share RustV literal escaping and capture syntax across text, byte buffers and streamed records. A stream parses the replacement once and resets the limit for each record.
 
-- Later compiler stages and the formatter use RustV to find quoted strings inside interpolation fields. An explicit stack keeps the existing nesting limit and preserves byte offsets for diagnostics, including fields with escaped quotes.
+- Later compiler stages and the formatter use RustV to find quoted strings inside interpolation fields. An explicit stack keeps the existing nesting limit and preserves byte offsets for diagnostics, including fields with escaped quotes. RustV now emits [interpolated text](docs/language.md#put-values-into-text) into a single compiler buffer. Percentage fields still count the percent sign in the width and evaluate the value once.
 
 - The [ZIP writer](docs/api/zip_writer.md) validates file names, compresses data and writes ZIP and ZIP64 records in RustV. Applications and the SDK share the record layout. Packages still expose the precompiled Rust `zip` library to host programs. ZIP bytes can change across SDKs. Compare member names and contents when checking older archives.
 

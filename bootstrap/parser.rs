@@ -2463,11 +2463,9 @@ impl Parser {
                 let actual = self.expression_type(scope, start);
                 let requirement = if self.words.as_slice().first().is_some_and(|word| word.starts_with("@:")) {
                     let token = self.take()?;
-                    let (requirement, formatted) = super::interpolation::formatted(&field, &token[2..]);
-                    code.push_str(&formatted);
-                    requirement
+                    super::interpolation::formatted(&mut code, field, &token[2..])
                 } else {
-                    code.push_str(&format!("RvTextPart::append_to({field}, &mut output);"));
+                    super::interpolation::append_piece(&mut code, field, false);
                     super::interpolation::Field::Display
                 };
                 self.declarations.typing.graph.field(start, actual, requirement);
@@ -2481,7 +2479,7 @@ impl Parser {
                 if !part.starts_with('"') {
                     return Err("expected text or an interpolation field".into());
                 }
-                code.push_str(&format!("output.push_str({part});"));
+                super::interpolation::append_piece(&mut code, part, true);
             }
         }
         self.discard()?;

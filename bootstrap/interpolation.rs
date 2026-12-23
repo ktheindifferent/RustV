@@ -4,6 +4,7 @@
 //! seed and self-hosted components share escaping and source locations.
 use super::{lex, literals, Result};
 use std::borrow::Cow;
+use std::fmt::Write as _;
 
 const MAX_DEPTH: usize = 24;
 
@@ -410,9 +411,40 @@ impl Field {
     }
 }
 
+pub(super) fn append_piece(out: &mut String, value: String, literal: bool) {
+    #[cfg(rv_scanner)]
+    {
+        *out = super::scanner::rv_interpolation_piece(std::mem::take(out), value, literal);
+    }
+    #[cfg(not(rv_scanner))]
+    if literal {
+        write!(out, "output.push_str({value});").unwrap();
+    } else {
+        write!(out, "RvTextPart::append_to({value}, &mut output);").unwrap();
+    }
+}
+
 // Field expressions may suspend, return or have side effects. Bind the
 // converted value once before passing formatting arguments to write!.
-pub(super) fn formatted(field: &str, spec: &str) -> (Field, String) {
+#[cfg(rv_scanner)]
+pub(super) fn formatted(out: &mut String, field: String, spec: &str) -> Field {
+    use super::scanner::rv_FieldStyle::*;
+    let (align, tail) = alignment(spec);
+    let (style, code, literal) = super::scanner::rv_interpolation_field(
+        std::mem::take(out), field, align.to_owned(), tail.to_owned(),
+    );
+    *out = code;
+    write!(out, "; write!(output, {literal:?}, part).unwrap(); }}").unwrap();
+    match style {
+        v_Display => Field::Display,
+        v_Signed => Field::Signed,
+        v_Integer => Field::Integer,
+        v_Float => Field::Float,
+    }
+}
+
+#[cfg(not(rv_scanner))]
+pub(super) fn formatted(out: &mut String, field: String, spec: &str) -> Field {
     let (align, tail) = alignment(spec);
     let mut setup = String::from("{ use ::std::fmt::Write as _; ");
     let requirement = if tail.contains('.') {
@@ -453,6 +485,6 @@ pub(super) fn formatted(field: &str, spec: &str) -> (Field, String) {
         };
         (value, format!("{{:{spec}}}"))
     };
-    let code = format!("{setup}let part = {value}; write!(output, {literal:?}, part).unwrap(); }}");
-    (requirement, code)
+    write!(out, "{setup}let part = {value}; write!(output, {literal:?}, part).unwrap(); }}").unwrap();
+    requirement
 }

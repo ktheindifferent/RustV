@@ -18,6 +18,12 @@ def fields():
         for n in (0.125, -0.5, 1.25):
             spec = f"{align}{sign}10.{places}%"
             yield f"{n}f64", spec, format(n, spec)
+    for fill in ("🌳", ">", "·", "#", "%", ".", "'", "表", "\u0301", "\u200d"):
+        for style in ("+9", "#9X", "10.3f", "+10.1%"):
+            spec = f"{fill}^{style}"
+            value = 0.125 if "." in style else 42
+            source = f"{value}f64" if isinstance(value, float) else str(value)
+            yield source, spec, format(value, spec).replace("0X", "0x")
     for sign, width in product(("", "+"), ("01", "04", "08")):
         for n in (0.0, -0.125, 0.25):
             spec = f"{sign}{width}.1%"

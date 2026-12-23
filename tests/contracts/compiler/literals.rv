@@ -112,6 +112,52 @@ fn test_compiler_interpolation() -> result<unit> {
     })
 }
 
+fn test_compiler_interpolation_code() -> result<unit> {
+    let code = interpolation_piece("start ", "\"x\"", true);
+    test.equal(code, "start output.push_str(\"x\");");
+    test.equal(interpolation_piece(code, "read().await?", false),
+        code + "RvTextPart::append_to(read().await?, &mut output);");
+    let setup = "start { use ::std::fmt::Write as _; ";
+    for base in ["#x", "#08X", "o", "b"] {
+        let (kind, body, literal) = interpolation_field("start ", "read()", "", base);
+        test.equal(kind, FieldStyle::Integer);
+        test.equal(body, setup + "let part = RvIntegerPart::integer(read())");
+        test.equal(literal, "{:" + base + "}");
+    }
+    let (plain, display, aligned) = interpolation_field("start ", "s", ".^", "10");
+    test.equal(plain, FieldStyle::Display);
+    test.equal(display, setup + "let part = RvTextPart::display(s)");
+    test.equal(aligned, "{:.^10}");
+    let (signed, checked, flagged) = interpolation_field("start ", "n", "", "+03");
+    test.equal(signed, FieldStyle::Signed);
+    test.equal(checked, setup + "fn signed<T: RvNumber>(value: T) -> T { value } let part = RvTextPart::display(signed(n))");
+    test.equal(flagged, "{:+03}");
+    let (decimal, value, exp) = interpolation_field("start ", "f", "", "+8.3E");
+    test.equal(decimal, FieldStyle::Float);
+    test.equal(value, setup + "let part = RvFloatPart::decimal(f)");
+    test.equal(exp, "{:+8.3E}");
+    let scaled = "(RvFloatPart::decimal(read().await?) * 100.0f64)";
+    let (kind, padded, literal) = interpolation_field("start ", "read().await?", "🌱>", "+8.1%");
+    test.equal(kind, FieldStyle::Float);
+    test.equal(padded, setup + "let part = format!(\"{:+.1}%\", " + scaled + ")");
+    test.equal(literal, "{:🌱>8}");
+    let (style, zero, mask) = interpolation_field("start ", "read().await?", "", "+01.0%");
+    test.equal(style, FieldStyle::Float);
+    test.equal(zero, setup + "let part = " + scaled);
+    test.equal(mask, "{:+00.0}%");
+    test.equal(percent_literals("", ".0%"), ("{:.0}%", ""));
+    test.equal(percent_literals("", "1024.20%"), ("{:.20}%", "{:>1024}"));
+    trials(|n| {
+        let size = n % 1024 + 1;
+        let places = "." + int_text(draw(n, 0) % 21);
+        let spec = format_tail(encoding.bytes("+0" + int_text(size) + places + "%"), false)?;
+        test.equal(percent_literals("", spec), ("{:+0" + int_text(size - 1) + places + "}%", ""));
+        let tail = int_text(size) + places + "%";
+        test.equal(percent_literals("%^", tail), ("{:" + places + "}%", "{:%^" + int_text(size) + "}"));
+        ok(())
+    })
+}
+
 fn test_compiler_format_digit_limits() -> result<unit> {
     test.equal(format_digits(b"18446744073709551615", 0, MAX_INT), (20, MAX_INT));
     test.equal(format_digits(b"18446744073709551616", 0, MAX_INT), (20, MAX_INT));
