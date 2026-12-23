@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A bounded ACPI snapshot in the reserved gap immediately before the
+// memory map. The boot adapter services at most one request per call.
+// These routines never convert a physical address to a RustV pointer.
+use native;
+
+copy struct TableRead(int physical, int offset, int size, private int stage);
+copy struct BootTables(int address, bool extended, int entries, int captured, int bytes, private int start);
+
+fn _tables_at(BootInfo info) -> option<int> {
+    let end = info.resource_offset + info.resource_size;
+    if info.map_offset < end || info.map_offset - end < 524288 { return none(); }
+    some(info.map_offset - 524288)
+}
+
+fn _table_memory(native.View record, BootInfo info, int address, int size) -> bool {
+    // Before our own CR3 is active, require an identity-accessible,
+    // canonical low address inside a single firmware ACPI descriptor.
+    if address < 4096 || address >= (1 << 47) || size == 0 || size > (1 << 47) - address ||
+        info.region_count > 8192 || address < info.image_base + info.image_size &&
+        info.image_base < address + size || info.framebuffer_size != 0 &&
+        address < info.framebuffer + info.framebuffer_size && info.framebuffer < address + size {
+        return false;
+    }
+    let mut found = false;
+    let first = address >> 12;
+    let last = (address + size - 1) >> 12;
+    for i in 0..info.region_count {
+        let some(region) = _descriptor(record, info, i) else { return false; };
+        let start = region.physical >> 12;
+        let stop = start + region.pages;
+        if first >= stop || last < start { continue; }
+        if start > first || last >= stop || found || region.kind != 9 && region.kind != 10 {
+            return false;
+        }
+        found = true;
+    }
+    found
+}
+
+fn _request(native.View record, BootInfo info, native.Buffer space, int stage,
+    int address, int at, int size) -> option<TableRead> {
+    if at < 64 || !contains_range(524288, at, size) || !_table_memory(record, info, address, size) {
+        return none();
+    }
+    native.put_u32(space, 8, stage);
+    native.put_u64(space, 16, address);
+    native.put_u32(space, 24, at);
+    native.put_u32(space, 28, size);
+    some(TableRead(address, info.map_offset - 524288 + at, size, stage))
+}
+
+fn _table_wanted(native.View table) -> bool {
+    let tag = native.slice(table, 0, 4);
+    native.equal(tag, b"APIC") || native.equal(tag, b"MCFG") ||
+        native.equal(tag, b"HPET") || native.equal(tag, b"FACP")
+}
+
+fn _table_address(native.View root, int index) -> int {
+    let width = _acpi_width(root);
+    let at = 36 + index * width;
+    if width == 4 { native.u32(root, at) } else { native.u64(root, at) }
+}
+
+// Offsets 0..64 contain the state, read description and counters. The
+// RSDP and root directory each have a 4 KiB slot. Captured SDTs follow
+// at offset 8256, each rounded to eight bytes.
+fn acpi_request(native.Buffer boot) -> option<TableRead> {
+    let record = native.view(boot);
+    let some(info) = boot_info(record) else { return none(); };
+    let some(start) = _tables_at(info) else { return none(); };
+    let space = native.region(boot, start, 524288);
+    let data = native.view(space);
+    let mut stage = native.u32(data, 8);
+    if stage == 0 {
+        if info.acpi == 0 { return none(); }
+        native.fill_u8(space, 0, 64, 0);
+        native.copy(space, 0, b"RVACPI01", 0, 8);
+        native.put_u32(space, 32, 8256);
+        return _request(record, info, space, 1, info.acpi, 64, 20);
+    }
+    if stage > 7 || !native.equal(native.slice(data, 0, 8), b"RVACPI01") { return none(); }
+    let rsdp = native.slice(data, 64, 4096);
+    let root = native.slice(data, 4160, 4096);
+    if stage == 1 {
+        if !native.equal(native.slice(rsdp, 0, 8), b"RSD PTR ") || !_acpi_sum(rsdp, 20) {
+            return none();
+        }
+        if native.u8(rsdp, 15) >= 2 { return _request(record, info, space, 2, info.acpi, 64, 36); }
+        stage = 3;
+    }
+    if stage == 2 {
+        let length = native.u32(rsdp, 20);
+        if length < 36 || length > 4096 { return none(); }
+        if length > 36 { return _request(record, info, space, 3, info.acpi, 64, length); }
+        stage = 3;
+    }
+    let some(pointer) = acpi_root(rsdp) else { return none(); };
+    if stage == 3 {
+        if native.u32(data, 28) != pointer.length { return none(); }
+        return _request(record, info, space, 4, pointer.address, 4160, 36);
+    }
+    let width = _acpi_width(root);
+    let length = native.u32(root, 4);
+    if width != (if pointer.extended { 8 } else { 4 }) || length <= 36 ||
+        length > 36 + 256 * width || (length - 36) % width != 0 { return none(); }
+    if stage == 4 { return _request(record, info, space, 5, pointer.address, 4160, length); }
+    let some(count) = acpi_count(root) else { return none(); };
+    if stage == 5 {
+        if native.u32(data, 28) != length { return none(); }
+        native.put_u32(space, 44, count);
+    }
+    let mut used = native.u32(data, 32);
+    let mut taken = native.u32(data, 36);
+    let mut index = native.u32(data, 40);
+    if count != native.u32(data, 44) || taken > index || index > count ||
+        used < 8256 || used > 524288 || used % 8 != 0 { return none(); }
+    if stage == 6 || stage == 7 {
+        if index == 0 || used > 524288 - 36 { return none(); }
+        let table = native.slice(data, used, 524288 - used);
+        let bytes = native.u32(table, 4);
+        if _table_wanted(table) && bytes >= 36 && bytes <= native.length(table) {
+            if stage == 6 && bytes > 36 {
+                let address = _table_address(root, index - 1);
+                if let some(read) = _request(record, info, space, 7, address, used, bytes) {
+                    return some(read);
+                }
+            } else if bytes == native.u32(data, 28) && acpi_header(table) != none() {
+                used += (bytes + 7) & ~7;
+                taken += 1;
+                native.put_u32(space, 32, used);
+                native.put_u32(space, 36, taken);
+            }
+        }
+    }
+    while index < count && used <= 524288 - 36 {
+        let address = _table_address(root, index);
+        let mut repeated = false;
+        for j in 0..index {
+            if _table_address(root, j) == address { repeated = true; break; }
+        }
+        index += 1;
+        native.put_u32(space, 40, index);
+        if repeated || address == 0 { continue; }
+        if let some(read) = _request(record, info, space, 6, address, used, 36) {
+            return some(read);
+        }
+    }
+    native.fill_u8(space, 16, 16, 0);
+    native.put_u32(space, 8, 8);
+    none()
+}
+
+fn boot_tables(native.View record) -> option<BootTables> {
+    let some(info) = boot_info(record) else { return none(); };
+    let some(start) = _tables_at(info) else { return none(); };
+    let data = native.slice(record, start, 524288);
+    if info.acpi == 0 || !native.equal(native.slice(data, 0, 8), b"RVACPI01") ||
+        native.u32(data, 8) != 8 { return none(); }
+    let some(pointer) = acpi_root(native.slice(data, 64, 4096)) else { return none(); };
+    let root = native.slice(data, 4160, 4096);
+    let some(count) = acpi_count(root) else { return none(); };
+    let taken = native.u32(data, 36);
+    let used = native.u32(data, 32);
+    if count != native.u32(data, 44) || count > 256 || taken > count ||
+        _acpi_width(root) != (if pointer.extended { 8 } else { 4 }) ||
+        used < 8256 || used > 524288 || used % 8 != 0 { return none(); }
+    let mut at = 8256;
+    for _ in 0..taken {
+        if at > used { return none(); }
+        let table = native.slice(data, at, used - at);
+        let some(h) = acpi_header(table) else { return none(); };
+        if !_table_wanted(table) { return none(); }
+        at += (h.length + 7) & ~7;
+    }
+    if at != used { return none(); }
+    some(BootTables(pointer.address, pointer.extended, count, taken, used, start))
+}
+
+fn boot_table(native.View record, native.View signature, int index) -> native.View {
+    let empty = native.slice(record, 0, 0);
+    let some(summary) = boot_tables(record) else { return empty; };
+    let data = native.slice(record, summary.start, summary.bytes);
+    if index == 0 && native.equal(signature, b"RSD PTR ") {
+        let some(p) = acpi_root(native.slice(data, 64, 4096)) else { return empty; };
+        return native.slice(data, 64, p.length);
+    }
+    if index == 0 && native.equal(signature, native.slice(data, 4160, 4)) {
+        return native.slice(data, 4160, native.u32(data, 4164));
+    }
+    let mut at = 8256;
+    let mut seen = 0;
+    for _ in 0..summary.captured {
+        let length = native.u32(data, at + 4);
+        if native.equal(native.slice(data, at, 4), signature) {
+            if seen == index { return native.slice(data, at, length); }
+            seen += 1;
+        }
+        at += (length + 7) & ~7;
+    }
+    empty
+}

@@ -146,6 +146,8 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
     let sources = [
         (Path::new("core/native_fields.rv"), include_str!("../core/native_fields.rv")),
         (Path::new("core/native_boot.rv"), include_str!("../core/native_boot.rv")),
+        (Path::new("core/native_acpi.rv"), include_str!("../core/native_acpi.rv")),
+        (Path::new("core/native_tables.rv"), include_str!("../core/native_tables.rv")),
         (Path::new("core/native_frames.rv"), include_str!("../core/native_frames.rv")),
         (Path::new("core/native_heap.rv"), include_str!("../core/native_heap.rv")),
         (Path::new("core/cpio.rv"), include_str!("../core/cpio.rv")),
@@ -161,6 +163,15 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type Mapping = rv_Mapping;
         pub type PageStats = rv_PageStats;
         pub type BootFile = rv_BootFile;
+        pub type AcpiRoot = rv_AcpiRoot;
+        pub type AcpiHeader = rv_AcpiHeader;
+        pub type ApicInfo = rv_ApicInfo;
+        pub type ApicProcessor = rv_ApicProcessor;
+        pub type IoApic = rv_IoApic;
+        pub type IrqOverride = rv_IrqOverride;
+        pub type Ecam = rv_Ecam;
+        pub type TableRead = rv_TableRead;
+        pub type BootTables = rv_BootTables;
         pub type BootInfo = rv_BootInfo;
         pub type MemoryRegion = rv_MemoryRegion;
         pub type FrameStats = rv_FrameStats;

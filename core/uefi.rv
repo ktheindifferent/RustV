@@ -18,7 +18,7 @@ const INFO = 160;
 
 copy struct Options(int workspace, int stack, int map_capacity, bool emulator);
 eq struct Kernel(private bytes code, private bytes constants, private bytes globals,
-    private int entry, private int ro, private int rw, private list<int> pointers, private int prepare);
+    private int entry, private int ro, private int rw, private list<int> pointers, private int prepare, private int collect);
 copy struct Summary(int entry, int code, int constants, int globals, int relocations);
 
 fn defaults() -> Options { Options(4194304, 262144, 262144, false) }
@@ -196,15 +196,39 @@ fn _relocate(_Input input, _Layout layout, elf.Relocation r, int symbol) -> resu
 }
 
 fn link(bytes object, text entry) -> result<Kernel> {
-    _link(object, entry, "")
+    _link(object, entry, "", "")
 }
 
 fn link_paged(bytes object, text entry, text prepare) -> result<Kernel> {
     if prepare == "" || prepare == entry { return err("expected a separate page setup function"); }
-    _link(object, entry, prepare)
+    _link(object, entry, prepare, "")
 }
 
-fn _link(bytes object, text entry, text prepare) -> result<Kernel> {
+fn link_acpi(bytes object, text entry, text collect, text prepare) -> result<Kernel> {
+    if collect == "" || collect == entry || collect == prepare || prepare == entry {
+        return err("expected distinct entry, table collection and optional page setup functions");
+    }
+    _link(object, entry, prepare, collect)
+}
+
+fn _callback(_Input input, _Layout layout, int start, text name) -> result<int> {
+    if name == "" { return ok(0); }
+    let mut address = 0;
+    for i, symbol in input.symbols {
+        if symbol.name != name || symbol.section == 0 ||
+            symbol.kind != 2 || symbol.binding != 1 { continue; }
+        if address != 0 { return err(f"ambiguous setup function {name}"); }
+        address = _resolve(input, layout, i)?;
+        if address == start || address < CODE || address >= layout.ro ||
+            symbol.value >= input.sections[symbol.section].size {
+            return err(f"invalid setup function {name}");
+        }
+    }
+    if address == 0 { return err(f"define {name} alongside the entry function"); }
+    ok(address)
+}
+
+fn _link(bytes object, text entry, text prepare, text collect) -> result<Kernel> {
     let input = _select(object, entry)?;
     let layout = _layout(input)?;
     let start = _resolve(input, layout, input.entry)?;
@@ -212,20 +236,9 @@ fn _link(bytes object, text entry, text prepare) -> result<Kernel> {
     if start < CODE || start >= layout.ro || function.value >= input.sections[function.section].size {
         return err("entry outside executable bytes");
     }
-    let mut setup = 0;
-    if prepare != "" {
-        for i, symbol in input.symbols {
-            if symbol.name != prepare || symbol.section == 0 ||
-                symbol.kind != 2 || symbol.binding != 1 { continue; }
-            if setup != 0 { return err("ambiguous page setup function"); }
-            setup = _resolve(input, layout, i)?;
-            if setup == start || setup < CODE || setup >= layout.ro ||
-                symbol.value >= input.sections[symbol.section].size {
-                return err("invalid page setup function");
-            }
-        }
-        if setup == 0 { return err("page setup must be defined alongside the entry function"); }
-    }
+    let setup = _callback(input, layout, start, prepare)?;
+    let copy = _callback(input, layout, start, collect)?;
+    if copy != 0 && copy == setup { return err("aliased handoff functions"); }
     let mut chunks = [b.uint(layout.ro, BASE, 8, true)?];
     let mut pointers = [layout.ro];
     for i, address in layout.bases {
@@ -249,7 +262,7 @@ fn _link(bytes object, text entry, text prepare) -> result<Kernel> {
     }
     let file = b.patch(b.build(layout.size, 0, chunks)?, patches)?;
     ok(Kernel(file[CODE..layout.ro], file[layout.ro..layout.rw], file[layout.rw..],
-        start, layout.ro, layout.rw, pointers, setup))
+        start, layout.ro, layout.rw, pointers, setup, copy))
 }
 
 // Layout of the first code page. Relative instructions are placed from
@@ -260,6 +273,7 @@ const ENTER = 0x1600;
 const FAILURE = 0x1800;
 const RETURN = 0x1850;
 const GOP_GUID = 0x1900;
+const CAPTURE = 0x1a00;
 
 struct _Block(int start, bytes data);
 
@@ -397,6 +411,30 @@ fn _next_table() -> _Block {
     _emit(x, hex"c3")
 }
 
+// Copy the requested table bytes while firmware mappings still exist.
+// One typed RustV callback checks the descriptor, length and destination
+// before every read. Bound the count and recheck the destination in the
+// adapter. RBX is callee-saved and its push aligns each System V call.
+fn _capture(Kernel program, _Addresses a) -> _Block {
+    let finish = CAPTURE + 224;
+    let mut x = _Block(CAPTURE, hex"53bb08020000"); // at most 520 calls
+    let retry = _here(x);
+    x = _emit(x, hex"4c89f7498b763049037638"); // RDI,RSI = mutable boot record
+    x = _relative(x, hex"e8", program.collect);
+    x = _emit(x, hex"4885c0");
+    x = _relative(x, hex"0f84", finish);
+    x = _relative(x, hex"488d15", a.map_at - 524288);
+    x = _emit(x, hex"8b7a188b4a1c83ff40"); // EDI,ECX = relative offset and byte count
+    x = _relative(x, hex"0f82", finish);
+    x = _emit(x, hex"41b8000008004129f8"); // R8D = capacity - offset
+    x = _relative(x, hex"0f82", finish);
+    x = _emit(x, hex"4439c1");
+    x = _relative(x, hex"0f87", finish);
+    x = _emit(x, hex"4801d74889c6fcf3a4ffcb"); // destination, source, CLD, REP MOVSB, DEC
+    x = _relative(x, hex"0f85", retry);
+    _relative(x, hex"e9", finish)
+}
+
 // Opt-in four-level handoff. The setup function receives a read-only
 // boot record, an exclusive 1 MiB window, section page indices and the
 // CPU's physical address width. It must return exactly the PML4 address.
@@ -434,6 +472,10 @@ fn _activate(_Block block, Kernel program, _Addresses a, bool emulator) -> _Bloc
 fn _enter(Kernel program, Options options, _Addresses addresses) -> _Block {
     let mut x = _Block(ENTER, hex"fafc"); // CLI, CLD
     x = _relative(x, hex"488d25", addresses.top);
+    if program.collect != 0 {
+        x = _relative(x, hex"e8", CAPTURE);
+        x = _signal(x, options.emulator, 65); // A
+    }
     if program.prepare != 0 { x = _activate(x, program, addresses, options.emulator); }
     x = _signal(x, options.emulator, 75); // K
     x = _emit(x, hex"498b7e10498b7618"); // RDI,RSI framebuffer
@@ -479,6 +521,10 @@ fn _boot(Kernel program, Options options, _Addresses addresses) -> result<bytes>
         let stop = if options.emulator { hex"b058e6e9b07ce6f4faf4ebfd" } else { hex"faf4ebfd" };
         push(parts, _part(_Block(ENTER + 384, stop)));
     }
+    if program.collect != 0 {
+        push(parts, _part(_capture(program, addresses)));
+        push(parts, _part(_Block(CAPTURE + 224, hex"5bc3")));
+    }
     b.build(PAGE, 0xcc, parts)
 }
 
@@ -490,7 +536,8 @@ fn _addresses(Kernel program, Options options, int length) -> result<_Addresses>
     }
     let paged = program.prepare != 0;
     let info = b.align(program.rw + buf.len(program.globals), if paged { PAGE } else { 16 })?;
-    let map_at = b.align(info + INFO + length, PAGE)?;
+    let extra = if program.collect != 0 { 524288 } else { 0 };
+    let map_at = b.align(info + INFO + length, PAGE)? + extra;
     let work = map_at + options.map_capacity + if paged { 1048576 } else { 0 };
     let top = work + options.workspace + options.stack + if paged { PAGE } else { 0 };
     if top > 134217728 - PAGE { return err("UEFI image exceeds 128 MiB"); }

@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+fn table_sum(native.Buffer buf, int length, int at) {
+    native.put_u8(buf, at, 0);
+    let mut total = 0;
+    for i in 0..length { total += native.u8(native.view(buf), i); }
+    native.put_u8(buf, at, (256 - (total & 255)) & 255);
+}
+
+fn table_head(native.Buffer buf, native.View signature, int length) {
+    native.fill_u8(buf, 0, length, 0);
+    native.copy(buf, 0, signature, 0, 4);
+    native.put_u32(buf, 4, length);
+    native.put_u8(buf, 8, 1);
+    native.put_u32(buf, 24, 11);
+}
+
+export fn test_kernel_firmware_roots(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.little_endian() { return 0; }
+    let buf = native.region(work, n % 16, 52);
+    let view = native.view(buf);
+    native.fill_u8(buf, 0, 52, 0);
+    native.copy(buf, 0, b"RSD PTR ", 0, 8);
+    native.put_u32(buf, 16, 0x12340000);
+    table_sum(buf, 20, 8);
+    let some(legacy) = native.acpi_root(view) else { return violation(report, b"RSDP 1.0"); };
+    if legacy.extended || legacy.revision != 0 || legacy.address != 0x12340000 || legacy.length != 20 {
+        return violation(report, b"legacy ACPI pointer");
+    }
+    let base = 0x100005000 + (n & 255);
+    native.put_u8(buf, 15, 2);
+    native.put_u32(buf, 20, 36);
+    native.put_u64(buf, 24, base);
+    table_sum(buf, 20, 8);
+    table_sum(buf, 36, 32);
+    let some(root) = native.acpi_root(view) else { return violation(report, b"RSDP 2.0"); };
+    if root.address != base || !root.extended || root.length != 36 || root.revision != 2 ||
+        native.acpi_root(native.slice(view, 0, n % 36)) != none() {
+        return violation(report, b"extended pointer size or address");
+    }
+    let pos = n % 36;
+    native.put_u8(buf, pos, native.u8(view, pos) ^ 1);
+    if native.acpi_root(view) != none() { return violation(report, b"bad RSDP sum"); }
+    for i in 0..2 {
+        let wide = i == 1;
+        let length = if wide { 52 } else { 44 };
+        table_head(buf, if wide { b"XSDT" } else { b"RSDT" }, length);
+        native.put_u32(buf, 36, 0x345000);
+        if wide { native.put_u64(buf, 44, base); } else { native.put_u32(buf, 40, base & 0xffffffff); }
+        table_sum(buf, length, 9);
+        let some(header) = native.acpi_header(view) else { return violation(report, b"root header"); };
+        if header.length != length || header.oem_revision != 11 || native.acpi_count(view) != some(2) ||
+            native.acpi_address(view, 0) != some(0x345000) || native.acpi_address(view, ~0) != none() ||
+            native.acpi_address(view, 1) != some(if wide { base } else { base & 0xffffffff }) ||
+            native.acpi_address(view, 2) != none() ||
+            native.acpi_count(native.slice(view, 0, n % length)) != none() {
+            return violation(report, b"root table indexing");
+        }
+        native.put_u32(buf, 4, length - 1);
+        table_sum(buf, length - 1, 9);
+        if native.acpi_count(view) != none() { return violation(report, b"partial address"); }
+    }
+    return 0;
+}
+
+export fn test_kernel_firmware_apics(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.little_endian() { return 0; }
+    let buf = native.region(work, n % 16, 105);
+    let view = native.view(buf);
+    table_head(buf, b"APIC", 105);
+    native.put_u32(buf, 36, 0xfee00000);
+    native.put_u32(buf, 40, 1);
+    native.copy(buf, 44, hex"0008070201000000", 0, 8);
+    native.copy(buf, 52, hex"0910000000000000020000002c010000", 0, 16);
+    let id = 256 + (n & 0x7fffffff);
+    native.put_u32(buf, 56, id);
+    native.copy(buf, 68, hex"010c03000000c0fe18000000", 0, 12);
+    native.copy(buf, 80, hex"020a0000090000000f00", 0, 10);
+    native.copy(buf, 90, hex"050c00000000e0fe01000000", 0, 12);
+    native.copy(buf, 102, hex"810301", 0, 3);
+    table_sum(buf, 105, 9);
+    let some(info) = native.apic_info(view) else { return violation(report, b"APIC summary"); };
+    let some(cpu) = native.apic_processor(view, 0) else { return violation(report, b"APIC processor"); };
+    let some(x2) = native.apic_processor(view, 1) else { return violation(report, b"x2APIC processor"); };
+    let some(io) = native.io_apic(view, 0) else { return violation(report, b"IO APIC"); };
+    let some(route) = native.irq_override(view, 0) else { return violation(report, b"IRQ route"); };
+    if info.address != 0x1fee00000 || !info.legacy_pic || info.processors != 2 || info.enabled != 1 ||
+        info.controllers != 1 || info.overrides != 1 || cpu.uid != 7 || cpu.id != 2 || cpu.x2 ||
+        !cpu.enabled || x2.uid != 300 || x2.id != id || !x2.x2 || x2.enabled || !x2.online_capable ||
+        io.id != 3 || io.address != 0xfec00000 || io.first != 24 || route.irq != 0 ||
+        route.interrupt != 9 || route.polarity != 3 || route.trigger != 3 ||
+        native.apic_processor(view, 2) != none() || native.io_apic(view, 1) != none() ||
+        native.irq_override(view, ~0) != none() ||
+        native.apic_info(native.slice(view, 0, n % 105)) != none() {
+        return violation(report, b"MADT fields or bounds");
+    }
+    native.put_u8(buf, 88, 2);
+    table_sum(buf, 105, 9);
+    if native.apic_info(view) != none() { return violation(report, b"reserved polarity"); }
+    native.put_u8(buf, 88, 0);
+    native.put_u8(buf, 103, if n % 2 == 0 { 0 } else { 4 });
+    table_sum(buf, 105, 9);
+    if native.apic_processor(view, 0) != none() || native.apic_info(view) != none() {
+        return violation(report, b"invalid final record after CPU");
+    }
+    return 0;
+}
+
+export fn test_kernel_firmware_ecam(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.little_endian() { return 0; }
+    let buf = native.region(work, n % 16, 76);
+    let view = native.view(buf);
+    table_head(buf, b"MCFG", 76);
+    native.copy(buf, 44, hex"00000080000000000300202f00000000", 0, 16);
+    native.copy(buf, 60, hex"00000090000000000300303f00000000", 0, 16);
+    table_sum(buf, 76, 9);
+    let some(area) = native.mcfg_region(view, 0) else { return violation(report, b"MCFG range"); };
+    let off = n % 4096;
+    if native.mcfg_count(view) != some(2) || area.first != 32 || area.last != 47 ||
+        area.base != 0x80000000 || area.segment != 3 || native.mcfg_region(view, 2) != none() ||
+        native.ecam_address(area, 32, 31, 7, off) != some(0x820ff000 + off) ||
+        native.ecam_address(area, 47, 0, 0, 0) != some(0x82f00000) ||
+        native.ecam_address(area, 32, 32, 0, 0) != none() || native.ecam_address(area, 31, 0, 0, 0) != none() ||
+        native.ecam_address(area, 47, 0, 8, 0) != none() || native.ecam_address(area, 47, 0, 0, 4096) != none() {
+        return violation(report, b"ECAM bus-zero origin and function limits");
+    }
+    native.put_u8(buf, 70, 47);
+    table_sum(buf, 76, 9);
+    if native.mcfg_count(view) != none() { return violation(report, b"overlapping segment"); }
+    native.put_u8(buf, 70, 48);
+    native.put_u64(buf, 60, ~1048575);
+    table_sum(buf, 76, 9);
+    if native.mcfg_region(view, 0) != none() { return violation(report, b"ECAM address overflow"); }
+    return 0;
+}
+
+// The page fixture gets 1 MiB of guarded output. Reserve 128 pages
+// before its final memory map. The host never reads an actual address.
+export fn test_kernel_pages_firmware_snapshot(int n, native.View input, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.little_endian() { return 0; }
+    let base = 0x500000;
+    let map_at = 168 + 524288;
+    let buf = native.region(out, 0, map_at + 96);
+    let boot = native.view(buf);
+    boot_fixture(buf, n);
+    if native.acpi_request(native.region(buf, 0, 264)) != none() {
+        return violation(report, b"unreserved gap");
+    }
+    native.copy(buf, map_at, boot, 168, 96);
+    native.fill_u8(buf, 168, 64, 0);
+    native.put_u64(buf, 48, map_at);
+    native.put_u64(buf, 96, 146 * 4096);
+    native.put_u64(buf, 104, 0x281000);
+    let start = n % 31;
+    native.put_u64(buf, 120, base + start);
+    native.put_u64(buf, map_at + 8, base);
+    native.put_u64(buf, map_at + 24, 1);
+    if native.acpi_request(buf) != none() {
+        return violation(report, b"conventional memory mistaken for ACPI");
+    }
+    native.put_u32(buf, map_at, if n % 2 == 0 { 9 } else { 10 });
+    native.put_u64(buf, map_at + 56, base);
+    if native.acpi_request(buf) != none() { return violation(report, b"ambiguous ownership"); }
+    native.put_u64(buf, map_at + 56, 24 * 4096);
+    let mem = native.view(work);
+    let rsdp = native.region(work, start, 36);
+    native.fill_u8(rsdp, 0, 36, 0);
+    native.copy(rsdp, 0, b"RSD PTR ", 0, 8);
+    let wide = n % 2 == 0;
+    if wide {
+        native.put_u8(rsdp, 15, 2);
+        native.put_u32(rsdp, 20, 36);
+        native.put_u64(rsdp, 24, base + 256);
+    } else { native.put_u32(rsdp, 16, base + 256); }
+    table_sum(rsdp, 20, 8);
+    table_sum(rsdp, 36, 32);
+    let root = native.region(work, 256, 128);
+    let stride = if wide { 8 } else { 4 };
+    let length = 36 + 6 * stride;
+    table_head(root, if wide { b"XSDT" } else { b"RSDT" }, length);
+    // Valid MADT, repeated address, unowned pages, bad checksum,
+    // out-of-range table body and an unrecognized signature.
+    for i in 0..6 {
+        let offset = if i < 2 { 512 } else if i == 2 { 4096 } else if i == 3 { 1024 }
+            else if i == 4 { 4060 } else { 2048 };
+        native.put_uint(root, 36 + i*stride, base + offset, stride, true);
+    }
+    table_sum(root, length, 9);
+    let apic = native.region(work, 512, 52);
+    table_head(apic, b"APIC", 52);
+    native.put_u32(apic, 36, 0xfee00000);
+    native.copy(apic, 44, hex"0008030401000000", 0, 8);
+    table_sum(apic, 52, 9);
+    let broken = native.region(work, 1024, 60);
+    table_head(broken, b"MCFG", 60);
+    table_sum(broken, 60, 9);
+    native.put_u8(broken, 8, 2);
+    let short = native.region(work, 4060, 36);
+    table_head(short, b"HPET", 36);
+    native.put_u32(short, 4, 37);
+    let other = native.region(work, 2048, 44);
+    table_head(other, b"TEST", 44);
+    table_sum(other, 44, 9);
+    let mut reads = 0;
+    while let some(request) = native.acpi_request(buf) {
+        if reads > 14 || request.physical < base || request.physical >= base+4096 ||
+            request.offset < 168 + 64 || request.offset + request.size > map_at ||
+            native.boot_tables(boot) != none() ||
+            !native.copy(buf, request.offset, mem, request.physical - base, request.size) {
+            return violation(report, b"unbounded firmware read");
+        }
+        reads += 1;
+    }
+    let some(info) = native.boot_tables(boot) else { return violation(report, b"incomplete capture"); };
+    let table = native.boot_table(boot, b"APIC", 0);
+    if info.entries != 6 || info.captured != 1 || info.extended != wide || info.address != base + 256 ||
+        !native.equal(table, native.view(apic)) || native.apic_info(table) == none() ||
+        native.length(native.boot_table(boot, b"APIC", 1)) != 0 ||
+        native.length(native.boot_table(boot, b"TEST", 0)) != 0 ||
+        native.length(native.boot_table(boot, b"RSD PTR ", 0)) != (if wide { 36 } else { 20 }) ||
+        native.acpi_count(native.boot_table(boot, if wide { b"XSDT" } else { b"RSDT" }, 0)) != some(6) ||
+        native.u64(native.boot_resource(boot), 0) != n || native.acpi_request(buf) != none() ||
+        !guard(out, map_at + 96) {
+        return violation(report, b"firmware snapshot contents");
+    }
+    native.put_u8(buf, 168 + 8256 + 8, 17);
+    if native.boot_tables(boot) != none() || native.length(native.boot_table(boot, b"APIC", 0)) != 0 {
+        return violation(report, b"corrupted snapshot");
+    }
+    return 0;
+}

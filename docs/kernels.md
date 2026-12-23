@@ -124,6 +124,23 @@ The second parameter starts with a 160-byte header. All fields use little-endian
 
 Use [`native.boot_info`](api/native.md#inspect-a-boot-record) to read this header. Iterate from zero up to `info.region_count` with `native.boot_region(boot, i)`. For custom decoders, `native.boot_map` exposes the full array with the reported stride. Each descriptor starts with a four-byte kind at 0. Its physical address, virtual address, 4 KiB page count and attributes are eight-byte fields at 8, 16, 24 and 32. The example counts conventional pages (kind 7) without the runtime or special-purpose flags.
 
+## Capture firmware tables
+
+Add `--acpi` when building a RustV source kernel. The boot report replaces its status line with the number of enabled processors, I/O APICs and PCIe configuration windows if the interrupt table is available. Use [Run in QEMU](#run-in-qemu) with `-smp 4` to reproduce this four-processor example.
+
+```sh
+printf 'FIRMWARE TABLES AND BOOT FILES LOADED' > build/message.txt
+build/rustv-os --acpi --paging --checksum --file boot/message.txt=build/message.txt examples/os/boot_card.rv -o build/boot.img
+```
+
+![A boot report with four enabled processors, one I/O APIC, one PCIe window and a message from a named boot file](assets/boot-tables.png)
+
+After leaving boot services, the adapter copies selected tables under the existing firmware translations. The optional page setup happens next. The snapshot occupies 512 KiB of image memory between the resource and the memory map. The image reserves this space as zero-filled memory so the reservation adds no payload bytes to the file. The collector itself adds code. The workspace and kernel signature stay the same.
+
+Use [`native.boot_tables`](api/native.md#inspect-a-firmware-snapshot) to check availability. Look up `b"APIC"` for [interrupt topology](api/native.md#read-interrupt-controllers) and `b"MCFG"` for [PCIe windows](api/native.md#locate-a-pcie-configuration-register). Read the copies even when paging is off. The addresses in the tables are physical numbers. Counting an enabled processor does not start it.
+
+The collector requires the RSDP, directory and each requested table to fit in individual ACPI reclaimable or ACPI NVS descriptors. It assumes the firmware identity mappings used by OVMF and accepts at most 256 directory entries. It skips duplicate physical addresses and child tables that do not fit, have bad checksums or fall outside permitted regions. The selected signatures are `APIC`, `MCFG`, `FACP` and `HPET`. A missing or unusable root leaves the snapshot unavailable. Design a fallback for a missing table. The boot report continues with the memory map.
+
 ## Reserve a physical range
 
 A [frame pool](api/native.md#allocate-physical-frames) uses two bits per 4 KiB page in a private part of the workspace. A pool for the first GiB needs 65,584 bytes. Firmware can list ranges in any order. The importer excludes gaps, nonconventional memory and pages already occupied by the boot image. It rejects overlapping descriptors in this window. Keep the metadata for the lifetime of the pool and never include the same page in two pools.

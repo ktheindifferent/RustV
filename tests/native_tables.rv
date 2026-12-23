@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// q35 publishes one enabled local APIC per configured CPU. The kernel
+// runs on the boot processor and reads the copies after the handoff.
+use native;
+
+export fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    let some(tables) = native.boot_tables(boot) else { return 1; };
+    let some(rsdp) = native.acpi_root(native.boot_table(boot, b"RSD PTR ", 0)) else { return 2; };
+    if rsdp.address != tables.address || rsdp.extended != tables.extended ||
+        tables.captured < 2 || tables.captured > tables.entries { return 3; }
+    let name = if rsdp.extended { b"XSDT" } else { b"RSDT" };
+    let root = native.boot_table(boot, name, 0);
+    if native.acpi_count(root) != some(tables.entries) { return 4; }
+    let madt = native.boot_table(boot, b"APIC", 0);
+    let some(info) = native.apic_info(madt) else { return 5; };
+    if info.enabled == 0 || info.enabled > 32 || info.address == 0 || info.controllers == 0 { return 6; }
+    let mut count = 0;
+    let mut seen = 0;
+    for i in 0..info.processors {
+        let some(cpu) = native.apic_processor(madt, i) else { return 7; };
+        if cpu.enabled {
+            if cpu.id >= 64 || seen & (1 << cpu.id) != 0 { return 8; }
+            seen |= 1 << cpu.id;
+            count += 1;
+        }
+    }
+    if count != info.enabled || native.apic_processor(madt, info.processors) != none() { return 9; }
+    let some(controller) = native.io_apic(madt, 0) else { return 10; };
+    if controller.address == 0 || controller.first != 0 { return 11; }
+    for i in 0..info.overrides {
+        let some(route) = native.irq_override(madt, i) else { return 12; };
+        if route.irq > 15 { return 13; }
+    }
+    let mcfg = native.boot_table(boot, b"MCFG", 0);
+    let some(area) = native.mcfg_region(mcfg, 0) else { return 14; };
+    if area.first != 0 || area.segment != 0 ||
+        native.ecam_address(area, 0, 1, 2, 12) != some(area.base + 0xa00c) { return 15; }
+    let data = native.boot_resource(boot);
+    let some(item) = native.initrd_find(data, b"boot/message.txt") else { return 16; };
+    if !item.checked || !native.equal(native.initrd_data(data, item), b"boot test") { return 17; }
+    return 40 + count;
+}

@@ -156,6 +156,44 @@ fn test_uefi_generated_handoff() -> result<unit> {
     })
 }
 
+fn test_uefi_generated_table_entry() -> result<unit> {
+    trials(|n| {
+        let first = 1 + draw(n, 0) % 15;
+        let second = 16 + draw(n, 1) % 16;
+        let code = elf.Part(".text", 6, 16, b.fill(48, 0)?, 0);
+        let symbols = [elf.Symbol("main", 1, 2, 0, 1, 0, 1),
+            elf.Symbol("collect", 1, 2, 0, 1, first, 1),
+            elf.Symbol("same", 1, 2, 0, 1, first, 1),
+            elf.Symbol("pages", 1, 2, 0, 1, second, 1)];
+        let obj = elf.relocatable64(62, true, [code], symbols, list<elf.Relocation>())?;
+        let paged = n % 2 == 1;
+        let prepare = if paged { "pages" } else { "" };
+        let base = if paged { uefi.link_paged(obj, "main", prepare)? } else { uefi.link(obj, "main")? };
+        let kernel = uefi.link_acpi(obj, "main", "collect", prepare)?;
+        test.equal(uefi.summary(kernel), uefi.summary(base));
+        let config = uefi.Options(4096, 65536, 65536, (n & 2) != 0);
+        let resource = sample_bytes(n, draw(n, 2) % 8192);
+        let plain = uefi.application(base, config, resource)?;
+        let file = uefi.application(kernel, config, resource)?;
+        let previous = pe.parse(plain)?;
+        let exe = pe.parse(file)?;
+        let record = 0x4000;
+        let map = uefi_word(exe, file, record + 48, 8)?;
+        test.equal(map, uefi_word(previous, plain, record + 48, 8)? + 524288);
+        test.equal(pe.header(exe).image_size, pe.header(previous).image_size + 524288);
+        test.equal(buf.len(file), buf.len(plain));
+        test.equal(pe.offset(exe, record + map - 524288, 1), none());
+        test.expect(is_some(buf.find(file, hex"fcf3a4ffcb")), "missing snapshot copy");
+        for invalid in ["", "main", "missing"] {
+            test.expect(is_err(uefi.link_acpi(obj, "main", invalid, prepare)), "bad collector");
+        }
+        for conflict in ["main", "collect", "same", "missing"] {
+            test.expect(is_err(uefi.link_acpi(obj, "main", "collect", conflict)), "bad page callback");
+        }
+        ok(())
+    })
+}
+
 fn test_uefi_paged_entry() -> result<unit> {
     let body = elf.Part(".text", 6, 16, hex"31c0c331c0c3", 0);
     let value = elf.Part(".data", 3, 16, hex"00020000", 0);

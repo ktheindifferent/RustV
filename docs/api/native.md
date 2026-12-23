@@ -937,3 +937,131 @@ Borrow the payload of a regular file. Directories, empty files and failed entry 
 ### `native.initrd_find`
 
 Validate the whole archive, then return a matching entry. Invalid input and missing names both yield `none()`. For many lookups, walk the validated archive once with `initrd_entry` instead.
+
+## Inspect a firmware snapshot
+
+With [`rustv-os --acpi`](../kernels.md#capture-firmware-tables), the boot record can include a small directory of firmware tables. These calls borrow the copies in the record. A kernel can keep reading them when only its own pages are mapped.
+
+```rustv
+use native;
+
+export fn cpu_count(native.View boot) -> int {
+    let some(tables) = native.boot_tables(boot) else { return 0; };
+    let some(pointer) = native.acpi_root(native.boot_table(boot, b"RSD PTR ", 0)) else { return 0; };
+    let name = if pointer.extended { b"XSDT" } else { b"RSDT" };
+    let dir = native.boot_table(boot, name, 0);
+    if native.acpi_count(dir) != some(tables.entries) { return 0; }
+    let some(first) = native.acpi_address(dir, 0) else { return 0; };
+    if first == 0 { return 0; }
+    let madt = native.boot_table(boot, b"APIC", 0);
+    let some(header) = native.acpi_header(madt) else { return 0; };
+    if header.length != native.length(madt) { return 0; }
+    let some(summary) = native.apic_info(madt) else { return 0; };
+    return summary.enabled;
+}
+```
+
+### `native.boot_tables`
+
+Return a summary of a completed snapshot. The directory count includes skipped entries. The captured count excludes the root pointer and directory. A missing or incomplete copy, an invalid checksum or inconsistent bounds gives `none()`.
+
+### `native.boot_table`
+
+Find the zero-based occurrence of an exact byte signature. Use `b"RSD PTR "` including the final space for the root pointer and `b"RSDT"` or `b"XSDT"` for its directory. The other available signatures are `b"APIC"`, `b"MCFG"`, `b"HPET"` and `b"FACP"`. A missing entry or invalid snapshot gives an empty view.
+
+### `native.acpi_root`
+
+Check the root pointer signature and 20-byte checksum. For revision 2 and later also check the full length and extended checksum. Use the 64-bit directory address when present, otherwise the 32-bit address. An absent address fails the read.
+
+### `native.acpi_header`
+
+Check an ACPI description table with a 36-byte header, a printable four-byte signature, a length of at most 16 MiB and a valid checksum. The view can include trailing bytes. All these ACPI readers require a little-endian host and accept unaligned data. See the [ACPI table definitions](https://uefi.org/specs/ACPI/6.5_A/05_ACPI_Software_Programming_Model.html).
+
+### `native.acpi_count`
+
+Check the directory signature, header and array size. A valid directory has 1 to 4,096 physical addresses, four bytes each for RSDT and eight for XSDT.
+
+### `native.acpi_address`
+
+Return a single nonzero physical address. An out-of-range index or a zero slot gives `none()`. The value is a number. Use `boot_table` to access a copy.
+
+## Read interrupt controllers
+
+A Multiple APIC Description Table (MADT) describes processors, interrupt controllers and interrupt routing. Each index below counts records of the requested kind, starting at zero. Check the entire table even when the desired entry comes first.
+
+```rustv
+use native;
+
+export fn timer_route(native.View madt) -> int {
+    let some(info) = native.apic_info(madt) else { return ~0; };
+    let some(cpu) = native.apic_processor(madt, 0) else { return ~0; };
+    let some(io) = native.io_apic(madt, 0) else { return ~0; };
+    if !cpu.enabled || io.first != 0 { return ~0; }
+    for i in 0..info.overrides {
+        let some(route) = native.irq_override(madt, i) else { return ~0; };
+        if route.irq == 0 { return route.interrupt; }
+    }
+    return 0;
+}
+```
+
+### `native.apic_info`
+
+Read the local APIC address, legacy PIC flag and record counts. A single valid 64-bit local APIC address override takes precedence. Truncated records, duplicate address or ISA source overrides and invalid controller addresses fail validation. Unknown well-formed record kinds are skipped.
+
+### `native.apic_processor`
+
+Read a local APIC or x2APIC processor record in firmware order. Disabled processors also have indices. Check `enabled` before using a processor and check for repeated IDs before constructing your own routing table.
+
+### `native.io_apic`
+
+Read an I/O APIC identifier, page-aligned register address and first global system interrupt number.
+
+### `native.irq_override`
+
+Read the global interrupt number and signal flags for a remapped ISA interrupt. Each ISA source from 0 to 15 can appear at most once.
+
+## Locate a PCIe configuration register
+
+The MCFG describes memory windows for PCI Express configuration space. This example computes the vendor register address for a function in the first window. It performs no register access.
+
+```rustv
+use native;
+
+export fn vendor_address(native.View mcfg, int bus, int device, int function) -> int {
+    let some(count) = native.mcfg_count(mcfg) else { return 0; };
+    if count == 0 { return 0; }
+    let some(area) = native.mcfg_region(mcfg, 0) else { return 0; };
+    let some(at) = native.ecam_address(area, bus, device, function, 0) else { return 0; };
+    return at;
+}
+```
+
+### `native.mcfg_count`
+
+Check the header and 1 to 256 complete allocation records. Bus ranges must be ordered within each record. Two windows cannot overlap physically or cover the same bus in the same segment.
+
+### `native.mcfg_region`
+
+Return one zero-based record after validating the whole table. The base must be aligned to one MiB and the last byte must fit in a 64-bit address.
+
+### `native.ecam_address`
+
+Calculate the physical address for a bus in range, device 0 to 31, function 0 to 7 and byte offset 0 to 4,095. The [base corresponds to bus zero](https://docs.kernel.org/PCI/acpi-info.html) even when the window starts at a higher bus. Map the appropriate page with the device's required cache policy before any access.
+
+## Supply a firmware collector
+
+The [EFI linker](uefi.md#link-a-firmware-collector) calls this function during handoff when you use `--acpi`. Most kernels only need the read-only snapshot calls.
+
+```rustv
+use native;
+
+export fn collect(native.Buffer boot) -> int {
+    let some(request) = native.acpi_request(boot) else { return 0; };
+    return request.physical;
+}
+```
+
+### `native.acpi_request`
+
+Advance the copying protocol once. Use the adapter's writable record with a freshly zeroed 512 KiB reservation immediately before its memory map. A request describes one physical source range and one destination inside the reservation. Complete the copy before the next call. The adapter handles the copy while firmware mappings still exist. The reader rejects a range outside a single ACPI reclaimable or ACPI NVS descriptor. It also checks for ambiguous or overlapping memory descriptors. `none()` ends collection. Check `boot_tables` for a completed snapshot.

@@ -27,6 +27,10 @@ fn boot(path esp, path log, bool display, int code, text trace) -> result<unit> 
 }
 
 fn boot_cpu(path esp, path log, bool display, text cpu, int code, text trace) -> result<unit> {
+    boot_threads(esp, log, display, cpu, 1, code, trace)
+}
+
+fn boot_threads(path esp, path log, bool display, text cpu, int threads, int code, text trace) -> result<unit> {
     let video = if display { "std" } else { "none" };
     let system = firmware("RUSTV_OVMF_CODE", "/usr/share/OVMF/OVMF_CODE_4M.fd")?;
     let variables = firmware("RUSTV_OVMF_VARS", "/usr/share/OVMF/OVMF_VARS_4M.fd")?;
@@ -34,7 +38,7 @@ fn boot_cpu(path esp, path log, bool display, text cpu, int code, text trace) ->
     let volume = if fs.extension(esp) == some(path("img")) { filename } else { "fat:" + filename };
     fs.replace_text(log, "")?;
     let options = ["-k", "2s", "60s", "qemu-system-x86_64", "-nodefaults", "-no-reboot",
-        "-machine", "q35,accel=tcg", "-cpu", cpu, "-m", "256M", "-nic", "none",
+        "-machine", "q35,accel=tcg", "-cpu", cpu, "-smp", f"{threads}", "-m", "256M", "-nic", "none",
         "-display", "none", "-vga", video, "-monitor", "none", "-serial", "none",
         "-drive", "if=pflash,format=raw,unit=0,readonly=on,file=" + system,
         "-drive", "if=pflash,format=raw,unit=1,snapshot=on,file=" + variables,
@@ -87,7 +91,19 @@ fn named_files(path sdk, path volume, path target, path log, path message) -> re
         path("--checksum"), add, other, path("-f"), first, out, target])? != 0 {
         return err("named files compilation failed");
     }
-    boot(volume, log, true, 32, "EPK")
+    boot(volume, log, true, 32, "EPK")?;
+    let tables = path("tests/native_tables.rv");
+    if command(sdk, [tables, path("--emulator"), path("--acpi"), path("--checksum"), add, first,
+        out, target])? != 0 { return err("table snapshot compilation failed"); }
+    boot(volume, log, false, 41, "EAK")?;
+    if command(sdk, [tables, path("--emulator"), path("--acpi"), path("--paging"), path("--stack"),
+        path("65536"), path("--checksum"), add, first, out, target])? != 0 {
+        return err("paged table snapshot compilation failed");
+    }
+    for threads in [1, 4] {
+        boot_threads(volume, log, true, "max", threads, 40 + threads, "EAPK")?;
+    }
+    ok(())
 }
 
 fn main() -> result<unit> {

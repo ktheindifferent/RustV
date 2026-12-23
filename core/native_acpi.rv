@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// ACPI description tables. Only inspect caller-supplied bytes. None
+// of the numeric addresses returned by these readers grants access.
+use native;
+
+copy struct AcpiRoot(int revision, int length, int address, bool extended, private int rsdt);
+copy struct AcpiHeader(int signature, int length, int revision, int oem_revision, private int checksum);
+copy struct ApicInfo(int address, bool legacy_pic, int processors, int enabled,
+    int controllers, int overrides, private int length);
+copy struct ApicProcessor(int uid, int id, bool x2, bool enabled, bool online_capable, private int offset);
+copy struct IoApic(int id, int address, int first, private int offset);
+copy struct IrqOverride(int irq, int interrupt, int polarity, int trigger, private int offset);
+copy struct Ecam(int base, int segment, int first, int last, private int offset);
+
+fn _acpi_sum(native.View data, int length) -> bool {
+    if length > native.length(data) { return false; }
+    let mut sum = 0;
+    for i in 0..length { sum += native.u8(data, i); }
+    (sum & 255) == 0
+}
+
+fn acpi_root(native.View data) -> option<AcpiRoot> {
+    if !native.little_endian() || native.length(data) < 20 ||
+        !native.equal(native.slice(data, 0, 8), b"RSD PTR ") || !_acpi_sum(data, 20) {
+        return none();
+    }
+    let version = native.u8(data, 15);
+    let legacy = native.u32(data, 16);
+    let mut length = 20;
+    if version == 1 { return none(); }
+    if version >= 2 {
+        if native.length(data) < 36 { return none(); }
+        length = native.u32(data, 20);
+        if length < 36 || length > 4096 || !_acpi_sum(data, length) { return none(); }
+        let xsdt = native.u64(data, 24);
+        if xsdt != 0 { return some(AcpiRoot(version, length, xsdt, true, legacy)); }
+    }
+    if legacy == 0 { return none(); }
+    some(AcpiRoot(version, length, legacy, false, legacy))
+}
+
+fn acpi_header(native.View data) -> option<AcpiHeader> {
+    if !native.little_endian() || native.length(data) < 36 { return none(); }
+    let length = native.u32(data, 4);
+    if length < 36 || length > 16777216 || !_acpi_sum(data, length) { return none(); }
+    for i in 0..4 {
+        let c = native.u8(data, i);
+        if c < 32 || c > 126 { return none(); }
+    }
+    some(AcpiHeader(native.u32(data, 0), length, native.u8(data, 8), native.u32(data, 24), native.u8(data, 9)))
+}
+
+fn _acpi_width(native.View data) -> int {
+    let name = native.slice(data, 0, 4);
+    if native.equal(name, b"XSDT") { return 8; }
+    if native.equal(name, b"RSDT") { return 4; }
+    0
+}
+
+fn acpi_count(native.View data) -> option<int> {
+    let width = _acpi_width(data);
+    if width == 0 { return none(); }
+    let some(header) = acpi_header(data) else { return none(); };
+    let length = header.length - 36;
+    if length == 0 || length % width != 0 || length / width > 4096 { return none(); }
+    some(length / width)
+}
+
+fn acpi_address(native.View data, int index) -> option<int> {
+    let some(n) = acpi_count(data) else { return none(); };
+    if index >= n { return none(); }
+    let width = _acpi_width(data);
+    let at = 36 + index * width;
+    let addr = if width == 4 { native.u32(data, at) } else { native.u64(data, at) };
+    if addr == 0 { return none(); }
+    some(addr)
+}
+
+// Validate all variable-length records, including records after a match.
+// A future record kind can be skipped only when its size advances the cursor.
+copy struct _Apics(ApicInfo info, option<ApicProcessor> cpu, option<IoApic> io,
+    option<IrqOverride> irq);
+
+fn _apics(native.View data, int index) -> option<_Apics> {
+    if !native.equal(native.slice(data, 0, 4), b"APIC") { return none(); }
+    let some(h) = acpi_header(data) else { return none(); };
+    if h.length < 44 { return none(); }
+    let mut info = ApicInfo(native.u32(data, 36), native.u32(data, 40) & 1 != 0, 0, 0, 0, 0, h.length);
+    let mut cpu = none::<ApicProcessor>();
+    let mut io = none::<IoApic>();
+    let mut irq = none::<IrqOverride>();
+    let mut new_base = false;
+    let mut sources = 0;
+    let mut at = 44;
+    while at < h.length {
+        if h.length - at < 2 { return none(); }
+        let kind = native.u8(data, at);
+        let length = native.u8(data, at + 1);
+        if length < 2 || length > h.length - at { return none(); }
+        if kind == 0 || kind == 9 {
+            let x2 = kind == 9;
+            if x2 && length < 16 || !x2 && length < 8 { return none(); }
+            let flags = native.u32(data, at + if x2 { 8 } else { 4 });
+            let enabled = flags & 1 != 0;
+            if info.processors == index {
+                let id = if x2 { native.u32(data, at + 4) } else { native.u8(data, at + 3) };
+                let uid = if x2 { native.u32(data, at + 12) } else { native.u8(data, at + 2) };
+                cpu = some(ApicProcessor(uid, id, x2, enabled, !enabled && flags & 2 != 0, at));
+            }
+            if enabled { info.enabled += 1; }
+            info.processors += 1;
+        } else if kind == 1 {
+            if length < 12 { return none(); }
+            let address = native.u32(data, at + 4);
+            if address == 0 || address % 4096 != 0 { return none(); }
+            if info.controllers == index {
+                io = some(IoApic(native.u8(data, at + 2), address, native.u32(data, at + 8), at));
+            }
+            info.controllers += 1;
+        } else if kind == 2 {
+            if length < 10 || native.u8(data, at + 2) != 0 { return none(); }
+            let source = native.u8(data, at + 3);
+            let flags = native.u16(data, at + 8);
+            let polarity = flags & 3;
+            let trigger = (flags >> 2) & 3;
+            if source > 15 || sources & (1 << source) != 0 || polarity == 2 || trigger == 2 {
+                return none();
+            }
+            sources |= 1 << source;
+            if info.overrides == index {
+                irq = some(IrqOverride(source, native.u32(data, at + 4), polarity, trigger, at));
+            }
+            info.overrides += 1;
+        } else if kind == 5 {
+            if length < 12 || new_base { return none(); }
+            new_base = true;
+            info.address = native.u64(data, at + 4);
+        }
+        at += length;
+    }
+    if info.address == 0 || info.address % 4096 != 0 { return none(); }
+    some(_Apics(info, cpu, io, irq))
+}
+
+fn apic_info(native.View madt) -> option<ApicInfo> {
+    let some(found) = _apics(madt, ~0) else { return none(); };
+    some(found.info)
+}
+
+fn apic_processor(native.View madt, int index) -> option<ApicProcessor> {
+    let some(found) = _apics(madt, index) else { return none(); };
+    found.cpu
+}
+
+fn io_apic(native.View madt, int index) -> option<IoApic> {
+    let some(found) = _apics(madt, index) else { return none(); };
+    found.io
+}
+
+fn irq_override(native.View madt, int index) -> option<IrqOverride> {
+    let some(found) = _apics(madt, index) else { return none(); };
+    found.irq
+}
+
+// A PCIe configuration base is relative to bus zero, including regions
+// whose first supported bus is greater than zero.
+fn _mcfg(native.View data, int i) -> Ecam {
+    let at = 44 + i * 16;
+    Ecam(native.u64(data, at), native.u16(data, at + 8),
+        native.u8(data, at + 10), native.u8(data, at + 11), at)
+}
+
+fn _ecam_valid(Ecam area) -> bool {
+    area.segment <= 65535 && area.first <= area.last && area.last <= 255 &&
+        area.base % 1048576 == 0 && area.base <= ~((area.last << 20) | 1048575)
+}
+
+fn mcfg_count(native.View mcfg) -> option<int> {
+    if !native.equal(native.slice(mcfg, 0, 4), b"MCFG") { return none(); }
+    let some(h) = acpi_header(mcfg) else { return none(); };
+    if h.length < 60 || (h.length - 44) % 16 != 0 { return none(); }
+    let count = (h.length - 44) / 16;
+    if count > 256 { return none(); }
+    for i in 0..count {
+        let a = _mcfg(mcfg, i);
+        if !_ecam_valid(a) { return none(); }
+        for j in 0..i {
+            let b = _mcfg(mcfg, j);
+            if a.segment == b.segment && a.first <= b.last && b.first <= a.last { return none(); }
+            if a.base + (a.first << 20) <= b.base + (b.last << 20) &&
+                b.base + (b.first << 20) <= a.base + (a.last << 20) { return none(); }
+        }
+    }
+    some(count)
+}
+
+fn mcfg_region(native.View mcfg, int index) -> option<Ecam> {
+    let some(count) = mcfg_count(mcfg) else { return none(); };
+    if index >= count { return none(); }
+    some(_mcfg(mcfg, index))
+}
+
+fn ecam_address(Ecam area, int bus, int device, int function, int offset) -> option<int> {
+    if !_ecam_valid(area) || bus < area.first || bus > area.last ||
+        device > 31 || function > 7 || offset >= 4096 { return none(); }
+    some(area.base + (bus << 20) + (device << 15) + (function << 12) + offset)
+}

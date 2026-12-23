@@ -2376,6 +2376,60 @@ Movement state associated with a camera. Initialize with `engine.controller` and
 
 ## Native byte buffers
 
+### `native.AcpiHeader`
+
+An ACPI description table header. The signature stores the four little-endian ASCII bytes. The length includes the header.
+
+`int signature` · `int length` · `int revision` · `int oem_revision`
+
+### `native.AcpiRoot`
+
+A validated root pointer. The address selects the XSDT when `extended` is true or the RSDT otherwise. The length counts bytes in the pointer itself.
+
+`int revision` · `int length` · `int address` · `bool extended`
+
+### `native.ApicInfo`
+
+The local APIC register address, presence of a legacy interrupt controller, processor counts, number of I/O APICs and number of ISA routing overrides.
+
+`int address` · `bool legacy_pic` · `int processors` · `int enabled` · `int controllers` · `int overrides`
+
+### `native.ApicProcessor`
+
+One local APIC or x2APIC processor record. The ACPI processor UID and hardware ID can differ. A disabled processor may support later activation.
+
+`int uid` · `int id` · `bool x2` · `bool enabled` · `bool online_capable`
+
+### `native.BootTables`
+
+The selected directory address and format, total directory entries, number of copied child tables and used bytes of a [firmware snapshot](kernels.md#capture-firmware-tables).
+
+`int address` · `bool extended` · `int entries` · `int captured` · `int bytes`
+
+### `native.Ecam`
+
+One PCIe configuration window. The physical base is relative to bus zero. Both bus endpoints are inclusive.
+
+`int base` · `int segment` · `int first` · `int last`
+
+### `native.IoApic`
+
+An I/O APIC with a register address and its first global system interrupt.
+
+`int id` · `int address` · `int first`
+
+### `native.IrqOverride`
+
+An ISA source IRQ and its global system interrupt. Zero flags inherit bus defaults. Polarity 1 is high and 3 is low. Trigger 1 is edge and 3 is level.
+
+`int irq` · `int interrupt` · `int polarity` · `int trigger`
+
+### `native.TableRead`
+
+A [firmware copy request](api/native.md#supply-a-firmware-collector) with a physical source address, a destination offset in the boot record and a byte count.
+
+`int physical` · `int offset` · `int size`
+
 ### `native.BootFile`
 
 One borrowed archive entry. The offset of the next record and the payload size count bytes. Keep the original view unchanged while using this entry.

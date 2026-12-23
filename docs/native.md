@@ -89,6 +89,8 @@ export fn nibble_count(native.View input, int nibble) -> int {
 
 Array lengths are part of the type. Use ordinary indexing for a known in-bounds position and `array_get` for input from a caller. Pass a borrowed buffer across the C or Rust boundary. `array_to_list` needs a hosted runtime. For variable storage in a native call, [initialize a local heap](api/native.md#allocate-temporary-buffers-in-a-workspace) in a separate buffer.
 
+The [firmware table readers](api/native.md#inspect-a-firmware-snapshot) also work on borrowed views. You can validate a captured ACPI table from a file on the host and call the same reader in a freestanding kernel.
+
 ## Borrow a byte buffer
 
 A host can pass image rows, sample data or arrays of C points to a native library. Include `use native;` in each file that uses the memory helpers. Pass borrowed windows directly as `native.View` or `native.Buffer`. The compiler rejects them in exported record fields. A function with no borrowed parameters can also [return a static view](#return-a-read-only-table).

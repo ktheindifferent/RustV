@@ -13,7 +13,7 @@ use std text;
 use std uefi;
 use std uuid;
 
-fn compile(path compiler, list<path> sources, bool paging) -> result<uefi.Kernel> {
+fn compile(path compiler, list<path> sources, bool paging, bool acpi) -> result<uefi.Kernel> {
     // A RustV adapter makes the compiler type-check the entry contract.
     // No parsing of generated headers or dependence on argument names.
     let dir = fs.temporary()?;
@@ -22,6 +22,12 @@ fn compile(path compiler, list<path> sources, bool paging) -> result<uefi.Kernel
     let mut adapter_text = "use native;\n" +
         "export fn rustv_handoff(native.Buffer video, native.View boot, native.Buffer work) -> int {\n" +
         "    return kernel(video, boot, work);\n}\n";
+    if acpi {
+        adapter_text = adapter_text +
+            "export fn rustv_collect(native.Buffer boot) -> int {\n" +
+            "    let some(request) = native.acpi_request(boot) else { return 0; };\n" +
+            "    return request.physical;\n}\n";
+    }
     if paging {
         adapter_text = adapter_text +
             "export fn rustv_prepare(native.View boot, native.Buffer arena, int layout, int bits) -> int {\n" +
@@ -48,6 +54,10 @@ fn compile(path compiler, list<path> sources, bool paging) -> result<uefi.Kernel
     }
     let object = fs.read_regular_bounded(archive, 134217728)?;
     fs.discard_dir(dir)?;
+    if acpi {
+        let setup = if paging { "rv_rustv_prepare" } else { "" };
+        return uefi.link_acpi(object, "rv_rustv_handoff", "rv_rustv_collect", setup);
+    }
     if paging { return uefi.link_paged(object, "rv_rustv_handoff", "rv_rustv_prepare"); }
     uefi.link(object, "rv_rustv_handoff")
 }
@@ -56,6 +66,7 @@ fn program(cli.Matches flags, list<path> files) -> result<uefi.Kernel> {
     if list_len(files) == 1 {
         let ext = fs.extension(files[0]);
         if ext == some(path("a")) || ext == some(path("o")) {
+            if cli.has(flags, "acpi") { return err("--acpi requires RustV source input"); }
             if cli.has(flags, "paging") { return err("--paging requires RustV source input"); }
             let entry = option_unwrap_or(cli.get(flags, "entry"), "rv_kernel");
             return uefi.link(fs.read_regular_bounded(files[0], 134217728)?, entry);
@@ -63,7 +74,7 @@ fn program(cli.Matches flags, list<path> files) -> result<uefi.Kernel> {
     }
     if cli.has(flags, "entry") { return err("use --entry only with an archive or object"); }
     let driver = option_unwrap_or(cli.get_path(flags, "compiler"), fs.join(fs.application_dir()?, "rustv1"));
-    compile(driver, files, cli.has(flags, "paging"))
+    compile(driver, files, cli.has(flags, "paging"), cli.has(flags, "acpi"))
 }
 
 fn size(cli.Matches flags, text name, int fallback) -> result<int> {
@@ -143,7 +154,7 @@ fn run(cli.Matches flags) -> result<unit> {
         cli.has(flags, "partition-id")) { return err("disk options require .img output"); }
     if kind == "cpio" {
         if !cli.has(flags, "file") { return err("use --file NAME=PATH to build a .cpio archive"); }
-        for name in ["compiler", "entry", "workspace", "stack", "map", "paging", "emulator", "input"] {
+        for name in ["compiler", "entry", "workspace", "stack", "map", "paging", "acpi", "emulator", "input"] {
             if cli.has(flags, name) { return err("kernel inputs and options require .efi or .img output"); }
         }
         let data = resource(flags, output)?;
@@ -187,6 +198,7 @@ fn main() -> result<int> {
         cli.range(cli.number("workspace", "", "BYTES", "Zeroed work buffer, default 4194304"), 0, 67108864),
         cli.range(cli.number("stack", "", "BYTES", "Kernel stack, default 262144"), 65536, 8388608),
         cli.range(cli.number("map", "", "BYTES", "Memory map capacity, default 262144"), 4096, 4194304),
+        cli.flag("acpi", "", "Capture ACPI hardware tables before entering a source kernel"),
         cli.flag("paging", "", "Experimental four-level page tables for source kernels on QEMU"),
         cli.flag("emulator", "", "QEMU only. Enable debug console and exit ports"),
         cli.repeat(cli.operand("input", "INPUT", "One or more .rv files, or one .a or .o for a kernel"))

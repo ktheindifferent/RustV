@@ -93,3 +93,36 @@ fn main() -> result<unit> {
 Link an entry function and a distinct, trusted setup function from one object. Both must be global symbols in executable storage. Check the [paging guide](../kernels.md#use-four-level-paging) before booting.
 
 The setup function accepts `(native.View boot, native.Buffer tables, int layout, int bits)` and returns the physical PML4 address. The adapter supplies a 1 MiB table arena and the CPU physical address width. The low three 16-bit fields of `layout` contain the page indices of the constants, writable data and boot record relative to the image base. Return `0` to stop. Returning any value other than the second page address also stops the adapter. The linker cannot validate a custom function's type or mappings.
+
+## Link a firmware collector
+
+This example links two placeholder functions to measure the space needed for a snapshot. To boot with a working collector, see [Capture firmware tables](../kernels.md#capture-firmware-tables).
+
+```rustv playground
+use std elf;
+use std pe;
+use std uefi;
+
+fn main() -> result<unit> {
+    let code = elf.Part(".text", 6, 16, hex"31c0c331c0c3", 0);
+    let start = elf.Symbol("start", 1, 2, 0, 1, 0, 3);
+    let copy = elf.Symbol("collect", 1, 2, 0, 1, 3, 3);
+    let object = elf.relocatable64(62, true, [code], [start, copy], list<elf.Relocation>())?;
+    let kernel = uefi.link_acpi(object, "start", "collect", "")?;
+    let plain = uefi.link(object, "start")?;
+    let options = uefi.defaults();
+    let app = pe.parse(uefi.application(kernel, options, b"")?)?;
+    let base = pe.parse(uefi.application(plain, options, b"")?)?;
+    let extra = pe.header(app).image_size - pe.header(base).image_size;
+    print(f"{extra / 4096} additional pages");
+    ok(())
+}
+```
+
+```text
+128 additional pages
+```
+
+### `uefi.link_acpi`
+
+Link distinct, trusted entry and [collector](native.md#supply-a-firmware-collector) functions from the same object. The last argument names an optional [page setup](#link-a-page-setup-function) function. Use an empty string to retain firmware translations. The collector receives a mutable boot record on the private stack after boot services exit. It runs before page setup and returns a validated physical address to copy or zero to finish. The adapter checks the destination and bounds the number of requests. As with page setup, the linker cannot verify the callback type or behavior.
