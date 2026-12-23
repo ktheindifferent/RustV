@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Temporary ownership and single-step publication of complete directories.
-use super::file_identity::rustv as id;
 use rustv_std::{prelude::TaskFuture, worker};
+use rustv_temp::Entry;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -74,26 +74,13 @@ pub(super) fn link(metadata: &fs::Metadata) -> bool {
 }
 
 pub(super) struct Workspace {
-    owned: Option<tempfile::TempDir>,
-    identity: id::rv_Identity,
+    owned: Option<Entry>,
 }
 
 impl Workspace {
     pub(super) fn new(parent: &Path) -> io::Result<Self> {
-        let mut builder = tempfile::Builder::new();
-        builder.prefix(".rustv-");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            builder.permissions(fs::Permissions::from_mode(0o700));
-        }
-        // A failed capture leaves us no way to prove which entry to remove.
-        let mut dir = builder.disable_cleanup(true).tempdir_in(parent)?;
-        let identity = id::rv_capture(dir.path().to_owned(), true).map_err(io::Error::other)?;
-        dir.disable_cleanup(false);
         Ok(Self {
-            owned: Some(dir),
-            identity,
+            owned: Some(Entry::directory(parent, ".rustv-")?),
         })
     }
 
@@ -102,14 +89,11 @@ impl Workspace {
     }
 
     pub(super) fn is_same_directory(&self, path: &Path) -> io::Result<bool> {
-        id::rv_matches(self.identity.clone(), path.to_owned()).map_err(io::Error::other)
+        self.owned.as_ref().unwrap().matches(path)
     }
 
     fn verify(&self) -> io::Result<()> {
-        if !self.is_same_directory(self.path())? {
-            return Err(io::Error::other("temporary directory changed"));
-        }
-        Ok(())
+        self.owned.as_ref().unwrap().verify()
     }
 
     pub(super) fn publish(&mut self, to: &Path) -> io::Result<()> {
@@ -121,15 +105,6 @@ impl Workspace {
     }
 }
 
-impl Drop for Workspace {
-    fn drop(&mut self) {
-        if self.owned.is_some() && self.verify().is_err() {
-            // If someone exchanged the directory, it no longer belongs to us.
-            self.owned.as_mut().unwrap().disable_cleanup(true);
-        }
-    }
-}
-
 #[derive(Clone)]
 pub struct TempDir {
     pub p_path: PathBuf,
@@ -138,7 +113,6 @@ pub struct TempDir {
 
 pub fn rv_temporary_in(parent: PathBuf) -> TaskFuture<Result<TempDir, String>> {
     Box::pin(worker(move || {
-        let parent = std::path::absolute(parent).map_err(|e| e.to_string())?;
         let dir = Workspace::new(&parent).map_err(|e| e.to_string())?;
         Ok(TempDir {
             p_path: dir.path().to_owned(),

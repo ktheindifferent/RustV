@@ -37,3 +37,41 @@ fn owned(Identity original, path name) -> bool {
     let ok(same) = matches(original, name) else { return false; };
     same
 }
+
+struct Temporary(path name, Identity original);
+
+host fn child(path parent, text leaf) -> path;
+host fn remove_entry(path name, bool directory) -> result<unit>;
+
+// Each attempt draws a fresh 128-bit suffix. Only an exclusive create
+// can claim a name. Neither a probe nor deleting a collision is safe.
+fn temporary(path parent, text prefix, bool directory,
+             mut fn() -> result<(int, int)> random,
+             mut fn(path) -> result<option<host.Handle>> create) -> result<Temporary> {
+    if text_contains(prefix, "/") || text_contains(prefix, "\\") ||
+       text_contains(prefix, ":") || text_contains(prefix, "\0") {
+        return err("expected a temporary name prefix");
+    }
+    for attempt in 0..128 {
+        let (hi, lo) = random()?;
+        let name = child(parent, f"{prefix}{hi:016x}{lo:016x}");
+        if let some(handle) = create(name)? {
+            // If we cannot identify the entry, leave the path alone.
+            let original = identify(handle, directory)?;
+            return ok(Temporary(name, original));
+        }
+    }
+    err("too many temporary name collisions")
+}
+
+fn verify(Temporary entry) -> result<unit> {
+    if !matches(entry.original, entry.name)? {
+        return err("temporary entry changed");
+    }
+    ok(())
+}
+
+fn discard(Temporary entry) -> result<unit> {
+    verify(entry)?;
+    remove_entry(entry.name, entry.original.info.directory)
+}

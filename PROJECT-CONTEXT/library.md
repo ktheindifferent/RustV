@@ -640,21 +640,22 @@ while `tests/sdk_signatures.py` checks its SDK signatures.
 
 ### Temporary files and directories
 
-The opt-in `temp_space` package wraps the existing `tempfile` dependency
-with cloneable file and directory guards. The final handle drop removes the
-entry. A copied `PathBuf` does not own it. Internal final-drop guards retain
-the original open handles and disable cleanup when the original path is
-missing, replaced or a link (including Windows reparse points). Verification
-and removal are separate operations. Keep paths stable during final drop.
-Regression tests in `stdlib/packages/temp_space/lib.rs` cover replacement
-entries and links back to moved originals. Unix directories request owner-only
-permissions at creation to protect scratch contents. Replacement writers such as
+The opt-in `temp_space` package and `fs.temporary_in` use the same RustV
+temporary entry policy. `stdlib/temporary/lib.rs` exposes an entry guard
+for the native bindings. The last handle attempts cleanup. A path copy
+does not hold a guard. Verification and removal are separate operations.
+Keep paths stable during final drop.
+
+`stdlib/temporary/tests.rs` covers collisions, error propagation and
+identity. `stdlib/packages/temp_space/lib.rs` checks final drops, Unix
+permissions, replacement entries and links back to moved originals.
+Replacement writers such as
 `fs.replace_text` and `io.stage`/`io.commit` install a new file, so a `File`
 handle skips cleanup. Use a path inside a retained `Directory`.
 Run `make build/file_identity.rs build/vendor.toml` and
 `RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline
 --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir
-build/cargo -p temp_space`, then check the
+build/cargo -p rustv_temp -p temp_space`, then check the
 `temp_space` guide and API catalog. `make check-standard` includes its unit tests
 and runs `tests/temp_space.rv` across all three compiler stages.
 `tests/portable_sdk.py` links that fixture when the package is installed and

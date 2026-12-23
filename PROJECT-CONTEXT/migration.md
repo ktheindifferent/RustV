@@ -190,6 +190,14 @@ Windows. A missing entry, a link or a failed lookup never authorizes
 cleanup. Enable cleanup only after a successful capture. Checking the
 identity and changing the path remain separate filesystem operations.
 
+`temporary` in that RustV source validates the name component, selects a
+128-bit suffix and limits retries to 128 collisions. A fresh draw can
+fail. Stop before creation in that case. `verify` and `discard` check
+the open handle against the current entry. The internal `rustv_temp`
+crate in `stdlib/temporary` supplies operating system entropy, exclusive
+creation and guard lifetimes for `temp_space` and `fs.temporary_in`.
+Other staged writers still use `tempfile`.
+
 Run `python3 tests/file_ops.py` after building all three stages and
 [check the package guards](library.md#temporary-files-and-directories).
 The portable workflow sets `RUSTV_CORE_DIR` to the host's generated

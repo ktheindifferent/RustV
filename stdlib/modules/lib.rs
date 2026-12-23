@@ -224,8 +224,6 @@ pub mod bytes;
 mod tree_walk;
 mod fs_copy;
 mod fs_directory;
-#[path = "../file_identity.rs"]
-mod file_identity;
 mod scoped_fs;
 mod file_stream;
 mod watch;

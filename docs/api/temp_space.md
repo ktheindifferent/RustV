@@ -2,6 +2,11 @@
 
 Import `use sdk temp_space;` in a full SDK or a portable SDK built with `--package temp_space`. Each returned handle owns cleanup. Keep it alive while using its path. RustV attempts to remove the file or directory when the last handle is dropped.
 
+The system supplies fresh randomness for each name. An existing entry
+causes a retry, up to 128 attempts. Failure to obtain randomness or another
+creation error stops immediately. On Unix, new files request mode `0600`
+and directories `0700`, subject to the process umask.
+
 Before cleanup, RustV checks that the original entry still occupies the path and
 that the path is not a symbolic link or Windows reparse point. If verification
 fails, cleanup is skipped. A renamed original must be removed separately.

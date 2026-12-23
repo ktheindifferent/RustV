@@ -7,6 +7,19 @@ mod host {
 
     pub(crate) type Handle = Arc<File>;
 
+    pub(super) fn rv_child(parent: PathBuf, leaf: String) -> PathBuf {
+        parent.join(leaf)
+    }
+
+    pub(super) fn rv_remove_entry(name: PathBuf, directory: bool) -> Result<(), String> {
+        let result = if directory {
+            std::fs::remove_dir_all(name)
+        } else {
+            std::fs::remove_file(name)
+        };
+        result.map_err(|error| error.to_string())
+    }
+
     #[cfg(unix)]
     pub(super) fn rv_open_entry(name: PathBuf) -> Result<Handle, String> {
         use rustix::fs::{open, Mode, OFlags};

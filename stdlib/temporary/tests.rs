@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+use std::fs;
+
+fn scratch() -> Entry {
+    Entry::directory(&std::env::temp_dir(), "rustv-test-").unwrap()
+}
+
+#[test]
+fn collision_retries_with_fresh_bytes_and_preserves_the_first_file() {
+    let parent = scratch();
+    let existing = parent.path().join("item-00000000000000000000000000000001");
+    fs::write(&existing, b"keep").unwrap();
+    let mut draws = 0;
+    let temp = id::rv_temporary(
+        parent.path().to_owned(),
+        "item-".into(),
+        false,
+        || {
+            draws += 1;
+            Ok((0, draws))
+        },
+        |path| match File::create_new(path) {
+            Ok(file) => Ok(Some(Arc::new(file))),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(None),
+            Err(e) => Err(e.to_string()),
+        },
+    )
+    .unwrap();
+    assert_eq!(draws, 2);
+    let created = parent.path().join("item-00000000000000000000000000000002");
+    assert_eq!(temp.p_name, created);
+    assert!(created.is_file());
+    id::rv_discard(temp).unwrap();
+    assert!(!created.exists());
+    assert_eq!(fs::read(existing).unwrap(), b"keep");
+}
+
+#[test]
+fn retries_only_collisions_and_stops_when_full() {
+    let parent = scratch();
+    let mut attempts = 0;
+    let result = id::rv_temporary(
+        parent.path().to_owned(),
+        "".into(),
+        true,
+        || Ok((u64::MAX, 0)),
+        |name| {
+            assert_eq!(name, parent.path().join("ffffffffffffffff0000000000000000"));
+            attempts += 1;
+            Ok(None)
+        },
+    );
+    assert_eq!(result.err().unwrap(), "too many temporary name collisions");
+    assert_eq!(attempts, 128);
+    let result = id::rv_temporary(
+        parent.path().to_owned(),
+        "".into(),
+        false,
+        || Err("entropy unavailable".into()),
+        |_| panic!("must stop before creation"),
+    );
+    assert_eq!(result.err().unwrap(), "entropy unavailable");
+    let mut calls = 0;
+    let error = Entry::create(parent.path(), "", false, |_| {
+        calls += 1;
+        Err(io::ErrorKind::PermissionDenied.into())
+    });
+    assert_eq!(calls, 1);
+    assert_eq!(error.err().unwrap().kind(), io::ErrorKind::PermissionDenied);
+    assert!(parent.path().read_dir().unwrap().next().is_none());
+}
+
+#[test]
+fn prefix_must_remain_one_component() {
+    let parent = scratch();
+    for prefix in ["../", "..\\", "x:y", "x\0y"] {
+        let result = Entry::create(parent.path(), prefix, false, |_| panic!("bad prefix"));
+        assert!(result.is_err());
+    }
+}
+
+#[test]
+fn failure_to_capture_identity_never_enables_cleanup() {
+    let parent = scratch();
+    let mut path = PathBuf::new();
+    let result = Entry::create(parent.path(), "", true, |name| {
+        path = name.to_owned();
+        File::create_new(name).map(Some)
+    });
+    assert!(result.is_err());
+    assert!(path.is_file());
+}
+
+#[test]
+fn identity_follows_a_hard_link_but_owns_only_the_original_name() {
+    let holding = scratch();
+    let file = Entry::file(holding.path()).unwrap();
+    let original = file.path().to_owned();
+    let alias = holding.path().join("alias");
+    fs::hard_link(&original, &alias).unwrap();
+    assert!(file.matches(&alias).unwrap());
+    assert!(id::rv_capture(original.clone(), true).is_err());
+    assert!(id::rv_capture(holding.path().to_owned(), false).is_err());
+    file.close().unwrap();
+    assert!(!original.exists());
+    assert!(alias.is_file());
+}
+
+#[test]
+fn ownership_requires_the_entire_identifier_and_a_live_path() {
+    let directory = scratch();
+    let original = directory.path().to_owned();
+    let identity = &directory.0.as_ref().unwrap().p_original;
+    assert!(id::rv_owned(identity.clone(), original.clone()));
+    assert!(!id::rv_owned(identity.clone(), original.join("missing")));
+    for field in 0..4 {
+        let mut changed = identity.clone();
+        let info = &mut changed.p_info;
+        match field {
+            0 => info.p_volume ^= 1,
+            1 => info.p_low ^= 1,
+            2 => info.p_high ^= 1,
+            _ => info.p_wide = !info.p_wide,
+        }
+        assert!(!id::rv_owned(changed, original.clone()));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn parent_need_not_be_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let root = scratch();
+    let parent = root.path().join(std::ffi::OsStr::from_bytes(b"a\xff"));
+    fs::create_dir(&parent).unwrap();
+    let file = Entry::file(&parent).unwrap();
+    assert_eq!(file.path().parent(), Some(parent.as_path()));
+    file.close().unwrap();
+    assert!(parent.read_dir().unwrap().next().is_none());
+}
