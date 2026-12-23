@@ -11,23 +11,13 @@ struct ParsedTable(text code, int consumed, text error);
 fn table_integer(text word, bool negative, text kind, int bits) -> result<text> {
     let signed = signed_integer_type(kind);
     let size = utf8.byte_len(word);
-    let mut suffix = "";
-    for n in 2..4 {
-        if size < n { continue; }
-        let first = text_byte_at(word, size - n);
-        if first == 105 || first == 117 {
-            let name = word[size - n..];
-            if name != "int" && integer_type(name) { suffix = name; break; }
-        }
-    }
+    let suffix = integer_suffix(word);
     if text_contains(word, ".") || (!signed && (negative || signed_integer_type(suffix))) ||
         (suffix != "" && suffix != "i64" && suffix != kind) {
         return err("expected a " + kind + " integer literal");
     }
     let effective = if suffix != "" { suffix } else if signed { "i64" } else { "int" };
-    let width = if signed { bits - 1 } else { bits };
-    let mut bound = if width == 64 { ~0 } else { (1 << width) - 1 };
-    if negative { bound += 1; }
+    let bound = integer_bound(bits, signed, negative);
     let limit = if effective == "int" { ~0 } else if effective == "i64" {
         if negative { 0x8000000000000000 } else { 0x7fffffffffffffff }
     } else { bound };

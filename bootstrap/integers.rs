@@ -32,6 +32,13 @@ impl Integer {
         Some(Self { name, bits, signed })
     }
 
+    #[cfg(rv_scanner)]
+    pub fn literal(token: &str) -> Self {
+        let suffix = super::scanner::rv_integer_suffix(token.into());
+        Self::named(&suffix).unwrap_or(Self::WORD)
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn literal(token: &str) -> Self {
         let Some(at) = token.rfind(['i', 'u']) else {
             return Self::WORD;
@@ -59,6 +66,15 @@ impl Integer {
         ((n - lo) & ((1i128 << self.bits) - 1)) + lo
     }
 
+    #[cfg(rv_scanner)]
+    pub fn read(token: &str, negative: bool) -> Result<(i128, Self)> {
+        let (magnitude, name) = super::scanner::rv_read_integer(token.into(), negative)?;
+        let kind = Self::named(&name).expect("integer type from the RustV scanner");
+        let value = i128::from(magnitude);
+        Ok((if negative { -value } else { value }, kind))
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn read(token: &str, negative: bool) -> Result<(i128, Self)> {
         let ty = Self::literal(token);
         if negative && !ty.signed {
@@ -79,14 +95,6 @@ impl Integer {
         };
         Ok((if negative { -value } else { value }, ty))
     }
-}
-
-#[cfg(rv_scanner)]
-use super::scanner::rv_Magnitude as Magnitude;
-
-#[cfg(rv_scanner)]
-fn parse(token: &str, limit: u64) -> Magnitude {
-    super::scanner::rv_parse_magnitude(token.into(), limit)
 }
 
 #[cfg(not(rv_scanner))]

@@ -378,3 +378,47 @@ fn test_compiler_float_boundaries() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_integer_bounds() -> result<unit> {
+    let invalid = "invalid digits in integer literal";
+    let unsigned = "negative integer patterns need an i64 suffix or a narrower signed suffix";
+    test.equal(read_integer("18446744073709551615", false)?, (MAX_INT, "int"));
+    test.equal(read_integer("18446744073709551616", false), err("int exceeds native range"));
+    test.equal(read_integer("9223372036854775808i64", true)?, (1 << 63, "i64"));
+    for word in ["", "1i", "2u64", "0int", "3u7", "1_i8", "0x_0i8", "雪i8", "🍵"] {
+        test.equal(read_integer(word, false), err(invalid));
+    }
+    trials(|n| {
+        let label = int_text(n);
+        test.equal(integer_suffix(label), "");
+        test.equal(integer_suffix("雪"), "");
+        test.equal(integer_suffix(label + "int"), "");
+        test.equal(integer_suffix(label + "u64"), "");
+        test.equal(read_integer(label, false)?, (n, "int"));
+        test.equal(read_integer(label, true), err(unsigned));
+        test.equal(read_integer(label + "_", false), err(invalid));
+        test.equal(read_integer("256_0_" + label + "u8", false), err("u8 exceeds native range"));
+
+        for width in [8, 16, 32, 64] {
+            let signed = "i" + int_text(width);
+            let lower = 1 << (width - 1);
+            let upper = lower - 1;
+            test.equal(integer_suffix("雪" + signed), signed);
+            test.equal(integer_bound(width, true, true), lower);
+            test.equal(integer_bound(width, true, false), upper);
+            let sample = n & upper;
+            test.equal(read_integer("0b" + f"{sample:b}" + signed, false)?, (sample, signed));
+            test.equal(read_integer("0x" + f"{lower:x}" + signed, true)?, (lower, signed));
+            test.equal(read_integer(int_text(lower) + signed, false), err(signed + " exceeds native range"));
+            test.equal(read_integer(int_text(lower + 1) + signed, true), err(signed + " exceeds native range"));
+            if width == 64 { continue; }
+            let kind = "u" + int_text(width);
+            let max = (1 << width) - 1;
+            test.equal(integer_bound(width, false, false), max);
+            test.equal(read_integer("0o" + f"{max:o}" + kind, false)?, (max, kind));
+            test.equal(read_integer(label + kind, true), err(unsigned));
+            test.equal(read_integer(int_text(max + 1) + kind, false), err(kind + " exceeds native range"));
+        }
+        ok(())
+    })
+}

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
 // Integer literals are kept as source tokens until the surrounding
 // expression decides whether the magnitude includes the signed minimum.
 fn integer_type(text name) -> bool {
@@ -91,4 +93,53 @@ fn parse_magnitude(text word, int limit) -> Magnitude {
     if separator { return Magnitude::Invalid; }
     if overflow { return Magnitude::Overflow; }
     Magnitude::Number(n)
+}
+
+// A suffix has at most three ASCII bytes. Check for its initial letter
+// before slicing so a non-ASCII input can never split a code point.
+fn integer_suffix(text word) -> text {
+    let size = utf8.byte_len(word);
+    for n in 2..4 {
+        if size < n { continue; }
+        let first = text_byte_at(word, size - n);
+        if first == 105 || first == 117 {
+            let name = word[size - n..];
+            if name != "int" && integer_type(name) { return name; }
+        }
+    }
+    ""
+}
+
+// Callers have already rejected a minus sign on an unsigned magnitude.
+fn integer_bound(int bits, bool signed, bool negative) -> int {
+    let width = if signed { bits - 1 } else { bits };
+    if width == 64 { return ~0; }
+    let high = 1 << width;
+    if negative { high } else { high - 1 }
+}
+
+// Keep the sign separate until the host can widen the magnitude to i128.
+// An unsuffixed literal uses the full unsigned word.
+fn read_integer(text word, bool negative) -> result<(int, text)> {
+    let suffix = integer_suffix(word);
+    let signed = signed_integer_type(suffix);
+    if negative && !signed {
+        return err("negative integer patterns need an i64 suffix or a narrower signed suffix");
+    }
+    let bits = match suffix {
+        "i8" | "u8" { 8 }
+        "i16" | "u16" { 16 }
+        "i32" | "u32" { 32 }
+        _ { 64 }
+    };
+    let limit = integer_bound(bits, signed, negative);
+    let digits = if suffix == "" { word } else {
+        word[..utf8.byte_len(word) - utf8.byte_len(suffix)]
+    };
+    let kind = if suffix == "" { "int" } else { suffix };
+    match parse_magnitude(digits, limit) {
+        Magnitude::Invalid { err("invalid digits in integer literal") }
+        Magnitude::Overflow { err(kind + " exceeds native range") }
+        Magnitude::Number(n) { ok((n, kind)) }
+    }
 }
