@@ -70,6 +70,8 @@ def main():
     assert {"fs.read_bounded_detailed", "fs.read_bounded", "fs.read_regular_bounded",
             "fs.read_text_bounded", "fs.read_stamped", "fs.read_range_stamped",
             "fs.find_stamped"} <= set(functions["fs"]["rustv"])
+    assert {"fs.create_text", "fs.replace_text", "fs.replace_text_exact", "fs.replace_text_with_mode",
+            "fs.replace_text_preserving_mode"} <= set(functions["fs"]["rustv"])
     assert len(functions["regex"]["rustv"]) == 11 and not functions["regex"]["other"]
     replace = next(item for item in api if item["name"] == "regex.replace_records")
     assert replace["types"][1:3] == ["io.Reader", "io.Writer"]

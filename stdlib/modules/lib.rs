@@ -209,6 +209,7 @@ mod fs_copy;
 mod fs_directory;
 mod fs_paths;
 mod fs_read;
+mod fs_write;
 mod scoped_fs;
 mod file_stream;
 mod watch;
@@ -216,6 +217,10 @@ mod file_stamp;
 mod stamped_read;
 mod staged_text;
 pub mod fs {
+    pub use super::fs_write::{
+        rv_create_text, rv_replace_text, rv_replace_text_exact, rv_replace_text_preserving_mode,
+        rv_replace_text_with_mode,
+    };
     pub use super::fs_read::{
         rv_read_bounded, rv_read_bounded_detailed, rv_read_regular_bounded, rv_read_text_bounded,
     };
@@ -341,67 +346,6 @@ pub mod fs {
             })
         }))
     }
-    pub fn rv_replace_text(path: PathBuf, text: String) -> TaskFuture<Result<(), String>> {
-        rv_replace_text_with_mode(path, text, 0o600)
-    }
-    pub fn rv_replace_text_with_mode(
-        path: PathBuf,
-        text: String,
-        mode: u64,
-    ) -> TaskFuture<Result<(), String>> {
-        replace_text(path, text, mode, false, None)
-    }
-    pub fn rv_replace_text_preserving_mode(path: PathBuf, text: String) -> TaskFuture<Result<(), String>> {
-        replace_text(path, text, 0o666, true, None)
-    }
-    pub fn rv_replace_text_exact(path:PathBuf,text:String,mode:Option<u64>)->TaskFuture<Result<(),String>> {
-        replace_text(path,text,0o666,true,mode)
-    }
-    fn replace_text(path: PathBuf, text: String, mode: u64, preserve: bool, exact: Option<u64>) -> TaskFuture<Result<(), String>> {
-        Box::pin(worker(move || {
-            use std::io::Write;
-            let parent = path
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or(std::path::Path::new("."));
-            let mut prior = None;
-            if preserve {
-                match std::fs::symlink_metadata(&path) {
-                    Ok(metadata) if metadata.file_type().is_symlink() => {
-                        return Err(format!("refusing to atomically replace symbolic link {}", path.display()));
-                    }
-                    Ok(metadata) => prior = Some(metadata.permissions()),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(format!("failed to inspect permissions for {}: {e}", path.display())),
-                }
-            }
-            #[cfg(unix)]
-            if let Some(bits)=exact {
-                use std::os::unix::fs::PermissionsExt;
-                if bits>0o777 {return Err("invalid Unix permission mode".into());}
-                prior=Some(std::fs::Permissions::from_mode(bits as u32));
-            }
-            #[cfg(not(unix))] let _ = exact;
-            let mut tmp = super::output_file::temporary(parent, if prior.is_some() { 0o600 } else { mode }).map_err(|e| e.to_string())?;
-            if let Some(permissions) = prior {
-                #[cfg(unix)]
-                let permissions = {
-                    use std::os::unix::fs::PermissionsExt;
-                    std::fs::Permissions::from_mode(permissions.mode() & 0o777)
-                };
-                tmp.as_file().set_permissions(permissions).map_err(|e| e.to_string())?;
-            }
-            tmp.write_all(text.as_bytes())
-                .and_then(|_| tmp.as_file().sync_all())
-                .map_err(|e| e.to_string())?;
-            tmp.persist(&path).map_err(|e| e.to_string())?;
-            #[cfg(unix)]
-            std::fs::File::open(parent)
-                .and_then(|dir| dir.sync_all())
-                .map_err(|e| e.to_string())?;
-            Ok(())
-        }))
-    }
     pub fn rv_exists(path: PathBuf) -> TaskFuture<Result<bool, String>> {
         Box::pin(worker(move || path.try_exists().map_err(|e| e.to_string())))
     }
@@ -414,24 +358,6 @@ pub mod fs {
     pub fn rv_create_dirs(path: PathBuf) -> TaskFuture<Result<(), String>> {
         Box::pin(worker(move || {
             std::fs::create_dir_all(&path).map_err(|e| e.to_string())
-        }))
-    }
-    pub fn rv_create_text(path: PathBuf, text: String) -> TaskFuture<Result<bool, String>> {
-        Box::pin(worker(move || {
-            use std::io::Write;
-            let dir = path
-                .parent()
-                .filter(|d| !d.as_os_str().is_empty())
-                .unwrap_or(std::path::Path::new("."));
-            let mut tmp = rustv_temp::NamedFile::new_in(dir).map_err(|e| e.to_string())?;
-            tmp.write_all(text.as_bytes())
-                .and_then(|_| tmp.as_file().sync_all())
-                .map_err(|e| e.to_string())?;
-            match tmp.persist_noclobber(path) {
-                Ok(_) => Ok(true),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
-                Err(e) => Err(e.to_string()),
-            }
         }))
     }
 }

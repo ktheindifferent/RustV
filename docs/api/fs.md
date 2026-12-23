@@ -343,6 +343,8 @@ fn main() -> result<unit> {
 
 Publish a complete UTF-8 replacement with a default creation mode of `0o600`. The parent must exist. The file is synced before replacement. A later Unix directory sync can report an error after publication.
 
+The same ordering applies to the other replacement functions. If you need to detect a concurrent writer, use [staged output](#detect-changes-before-publishing).
+
 ### `fs.replace_text_with_mode`
 
 Replace text using a creation mode from `0o000` through `0o777`. Unix applies the umask. Other systems use their default temporary file permissions.

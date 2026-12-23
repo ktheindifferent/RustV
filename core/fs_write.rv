@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A replacement is staged beside its destination. The worker owns the
+// temporary handle until publication. An error before publication drops
+// the handle, and a directory sync error can arrive after publication.
+
+copy struct _Prior(bool link, int mode);
+
+host fn unix_modes() -> bool;
+host fn parent(path name) -> option<path>;
+host fn show(path name) -> text;
+host fn sync_directory(path folder) -> result<unit>;
+
+fn _directory(path name) -> path {
+    let some(folder) = parent(name) else { return path("."); };
+    folder
+}
+
+// The no-overwrite operation is a single atomic native commit. An
+// existing destination returns false, including a racing publisher.
+fn create_text(path name, mut fn(path,int) -> result<unit> stage,
+               mut fn() -> result<bool> publish) -> result<bool> {
+    stage(_directory(name),0o600)?;
+    publish()
+}
+
+fn _replace(path name, int initial, option<int> permissions,
+            mut fn(path,int,option<int>) -> result<unit> stage,
+            mut fn() -> result<unit> publish) -> result<unit> {
+    if initial > 0o777 { return err("invalid file mode"); }
+    let folder = _directory(name);
+    stage(folder, initial, permissions)?;
+    publish()?;
+    if unix_modes() { sync_directory(folder)?; }
+    ok(())
+}
+
+fn replace_text_with_mode(path name, int mode, mut fn(path,int,option<int>) -> result<unit> stage,
+                          mut fn() -> result<unit> publish) -> result<unit> {
+    _replace(name,mode,none(),stage,publish)
+}
+
+fn replace_text(path name, mut fn(path,int,option<int>) -> result<unit> stage,
+                mut fn() -> result<unit> publish) -> result<unit> {
+    replace_text_with_mode(name,0o600,stage,publish)
+}
+
+fn replace_text_exact(path name, option<int> mode, mut fn() -> result<option<_Prior>> inspect,
+                      mut fn(path,int,option<int>) -> result<unit> stage,
+                      mut fn() -> result<unit> publish) -> result<unit> {
+    let prior = match inspect() {
+        ok(info) { info }
+        err(issue) { return err("failed to inspect permissions for " + show(name) + ": " + issue); }
+    };
+    let mut permissions = none();
+    if let some(info) = prior {
+        if info.link { return err("refusing to atomically replace symbolic link " + show(name)); }
+        permissions = some(info.mode & 0o777);
+    }
+    if unix_modes() {
+        if let some(bits) = mode {
+            if bits > 0o777 { return err("invalid Unix permission mode"); }
+            permissions = some(bits);
+        }
+    }
+    // Only a new file without an explicit mode uses the caller's umask
+    // on 0666. Start private before setting an exact or retained mode.
+    let initial = if is_some(permissions) { 0o600 } else { 0o666 };
+    _replace(name,initial,permissions,stage,publish)
+}
+
+fn replace_text_preserving_mode(path name, mut fn() -> result<option<_Prior>> inspect,
+                               mut fn(path,int,option<int>) -> result<unit> stage,
+                               mut fn() -> result<unit> publish) -> result<unit> {
+    replace_text_exact(name,none(),inspect,stage,publish)
+}

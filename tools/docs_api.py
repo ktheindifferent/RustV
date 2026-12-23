@@ -128,6 +128,8 @@ ADAPTER_SIGNATURES = {
     "fs.permissions", "fs.sibling",
     "fs.read_bounded_detailed", "fs.read_bounded", "fs.read_regular_bounded", "fs.read_text_bounded",
     "fs.read_stamped", "fs.read_range_stamped", "fs.find_stamped",
+    "fs.create_text", "fs.replace_text", "fs.replace_text_with_mode", "fs.replace_text_exact",
+    "fs.replace_text_preserving_mode",
     "json.decode", "json.decode_bytes", "json.from_value", "json.decode_at",
     "json.read_zstd", "json.store_zstd",
     "regex.replace_records",
@@ -154,6 +156,7 @@ def rustv_sources():
         yield module, ROOT / "core" / f"{module}.rv"
     yield "fs", ROOT / "core/fs_paths.rv"
     yield "fs", ROOT / "core/fs_read.rv"
+    yield "fs", ROOT / "core/fs_write.rv"
     yield "raster", ROOT / "core/raster_resize.rv"
     yield "raster", ROOT / "core/raster_format.rv"
     yield "error", ROOT / "core/error.rv"

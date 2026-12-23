@@ -155,3 +155,34 @@ fn test_fs_bounded_and_stamped() -> result<unit> {
         ok(())
     })
 }
+
+fn test_fs_atomic_writes() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"writing");
+    let missing = fs.join(fs.join(temp.path,"missing"), "unwritten");
+    test.expect(is_err(fs.create_text(missing,"no")), "missing parent");
+    test.expect(is_err(fs.replace_text(missing,"no")), "missing parent");
+    test.expect(fs.create_text(file,"original")?, "first publication");
+    test.expect(!fs.create_text(file,"ignored")?, "no replacement");
+    test.equal(fs.read_text_bounded(file,16)?,"original");
+    test.expect(is_err(fs.replace_text_with_mode(file,"ignored",0o1000)), "invalid mode");
+    test.equal(fs.read_text_bounded(file,16)?,"original");
+    fs.replace_text_with_mode(file,"set",0o640)?;
+    if let some(bits) = fs.permissions(file)? {
+        test.expect(bits & 0o137 == 0, "creation mask");
+        test.expect(is_err(fs.replace_text_exact(file,"ignored",some(0o1777))), "exact mode");
+        test.equal(fs.read_text_bounded(file,16)?,"set");
+    }
+    fs.replace_text_exact(file,"exact",some(0o640))?;
+    fs.replace_text_preserving_mode(file,"雪")?;
+    if let some(bits) = fs.permissions(file)? { test.equal(bits,0o640); }
+    fs.replace_text_exact(file,"retain",none())?;
+    if let some(bits) = fs.permissions(file)? { test.equal(bits,0o640); }
+    test.equal(fs.read_text_bounded(file,16)?,"retain");
+    fs.replace_text(file,"private")?;
+    if let some(bits) = fs.permissions(file)? { test.expect(bits & 0o177 == 0, "private mode"); }
+    test.equal(fs.read_text_bounded(file,16)?,"private");
+    test.expect(is_err(fs.replace_text(temp.path,"directory")), "cannot replace a directory");
+    test.expect(fs.is_directory(temp.path)?, "unchanged directory");
+    ok(())
+}
