@@ -547,6 +547,13 @@ before the visitor reads field names. A repeated name must still be visible.
 for host callers that still exchange their own JSON trees.
 Run `python3 tools/contracts.py stdlib.json` and `python3 tests/json_stream.py`.
 
+`core/json_snapshot.rv` selects streaming buffer sizes up to 64 KiB, bounds
+compressed and decoded transfers separately and requires a completed frame
+before sync. `stdlib/modules/json_snapshot.rs` adapts native Zstandard and
+Serde streams and atomically publishes the temporary file. The extra byte
+read at the exact limit distinguishes EOF from a larger decoded payload.
+`tests/contracts/stdlib/json.rv` exercises both limits and failed replacement.
+
 `core/json_scan.rv` walks a raw value with an explicit stack. Only keys
 selected for comparison need to decode UTF-16 escapes. `core/json_raw.rv`
 keeps source spelling and checks the full container even after a hit.

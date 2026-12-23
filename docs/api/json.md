@@ -454,7 +454,7 @@ fn main() -> result<unit> {
 
 ### `json.store_zstd`
 
-Serialize JSON through a Zstandard encoder into a temporary file, sync it and publish by rename. The parent directory must exist. Compressed and uncompressed limits are byte counts. Exceeding either produces an error.
+Serialize JSON through a Zstandard encoder into a temporary file, sync it and publish by rename. The parent directory must exist. Compressed and uncompressed limits are byte counts. Exceeding either produces an error. A failed write leaves any existing snapshot in place.
 
 ### `json.read_zstd`
 

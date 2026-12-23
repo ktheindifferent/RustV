@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the compressed and decoded budgets independent. Always charge
+// the bytes actually transferred, including short writes and trailers.
+copy struct _Limits(int compressed, int decoded, int buffer);
+
+fn _limits(int compressed, int decoded) -> _Limits {
+    let size = if decoded > 65536 { 65536 } else if decoded == 0 { 1 } else { decoded };
+    _Limits(compressed, decoded, size)
+}
+
+fn _charge(int left, int count, bool reading) -> result<int> {
+    if count <= left { return ok(left - count); }
+    if reading { return err("decoded JSON snapshot exceeds its size limit"); }
+    err("JSON snapshot exceeds its size limit")
+}
+
+fn _read_size(int left, int requested) -> int {
+    // Probe once for EOF when the last permitted byte has been read.
+    if requested == 0 { return 0; }
+    if left == 0 { return 1; }
+    if left < requested { left } else { requested }
+}
+
+fn read_zstd(bool regular, int length, int max_bytes, int max_decoded,
+             mut fn(_Limits, int) -> result<unit> read) -> result<unit> {
+    if !regular || length > max_bytes {
+        return err("expected a regular JSON snapshot within its compressed size limit");
+    }
+    // Bound the decoder's history independently of the output size.
+    read(_limits(max_bytes, max_decoded), 27)
+}
+
+fn store_zstd(int max_bytes, int max_decoded, mut fn(_Limits, int) -> result<unit> write,
+              fn() -> result<unit> sync) -> result<unit> {
+    // Every complete JSON document and every compressed frame need at
+    // least one byte. Only a finished frame is eligible for publication.
+    _charge(max_decoded, 1, false)?;
+    _charge(max_bytes, 1, false)?;
+    write(_limits(max_bytes, max_decoded), 1)?;
+    sync()
+}

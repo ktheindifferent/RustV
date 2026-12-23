@@ -1,53 +1,47 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Atomic, bounded zstd-compressed JSON records.
+//! The RustV snapshot policy supplies byte budgets, buffering and save order.
+//! Keep the codec and open handles on the worker to avoid copying large inputs.
 use rustv_std::{prelude::TaskFuture, worker};
 use std::{
     fs::File,
-    io::{self, BufReader, Read, Write},
+    io::{self, BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
 };
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/json_snapshot.rs"));
 
 struct Bounded<R> {
     source: R,
     left: u64,
 }
+
 impl<R: Read> Read for Bounded<R> {
     fn read(&mut self, dest: &mut [u8]) -> io::Result<usize> {
-        if dest.is_empty() {
+        let max = rustv::rv__read_size(self.left, dest.len() as u64) as usize;
+        if max == 0 {
             return Ok(0);
         }
-        if self.left == 0 {
-            return if self.source.read(&mut [0])? == 0 {
-                Ok(0)
-            } else {
-                Err(io::Error::other(
-                    "decoded JSON snapshot exceeds its size limit",
-                ))
-            };
-        }
-        let max = dest
-            .len()
-            .min(usize::try_from(self.left).unwrap_or(usize::MAX));
         let n = self.source.read(&mut dest[..max])?;
-        self.left -= n as u64;
+        self.left = rustv::rv__charge(self.left, n as u64, true).map_err(io::Error::other)?;
         Ok(n)
     }
 }
+
 impl<W: Write> Write for Bounded<W> {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        if data.len() as u64 > self.left {
-            return Err(io::Error::other("JSON snapshot exceeds its size limit"));
-        }
+        let remaining =
+            rustv::rv__charge(self.left, data.len() as u64, false).map_err(io::Error::other)?;
         let n = self.source.write(data)?;
-        self.left -= n as u64;
+        self.left = remaining + (data.len() - n) as u64;
         Ok(n)
     }
+
     fn flush(&mut self) -> io::Result<()> {
         self.source.flush()
     }
 }
 
-fn open_regular(path: &Path, max: u64) -> io::Result<File> {
+fn open(path: &Path) -> io::Result<File> {
     let mut options = File::options();
     options.read(true);
     #[cfg(unix)]
@@ -57,30 +51,44 @@ fn open_regular(path: &Path, max: u64) -> io::Result<File> {
             (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32,
         );
     }
-    let file = options.open(path)?;
-    let m = file.metadata()?;
-    if !m.is_file() || m.len() > max {
-        return Err(io::Error::other(
-            "expected a regular JSON snapshot within its compressed size limit",
-        ));
-    }
-    Ok(file)
+    options.open(path)
 }
 
-// Keep the native decoder and encoder in the SDK. Callers instantiate serde
-// for their own RustV record types and exchange buffered bytes across the ABI.
+// Keep the Zstandard codec out of generated record code. Each caller
+// supplies only its serializer or visitor.
 #[inline(never)]
-fn snapshot_decoder(path: &Path, max_bytes: u64, max_decoded: u64) -> io::Result<Box<dyn Read>> {
-    let compressed = Bounded {
-        source: open_regular(path, max_bytes)?,
-        left: max_bytes,
-    };
-    let mut decoder = zstd::Decoder::new(compressed)?;
-    decoder.window_log_max(27)?;
-    Ok(Box::new(Bounded {
-        source: decoder,
-        left: max_decoded,
-    }))
+fn read_snapshot(
+    path: &Path,
+    max_bytes: u64,
+    max_decoded: u64,
+    deserialize: &mut dyn FnMut(&mut dyn Read) -> Result<(), String>,
+) -> Result<(), String> {
+    let file = open(path).map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    rustv::rv_read_zstd(
+        meta.is_file(),
+        meta.len(),
+        max_bytes,
+        max_decoded,
+        |limits, log| {
+            let compressed = Bounded {
+                source: &file,
+                left: limits.p_compressed,
+            };
+            let mut decoder = zstd::Decoder::new(compressed).map_err(|e| e.to_string())?;
+            decoder
+                .window_log_max(log as u32)
+                .map_err(|e| e.to_string())?;
+            let decoded = Bounded {
+                source: decoder,
+                left: limits.p_decoded,
+            };
+            deserialize(&mut BufReader::with_capacity(
+                limits.p_buffer as usize,
+                decoded,
+            ))
+        },
+    )
 }
 
 pub fn rv_read_zstd<T: serde::de::DeserializeOwned + Send + 'static>(
@@ -89,8 +97,12 @@ pub fn rv_read_zstd<T: serde::de::DeserializeOwned + Send + 'static>(
     max_decoded: u64,
 ) -> TaskFuture<Result<T, String>> {
     Box::pin(worker(move || {
-        let decoded = snapshot_decoder(&path, max_bytes, max_decoded).map_err(|e| e.to_string())?;
-        serde_json::from_reader(BufReader::with_capacity(65536, decoded)).map_err(|e| e.to_string())
+        let mut result = None;
+        read_snapshot(&path, max_bytes, max_decoded, &mut |source| {
+            result = Some(serde_json::from_reader(source).map_err(|e| e.to_string())?);
+            Ok(())
+        })?;
+        Ok(result.expect("successful JSON snapshot read"))
     }))
 }
 
@@ -106,18 +118,28 @@ fn write_snapshot(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let tmp = super::output_file::temporary(parent, 0o600).map_err(|e| e.to_string())?;
-    let compressed = Bounded {
-        source: tmp,
-        left: max_bytes,
-    };
-    let encoder = zstd::Encoder::new(compressed, 1).map_err(|e| e.to_string())?;
-    let mut output = Bounded {
-        source: encoder,
-        left: max_decoded,
-    };
-    serialize(&mut output)?;
-    let tmp = output.source.finish().map_err(|e| e.to_string())?.source;
-    tmp.as_file().sync_all().map_err(|e| e.to_string())?;
+    rustv::rv_store_zstd(
+        max_bytes,
+        max_decoded,
+        |limits, level| {
+            let compressed = Bounded {
+                source: tmp.as_file(),
+                left: limits.p_compressed,
+            };
+            let encoder =
+                zstd::Encoder::new(compressed, level as i32).map_err(|e| e.to_string())?;
+            let output = Bounded {
+                source: encoder,
+                left: limits.p_decoded,
+            };
+            let mut buffer = BufWriter::with_capacity(limits.p_buffer as usize, output);
+            serialize(&mut buffer)?;
+            let frame = buffer.into_inner().map_err(|e| e.to_string())?;
+            frame.source.finish().map_err(|e| e.to_string())?;
+            Ok(())
+        },
+        || tmp.as_file().sync_all().map_err(|e| e.to_string()),
+    )?;
     tmp.persist(path).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -130,10 +152,7 @@ pub fn rv_store_zstd<T: serde::Serialize + Send + 'static>(
 ) -> TaskFuture<Result<(), String>> {
     Box::pin(worker(move || {
         write_snapshot(&path, max_bytes, max_decoded, &mut |target| {
-            let mut buffer = io::BufWriter::with_capacity(65536, target);
-            serde_json::to_writer(&mut buffer, &value).map_err(|e| e.to_string())?;
-            buffer.into_inner().map_err(|e| e.to_string())?;
-            Ok(())
+            serde_json::to_writer(target, &value).map_err(|e| e.to_string())
         })
     }))
 }

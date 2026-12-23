@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std bytes;
 use std encoding;
+use std fs;
 use std json;
 use std math;
 use std text;
@@ -546,6 +547,35 @@ fn test_json_tree_keys() -> result<unit> {
         let obj = json.parse("{\"" + int_text(key) + "\":true}")?;
         let values: map<int,bool> = json.from_value(obj)?;
         test.equal(map_get(values,key),some(true));
+        ok(())
+    })
+}
+
+fn test_json_bounded_snapshots() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"checkpoint.json.zst");
+    let original = DiagnosticRow(7,true);
+    let long = text.repeat("雪",24000);
+    let item = JsonVisitorRow(1,[some(long)]);
+    let bytes_needed = text.byte_len(json.encode_record(item)?);
+    json.store_zstd(file,item,200000,bytes_needed)?;
+    let large = json.read_zstd::<JsonVisitorRow>(file,200000,bytes_needed)?;
+    test.equal(large.names,item.names);
+    test.expect(is_err(json.read_zstd::<JsonVisitorRow>(file,200000,bytes_needed-1)), "decoded block boundary");
+    test.expect(is_err(json.read_zstd::<JsonVisitorRow>(temp.path,200000,bytes_needed)), "directory");
+    trials(|n| {
+        let row = DiagnosticRow(n,n & 1 == 0);
+        let size = text.byte_len(json.encode_record(row)?);
+        json.store_zstd::<DiagnosticRow>(file,row,4096,size)?;
+        let bytes_on_disk = fs.read_bounded(file,4096)?;
+        let count = bytes.len(bytes_on_disk);
+        let copy = json.read_zstd::<DiagnosticRow>(file,count,size)?;
+        test.equal((copy.code,copy.valid),(row.code,row.valid));
+        test.expect(is_err(json.read_zstd::<DiagnosticRow>(file,count-1,size)), "compressed read limit");
+        test.expect(is_err(json.read_zstd::<DiagnosticRow>(file,count,size-1)), "decoded read limit");
+        test.expect(is_err(json.store_zstd(file,original,1,4096)), "compressed write limit");
+        test.expect(is_err(json.store_zstd(file,original,4096,1)), "decoded write limit");
+        test.equal(fs.read_bounded(file,4096)?,bytes_on_disk);
         ok(())
     })
 }
