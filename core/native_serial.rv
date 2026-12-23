@@ -79,3 +79,45 @@ fn serial_control(SerialReply reply) -> option<int> {
     if reply.more && n == 0 { return none(); }
     some(if reply.more { n | 65536 } else { n })
 }
+
+// Inverse of write_number for unsigned ASCII digits. Reject signs,
+// separators and whitespace. A long string of leading zeroes is valid.
+fn parse_number(native.View digits, int base) -> option<int> {
+    if base < 2 || base > 36 || native.length(digits) == 0 { return none(); }
+    let mut value = 0;
+    for i in 0..native.length(digits) {
+        let c = native.u8(digits,i);
+        let digit = if c >= 48 && c <= 57 { c-48 }
+            else if c >= 65 && c <= 90 { c-55 }
+            else if c >= 97 && c <= 122 { c-87 }
+            else { 36 };
+        if digit >= base || value > (~0-digit)/base { return none(); }
+        value = value*base+digit;
+    }
+    some(value)
+}
+
+// Check the complete size first so a failure cannot put even a prefix
+// of the escaped value in the output buffer. Keep input separate.
+fn write_escaped(native.Buffer out, mut Writer w, native.View data, bool lines) -> Writer {
+    if w.failed { return w; }
+    let mut end = w.size;
+    let n = native.capacity(out);
+    if end > n { w.failed = true; return w; }
+    for i in 0..native.length(data) {
+        let c = native.u8(data,i);
+        let width = if c >= 32 && c <= 126 { 1 } else if lines && c == 10 { 2 } else { 4 };
+        if width > n-end { w.failed = true; return w; }
+        end += width;
+    }
+    for i in 0..native.length(data) {
+        let c = native.u8(data,i);
+        if c >= 32 && c <= 126 { w = write_byte(out,w,c); }
+        else if lines && c == 10 { w = write_bytes(out,w,b"\r\n"); }
+        else {
+            w = write_bytes(out,w,b"\\x");
+            w = write_number(out,w,c,16,2);
+        }
+    }
+    w
+}

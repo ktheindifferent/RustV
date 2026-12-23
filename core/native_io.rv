@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One outstanding request on a polled COM1 and primary ATA device.
+// Both standalone adapters use the same command and event validators.
+use native;
+
+copy struct IoEvent(option<SerialEvent> serial, option<AtaEvent> disk,
+    option<AtaDrive> drive, private int task);
+copy struct IoReply(private SerialReply terminal, private option<int> lba);
+
+// IDENTIFY (success or failure) is the only opening event. Task zero
+// denotes a serial byte, line error or continuation after output.
+fn io_event(native.View pair, int task, int report) -> option<IoEvent> {
+    if native.length(pair) != 1024 { return none(); }
+    if task == 0 {
+        let signal = serial_event(report)?;
+        if signal.opened { return none(); }
+        let drive = ata_identify(native.slice(pair,0,512));
+        return some(IoEvent(some(signal),none(),drive,0));
+    }
+    let event = ata_event(pair,task,report)?;
+    some(IoEvent(none(),some(event),event.drive,task))
+}
+
+fn io_data(native.View pair, IoEvent event) -> native.View {
+    if let some(disk) = event.disk { return ata_data(pair,disk); }
+    native.slice(pair,0,0)
+}
+
+fn io_serial(SerialReply reply) -> IoReply { IoReply(reply,none()) }
+
+fn io_read(Writer output, int lba) -> IoReply { IoReply(serial_wait(output),some(lba)) }
+
+// The adapter owns an eight-byte command slot. A failed write or invalid
+// read must not issue a command or transmit a partial message.
+fn io_control(native.Buffer slot, IoEvent event, IoReply reply) -> option<int> {
+    if native.capacity(slot) != 8 { return none(); }
+    let control = serial_control(reply.terminal)?;
+    let some(lba) = reply.lba else { return some(control); };
+    if control > 4096 { return none(); }
+    if let some(disk) = event.disk {
+        if disk.fault != 0 { return none(); }
+    }
+    let command = _ata_task(event.drive?,lba)?;
+    if !native.put_u64(slot,0,command) { return none(); }
+    some(control | (130 << 16))
+}

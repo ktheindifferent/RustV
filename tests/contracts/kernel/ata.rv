@@ -129,3 +129,76 @@ export fn test_kernel_ata_invalid(int n, native.View data, native.Buffer out,
         native.length(native.ata_data(pair,event)) != 0 { return violation(report,b"bad drive"); }
     return 0;
 }
+
+export fn test_kernel_ata_console(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let ext = n%2 == 1;
+    let count = if ext { 0xffffffffffff } else { 0xfffffff };
+    let page = ata_fixture(work,ext,count);
+    let pair = native.slice(native.view(work),0,1024);
+    let slot = native.region(out,13,8);
+    let w = native.writer();
+    let some(open) = native.io_event(pair,native.ata_start(),0)
+        else { return violation(report,b"first combined event"); };
+    if open.serial != none() || open.drive != native.ata_identify(page) ||
+        open.disk != native.ata_event(pair,native.ata_start(),0) ||
+        !native.equal(native.io_data(pair,open),page) ||
+        native.io_event(pair,0,0) != none() || native.io_event(pair,0,2) != none() ||
+        native.io_event(page,0,1) != none() || native.io_event(pair,99,0) != none() {
+        return violation(report,b"combined opening or malformed signals");
+    }
+    let signal = 256+(n%256)+512*((n>>8)%16);
+    let some(rx) = native.io_event(pair,0,signal) else { return violation(report,b"serial input"); };
+    let some(more) = native.io_event(pair,0,1) else { return violation(report,b"continuation"); };
+    if rx.serial != native.serial_event(signal) || rx.disk != none() || rx.drive != open.drive ||
+        more.serial != native.serial_event(1) || more.disk != none() || more.drive != open.drive ||
+        native.length(native.io_data(pair,rx)) != 0 || native.length(native.io_data(pair,more)) != 0 {
+        return violation(report,b"serial event selects wrong data");
+    }
+    let output = native.region(work,1024,1024);
+    let wrote = native.write_bytes(output,w,data);
+    let finish = native.serial_exit(wrote,n%128);
+    if native.io_control(slot,more,native.io_serial(finish)) != native.serial_control(finish) ||
+        native.io_control(slot,rx,native.io_serial(native.serial_wait(wrote))) != some(native.length(data)) ||
+        native.io_control(slot,rx,native.io_serial(native.serial_more(w))) != none() ||
+        native.io_control(slot,open,native.io_read(w,count)) != none() ||
+        native.io_control(slot,more,native.io_read(w,~0)) != none() ||
+        native.io_control(slot,open,native.io_read(native.write_byte(output,w,256),0)) != none() ||
+        native.io_control(native.region(out,0,7),open,native.io_read(w,0)) != none() ||
+        native.io_control(out,open,native.io_read(w,0)) != none() || !guard(out,0) {
+        return violation(report,b"invalid combined output changed command slot");
+    }
+    let lba = if n%3 == 0 { count-1 } else { _draw(n,1)%count };
+    let want = (lba << 16) | (if ext { 0x24e0 } else { 0x20e0 + lba/0x1000000 });
+    let action = native.io_read(wrote,lba);
+    for i in 0..3 {
+        let event = if i == 0 { open } else if i == 1 { rx } else { more };
+        native.fill_u8(slot,0,8,0);
+        if native.io_control(slot,event,action) != some((130 << 16)+native.length(data)) ||
+            native.u64(native.view(slot),0) != want || native.u8(native.view(out),12) != 165 || !guard(out,21) {
+            return violation(report,b"combined read request");
+        }
+    }
+    native.fill_u8(work,512,512,n%256);
+    let some(hit) = native.io_event(pair,want,0) else { return violation(report,b"sector event"); };
+    if hit.drive != open.drive || hit.serial != none() || hit.disk != native.ata_event(pair,want,0) ||
+        !native.equal(native.io_data(pair,hit),native.slice(pair,512,512)) ||
+        native.io_control(slot,hit,native.io_read(w,0)) != some(130 << 16) {
+        return violation(report,b"sector delivery or chained read");
+    }
+    for task in array[native.ata_start(),want] {
+        let some(bad) = native.io_event(pair,task,1+n%3) else { return violation(report,b"disk fault"); };
+        if native.length(native.io_data(pair,bad)) != 0 ||
+            native.io_control(slot,bad,action) != none() ||
+            native.io_control(slot,bad,native.io_serial(finish)) != native.serial_control(finish) {
+            return violation(report,b"disk failure isolated from serial output");
+        }
+    }
+    native.fill_u8(work,0,512,0);
+    let some(tty) = native.io_event(pair,0,signal) else { return violation(report,b"console without disk"); };
+    if tty.drive != none() || native.io_control(slot,tty,action) != none() ||
+        native.io_control(slot,tty,native.io_serial(finish)) != native.serial_control(finish) {
+        return violation(report,b"absent drive");
+    }
+    0
+}

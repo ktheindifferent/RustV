@@ -63,21 +63,6 @@ fn devices(native.Buffer out, mut native.Writer w, native.View boot,
     prompt(out,w)
 }
 
-// Show line breaks in text. Render control bytes, escape sequences and
-// non-ASCII file data as hex so the file cannot send terminal commands.
-fn quote(native.Buffer out, mut native.Writer w, native.View data, bool lines) -> native.Writer {
-    for i in 0..native.length(data) {
-        let c = native.u8(data,i);
-        if c >= 32 && c <= 126 { w = native.write_byte(out,w,c); }
-        else if lines && c == 10 { w = native.write_bytes(out,w,b"\r\n"); }
-        else {
-            w = native.write_bytes(out,w,b"\\x");
-            w = native.write_number(out,w,c,16,2);
-        }
-    }
-    w
-}
-
 fn volume(native.Buffer out, mut native.Writer w, native.View image,
     native.Buffer work, native.View path, bool directory) -> native.SerialReply {
     let scratch = native.region(work,320,native.fat_name_bytes());
@@ -96,7 +81,7 @@ fn volume(native.Buffer out, mut native.Writer w, native.View image,
             w = native.write_number(out,w,entry.size,10,10);
             w = native.write_bytes(out,w,b"  ");
         }
-        w = quote(out,w,native.fat_name(native.view(scratch),entry),false);
+        w = native.write_escaped(out,w,native.fat_name(native.view(scratch),entry),false);
         w = native.write_bytes(out,w,b"\r\n");
         native.put_u64(work,0,entry.next);
         return native.serial_more(w);
@@ -110,7 +95,7 @@ fn volume(native.Buffer out, mut native.Writer w, native.View image,
     if count != 0 && !native.fat_read(image,item,at,dst) {
         return notice(out,w,b"Invalid file data\r\n");
     }
-    w = quote(out,w,native.view(dst),true);
+    w = native.write_escaped(out,w,native.view(dst),true);
     if at+count < item.size {
         native.put_u64(work,0,at+count);
         return native.serial_more(w);
@@ -120,19 +105,13 @@ fn volume(native.Buffer out, mut native.Writer w, native.View image,
 
 fn execute(native.Buffer out, native.Writer w, native.View boot,
     native.Buffer work, native.View line) -> native.SerialReply {
-    let n = native.length(line);
-    let mut first = 0;
-    while first < n && native.u8(line,first) == 32 { first += 1; }
-    if first == n { return prompt(out,w); }
-    let mut end = first;
-    while end < n && native.u8(line,end) != 32 { end += 1; }
-    let verb = native.slice(line,first,end-first);
-    while end < n && native.u8(line,end) == 32 { end += 1; }
-    let arg = native.slice(line,end,n-end);
+    let verb = native.command_word(line);
+    if native.length(verb) == 0 { return prompt(out,w); }
+    let arg = native.command_args(line);
     if native.equal(verb,b"ls") || native.equal(verb,b"cat") {
         return volume(out,w,native.boot_resource(boot),work,arg,native.equal(verb,b"ls"));
     }
-    if end != n { return notice(out,w,b"Unexpected argument\r\n"); }
+    if native.length(arg) != 0 { return notice(out,w,b"Unexpected argument\r\n"); }
     if native.equal(verb,b"quit") {
         return native.serial_exit(native.write_bytes(out,w,b"Stopped\r\n"),0);
     }
@@ -171,14 +150,5 @@ fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.Seri
         return execute(out,w,boot,work,label);
     }
     if line.rejected || c == 10 { return native.serial_wait(w); }
-    // Clear and repaint the line. Redraw the prefix to place the cursor
-    // without assuming that every scalar takes one terminal column.
-    w = native.write_bytes(out,w,hex"0d1b5b324b");
-    w = native.write_bytes(out,w,b"rv> ");
-    w = native.write_bytes(out,w,label);
-    if line.cursor != line.size {
-        w = native.write_bytes(out,w,b"\rrv> ");
-        w = native.write_bytes(out,w,native.slice(label,0,line.cursor));
-    }
-    native.serial_wait(w)
+    native.serial_wait(native.line_redraw(out,w,b"rv> ",native.view(editor)))
 }

@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Drive the combined serial and ATA handoff in both directions. A full
+// output buffer must not overwrite either the task or the sector pair.
+use native;
+
+fn stop(native.Writer w, int code) -> native.IoReply {
+    native.io_serial(native.serial_exit(w,code))
+}
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.IoEvent event,
+    native.View data, native.Buffer out) -> native.IoReply {
+    let mut w = native.writer();
+    let some(info) = native.boot_info(boot) else { return stop(w,1); };
+    if native.capacity(video) != info.framebuffer_size || native.capacity(work) < 8 ||
+        native.capacity(out) != 4096 || native.u64(native.view(out),0) != 0 ||
+        native.u64(native.view(out),4088) != 0 { return stop(w,2); }
+    if let some(disk) = event.disk {
+        if event.serial != none() || event.drive != disk.drive { return stop(w,3); }
+        if disk.opened {
+            if disk.fault != 0 {
+                if native.length(data) != 0 || event.drive != none() { return stop(w,4); }
+                w = native.write_bytes(out,w,b"offline\r\n");
+                return native.io_serial(native.serial_wait(w));
+            }
+            let some(drive) = event.drive else { return stop(w,5); };
+            if native.length(data) != 512 || native.ata_identify(data) != some(drive) || drive.sectors != 8 {
+                return stop(w,6);
+            }
+            native.put_u64(work,0,1);
+            w = native.write_bytes(out,w,b"device ");
+            return native.io_serial(native.serial_more(w));
+        }
+        if disk.fault != 0 {
+            if native.length(data) != 0 { return stop(w,7); }
+            return stop(native.write_bytes(out,w,b"failed\r\n"),52);
+        }
+        if native.length(data) != 512 { return stop(w,8); }
+        w = native.write_bytes(out,w,data);
+        if disk.lba == 0 { return native.io_read(w,7); }
+        if disk.lba != 7 { return stop(w,9); }
+        w = native.write_bytes(out,w,b"\r\ncomplete\r\n");
+        return native.io_serial(native.serial_wait(w));
+    }
+    let some(signal) = event.serial else { return stop(w,10); };
+    if signal.opened || signal.errors != 0 || native.length(data) != 0 { return stop(w,11); }
+    if native.u64(native.view(work),0) == 0 {
+        if event.drive != none() || signal.data != some(113) { return stop(w,12); }
+        return stop(native.write_bytes(out,w,b"bye\r\n"),51);
+    }
+    let some(drive) = event.drive else { return stop(w,13); };
+    if drive.sectors != 8 { return stop(w,14); }
+    if signal.more {
+        w = native.write_bytes(out,w,b"ready\r\n");
+        return native.io_serial(native.serial_wait(w));
+    }
+    if signal.data == some(113) { return stop(native.write_bytes(out,w,b"bye\r\n"),50); }
+    if signal.data == some(120) { return native.io_read(native.write_bytes(out,w,b"forbidden"),8); }
+    if signal.data != some(114) { return stop(w,15); }
+    for i in 0..4096 { w = native.write_byte(out,w,35); }
+    native.io_read(w,0)
+}

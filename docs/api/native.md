@@ -1974,3 +1974,96 @@ When a successful feed reports a nonzero `length`, borrow the indicated bytes fr
 ### `native.fat_stream_file`
 
 Return file metadata and the selected byte range once the entire read succeeds. An empty file has size and starting cluster zero. On failure or while reading, this returns `none()`.
+
+## Parse commands and format terminal output
+
+The [disk browser](../kernels.md#browse-a-disk-over-serial) uses a borrowed command line and keeps names with spaces intact. This example accepts a decimal slot number and prints a filename. The output uses lowercase hexadecimal for nonprinting bytes.
+
+```rustv
+use native;
+
+export fn describe(native.View message, native.Buffer out) -> int {
+    let first = native.command_word(message);
+    let some(slot) = native.parse_number(first,10) else { return 0; };
+    let name = native.command_args(message);
+    let mut w = native.write_number(out,native.writer(),slot,10,1);
+    w = native.write_bytes(out,w,b"   ");
+    w = native.write_escaped(out,w,name,false);
+    return native.length(native.written(native.view(out),w));
+}
+
+export fn repaint(native.View editor, native.Buffer out) -> int {
+    let w = native.line_redraw(out,native.writer(),b"disk> ",editor);
+    return native.length(native.written(native.view(out),w));
+}
+```
+
+### `native.command_word`
+
+Borrow the first word after any leading spaces or tabs. The next space, tab or end of input ends the word. Empty or all-blank input gives an empty view. There is no quoting or escape syntax.
+
+### `native.command_args`
+
+Skip the first word and any following spaces and tabs. Return a view of the remaining bytes, including spaces inside or at the end of an argument. Repeat on this view to consume another word.
+
+### `native.parse_number`
+
+Read one or more ASCII digits in a base from 2 to 36. Accept uppercase or lowercase letters and leading zeroes. Reject signs, separators, whitespace, unsupported bases and values above the unsigned 64-bit limit. Use [native.write_number](#format-into-a-fixed-buffer) for the reverse operation.
+
+### `native.write_escaped`
+
+Append printable ASCII unchanged. Render other bytes as `\xhh`. If `lines` is true, translate each LF to CR followed by LF instead. This keeps disk data from sending terminal control sequences. A literal backslash passes through, so the display format is not reversible. Use separate input and output buffers. Insufficient capacity sets the writer's failure flag and leaves output untouched.
+
+### `native.line_redraw`
+
+Append the ANSI clear-line sequence, a trusted prompt and the full [editor text](#edit-a-line-of-input). When necessary, return to column zero and repeat the prompt and prefix to place the cursor. The prompt and line should fit one terminal row. Invalid, rejected or complete editor states and insufficient output space fail without appending bytes. Keep the editor and prompt separate from the output.
+
+## Handle serial input and disk reads together
+
+Use `rustv-os --serial --ata` for the [combined entry](../kernels.md#browse-a-disk-over-serial). The first callback reports identification of the disk or a device fault. Serial output drains before the requested action starts. A reply can wait for input, ask for a continuation, request one sector or exit. Only one action is pending at a time.
+
+The following example is a low-level adapter test. It requests sector zero on opening, reports its CRC-32 and waits for an input byte to stop. A source kernel receives the decoded event and the borrowed data directly.
+
+```rustv
+use native;
+
+export fn transfer(native.View pair, int task, int report,
+    native.Buffer out, native.Buffer slot) -> int {
+    let some(event) = native.io_event(pair,task,report) else { return (121+2) << 16; };
+    let mut w = native.writer();
+    let mut next = native.io_serial(native.serial_exit(w,0));
+    if let some(disk) = event.disk {
+        if disk.fault != 0 {
+            next = native.io_serial(native.serial_exit(w,1));
+        } else if disk.opened {
+            next = native.io_read(w,0);
+        } else {
+            let data = native.io_data(pair,event);
+            w = native.write_number(out,w,native.crc32(data),16,8);
+            next = native.io_serial(native.serial_wait(w));
+        }
+    }
+    let some(control) = native.io_control(slot,event,next) else { return (121+2) << 16; };
+    return control;
+}
+```
+
+### `native.io_event`
+
+Decode the 1,024-byte sector pair, task and report words. A nonzero task uses the [ATA event format](#handle-an-ata-transfer). A zero task carries a [serial signal](#handle-a-serial-event) in the report. Only the disk event can mark the initial call. Exactly one of `serial` and `disk` is present. A successful identification supplies `drive` for later serial commands. An absent disk still permits serial I/O.
+
+### `native.io_data`
+
+Borrow the 512-byte identification or data sector for a successful disk callback. Serial events and disk errors provide an empty view. Copy any needed bytes before returning from the callback.
+
+### `native.io_serial`
+
+Use a `native.SerialReply` to transmit a message and wait for a byte, request another callback for more output or stop. The same limits apply as in [serial-only mode](#handle-a-serial-event).
+
+### `native.io_read`
+
+Transmit the writer's bytes, then request one absolute LBA. The next callback reports the transfer. Only 512-byte logical sectors are supported. A read requires a valid drive and an in-range sector. After a disk fault, first return a serial reply. A later serial command can start another read if the drive is still usable.
+
+### `native.io_control`
+
+Validate a reply using the current event and a separate writable eight-byte command slot. Serial actions return the serial control word. A read stores the encoded task in the slot and returns the output size plus `130 << 16`. No invalid request changes the slot. The source adapter stops with status 121 for a malformed event, invalid action, failed writer or out-of-range read. It sends none of the rejected output.

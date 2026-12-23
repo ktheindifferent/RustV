@@ -160,6 +160,7 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         (Path::new("core/native_serial.rv"), include_str!("../core/native_serial.rv")),
         (Path::new("core/native_input.rv"), include_str!("../core/native_input.rv")),
         (Path::new("core/native_ata.rv"), include_str!("../core/native_ata.rv")),
+        (Path::new("core/native_io.rv"), include_str!("../core/native_io.rv")),
         (Path::new("core/native_blocks.rv"), include_str!("../core/native_blocks.rv")),
         (Path::new("core/disk_tables.rv"), include_str!("../core/disk_tables.rv")),
         (Path::new("core/native_partitions.rv"), include_str!("../core/native_partitions.rv")),
@@ -222,6 +223,8 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type GptStep = rv_GptStep;
         pub type FatStep = rv_FatStep;
         pub type FatFile = rv_FatFile;
+        pub type IoEvent = rv_IoEvent;
+        pub type IoReply = rv_IoReply;
         pub type BootInfo = rv_BootInfo;
         pub type MemoryRegion = rv_MemoryRegion;
         pub type FrameStats = rv_FrameStats;
@@ -368,6 +371,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             if name == "uefi" {
                 inputs.push((Path::new("core/uefi_serial.rv"), include_str!("../core/uefi_serial.rv")));
                 inputs.push((Path::new("core/uefi_ata.rv"), include_str!("../core/uefi_ata.rv")));
+                inputs.push((Path::new("core/uefi_io.rv"), include_str!("../core/uefi_io.rv")));
             }
             if name == "ui" {
                 inputs.push((Path::new("core/ui_view.rv"), include_str!("../core/ui_view.rv")));

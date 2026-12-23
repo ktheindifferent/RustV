@@ -33,7 +33,16 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
         "export fn rustv_handoff(native.Buffer video, native.View boot, native.Buffer work) -> int {\n" +
         "    return kernel(video, boot, work);\n}\n";
     // Invalid serial events or output stop with status 122 and no payload.
-    if serial {
+    if serial && ata {
+        adapter_text = "use native;\n" +
+            "export fn rustv_handoff(native.Buffer video, native.View boot, native.Buffer work, " +
+            "int task, native.View pair, int report, native.Buffer packet) -> int {\n" +
+            "    let some(event) = native.io_event(pair,task,report) else { return (121+2) << 16; };\n" +
+            "    let out = native.region(packet,0,4096);\n" +
+            "    let reply = kernel(video,boot,work,event,native.io_data(pair,event),out);\n" +
+            "    let some(control) = native.io_control(native.region(packet,4096,8),event,reply) else { return (121+2) << 16; };\n" +
+            "    return control;\n}\n";
+    } else if serial {
         adapter_text = "use native;\n" +
             "export fn rustv_handoff(native.Buffer video, native.View boot, native.Buffer work, " +
             "int signal, native.Buffer out) -> int {\n" +
@@ -41,8 +50,7 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
             "    let reply = kernel(video,boot,work,event,out);\n" +
             "    let some(control) = native.serial_control(reply) else { return (122+2) << 16; };\n" +
             "    return control;\n}\n";
-    }
-    if ata {
+    } else if ata {
         adapter_text = "use native;\n" +
             "export fn rustv_handoff(native.Buffer video, native.View boot, native.Buffer work, " +
             "int task, native.View pair, int report) -> int {\n" +
@@ -88,6 +96,9 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
     let build = process.start_program(compiler, arguments)?;
     while let some(line) = process.next_line(build)? { stderr(line); }
     if process.finish(build)? != 0 {
+        if serial && ata {
+            return err("expected kernel(native.Buffer, native.View, native.Buffer, native.IoEvent, native.View, native.Buffer) -> native.IoReply");
+        }
         if ata {
             return err("expected kernel(native.Buffer, native.View, native.Buffer, native.AtaEvent, native.View) -> native.AtaReply");
         }
@@ -98,6 +109,11 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
     }
     let object = fs.read_regular_bounded(archive, 134217728)?;
     fs.discard_dir(dir)?;
+    if serial && ata {
+        let collect = if acpi { "rv_rustv_collect" } else { "" };
+        let setup = if paging { "rv_rustv_prepare" } else { "" };
+        return uefi.link_io(object,"rv_rustv_handoff",collect,setup);
+    }
     if acpi {
         let setup = if paging { "rv_rustv_prepare" } else { "" };
         return uefi.link_acpi(object, "rv_rustv_handoff", "rv_rustv_collect", setup);
@@ -107,9 +123,6 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
 }
 
 fn program(cli.Matches flags, list<path> files) -> result<uefi.Kernel> {
-    if cli.has(flags, "serial") && cli.has(flags, "ata") {
-        return err("choose either --ata or --serial for the kernel entry");
-    }
     if list_len(files) == 1 {
         let ext = fs.extension(files[0]);
         if ext == some(path("a")) || ext == some(path("o")) {
@@ -235,8 +248,8 @@ fn run(cli.Matches flags) -> result<unit> {
     let payload = resource(flags, output)?;
     let mut kernel = program(flags, files)?;
     if cli.has(flags, "pci") { kernel = uefi.with_pci(kernel); }
-    if cli.has(flags, "serial") { kernel = uefi.with_serial(kernel); }
-    if cli.has(flags, "ata") { kernel = uefi.with_ata(kernel); }
+    if cli.has(flags, "serial") && !cli.has(flags, "ata") { kernel = uefi.with_serial(kernel); }
+    if cli.has(flags, "ata") && !cli.has(flags, "serial") { kernel = uefi.with_ata(kernel); }
     let app = uefi.application(kernel, options, payload)?;
     let data = if kind == "img" { image(flags, app)? } else { app };
     save(output, data)?;
@@ -268,7 +281,7 @@ fn main() -> result<int> {
         cli.flag("acpi", "", "Capture ACPI hardware tables before entering a source kernel"),
         cli.flag("pci", "", "Read PCI functions from UEFI before leaving boot services"),
         cli.flag("paging", "", "Experimental four-level page tables for source kernels on QEMU"),
-        cli.flag("ata", "", "Read a primary ATA disk after firmware exit (512-byte logical sectors)"),
+        cli.flag("ata", "", "Read a primary ATA disk after firmware exit (512-byte sectors), combine with --serial for IoEvent"),
         cli.flag("serial", "", "Run a source kernel on COM1 events after firmware exit (115200, 8N1)"),
         cli.flag("emulator", "", "QEMU only. Enable debug console and exit ports"),
         cli.repeat(cli.operand("input", "INPUT", "Kernel .rv files with optional .rvp declarations, or one .a or .o"))

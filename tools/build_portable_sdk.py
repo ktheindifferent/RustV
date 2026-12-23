@@ -86,6 +86,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         if name == "uefi":
             sources.append(ROOT / "core/uefi_serial.rv")
             sources.append(ROOT / "core/uefi_ata.rv")
+            sources.append(ROOT / "core/uefi_io.rv")
         if name == "ui":
             sources.append(ROOT / "core/ui_view.rv")
         if name == "initrd":

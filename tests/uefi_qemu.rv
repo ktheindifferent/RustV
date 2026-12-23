@@ -13,6 +13,7 @@ use std disk;
 use std fat;
 use std initrd;
 use std hash;
+use std encoding;
 use std io;
 
 fn command(path tool, list<path> arguments) -> result<int> {
@@ -104,8 +105,14 @@ fn serial_echo(net.Connection tty) -> result<unit> {
 
 fn talk(path esp, path log, bool display, int code, text trace,
     fn(net.Connection) -> result<unit> dialog) -> result<unit> {
+    talk_disk(esp,log,display,code,trace,"",dialog)
+}
+
+fn talk_disk(path esp, path log, bool display, int code, text trace, text disk,
+    fn(net.Connection) -> result<unit> dialog) -> result<unit> {
     let room = net.tcp_listen("127.0.0.1:0")?;
-    let options = machine(esp,log,display,"max",2,false,"tcp:"+room.address+",nodelay=on")?;
+    let serial = "tcp:"+room.address+",nodelay=on";
+    let options = disk_options(machine(esp,log,display,"max",2,false,serial)?,disk);
     let child = process.start_program(path("timeout"),[for arg in options { path(arg) }])?;
     let peer = net.tcp_accept(room,12000)?;
     net.listener_close(room);
@@ -171,8 +178,7 @@ fn serial_checks(path sdk, path root, path esp, path target, path log) -> result
     talk(esp,log,false,0,"EKS",serial_monitor)
 }
 
-fn ata_boot(path esp, path log, bool display, text disk, int code, text trace) -> result<unit> {
-    let mut options = machine(esp,log,display,"max",1,false,"none")?;
+fn disk_options(mut list<text> options, text disk) -> list<text> {
     if disk != "" {
         let file = text_replace(disk,",",",,");
         for option in ["-device","isa-ide,id=channel",
@@ -181,6 +187,11 @@ fn ata_boot(path esp, path log, bool display, text disk, int code, text trace) -
             push(options,option);
         }
     }
+    options
+}
+
+fn ata_boot(path esp, path log, bool display, text disk, int code, text trace) -> result<unit> {
+    let options = disk_options(machine(esp,log,display,"max",1,false,"none")?,disk);
     let status = command(path("timeout"), [for arg in options { path(arg) }])?;
     let debug = fs.read_text_bounded(log,1024)?;
     if status != code*2+1 || debug != trace {
@@ -335,6 +346,123 @@ fn stream_checks(path sdk, path root, path esp, path target, path log) -> result
     ata_boot(esp,log,false,device,86,"EPKD")?;
     write_fixture(source,buffer.patch(volume,[buffer.Patch(510,b"X")])?)?;
     ata_boot(esp,log,false,device,84,"EPKD")
+}
+
+fn paired_transfer(net.Connection tty) -> result<unit> {
+    let _ = serial_until(tty,b"device ready\r\n",65536)?;
+    let data = tiny_disk()?;
+    let expected = buf.concat(buffer.fill(4096,35)?,buf.concat(data[..512],data[3584..]));
+    for i in 0..2 {
+        net.tcp_write(tty,b"r",5000)?;
+        if net.tcp_read_exact(tty,5120,20000)? != some(expected) { return err(f"paired transfer {i}"); }
+        let _ = serial_until(tty,b"\r\ncomplete\r\n",64)?;
+    }
+    net.tcp_write(tty,b"q",5000)?;
+    let _ = serial_until(tty,b"bye\r\n",64)?;
+    ok(())
+}
+
+fn paired_offline(net.Connection tty) -> result<unit> {
+    let _ = serial_until(tty,b"offline\r\n",65536)?;
+    net.tcp_write(tty,b"q",5000)?;
+    let _ = serial_until(tty,b"bye\r\n",64)?;
+    ok(())
+}
+
+fn paired_fault(net.Connection tty) -> result<unit> {
+    let _ = serial_until(tty,b"device ready\r\n",65536)?;
+    net.tcp_write(tty,b"r",5000)?;
+    let data = tiny_disk()?;
+    let expected = buf.concat(buffer.fill(4096,35)?,data[..512]);
+    if net.tcp_read_exact(tty,4608,20000)? != some(expected) { return err("transfer before disk fault"); }
+    if serial_until(tty,b"failed\r\n",32)? != b"failed\r\n" { return err("stale sector after disk fault"); }
+    ok(())
+}
+
+fn paired_reject(net.Connection tty) -> result<unit> {
+    let _ = serial_until(tty,b"device ready\r\n",65536)?;
+    net.tcp_write(tty,b"x",5000)?;
+    if let some(extra) = net.tcp_read(tty,16,20000)? {
+        if buf.len(extra) != 0 { return err("rejected read leaked serial output"); }
+    } else { return err("device callback did not stop"); }
+    ok(())
+}
+
+fn paired_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
+    let flags = [path("tests/native_io.rv"),path("--serial"),path("--ata"),path("--emulator"),
+        path("--paging"),path("--pci"),path("--acpi"),path("--stack"),path("65536"),path("-o"),target];
+    if command(sdk,flags)? != 0 { return err("combined device compilation failed"); }
+    let image = fs.join(root,"combined.raw");
+    write_fixture(image,tiny_disk()?)?;
+    let disk = path_text(image)?;
+    talk_disk(esp,log,true,50,"EAPKSD",disk,paired_transfer)?;
+    talk(esp,log,false,51,"EAPKSD",paired_offline)?;
+    let bad = fs.join(root,"paired.conf");
+    fs.replace_text(bad,"[inject-error]\nevent = \"read_aio\"\nsector = \"7\"\n"+
+        "errno = \"5\"\nonce = \"off\"\nimmediately = \"off\"\n")?;
+    talk_disk(esp,log,false,52,"EAPKSD","blkdebug:"+path_text(bad)?+":"+disk,paired_fault)?;
+    talk_disk(esp,log,false,121,"EAPKSD",disk,paired_reject)?;
+    boot(esp,log,false,123,"EAPKU")
+}
+
+fn browser_command(net.Connection tty, bytes command, bytes wanted) -> result<unit> {
+    net.tcp_write(tty,buf.concat(command,b"\r"),5000)?;
+    let packet = serial_until(tty,b"\r\ndisk> ",65536)?;
+    // Exclude the interactive echo from the check.
+    let start = option_ok_or(buf.find(packet,b"\r\n"),"no command reply")?;
+    if is_none(buf.find(packet[start+2..],wanted)) {
+        return err("unexpected disk browser reply to "+buf.utf8_lossy(command));
+    }
+    ok(())
+}
+
+fn browser_bytes() -> result<bytes> {
+    buffer.build(11185,0x6a,[buffer.Patch(510,b"boundary"),buffer.Patch(11181,b"tail")])
+}
+
+fn browser_dialog(net.Connection tty) -> result<unit> {
+    let _ = serial_until(tty,b"Type help for commands\r\ndisk> ",65536)?;
+    browser_command(tty,b"map",b"Weather reports 108")?;
+    browser_command(tty,b"use 7",b"GPT slot 7")?;
+    browser_command(tty,b"use 5",b"No such GPT slot")?;
+    browser_command(tty,b"info",b"GPT slot 7")?;
+    browser_command(tty,b"stat Trip log/Water levels.txt",b"FAT12   bytes 11185")?;
+    browser_command(tty,b"read 506 16 Trip log/Water levels.txt",b"jjjjboundaryjjjj")?;
+    browser_command(tty,b"read 11184 2 Trip log/Water levels.txt",b"FAT error 7")?;
+    browser_command(tty,b"cat ../bad",b"FAT error 1")?;
+    browser_command(tty,b"cat missing",b"FAT error 6")?;
+    browser_command(tty,b"cat binary.bin",b"\\x00\\x1b\\xff#")?;
+    let data = browser_bytes()?;
+    let check = buffer.uint(0,hash.crc32(data),4,false)?;
+    browser_command(tty,b"crc Trip log/Water levels.txt",encoding.bytes("CRC-32 "+encoding.hex(check.data)))?;
+    browser_command(tty,b"cat Trip log/Water levels.txt",data)?;
+    browser_command(tty,b"use 0",b"Raw volume")?;
+    net.tcp_write(tty,b"quit\r",5000)?;
+    let _ = serial_until(tty,b"Stopped\r\n",256)?;
+    ok(())
+}
+
+fn browser_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
+    let image = fs.join(root,"browser.raw");
+    let kind = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7";
+    let label = disk.Partition(7,kind,"193724ea-4f16-4be0-b1fe-3d42742da4a3","Trip records",64,192,0);
+    let source = fat.build(12,label.sectors,label.start,42,"TRIPS",[
+        fat.Source("Trip log/Water levels.txt",false,browser_bytes()?),
+        fat.Source("binary.bin",false,hex"001bff23")
+    ])?;
+    let mut volumes = [disk.Volume(label,source)];
+    // More names than a single 4096-byte serial packet can hold.
+    for i in 0..109 {
+        let id = disk.decode_guid(buffer.build(16,0,[buffer.uint(0,i+1,2,true)?])?)?;
+        let part = disk.Partition(8+i,kind,id,f"Weather reports {i}",256+i,1,0);
+        push(volumes,disk.Volume(part,b"x"));
+    }
+    write_fixture(image,disk.build(512,512,"08d28943-c332-45f9-8f80-032c3912ff7b",volumes)?)?;
+    let flags = [path("examples/os/browser.rv"),path("examples/os/browser.rvp"),path("--serial"),
+        path("--ata"),path("--paging"),path("--emulator"),path("--workspace"),path("40960"),
+        path("--stack"),path("65536"),path("-o"),target];
+    if command(sdk,flags)? != 0 { return err("disk browser compilation failed"); }
+    talk_disk(esp,log,false,0,"EPKSD",path_text(image)?,browser_dialog)
 }
 
 fn named_files(path sdk, path volume, path target, path log, path message) -> result<unit> {
@@ -559,6 +687,8 @@ fn main() -> result<unit> {
     ata_checks(sdk,root.path,esp,target,log)?;
     partition_checks(sdk,root.path,esp,target,log)?;
     stream_checks(sdk,root.path,esp,target,log)?;
+    paired_checks(sdk,root.path,esp,target,log)?;
+    browser_checks(sdk,root.path,esp,target,log)?;
     // Split an arrow across the first two chunks and fill the three-slot mailbox.
     fs.replace_text(resource, "0123456789ABCDEF→ received\n" +
         "Reader pauses until the display releases the messages.\nEnd\n")?;

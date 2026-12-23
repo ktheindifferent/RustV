@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Combined serial and disk adapter. The UART occupies its usual space
+// in the first loader page. A second executable page holds this dispatch
+// loop and a relocated group of read-only ATA transfer routines.
+use std buffer as b;
+
+const IO_ENTRY = 0x2000;
+const IO_CALL = 0x2100;
+const IO_READ = 0x2200;
+
+fn _io_start() -> int { IO_ENTRY }
+fn _io_read() -> int { IO_READ }
+
+// Reserve six System V stack arguments, padding, a 1024-byte identify
+// and data pair, and an output packet of 4096 bytes plus a command word.
+// R12 addresses the pair during transfers and the packet during UART I/O.
+// R13 retains UART errors and R14 always addresses the boot record.
+fn _io_begin(bool emulator, int port) -> _Block {
+    let mut x = _Block(IO_ENTRY,hex"4881ec501400004c8d6424404531ed");
+    x = _emit(x,hex"4c89e731c0b980000000f348ab"); // clear both sectors
+    x = _signal(x,emulator,68); // D
+    x = _emit(x,hex"41bfa0ec0000"); // R15 = IDENTIFY DEVICE
+    _relative(x,hex"e9",port)
+}
+
+fn _io_call(int entry) -> _Block {
+    let mut x = _Block(IO_CALL,hex"4c8da42440040000"); // packet at RSP+1088
+    x = _emit(x,hex"4c89e731c0b901020000f348ab"); // clear 513 words
+    // Restore the full argument list before each callback. The previous
+    // call is free to overwrite its own incoming stack slots.
+    x = _emit(x,hex"4c893c24488d4424404889442408"); // task, pair address
+    x = _emit(x,hex"48c74424100004000048895c2418"); // pair length, report
+    x = _emit(x,hex"4c8964242048c744242808100000"); // output address and length
+    x = _invoke(x,entry);
+    _serial_dispatch(x,true)
+}
+
+fn _io_issue(bool emulator, int port) -> _Block {
+    // Transmission has drained. Only the two read opcodes are legal.
+    let mut x = _Block(IO_READ,hex"498b8424001000004c8d6424404989c7");
+    x = _relative(_emit(x,hex"80fc20"),hex"0f84",port);
+    x = _relative(_emit(x,hex"80fc24"),hex"0f84",port);
+    _stop(_emit(x,hex"b879000000"),emulator)
+}
+
+fn _io_parts(int entry, bool emulator, int shift) -> result<list<b.Patch>> {
+    let port = _ata_port(shift);
+    let mut parts = [_part(_io_begin(emulator,port)),_part(_serial_forward(IO_CALL)),
+        _part(_ata_forward(shift,IO_CALL)),_part(_io_call(entry)),_part(_io_issue(emulator,port))];
+    // Every relative branch stays within this group or ends at the
+    // relocated ATA_CALL. The entry and exit stubs are not part of it.
+    for part in _ata_transfer()? { push(parts,b.Patch(part.offset+shift,part.data)); }
+    ok(parts)
+}

@@ -155,7 +155,7 @@ covers command editing, file reads across callbacks and an unpaged boot.
 
 `rustv-os --ata` uses the source adapter in `examples/os/compile.rv`.
 `core/uefi_ata.rv` shares space in the first page with the serial adapter.
-Keep them mutually exclusive. The System V register arguments stay the
+Use `link_io` for a combined entry. The System V register arguments stay the
 same. R14 holds the boot header, R12 the sector pair, R15 the task and
 EBX the report. Rebuild the four stack arguments before every call.
 `core/native_ata.rv` checks device geometry and actions outside the port
@@ -172,3 +172,29 @@ and `make check-os`. The QEMU suite uses `dd` for a sparse image with a
 marker at LBA `0x10012345`, plus `blkdebug` for a read error. Keep the
 generated image sparse. `tests/native_ata.rv` exercises range assembly
 and `examples/os/disk_survey.rv` verifies checksums against hosted results.
+
+## Combined device callbacks
+
+`rustv-os --serial --ata` uses `uefi.link_io` and the typed callback
+in `examples/os/compile.rv`. Reserve an additional loader page in
+`_layout` before resolving symbols. `core/uefi_io.rv` shifts the whole
+group from `_ata_transfer` by one page, including its destination at
+`ATA_CALL`. Keep the transfer branches relative within this group.
+Separate serial-only and ATA-only programs retain their layouts.
+Keep `core/uefi_io.rv` in the module emitter, compiler, Playground
+and portable SDK lists.
+
+The first event is disk identification, even on failure. Task zero
+then marks UART input or continuation. R12 alternates between the
+sector pair and the output packet. Restore all six stack arguments on
+every call. Control 130 drains the serial bytes then reads the separate
+task slot. `core/native_io.rv` checks outputs and disk bounds before
+the loader accepts a read. Never forward a sector on a failed read.
+The compiler checks the user callback by compiling a RustV adapter.
+
+Run `python3 tools/contracts.py kernel.ata kernel.serial stdlib.uefi --stage 2 --cases 256`
+and `make check-os`. `tests/native_io.rv` covers full output, chained
+reads, device faults and an absent drive. `tests/uefi_qemu.rv` exercises
+the [disk browser](../docs/kernels.md#browse-a-disk-over-serial) with
+a multi-packet map and a file larger than the output buffer. Keep disk
+bytes escaped. Input and output are polled, with one outstanding action.

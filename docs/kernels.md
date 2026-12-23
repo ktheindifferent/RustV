@@ -230,7 +230,7 @@ fn kernel(native.Buffer video, native.View boot, native.Buffer work,
 }
 ```
 
-Build the source with `rustv-os --ata`. After optional page setup, the adapter sends IDENTIFY DEVICE and calls `kernel` with `opened` set. Check `fault` first. The first successful call provides the identification bytes. Subsequent calls provide the 512 bytes at the requested LBA. Each return asks for a single read or stops with a status between 0 and 127. The source command checks the signature. It rejects precompiled inputs and a simultaneous `--serial` entry. You may combine `--ata` with `--acpi`, `--pci` and `--paging`.
+Build the source with `rustv-os --ata`. After optional page setup, the adapter sends IDENTIFY DEVICE and calls `kernel` with `opened` set. Check `fault` first. The first successful call provides the identification bytes. Subsequent calls provide the 512 bytes at the requested LBA. Each return asks for a single read or stops with a status between 0 and 127. The source command checks the signature. It rejects precompiled inputs. Adding `--serial` selects the [combined callback](#write-a-combined-callback). You may combine `--ata` with `--acpi`, `--pci` and `--paging`.
 
 Keep persistent data in `work`. The incoming view lasts for one call. A failed transfer supplies an empty view. No further reads are allowed after failure. See [event fields and codes](api/native.md#handle-an-ata-transfer). The adapter reserves 1,056 bytes of stack in addition to the kernel's own stack usage. Use [block ranges](api/native.md#plan-a-byte-range-on-a-block-device) to combine partial sectors. An out-of-range request or invalid reply stops the wrapper with 121. Under `--emulator` the adapter adds `D` to the trace after `K`.
 
@@ -288,6 +288,69 @@ The first 544 bytes hold counters and preview data. The rest holds [GPT state](#
 In a custom callback, pass the partition start LBA and sector count to `native.fat_stream_begin`. Each request already contains an absolute LBA. On the next ATA event pass `event.lba` and the borrowed sector to `native.fat_stream_feed`. Consume a nonempty chunk before checking for completion or scheduling another read. Never retain the sector between callbacks. Use a stable disk throughout the operation.
 
 A successful read returns status zero. GPT lookup of an empty slot gives 77. A FAT error gives 80 plus the [fault code](api/native.md#stream-a-fat-file-from-disk), including 86 for a missing file. For headless checks, `--file check=PATH` can supply two little-endian 32-bit integers, first the expected size and then the expected CRC-32. A mismatch returns 91. The check covers every byte, including bytes beyond the preview.
+
+## Browse a disk over serial
+
+[Disk Browser](../examples/os/browser.rv) accepts commands on COM1 and reads a second disk after firmware exit. It needs neither a display nor a heap. Keep the [packed state declaration](../examples/os/browser.rvp) next to the source. The compiler generates checked readers and writers for its fields.
+
+```sh
+make compiler-os
+build/rustv1 run examples/os/volume_data.rv -- build/volumes.raw
+build/rustv-os --serial --ata --paging --workspace 40960 --stack 65536 \
+  examples/os/browser.rv examples/os/browser.rvp -o build/browser.img
+qemu-system-x86_64 -nodefaults -machine q35,accel=tcg -cpu max -m 256M \
+  -nic none -no-reboot -display none -serial stdio -monitor none \
+  -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+  -drive if=pflash,format=raw,unit=1,snapshot=on,file=/usr/share/OVMF/OVMF_VARS_4M.fd \
+  -drive if=virtio,format=raw,readonly=on,file=build/browser.img \
+  -device isa-ide,id=channel \
+  -drive if=none,format=raw,snapshot=on,id=unit,file=build/volumes.raw \
+  -device ide-hd,drive=unit,bus=channel.0,unit=0
+```
+
+Wait for `disk> ` after each command. The first selection spans the entire disk. Try the following commands on the sample image.
+
+```text
+map
+use 5
+stat Current/Harbor winds.txt
+read 35 26 Current/Harbor winds.txt
+crc Current/Harbor winds.txt
+use 2
+cat Logs/Station 01.csv
+quit
+```
+
+The 26-byte read gives `North channel    8.4 knots`. CRC-32 for the whole file is `167764f8`. `use 0` returns to the raw disk. A failed lookup preserves the previous selection. `info` includes the number of sector reads. `cat` streams the entire file. For large files start with `stat` and use `read OFFSET COUNT PATH` to limit output. The browser escapes binary data and accepts spaces in paths without quotes. A missing disk leaves the console available. In a normal image `quit` stops the kernel. Close QEMU from the host, or use [emulator mode](#run-in-qemu) for an automated exit.
+
+### Write a combined callback
+
+Selecting both flags requires a source kernel with this signature.
+
+```rustv
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work,
+    native.IoEvent event, native.View sector, native.Buffer out) -> native.IoReply {
+    let mut w = native.writer();
+    if let some(disk) = event.disk {
+        if disk.fault != 0 {
+            w = native.write_bytes(out,w,b"No disk data\r\n");
+        } else if disk.opened {
+            return native.io_read(w,0);
+        } else {
+            w = native.write_number(out,w,native.crc32(sector),16,8);
+            w = native.write_bytes(out,w,b"\r\n");
+        }
+        return native.io_serial(native.serial_wait(w));
+    }
+    return native.io_serial(native.serial_exit(w,0));
+}
+```
+
+Return a [device action](api/native.md#handle-serial-input-and-disk-reads-together) to select the next operation. An initial disk event follows COM1 setup. The kernel may request one sector at a time. A read completes or faults before the next callback. The loader drains outgoing serial bytes before dispatching an action. Wait for the prompt before sending another command because serial input is polled and long transfers can fill the hardware FIFO.
+
+The adapter uses 5,200 bytes of the configured stack for arguments, sector storage and output. Work persists. In this example, a 40-byte record stores the volume bounds, selection, progress and checksum. The line editor and GPT name buffer fit before byte 1,280. All remaining bytes are available to the GPT and FAT readers. The combined loader adds one executable page before object code. At the object level use [uefi.link_io](api/uefi.md#link-a-combined-console-and-disk-entry) to account for this page during relocation.
 
 ## Write a kernel
 

@@ -19,12 +19,15 @@ fn _serial_error(bool emulator) -> _Block {
 // R12 points to a fresh 4 KiB output window above the stack arguments.
 // R13 collects receive errors even when reading status for a transmit.
 // R14 still points to the boot record. R15 holds the last control word.
-fn _serial_init(bool emulator) -> _Block {
+fn _serial_init(bool emulator, bool devices) -> _Block {
     let mut x = _Block(SERIAL, hex"baff030000b05aeeec3c5a");
     x = _relative(x, hex"0f85", SERIAL_FAIL);
     x = _emit(x, hex"b2fbb003eeb2f931c0ee"); // clear DLAB, disable interrupts
     x = _emit(x, hex"b2fbb083eeb2f8b001eeb2f931c0ee"); // divisor low and high
     x = _emit(x, hex"b2fbb003eeb2fab007eeb2fcb003ee"); // 8N1, reset FIFOs, DTR and RTS
+    if devices {
+        return _relative(_signal(x,emulator,83),hex"e9",_io_start());
+    }
     x = _emit(x, hex"4881ec201000004c8d642420"); // 4 KiB and four stack slots
     x = _signal(x,emulator,83); // S
     x = _emit(x, hex"4531ed31c0"); // no faults, initial event 0
@@ -36,7 +39,18 @@ fn _serial_call(int entry) -> _Block {
     // The previous callee may have overwritten its stack arguments.
     x = _emit(x, hex"4c8964240848c744241000100000"); // stack arguments 8 and 9
     x = _invoke(x,entry);
-    x = _emit(x, hex"4989c748c1e810483d81000000"); // control through 129
+    _serial_dispatch(x,false)
+}
+
+// Serial RX and continuation events arrive in EAX. Zero task number
+// distinguishes these from disk events, which already set R15 and EBX.
+fn _serial_forward(int callback) -> _Block {
+    _relative(_Block(SERIAL_CALL,hex"89c34531ff"),hex"e9",callback)
+}
+
+fn _serial_dispatch(mut _Block x, bool devices) -> _Block {
+    // Code 130 is available only when the disk adapter is present.
+    x = _emit(x,if devices { hex"4989c748c1e810483d82000000" } else { hex"4989c748c1e810483d81000000" });
     x = _relative(x, hex"0f87", SERIAL_FAIL);
     x = _emit(x, hex"410fb7df81fb00100000"); // EBX = number of bytes
     x = _relative(x, hex"0f87", SERIAL_FAIL);
@@ -47,7 +61,7 @@ fn _serial_call(int entry) -> _Block {
 // Wait for the holding register before every byte. Before advancing to
 // the next event also wait for the shift register to drain. A stuck
 // transmitter fails after a bounded number of polls per byte.
-fn _serial_send(bool emulator) -> result<_Block> {
+fn _serial_send(bool emulator, bool devices) -> result<_Block> {
     let mut x = _Block(SERIAL_TX, hex"bafd030000b900001000b42039dd7502b440");
     let wait = _here(x);
     x = _emit(x, hex"ec3cff");
@@ -65,6 +79,9 @@ fn _serial_send(bool emulator) -> result<_Block> {
     done = _relative(done,hex"0f84",SERIAL_RX); // wait for a byte
     done = _emit(done,hex"83f801");
     done = _relative(done,hex"0f84",SERIAL_CALL); // more output
+    if devices {
+        done = _relative(_emit(done,hex"3d82000000"),hex"0f84",_io_read());
+    }
     done = _stop(_emit(done,hex"83e802"),emulator);
     ok(_Block(SERIAL_TX,b.build(144,0xcc,[
         b.Patch(0,x.data),b.Patch(64,ready.data),b.Patch(96,done.data)])?))

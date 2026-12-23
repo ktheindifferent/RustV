@@ -18,7 +18,7 @@ const INFO = 160;
 
 copy struct Options(int workspace, int stack, int map_capacity, bool emulator);
 eq struct Kernel(private bytes code, private bytes constants, private bytes globals,
-    private int entry, private int ro, private int rw, private list<int> pointers, private int prepare, private int collect, private bool pci, private bool serial, private bool ata);
+    private int entry, private int ro, private int rw, private list<int> pointers, private int prepare, private int collect, private bool pci, private bool serial, private bool ata, private bool devices);
 copy struct Summary(int entry, int code, int constants, int globals, int relocations);
 
 fn defaults() -> Options { Options(4194304, 262144, 262144, false) }
@@ -96,7 +96,7 @@ fn _got(int kind) -> bool { kind == 9 || kind == 41 || kind == 42 }
 struct _Layout(list<int> bases, list<int> slots, int ro, int rw, int size,
     list<elf.Relocation> relocations);
 
-fn _layout(_Input input) -> result<_Layout> {
+fn _layout(_Input input, int base) -> result<_Layout> {
     let mut classes = list<int>();
     let mut bases = list<int>();
     for section in input.sections {
@@ -123,7 +123,7 @@ fn _layout(_Input input) -> result<_Layout> {
             push(relocations, r);
         }
     }
-    let mut cursor = CODE;
+    let mut cursor = base;
     let mut ro = 0;
     let mut rw = 0;
     for class in 1..4 {
@@ -196,19 +196,28 @@ fn _relocate(_Input input, _Layout layout, elf.Relocation r, int symbol) -> resu
 }
 
 fn link(bytes object, text entry) -> result<Kernel> {
-    _link(object, entry, "", "")
+    _link(object, entry, "", "", false)
 }
 
 fn link_paged(bytes object, text entry, text prepare) -> result<Kernel> {
     if prepare == "" || prepare == entry { return err("expected a separate page setup function"); }
-    _link(object, entry, prepare, "")
+    _link(object, entry, prepare, "", false)
 }
 
 fn link_acpi(bytes object, text entry, text collect, text prepare) -> result<Kernel> {
     if collect == "" || collect == entry || collect == prepare || prepare == entry {
         return err("expected distinct entry, table collection and optional page setup functions");
     }
-    _link(object, entry, prepare, collect)
+    _link(object, entry, prepare, collect, false)
+}
+
+// The combined serial and disk ABI needs an additional executable
+// loader page. Reserve it before applying any section relocations.
+fn link_io(bytes object, text entry, text collect, text prepare) -> result<Kernel> {
+    if entry == "" || collect == entry || prepare == entry || (collect != "" && collect == prepare) {
+        return err("expected a distinct device entry and optional setup functions");
+    }
+    _link(object,entry,prepare,collect,true)
 }
 
 // Ask the firmware's existing PCI I/O drivers for an inventory. Leave
@@ -248,12 +257,13 @@ fn _callback(_Input input, _Layout layout, int start, text name) -> result<int> 
     ok(address)
 }
 
-fn _link(bytes object, text entry, text prepare, text collect) -> result<Kernel> {
+fn _link(bytes object, text entry, text prepare, text collect, bool devices) -> result<Kernel> {
     let input = _select(object, entry)?;
-    let layout = _layout(input)?;
+    let base = if devices { CODE+PAGE } else { CODE };
+    let layout = _layout(input,base)?;
     let start = _resolve(input, layout, input.entry)?;
     let function = input.symbols[input.entry];
-    if start < CODE || start >= layout.ro || function.value >= input.sections[function.section].size {
+    if start < base || start >= layout.ro || function.value >= input.sections[function.section].size {
         return err("entry outside executable bytes");
     }
     let setup = _callback(input, layout, start, prepare)?;
@@ -281,8 +291,8 @@ fn _link(bytes object, text entry, text prepare, text collect) -> result<Kernel>
         push(patches, patch);
     }
     let file = b.patch(b.build(layout.size, 0, chunks)?, patches)?;
-    ok(Kernel(file[CODE..layout.ro], file[layout.ro..layout.rw], file[layout.rw..],
-        start, layout.ro, layout.rw, pointers, setup, copy, false, false, false))
+    ok(Kernel(file[base..layout.ro], file[layout.ro..layout.rw], file[layout.rw..],
+        start, layout.ro, layout.rw, pointers, setup, copy, false, false, false, devices))
 }
 
 // Layout of the first code page. Relative instructions are placed from
@@ -502,7 +512,7 @@ fn _enter(Kernel program, Options options, _Addresses addresses) -> _Block {
     }
     if program.prepare != 0 { x = _activate(x, program, addresses, options.emulator); }
     x = _signal(x, options.emulator, 75); // K
-    if program.serial { return _relative(x, hex"e9", _serial_start()); }
+    if program.serial || program.devices { return _relative(x, hex"e9", _serial_start()); }
     if program.ata { return _relative(x, hex"e9", _ata_entry()); }
     _stop(_invoke(x,program.entry),options.emulator)
 }
@@ -634,17 +644,19 @@ fn _boot(Kernel program, Options options, _Addresses addresses) -> result<bytes>
         push(parts, _part(_pci_done()));
         push(parts, _part(_pci_return()));
     }
-    if program.serial {
+    if program.serial || program.devices {
         push(parts,_part(_serial_error(options.emulator)));
-        push(parts,_part(_serial_init(options.emulator)));
-        push(parts,_part(_serial_call(program.entry)));
-        push(parts,_part(_serial_send(options.emulator)?));
+        push(parts,_part(_serial_init(options.emulator,program.devices)));
+        if program.devices {
+            for part in _io_parts(program.entry,options.emulator,PAGE)? { push(parts,part); }
+        } else { push(parts,_part(_serial_call(program.entry))); }
+        push(parts,_part(_serial_send(options.emulator,program.devices)?));
         push(parts,_part(_serial_receive()));
     }
     if program.ata {
         for part in _ata_parts(program.entry, options.emulator)? { push(parts, part); }
     }
-    b.build(PAGE, 0xcc, parts)
+    b.build(if program.devices { 2*PAGE } else { PAGE }, 0xcc, parts)
 }
 
 fn _addresses(Kernel program, Options options, int length) -> result<_Addresses> {
@@ -664,7 +676,9 @@ fn _addresses(Kernel program, Options options, int length) -> result<_Addresses>
 }
 
 fn application(Kernel program, Options options, bytes resource) -> result<bytes> {
-    if program.ata && program.serial { return err("choose either an ATA or a serial callback"); }
+    if (program.ata && program.serial) || (program.devices && (program.serial || program.ata)) {
+        return err("select a single callback ABI or use link_io for both devices");
+    }
     let a = _addresses(program, options, buf.len(resource))?;
     let header = b.build(INFO, 0, [
         b.Patch(0, b"RUSTVOS1"), b.uint(8, 1, 4, true)?, b.uint(12, INFO, 4, true)?,

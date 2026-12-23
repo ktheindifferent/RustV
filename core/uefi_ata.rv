@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Read-only primary ATA PIO adapter. The serial and ATA entry signatures
-// share the same part of the first code page and cannot be selected together.
+// Read-only primary ATA PIO adapter. All branches in the transfer
+// blocks stay within the group or land at its ATA_CALL continuation.
 use std buffer as b;
 
 const ATA_ENTRY = 0x1870;
@@ -97,18 +97,35 @@ fn _ata_wait() -> result<_Block> {
     ok(_Block(ATA_WAIT, b.build(112, 0xcc, [b.Patch(0, x.data), b.Patch(80, again.data)])?))
 }
 
-fn _ata_parts(int entry, bool emulator) -> result<list<b.Patch>> {
+fn _ata_transfer() -> result<list<b.Patch>> {
     let timeout = _relative(_Block(ATA_TIMEOUT, hex"bb02000000"), hex"e9", ATA_REPORT);
     let absent = _relative(_Block(ATA_ABSENT, hex"bb01000000"), hex"e9", ATA_REPORT);
     // Keep the failing status in AH while reading the error register.
     let mut fault = _Block(ATA_ERROR, hex"88c4baf1010000ec0fb6d8c1e31080cb0388e0");
     fault = _relative(fault, hex"e9", ATA_REPORT);
     ok([
-        _part(_ata_init(emulator)), _part(_ata_call(entry)),
         _part(_ata_issue()), _part(_ata_low()), _part(_ata_wait()?),
         _part(_Block(ATA_READY, hex"31dbc3")),
         _part(timeout), _part(absent), _part(fault),
-        _part(_Block(ATA_REPORT, hex"88c7c3")), // status in BH
-        _part(_stop(_Block(ATA_STOP, b""), emulator))
+        _part(_Block(ATA_REPORT, hex"88c7c3")) // status in BH
     ])
+}
+
+fn _ata_port(int shift) -> int { ATA_ISSUE+shift }
+
+fn _ata_forward(int shift, int callback) -> _Block {
+    let mut x = _Block(ATA_CALL+shift,hex"85db");
+    x = _relative(x,hex"0f84",callback);
+    x = _relative(_emit(x,hex"664181ffa0ec"),hex"0f85",callback);
+    // A failure after INSW must not leave a usable identification page
+    // for a later serial event. The guest can still use its console.
+    x = _emit(x,hex"4c89e731c0b980000000f348ab");
+    _relative(x,hex"e9",callback)
+}
+
+fn _ata_parts(int entry, bool emulator) -> result<list<b.Patch>> {
+    let mut parts = [_part(_ata_init(emulator)), _part(_ata_call(entry))];
+    for part in _ata_transfer()? { push(parts,part); }
+    push(parts,_part(_stop(_Block(ATA_STOP,b""),emulator)));
+    ok(parts)
 }

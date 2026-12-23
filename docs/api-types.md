@@ -2798,6 +2798,14 @@ A read or exit action. Construct one with `native.ata_read` or `native.ata_exit`
 
 Allocation-free [byte output](api/native.md#format-into-a-fixed-buffer) with `int size` bytes committed and a sticky `bool failed` flag. The caller retains the buffer.
 
+### `native.IoEvent`
+
+A [combined device callback](api/native.md#handle-serial-input-and-disk-reads-together) supplies either `option<native.SerialEvent> serial` or `option<native.AtaEvent> disk`. The first disk event has `opened` set. Check its `fault` before using `option<native.AtaDrive> drive`. Later serial events can carry the identified drive even though there is no current sector.
+
+### `native.IoReply`
+
+An action for the combined callback. Use `native.io_serial` with a serial action or `native.io_read` with a writer and a sector number. The adapter validates the writer and action together before sending bytes.
+
 ### `native.SerialEvent`
 
 One [serial callback](api/native.md#handle-a-serial-event). `bool opened` marks startup, `bool more` requests another output block and `option<int> data` holds an incoming byte. The four low bits of `int errors` report overrun, parity, framing and break in that order.

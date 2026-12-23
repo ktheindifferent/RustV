@@ -54,6 +54,22 @@ fn test_uefi_symbol_addresses() -> result<unit> {
         pe.relocations(exe)? != [8200, 12288, 12296, 16384] {
         return err("ELF relative, absolute or shared GOT relocation");
     }
+    // The combined adapter reserves one more loader page. Code,
+    // read-only data and globals all move. Runtime shims stay put.
+    let paired = uefi.link_io(file,"rv_kernel","","")?;
+    let combined = uefi.application(paired,options,b"test resource")?;
+    let both = pe.parse(combined)?;
+    if uefi.summary(paired).entry != 0x3000 || uefi.summary(paired).code != 4096 ||
+        uefi_word(both,combined,0x3000,4)? != 0x101c ||
+        uefi_word(both,combined,0x3004,4)? != 0xffffec38 ||
+        uefi_word(both,combined,0x3008,8)? != base+0x4021 ||
+        uefi_word(both,combined,0x3010,8)? != 0x1010 ||
+        uefi_word(both,combined,0x3018,4)? != 0xfec ||
+        uefi_word(both,combined,0x4008,8)? != base+0x1c40 ||
+        uefi_word(both,combined,0x5000,8)? != base+0x3000 ||
+        pe.relocations(both)? != [0x3008,0x4000,0x4008,0x5000] {
+        return err("combined device relocation");
+    }
     let header = 0x4010;
     if uefi_word(exe, body, header + 8, 4)? != 1 ||
         uefi_word(exe, body, header + 136, 8)? != 160 ||
@@ -227,6 +243,26 @@ fn test_uefi_generated_table_entry() -> result<unit> {
             "serial callback on ATA entry");
         test.expect(is_err(uefi.application(uefi.with_ata(terminal),config,resource)),
             "ATA callback on serial entry");
+        let callback = if n & 4 == 0 { "" } else { "collect" };
+        let combined = uefi.with_pci(uefi.link_io(obj,"main",callback,prepare)?);
+        let image = uefi.application(combined,config,resource)?;
+        let both = pe.parse(image)?;
+        test.equal(pe.header(both).image_size,pe.header(reader).image_size+4096);
+        test.equal(buf.len(image),buf.len(ata)+4096);
+        test.equal(uefi.summary(combined).entry,0x3000);
+        test.equal(uefi_word(both,image,record+4096+48,8)?,offset);
+        test.equal(image[port..port+5],uart[port..port+5]);
+        let relocated = option_ok_or(pe.offset(both,0x2920,8),"missing ATA transfer")?;
+        test.equal(image[relocated..relocated+8],ata[port..port+8]);
+        let object_at = option_ok_or(pe.offset(both,0x3000,4096),"missing relocated kernel")?;
+        test.equal(image[object_at..object_at+4096],ata[code_offset..code_offset+4096]);
+        test.expect(is_err(uefi.application(uefi.with_serial(combined),config,resource)),
+            "serial override of paired kernel");
+        test.expect(is_err(uefi.application(uefi.with_ata(combined),config,resource)),
+            "ATA override of paired kernel");
+        for conflict in ["main","collect","same","missing"] {
+            test.expect(is_err(uefi.link_io(obj,"main","collect",conflict)),"bad paired setup");
+        }
         let guid = hex"00b2f54cb868a54c9eecb23e3f50029a";
         test.expect(is_some(buf.find(packed, guid)), "missing PCI I/O protocol");
         test.equal(buf.find(original, guid), none());

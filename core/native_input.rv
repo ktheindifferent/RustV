@@ -192,3 +192,50 @@ fn line_step(native.Buffer storage, int byte) -> option<LineState> {
     } else if !s.rejected { s = _line_key(storage,s,byte); }
     some(_line_save(storage,s))
 }
+
+fn _command_end(native.View line, mut int start, bool blanks) -> int {
+    while start < native.length(line) {
+        let c = native.u8(line,start);
+        if (c == 32 || c == 9) != blanks { break; }
+        start += 1;
+    }
+    start
+}
+
+fn command_word(native.View line) -> native.View {
+    let first = _command_end(line,0,true);
+    native.slice(line,first,_command_end(line,first,false)-first)
+}
+
+fn command_args(native.View line) -> native.View {
+    let first = _command_end(line,0,true);
+    let rest = _command_end(line,_command_end(line,first,false),true);
+    native.slice(line,rest,native.length(line)-rest)
+}
+
+// Redraw a trusted prompt and the current validated text. To restore
+// the cursor, print the prefix instead of guessing character widths.
+fn line_redraw(native.Buffer out, mut Writer w, native.View prompt, native.View data) -> Writer {
+    if w.failed { return w; }
+    let some(s) = line_state(data) else { w.failed = true; return w; };
+    if s.complete || s.rejected { w.failed = true; return w; }
+    let limit = native.capacity(out);
+    let label = native.length(prompt);
+    if label > limit || !native.contains_range(limit,w.size,5+label+s.size) {
+        w.failed = true;
+        return w;
+    }
+    if s.cursor != s.size && !native.contains_range(limit,w.size+5+label+s.size,1+label+s.cursor) {
+        w.failed = true;
+        return w;
+    }
+    w = write_bytes(out,w,hex"0d1b5b324b");
+    w = write_bytes(out,w,prompt);
+    w = write_bytes(out,w,native.slice(data,24,s.size));
+    if s.cursor != s.size {
+        w = write_byte(out,w,13);
+        w = write_bytes(out,w,prompt);
+        w = write_bytes(out,w,native.slice(data,24,s.cursor));
+    }
+    w
+}

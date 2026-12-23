@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build with browser.rvp, --serial and --ata. Both device callbacks
+// share a packed state record, a line editor and a filesystem reader.
+use native;
+
+const MAP = 1;
+const SELECT = 2;
+const SHOW = 3;
+const CHECK = 4;
+const STAT = 5;
+const STORE = 1280;
+
+fn stop(native.Writer w, int code) -> native.IoReply {
+    native.io_serial(native.serial_exit(w,code))
+}
+
+fn prompt(native.Buffer work, mut Browser state, native.Buffer out,
+    mut native.Writer w, native.View message) -> native.IoReply {
+    state.job = 0;
+    if !write_Browser(work,0,state) { return stop(w,11); }
+    w = native.write_bytes(out,w,message);
+    native.io_serial(native.serial_wait(native.write_bytes(out,w,b"\r\ndisk> ")))
+}
+
+fn fault(native.Buffer work, Browser state, native.Buffer out, native.Writer w,
+    native.View kind, int code) -> native.IoReply {
+    let label = native.write_bytes(out,w,kind);
+    prompt(work,state,out,native.write_number(out,label,code,10,1),b"")
+}
+
+fn request(native.Buffer work, Browser state, native.Writer w, int lba) -> native.IoReply {
+    if !write_Browser(work,0,state) { return stop(w,12); }
+    native.io_read(w,lba)
+}
+
+fn storage(native.Buffer work) -> native.Buffer {
+    native.region(work,STORE,native.capacity(work)-STORE)
+}
+
+fn describe(native.Buffer work, Browser state, native.Buffer out,
+    mut native.Writer w) -> native.IoReply {
+    if state.blocks == 0 { return prompt(work,state,out,w,b"No readable disk"); }
+    if state.slot == 0 { w = native.write_bytes(out,w,b"Raw volume"); }
+    else {
+        w = native.write_bytes(out,w,b"GPT slot ");
+        w = native.write_number(out,w,state.slot,10,1);
+    }
+    w = native.write_bytes(out,w,b"   LBA ");
+    w = native.write_number(out,w,state.first,10,1);
+    w = native.write_bytes(out,w,b"   sectors ");
+    w = native.write_number(out,w,state.blocks,10,1);
+    w = native.write_bytes(out,w,b"   reads ");
+    w = native.write_number(out,w,state.reads,10,1);
+    prompt(work,state,out,w,b"")
+}
+
+fn pad(native.Buffer out, mut native.Writer w, int column) -> native.Writer {
+    while !w.failed && w.size < column { w = native.write_byte(out,w,32); }
+    w
+}
+
+// Keep the old selection until both GPT copies have been checked and
+// the requested slot is known to exist. A listing can span many packets.
+fn partitions(native.Buffer work, mut Browser state, native.Buffer out,
+    mut native.Writer w) -> native.IoReply {
+    let reader = native.view(storage(work));
+    let some(table) = native.gpt_disk(reader) else { return stop(w,13); };
+    if state.job == SELECT {
+        let some(entry) = native.gpt_entry(reader,table,state.target)
+            else { return prompt(work,state,out,w,b"No such GPT slot"); };
+        state.slot = entry.slot;
+        state.first = entry.start;
+        state.blocks = entry.sectors;
+        return describe(work,state,out,w);
+    }
+    if state.row == 0 {
+        if !table.primary { w = native.write_bytes(out,w,b"Using backup table\r\n"); }
+        if !table.backup { w = native.write_bytes(out,w,b"Damaged backup table\r\n"); }
+        w = native.write_bytes(out,w,b"Slot   First LBA         Sectors           Name\r\n");
+    }
+    let scratch = native.region(work,size_Browser(),108);
+    while state.row < table.slots {
+        state.row += 1;
+        let some(e) = native.gpt_entry(reader,table,state.row) else { continue; };
+        let some(n) = native.gpt_name(reader,e,scratch) else { return stop(w,14); };
+        let begin = w.size;
+        w = native.write_number(out,w,e.slot,10,1);
+        w = native.write_number(out,pad(out,w,begin+7),e.start,10,1);
+        w = native.write_number(out,pad(out,w,begin+25),e.sectors,10,1);
+        w = pad(out,w,begin+43);
+        w = native.write_escaped(out,w,native.slice(native.view(scratch),0,n),false);
+        w = native.write_bytes(out,w,b"\r\n");
+        if w.size >= 3400 && state.row < table.slots {
+            if !write_Browser(work,0,state) { return stop(w,15); }
+            return native.io_serial(native.serial_more(w));
+        }
+    }
+    prompt(work,state,out,w,b"End of map")
+}
+
+fn transfer(native.Buffer work, mut Browser state, native.Buffer out, mut native.Writer w,
+    native.AtaEvent disk, native.View sector) -> native.IoReply {
+    state.reads += 1;
+    if disk.fault != 0 { return fault(work,state,out,w,b"Device error ",disk.fault); }
+    if state.job == MAP || state.job == SELECT {
+        let step = native.gpt_feed(storage(work),disk.lba,sector);
+        if step.fault != 0 { return fault(work,state,out,w,b"GPT error ",step.fault); }
+        if step.done { return partitions(work,state,out,w); }
+        return request(work,state,w,step.lba);
+    }
+    if state.job < SHOW || state.job > STAT { return stop(w,16); }
+    let step = native.fat_stream_feed(storage(work),disk.lba,sector);
+    if step.fault != 0 { return fault(work,state,out,w,b"FAT error ",step.fault); }
+    if step.length != 0 {
+        if step.output != state.received { return stop(w,17); }
+        let data = native.fat_stream_chunk(sector,step);
+        if state.job == SHOW { w = native.write_escaped(out,w,data,true); }
+        if state.job == CHECK { state.crc = native.crc32_append(state.crc,data); }
+        state.received += step.length;
+    }
+    if !step.done { return request(work,state,w,step.lba); }
+    let some(file) = native.fat_stream_file(native.view(storage(work))) else { return stop(w,18); };
+    if file.length != state.received { return stop(w,19); }
+    if state.job == CHECK {
+        w = native.write_bytes(out,w,b"CRC-32 ");
+        w = native.write_number(out,w,state.crc,16,8);
+    }
+    if state.job == STAT {
+        w = native.write_bytes(out,w,b"FAT");
+        w = native.write_number(out,w,file.bits,10,1);
+        w = native.write_bytes(out,w,b"   bytes ");
+        w = native.write_number(out,w,file.size,10,1);
+        w = native.write_bytes(out,w,b"   cluster ");
+        w = native.write_number(out,w,file.cluster,10,1);
+        w = native.write_bytes(out,w,b"   attributes 0x");
+        w = native.write_number(out,w,file.attributes,16,2);
+    }
+    prompt(work,state,out,w,b"")
+}
+
+fn open_file(native.Buffer work, mut Browser state, native.Buffer out, native.Writer w,
+    native.View verb, native.View args) -> native.IoReply {
+    state.received = 0;
+    state.crc = 0;
+    state.job = SHOW;
+    let mut path = args;
+    let mut offset = 0;
+    let mut count = ~0;
+    if native.equal(verb,b"read") {
+        let rest = native.command_args(args);
+        let some(start) = native.parse_number(native.command_word(args),10)
+            else { return prompt(work,state,out,w,b"Expected byte offset"); };
+        let some(length) = native.parse_number(native.command_word(rest),10)
+            else { return prompt(work,state,out,w,b"Expected byte count"); };
+        if start > 0xffffffff || length > 0xffffffff {
+            return prompt(work,state,out,w,b"Range exceeds FAT limits");
+        }
+        offset = start;
+        count = length;
+        path = native.command_args(rest);
+    } else if native.equal(verb,b"crc") {
+        state.job = CHECK;
+    } else if native.equal(verb,b"stat") {
+        state.job = STAT;
+        count = 0;
+    } else if !native.equal(verb,b"cat") { return prompt(work,state,out,w,b"Try help"); }
+    if native.length(path) == 0 { return prompt(work,state,out,w,b"Expected file path"); }
+    let step = native.fat_stream_begin(storage(work),state.first,state.blocks,512,path,offset,count);
+    if step.fault != 0 { return fault(work,state,out,w,b"FAT error ",step.fault); }
+    request(work,state,w,step.lba)
+}
+
+fn execute(native.Buffer work, mut Browser state, native.Buffer out, mut native.Writer w,
+    native.View line, native.IoEvent event) -> native.IoReply {
+    let verb = native.command_word(line);
+    let arg = native.command_args(line);
+    if native.length(verb) == 0 { return prompt(work,state,out,w,b""); }
+    if native.length(arg) != 0 && (native.equal(verb,b"quit") || native.equal(verb,b"help") ||
+        native.equal(verb,b"info") || native.equal(verb,b"map")) {
+        return prompt(work,state,out,w,b"Unexpected argument");
+    }
+    if native.equal(verb,b"help") {
+        w = native.write_bytes(out,w,b"info   map   use SLOT (0 for raw)   quit\r\n");
+        return prompt(work,state,out,w,b"stat FILE   cat FILE   crc FILE   read OFFSET COUNT FILE");
+    }
+    if native.equal(verb,b"quit") { return stop(native.write_bytes(out,w,b"Stopped\r\n"),0); }
+    if native.equal(verb,b"info") { return describe(work,state,out,w); }
+    let some(drive) = event.drive else { return prompt(work,state,out,w,b"No readable disk"); };
+    if state.blocks == 0 || drive.logical != 512 { return prompt(work,state,out,w,b"No readable disk"); }
+    if native.equal(verb,b"map") || native.equal(verb,b"use") {
+        state.job = MAP;
+        state.row = 0;
+        if native.equal(verb,b"use") {
+            let some(slot) = native.parse_number(arg,10)
+                else { return prompt(work,state,out,w,b"Expected a decimal GPT slot"); };
+            if slot == 0 {
+                state.first = 0;
+                state.slot = 0;
+                state.blocks = drive.sectors;
+                return describe(work,state,out,w);
+            }
+            if slot > 4096 { return prompt(work,state,out,w,b"Slot out of range"); }
+            state.target = slot;
+            state.job = SELECT;
+        }
+        let step = native.gpt_begin(storage(work),512,drive.sectors);
+        if step.fault != 0 { return fault(work,state,out,w,b"GPT error ",step.fault); }
+        return request(work,state,w,step.lba);
+    }
+    open_file(work,state,out,w,verb,arg)
+}
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.IoEvent event,
+    native.View sector, native.Buffer out) -> native.IoReply {
+    let mut w = native.writer();
+    if native.capacity(work) < STORE+4096 || size_Browser()+108 > 160 { return stop(w,20); }
+    let editor = native.region(work,160,1048);
+    let some(state) = read_Browser(native.view(work),0) else { return stop(w,21); };
+    if let some(disk) = event.disk {
+        if disk.opened {
+            if !native.line_init(editor) { return stop(w,22); }
+            w = native.write_bytes(out,w,b"\r\nRustV disk browser   /   read only\r\n");
+            if disk.fault != 0 { return fault(work,state,out,w,b"Device error ",disk.fault); }
+            let some(drive) = disk.drive else { return stop(w,23); };
+            let raw = Browser(0,drive.sectors,0,0,0,0,0,0,0);
+            return prompt(work,raw,out,w,b"Type help for commands");
+        }
+        return transfer(work,state,out,w,disk,sector);
+    }
+    let some(input) = event.serial else { return stop(w,24); };
+    if input.more {
+        if state.job == MAP { return partitions(work,state,out,w); }
+        return stop(w,25);
+    }
+    if input.errors != 0 {
+        let _ = native.line_step(editor,0);
+        if input.data == some(13) || input.data == some(10) { native.line_init(editor); }
+        return prompt(work,state,out,w,b"Serial input error");
+    }
+    let some(c) = input.data else { return native.io_serial(native.serial_wait(w)); };
+    let some(line) = native.line_step(editor,c) else { return stop(w,26); };
+    if line.complete {
+        w = native.write_bytes(out,w,b"\r\n");
+        if line.cancelled { return prompt(work,state,out,w,b"Cancelled"); }
+        if line.rejected { return prompt(work,state,out,w,b"Invalid or oversized line"); }
+        return execute(work,state,out,w,native.line_text(native.view(editor)),event);
+    }
+    if !line.rejected && c != 10 { w = native.line_redraw(out,w,b"disk> ",native.view(editor)); }
+    native.io_serial(native.serial_wait(w))
+}

@@ -216,6 +216,36 @@ disk image
 
 ### `uefi.with_ata`
 
-Select a polling adapter for read-only access to the primary ATA master. This is idempotent and compatible with ACPI, PCI and paging. The serial and disk callbacks share code space and have different signatures. `uefi.application` rejects a program with both selected.
+Select a polling adapter for read-only access to the primary ATA master. This is idempotent and compatible with ACPI, PCI and paging. The standalone adapters share code space and have different signatures. `uefi.application` rejects a program with both selected. Use [uefi.link_io](#link-a-combined-console-and-disk-entry) for the combined callback.
 
 The x86-64 System V entry takes the ordinary three spans, a task word, a read-only pair of sectors and a report word. The four extra stack arguments are the task, pair address, pair length (1,024) and report. Use [native.ata_event](native.md#handle-an-ata-transfer) to interpret them and return the 64-bit result of `native.ata_control`. The linker cannot verify a machine-level signature. The adapter reserves 1,056 stack bytes for the sectors and arguments.
+
+## Link a combined console and disk entry
+
+Use [rustv-os --serial --ata](../kernels.md#browse-a-disk-over-serial) for a checked source entry. Lower-level callers can link an object already compiled for the combined callback. This example inspects an image with a minimal stop callback. The extra loader page moves the start of the object code from `0x2000` to `0x3000`.
+
+```rustv playground
+use std elf;
+use std pe;
+use std uefi;
+
+fn main() -> result<unit> {
+    let code = elf.Part(".text",6,16,hex"b800000200c3",0);
+    let start = elf.Symbol("stop",1,2,0,1,0,6);
+    let file = elf.relocatable64(62,true,[code],[start],list<elf.Relocation>())?;
+    let program = uefi.link_io(file,"stop","","")?;
+    let image = pe.parse(uefi.application(program,uefi.defaults(),b"")?)?;
+    if is_some(pe.offset(image,uefi.summary(program).entry,6)) { print("device image"); }
+    ok(())
+}
+```
+
+```text
+device image
+```
+
+### `uefi.link_io`
+
+Link the object or archive with the named device entry, ACPI collector and page setup callback. Use an empty string for either optional setup function to omit it. All selected entry addresses must be distinct. You may add `uefi.with_pci`. The image builder rejects attempts to override this convention with `uefi.with_ata` or `uefi.with_serial`.
+
+The machine entry receives the three normal spans followed by the task, sector pair address and length, report, packet address and length. The sector pair is read-only and contains two 512-byte sectors. The packet is cleared before each call. Use the first 4,096 bytes for serial output and the last eight for the command slot. See [the device helpers](native.md#handle-serial-input-and-disk-reads-together) to decode events and produce a control word. These six extra stack arguments, both buffers and padding use 5,200 bytes of the configured stack. The linker cannot validate a machine-level signature.

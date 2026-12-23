@@ -24,7 +24,9 @@ export fn test_kernel_serial_writer(int n, native.View data, native.Buffer out,
         }
         value = value*base+digit;
     }
-    if value != n { return violation(report,b"number round trip"); }
+    if value != n || native.parse_number(native.slice(ready,6,end-6),base) != some(n) {
+        return violation(report,b"number round trip");
+    }
     let small = native.region(work,0,end-7);
     let bad = native.write_number(small,native.writer(),n,base,width);
     if !bad.failed || bad.size != 0 || !native.write_byte(work,bad,0).failed ||
@@ -178,4 +180,75 @@ export fn test_kernel_serial_streams(int n, native.View data, native.Buffer out,
     }
     if !guard(out,24+limit) { return violation(report,b"line overflow"); }
     return 0;
+}
+
+export fn test_kernel_serial_commands(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let line = b"  read\t  16   4   Two  words.txt ";
+    let params = native.command_args(line);
+    let rest = native.command_args(params);
+    if !native.equal(native.command_word(line),b"read") ||
+        !native.equal(native.command_args(rest),b"Two  words.txt ") ||
+        native.parse_number(native.command_word(params),10) != some(16) ||
+        native.parse_number(native.command_word(rest),10) != some(4) ||
+        native.length(native.command_args(b"   ")) != 0 || native.length(native.command_word(b"")) != 0 ||
+        native.length(native.command_args(b"a\t ")) != 0 || !native.equal(native.command_word(b"\tx"),b"x") {
+        return violation(report,b"command boundaries");
+    }
+    if native.parse_number(b"0018446744073709551615",10) != some(~0) ||
+        native.parse_number(b"FfFfFFFFffffFfff",16) != some(~0) ||
+        native.parse_number(b"18446744073709551616",10) != none() ||
+        native.parse_number(b"10000000000000000",16) != none() ||
+        native.parse_number(b"z",36) != some(35) || native.parse_number(b"z",35) != none() ||
+        native.parse_number(b"",10) != none() || native.parse_number(b"123 ",10) != none() ||
+        native.parse_number(b"+1",10) != none() || native.parse_number(b"-1",10) != none() ||
+        native.parse_number(b"0",1) != none() || native.parse_number(b"0",37) != none() {
+        return violation(report,b"numeric limits");
+    }
+    let s = native.region(work,32,256);
+    let label = native.view(s);
+    if !native.line_init(s) || !line_keys(s,hex"61c3a9621b5b44") {
+        return violation(report,b"redraw setup");
+    }
+    let prompt = b"$ ";
+    let expected = hex"0d1b5b324b242061c3a9620d242061c3a9";
+    let short = native.region(out,0,native.length(expected)-1);
+    if !native.line_redraw(short,native.writer(),prompt,label).failed || !guard(out,0) {
+        return violation(report,b"redraw partial write");
+    }
+    let rendered = native.line_redraw(out,native.writer(),prompt,label);
+    if !native.equal(native.written(native.view(out),rendered),expected) ||
+        !line_keys(s,b"\r") || !native.line_redraw(out,rendered,prompt,label).failed ||
+        !guard(out,rendered.size) { return violation(report,b"redraw cursor"); }
+    0
+}
+
+export fn test_kernel_serial_escape(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let lines = n%2 == 0;
+    let mut expected = native.writer();
+    let digits = b"0123456789abcdef";
+    for i in 0..native.length(data) {
+        let c = native.u8(data,i);
+        if c >= 32 && c < 127 { expected = native.write_byte(work,expected,c); }
+        else if lines && c == 10 { expected = native.write_bytes(work,expected,b"\r\n"); }
+        else {
+            expected = native.write_bytes(work,expected,b"\\x");
+            expected = native.write_byte(work,expected,native.u8(digits,c/16));
+            expected = native.write_byte(work,expected,native.u8(digits,c%16));
+        }
+    }
+    if expected.size != 0 {
+        let short = native.region(out,0,expected.size-1);
+        let rejected = native.write_escaped(short,native.writer(),data,lines);
+        if !rejected.failed || rejected.size != 0 || !guard(out,0) {
+            return violation(report,b"partial escaped output");
+        }
+    }
+    let w = native.write_escaped(out,native.writer(),data,lines);
+    if w.failed || !guard(out,w.size) ||
+        !native.equal(native.written(native.view(out),w),native.written(native.view(work),expected)) {
+        return violation(report,b"escaped bytes");
+    }
+    0
 }
