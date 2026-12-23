@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// kqueue reports changes to an open directory without naming its new
+// children. Compare native entries after waking. The same comparison
+// supports platforms where the OS has no event source.
+use host;
+
+eq struct Stamp(int volume, int node, int links, int size, int modified, int fraction,
+                int status, int status_fraction, int mode, bool directory);
+struct Edit(text kind, list<path> paths);
+
+fn snapshot(map<path, bool> roots, bool initial) -> result<map<path, Stamp>> {
+    let mut state = map<path, Stamp>();
+    for root, tree in roots {
+        let mut pending = [root];
+        let mut first = true;
+        let mut visited = map<(int, int), bool>();
+        while let some(name) = list_pop(pending) {
+            let selected = first;
+            first = false;
+            let entry: option<Stamp> = host.observe(name, selected)?;
+            let some(info) = entry else {
+                if selected && initial { return err("watch root does not exist"); }
+                continue;
+            };
+            put(state, name, info);
+            if info.directory && (selected || tree) {
+                if info.node != 0 {
+                    let id = (info.volume, info.node);
+                    if map_contains(visited, id) { continue; }
+                    put(visited, id, true);
+                }
+                for child in host.children(name)? { push(pending, child); }
+            }
+        }
+    }
+    ok(state)
+}
+
+fn _unique(Stamp file) -> bool {
+    file.node != 0 && (file.directory || file.links == 1)
+}
+
+fn difference(map<path, Stamp> before, map<path, Stamp> after,
+              option<path> hint) -> list<Edit> {
+    let mut changes = list<Edit>();
+    let mut removed = map<path, Stamp>();
+    let mut moved = map<(int, int, bool), path>();
+    for name, info in before {
+        if let some(now) = map_get(after, name) {
+            if info != now { push(changes, Edit("modify", [name])); }
+        } else {
+            put(removed, name, info);
+            if _unique(info) { put(moved, (info.volume, info.node, info.directory), name); }
+        }
+        // A removal still requires one event if it becomes a rename.
+        if map_len(removed) + list_len(changes) > 256 { return [Edit("rescan", [])]; }
+    }
+    for name, info in after {
+        if map_contains(before, name) { continue; }
+        if _unique(info) {
+            if let some(old) = map_take(moved, (info.volume, info.node, info.directory)) {
+                map_take(removed, old);
+                push(changes, Edit("rename", [old, name]));
+                continue;
+            }
+        }
+        push(changes, Edit("create", [name]));
+        if map_len(removed) + list_len(changes) > 256 { return [Edit("rescan", [])]; }
+    }
+    for name, info in removed { push(changes, Edit("remove", [name])); }
+    // A short-lived child may be gone before the next scan.
+    if list_len(changes) == 0 {
+        if let some(parent) = hint { push(changes, Edit("modify", [parent])); }
+    }
+    changes
+}

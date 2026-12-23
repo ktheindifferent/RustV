@@ -47,6 +47,7 @@ COMPANIONS = {
     "stdlib.palette": ("color", "color_spaces", "color_distance", "color_palette"),
     "stdlib.platform": ("archive", "glob_walk"),
     "stdlib.playback": ("audio", "wav"),
+    "stdlib.watch_snapshot": ("watch_snapshot",),
     "stdlib.watch_windows": ("watch_windows",),
     "stdlib.windows_arguments": ("windows_arguments",),
     "stdlib.xml_input": ("xml",),
@@ -54,7 +55,11 @@ COMPANIONS = {
 }
 # Qualified host imports can bind to a local RustV module. Include the
 # fixture in the build but never count its lines toward source coverage.
-HOST_MODULES = {"file_identity": "identity_host.rv", "inotify": "inotify_host.rv"}
+HOST_MODULES = {
+    "file_identity": "identity_host.rv",
+    "inotify": "inotify_host.rv",
+    "watch_snapshot": "watch_snapshot_host.rv",
+}
 # Some helpers share a file with host declarations, which require an
 # embedded module. Copy complete declarations unchanged, retaining line
 # numbers. The suites provide in-memory file and directory operations.

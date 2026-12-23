@@ -56,6 +56,8 @@ with tempfile.TemporaryDirectory() as td:
     temp_lock.write_text(temp_lock.read_text().replace('name = "adler2"', 'name = "../adler2"'))
     with rejected("invalid archive record"):
         vendor_sdk.graphics_pins(temp_lock)
+    # Every platform uses the RustV watcher, including the fallback.
+    assert "notify" not in {p["name"] for p in vendor_sdk.packages(ROOT / "stdlib")}
     archives = set(vendor_sdk.registry())
     # A clean core checkout has no staged LanternEngine for Cargo metadata.
     # Its web lock can still be checked against the mirror independently.
@@ -79,10 +81,11 @@ with tempfile.TemporaryDirectory() as td:
             if package["source"]:
                 assert Path(package["manifest_path"]).parent == (
                     build / "registry" / f"{package['name']}-{package['version']}")
-    # The mirror covers all targets, including the fallback watcher.
+    # The mirror covers all targets, including BSD.
     # Every binding in crates.txt must also resolve on each native target.
     for target in ("x86_64-unknown-linux-gnu", "aarch64-linux-android",
-                   "aarch64-apple-darwin", "x86_64-pc-windows-msvc"):
+                   "aarch64-apple-darwin", "x86_64-pc-windows-msvc",
+                   "x86_64-unknown-freebsd"):
         graph = metadata(ROOT / "stdlib", "--filter-platform", target)
         sources = {Path(p["manifest_path"]).parent for p in graph["packages"] if p["source"]}
         missing = sorted(name for name, path in bindings.items() if path not in sources)

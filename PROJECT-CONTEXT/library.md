@@ -972,8 +972,20 @@ rescan events even outside the filter. `watch_apple.rs` schedules the
 stream on a serial dispatch queue. FSEvents retains the shared context
 for its callbacks. Mark delivery inactive before stopping, invalidating
 and releasing the stream. Use `python3 tools/contracts.py stdlib.fsevents`
-on any host and `python3 tests/file_streams.py` on macOS. Other platforms
-still use `watch_notify.rs`.
+on any host and `python3 tests/file_streams.py` on macOS.
+
+Other platforms use `core/watch_snapshot.rv`. Walk each selected root
+and compare native metadata, never file contents. Match renames by device
+and inode for directories and single-link files. Stop after 256 edits
+and request a rescan. A scan error retires the worker. Calling
+`fs.watch_paths` again takes a new snapshot. On FreeBSD, NetBSD, OpenBSD
+and DragonFly, `watch_bsd.rs` uses kqueue to wake the comparison and
+rescans at least every two seconds. Use the 200 ms polling fallback
+for trees over 512 entries, special files and descriptor limits.
+`watch_poll.rs` owns the worker and metadata calls. Run
+`python3 tools/contracts.py stdlib.watch_snapshot --stage 2` for
+synthetic changes and `make check-standard` for live edits, including
+the polling path on systems with a native watcher.
 
 ## Tasks
 

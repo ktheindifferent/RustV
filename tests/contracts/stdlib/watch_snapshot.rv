@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn one_root(text name, bool tree) -> map<path, bool> {
+    let mut roots = map<path, bool>();
+    put(roots, path(name), tree);
+    roots
+}
+
+fn test_snapshot_registration() -> result<unit> {
+    test.expect(is_err(snapshot(one_root("denied", true), true)), "stat error");
+    test.expect(is_err(snapshot(one_root("blocked", false), false)), "directory error");
+    test.expect(is_err(snapshot(one_root("missing", true), true)), "first scan");
+    test.equal(map_len(snapshot(one_root("missing", true), false)?), 0);
+    test.equal(map_len(snapshot(one_root("unknown", true), true)?), 1);
+    test.equal(map_len(snapshot(one_root("leaf", true), true)?), 1);
+    let mut top = one_root("root", false);
+    let first = snapshot(top, true)?;
+    test.equal(map_len(first), 3);
+    test.expect(!map_contains(first, path("leaf")), "shallow listing");
+    put(top, path("sub"), false);
+    let both = snapshot(top, true)?;
+    let tree = snapshot(one_root("root", true), true)?;
+    test.equal(map_len(tree), 4);
+    test.equal(list_len(difference(both, tree, none())), 0);
+    let transient = difference(tree, tree, some(path("root")));
+    test.equal(list_len(transient), 1);
+    test.equal(transient[0].kind, "modify");
+    test.equal(transient[0].paths, [path("root")]);
+    ok(())
+}
+
+fn stamp(int volume, int node, int links, int size, bool folder) -> Stamp {
+    Stamp(volume, node, links, size, 1, 2, 3, 4, 5, folder)
+}
+
+fn test_snapshot_moves_and_writes() -> result<unit> {
+    trials(|n| {
+        let mut before = map<path, Stamp>();
+        let mut after = map<path, Stamp>();
+        let a = path("old");
+        let b = path("new");
+        let folder = draw(n, 1) % 2 == 1;
+        let links = 1 + draw(n, 2) % 3;
+        let volume = draw(n, 3) % 2;
+        let latest = draw(n, 4) % 2;
+        put(before, a, stamp(volume, n, links, 10, folder));
+        put(after, b, stamp(latest, n, links, 20, folder));
+        let edits = difference(before, after, some(a));
+        if volume == latest && n != 0 && (folder || links == 1) {
+            test.equal(list_len(edits), 1);
+            test.equal(edits[0].kind, "rename");
+            test.equal(edits[0].paths, [a, b]);
+        } else {
+            test.equal(list_len(edits), 2);
+            test.equal(edits[0].kind, "create");
+            test.equal(edits[0].paths, [b]);
+            test.equal(edits[1].kind, "remove");
+            test.equal(edits[1].paths, [a]);
+        }
+        put(after, a, stamp(volume, n, links, 11, folder));
+        let write = difference(before, after, none());
+        test.equal(list_len(write), 2);
+        test.equal(write[0].kind, "modify");
+        test.equal(write[0].paths, [a]);
+        test.equal(write[1].kind, "create");
+        ok(())
+    })
+}
+
+fn test_snapshot_bounded_batches() -> result<unit> {
+    let empty = map<path, Stamp>();
+    let mut full = map<path, Stamp>();
+    for i in 0..256 { put(full, path(f"entry{i}"), stamp(1, i, 1, 0, false)); }
+    test.equal(list_len(difference(empty, full, none())), 256);
+    test.equal(list_len(difference(full, empty, none())), 256);
+    put(full, path("extra"), stamp(1, 256, 1, 0, false));
+    for edits in [difference(full, empty, none()), difference(empty, full, none())] {
+        test.equal(list_len(edits), 1);
+        test.equal(edits[0].kind, "rescan");
+        test.equal(edits[0].paths, list<path>());
+    }
+    ok(())
+}
+
+fn test_snapshot_selected_depth() -> result<unit> {
+    trials(|n| {
+        let root = n & 1 == 1;
+        let tree = n & 2 == 2;
+        let nested = n & 4 == 4;
+        let single = n & 8 == 8;
+        let mut roots = map<path, bool>();
+        if root { put(roots, path("root"), tree); }
+        if nested { put(roots, path("sub"), false); }
+        if single { put(roots, path("leaf"), true); }
+        let seen = snapshot(roots, n & 16 == 16)?;
+        test.equal(map_contains(seen, path("root")), root);
+        test.equal(map_contains(seen, path("alias")), root);
+        test.equal(map_contains(seen, path("sub")), root || nested);
+        test.equal(map_contains(seen, path("leaf")), (root && tree) || nested || single);
+        test.equal(map_contains(seen, path("missing")), false);
+        ok(())
+    })
+}

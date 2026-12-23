@@ -259,7 +259,7 @@ For `--require-all`, at least one such test must run property inputs.
 Count `RustV trial` markers in each case and clear the active replay on
 `RustV trials done` so later assertions do not inherit a stale input.
 The `examples_only` list compares entire test cases, including setup.
-Use `python3 tools/contracts.py stdlib.fs stdlib.inotify stdlib.watch_windows stdlib.fsevents --measure-stdlib`
+Use `python3 tools/contracts.py stdlib.fs stdlib.inotify stdlib.watch_windows stdlib.fsevents stdlib.watch_snapshot --measure-stdlib`
 to check watcher roots and notification fixtures. The `stdlib.palette` fixture uses individual
 deterministic proposals because the complete optimizer draws host entropy
 and runs 300,000 rounds. Keep the SDK test of the full optimizer as well.

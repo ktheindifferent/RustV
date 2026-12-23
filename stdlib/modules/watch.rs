@@ -15,8 +15,21 @@ mod backend;
     target_os = "linux",
     target_os = "android"
 )))]
-#[path = "watch_notify.rs"]
+#[path = "watch_poll.rs"]
 mod backend;
+
+// Exercise the portable backend on hosts that normally use a native stream.
+#[cfg(all(
+    test,
+    any(
+        windows,
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android"
+    )
+))]
+#[path = "watch_poll.rs"]
+mod poll_test;
 
 use std::{
     path::PathBuf,

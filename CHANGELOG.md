@@ -153,7 +153,7 @@
 
 - All 46 functions in [`std ids`](docs/api/ids.md) and [`std uuid`](docs/api/uuid.md) now have RustV definitions. These include ULID sequences, BSON ObjectIds, NanoID, both CUID generations and UUIDs. Rust hosts importing `ulid`, `bson`, `hex`, `cuid`, `nanoid` or `uuid` should declare them in their own Cargo manifests, including hosts using the portable data profile. Use the public byte conversions to exchange ULIDs, ObjectIds and UUIDs with other libraries.
 
-- RustV now schedules `stats.describe` batches in selection order and defines the fallback for `task.cpu_count`. The host reports process parallelism through the system runtime. The standard library no longer imports `crossbeam-channel` directly and no longer bundles the `num_cpus` and `threadpool` crates. Native Rust hosts using those two crates can declare them in their Cargo manifests.
+- RustV now schedules `stats.describe` batches in selection order and defines the fallback for `task.cpu_count`. The host reports process parallelism through the system runtime. The SDK no longer bundles `num_cpus`, `threadpool`, `crossbeam-channel`, `notify` or `filetime`. Native Rust hosts using these crates can declare them in their own Cargo manifests.
 
 - Native project packs can include the development dependencies for
   one binary or library unit-test target. Prepare once, compile the
@@ -190,9 +190,7 @@
 
 - On Windows the compiler now retries temporary file cleanup for up to two seconds when an executable or library is still in use. Unresolved cleanup errors name the directory in a warning. Published applications and build outputs stay in place.
 
-- [`fs.watch_paths`](docs/api/fs.md#fswatch_paths) now keeps nested shallow watches in either order. Previously, listing a parent first could hide edits inside its child directory. RustV now processes inotify events on Linux and Android, FSEvents on macOS and directory notifications on Windows, including names with unpaired UTF-16 surrogates. A failed replacement on these platforms keeps the previous watches active. Linux and Android skip symbolic links below each selected root. Installed SDK checks exercise both orders, streamed JSON and Unicode interpolation.
-
-- Native SDK builds no longer require `crossbeam-channel` and `filetime` artifacts on platforms using RustV file notifications. The offline mirror retains the sources for other platforms. Rust hosts that imported either transitive dependency should declare it in their Cargo manifest.
+- [`fs.watch_paths`](docs/api/fs.md#fswatch_paths) now keeps nested shallow watches in either order. Previously, listing a parent first could hide edits inside its child directory. RustV now processes inotify events on Linux and Android, FSEvents on macOS and directory notifications on Windows, including names with unpaired UTF-16 surrogates. On BSD, kqueue can wake a RustV comparison of file metadata. Other targets poll for changes. A failed replacement keeps the previous watches active. Linux and Android skip symbolic links below each selected root. Installed SDK checks exercise both orders, streamed JSON and Unicode interpolation.
 
 - The [language guide](docs/language.md#import-a-module-from-a-dependency) now includes both libraries, the manifest and expected output for same-named modules. The guide tests include the private-field helper and the two-package project.
 
