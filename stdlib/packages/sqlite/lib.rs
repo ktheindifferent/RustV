@@ -10,8 +10,9 @@ use rusqlite::{
     types::{Value as SqlValue, ValueRef},
     Batch, Connection, OpenFlags,
 };
+use rustv_modules::json::Value;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
-use serde_json::{Map, Number, Value};
+use serde_json::{Map, Number, Value as Json};
 use std::{error::Error, fs, path::PathBuf, time::Duration};
 
 type ReadResult<T> = Result<T, Box<dyn Error>>;
@@ -24,28 +25,37 @@ pub struct Snapshot {
 }
 
 fn parameter(value: Value) -> ReadResult<SqlValue> {
-    Ok(match value {
-        Value::Null => SqlValue::Null,
-        Value::Bool(flag) => SqlValue::Integer(i64::from(flag)),
-        Value::String(text) => SqlValue::Text(text),
-        Value::Number(number) if number.is_f64() => {
-            SqlValue::Real(number.as_f64().ok_or("invalid real parameter")?)
-        }
-        Value::Number(number) => {
-            SqlValue::Integer(number.as_i64().ok_or("integer outside SQLite range")?)
-        }
-        _ => return Err("expected a scalar SQL parameter".into()),
-    })
+    if value.is_null() {
+        return Ok(SqlValue::Null);
+    }
+    if let Some(flag) = value.as_bool() {
+        return Ok(SqlValue::Integer(i64::from(flag)));
+    }
+    if let Some(text) = value.as_str() {
+        return Ok(SqlValue::Text(text.to_owned()));
+    }
+    if value.is_f64() {
+        return Ok(SqlValue::Real(
+            value.as_f64().ok_or("invalid real parameter")?,
+        ));
+    }
+    if let Some(n) = value.as_i64() {
+        return Ok(SqlValue::Integer(n));
+    }
+    if value.as_u64().is_some() {
+        return Err("integer outside SQLite range".into());
+    }
+    Err("expected a scalar SQL parameter".into())
 }
 
-fn cell(value: ValueRef<'_>) -> ReadResult<Value> {
+fn cell(value: ValueRef<'_>) -> ReadResult<Json> {
     Ok(match value {
-        ValueRef::Null => Value::Null,
-        ValueRef::Integer(number) => Value::from(number),
+        ValueRef::Null => Json::Null,
+        ValueRef::Integer(number) => Json::from(number),
         ValueRef::Real(number) => {
-            Value::Number(Number::from_f64(number).ok_or("non-finite SQLite real")?)
+            Json::Number(Number::from_f64(number).ok_or("non-finite SQLite real")?)
         }
-        ValueRef::Text(bytes) => Value::String(std::str::from_utf8(bytes)?.to_owned()),
+        ValueRef::Text(bytes) => Json::String(std::str::from_utf8(bytes)?.to_owned()),
         ValueRef::Blob(_) => return Err("use hex() to select a binary column as text".into()),
     })
 }
@@ -133,12 +143,12 @@ fn read(
             }
             object.insert(key.clone(), cell(raw)?);
         }
-        let value = Value::Object(object);
+        let value = Json::Object(object);
         let size = serde_json::to_vec(&value)?.len() as u64 + u64::from(!rows.is_empty());
         remaining = remaining
             .checked_sub(size)
             .ok_or("SQLite result exceeds byte limit")?;
-        rows.push(value);
+        rows.push(value.into());
     }
     drop(cursor);
     drop(statement);

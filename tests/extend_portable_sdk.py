@@ -144,6 +144,10 @@ def exercise(source, work, bindings, sdk_root=None):
     # rustv_std must come from the kit root. Hashed copies in the
     # dependency directory cannot substitute for its public runtime.
     (deps / f"lib{dependency}-one.rlib").touch()
+    if binding == "sqlite_store":
+        (deps / "librustv_modules-stale.rlib").touch()
+        run(binding, reject, "exactly one precompiled rustv_modules", sdk=damaged)
+        (damaged / "librustv_modules.rlib").touch()
     if binding in ("pressure_metrics", "directory_reader", "sqlite_store"):
         run(binding, reject, "exactly one precompiled rustv_std", sdk=damaged)
     (deps / f"lib{dependency}-two.rlib").touch()

@@ -347,13 +347,14 @@ nested records, argument ordering and recursive shadowing. `tests/synchronous.py
 
 ## Borrowed JSON reads
 
-An SDK JSON value owns its tree. `read_json` in
+The SDK exposes `core/json_value.rv` through `stdlib/modules/json_model.rs`.
+Cloning a JSON value shares the list and map allocations. `read_json` in
 `compiler/reads.rv` inspects a binding, field or simple list entry directly.
 For `json.get` and `json.pointer`, borrow only a literal key or a second
 simple field path and clone the selected value. A computed key can
 change the input, so preserve the normal call in that case. Keep numeric,
 text, boolean and null operations aligned with the conversions in
-`stdlib/modules/lib.rs`. Qualifying methods through the SDK value type
+`core/json_value.rv`. Qualifying methods through the SDK value type
 preserves argument type checks. Other calls and registered callbacks
 continue to use the original async functions.
 
@@ -561,6 +562,12 @@ bundled engine and scalar formats, checks both file header values under
 the writer lock and returns a receipt only after commit. The application
 supplies trusted SQL and a private directory. Keep untrusted input in
 parameters. See the [guide](../docs/api/sqlite_store.md) for the limits.
+
+Both packages use `rustv_modules::json::Value`. Use its scalar accessors
+and `From` conversions so these packages also build against older SDKs
+that exposed the Serde type. The snapshot adapter measures compact row
+bytes before converting to an SDK value. Store receipts use integer
+conversion directly.
 
 Build a portable kit with `--package sqlite --package sqlite_store`.
 Run `python3 tests/sqlite_store.py build/rustv0 build/rustv1` and

@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The open containers share two stacks of completed children and keys.
+// Each frame stores only the boundaries of its own unfinished rows.
+struct _Level(int close, int first, int names);
+
+fn _container(_Level level, list<Value> children, list<text> names) -> Value {
+    if level.close == 93 { return Value(_Node::Array(children[level.first..])); }
+    let mut fields = map<text, Value>();
+    for i in level.first..list_len(children) {
+        let name = names[level.names + (i - level.first)];
+        put(fields, name, children[i]);
+    }
+    Value(_Node::Object(fields))
+}
+
+fn _leaf(_Source src, int at) -> result<(int, Value)> {
+    let ch = byte_at(src.data, at);
+    if ch == 34 {
+        let (end, value) = _quoted(src, at, true)?;
+        return ok((end, Value(_Node::String(value))));
+    }
+    if ch == 45 || _digit(ch) {
+        let end = _number_end(src, at, true)?;
+        return ok((end, _json_number(src, at, end)?));
+    }
+    let end = _atom(src, at)?;
+    if ch == 110 { return ok((end, Value(_Node::Null))); }
+    ok((end, Value(_Node::Flag(ch == 116))))
+}
+
+fn _parse_json(_Source src) -> result<Value> {
+    let mut levels = list<_Level>();
+    let mut children = list<Value>();
+    let mut names = list<text>();
+    let mut at = _skip(src.data, src.origin);
+    loop {
+        let ch = byte_at(src.data, at);
+        if ch == 91 || ch == 123 {
+            // The typed reader rejects the 128th nested container.
+            if list_len(levels) == 127 {
+                return err(_unexpected(src, at, "recursion limit exceeded"));
+            }
+            let level = _Level(ch + 2, list_len(children), list_len(names));
+            at = _skip(src.data, at + 1);
+            if at == src.end {
+                return err(_short(src, if ch == 91 { "a list" } else { "an object" }));
+            }
+            if byte_at(src.data, at) == level.close {
+                push(children, _container(level, children, names));
+                at += 1;
+            } else {
+                push(levels, level);
+                if ch == 123 {
+                    let (start, name) = _key(src, at, true)?;
+                    push(names, name);
+                    at = start;
+                }
+                continue;
+            }
+        } else {
+            let (end, child) = _leaf(src, at)?;
+            push(children, child);
+            at = end;
+        }
+        loop {
+            let some(level) = list_pop(levels) else {
+                if at != src.end { _complete(src, at)?; }
+                return ok(children[0]);
+            };
+            at = _advance(src, at, level.close)?;
+            if byte_at(src.data, at) == level.close {
+                let item = _container(level, children, names);
+                list_truncate(children, level.first);
+                list_truncate(names, level.names);
+                push(children, item);
+                at += 1;
+            } else {
+                push(levels, level);
+                if level.close == 125 {
+                    let (start, name) = _key(src, at, true)?;
+                    push(names, name);
+                    at = start;
+                }
+                break;
+            }
+        }
+    }
+}
+
+fn parse(text text) -> result<Value> { _parse_json(_source(text)) }
+
+fn parse_bytes(bytes bytes) -> result<Value> {
+    _parse_json(_Source(bytes, 0, length(bytes), false))
+}
+
+// A complete span borrows the stream's bytes. Its line and column
+// numbers start at the first byte of the record, like a typed read.
+fn next(Stream stream) -> result<option<(Value, Stream)>> {
+    let some((start, end, rest)) = _read_span(stream)? else { return ok(none()); };
+    match _parse_json(_Source(stream.data, start, end, false)) {
+        ok(value) { ok(some((value, rest))) }
+        err(issue) { err(_record_error(stream, start, "$: " + issue)) }
+    }
+}

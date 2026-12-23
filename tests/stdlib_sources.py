@@ -40,7 +40,11 @@ def main():
             "json.feed", "json.finish", "json.offset", "json.buffered"} <= set(functions["json"]["rustv"])
     assert {"json.encode", "json.encode_lines", "json.encode_record", "json.encode_record_pretty",
             "json.encode_pretty"} <= set(functions["json"]["rustv"])
-    assert not any(item["name"] == "json.Stream" for item in api)
+    assert {"json.parse", "json.parse_bytes", "json.next", "json.array", "json.at",
+            "json.int", "json.real", "json.text", "json.bool", "json.is_null", "json.is_i64",
+            "json.get", "json.with_field", "json.pointer", "json.remove_at", "json.replace_at",
+            "json.redact_keys"} <= set(functions["json"]["rustv"])
+    assert not any(item["name"] in {"json.Stream", "json.Value"} for item in api)
     assert not functions["storage"]["other"]
     assert len(functions["storage"]["rustv"]) == 8
     assert not any(item["name"] == "storage.Save" for item in api)

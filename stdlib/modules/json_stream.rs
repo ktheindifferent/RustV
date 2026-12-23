@@ -40,7 +40,7 @@ pub async fn rv_raw_field(text: String, key: String) -> Result<String, String> {
 }
 
 pub async fn rv_next(stream: Stream) -> Result<Option<(Value, Stream)>, String> {
-    rv_next_record(stream).await
+    syntax::rv_next(stream)
 }
 
 pub async fn rv_next_record<T: serde::de::DeserializeOwned>(

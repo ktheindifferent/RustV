@@ -29,7 +29,7 @@ enum Object {
     Document(settings::Document),
     Query(settings::Query),
     Pattern(regex::rv_Pattern),
-    Json(Arc<Value>),
+    Json(Arc<crate::json::Value>),
     Code(qr::Code),
     Picture(Image),
     Identifier(uuid::Value),
@@ -829,7 +829,7 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
             for item in items {
                 let value = handle!(item, Json);
                 remaining = remaining
-                    .checked_sub(value.to_string().len())
+                    .checked_sub(crate::json::rv_encode((*value).clone()).await.len())
                     .ok_or("TOML patch values exceed the playground limit")?;
                 values.push((*value).clone());
             }
@@ -884,7 +884,7 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
         "json.encode_pretty" => Ok(json!(
             crate::json::rv_encode_pretty((*handle!(a, Json)).clone()).await?
         )),
-        "toml.parse" => save(Object::Json(Arc::new(settings::rv_parse(text(a)?).await?))),
+        "toml.parse" => checked_json(settings::rv_parse(text(a)?).await?),
         "regex.escape" => Ok(json!(crate::regex_text::rv_escape(text(a)?).await)),
         "url.segment" => Ok(json!(crate::ip::rv_segment(text(a)?).await)),
         "url.decode_segment" => Ok(json!(crate::ip::rv_decode_segment(text(a)?).await?)),
@@ -1171,14 +1171,52 @@ async fn pictures(op: &str, v: &Value) -> Reply {
     }
 }
 
-fn json_item(item: Option<&Value>) -> Reply {
+// A field edit can refer to the same persistent subtree more than once.
+// Charge each occurrence before a later conversion expands shared values.
+fn checked_json(value: crate::json::Value) -> Reply {
+    use crate::json_scan::rustv::rv__Node as Node;
+    let mut stack = vec![(&value, 0)];
+    let mut items = MAX_ITEMS;
+    let mut bytes = MAX_TEXT;
+    let size = "JSON exceeds the playground text limit";
+    let count = "too many JSON elements for the playground";
+    while let Some((item, depth)) = stack.pop() {
+        match &item.p_node {
+            Node::v_String(s) => bytes = bytes.checked_sub(s.len()).ok_or(size)?,
+            Node::v_Array(array) => {
+                if depth >= 127 {
+                    return Err("JSON nesting limit exceeded".into());
+                }
+                let entries = array.as_slice();
+                items = items.checked_sub(entries.len()).ok_or(count)?;
+                stack.extend(entries.iter().map(|v| (v, depth + 1)));
+            }
+            Node::v_Object(map) => {
+                if depth >= 127 {
+                    return Err("JSON nesting limit exceeded".into());
+                }
+                let fields = map.as_map();
+                items = items.checked_sub(fields.len()).ok_or(count)?;
+                for (key, v) in fields {
+                    bytes = bytes.checked_sub(key.len()).ok_or(size)?;
+                    stack.push((v, depth + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+    json_item(Some(value))
+}
+
+fn json_item(item: Option<crate::json::Value>) -> Reply {
     match item {
-        Some(value) => save(Object::Json(Arc::new(value.clone()))),
+        Some(value) => save(Object::Json(Arc::new(value))),
         None => Ok(Value::Null),
     }
 }
 
 fn data(op: &str, v: &Value) -> Reply {
+    use crate::json_scan::rustv as model;
     let a = &v[1];
     let b = &v[2];
     let c = &v[3];
@@ -1198,7 +1236,7 @@ fn data(op: &str, v: &Value) -> Reply {
             .map_err(|e| e.to_string()),
         "json.from_value" => {
             use serde::Deserialize;
-            json_input::Input::deserialize(&*value!())
+            json_input::Input::deserialize(Value::from((*value!()).clone()))
                 .map(|input| input.0)
                 .map_err(|e| e.to_string())
         }
@@ -1216,43 +1254,25 @@ fn data(op: &str, v: &Value) -> Reply {
             }
             Ok(json!(elements.as_slice()))
         }
-        "json.parse" => save(Object::Json(Arc::new(
-            serde_json::from_str(string(a)?).map_err(|e| e.to_string())?,
-        ))),
-        "json.parse_bytes" => save(Object::Json(Arc::new(
-            serde_json::from_slice(&bytes(a)?).map_err(|e| e.to_string())?,
-        ))),
-        "json.get" => json_item(value!().get(string(b)?)),
-        "json.at" => {
-            let input = value!();
-            json_item(usize::try_from(number(b)?).ok().and_then(|i| input.get(i)))
-        }
-        "json.pointer" => json_item(value!().pointer(string(b)?)),
+        "json.parse" => checked_json(model::rv_parse(text(a)?)?),
+        "json.parse_bytes" => checked_json(model::rv_parse_bytes(bytes(a)?)?),
+        "json.get" => json_item(model::rv_get((*value!()).clone(), text(b)?)),
+        "json.at" => json_item(model::rv_at((*value!()).clone(), number(b)?)),
+        "json.pointer" => json_item(model::rv_pointer((*value!()).clone(), text(b)?)),
         "json.text" => Ok(json!(value!().as_str())),
         "json.bool" => Ok(json!(value!().as_bool())),
         "json.int" => Ok(json!(value!().as_u64().map(|n| n.to_string()))),
         "json.is_null" => Ok(json!(value!().is_null())),
-        "json.keys" => Ok(json!(value!()
-            .as_object()
-            .map(|m| m.keys().collect::<Vec<_>>()))),
-        "json.with_field" => {
-            let mut input = value!();
-            Arc::make_mut(&mut input)
-                .as_object_mut()
-                .ok_or("expected a JSON object")?
-                .insert(text(b)?, (*handle!(c, Json)).clone());
-            save(Object::Json(input))
-        }
-        "json.array" => {
-            let input = value!();
-            let array = input.as_array().ok_or("expected a JSON array")?;
-            Ok(Value::Array(
-                array
-                    .iter()
-                    .map(|v| json_item(Some(v)))
-                    .collect::<Result<_, _>>()?,
-            ))
-        }
+        "json.keys" => Ok(json!(model::rv__object_keys((*value!()).clone()).map(|keys| keys.into_vec()))),
+        "json.with_field" => checked_json(model::rv_with_field(
+            (*value!()).clone(), text(b)?, (*handle!(c, Json)).clone(),
+        )?),
+        "json.array" => Ok(Value::Array(
+            model::rv_array((*value!()).clone())?
+                .into_vec().into_iter()
+                .map(|v| json_item(Some(v)))
+                .collect::<Result<_, _>>()?,
+        )),
         "regex.compile" => save(Object::Pattern(regex::rv__pattern(text(a)?, 2 << 20)?)),
         "regex.is_match" => Ok(json!(regex::rv_is_match(pattern!(), text(b)?))),
         "regex.find" => Ok(json!(regex::rv_find(pattern!(), text(b)?))),

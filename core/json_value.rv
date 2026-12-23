@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep integer widths through dynamic lookups and record conversions.
+// A negative zero is a real. Positive signed integers normalize to int.
+use std math;
+
+eq enum _Node {
+    Null, Flag(bool), Unsigned(int), Negative(i64), Real(f64), String(text),
+    Array(list<Value>), Object(map<text, Value>)
+}
+
+eq struct Value(private _Node node);
+
+fn is_null(Value value) -> bool {
+    match value.node { _Node::Null { true } _ { false } }
+}
+
+fn bool(Value value) -> option<bool> {
+    match value.node { _Node::Flag(flag) { some(flag) } _ { none() } }
+}
+
+fn int(Value value) -> option<int> {
+    match value.node { _Node::Unsigned(n) { some(n) } _ { none() } }
+}
+
+fn is_i64(Value value) -> bool {
+    match value.node {
+        _Node::Unsigned(n) { n < 0x8000000000000000 }
+        _Node::Negative(_) { true }
+        _ { false }
+    }
+}
+
+fn real(Value value) -> option<f64> {
+    match value.node {
+        _Node::Unsigned(n) { some(math.real(n)) }
+        _Node::Negative(n) { some(math.real_i64(n)) }
+        _Node::Real(n) { some(n) }
+        _ { none() }
+    }
+}
+
+fn text(Value value) -> option<text> {
+    match value.node { _Node::String(s) { some(s) } _ { none() } }
+}
+
+fn array(Value value) -> result<list<Value>> {
+    match value.node {
+        _Node::Array(items) { ok(items) }
+        _ { err("expected a JSON array") }
+    }
+}
+
+fn at(Value value, int index) -> option<Value> {
+    let _Node::Array(items) = value.node else { return none(); };
+    if index >= list_len(items) { return none(); }
+    some(items[index])
+}
+
+fn get(Value value, text key) -> option<Value> {
+    let _Node::Object(fields) = value.node else { return none(); };
+    map_get(fields, key)
+}
+
+fn _object_keys(Value value) -> option<list<text>> {
+    let _Node::Object(fields) = value.node else { return none(); };
+    some(map_keys(fields))
+}
+
+fn with_field(Value object, text key, Value value) -> result<Value> {
+    let _Node::Object(items) = object.node else { return err("expected a JSON object"); };
+    let mut fields = items;
+    put(fields, key, value);
+    ok(Value(_Node::Object(fields)))
+}

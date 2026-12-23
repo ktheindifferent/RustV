@@ -11,8 +11,8 @@ use rusqlite::{
     types::Value as SqlValue,
     Batch, Connection, OpenFlags,
 };
+use rustv_modules::json::Value;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
-use serde_json::Value;
 use std::{
     error::Error,
     fs,
@@ -60,21 +60,26 @@ fn consume(remaining: &mut usize, bytes: usize) -> StoreResult<()> {
 }
 
 fn parameter(value: Value, remaining: &mut usize) -> StoreResult<SqlValue> {
-    consume(
-        remaining,
-        match &value {
-            Value::String(s) => s.len(),
-            _ => 8,
-        },
-    )?;
-    Ok(match value {
-        Value::Null => SqlValue::Null,
-        Value::Bool(b) => SqlValue::Integer(i64::from(b)),
-        Value::Number(n) if n.is_f64() => SqlValue::Real(n.as_f64().ok_or("invalid real")?),
-        Value::Number(n) => SqlValue::Integer(n.as_i64().ok_or("integer outside SQLite range")?),
-        Value::String(s) => SqlValue::Text(s),
-        _ => return Err("expected a scalar SQL parameter".into()),
-    })
+    consume(remaining, value.as_str().map_or(8, str::len))?;
+    if value.is_null() {
+        return Ok(SqlValue::Null);
+    }
+    if let Some(flag) = value.as_bool() {
+        return Ok(SqlValue::Integer(i64::from(flag)));
+    }
+    if let Some(text) = value.as_str() {
+        return Ok(SqlValue::Text(text.to_owned()));
+    }
+    if value.is_f64() {
+        return Ok(SqlValue::Real(value.as_f64().ok_or("invalid real")?));
+    }
+    if let Some(n) = value.as_i64() {
+        return Ok(SqlValue::Integer(n));
+    }
+    if value.as_u64().is_some() {
+        return Err("integer outside SQLite range".into());
+    }
+    Err("expected a scalar SQL parameter".into())
 }
 
 fn authorize(ctx: AuthContext<'_>, creation: Option<&AtomicBool>) -> Authorization {

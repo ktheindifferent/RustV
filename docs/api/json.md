@@ -36,7 +36,7 @@ Change `json.at(rows, 1)` to `json.at(rows, 2)`. The final line disappears. A mi
 
 ### `json.parse`
 
-Decode JSON text into a dynamic `json.Value`. Malformed input, including non-whitespace after the value, returns a parse error.
+Decode JSON text into a dynamic `json.Value`. When a key occurs more than once, the last value wins. Objects and arrays can nest up to 127 levels. Malformed input, including non-whitespace after the value, returns a parse error.
 
 ### `json.get`
 
@@ -44,7 +44,7 @@ Look up an exact object key. A missing key or a non-object yields `none()`. A fi
 
 ### `json.pointer`
 
-Traverse a JSON Pointer such as `/rows/0/id`. An empty pointer selects the root. Missing or invalid paths return `none()`. Escape a slash in a key as a tilde followed by 1.
+Traverse a JSON Pointer such as `/rows/0/id`. An empty pointer selects the root. Missing or invalid paths return `none()`. Escape a slash in a key as `~1` and a tilde as `~0`. To select a key named `~2`, write `/~02`. Array indices must use ASCII decimal digits with no leading zero except for `0`.
 
 ### `json.bool`
 
@@ -68,7 +68,7 @@ Test for the JSON null value. Use after a successful lookup to distinguish a pre
 
 ## Change a field and print the result
 
-Parse UTF-8 bytes, inspect the current keys and update a copy. The original remains available. Choose compact output for a single line or indented output for a human reader.
+Parse UTF-8 bytes, inspect the current keys and update a copy. The original remains available. In the playground, a JSON tree can contain up to 16,384 array elements and object members in total and 128 KiB of keys and string values. Reusing a value counts once per occurrence. Choose compact output for a single line or indented output for a human reader.
 
 ```rustv playground
 use std json;

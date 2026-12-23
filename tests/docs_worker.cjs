@@ -583,6 +583,31 @@ fn main() -> result<unit> {
     assert.match(request(["json.raw_array", "[" + "0,".repeat(16384) + "0]"]).Err,
         /too many raw JSON elements/);
     assert.match(request(["json.raw_array", " ".repeat(131072) + "[]"]).Err, /text limit/);
+    const view = request(["json.parse", '{"~2":null,"a/b":[123,"🍵"]}']).Ok;
+    assert.equal(request(["json.pointer", view, "/~2"]).Ok, null);
+    const emptyValue = request(["json.pointer", view, "/~02"]).Ok;
+    assert.equal(request(["json.is_null", emptyValue]).Ok, true);
+    const tea = request(["json.pointer", view, "/a~1b/1"]).Ok;
+    assert.equal(request(["json.text", tea]).Ok, "🍵");
+    assert.equal(request(["json.int", request(["json.pointer", view, "/a~1b/0"]).Ok]).Ok, "123");
+    const changed = request(["json.with_field", view, "a/b", tea]).Ok;
+    assert.equal(request(["json.encode", changed]).Ok, '{"a/b":"🍵","~2":null}');
+    assert.equal(request(["json.encode", view]).Ok, '{"a/b":[123,"🍵"],"~2":null}');
+    assert.match(request(["json.parse_bytes", [0, 6]], [34, 92, 110, 226, 128, 34]).Err, /column 4/);
+    assert.match(request(["json.parse", "1e309"]).Err, /number out of range/);
+    assert.match(request(["json.parse", "[" + "0,".repeat(16384) + "0]"]).Err, /too many JSON/);
+    const bare = request(["json.parse", "{}"]).Ok;
+    const firstField = request(["json.with_field", bare, "x", request(["json.parse",
+        JSON.stringify("a".repeat(65536))]).Ok]).Ok;
+    assert.match(request(["json.with_field", firstField, "y", firstField]).Err, /text limit/);
+    let pair = bare;
+    for (let i = 0; i < 13; ++i) {
+        const left = request(["json.with_field", bare, "a", pair]).Ok;
+        pair = request(["json.with_field", left, "b", pair]).Ok;
+        assert.ok(Number.isInteger(pair));
+    }
+    const oneMore = request(["json.with_field", bare, "a", pair]).Ok;
+    assert.match(request(["json.with_field", oneMore, "b", pair]).Err, /too many JSON/);
     const tree = request(["json.parse", '{"z":"🍵\\n","a":[1e20,-0,{},[]]}']).Ok;
     assert.equal(request(["json.encode", tree]).Ok, '{"a":[1e+20,-0.0,{},[]],"z":"🍵\\n"}');
     assert.equal(request(["json.encode_pretty", tree]).Ok,

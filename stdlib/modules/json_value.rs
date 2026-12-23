@@ -33,11 +33,10 @@ pub use values::{
     rv_fixed, rv_number_between,
 };
 
-pub type Value = serde_json::Value;
-pub async fn rv_value<T: serde::Serialize>(value: T) -> Result<Value, String> {
-    serde_json::to_value(value).map_err(|error| error.to_string())
-}
+include!("json_model.rs");
 
-pub async fn rv_is_null(value: Value) -> bool {
-    value.is_null()
+pub async fn rv_value<T: serde::Serialize>(value: T) -> Result<Value, String> {
+    serde_json::to_value(value)
+        .map(Value::from)
+        .map_err(|error| error.to_string())
 }

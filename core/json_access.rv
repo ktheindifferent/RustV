@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Remember only the parents of the selected item when editing. Unchanged
+// arrays and maps share their storage with the original value.
+use std text as utf8;
+
+enum _Parent { Array(list<Value>, int), Object(map<text, Value>, text) }
+
+fn _index(text key) -> option<int> {
+    if key == "" || (text_byte_at(key, 0) == 48 && key != "0") || !utf8.ascii_digits(key) {
+        return none();
+    }
+    let ok(i) = parse_int(key) else { return none(); };
+    some(i)
+}
+
+fn _locate(mut Value value, text pointer, bool edit) -> result<(Value, text, list<_Parent>)> {
+    let mut parents = list<_Parent>();
+    let mut path = "$";
+    for key in pointer_parts(pointer)? {
+        match value.node {
+            _Node::Array(items) {
+                let some(i) = _index(key) else { return err(path + ": expected an array index"); };
+                text_append(path, "[" + key + "]");
+                if i >= list_len(items) { return err(path + ": array index out of bounds"); }
+                if edit { push(parents, _Parent::Array(items, i)); }
+                value = items[i];
+            }
+            _Node::Object(fields) {
+                text_append(path, _member(key));
+                let some(item) = map_get(fields, key) else { return err(path + ": missing JSON field"); };
+                if edit { push(parents, _Parent::Object(fields, key)); }
+                value = item;
+            }
+            _ { return err(path + _member(key) + ": missing JSON field"); }
+        }
+    }
+    ok((value, path, parents))
+}
+
+fn pointer(Value value, text pointer) -> option<Value> {
+    let ok((child, _, _)) = _locate(value, pointer, false) else { return none(); };
+    some(child)
+}
+
+fn _edit(Value value, text pointer, mut option<Value> item) -> result<Value> {
+    let (_, _, chain) = _locate(value, pointer, true)?;
+    let mut parents = chain;
+    while let some(parent) = list_pop(parents) {
+        match parent {
+            _Parent::Array(values, index) {
+                let mut items = values;
+                if let some(replacement) = item { items[index] = replacement; }
+                else { let _ = list_remove(items, index); }
+                item = some(Value(_Node::Array(items)));
+            }
+            _Parent::Object(entries, key) {
+                let mut fields = entries;
+                if let some(replacement) = item { put(fields, key, replacement); }
+                else { let _ = map_take(fields, key); }
+                item = some(Value(_Node::Object(fields)));
+            }
+        }
+    }
+    option_ok_or(item, "cannot remove the JSON root")
+}
+
+fn replace_at(Value value, text pointer, Value replacement) -> result<Value> {
+    _edit(value, pointer, some(replacement))
+}
+
+fn remove_at(Value value, text pointer) -> result<Value> {
+    _edit(value, pointer, none())
+}
+
+fn _discard(text key, list<text> fragments, list<text> segments) -> bool {
+    let lower = utf8.ascii_lower(key);
+    for fragment in fragments {
+        if text_contains(lower, fragment) { return true; }
+    }
+    if list_len(segments) == 0 { return false; }
+    let mut part = "";
+    for ch in utf8.iter_codepoints(lower) {
+        if (ch >= 97 && ch <= 122) || _digit(ch) { text_push_codepoint(part, ch); }
+        else {
+            if list_contains(segments, part) { return true; }
+            text_clear(part);
+        }
+    }
+    list_contains(segments, part)
+}
+
+enum _Visit { Child(Value), Name(text), Finish(_Level) }
+
+fn redact_keys(Value value, list<text> fragments, list<text> segments) -> Value {
+    let mut work = [_Visit::Child(value)];
+    let mut children = list<Value>();
+    let mut names = list<text>();
+    while let some(task) = list_pop(work) {
+        let node = match task {
+            _Visit::Child(item) { item }
+            _Visit::Name(key) { push(names, key); continue; }
+            _Visit::Finish(level) {
+                let item = _container(level, children, names);
+                list_truncate(children, level.first);
+                list_truncate(names, level.names);
+                push(children, item);
+                continue;
+            }
+        };
+        match node.node {
+            _Node::Array(items) {
+                push(work, _Visit::Finish(_Level(93, list_len(children), list_len(names))));
+                let mut i = list_len(items);
+                while i != 0 {
+                    i -= 1;
+                    push(work, _Visit::Child(items[i]));
+                }
+            }
+            _Node::Object(fields) {
+                push(work, _Visit::Finish(_Level(125, list_len(children), list_len(names))));
+                for key, child in fields {
+                    if !_discard(key, fragments, segments) {
+                        push(work, _Visit::Child(child));
+                        push(work, _Visit::Name(key));
+                    }
+                }
+            }
+            _ { push(children, node); }
+        }
+    }
+    children[0]
+}

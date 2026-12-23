@@ -48,9 +48,9 @@ fn _digit(int ch) -> bool {
     ch >= 48 && ch <= 57
 }
 
-fn _digits(_Source src, mut int at) -> result<int> {
+fn _digits(_Source src, mut int at, bool decode) -> result<int> {
     if at == src.end {
-        if src.open { return err(""); }
+        if decode || src.open { return err(_short(src, "a value")); }
         return err(_problem(src, at, "invalid number"));
     }
     if !_digit(byte_at(src.data, at)) { return err(_unexpected(src, at, "invalid number")); }
@@ -59,19 +59,19 @@ fn _digits(_Source src, mut int at) -> result<int> {
     ok(at)
 }
 
-fn _number_end(_Source src, mut int at) -> result<int> {
+fn _number_end(_Source src, mut int at, bool decode) -> result<int> {
     if byte_at(src.data, at) == 45 { at += 1; }
     if byte_at(src.data, at) == 48 {
         at += 1;
         if _digit(byte_at(src.data, at)) { return err(_unexpected(src, at, "invalid number")); }
-    } else { at = _digits(src, at)?; }
-    if byte_at(src.data, at) == 46 { at = _digits(src, at + 1)?; }
+    } else { at = _digits(src, at, decode)?; }
+    if byte_at(src.data, at) == 46 { at = _digits(src, at + 1, decode)?; }
     let exponent = byte_at(src.data, at);
     if exponent == 69 || exponent == 101 {
         at += 1;
         let sign = byte_at(src.data, at);
         if sign == 45 || sign == 43 { at += 1; }
-        at = _digits(src, at)?;
+        at = _digits(src, at, decode)?;
     }
     ok(at)
 }
@@ -125,8 +125,12 @@ fn _escape_point(_Source src, int at, bool decode) -> result<(int, int)> {
         return err(_problem(src, next, "lone leading surrogate in hex escape"));
     }
     if next == src.end { return err(_short(src, "a string")); }
-    if byte_at(src.data, next) != 92 || byte_at(src.data, next + 1) != 117 {
+    if byte_at(src.data, next) != 92 {
         return err(_unexpected(src, next, "unexpected end of hex escape"));
+    }
+    if next + 1 == src.end { return err(_short(src, "a string")); }
+    if byte_at(src.data, next + 1) != 117 {
+        return err(_unexpected(src, next + 1, "unexpected end of hex escape"));
     }
     let low = _hex_unit(src, next + 2)?;
     if low < 0xdc00 || low > 0xdfff {
@@ -138,23 +142,31 @@ fn _escape_point(_Source src, int at, bool decode) -> result<(int, int)> {
 fn _quoted(_Source src, int start, bool decode) -> result<(int, text)> {
     let mut at = start + 1;
     let mut value = "";
+    let mut invalid = 0;
     while at < src.end {
         let ch = byte_at(src.data, at);
-        if ch == 34 { return ok((at + 1, value)); }
+        if ch == 34 {
+            if invalid != 0 { return err(_unexpected(src, invalid, "invalid unicode code point")); }
+            return ok((at + 1, value));
+        }
         if ch == 92 {
             let (point, next) = _escape_point(src, at + 1, decode)?;
             if decode { text_push_codepoint(value, point); }
             at = next;
         } else if ch < 32 {
-            return err(_problem(src, at, "control character (\\u0000-\\u001F) found while parsing a string"));
+            let end = if decode { at + 1 } else { at };
+            return err(_problem(src, end, "control character (\\u0000-\\u001F) found while parsing a string"));
         } else if !decode || ch < 128 {
             if decode { text_push_codepoint(value, ch); }
             at += 1;
         } else {
             let (point, next) = _utf8_point(src.data, at, src.end);
             let some(code) = point else {
-                if next == src.end { return err(_short(src, "a string")); }
-                return err(_unexpected(src, at, "invalid unicode code point"));
+                // A missing quote or a bad escape has priority. Keep the
+                // original byte offset, even if escapes follow this byte.
+                if invalid == 0 { invalid = at; }
+                at += 1;
+                continue;
             };
             text_push_codepoint(value, code);
             at = next;
@@ -182,7 +194,7 @@ fn _atom(_Source src, int at) -> result<int> {
         116 { _literal_end(src, at, "true") }
         256 { err(_short(src, "a value")) }
         _ {
-            if ch == 45 || _digit(ch) { return _number_end(src, at); }
+            if ch == 45 || _digit(ch) { return _number_end(src, at, false); }
             err(_unexpected(src, at, "expected value"))
         }
     }

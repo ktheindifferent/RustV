@@ -259,3 +259,79 @@ fn test_json_output() -> result<unit> {
         ok(())
     })
 }
+
+fn test_dynamic_json_values() -> result<unit> {
+    let original = json.parse("{\"~2\":0,\"~\":1,\"//\":2,\"\":3}")?;
+    test.equal(json.pointer(original, "/~2"), none());
+    test.equal(json.pointer(original, "/~"), none());
+    test.equal(json.pointer(original, "/~02"), some(json.parse("0")?));
+    test.equal(json.pointer(original, "/~0"), some(json.parse("1")?));
+    test.equal(json.pointer(original, "/~1~1"), some(json.parse("2")?));
+    test.equal(json.pointer(original, "/"), some(json.parse("3")?));
+    test.equal(json.pointer(original, ""), some(original));
+    test.equal(json.remove_at(original, ""), err("cannot remove the JSON root"));
+    test.equal(json.replace_at(original, "", json.parse("null")?)?, json.parse("null")?);
+    let item = json.parse("[42]")?;
+    for invalid in ["/", "/00", "/+0", "/-0", "/０", "/18446744073709551616"] {
+        test.equal(json.pointer(item, invalid), none());
+        test.equal(json.remove_at(item, invalid), err("$: expected an array index"));
+    }
+    test.equal(json.remove_at(item, "/1"), err("$[1]: array index out of bounds"));
+    test.equal(json.parse_bytes(hex"225c6ee28022"), err("invalid unicode code point at line 1 column 4"));
+    for invalid in ["", "\t\r\n", "true false", "1e309", "1e99999999999", "1e", "0.", "00", "-",
+                    "nul", "[", "[1,]", "{\"x\":1,}", "\"\\udc00\"", "\"\\ud800\\u0041\""] {
+        test.expect(is_err(json.parse(invalid)), "accepted " + invalid);
+    }
+    let deep = text.repeat("[", 127) + "0" + text.repeat("]", 127);
+    test.equal(json.encode(json.parse(deep)?), deep);
+    test.equal(json.parse("[" + deep + "]"), err("recursion limit exceeded at line 1 column 128"));
+    test.equal(json.int(json.parse("18446744073709551615")?), some(MAX_INT));
+    test.equal(json.is_i64(json.parse("9223372036854775808")?), false);
+    test.equal(json.is_i64(json.parse("-9223372036854775808")?), true);
+    test.equal(json.is_i64(json.parse("-9223372036854775809")?), false);
+    test.equal(json.encode(json.parse("-0")?), "-0.0");
+    test.equal(json.encode(json.parse("-1e-99999999999")?), "-0.0");
+    test.equal(json.encode(json.parse("0e99999999999")?), "0.0");
+    test.equal(json.int(json.parse("1.0")?), none());
+    test.equal(json.parse("1")? == json.parse("1.0")?, false);
+    test.equal(json.parse("[true,false,null]")?, json.parse_bytes(b"[true, false, null]")?);
+    trials(|n| {
+        let key = sample_text(n) + "/~";
+        let name = json.encode(json.value(key)?);
+        let number = int_text(n);
+        let rows = "[" + number + ",true,null," + name + "]";
+        let raw = "{" + name + ":0," + name + ":" + rows + "}";
+        let v = json.parse_bytes(encoding.bytes(raw))?;
+        test.equal(v, json.parse(raw)?);
+        let path = json.pointer_text([key]);
+        let items = json.parse(rows)?;
+        test.equal(json.keys(v), some([key]));
+        test.equal(json.get(json.parse(raw)?, key), some(items));
+        test.equal(json.pointer(json.parse(raw)?, path), some(items));
+        test.equal(json.at(items, 4), none());
+        let values = json.array(items)?;
+        test.equal(json.at(items, 3), some(values[3]));
+        test.equal(json.int(json.parse(number)?), some(n));
+        test.equal(json.is_i64(json.parse(number)?), n < 0x8000000000000000);
+        test.equal(json.bool(json.parse("true")?), some(true));
+        test.equal(json.is_null(json.parse("null")?), true);
+        test.equal(json.text(json.parse(name)?), some(key));
+        test.equal(json.real(json.parse("1e-100")?), some(1e-100f64));
+        test.equal(json.real(json.parse("-1.25")?), some(-1.25f64));
+        let changed = json.with_field(v, "more", values[1])?;
+        test.equal(json.get(changed, "more"), some(values[1]));
+        test.equal(json.remove_at(changed, "/more")?, v);
+        test.equal(json.replace_at(v, path + "/0", values[1])?,
+                   json.with_field(v, key, json.parse("[true,true,null," + name + "]")?)?);
+        let shorter = json.remove_at(v, path + "/2")?;
+        test.equal(json.pointer(shorter, path + "/2"), some(values[3]));
+        test.equal(json.get(v, key), some(items));
+        let nested = json.with_field(v, "X-Row", json.parse("{\"drop\":null,\"keep\":true}")?)?;
+        let clean = json.redact_keys(nested, ["rop"], []);
+        test.equal(json.pointer(clean, "/X-Row/drop"), none());
+        test.equal(json.pointer(clean, "/X-Row/keep"), some(values[1]));
+        test.equal(json.redact_keys(changed, [], ["more"]), v);
+        test.equal(json.pointer(nested, "/X-Row/drop"), some(values[2]));
+        ok(())
+    })
+}

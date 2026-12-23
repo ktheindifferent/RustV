@@ -132,7 +132,38 @@ fn check_stream_splits() -> result<unit> {
 }
 
 
+json struct Envelope(json.Value detail);
+
+fn check_dynamic_values() -> result<unit> {
+    let raw = "{\"~2\":false,\"\\u007e2\":true,\"rows\":[\"雪\",null,-0,18446744073709551615]}";
+    let tree = json.parse_bytes(encoding.bytes(raw))?;
+    if is_some(json.pointer(tree, "/~2")) || is_some(json.pointer(json.parse(raw)?, "/~2")) ||
+        json.decode_at::<bool>(tree, "/~02")? != true { return err("tilde"); }
+    if is_some(json.pointer(tree, "/rows/00")) || is_some(json.pointer(tree, "/rows/+1")) {
+        return err("invalid array index");
+    }
+    let rows = option_ok_or(json.get(tree, "rows"), "array")?;
+    let values = json.array(rows)?;
+    if json.text(values[0]) != some("雪") || !json.is_null(values[1]) ||
+        json.encode(values[2]) != "-0.0" || json.int(values[3]) != some(18446744073709551615) {
+        return err("scalar conversion");
+    }
+    let item = Envelope(tree);
+    let parts = json.decode::<Envelope>(json.encode_record(item)?)?;
+    if tree != parts.detail || json.value(item)? != json.parse("{\"detail\":" + raw + "}")? {
+        return err("dynamic record field");
+    }
+    let stream = json.stream("0" + raw + " true");
+    let some((_, more)) = json.next(stream)? else { return err("first"); };
+    let some((record, rest)) = json.next(more)? else { return err("second"); };
+    if record != tree || json.buffered(rest) != 5 { return err("streamed object"); }
+    let err(message) = json.next(json.stream(" 1e400 ")) else { return err("overflow"); };
+    if message != "record 1 at byte 1: $: number out of range at line 1 column 5" { return err(message); }
+    ok(())
+}
+
 fn main() -> result<unit> {
+    check_dynamic_values()?;
     check_stream_splits()?;
     check_paths()?;
     check_diagnostics()?;

@@ -478,8 +478,8 @@ Run `python3 tests/schema_migration.py` and compare `tests/schema_migration.rv` 
 
 `core/json_path.rv` handles JSON Pointer syntax for typed reads and edits.
 Decode escapes left to right so `~01` becomes the literal key `~1`.
-The root is empty and `/` addresses an empty key. The optional untyped
-`json.pointer` retains its permissive lookup. `core/json.rv` uses `json.real`
+The root is empty and `/` addresses an empty key. All readers, including
+borrowed `json.pointer` calls, reject malformed escapes and padded indices. `core/json.rv` uses `json.real`
 for the borrowed numeric view and `text.fixed` for up to 20 places.
 Run `python3 tools/contracts.py stdlib.json --stage 2 --cases 2048`
 for generated pointer round trips, malformed escapes and numeric limits.
@@ -501,10 +501,28 @@ keeps source spelling and checks the full container even after a hit.
 `core/json_stream.rv` waits at a numeric prefix and validates the complete
 record's UTF-8 before returning its byte range. Empty scanner errors mean
 more data is needed and never reach a user. Cursors share an immutable
-byte snapshot. `stdlib/modules/json_stream.rs` still decodes the selected
-span through Serde. `tests/contracts/stdlib/json.rv` checks byte offsets,
+byte snapshot. `json.next` passes this span to `core/json_parse.rv`.
+`stdlib/modules/json_stream.rs` uses Serde for `json.next_record`. `tests/contracts/stdlib/json.rv` checks byte offsets,
 record boundaries and raw fragments. `tests/docs_worker.cjs` checks
 playground limits.
+
+`core/json_value.rv` distinguishes nonnegative integers, negative
+integers and real numbers. Keep negative zero and signed bounds intact.
+`core/json_numbers.rv` preserves the original reader's significand and
+power-of-ten rounding, including very small exponents. `core/json_parse.rv`
+builds containers with an explicit stack. Its 127-level limit matches
+typed reads. Last duplicate keys win on dynamic reads. Preserve all
+occurrences when decoding directly into a typed record so duplicates
+can still be diagnosed. The RustV scanner and storage module share a
+compilation unit. The adapter for `json.keys` calls `_object_keys` to
+avoid colliding with `storage.keys`.
+
+`core/json_access.rv` keeps the parent chain for edits and walks a
+separate stack for redaction. Account for every use of a shared subtree
+in `playground/bridge.rs` before allowing a handle to expand into text.
+`tests/json_stream.rv` checks reads on places and temporary expressions,
+typed records carrying dynamic fields and errors in individual records.
+`tests/docs_worker.cjs` covers the playground limits.
 
 The writer in `core/json_encode.rv` consumes the same ordered
 `core/record_values.rv` tree as TOML. Its explicit stack holds one
