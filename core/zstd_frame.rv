@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RFC 8878 frames. Return one bounded I/O request at a time. Only a
+// completed frame permits EOF, including a completed skippable frame.
+// No frame header can request allocation of the declared content size.
+use native;
+
+// Workspace layout in bytes
+//   0..48       phase, descriptor, block flags, Huffman width, sizes,
+//               offsets, next input length
+//  48..128      checksum state
+// 128..5260     three FSE tables
+// 5260..9356    Huffman lookup
+// 9356..10240   table construction
+// 10240..       decoded literals
+export fn zstd_decode_space() -> int { 10240 + zstd_block_size() }
+
+copy struct ZstdStep(int error, int need, int skip, int history, int written, bool boundary);
+
+fn _fail(int code) -> ZstdStep { ZstdStep(code, 0, 0, 0, 0, false) }
+
+fn _request(native.Buffer work, int phase, int need, int skip, int history, int written) -> ZstdStep {
+    native.put_u8(work, 0, phase);
+    native.put_u32(work, 44, need);
+    ZstdStep(0, need, skip, history, written, phase == 0)
+}
+
+export fn zstd_begin(native.Buffer work) -> ZstdStep {
+    if native.capacity(work) < zstd_decode_space() { return _fail(8); }
+    native.put_u8(work, 0, 0);
+    native.put_u32(work, 44, 4);
+    ZstdStep(0, 4, 0, 0, 0, false)
+}
+
+fn _dict_width(int tag) -> int {
+    let field = tag & 3;
+    if field == 3 { 4 } else { field }
+}
+
+fn _size_width(int tag) -> int {
+    let field = tag >> 6;
+    if field > 0 { return 1 << field; }
+    if (tag & 32) != 0 { 1 } else { 0 }
+}
+
+fn _frame(native.View data, native.Buffer work, int log) -> ZstdStep {
+    let tag = native.u8(native.view(work), 1);
+    let single = (tag & 32) != 0;
+    let dict = _dict_width(tag);
+    let width = _size_width(tag);
+    let at = if single { 0 } else { 1 };
+    if _little(data, at, dict) != 0 { return _fail(3); }
+    let mut size = _little(data, at + dict, width);
+    if width == 2 { size += 256; }
+    let mut window = size;
+    if !single {
+        let descriptor = native.u8(data, 0);
+        let base = 1 << (10 + (descriptor >> 3));
+        window = base + (base >> 3) * (descriptor & 7);
+    }
+    if window > (1 << log) { return _fail(4); }
+    native.put_u32(work, 12, window);
+    native.put_u64(work, 16, size);
+    native.put_u64(work, 24, 0);
+    native.put_u32(work, 32, 1);
+    native.put_u32(work, 36, 4);
+    native.put_u32(work, 40, 8);
+    native.put_u8(work, 4, 0);
+    for i in 0..3 { native.put_u8(_state_table(work, i), 0, 0); }
+    if (tag & 4) != 0 { _check_begin(work); }
+    _request(work, 3, 3, 0, 0, 0)
+}
+
+fn _maximum(int window) -> int {
+    if window < zstd_block_size() { window } else { zstd_block_size() }
+}
+
+fn _block_header(native.View data, native.Buffer work) -> ZstdStep {
+    let state = native.view(work);
+    let header = _little(data, 0, 3);
+    let size = header >> 3;
+    let kind = (header >> 1) & 3;
+    let last = header & 1;
+    let window = native.u32(state, 12);
+    let limit = _maximum(window);
+    if kind == 3 || size > limit { return _fail(5); }
+    native.put_u8(work, 2, kind);
+    native.put_u8(work, 3, last);
+    native.put_u32(work, 8, size);
+    let stored = if kind == 1 { 1 } else { size };
+    // Grow only as actual blocks arrive. No earlier byte has wrapped
+    // around the ring until it has grown to the entire window.
+    let upper = if kind == 2 { limit } else { size };
+    let current = native.u64(state, 24);
+    let mut keep = 0;
+    if last == 0 {
+        keep = if current >= window - upper { window } else { current + upper };
+    }
+    _request(work, 4, stored, 0, keep, 0)
+}
+
+fn _save(native.View data, int total, native.Buffer history) -> bool {
+    let size = native.length(data);
+    let stored = native.capacity(history);
+    if size == 0 { return true; }
+    if size > stored { return false; }
+    let index = total % stored;
+    let first = if size < stored - index { size } else { stored - index };
+    native.copy(history, index, data, 0, first);
+    native.copy(history, 0, data, first, size - first)
+}
+
+fn _block(native.View data, native.Buffer work, native.Buffer history,
+          native.Buffer output) -> ZstdStep {
+    let state = native.view(work);
+    let kind = native.u8(state, 2);
+    let last = native.u8(state, 3) != 0;
+    let mut size = native.u32(state, 8);
+    if kind == 0 {
+        native.copy(output, 0, data, 0, size);
+    } else if kind == 1 {
+        native.fill_u8(output, 0, size, native.u8(data, 0));
+    } else {
+        let limit = _maximum(native.u32(state, 12));
+        let n = _compressed(data, work, native.view(history), output, limit);
+        if n == 0 { return _fail(5); }
+        size = n - 1;
+    }
+    let tag = native.u8(state, 1);
+    let total = native.u64(state, 24);
+    let expected = native.u64(state, 16);
+    if total > 0xffffffffffffffff - size { return _fail(6); }
+    let end = total + size;
+    if _size_width(tag) > 0 && (end > expected || (last && end != expected)) {
+        return _fail(6);
+    }
+    let content = native.slice(native.view(output), 0, size);
+    let check = (tag & 4) != 0;
+    if check { _check_block(work, content, total); }
+    native.put_u64(work, 24, end);
+    if !last {
+        if !_save(content, total, history) { return _fail(8); }
+        return _request(work, 3, 3, 0, 0, size);
+    }
+    if check { return _request(work, 5, 4, 0, 0, size); }
+    _request(work, 0, 4, 0, 0, size)
+}
+
+export fn zstd_next(native.View data, native.Buffer work, native.Buffer history,
+                    native.Buffer output, int max_log) -> ZstdStep {
+    let state = native.view(work);
+    if native.capacity(work) < zstd_decode_space() || native.capacity(output) < zstd_block_size() ||
+       native.length(data) != native.u32(state, 44) || max_log > 27 { return _fail(8); }
+    let phase = native.u8(state, 0);
+    if phase == 0 {
+        let magic = _little(data, 0, 4);
+        if (magic >> 4) == 0x184d2a5 { return _request(work, 6, 4, 0, 0, 0); }
+        if magic != 0xfd2fb528 { return _fail(1); }
+        return _request(work, 1, 1, 0, 0, 0);
+    }
+    if phase == 1 {
+        let tag = native.u8(data, 0);
+        if (tag & 8) != 0 { return _fail(2); }
+        let window = if (tag & 32) == 0 { 1 } else { 0 };
+        native.put_u8(work, 1, tag);
+        return _request(work, 2, window + _dict_width(tag) + _size_width(tag), 0, 0, 0);
+    }
+    if phase == 2 { return _frame(data, work, max_log); }
+    if phase == 3 { return _block_header(data, work); }
+    if phase == 4 { return _block(data, work, history, output); }
+    if phase == 5 {
+        if _checksum(state, native.u64(state, 24)) != _little(data, 0, 4) { return _fail(7); }
+        return _request(work, 0, 4, 0, 0, 0);
+    }
+    if phase == 6 { return _request(work, 0, 4, _little(data, 0, 4), 0, 0); }
+    _fail(2)
+}

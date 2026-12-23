@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Zstandard finite state entropy readers. The distribution is read from
+// low to high bits. Huffman codes and sequences run in the other direction.
+use native;
+
+// At most 31 bits are requested. A short final word is padded above its
+// highest byte. Consumers check the exact bit count before advancing.
+fn _peek(native.View data, int pos) -> int {
+    let byte = pos >> 3;
+    let mut word = 0;
+    if byte + 8 <= native.length(data) {
+        word = _le64(native.u64(data, byte));
+    } else {
+        for i in 0..5 {
+            word = word | (native.u8(data, byte + i) << (8 * i));
+        }
+    }
+    word >> (pos & 7)
+}
+
+// Return one plus the number of payload bits, or zero for an absent marker.
+fn _marker(native.View data) -> int {
+    let n = native.length(data);
+    if n == 0 { return 0; }
+    let last = native.u8(data, n - 1);
+    if last == 0 { return 0; }
+    8 * (n - 1) + _log(last) + 1
+}
+
+fn _back(native.View data, int pos, int bits) -> int {
+    if bits == 0 { return 0; }
+    let mask = (1 << bits) - 1;
+    if pos < bits { return (_peek(data, 0) << (bits - pos)) & mask; }
+    _peek(data, pos - bits) & mask
+}
+
+// A normalized probability takes either floor(log2(left+1)) bits or
+// one more. Short codes occupy the low part of both halves of the range.
+fn _distribution(native.View data, native.Buffer table, native.Buffer counts, int kind) -> int {
+    if native.length(data) == 0 { return 0; }
+    let bits = (native.u8(data, 0) & 15) + 5;
+    let limit = if kind == 1 { 8 } else if kind == 3 { 6 } else { 9 };
+    if bits > limit { return 0; }
+    let alphabet = _alphabet(kind);
+    native.fill_u8(counts, 0, alphabet * 2, 0);
+    let mut left = 1 << bits;
+    let mut pos = 4;
+    let mut symbol = 0;
+    let mut used = 0;
+    while left != 0 {
+        if symbol >= alphabet { return 0; }
+        let width = _log(left + 1);
+        let half = 1 << width;
+        let short = 2 * half - left - 2;
+        let raw = _peek(data, pos) & (2 * half - 1);
+        let low = raw & (half - 1);
+        let mut code = low;
+        pos += width;
+        if low >= short {
+            pos += 1;
+            if raw >= half { code = raw - short; }
+        }
+        if pos > 8 * native.length(data) { return 0; }
+        if code == 1 {
+            let mut more = 3;
+            while more == 3 {
+                if pos + 2 > 8 * native.length(data) { return 0; }
+                more = _peek(data, pos) & 3;
+                pos += 2;
+                symbol += more;
+                if symbol >= alphabet { return 0; }
+            }
+        } else {
+            let weight = if code == 0 { 1 } else { code - 1 };
+            if weight > left { return 0; }
+            left -= weight;
+            native.put_u16(counts, 2 * symbol, if code == 0 { 65535 } else { weight });
+            used += 1;
+        }
+        symbol += 1;
+    }
+    if used < 2 || !_spread(table, counts, symbol, bits) { return 0; }
+    (pos + 7) >> 3
+}
+
+// Table locations occupy 4 + 4 * (1 << maximum log) bytes each.
+// Preserve them across raw, RLE and literal-only blocks.
+fn _state_table(native.Buffer work, int kind) -> native.Buffer {
+    if kind == 0 { return native.region(work, 128, 2052); }
+    if kind == 1 { return native.region(work, 2180, 1028); }
+    native.region(work, 3208, 2052)
+}
+
+fn _table(native.View data, int pos, native.Buffer work, int kind, int mode) -> int {
+    let table = _state_table(work, kind);
+    let counts = native.region(work, 9356, 106);
+    if mode == 0 {
+        if !_predefined(table, counts, kind) { return 0; }
+    } else if mode == 1 {
+        if pos >= native.length(data) { return 0; }
+        let code = native.u8(data, pos);
+        if code >= _alphabet(kind) { return 0; }
+        native.put_u8(table, 0, 1);
+        native.put_u32(table, 4, 0);
+        native.put_u8(table, 4, code);
+        return pos + 1;
+    } else if mode == 2 {
+        if pos >= native.length(data) { return 0; }
+        let src = native.slice(data, pos, native.length(data) - pos);
+        let count = _distribution(src, table, counts, kind);
+        if count == 0 { return 0; }
+        return pos + count;
+    } else if native.u8(native.view(table), 0) == 0 {
+        return 0;
+    }
+    pos
+}

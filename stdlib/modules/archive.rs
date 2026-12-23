@@ -14,7 +14,7 @@ mod host {
     use rustv_temp::NamedFile;
 
     pub(crate) struct Output {
-        encoder: zstd::stream::write::Encoder<'static, NamedFile>,
+        encoder: crate::zstandard::Encoder<NamedFile>,
         destination: PathBuf,
     }
 
@@ -45,7 +45,7 @@ mod host {
         let dir = parent(&destination);
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let tmp = crate::output_file::temporary(dir, mode).map_err(|e| e.to_string())?;
-        let encoder = zstd::stream::write::Encoder::new(tmp, 3).map_err(|e| e.to_string())?;
+        let encoder = crate::zstandard::Encoder::new(tmp, 3).map_err(|e| e.to_string())?;
         Ok(Arc::new(Mutex::new(Some(Output {
             encoder,
             destination,

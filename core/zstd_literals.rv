@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Zstandard literals. Keep a decoded Huffman table for treeless blocks.
+// The scratch tables used to recover weights never replace a sequence
+// table, including when later sequences ask to repeat a previous mode.
+use native;
+
+fn _weight_stream(native.View src, native.Buffer work, native.Buffer weights) -> int {
+    let table = native.region(work, 9462, 260);
+    let counts = native.region(work, 9356, 106);
+    let prefix = _distribution(src, table, counts, 3);
+    if prefix == 0 || prefix >= native.length(src) { return 0; }
+    let data = native.slice(src, prefix, native.length(src) - prefix);
+    let rows = native.view(table);
+    let bits = native.u8(rows, 0) - 1;
+    let marker = _marker(data);
+    if marker <= bits * 2 { return 0; }
+    let mut pos = marker - 1;
+    let mut first = _back(data, pos, bits);
+    pos -= bits;
+    let mut second = _back(data, pos, bits);
+    pos -= bits;
+    for i in 0..254 {
+        let row = _entry(rows, first);
+        native.put_u8(weights, i, row & 255);
+        let take = (row >> 8) & 255;
+        if take > pos {
+            native.put_u8(weights, i + 1, _entry(rows, second) & 255);
+            return i + 2;
+        }
+        first = second;
+        second = (row >> 16) + _back(data, pos, take);
+        pos -= take;
+    }
+    0
+}
+
+fn _huffman(native.View src, native.Buffer work) -> int {
+    if native.length(src) == 0 { return 0; }
+    let header = native.u8(src, 0);
+    let weights = native.region(work, 9722, 256);
+    let mut n = 0;
+    let mut pos = 1;
+    if header >= 128 {
+        n = header - 127;
+        pos += (n + 1) >> 1;
+        if pos > native.length(src) { return 0; }
+        for i in 0..n {
+            let pair = native.u8(src, 1 + i / 2);
+            native.put_u8(weights, i, if (i & 1) == 0 { pair >> 4 } else { pair & 15 });
+        }
+    } else {
+        pos += header;
+        if header == 0 || pos > native.length(src) { return 0; }
+        n = _weight_stream(native.slice(src, 1, header), work, weights);
+        if n == 0 { return 0; }
+    }
+    let values = native.view(weights);
+    let mut slots = 0;
+    for i in 0..n {
+        let weight = native.u8(values, i);
+        if weight > 11 { return 0; }
+        if weight > 0 { slots += 1 << (weight - 1); }
+    }
+    if slots == 0 || slots >= 2048 { return 0; }
+    let width = _log(slots) + 1;
+    let rest = (1 << width) - slots;
+    if (rest & (rest - 1)) != 0 { return 0; }
+    native.put_u8(weights, n, _log(rest) + 1);
+
+    // The least frequent symbols come first. Each code covers as many
+    // table entries as its weight contributes to the slot total.
+    let mut cursor = 0;
+    for rank in 1..(width + 1) {
+        let span = 1 << (rank - 1);
+        for symbol in 0..(n + 1) {
+            if native.u8(values, symbol) == rank {
+                let code = symbol | ((width + 1 - rank) << 8);
+                native.fill_u16(work, 5260 + 2 * cursor, span, code);
+                cursor += span;
+            }
+        }
+        if rank == 1 && (cursor < 2 || (cursor & 1) != 0) { return 0; }
+    }
+    if cursor != 1 << width { return 0; }
+    native.put_u8(work, 4, width);
+    pos
+}
+
+fn _literal_stream(native.View data, native.View table, native.Buffer output) -> bool {
+    let marker = _marker(data);
+    if marker == 0 { return false; }
+    let width = native.u8(table, 4);
+    let mut pos = marker - 1;
+    for i in 0..native.capacity(output) {
+        let code = _back(data, pos, width);
+        let entry = native.u16(table, 5260 + 2 * code);
+        let used = entry >> 8;
+        if used > pos || used == 0 { return false; }
+        pos -= used;
+        native.put_u8(output, i, entry);
+    }
+    pos == 0
+}
+
+fn _streams(native.View data, native.Buffer work, native.Buffer output, bool four) -> bool {
+    let table = native.view(work);
+    if native.u8(table, 4) == 0 { return false; }
+    if !four { return _literal_stream(data, table, output); }
+    let length = native.capacity(output);
+    let chunk = (length + 3) / 4;
+    if length < 6 || 3 * chunk > length || native.length(data) < 10 { return false; }
+    let mut pos = 6;
+    for i in 0..4 {
+        let remaining = native.length(data) - pos;
+        let size = if i == 3 { remaining } else { _little(data, 2 * i, 2) };
+        let written = if i == 3 { length - i * chunk } else { chunk };
+        if size > remaining || !_literal_stream(native.slice(data, pos, size), table,
+                                               native.region(output, i * chunk, written)) {
+            return false;
+        }
+        pos += size;
+    }
+    true
+}
+
+copy struct _Literals(int end, int count);
+
+fn _literals(native.View data, native.Buffer space, int limit) -> _Literals {
+    let bad = _Literals(0, 0);
+    if native.length(data) == 0 { return bad; }
+    let header = _peek(data, 0);
+    let kind = header & 3;
+    let format = (header >> 2) & 3;
+    if kind < 2 {
+        let prefix = if (format & 1) == 0 { 1 } else if format == 1 { 2 } else { 3 };
+        let n = if prefix == 1 { (header >> 3) & 31 }
+                else if prefix == 2 { (header >> 4) & 4095 } else { (header >> 4) & 1048575 };
+        let stored = if kind == 0 { n } else { 1 };
+        if n > limit || prefix + stored > native.length(data) { return bad; }
+        if kind == 0 {
+            native.copy(space, 10240, data, prefix, n);
+        } else {
+            native.fill_u8(space, 10240, n, native.u8(data, prefix));
+        }
+        return _Literals(prefix + stored, n);
+    }
+    let bits = if format < 2 { 10 } else if format == 2 { 14 } else { 18 };
+    let prefix = (4 + 2 * bits) / 8;
+    let mask = (1 << bits) - 1;
+    let n = (header >> 4) & mask;
+    let size = (header >> (4 + bits)) & mask;
+    if n > limit || size == 0 || prefix + size > native.length(data) { return bad; }
+    let src = native.slice(data, prefix, size);
+    let mut start = 0;
+    if kind == 2 {
+        start = _huffman(src, space);
+        if start == 0 || start >= size { return bad; }
+    }
+    if !_streams(native.slice(src, start, size - start), space,
+                 native.region(space, 10240, n), format != 0) { return bad; }
+    _Literals(prefix + size, n)
+}

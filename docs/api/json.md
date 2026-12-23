@@ -458,8 +458,8 @@ fn main() -> result<unit> {
 
 ### `json.store_zstd`
 
-Serialize JSON through a Zstandard encoder into a temporary file, sync it and publish by rename. The parent directory must exist. Compressed and uncompressed limits are byte counts. Exceeding either produces an error. A failed write leaves any existing snapshot in place.
+Serialize JSON through a Zstandard encoder into a temporary file, sync it and publish by rename. The parent directory must exist. Compressed and uncompressed limits are byte counts. Exceeding either produces an error. A failed write leaves any existing snapshot in place. RustV writes standard Zstandard frames in blocks of up to 128 KiB. Recheck tight compressed byte limits when upgrading as sizes can change.
 
 ### `json.read_zstd`
 
-Read a regular Zstandard-compressed JSON file into the expected RustV type. Both file size and decoded byte count are bounded. I/O, decompression, limit and type errors propagate.
+Read a regular Zstandard-compressed JSON file into the expected RustV type. Both file size and decoded byte count are bounded. The RustV reader accepts concatenated frames, skips metadata frames, checks optional content checksums and keeps up to 128 MiB of history. Snapshots must be readable without an external dictionary. Truncated streams and unused Huffman bits are errors. I/O, decompression, limit and type errors propagate.

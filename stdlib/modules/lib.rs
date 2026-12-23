@@ -98,6 +98,9 @@ pub mod regex {
 
 #[cfg(feature = "full")]
 mod json_snapshot;
+#[cfg(feature = "full")]
+#[path = "../zstandard.rs"]
+mod zstandard;
 pub mod json;
 mod json_scan;
 mod ip;

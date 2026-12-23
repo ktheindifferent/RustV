@@ -75,10 +75,7 @@ fn read_snapshot(
                 source: &file,
                 left: limits.p_compressed,
             };
-            let mut decoder = zstd::Decoder::new(compressed).map_err(|e| e.to_string())?;
-            decoder
-                .window_log_max(log as u32)
-                .map_err(|e| e.to_string())?;
+            let decoder = crate::zstandard::Decoder::new(compressed, log);
             let decoded = Bounded {
                 source: decoder,
                 left: limits.p_decoded,
@@ -127,7 +124,7 @@ fn write_snapshot(
                 left: limits.p_compressed,
             };
             let encoder =
-                zstd::Encoder::new(compressed, level as i32).map_err(|e| e.to_string())?;
+                crate::zstandard::Encoder::new(compressed, level).map_err(|e| e.to_string())?;
             let output = Bounded {
                 source: encoder,
                 left: limits.p_decoded,

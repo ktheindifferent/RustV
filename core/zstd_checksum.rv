@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Zstandard's optional content checksum uses the low 32 bits of XXH64
+// with seed zero. Keep four lanes and a partial 32-byte stripe between
+// blocks. Only the bytes of a freshly decoded block are added here.
+use native;
+use std math;
+
+const PRIME1 = 0x9e3779b185ebca87;
+const PRIME2 = 0xc2b2ae3d27d4eb4f;
+const PRIME3 = 0x165667b19e3779f9;
+const PRIME4 = 0x85ebca77c2b2ae63;
+const PRIME5 = 0x27d4eb2f165667c5;
+
+fn _add(int a, int b) -> int { math.overflowing_add(a, b).0 }
+fn _mul(int a, int b) -> int { math.overflowing_mul(a, b).0 }
+fn _rol(int word, int n) -> int { (word << n) | (word >> (64 - n)) }
+
+fn _mix(int lane, int word) -> int {
+    _mul(_rol(_add(lane, _mul(word, PRIME2)), 31), PRIME1)
+}
+
+fn _check_begin(native.Buffer work) {
+    native.put_u64(work, 48, _add(PRIME1, PRIME2));
+    native.put_u64(work, 56, PRIME2);
+    native.put_u64(work, 64, 0);
+    native.put_u64(work, 72, math.overflowing_sub(0, PRIME1).0);
+}
+
+fn _stripe(native.Buffer work, native.View data, int start) {
+    for i in 0..4 {
+        let at = 48 + 8 * i;
+        let word = _little(data, start + 8 * i, 8);
+        native.put_u64(work, at, _mix(native.u64(native.view(work), at), word));
+    }
+}
+
+fn _check_block(native.Buffer work, native.View data, int previous) {
+    let mut at = 0;
+    let stored = previous & 31;
+    let size = native.length(data);
+    if stored > 0 {
+        if stored + size < 32 {
+            native.copy(work, 80 + stored, data, 0, size);
+            return;
+        }
+        at = 32 - stored;
+        native.copy(work, 80 + stored, data, 0, at);
+        _stripe(work, native.view(work), 80);
+    }
+    while at + 32 <= size {
+        _stripe(work, data, at);
+        at += 32;
+    }
+    native.copy(work, 80, data, at, size - at);
+}
+
+fn _checksum(native.View state, int total) -> int {
+    let mut sum = PRIME5;
+    if total >= 32 {
+        let a = _add(_rol(native.u64(state, 48), 1), _rol(native.u64(state, 56), 7));
+        let b = _add(_rol(native.u64(state, 64), 12), _rol(native.u64(state, 72), 18));
+        sum = _add(a, b);
+        for i in 0..4 {
+            let lane = native.u64(state, 48 + 8 * i);
+            sum = _add(_mul(sum ^ _mix(0, lane), PRIME1), PRIME4);
+        }
+    }
+    sum = _add(sum, total);
+    let end = 80 + (total & 31);
+    let mut at = 80;
+    while at + 8 <= end {
+        let value = _mix(0, _little(state, at, 8));
+        sum = _add(_mul(_rol(sum ^ value, 27), PRIME1), PRIME4);
+        at += 8;
+    }
+    if at + 4 <= end {
+        let value = _mul(_little(state, at, 4), PRIME1);
+        sum = _add(_mul(_rol(sum ^ value, 23), PRIME2), PRIME3);
+        at += 4;
+    }
+    while at < end {
+        let value = _mul(native.u8(state, at), PRIME5);
+        sum = _mul(_rol(sum ^ value, 11), PRIME1);
+        at += 1;
+    }
+    sum = _mul(sum ^ (sum >> 33), PRIME2);
+    sum = _mul(sum ^ (sum >> 29), PRIME3);
+    (sum ^ (sum >> 32)) & 0xffffffff
+}

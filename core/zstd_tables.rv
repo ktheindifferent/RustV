@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RFC 8878 sections 3.1.1.3.2 and 4.1. A sequence uses three independent
+// finite state entropy tables. Their alphabet numbers are 0 (literal
+// length), 1 (offset) and 2 (match length).
+use native;
+use std math;
+
+// The bitstream is little endian. Work buffers, except for the combined
+// state entries below, use matching native loads and stores.
+fn _le64(int value) -> int {
+    if native.little_endian() { value } else { math.swap_bytes64(value) }
+}
+
+fn _little(native.View data, int at, int size) -> int {
+    if size == 8 { return _le64(native.u64(data, at)); }
+    let mut word = 0;
+    for i in 0..size { word = word | (native.u8(data, at + i) << (8 * i)); }
+    word
+}
+
+fn _put(native.Buffer output, int at, int value, int width) {
+    for i in 0..width { native.put_u8(output, at + i, value >> (8 * i)); }
+}
+
+fn _log(int value) -> int { 63 - math.leading_zeros(value) }
+
+fn _alphabet(int kind) -> int {
+    if kind == 0 { 36 } else if kind == 1 { 32 } else if kind == 2 { 53 } else { 12 }
+}
+
+fn _length_bits(int code) -> int {
+    if code < 16 { return 0; }
+    if code < 20 { return 1; }
+    if code < 22 { return 2; }
+    if code < 24 { return 3; }
+    if code == 24 { return 4; }
+    code - 19
+}
+
+fn _length_base(int code) -> int {
+    if code < 16 { return code; }
+    if code < 20 { return 16 + (code - 16) * 2; }
+    if code < 22 { return 24 + (code - 20) * 4; }
+    if code < 24 { return 32 + (code - 22) * 8; }
+    if code == 24 { return 48; }
+    1 << (code - 19)
+}
+
+fn _match_bits(int code) -> int {
+    if code < 32 { return 0; }
+    if code < 40 { return _length_bits(code - 16); }
+    if code < 42 { return 4; }
+    if code == 42 { return 5; }
+    code - 36
+}
+
+fn _match_base(int code) -> int {
+    if code < 32 { return code + 3; }
+    if code < 36 { return 35 + (code - 32) * 2; }
+    if code < 38 { return 43 + (code - 36) * 4; }
+    if code < 40 { return 51 + (code - 38) * 8; }
+    if code < 42 { return 67 + (code - 40) * 16; }
+    if code == 42 { return 99; }
+    3 + (1 << (code - 36))
+}
+
+// A nonzero first byte identifies a populated table, including an RLE
+// table with zero state bits. Each four-byte entry is (symbol, bits, base).
+fn _entry(native.View table, int state) -> int {
+    let at = 4 + 4 * state;
+    if native.little_endian() { return native.u32(table, at); }
+    native.u8(table, at) | (native.u8(table, at + 1) << 8) | (native.u16(table, at + 2) << 16)
+}
+
+// Store the rarest symbols in reverse order at the top of the table.
+// They each get one slot, marked 65535 in the normalized counts. The
+// remaining counts become the next state numbers for their symbols.
+fn _spread(native.Buffer table, native.Buffer counts, int symbols, int bits) -> bool {
+    let weights = native.view(counts);
+    let size = 1 << bits;
+    let mut top = size;
+    for i in 0..symbols {
+        if native.u16(weights, 2 * i) == 65535 {
+            top -= 1;
+            native.put_u8(table, 4 + 4 * top, i);
+        }
+    }
+    let step = (size >> 1) + (size >> 3) + 3;
+    let mut at = 0;
+    for i in 0..symbols {
+        let weight = native.u16(weights, 2 * i);
+        if weight == 65535 {
+            native.put_u16(counts, 2 * i, 1);
+        } else {
+            for j in 0..weight {
+                native.put_u8(table, 4 + 4 * at, i);
+                at = (at + step) & (size - 1);
+                while at >= top { at = (at + step) & (size - 1); }
+            }
+        }
+    }
+    if at != 0 { return false; }
+    for i in 0..size {
+        let row = 4 + 4 * i;
+        let symbol = native.u8(native.view(table), row);
+        let rank = native.u16(weights, 2 * symbol);
+        let take = bits - _log(rank);
+        native.put_u16(counts, 2 * symbol, rank + 1);
+        native.put_u8(table, row + 1, take);
+        native.put_u16(table, row + 2, (rank << take) - size);
+    }
+    native.put_u8(table, 0, bits + 1);
+    true
+}
+
+fn _default_count(int kind, int i) -> int {
+    if kind == 0 {
+        if i >= 32 { return 65535; }
+        if i == 0 { return 4; }
+        if i == 1 || i == 25 { return 3; }
+        if (i >= 13 && i < 16) || i >= 27 { return 1; }
+        return 2;
+    }
+    if kind == 1 {
+        if i >= 24 { return 65535; }
+        if i >= 6 && i <= 8 { return 2; }
+        return 1;
+    }
+    if i >= 46 { return 65535; }
+    if i == 1 { return 4; }
+    if i == 2 { return 3; }
+    if i >= 3 && i <= 8 { return 2; }
+    1
+}
+
+fn _predefined(native.Buffer table, native.Buffer counts, int kind) -> bool {
+    let n = if kind == 1 { 29 } else { _alphabet(kind) };
+    for i in 0..n { native.put_u16(counts, 2 * i, _default_count(kind, i)); }
+    _spread(table, counts, n, if kind == 1 { 5 } else { 6 })
+}

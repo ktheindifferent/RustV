@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RFC 8878 sequence execution. A match can start in the history ring,
+// cross into this block and then overlap the bytes it has just produced.
+use native;
+
+fn _distance(native.Buffer space, int value, int literals) -> int {
+    let state = native.view(space);
+    let first = native.u32(state, 32);
+    let second = native.u32(state, 36);
+    let mut distance = 0;
+    let mut rotate = true;
+    if value > 3 {
+        distance = value - 3;
+    } else {
+        let code = if literals == 0 { value + 1 } else { value };
+        if code == 1 { return first; }
+        if code == 2 {
+            distance = second;
+            rotate = false;
+        } else if code == 3 {
+            distance = native.u32(state, 40);
+        } else {
+            if first <= 1 { return 0; }
+            distance = first - 1;
+        }
+    }
+    if rotate { native.put_u32(space, 40, second); }
+    native.put_u32(space, 36, first);
+    native.put_u32(space, 32, distance);
+    distance
+}
+
+fn _replay(native.View history, int total, native.Buffer output, int at,
+           int distance, int length) -> bool {
+    let mut pos = at;
+    let end = at + length;
+    while distance > pos && pos < end {
+        let back = distance - pos;
+        let stored = native.length(history);
+        if back > total || back > stored { return false; }
+        let index = (total - back) % stored;
+        let mut n = stored - index;
+        if n > back { n = back; }
+        if n > end - pos { n = end - pos; }
+        native.copy(output, pos, history, index, n);
+        pos += n;
+    }
+    if pos == end { return true; }
+    if distance == 1 {
+        return native.fill_u8(output, pos, end - pos, native.u8(native.view(output), pos - 1));
+    }
+    let start = pos - distance;
+    while pos < end {
+        let n = if end - pos < pos - start { end - pos } else { pos - start };
+        native.copy(output, pos, native.view(output), start, n);
+        pos += n;
+    }
+    true
+}
+
+fn _execute(native.View data, native.Buffer work, native.View history, native.Buffer output,
+            int limit, int count, int literals) -> int {
+    let marker = _marker(data);
+    let state = native.view(work);
+    let total = native.u64(state, 24);
+    let window = native.u32(state, 12);
+    let lt = native.view(_state_table(work, 0));
+    let ot = native.view(_state_table(work, 1));
+    let mt = native.view(_state_table(work, 2));
+    let lb = native.u8(lt, 0) - 1;
+    let ob = native.u8(ot, 0) - 1;
+    let mb = native.u8(mt, 0) - 1;
+    if marker <= lb + ob + mb { return 0; }
+    let mut pos = marker - 1;
+    let mut ll = _back(data, pos, lb);
+    pos -= lb;
+    let mut of = _back(data, pos, ob);
+    pos -= ob;
+    let mut ml = _back(data, pos, mb);
+    pos -= mb;
+    let mut written = 0;
+    let mut used = 0;
+    for i in 0..count {
+        let lrow = _entry(lt, ll);
+        let orow = _entry(ot, of);
+        let mrow = _entry(mt, ml);
+        let lc = lrow & 255;
+        let oc = orow & 255;
+        let mc = mrow & 255;
+        let bits = _length_bits(lc);
+        let extra = _match_bits(mc);
+        if bits + extra + oc > pos { return 0; }
+        let offset = (1 << oc) + _back(data, pos, oc);
+        pos -= oc;
+        let size = _match_base(mc) + _back(data, pos, extra);
+        pos -= extra;
+        let length = _length_base(lc) + _back(data, pos, bits);
+        pos -= bits;
+        if length > literals - used || length + size > limit - written { return 0; }
+        native.copy(output, written, state, 10240 + used, length);
+        used += length;
+        written += length;
+        let distance = _distance(work, offset, length);
+        if distance == 0 || distance > window ||
+           !_replay(history, total, output, written, distance, size) { return 0; }
+        written += size;
+        if i + 1 < count {
+            let lbits = (lrow >> 8) & 255;
+            let obits = (orow >> 8) & 255;
+            let mbits = (mrow >> 8) & 255;
+            if lbits + obits + mbits > pos { return 0; }
+            ll = (lrow >> 16) + _back(data, pos, lbits);
+            pos -= lbits;
+            ml = (mrow >> 16) + _back(data, pos, mbits);
+            pos -= mbits;
+            of = (orow >> 16) + _back(data, pos, obits);
+            pos -= obits;
+        }
+    }
+    if pos != 0 || literals - used > limit - written { return 0; }
+    native.copy(output, written, state, 10240 + used, literals - used);
+    written + literals - used + 1
+}
+
+// Zero signals corruption. An empty decoded block returns one.
+fn _compressed(native.View data, native.Buffer work, native.View history,
+               native.Buffer output, int limit) -> int {
+    let section = _literals(data, work, limit);
+    let size = native.length(data);
+    let mut pos = section.end;
+    if pos == 0 || pos >= size { return 0; }
+    let mut count = native.u8(data, pos);
+    pos += 1;
+    if count == 0 {
+        if pos != size { return 0; }
+        native.copy(output, 0, native.view(work), 10240, section.count);
+        return section.count + 1;
+    }
+    if count == 255 {
+        count = 32512 + _little(data, pos, 2);
+        pos += 2;
+    } else if count >= 128 {
+        count = ((count - 128) << 8) + native.u8(data, pos);
+        pos += 1;
+    }
+    if count == 0 || section.count + count * 3 > limit || pos >= size { return 0; }
+    let modes = native.u8(data, pos);
+    if (modes & 3) != 0 { return 0; }
+    pos += 1;
+    for kind in 0..3 {
+        let mode = (modes >> (6 - 2 * kind)) & 3;
+        pos = _table(data, pos, work, kind, mode);
+        if pos == 0 || pos >= size { return 0; }
+    }
+    _execute(native.slice(data, pos, size - pos), work, history, output,
+             limit, count, section.count)
+}

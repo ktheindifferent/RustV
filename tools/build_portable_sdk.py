@@ -141,6 +141,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("checksum", [ROOT / "core/checksum.rv"], "emit-sync", "--slices")
     translate("zip_writer", [ROOT / "core/zip_layout.rv", ROOT / "core/zip_writer.rv"], "emit-sync")
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")
+    zstd = ("tables", "write", "bits", "literals", "read", "checksum", "frame")
+    translate("zstandard", [ROOT / f"core/zstd_{name}.rv" for name in zstd], "emit-sync", "--slices")
     translate("native_core", [ROOT / "core/native_core.rv"], "emit-sync", "--export-runtime")
     stats = ("stats_columns", "table_summary", "decimal", "byte_integer", "stats_fields")
     translate("stats_columns", [ROOT / f"core/{name}.rv" for name in stats], "emit-sync",

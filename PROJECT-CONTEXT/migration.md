@@ -46,7 +46,9 @@ See `stdlib/modules/byte_search.rs` and `tests/shared_sync.py`.
 
 - `stdlib/packages/gzip` uses RustV DEFLATE, gzip framing and CRC through `stdlib/compression.rs`. Its only Cargo dependency is the SDK runtime. The native raster module reads SVGZ through the same decoder. Invalid distances fail at the first invalid reference, which can precede the old checksum error. The Rust host ZIP binding and transitive image dependencies still resolve `flate2`. See [gzip](library.md#gzip) for the reader bounds and compatibility checks.
 
-- `core/archive.rv` replaces `tar` and defines all five archive operations. `stdlib/modules/archive.rs` owns the shared Zstandard stream, temporary file and commit. Compare decompressed records and failed writes with `python3 tests/archive_writer.py` and repository snapshots with `python3 tests/gitbox.py build/gitbox`.
+- `core/archive.rv` replaces `tar` and defines all five archive operations. `stdlib/modules/archive.rs` owns the file and commits the finished stream. Compare decompressed records and failed writes with `python3 tests/archive_writer.py` and repository snapshots with `python3 tests/gitbox.py build/gitbox`.
+
+- `core/zstd_frame.rv` drives the bounded [Zstandard](https://www.rfc-editor.org/rfc/rfc8878.html) reader for JSON snapshots. The `core/zstd_*.rv` kernels own history, sequence tables, compressed literals, checksums and the archive and snapshot writer. `stdlib/zstandard.rs` supplies I/O and storage. Parquet still enables the vendored `zstd` stack. Keep it in the lockfile and vendor set until those callers migrate. Run `make build/zstandard.rs` and `python3 tests/zstandard.py` with the `zstd` command installed for independent exchange tests.
 
 - `core/xml.rv` replaces `quick-xml` for text and file inputs. The private native runtime in `core/native_core.rv` exports byte operations to the cursor. Keep the named fill callback in `_step` and the direct reader assignment in `elements` so the compiler transfers the open-tag stack. See [XML events](library.md#xml-events) and run `python3 tests/xml_stream.py`.
 
