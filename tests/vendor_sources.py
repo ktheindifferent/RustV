@@ -67,15 +67,26 @@ with tempfile.TemporaryDirectory() as td:
     bindings, files = vendor_sdk.prepare(build)
     assert len(bindings) == len(listed)
     assert len(archives) == len(files) - 1
-    for workspace in vendor_sdk.MANIFESTS:
-        meta = json.loads(subprocess.check_output([
+
+    def metadata(workspace, *options):
+        return json.loads(subprocess.check_output([
             "cargo", "metadata", "--locked", "--offline", "--format-version", "1",
-            "--config", build / "vendor.toml", "--manifest-path", workspace / "Cargo.toml",
+            "--config", build / "vendor.toml", "--manifest-path", workspace / "Cargo.toml", *options,
         ], env={**os.environ, "CARGO_HOME": str(build / "empty-home")}))
-        for package in meta["packages"]:
+
+    for workspace in vendor_sdk.MANIFESTS:
+        for package in metadata(workspace)["packages"]:
             if package["source"]:
                 assert Path(package["manifest_path"]).parent == (
                     build / "registry" / f"{package['name']}-{package['version']}")
+    # The mirror covers all targets, including the fallback watcher.
+    # Every binding in crates.txt must also resolve on each native target.
+    for target in ("x86_64-unknown-linux-gnu", "aarch64-linux-android",
+                   "aarch64-apple-darwin", "x86_64-pc-windows-msvc"):
+        graph = metadata(ROOT / "stdlib", "--filter-platform", target)
+        sources = {Path(p["manifest_path"]).parent for p in graph["packages"] if p["source"]}
+        missing = sorted(name for name, path in bindings.items() if path not in sources)
+        assert not missing, (target, "missing SDK bindings", missing)
     checksums = files[-1].read_text().splitlines()
     assert checksums == [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}" for p in files[:-1]]
     name, archive, digest = listed[0]
