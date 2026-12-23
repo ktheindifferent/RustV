@@ -27,6 +27,8 @@ def export(work):
     fixture = json.loads(catalog)
     fixture["suites"] = [s for s in fixture["suites"] if s["name"] == "stdlib.bytes"]
     suite, = fixture["suites"]
+    # This historical fixture paired trial hits at suite level.
+    suite.pop("references")
     # Give this synthetic run one fixed example and some unrun properties.
     suite["properties"] = [suite["cases"][0], *suite["cases"][2:]]
     fixture["seconds"] = 0.01
@@ -160,6 +162,11 @@ def export(work):
     assert "data-phase='trial'" in inside and "data-phase='outside'" in outside
     if "--browser" in sys.argv:
         (work / "sampled.html").write_text(html, encoding="utf-8")
+    verify_case_sites(work, source, page, fixture)
+    # Continue testing the historical result and preserve it on failure.
+    source.write_text(json.dumps(fixture), encoding="utf-8")
+    subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
+    assert page.read_text(encoding="utf-8") == html
     for count, inputs, names, error in [
         (17, (1 << 64) - 1, ["bytes.len"], b"Invalid trial hits"),
         (16, 86, ["bytes.len"], b"Invalid RustV trial coverage"),
@@ -264,6 +271,40 @@ def export(work):
     assert "data-version='old-version'" in legacy
 
 
+def verify_case_sites(work, source, page, fixture):
+    suite, = fixture["suites"]
+    first, second = suite["cases"][:2]
+    site = dict(name="bytes.len", line=18)
+    refs = {key: [] for key in suite["cases"]}
+    refs[first] = [site]
+    refs[second] = [dict(site, line=56, helper="helper<'&>")]
+
+    def render(sites, message=None):
+        updated = dict(fixture, suites=[dict(suite, references=sites)])
+        source.write_text(json.dumps(updated), encoding="utf-8")
+        before = page.read_bytes()
+        result = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        if message:
+            assert result.returncode and message in result.stderr, result
+            assert page.read_bytes() == before
+        else:
+            assert result.returncode == 0, result.stderr
+
+    render(refs)
+    html = page.read_text(encoding="utf-8")
+    assert "No trial hit in a test referencing these functions" in html
+    assert "reached during trials by a test that references them" in html
+    assert "data-line='18'" in html and "helper<'&>" not in html
+    if "--browser" in sys.argv:
+        (work / "linked.html").write_text(html, encoding="utf-8")
+    # Only the second case has a reference but only the first hit bytes.len.
+    render({**refs, first: []}, b"Invalid direct call trial coverage")
+    for invalid in [{}, dict(refs, unknown=[]), {**refs, first: [site, site]},
+                    *({**refs, first: [dict(site, **change)]} for change in
+                      [dict(line=0), dict(line=1 << 63), dict(name="other.len"), dict(helper="")])]:
+        render(invalid, b"Invalid test references")
+
+
 def verify_full_trial_gate(work, source, page):
     # Every function ran during trials, but a separate example supplied
     # the last line and outcome. Only an older full check could pass.
@@ -306,6 +347,12 @@ def verify_full_trial_gate(work, source, page):
     html = render(2, 2, True)
     assert "Full check passed" in html and "earlier full check" not in html
     assert html.count("2 of 2 in input trials") == 2
+    assert "matched function references and trial hits by suite" in html
+    check.update(require_case_references=True)
+    render(2, 2, False)
+    suite["references"] = dict(test_choose=[dict(name=name, line=7) for name in names])
+    html = render(2, 2, True)
+    assert "Full check passed" in html and "matched function references and trial hits by suite" not in html
 
 
 def exercise(work, server):

@@ -120,28 +120,44 @@ document.addEventListener('DOMContentLoaded', () => {
   // Read only exact, case-sensitive names. Paths can describe private
   // helpers, and a short name can be a prefix of many other operations.
   const lookup = $('#function-tests');
+  // Let narrow screens break at name and path boundaries. Keep the
+  // original text intact for selection and exact lookups.
+  function showName(node, value, path = false) {
+    node.replaceChildren();
+    for (const part of value.split(path ? /([_/])/ : /([._/])/)) {
+      node.append(part);
+      if ((!path && part === '.') || part === '_' || part === '/') node.append(document.createElement('wbr'));
+    }
+  }
   function describeFunction(name) {
     const suites = $('#function-suites');
     suites.replaceChildren();
     const related = [];
     const term = name.toLowerCase();
-    let total = 0, trials = 0, unknown = 0;
+    let total = 0, trials = 0, unknown = 0, paired = 0, referenced = 0;
     for (const row of rows) {
       if (!row.search.includes(term)) continue;
       const cases = new Map();
+      const sites = new Map();
+      for (const site of row.panel.querySelectorAll('.case-site')) {
+        if (site.dataset.entry === name) sites.set(site.closest('li'), site.dataset);
+      }
       let direct = false;
       for (const button of row.panel.querySelectorAll('.lookup')) {
         if (button.textContent !== name) continue;
         const phase = button.closest('.chips').dataset.phase;
         if (phase === 'direct') direct = true;
-        else cases.set(button.closest('.entries'), phase);
+        else cases.set(button.closest('li'), phase);
       }
+      // A source location helps find the test even before execution.
+      // Only the independently measured trial phase earns coverage.
+      for (const test of sites.keys()) if (!cases.has(test)) cases.set(test, 'unmeasured');
       if (!direct && !cases.size) continue;
       if (row.box) related.push(row.name);
       const block = document.createElement('section');
       const title = document.createElement('button');
       title.className = 'visit';
-      title.textContent = row.name;
+      showName(title, row.name);
       title.onclick = () => {
         lookup.close();
         $('#search-box').value = name;
@@ -163,17 +179,29 @@ document.addEventListener('DOMContentLoaded', () => {
         const list = document.createElement('ul');
         for (const [entry, phase] of cases) {
           const line = document.createElement('li');
-          const failed = entry.closest('li').classList.contains('failed');
+          const failed = entry.classList.contains('failed');
           if (failed) line.className = 'failed';
           const test = document.createElement('code');
-          test.textContent = entry.querySelector('summary code').textContent;
+          showName(test, entry.querySelector('code').textContent);
           const tag = document.createElement('span');
           tag.className = phase;
           tag.textContent = (failed ? 'Failed · ' : '') +
-            (phase === 'trial' ? 'Input trials' : phase === 'outside' ? 'Outside trials' : 'Phase unknown');
+            (phase === 'trial' ? 'Input trials' : phase === 'outside' ? 'Outside trials' :
+             phase === 'recorded' ? 'Phase unknown' : 'Source only');
           line.append(test, tag);
+          const site = sites.get(entry);
+          if (site) {
+            const location = document.createElement('small');
+            location.className = 'site-location';
+            showName(location, row.panel.querySelector('.source').textContent + ':' + site.line +
+              (site.helper ? ' · via ' + site.helper : ''), true);
+            location.title = 'First source reference in this test or a local helper';
+            line.append(location);
+            referenced++;
+            if (phase === 'trial') paired++;
+          }
           list.append(line);
-          total++;
+          if (phase !== 'unmeasured') total++;
           if (phase === 'trial') trials++;
           if (phase === 'recorded') unknown++;
         }
@@ -181,14 +209,22 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       suites.append(block);
     }
-    $('#function-name').textContent = name;
+    showName($('#function-name'), name);
     const count = suites.childElementCount;
     const item = all('.path-row').find(node => node.dataset.key === name);
     if (item) suites.prepend(item.querySelector('.path-info').cloneNode(true));
-    $('#function-summary').textContent = count + (count === 1 ? ' suite' : ' suites') + ' · ' +
-      (total ? total + (total === 1 ? ' test reached it' : ' tests reached it') : 'No recorded test hits') +
-      (total > unknown ? ' · ' + trials + ' during input trials' : '') +
-      (unknown ? ' · ' + unknown + ' with unknown phase' : '');
+    const summary = [count + (count === 1 ? ' suite' : ' suites')];
+    if (referenced) summary.push(referenced + (referenced === 1 ? ' test references it' : ' tests reference it'));
+    if (!total) summary.push('No recorded test hits');
+    else if (!referenced) {
+      summary.push(total + (total === 1 ? ' test reached it' : ' tests reached it'));
+      if (total > unknown) summary.push(trials + ' during input trials');
+    } else if (total > unknown) {
+      summary.push(paired + ' matched during trials');
+      if (trials > paired) summary.push((trials - paired) + ' other trial hits');
+    }
+    if (unknown) summary.push(unknown + ' with unknown phase');
+    $('#function-summary').textContent = summary.join(' · ');
     $('#function-count').textContent = related.length + (related.length === 1 ? ' runnable suite' : ' runnable suites');
     $('#copy-related').disabled = $('#select-related').disabled = !related.length;
     $('#select-related').onclick = () => {

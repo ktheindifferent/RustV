@@ -8,9 +8,10 @@ use std text;
 // decimal strings so browser clients cannot round seeds and replay inputs.
 json sparse struct Check(bool passed, option<text> trial, text detail, option<list<text>> hits,
                          option<int> inputs, option<list<text>> trial_hits);
+json sparse struct CaseSite(text name, int line, option<text> helper);
 json sparse struct Suite(text name, text source, list<text> cases, list<text> calls,
                          option<bool> passed, option<text> error, option<map<text, Check>> results,
-                         option<list<text>> properties);
+                         option<list<text>> properties, option<map<text, list<CaseSite>>> references);
 json sparse struct Outcome(int line, int block, int arm, option<int> column, option<text> label);
 json sparse struct FunctionCoverage(text name, text source, int start, int lines, int hit,
                                     int branches, int taken, list<int> uncovered,
@@ -25,7 +26,8 @@ json sparse struct Sources(int total, int executed, list<text> missing, list<tex
                            list<text> shared, option<list<text>> examples_only, option<int> trial_executed);
 json sparse struct Library(int public, int executed, int helpers, int observed, list<text> missing,
                            list<text> untouched, option<list<text>> source_only);
-json sparse struct FullCheck(bool passed, list<text> gaps, option<bool> require_compiler_trials);
+json sparse struct FullCheck(bool passed, list<text> gaps, option<bool> require_compiler_trials,
+                             option<bool> require_case_references);
 json struct TrialCalls(int total, int executed, list<text> missing);
 json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<text> missing,
                           int stage, text seed, int trials, option<text> replay,
@@ -60,14 +62,38 @@ fn valid_trials(Check check) -> bool {
     true
 }
 
-// A function may appear in multiple suites. Count it once when a suite
-// that names it also reaches it inside its own input loop.
+// Reports with source references list every case, including those that
+// reach only private helpers. A case can have one site per named entry.
+fn valid_references(Suite suite) -> bool {
+    let some(refs) = suite.references else { return true; };
+    let listed = set_from(suite.calls);
+    let mut cases = set_from(suite.cases);
+    for name, sites in refs {
+        if !set_remove(cases,name) { return false; }
+        let mut seen = set<text>();
+        for site in sites {
+            if !set_contains(listed,site.name) || !set_insert(seen,site.name) ||
+               site.line == 0 || site.line > 1000000000 || site.helper == some("") { return false; }
+        }
+    }
+    set_len(cases) == 0
+}
+
+// Earlier reports paired calls and trial hits by suite. New ones need
+// both a reference and a trial hit from the same test.
 fn trial_names(Suite suite) -> set<text> {
     let mut names = set<text>();
     if let some(rows) = suite.results {
-        for _, row in rows {
+        for test, row in rows {
             if let some(hits) = row.trial_hits {
-                for name in hits { set_insert(names,name); }
+                if let some(refs) = suite.references {
+                    let measured = set_from(hits);
+                    for site in option_unwrap_or(map_get(refs,test),list<CaseSite>()) {
+                        if set_contains(measured,site.name) { set_insert(names,site.name); }
+                    }
+                } else {
+                    for name in hits { set_insert(names,name); }
+                }
             }
         }
     }
@@ -92,10 +118,11 @@ fn valid_trial_calls(TrialCalls calls, list<Suite> suites) -> bool {
 
 // A saved full check needs evidence from all four targets and input
 // trials. A passing set of case results alone is insufficient.
-fn complete_measurement(Report report, bool compiler_trials) -> bool {
+fn complete_measurement(Report report, FullCheck check) -> bool {
     let some(cov) = report.coverage else { return false; };
-    if compiler_trials && (cov.trial_lines != some(cov.lines) || cov.trial_taken != some(cov.branches) ||
-                           is_none(report.trial_calls)) { return false; }
+    if check.require_case_references == some(true) && check.require_compiler_trials != some(true) { return false; }
+    if check.require_compiler_trials == some(true) && (cov.trial_lines != some(cov.lines) ||
+        cov.trial_taken != some(cov.branches) || is_none(report.trial_calls)) { return false; }
     let some(lib) = report.library else { return false; };
     let some(kernel) = report.kernel else { return false; };
     let some(light) = report.lantern else { return false; };
@@ -108,6 +135,7 @@ fn complete_measurement(Report report, bool compiler_trials) -> bool {
     // the case traces must at least account for every unique body.
     let mut entries = set<text>();
     for suite in report.suites {
+        if check.require_case_references == some(true) && is_none(suite.references) { return false; }
         let some(results) = suite.results else { return false; };
         for _, row in results {
             let some(hits) = row.trial_hits else { return false; };
@@ -273,6 +301,7 @@ fn read_report(path file) -> result<Report> {
         if set_len(properties) != list_len(planned) || set_len(set_difference(properties,names)) > 0 {
             return err("Invalid property list.");
         }
+        if !valid_references(suite) { return err("Invalid test references."); }
         if let some(results) = suite.results {
             for name, check in results {
                 if !set_contains(names,name) { return err("Unexpected test case."); }
@@ -289,7 +318,7 @@ fn read_report(path file) -> result<Report> {
     if let some(check) = report.full_check {
         let failed = list_contains([for suite in report.suites { suite.passed }],some(false));
         if check.passed != (!failed && list_len(check.gaps) == 0) ||
-            check.passed && !complete_measurement(report,check.require_compiler_trials == some(true)) {
+            check.passed && !complete_measurement(report,check) {
             return err("Inconsistent full check result.");
         }
     }

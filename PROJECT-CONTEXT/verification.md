@@ -408,8 +408,14 @@ check the nine stream methods. The runner regression also adds a file
 outside the build lists and checks that its bodies appear as unassigned.
 
 The measured `trial_calls` total counts each listed entry once. A trial
-must enter that name in a suite that references it. Cross-check the
-per-case evidence when importing the saved report in Test Lab. Simple
+must enter that name in a test that also references it. In
+`tools/contracts.py`, `case_references` follows names of local helpers
+even when passed as values, including the two HTTP handlers. It records
+one source line per entry and case, preferring the test itself. Keep
+line numbers when masking strings. This is a lexical reference. It does
+not identify the call site that produced a measured hit. Test Lab
+validates the reference lists and recomputes the intersection with
+each case’s trial hits when reading a saved report. Simple
 `bytes.len` arguments can be lowered to direct reads in `bootstrap/reads.rs`.
 Keep a call on a fresh buffer expression to exercise the SDK wrapper.
 Child process hits also stay out of parent traces. The model tests
@@ -650,11 +656,12 @@ Test Lab sends `require_all` with an empty suite list for the full check.
 A coverage gap can cause exit 1 with all cases passing. Preserve that
 report and its `full_check.gaps` for history and export. Check the
 combined outcome against the exit status and the measured totals before
-showing a full pass. A live full pass needs
-`full_check.require_compiler_trials` set to true. Older reports lack this
-marker and can show their original result with an explanation. Keep
-`full_check` and the per-batch `timeout` optional in the reader. Run `python3 tests/contract_runner.py` and
-`python3 tests/test_lab.py` after changing the report format.
+showing a full pass. A live full pass needs both
+`full_check.require_compiler_trials` and `full_check.require_case_references`.
+Earlier reports lack one or both markers. Show their original result
+and explain the difference. Keep `full_check` and the per-batch `timeout`
+optional in the reader. Run `python3 tests/contract_runner.py` and
+`python3 tests/test_lab.py --browser` after changing the report format.
 
 For measured SDK entries, run `make check-contracts CONTRACT_FLAGS=--measure-stdlib`.
 `tools/contract_coverage.py` maps Make's native module prerequisites to

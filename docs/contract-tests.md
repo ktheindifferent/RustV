@@ -71,7 +71,11 @@ its exact name across all suites in the report. For example,
 **Input trials** means the test reached the function inside a property.
 **Outside trials** covers setup, final checks and fixed examples.
 **Phase unknown** marks hits from reports that omit this detail.
-A direct call alone does not establish that a test ran the function.
+Test Lab lists a source file and line for each test that names the
+function. If the reference is inside a local helper, the location
+includes its name. **Source only** means there is no recorded hit in
+that test. The location is a starting point for review. A test may
+enter the function at a different call site.
 
 Expand **Compiler coverage by function** to search by name or source file.
 The list shows partial coverage first, then untouched and complete functions.
@@ -94,10 +98,10 @@ you already checked. **Copy command** uses the recorded settings and
 includes every related suite still in the current catalog. Both actions
 exclude archived suites. A run executes every case in the chosen suites.
 
-In a measured report, **Direct calls** shows how many named functions
-ran during that suite’s input trials. A dashed outline marks a function
-without a trial hit in this suite. Look in the expanded source summary
-for functions with no such hit in *any* suite that names them.
+In a measured report, **Direct calls** counts functions reached during
+trials by a test that references them. A dashed outline marks a function
+without a matching trial in this suite. The expanded source summary
+lists functions with no match across all suites.
 
 Test Lab runs one job at a time. It keeps the six most recent reports
 in memory and saves the latest one in `build/contracts/last.json` and
@@ -392,9 +396,13 @@ Trial coverage records the union of hits across inputs. Use a single
 `trial_executed` distinguish whole test cases only.
 
 The JSON `trial_calls` object counts distinct entries listed by the
-selected suites. A function counts as executed when an input trial reaches
-it in a suite that references it. Hits in other suites alone do not count.
-A helper may be the immediate caller. For example, the compiler can lower
+selected suites. Each suite’s `references` map lists source locations by
+test case. The runner follows names of local helpers, including callbacks
+passed as arguments. An entry counts when a test references it and
+reaches it during an input trial. Another test in the same suite can
+reach the same entry without satisfying that requirement.
+
+An optimized read can skip a function body. For example, the compiler can lower
 `bytes.len(data)` to a direct buffer read. The bytes suite also measures
 `bytes.len` on a newly joined buffer to exercise the SDK entry.
 
@@ -613,6 +621,6 @@ records. To replay a declaration, use its seed with `--cases 1`.
 - `--list --json` reports cases, source files, explicit function calls and missing names. Each suite’s `properties` list identifies test cases that request input trials. Discovery uses the same module registry and export rules as the [migration inventory](../tools/stdlib_progress.py). It counts public `std` functions with RustV bodies, including those using host operations. Constructors, prelude built-ins, private helpers, engine bindings and SDK packages are outside that count.
 - Compiler suites link the current `compiler/*.rv` sources into the test program. The runner reads native LCOV data and reports executed compiler lines, branch outcomes and functions with no line hit. A direct call in a test file is a source reference. It does not measure the paths inside an installed library.
 - `--strict` checks the full inventory and fails on missing direct calls, compiler functions with no line hit or kernel exports with no entry hit. Adding `--measure-stdlib` also requires an execution hit on each tracked public RustV standard library and core Lantern function. Use `--list --strict` for a source-only check. With `--json`, seeds and replay inputs are decimal strings to preserve all 64 bits.
-- `make check-contracts CONTRACT_FLAGS=--require-all` enables both checks and requires at least one input trial to reach every RustV body in the source inventory. Input trials must cover every measured helper, compiler line and reported branch outcome. Each named entry must run during a trial in a suite that references it. A hit alone does not establish correctness or safety on other inputs.
-- Reports from `--require-all` include `full_check.passed` for the combined outcome and `full_check.gaps` for unmet coverage requirements. The `full_check.require_compiler_trials` flag identifies runs that require compiler line and branch coverage during trials. Earlier saved checks retain their original result. Check individual suite results for failed cases. The `timeout` field records the per-batch budget in seconds.
+- `make check-contracts CONTRACT_FLAGS=--require-all` enables both checks and requires at least one input trial to reach every RustV body in the source inventory. Input trials must cover every measured helper, compiler line and reported branch outcome. Each named entry must run during a trial in a test that references it. A hit alone does not establish correctness or safety on other inputs.
+- Reports from `--require-all` include `full_check.passed` for the combined outcome and `full_check.gaps` for unmet coverage requirements. The `full_check.require_compiler_trials` flag identifies runs that require compiler line and branch coverage during trials. The `full_check.require_case_references` flag identifies checks that match references and hits in the same test. Earlier saved checks retain their original result. Check individual suite results for failed cases. The `timeout` field records the per-batch budget in seconds.
 - Also run the [stage comparisons](toolchain.md#bootstrap) and the [randomized frontend checks](../tests/compiler_fuzz.py) with `python3 tests/compiler_fuzz.py --native --seed 0 --cases 5500`. Review contracts when a port changes. Passing tests cover the inputs exercised by the suite.

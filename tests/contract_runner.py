@@ -36,6 +36,27 @@ limits, = contracts.select(report["suites"], ["stdlib.json_limits"])
 assert {"json.parse", "json.pointer", "json.replace_at", "json.remove_at"} <= set(limits["calls"])
 assert all(call.startswith("json.") for call in limits["calls"])
 assert len(contracts.select(report["suites"], ["compiler.inference", "compiler.inference"])) == 1
+for suite in report["suites"]:
+    assert set(suite["references"]) == set(suite["cases"])
+    lines = (ROOT / suite["source"]).read_text(encoding="utf-8").splitlines()
+    for sites in suite["references"].values():
+        assert len({site["name"] for site in sites}) == len(sites)
+        for site in sites:
+            assert site["name"] in suite["calls"]
+            assert 1 <= site["line"] <= len(lines)
+            assert site["name"].split(".")[-1] in lines[site["line"] - 1], site
+# A callback passed through two helpers, including a cycle, names a
+# function the test never calls directly. Prefer the case's own site.
+example = """fn read() { submit(route); }
+fn route() { read(); m.fetch(); m.own(); }
+fn test_one() { read(); m.own(); }
+fn test_two() { m.skip(); }
+"""
+pattern = (r"\bm\.(\w+)\(", {fn: "mod." + fn for fn in ("fetch", "own", "skip")})
+targets, sites = contracts.case_references(example, ["test_one", "test_two"], [pattern])
+assert targets == ["mod.fetch", "mod.own", "mod.skip"]
+assert sites == {"test_one": [dict(name="mod.fetch", line=2, helper="route"), dict(name="mod.own", line=3)],
+                 "test_two": [dict(name="mod.skip", line=4)]}
 for bad in [["--cases", "0"], ["--cases", "100001"], ["--replay", "-1"], ["--measure-stdlib"], ["--require-all"],
             ["--seed", str(1 << 64)], ["--timeout", "0"], ["../stdlib"], ["--strict", "compiler"]]:
     proc = subprocess.run([sys.executable, contracts.__file__, "--list", *bad],
@@ -133,15 +154,19 @@ measured.source_hits.update(["core/example.rv/defer", "example.identity", "core/
 measured.helpers.add("core/extra.rv/f")
 assert measured.report()["source_only"] == ["core/extra.rv/f"]
 assert measured.report()["executed"] == 1 and measured.report()["observed"] == 2
-# Reaching a name only during setup, or only in a suite that does not
-# reference it, cannot substitute for a trial in a suite that names it.
+# A second test reaches the missing function in the same suite but
+# never names it. An additional hit in a different suite is also insufficient.
 sampled = dict(inputs=1, hits=["other.len", "bytes.len"], trial_hits=["other.len"])
 other = dict(inputs=1, hits=["bytes.len"], trial_hits=["bytes.len"])
-callers = [dict(calls=["other.len", "bytes.len"], results=dict(first=sampled)),
-           dict(calls=["other.len"], results=dict(second=other))]
+first = [dict(name="other.len", line=3), dict(name="bytes.len", line=4)]
+callers = [dict(calls=["other.len", "bytes.len"], results=dict(first=sampled, indirect=other),
+                references=dict(first=first, indirect=[])),
+           dict(calls=["other.len"], results=dict(second=other), references=dict(second=first[:1]))]
 calls = contracts.trial_calls(callers)
 assert calls == dict(total=2, executed=1, missing=["bytes.len"])
 callers[1]["calls"].append("bytes.len")
+assert contracts.trial_calls(callers) == calls
+callers[1]["references"]["second"].append(dict(name="bytes.len", line=7, helper="size"))
 assert contracts.trial_calls(callers) == dict(total=2, executed=2, missing=[])
 incomplete = dict(coverage=dict(lines=5, hit=4, branches=2, taken=1), lantern=dict(public=1),
                   trial_calls=calls,
@@ -150,7 +175,7 @@ incomplete = dict(coverage=dict(lines=5, hit=4, branches=2, taken=1), lantern=di
                                examples_only=["fifth"]))
 assert len(contracts.coverage_gaps(incomplete)) == 9
 assert "No compiler line or branch measurements during input trials" in contracts.coverage_gaps(incomplete)
-assert "No trial hit in a suite naming: bytes.len" in contracts.coverage_gaps(incomplete)
+assert "No trial hit in a test referencing: bytes.len" in contracts.coverage_gaps(incomplete)
 incomplete["trial_calls"] = contracts.trial_calls(callers)
 assert "No input trial reached: fifth" in contracts.coverage_gaps(incomplete)
 assert len(contracts.coverage_gaps({})) == 6
@@ -579,6 +604,7 @@ impl<T: Writer> Writer for Buffer<T> {
     assert all(suite["passed"] for suite in adapters["suites"])
     assert adapters["full_check"]["passed"] is False and adapters["full_check"]["gaps"]
     assert adapters["full_check"]["require_compiler_trials"] is True
+    assert adapters["full_check"]["require_case_references"] is True
     suite = contracts.select(contracts.catalog(frozen)["suites"], ["language.probe"])[0]
     source.write_text("fn test_replaced() -> bool { true }", encoding="utf-8")
     contracts.run_batch([suite], options, root=frozen)

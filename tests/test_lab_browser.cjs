@@ -46,6 +46,22 @@ async function test(browser) {
     assert.equal(await page.getAttribute("tr.current", "data-name"), "stdlib.bytes");
     await page.setViewportSize({width: 1280, height: 800});
 
+    await page.goto(pathToFileURL("linked.html").href);
+    await inspect(page, "bytes.len");
+    assert.match(await page.textContent("#function-summary"), /2 tests reference it · 1 matched during trials/);
+    assert.equal(await page.textContent("#function-suites .unmeasured"), "Source only");
+    assert.equal(await page.textContent("#function-suites .trial"), "Failed · Input trials");
+    assert.deepEqual(await page.locator("#function-suites .site-location").allTextContents(),
+                     ["tests/contracts/stdlib/bytes.rv:18", "tests/contracts/stdlib/bytes.rv:56 · via helper<'&>"]);
+    for (const width of [1280, 390, 320]) {
+        await page.setViewportSize({width, height: 640});
+        assert.ok(await page.evaluate(() => Array.from(document.querySelectorAll(
+            "#function-tests, #function-suites, #function-suites li, .site-location"
+        )).every(node => node.scrollWidth <= node.clientWidth + 1)), width);
+    }
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({width: 1280, height: 800});
+
     await page.goto(pathToFileURL("paths.html").href);
     await page.click(".by-function > summary");
     await page.fill("#path-search", "unused");

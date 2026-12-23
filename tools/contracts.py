@@ -28,7 +28,7 @@ MAX_INT = (1 << 64) - 1
 # skip interpolations too. Only a call in a module's own suite counts.
 NON_CODE = contract_coverage.NON_CODE
 CASE = re.compile(r"^fn (test_\w+)\(\)", re.M)
-DECLARATION = re.compile(r"^(?:pub )?fn (\w+)\b", re.M)
+DECLARATION = re.compile(r"^(?:(?:pub|export) )?fn (\w+)\b", re.M)
 # Extra suites name their target explicitly. Incidental imports, including
 # utilities used to construct test inputs, do not count toward that target.
 EXTRA_MODULE_SUITES = {"stdlib.json_limits": "json", "stdlib.storage_session": "storage"}
@@ -198,18 +198,63 @@ def property_cases(source):
             yield case[1]
 
 
+def case_references(source, cases, patterns):
+    """Find a source location for each entry a test or local helper names.
+
+    A handler can be passed as a value, as in task.submit(..., handler).
+    Follow local names even in that position. The location is a source
+    reference. Runtime evidence comes independently from the case trace.
+    """
+    declarations = list(DECLARATION.finditer(source))
+    functions = {decl[1] for decl in declarations}
+    calls, helpers = {}, {}
+    for index, decl in enumerate(declarations):
+        stop = declarations[index + 1].start() if index + 1 < len(declarations) else len(source)
+        body = source[decl.end():stop]
+        uses = re.findall(r"(?<![\w.])(\w+)\b", body)
+        helpers[decl[1]] = sorted(functions.intersection(uses))
+        direct = calls[decl[1]] = {}
+        for pattern, mapping in patterns:
+            for hit in re.finditer(pattern, body):
+                name = mapping.get(hit[1])
+                if name is not None and name not in direct:
+                    direct[name] = 1 + source.count("\n", 0, decl.end() + hit.start())
+    references = {}
+    for case in cases:
+        # Prefer the test's own call over one inside a helper. Visit
+        # recursive helpers just once, in order of distance from the case.
+        sites = {}
+        queue = [case]
+        visited = {case}
+        for function in queue:
+            for name, line in calls[function].items():
+                if name not in sites:
+                    site = dict(name=name, line=line)
+                    if function != case:
+                        site["helper"] = function
+                    sites[name] = site
+            for helper in helpers[function]:
+                if helper not in visited:
+                    visited.add(helper)
+                    queue.append(helper)
+        references[case] = [sites[name] for name in sorted(sites)]
+    return sorted(set().union(*calls.values())), references
+
+
 def catalog(root=ROOT):
     public = contract_coverage.standard_functions(root)
     compiler = compiler_functions(root)
     kernels = {name for name, public_fn in contract_kernels.functions(root).items() if public_fn}
     lantern = contract_coverage.lantern_functions(root)
+    frontend = {name: "compiler." + name for name in compiler}
+    exports = {name: "kernel." + name for name in kernels}
     suites = []
     seen = set()
     covered = set()
     for path in sorted((root / "tests/contracts").glob("*/*.rv")):
         area = path.parent.name
         name = f"{area}.{path.stem}"
-        source = NON_CODE.sub('""', path.read_text(encoding="utf-8"))
+        source = NON_CODE.sub(lambda m: '""' + "\n" * m[0].count("\n"), path.read_text(encoding="utf-8"))
         cases = (contract_kernels.CASE if area == "kernel" else CASE).findall(source)
         if not cases or not re.fullmatch(r"(stdlib|compiler|language|kernel|lantern)\.[a-z][a-z0-9_]*", name):
             raise ValueError(f"invalid or empty contract suite {path}")
@@ -217,33 +262,30 @@ def catalog(root=ROOT):
             if case in seen:
                 raise ValueError(f"duplicate case {case}")
             seen.add(case)
-        calls = set()
+        patterns = []
         if area == "compiler":
-            direct = set(re.findall(r"(?<![\w.])(\w+)\s*\(", source))
-            calls = {"compiler." + fn for fn in direct & compiler.keys()}
+            patterns.append((r"(?<![\w.])(\w+)\s*\(", frontend))
         elif area == "kernel":
-            direct = set(re.findall(r"(?<![\w.])((?:native\.)?\w+)\s*\(", source))
-            calls = {"kernel." + fn for fn in direct & kernels}
+            patterns.append((r"(?<![\w.])((?:native\.)?\w+)\s*\(", exports))
         elif area == "lantern":
             for alias in re.findall(r"\buse lantern(?: as (\w+))?;", source):
                 pattern = rf"\b{alias or 'lantern'}\.(\w+)\s*(?:::<|\()"
-                calls.update(lantern[fn] for fn in re.findall(pattern, source) if fn in lantern)
+                patterns.append((pattern, lantern))
         elif area == "stdlib":
             mod = EXTRA_MODULE_SUITES.get(name, path.stem)
             for module, alias in re.findall(r"\buse std (\w+)(?: as (\w+))?;", source):
                 if module == mod:
                     pattern = rf"\b{alias or mod}\.(\w+)\s*(?:::<|\()"
-                    calls |= {f"{mod}.{fn}" for fn in re.findall(pattern, source)} & public.get(mod, set())
+                    patterns.append((pattern, {fn.split(".", 1)[1]: fn for fn in public.get(mod, ())}))
+        calls, references = case_references(source, cases, patterns)
         covered.update(calls)
         suites.append(dict(name=name, source=path.relative_to(root).as_posix(),
-                           cases=cases, calls=sorted(calls),
+                           cases=cases, calls=calls, references=references,
                            properties=cases if area == "kernel" else list(property_cases(source))))
     std = set().union(*public.values())
-    frontend = {"compiler." + name for name in compiler}
-    exports = {"kernel." + name for name in kernels}
     return dict(suites=suites, stdlib=len(std), compiler=len(frontend), kernels=len(exports),
                 lantern_exports=len(lantern), source_id=source_id(root),
-                missing=sorted((std | frontend | exports | set(lantern.values())) - covered))
+                missing=sorted((std | set(frontend.values()) | set(exports.values()) | set(lantern.values())) - covered))
 
 
 class CoverageTrace(list):
@@ -730,15 +772,16 @@ def source_coverage(root, suites, measurement):
 
 
 def trial_calls(suites):
-    """Credit a listed entry if a trial reached it in a suite that names it."""
+    """Credit a listed entry only in a test that references and reaches it."""
     listed = set()
     reached = set()
     for suite in suites:
         names = set(suite["calls"])
         listed.update(names)
-        for row in suite["results"].values():
+        for case, row in suite["results"].items():
             if row.get("inputs", 0):
-                reached.update(names.intersection(row.get("hits", ()), row.get("trial_hits", ())))
+                linked = {site["name"] for site in suite["references"][case]}
+                reached.update(names.intersection(linked, row.get("hits", ()), row.get("trial_hits", ())))
     return dict(total=len(listed), executed=len(reached), missing=sorted(listed - reached))
 
 
@@ -751,7 +794,7 @@ def coverage_gaps(report):
     if not calls or not calls["total"]:
         gaps.append("No trial measurements for direct calls")
     elif calls["missing"]:
-        gaps.append("No trial hit in a suite naming: " + ", ".join(calls["missing"]))
+        gaps.append("No trial hit in a test referencing: " + ", ".join(calls["missing"]))
     coverage = report.get("coverage")
     if not coverage or not coverage["lines"] or not coverage["branches"]:
         gaps.append("No compiler coverage")
@@ -870,7 +913,7 @@ def execute(report, args, measurement, root=ROOT):
         if args.strict and (library["missing"] or lantern["missing"]):
             success = False
         if not args.json:
-            print("Listed functions reached in a suite naming them {executed}/{total}".format(**calls))
+            print("Listed functions reached during trials by a test referencing them {executed}/{total}".format(**calls))
             print("Lantern entries {executed}/{public}".format(**lantern))
             if lantern["missing"] and args.strict:
                 print("No Lantern hit:", ", ".join(lantern["missing"]))
@@ -888,7 +931,8 @@ def execute(report, args, measurement, root=ROOT):
             success = False
             if not args.json:
                 print("\n".join(gaps))
-        report["full_check"] = dict(passed=success, gaps=gaps, require_compiler_trials=True)
+        report["full_check"] = dict(passed=success, gaps=gaps, require_compiler_trials=True,
+                                    require_case_references=True)
     return success
 
 
@@ -900,7 +944,7 @@ def main():
     parser.add_argument("--require-all", action="store_true",
                         help="include --strict --measure-stdlib and require input trials to reach "
                              "all RustV bodies, all measured compiler lines and branch outcomes, "
-                             "and each named entry in a suite that references it")
+                             "and each named entry in a test that references it")
     parser.add_argument("--measure-stdlib", action="store_true",
                         help="build an isolated SDK with RustV function entry probes")
     parser.add_argument("--json", action="store_true")
