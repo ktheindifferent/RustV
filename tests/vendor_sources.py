@@ -61,6 +61,7 @@ with tempfile.TemporaryDirectory() as td:
     resolved = {p["name"] for p in vendor_sdk.packages(ROOT / "stdlib")}
     assert resolved.isdisjoint({"snap", "zstd", "zstd-safe", "zstd-sys"})
     assert resolved.isdisjoint({"gif", "color_quant"})
+    assert resolved.isdisjoint({"zune-core", "zune-jpeg"})
     # Native build tooling and tree-sitter still use regex transitively.
     assert "regex" not in {name for name, _, _ in listed}
     assert not {"regex", "regex-automata", "regex-syntax", "aho-corasick"} & {

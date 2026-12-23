@@ -84,7 +84,7 @@ fn decode(bytes: &[u8], name: &str) -> Result<Image, String> {
 }
 
 #[cfg(target_family = "wasm")]
-fn encode(source: Image, name: &str, _: bool) -> Result<Arc<[u8]>, String> {
+fn encode(source: Image, name: &str) -> Result<Arc<[u8]>, String> {
     if name == "bmp" {
         return super::sdl::bitmap::encode(source);
     }
@@ -151,15 +151,12 @@ pub fn rv_encode(source: Image, format: String) -> TaskFuture<Result<Arc<[u8]>, 
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn encode(source: Image, name: &str, rgb: bool) -> Result<Arc<[u8]>, String> {
+fn encode(source: Image, name: &str) -> Result<Arc<[u8]>, String> {
     let codec = extension(name)?;
     if codec == ImageFormat::Bmp {
         return super::sdl::bitmap::encode(source);
     }
-    let mut image = DynamicImage::ImageRgba8(pixels(source)?);
-    if rgb {
-        image = DynamicImage::ImageRgb8(image.into_rgb8());
-    }
+    let image = DynamicImage::ImageRgba8(pixels(source)?);
     let mut output = Cursor::new(Vec::new());
     image.write_to(&mut output, codec).map_err(|e| e.to_string())?;
     Ok(Arc::from(output.into_inner()))

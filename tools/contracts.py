@@ -49,6 +49,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.raster_hdr": ("raster",),
     "stdlib.raster_ico": ("raster",),
     "stdlib.raster_gif": ("raster",),
+    "stdlib.raster_jpeg": ("raster",),
     "stdlib.raster_png": ("raster",),
     "stdlib.raster_qoi": ("raster",),
     "stdlib.recurrent": ("autodiff",),

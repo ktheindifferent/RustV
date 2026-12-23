@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Huffman-coded JPEG with eight-bit samples. Sequential scans can
+// transform each block immediately. Progressive scans retain coefficients
+// and replace them with smaller sample blocks in ascending address order.
+use native;
+
+fn _j_decode(native.View data, _JFrame frame, native.Buffer work, native.Buffer pixels,
+             native.Buffer out, bool direct) -> result<int> {
+    let state = native.view(work);
+    let mut pos = 2;
+    let mut have_frame = false;
+    let mut scans = 0;
+    native.put_u8(work, 42, 255);
+    while pos < native.length(data) {
+        let (tag, at) = _j_marker(data, pos)?;
+        if tag == 0xd9 {
+            for i in 0..frame.count {
+                if native.u8(state, 1088 + 64 * i) == 0 { return err("missing JPEG component data"); }
+                if frame.progressive {
+                    let p = _j_plane(data, frame, i);
+                    let length = p.h * p.v * frame.across * frame.down;
+                    for j in p.first..(p.first + length) {
+                        let block = native.slice(native.view(pixels), 128 * j, 128);
+                        _j_idct(block, state, 576 + i * 128, pixels, 64 * j);
+                    }
+                }
+            }
+            _j_paint(data, native.view(pixels), frame, out, native.u8(state, 42), direct);
+            return ok(at);
+        }
+        let end = _j_end(data, at)?;
+        let start = at + 2;
+        pos = end;
+        if tag == 0xc0 || tag == 0xc1 || tag == 0xc2 {
+            if at != frame.start { return err("multiple JPEG frames"); }
+            have_frame = true;
+        } else if tag == 0xdb {
+            _j_quant(data, start, end, work)?;
+        } else if tag == 0xc4 {
+            _j_huffman(data, start, end, work)?;
+        } else if tag == 0xdd {
+            if start + 2 != end { return err("invalid JPEG restart interval"); }
+            native.put_u16(work, 40, _be16(data, start));
+        } else if tag == 0xda {
+            if !have_frame || scans >= 512 { return err("invalid JPEG scan sequence"); }
+            scans += 1;
+            pos = _j_scan(data, start, end, frame, work, pixels)?;
+        } else if tag >= 0xe0 && tag <= 0xef {
+            if tag == 0xee && start + 12 <= end && native.equal(native.slice(data, start, 5), b"Adobe") {
+                native.put_u8(work, 42, native.u8(data, start + 11));
+            }
+        } else if tag != 0xfe { return err("unsupported JPEG marker"); }
+    }
+    err("missing JPEG end")
+}
+
+fn _read_jpeg(native.View data, bool direct) -> result<image> {
+    let frame = _j_layout(data)?;
+    let size = frame.blocks * (if frame.progressive { 128 } else { 64 });
+    canvas(frame.w, frame.h, |out| {
+        storage(9728 + size, |mem| {
+            _j_decode(data, frame, native.region(mem, 0, 9728),
+                      native.region(mem, 9728, size), out, direct)
+        })?;
+        ok(())
+    })
+}

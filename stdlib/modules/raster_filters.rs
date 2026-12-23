@@ -32,8 +32,8 @@ mod host {
         super::decode(input(data)?, &name)
     }
 
-    pub(super) fn rv_compress(source: Image, name: String, rgb: bool) -> Result<Arc<[u8]>, String> {
-        super::encode(source, &name, rgb)
+    pub(super) fn rv_compress(source: Image, name: String) -> Result<Arc<[u8]>, String> {
+        super::encode(source, &name)
     }
 
     pub(super) fn rv_vectors() -> bool {

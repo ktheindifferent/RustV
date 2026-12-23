@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// T.81 Annex A. Each row of the cosine basis is scaled by 2^14.
+// Use signed 64-bit partial sums through both transforms. A coefficient
+// fits in 16 bits and each basis element has magnitude below 8192.
+use native;
+use std math;
+
+fn _j_zig(int index) -> int {
+    let order = array[
+        0, 1, 8, 16, 9, 2, 3, 10,
+        17, 24, 32, 25, 18, 11, 4, 5,
+        12, 19, 26, 33, 40, 48, 41, 34,
+        27, 20, 13, 6, 7, 14, 21, 28,
+        35, 42, 49, 56, 57, 50, 43, 36,
+        29, 22, 15, 23, 30, 37, 44, 51,
+        58, 59, 52, 45, 38, 31, 39, 46,
+        53, 60, 61, 54, 47, 55, 62, 63
+    ];
+    order[index]
+}
+
+fn _j_basis(int index) -> i64 {
+    let basis = array[
+        5793i64, 8035i64, 7568i64, 6811i64, 5793i64, 4551i64, 3135i64, 1598i64,
+        5793i64, 6811i64, 3135i64, -1598i64, -5793i64, -8035i64, -7568i64, -4551i64,
+        5793i64, 4551i64, -3135i64, -8035i64, -5793i64, 1598i64, 7568i64, 6811i64,
+        5793i64, 1598i64, -7568i64, -4551i64, 5793i64, 6811i64, -3135i64, -8035i64,
+        5793i64, -1598i64, -7568i64, 4551i64, 5793i64, -6811i64, -3135i64, 8035i64,
+        5793i64, -4551i64, -3135i64, 8035i64, -5793i64, -1598i64, 7568i64, -6811i64,
+        5793i64, -6811i64, 3135i64, 1598i64, -5793i64, 8035i64, -7568i64, 4551i64,
+        5793i64, -8035i64, 7568i64, -6811i64, 5793i64, -4551i64, 3135i64, -1598i64
+    ];
+    basis[index]
+}
+
+fn _j_byte(i64 value) -> int {
+    if value < 0i64 { 0 } else if value > 255i64 { 255 } else { math.i64_bits(value) }
+}
+
+fn _j_idct(native.View block, native.View state, int q, native.Buffer out, int start) {
+    let mut coeff = array[0i64; 64];
+    let mut temp = array[0i64; 64];
+    let mut constant = true;
+    for i in 0..64 {
+        let value = native.i16(block, i * 2);
+        if value == 0i64 { continue; }
+        if i > 0 { constant = false; }
+        coeff[_j_zig(i)] = value * math.i64_from_bits(native.u16(state, q + i * 2));
+    }
+    if constant {
+        native.fill_u8(out, start, 64, _j_byte(128i64 + ((coeff[0] + 4i64) >> 3)));
+        return;
+    }
+    for v in 0..8 {
+        let at = v * 8;
+        let mut empty = true;
+        for u in 1..8 {
+            if coeff[at + u] != 0i64 { empty = false; break; }
+        }
+        for x in 0..8 {
+            let mut sum = coeff[at] * _j_basis(0);
+            if !empty {
+                for u in 1..8 { sum += _j_basis(x * 8 + u) * coeff[at + u]; }
+            }
+            temp[at + x] = sum;
+        }
+    }
+    for y in 0..8 {
+        for x in 0..8 {
+            let mut sum = 134217728i64;
+            for v in 0..8 { sum += _j_basis(y * 8 + v) * temp[v * 8 + x]; }
+            native.put_u8(out, start + y * 8 + x, _j_byte(128i64 + (sum >> 28)));
+        }
+    }
+}

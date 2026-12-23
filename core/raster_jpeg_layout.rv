@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// ITU T.81, Annex B. Parse the frame first to size the component planes.
+// The second pass reads tables and scans in file order.
+use native;
+
+copy struct _JFrame(int start, int w, int h, int count, int mx, int my,
+                    int across, int down, int blocks, bool progressive);
+copy struct _JPlane(int id, int h, int v, int q, int first, int pitch, int w, int height);
+copy struct _JScan(int start, int count, int low, int high, int ah, int al);
+
+fn _j_marker(native.View data, mut int pos) -> result<(int, int)> {
+    if native.u8(data, pos) != 255 { return err("missing JPEG marker"); }
+    while native.u8(data, pos) == 255 { pos += 1; }
+    let tag = native.u8(data, pos);
+    if tag == 0 { return err("invalid JPEG marker"); }
+    ok((tag, pos + 1))
+}
+
+fn _j_end(native.View data, int at) -> result<int> {
+    let size = _be16(data, at);
+    if size < 2 || at + size > native.length(data) { return err("invalid JPEG segment length"); }
+    ok(at + size)
+}
+
+fn _j_layout(native.View data) -> result<_JFrame> {
+    if !_prefix(data, hex"ffd8") { return err("missing JPEG start"); }
+    let mut pos = 2;
+    while pos < native.length(data) {
+        let (tag, at) = _j_marker(data, pos)?;
+        if tag == 0xd9 || tag == 0xda { break; }
+        pos = _j_end(data, at)?;
+        if tag != 0xc0 && tag != 0xc1 && tag != 0xc2 { continue; }
+        let count = native.u8(data, at + 7);
+        if native.u8(data, at + 2) != 8 || (count != 1 && count != 3 && count != 4) ||
+           pos != at + 8 + 3 * count { return err("unsupported JPEG frame"); }
+        let w = _be16(data, at + 5);
+        let h = _be16(data, at + 3);
+        dimensions(w, h)?;
+        let mut mx = 1;
+        let mut my = 1;
+        let mut units = 0;
+        for i in 0..count {
+            let offset = at + 8 + 3 * i;
+            let id = native.u8(data, offset);
+            for j in 0..i {
+                if native.u8(data, at + 8 + j * 3) == id { return err("duplicate JPEG component"); }
+            }
+            let factor = native.u8(data, offset + 1);
+            let x = factor >> 4;
+            let y = factor & 15;
+            if x < 1 || x > 4 || y < 1 || y > 4 || native.u8(data, offset + 2) > 3 {
+                return err("invalid JPEG sampling");
+            }
+            if count > 1 {
+                if x > mx { mx = x; }
+                if y > my { my = y; }
+                units += x * y;
+            } else { units = 1; }
+        }
+        let across = (w + 8 * mx - 1) / (8 * mx);
+        let down = (h + 8 * my - 1) / (8 * my);
+        let blocks = across * down * units;
+        if units > 10 || blocks * 64 > 4 * pixel_limit() {
+            return err("JPEG sample storage exceeds limit");
+        }
+        return ok(_JFrame(at, w, h, count, mx, my, across, down, blocks, tag == 0xc2));
+    }
+    err("missing JPEG frame")
+}
+
+fn _j_plane(native.View data, _JFrame frame, int index) -> _JPlane {
+    let mut first = 0;
+    for i in 0..index {
+        let hv = native.u8(data, frame.start + 9 + 3 * i);
+        first += (hv >> 4) * (hv & 15) * frame.across * frame.down;
+    }
+    let pos = frame.start + 8 + 3 * index;
+    let hv = if frame.count == 1 { 17 } else { native.u8(data, pos + 1) };
+    let h = hv >> 4;
+    let v = hv & 15;
+    _JPlane(native.u8(data, pos), h, v, native.u8(data, pos + 2), first, frame.across * h,
+            (frame.w * h + frame.mx - 1) / frame.mx, (frame.h * v + frame.my - 1) / frame.my)
+}

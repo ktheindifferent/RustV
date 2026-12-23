@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Baseline JFIF, three components at full sampling. The quantizers are
+// T.81 Annex K tables at quality 75. Use the Annex K Huffman tables for
+// both the file and the symbol lookup so their assignments always agree.
+use native;
+use std math;
+
+fn _j_header(native.Buffer out, int w, int h) {
+    native.copy(out, 0, hex"ffd8ffe000104a46494600010100000100010000ffdb008400080606070605080707070909080a0c", 0, 40);
+    native.copy(out, 40, hex"140d0c0b0b0c1912130f141d1a1f1e1d1a1c1c20242e2720222c231c1c2837292c30313434341f27", 0, 40);
+    native.copy(out, 80, hex"393d38323c2e333432010909090c0b0c180d0d1832211c2132323232323232323232323232323232", 0, 40);
+    native.copy(out, 120, hex"32323232323232323232323232323232323232323232323232323232323232323232ffc000110800", 0, 40);
+    native.copy(out, 160, hex"00000003011100021101031101ffc401a20000010501010101010100000000000000000102030405", 0, 40);
+    native.copy(out, 200, hex"060708090a0b100002010303020403050504040000017d0102030004110512213141061351610722", 0, 40);
+    native.copy(out, 240, hex"7114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a", 0, 40);
+    native.copy(out, 280, hex"434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a", 0, 40);
+    native.copy(out, 320, hex"92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5", 0, 40);
+    native.copy(out, 360, hex"d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9fa010003010101010101010101000000", 0, 40);
+    native.copy(out, 400, hex"0000000102030405060708090a0b1100020102040403040705040400010277000102031104052131", 0, 40);
+    native.copy(out, 440, hex"061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a2627", 0, 40);
+    native.copy(out, 480, hex"28292a35363738393a434445464748494a535455565758595a636465666768696a73747576777879", 0, 40);
+    native.copy(out, 520, hex"7a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4", 0, 40);
+    native.copy(out, 560, hex"c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c030100", 0, 40);
+    native.copy(out, 600, hex"02110311003f00", 0, 7);
+    native.put_u8(out, 159, h >> 8);
+    native.put_u8(out, 160, h);
+    native.put_u8(out, 161, w >> 8);
+    native.put_u8(out, 162, w);
+}
+
+fn _j_assign(native.View file, native.Buffer work, int counts, int table) {
+    let mut code = 0;
+    let mut pos = counts + 16;
+    for width in 1..17 {
+        let count = native.u8(file, counts + width - 1);
+        for i in 0..count {
+            let symbol = native.u8(file, pos);
+            native.put_u32(work, table + symbol * 4, (width << 16) | code);
+            code += 1;
+            pos += 1;
+        }
+        code *= 2;
+    }
+}
+
+// Flush whole bytes only. A 0xff inside a coded scan needs a zero byte
+// to distinguish it from the start of a marker.
+fn _j_emit(native.Buffer out, native.Buffer work, int value, int width) {
+    let state = native.view(work);
+    let mut bits = native.u8(state, 6) + width;
+    let word = (native.u8(state, 4) << width) | value;
+    let mut pos = native.u32(state, 0);
+    while bits >= 8 {
+        bits -= 8;
+        let byte = (word >> bits) & 255;
+        native.put_u8(out, pos, byte);
+        pos += 1;
+        if byte == 255 {
+            native.put_u8(out, pos, 0);
+            pos += 1;
+        }
+    }
+    native.put_u32(work, 0, pos);
+    native.put_u8(work, 4, word & ((1 << bits) - 1));
+    native.put_u8(work, 6, bits);
+}
+
+fn _j_value(native.Buffer out, native.Buffer work, int table, int run, i64 value) {
+    let magnitude = math.i64_bits(if value < 0i64 { 0i64 - value } else { value });
+    let mut width = 0;
+    while 1 << width <= magnitude { width += 1; }
+    let signed = if value < 0i64 { ((1 << width) - 1) - magnitude } else { magnitude };
+    let symbol = (run << 4) | width;
+    let item = native.u32(native.view(work), table + 4 * symbol);
+    _j_emit(out, work, ((item & 65535) << width) | signed, (item >> 16) + width);
+}
+
+fn _j_channel(native.View data, int at, int channel) -> i64 {
+    let r = math.i64_from_bits(native.u8(data, at));
+    let g = math.i64_from_bits(native.u8(data, at + 1));
+    let b = math.i64_from_bits(native.u8(data, at + 2));
+    if channel == 0 { return ((19595i64 * r + 38470i64 * g + 7471i64 * b + 32768i64) >> 16) - 128i64; }
+    if channel == 1 { return (32768i64 * b - 11059i64 * r - 21709i64 * g + 32767i64) >> 16; }
+    (32768i64 * r - 27439i64 * g - 5329i64 * b + 32767i64) >> 16
+}
+
+fn _j_forward(native.View data, int w, int h, int col, int row, int channel,
+              native.Buffer out, native.Buffer work) {
+    let state = native.view(work);
+    let file = native.view(out);
+    let dt = if channel == 0 { 24 } else { 2072 };
+    let at = dt + 1024;
+    let table = if channel == 0 { 25 } else { 90 };
+    let mut temp = array[0i64; 64];
+    for y in 0..8 {
+        let mut samples = array[0i64; 8];
+        let sy = if row + y >= h { h - 1 } else { row + y };
+        for x in 0..8 {
+            let sx = if col + x >= w { w - 1 } else { col + x };
+            samples[x] = _j_channel(data, 4 * (sy * w + sx), channel);
+        }
+        for u in 0..8 {
+            let mut sum = 0i64;
+            for x in 0..8 { sum += samples[x] * _j_basis(8 * x + u); }
+            temp[8 * y + u] = sum;
+        }
+    }
+    let mut zeros = 0;
+    for i in 0..64 {
+        let point = _j_zig(i);
+        let u = point & 7;
+        let v = point / 8;
+        let mut sum = 0i64;
+        for y in 0..8 { sum += temp[8 * y + u] * _j_basis(8 * y + v); }
+        let scale = math.i64_from_bits(native.u8(file, table + i)) << 28;
+        let rounded = if sum < 0i64 { sum - scale / 2i64 } else { sum + scale / 2i64 };
+        let value = rounded / scale;
+        if i == 0 {
+            let offset = 8 + channel * 4;
+            let previous = native.i32(state, offset);
+            _j_value(out, work, dt, 0, value - previous);
+            native.put_i32(work, offset, value);
+        } else if value == 0i64 {
+            zeros += 1;
+        } else {
+            while zeros >= 16 {
+                _j_value(out, work, at, 15, 0i64);
+                zeros -= 16;
+            }
+            _j_value(out, work, at, zeros, value);
+            zeros = 0;
+        }
+    }
+    if zeros > 0 { _j_value(out, work, at, 0, 0i64); }
+}
+
+fn _j_send(native.View data, int w, int h, native.Buffer out, native.Buffer work) -> result<int> {
+    _j_header(out, w, h);
+    let file = native.view(out);
+    let state = native.view(work);
+    native.put_u32(work, 0, 607);
+    _j_assign(file, work, 178, 24);
+    _j_assign(file, work, 207, 1048);
+    _j_assign(file, work, 386, 2072);
+    _j_assign(file, work, 415, 3096);
+    for y in 0..((h + 7) / 8) {
+        for x in 0..((w + 7) / 8) {
+            for channel in 0..3 {
+                _j_forward(data, w, h, 8 * x, 8 * y, channel, out, work);
+            }
+            if native.u32(state, 0) + 2 > native.capacity(out) { return ok(0); }
+        }
+    }
+    let padding = (8 - native.u8(state, 6)) & 7;
+    _j_emit(out, work, (1 << padding) - 1, padding);
+    let end = native.u32(state, 0);
+    if end + 2 > native.capacity(out) { return ok(0); }
+    native.copy(out, end, hex"ffd9", 0, 2);
+    ok(end + 2)
+}
+
+fn _write_jpeg(image source) -> result<bytes> {
+    let (w, h) = shape(source)?;
+    let blocks = ((w + 7) / 8) * ((h + 7) / 8);
+    // Most photographs fit the first estimate. Bound each retry and
+    // rebuild from the original pixels if byte stuffing needs more room.
+    let limit = 4096 + 4 * pixel_limit();
+    let mut size = 1024 + blocks * 128;
+    loop {
+        let file = encode_pixels(source, size, |data, out| {
+            storage(4120, |work| { _j_send(data, w, h, out, work) })
+        })?;
+        // A zero-length result requests a retry. byte_at returns 256 at EOF.
+        if byte_at(file, 0) < 256 { return ok(file); }
+        if size >= limit { return err("JPEG exceeds output limit"); }
+        size *= 2;
+        if size > limit { size = limit; }
+    }
+}

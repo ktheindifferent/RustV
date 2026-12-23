@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Component samples are stored in 8x8 block order. Interpolate between
+// neighboring sample centers, extending the edges of the logical plane.
+use native;
+use std math;
+
+fn _j_point(native.View samples, _JPlane plane, int x, int y) -> int {
+    let block = plane.first + (y / 8) * plane.pitch + x / 8;
+    native.u8(samples, 64 * block + (y & 7) * 8 + (x & 7))
+}
+
+fn _j_axis(int i, int scale, int full, int extent) -> (int, int, int) {
+    if scale == full { return (i, i, 0); }
+    let center = (i * 2 + 1) * scale;
+    if center <= full { return (0, 0, 0); }
+    let first = (center - full) / (2 * full);
+    if first + 1 >= extent { return (extent - 1, extent - 1, 0); }
+    (first, first + 1, (center - full) % (2 * full))
+}
+
+fn _j_sample(native.View samples, _JFrame f, _JPlane p, int x, int y) -> int {
+    if p.h == f.mx && p.v == f.my { return _j_point(samples, p, x, y); }
+    // Very narrow subsampled rows have no interior chroma sample.
+    // Expand them by replication in both dimensions, as libjpeg does.
+    if p.w <= 2 && p.h * 2 == f.mx {
+        return _j_point(samples, p, x / 2, (y * p.v) / f.my);
+    }
+    let (left, right, u) = _j_axis(x, p.h, f.mx, p.w);
+    let (top, bottom, v) = _j_axis(y, p.v, f.my, p.height);
+    let dx = 2 * f.mx;
+    let dy = 2 * f.my;
+    let a = _j_point(samples, p, left, top) * (dx - u) + _j_point(samples, p, right, top) * u;
+    let b = _j_point(samples, p, left, bottom) * (dx - u) + _j_point(samples, p, right, bottom) * u;
+    // Alternate the direction of exact half-way cases along a row.
+    let mut bias = dx * dy / 2;
+    if p.h * 2 == f.mx {
+        if (p.v == f.my && (x & 1) == 0) || (p.v * 2 == f.my && (x & 1) == 1) { bias -= 1; }
+    }
+    (a * (dy - v) + b * v + bias) / (dx * dy)
+}
+
+fn _j_rgb(int luma, int blue, int red) -> (int, int, int) {
+    let y = math.i64_from_bits(luma);
+    let cb = math.i64_from_bits(blue) - 128i64;
+    let cr = math.i64_from_bits(red) - 128i64;
+    let r = y + ((91881i64 * cr + 32768i64) >> 16);
+    let g = y + ((32768i64 - 22554i64 * cb - 46802i64 * cr) >> 16);
+    let b = y + ((116130i64 * cb + 32768i64) >> 16);
+    (_j_byte(r), _j_byte(g), _j_byte(b))
+}
+
+fn _j_paint(native.View data, native.View samples, _JFrame f, native.Buffer out,
+            int adobe, bool direct) {
+    let a = _j_plane(data, f, 0);
+    let b = if f.count > 1 { _j_plane(data, f, 1) } else { a };
+    let c = if f.count > 1 { _j_plane(data, f, 2) } else { a };
+    let d = if f.count == 4 { _j_plane(data, f, 3) } else { a };
+    let rgb = direct || adobe == 0 || (a.id == 82 && b.id == 71 && c.id == 66);
+    for y in 0..f.h {
+        for x in 0..f.w {
+            let to = 4 * (y * f.w + x);
+            let one = _j_sample(samples, f, a, x, y);
+            if f.count == 1 {
+                native.fill_u8(out, to, 3, one);
+                native.put_u8(out, to + 3, 255);
+                continue;
+            }
+            let two = _j_sample(samples, f, b, x, y);
+            let three = _j_sample(samples, f, c, x, y);
+            let (r, g, blue) = if (f.count == 3 && !rgb) || (f.count == 4 && adobe == 2) {
+                _j_rgb(one, two, three)
+            } else { (one, two, three) };
+            if f.count == 4 {
+                let black = _j_sample(samples, f, d, x, y);
+                let factor = if adobe == 255 { 255 - black } else { black };
+                let colors = array[r, g, blue];
+                for i in 0..3 {
+                    let ink = if adobe == 0 { colors[i] } else { 255 - colors[i] };
+                    native.put_u8(out, to + i, (ink * factor + 127) / 255);
+                }
+            } else {
+                native.put_u8(out, to, r);
+                native.put_u8(out, to + 1, g);
+                native.put_u8(out, to + 2, blue);
+            }
+            native.put_u8(out, to + 3, 255);
+        }
+    }
+}
