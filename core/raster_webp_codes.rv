@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build a bounded Huffman tree for each channel. At most 280 leaves are
+// needed by the writer. A parent index of zero marks an unmerged node.
+use native;
+
+fn _we_min(native.View nodes, int count, int skip) -> int {
+    let mut low = 0xffffffff;
+    let mut chosen = 0;
+    for i in 0..count {
+        if i == skip || native.u16(nodes, 8 * i + 4) != 0 { continue; }
+        let n = native.u32(nodes, 8 * i);
+        if n < low {
+            low = n;
+            chosen = i;
+        }
+    }
+    chosen
+}
+
+fn _we_depths(native.View histogram, int size, native.Buffer lengths, native.Buffer nodes,
+              int shrink) -> int {
+    native.fill_u8(lengths, 0, size, 0);
+    let read = native.view(nodes);
+    let mut count = 0;
+    for i in 0..size {
+        let weight = native.u32(histogram, i * 4);
+        if weight != 0 {
+            native.put_u32(nodes, 8 * count, 1 + ((weight - 1) >> shrink));
+            native.put_u16(nodes, 8 * count + 4, 0);
+            native.put_u16(nodes, 8 * count + 6, i);
+            count += 1;
+        }
+    }
+    if count == 0 {
+        native.put_u8(lengths, 0, 1);
+        return 1;
+    }
+    for i in count..(2 * count - 1) {
+        let a = _we_min(read, i, i);
+        let b = _we_min(read, i, a);
+        native.put_u16(nodes, a * 8 + 4, i);
+        native.put_u16(nodes, b * 8 + 4, i);
+        native.put_u16(nodes, i * 8 + 4, 0);
+        native.put_u32(nodes, i * 8, native.u32(read, a * 8) + native.u32(read, b * 8));
+    }
+    let mut maximum = 1;
+    for i in 0..count {
+        let mut parent = native.u16(read, i * 8 + 4);
+        let mut depth = 0;
+        while parent != 0 {
+            depth += 1;
+            parent = native.u16(read, parent * 8 + 4);
+        }
+        if depth > maximum { maximum = depth; }
+        native.put_u8(lengths, native.u16(read, 8 * i + 6), if count == 1 { 1 } else { depth });
+    }
+    maximum
+}
+
+// The low nibble stores the length. Single-symbol tables write zero
+// bits even though the length in the table description is one.
+fn _we_assign(native.View lengths, native.Buffer table) {
+    let mut counts = array[0; 16];
+    let mut start = array[0; 16];
+    let mut symbols = 0;
+    for i in 0..native.length(lengths) {
+        let width = native.u8(lengths, i);
+        if width > 0 {
+            counts[width] += 1;
+            symbols += 1;
+        }
+    }
+    for i in 1..16 {
+        start[i] = (start[i - 1] + counts[i - 1]) * 2;
+    }
+    for i in 0..native.length(lengths) {
+        let width = native.u8(lengths, i);
+        let mut value = 0;
+        if width != 0 && symbols > 1 {
+            value = (_reverse_code(start[width], width) << 4) | width;
+            start[width] += 1;
+        }
+        native.put_u32(table, i * 4, value);
+    }
+}
+
+fn _we_put(native.Buffer out, int pos, native.View table, int symbol) -> int {
+    let word = native.u32(table, symbol * 4);
+    _bits(out, pos, word >> 4, word & 15)
+}
+
+fn _we_run(native.View lengths, int start) -> int {
+    let mut end = start + 1;
+    while end < native.length(lengths) && end - start < 138 && native.u8(lengths, end) == 0 {
+        end += 1;
+    }
+    end - start
+}
+
+fn _we_length_codes(native.View lengths, native.Buffer widths) {
+    let read = native.view(widths);
+    native.fill_u8(widths, 0, 19, 0);
+    let mut active = 0;
+    for i in 0..native.length(lengths) {
+        let symbol = native.u8(lengths, i);
+        if native.u8(read, symbol) == 0 {
+            active += 1;
+            native.put_u8(widths, symbol, 1);
+        }
+    }
+    if native.u8(read, 0) > 0 {
+        native.put_u8(widths, 17, 1);
+        native.put_u8(widths, 18, 1);
+        active += 2;
+    }
+    if active == 1 { return; }
+    let mut width = 1;
+    while 1 << width < active { width += 1; }
+    let mut short = (1 << width) - active;
+    for i in 0..19 {
+        if native.u8(read, i) != 0 {
+            let length = if short > 0 { width - 1 } else { width };
+            native.put_u8(widths, i, length);
+            if short > 0 { short -= 1; }
+        }
+    }
+}
+
+fn _we_describe(native.Buffer out, mut int pos, native.View lengths, native.Buffer work) -> int {
+    let mut count = 0;
+    let mut first = 0;
+    let mut second = 0;
+    for i in 0..native.length(lengths) {
+        if native.u8(lengths, i) != 0 {
+            if count == 0 { first = i; } else { second = i; }
+            count += 1;
+        }
+    }
+    if count <= 2 && first < 256 && second < 256 {
+        pos = _bits(out, pos, if count == 1 { 1 } else { 3 }, 2);
+        if first <= 1 {
+            pos = _bits(out, pos, first * 2, 2);
+        } else { pos = _bits(out, pos, first * 2 + 1, 9); }
+        if count == 2 { pos = _bits(out, pos, second, 8); }
+        return pos;
+    }
+    let widths = native.region(work, 0, 19);
+    let table = native.region(work, 20, 76);
+    _we_length_codes(lengths, widths);
+    let sizes = native.view(widths);
+    _we_assign(sizes, table);
+    let codes = native.view(table);
+    let mut used = 19;
+    while used > 4 && native.u8(sizes, _wl_order(used - 1)) == 0 { used -= 1; }
+    pos = _bits(out, pos, (used - 4) << 1, 5);
+    for i in 0..used { pos = _bits(out, pos, native.u8(sizes, _wl_order(i)), 3); }
+    pos = _bits(out, pos, 0, 1);
+    let mut i = 0;
+    while i < native.length(lengths) {
+        let width = native.u8(lengths, i);
+        if width == 0 {
+            let run = _we_run(lengths, i);
+            if run >= 3 {
+                if run >= 11 {
+                    pos = _we_put(out, pos, codes, 18);
+                    pos = _bits(out, pos, run - 11, 7);
+                } else {
+                    pos = _we_put(out, pos, codes, 17);
+                    pos = _bits(out, pos, run - 3, 3);
+                }
+                i += run;
+                continue;
+            }
+        }
+        pos = _we_put(out, pos, codes, width);
+        i += 1;
+    }
+    pos
+}
+
+fn _we_codes(native.Buffer out, mut int pos, native.Buffer tables, native.Buffer work) -> int {
+    let nodes = native.region(work, 280, 4480);
+    for c in 0..5 {
+        let size = _wl_channel(c, 0);
+        let table = native.region(tables, 1120 * c, size * 4);
+        let lengths = native.region(work, 0, size);
+        let mut shrink = 0;
+        while _we_depths(native.view(table), size, lengths, nodes, shrink) > 15 {
+            shrink += 1;
+        }
+        pos = _we_describe(out, pos, native.view(lengths), nodes);
+        _we_assign(native.view(lengths), table);
+    }
+    pos
+}

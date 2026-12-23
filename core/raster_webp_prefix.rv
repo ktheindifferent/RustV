@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RFC 9649 section 3.7. WebP and DEFLATE use the same least-bit-first
+// packing of canonical codes. A one-symbol WebP tree consumes no bits.
+use native;
+
+fn _wl_order(int index) -> int {
+    let order = array[17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+    order[index]
+}
+
+fn _wl_table(native.Buffer table, native.View sizes) -> result<unit> {
+    let mut count = 0;
+    let mut last = 0;
+    for i in 0..native.length(sizes) {
+        if native.u8(sizes, i) != 0 {
+            count += 1;
+            last = i;
+        }
+    }
+    if count == 1 {
+        native.put_u32(table, 0, 1 + last);
+    } else {
+        native.put_u32(table, 0, 0);
+        if !_tree(native.region(table, 4, native.capacity(table) - 4), sizes, false, true) {
+            return err("invalid WebP prefix code");
+        }
+    }
+    ok(())
+}
+
+fn _wl_value(native.View data, int pos, native.View table) -> int {
+    let single = native.u32(table, 0);
+    if single > 0 { return (single - 1) << 4; }
+    _symbol(native.slice(table, 4, native.length(table) - 4), _peek(data, pos))
+}
+
+fn _wl_lengths(native.View data, mut int pos, native.Buffer sizes, native.Buffer work) -> result<int> {
+    let lengths = native.region(work, 0, 19);
+    let tree = native.region(work, 20, 1200);
+    native.fill_u8(lengths, 0, 19, 0);
+    let count = 4 + (_peek(data, pos) & 15);
+    pos += 4;
+    for i in 0..count {
+        native.put_u8(lengths, _wl_order(i), _peek(data, pos) & 7);
+        pos += 3;
+    }
+    _wl_table(tree, native.view(lengths))?;
+    let limit = native.capacity(sizes);
+    let mut codes = limit;
+    if (_peek(data, pos) & 1) == 0 {
+        pos += 1;
+    } else {
+        let width = 2 + 2 * ((_peek(data, pos) >> 1) & 7);
+        pos += 4;
+        codes = 2 + (_peek(data, pos) & ((1 << width) - 1));
+        pos += width;
+        if codes > limit { return err("invalid WebP prefix count"); }
+    }
+    let mut previous = 8;
+    let mut i = 0;
+    while i < limit && codes > 0 {
+        let pair = _wl_value(data, pos, native.view(tree));
+        pos += pair & 15;
+        let symbol = pair >> 4;
+        codes -= 1;
+        if symbol <= 15 {
+            if symbol != 0 { previous = symbol; }
+            native.put_u8(sizes, i, symbol);
+            i += 1;
+        } else {
+            let width = if symbol == 16 { 2 } else if symbol == 17 { 3 } else { 7 };
+            let first = if symbol == 18 { 11 } else { 3 };
+            let run = first + (_peek(data, pos) & ((1 << width) - 1));
+            pos += width;
+            if run > limit - i { return err("invalid WebP code length run"); }
+            if symbol == 16 { native.fill_u8(sizes, i, run, previous); }
+            i += run;
+        }
+    }
+    ok(pos)
+}
+
+fn _wl_prefix(native.View data, mut int pos, native.Buffer table,
+              native.Buffer scratch, int alphabet) -> result<int> {
+    let sizes = native.region(scratch, 1220, alphabet);
+    native.fill_u8(sizes, 0, alphabet, 0);
+    let bits = _peek(data, pos);
+    pos += 1;
+    if (bits & 1) != 0 {
+        let width = if (bits & 4) == 0 { 1 } else { 8 };
+        let first = (bits >> 3) & ((1 << width) - 1);
+        if first >= alphabet { return err("invalid WebP simple symbol"); }
+        native.put_u8(sizes, first, 1);
+        pos += 2 + width;
+        if (bits & 2) != 0 {
+            let second = _peek(data, pos) & 255;
+            if second >= alphabet || second == first { return err("invalid WebP simple pair"); }
+            native.put_u8(sizes, second, 1);
+            pos += 8;
+        }
+    } else {
+        pos = _wl_lengths(data, pos, sizes, scratch)?;
+    }
+    if pos > 8 * native.length(data) { return err("truncated WebP prefix table"); }
+    _wl_table(table, native.view(sizes))?;
+    ok(pos)
+}
+
+fn _wl_channel(int channel, int cache) -> int {
+    if channel == 0 { 280 + cache } else if channel == 4 { 40 } else { 256 }
+}
+
+fn _wl_group(int cache) -> int { 7956 + 2 * cache }
+
+fn _wl_setup(native.View data, mut int pos, int cache, int groups,
+             native.Buffer tables, native.Buffer scratch) -> result<int> {
+    let mut at = 0;
+    for i in 0..groups {
+        for channel in 0..5 {
+            let count = _wl_channel(channel, cache);
+            let size = 1156 + 2 * count;
+            pos = _wl_prefix(data, pos, native.region(tables, at, size), scratch, count)?;
+            at += size;
+        }
+    }
+    ok(pos)
+}

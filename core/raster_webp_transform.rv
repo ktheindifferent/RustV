@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Inverse transforms for lossless WebP. Each color lane wraps at a
+// byte boundary. Split the even and odd lanes before adding.
+use native;
+use std math;
+
+copy struct _WlStep(int kind, int width, int bits, int count);
+
+fn _wl_add(int a, int b) -> int {
+    let mask = 0xff00ff;
+    let even = ((a & mask) + (b & mask)) & mask;
+    let odd = (((a >> 8) & mask) + ((b >> 8) & mask)) & mask;
+    even | (odd << 8)
+}
+
+fn _wl_mean(int a, int b) -> int {
+    (a & b) + (((a ^ b) & 0xfefefefe) >> 1)
+}
+
+fn _wl_difference(int a, int b) -> int { if a >= b { a - b } else { b - a } }
+
+fn _wl_edge(int mode, int left, int top, int corner) -> int {
+    let mut result = 0;
+    let mut along = 0;
+    let mut down = 0;
+    for i in 0..4 {
+        let shift = i * 8;
+        let a = (left >> shift) & 255;
+        let b = (top >> shift) & 255;
+        let c = (corner >> shift) & 255;
+        if mode == 11 {
+            along += _wl_difference(b, c);
+            down += _wl_difference(a, c);
+        } else {
+            let mut value = 0;
+            if mode == 12 {
+                if a + b > c { value = a + b - c; }
+            } else {
+                let mean = (a + b) / 2;
+                if mean >= c {
+                    value = mean + (mean - c) / 2;
+                } else if mean > (c - mean) / 2 { value = mean - (c - mean) / 2; }
+            }
+            if value > 255 { value = 255; }
+            result = result | (value << shift);
+        }
+    }
+    if mode == 11 { return if along < down { left } else { top }; }
+    result
+}
+
+fn _wl_predict(int mode, native.View image, int at, int stride) -> int {
+    let left = native.u32(image, at - 4);
+    let top = native.u32(image, at - stride);
+    let corner = native.u32(image, at - stride - 4);
+    // On the right edge the next address is the first pixel of this row.
+    let right = native.u32(image, at - stride + 4);
+    match mode {
+        0 { 0xff000000 }
+        1 { left }
+        2 { top }
+        3 { right }
+        4 { corner }
+        5 { _wl_mean(_wl_mean(left, right), top) }
+        6 { _wl_mean(left, corner) }
+        7 { _wl_mean(left, top) }
+        8 { _wl_mean(corner, top) }
+        9 { _wl_mean(top, right) }
+        10 { _wl_mean(_wl_mean(left, corner), _wl_mean(top, right)) }
+        _ { _wl_edge(mode, left, top, corner) }
+    }
+}
+
+fn _wl_signed(int value) -> i64 {
+    let n = math.i64_from_bits(value & 255);
+    if n >= 128i64 { n - 256i64 } else { n }
+}
+
+fn _wl_delta(int factor, int value) -> int {
+    math.i64_bits((_wl_signed(factor) * _wl_signed(value)) >> 5) & 255
+}
+
+fn _wl_color(int pixel, int transform) -> int {
+    let green = pixel >> 8;
+    let red = ((pixel >> 16) + _wl_delta(transform, green)) & 255;
+    let blue = (pixel + _wl_delta(transform >> 8, green) + _wl_delta(transform >> 16, red)) & 255;
+    (pixel & 0xff00ff00) | (red << 16) | blue
+}
+
+fn _wl_unfilter(native.Buffer out, native.View map, _WlStep step, int h) -> result<unit> {
+    let image = native.view(out);
+    let stride = _wl_grid(step.width, step.bits);
+    for y in 0..h {
+        let row = (y >> step.bits) * stride;
+        for x in 0..step.width {
+            let at = 4 * (step.width * y + x);
+            let pixel = native.u32(image, at);
+            let block = native.u32(map, 4 * (row + (x >> step.bits)));
+            if step.kind == 1 {
+                native.put_u32(out, at, _wl_color(pixel, block));
+            } else {
+                let mode = (block >> 8) & 255;
+                if mode > 13 { return err("invalid WebP predictor"); }
+                let mut prediction = 0xff000000;
+                if x > 0 && y > 0 {
+                    prediction = _wl_predict(mode, image, at, step.width * 4);
+                } else if x > 0 {
+                    prediction = native.u32(image, at - 4);
+                } else if y > 0 { prediction = native.u32(image, at - step.width * 4); }
+                native.put_u32(out, at, _wl_add(pixel, prediction));
+            }
+        }
+    }
+    ok(())
+}
+
+fn _wl_palette(native.Buffer out, native.View colors, _WlStep step, int h) {
+    // Work backwards so that each packed byte is read before any of its
+    // expanded pixels can overwrite it, including on partial final rows.
+    let pixels = native.view(out);
+    let stride = _wl_grid(step.width, step.bits);
+    let bits = 8 >> step.bits;
+    let mask = (1 << step.bits) - 1;
+    let mut i = step.width * h;
+    while i != 0 {
+        i -= 1;
+        let x = i % step.width;
+        let at = (i / step.width) * stride + (x >> step.bits);
+        let byte = native.u32(pixels, 4 * at) >> 8;
+        let index = (byte >> ((x & mask) * bits)) & ((1 << bits) - 1);
+        let color = if index >= step.count { 0 } else { native.u32(colors, index * 4) };
+        native.put_u32(out, 4 * i, color);
+    }
+}
+
+fn _wl_parse(native.View data, int start, int w, int h, native.Buffer out,
+             native.Buffer work, int space) -> result<int> {
+    let mut steps = array[_WlStep(0, 0, 0, 0); 4];
+    let mut applied = 0;
+    let mut count = 0;
+    let mut width = w;
+    let mut pos = start;
+    while (_peek(data, pos) & 1) != 0 {
+        let kind = (_peek(data, pos) >> 1) & 3;
+        if (applied & (1 << kind)) != 0 { return err("repeated WebP transform"); }
+        applied = applied | (1 << kind);
+        pos += 3;
+        if kind < 2 {
+            let bits = 2 + (_peek(data, pos) & 7);
+            let across = _wl_grid(width, bits);
+            let rows = _wl_grid(h, bits);
+            let map = native.region(work, space * kind, 4 * across * rows);
+            pos = _wl_aux(data, pos + 3, across, rows, map)?;
+            steps[count] = _WlStep(kind, width, bits, 0);
+        } else if kind == 2 {
+            steps[count] = _WlStep(kind, width, 0, 0);
+        } else {
+            let size = 1 + (_peek(data, pos) & 255);
+            let palette = native.region(work, space * 2, size * 4);
+            pos = _wl_aux(data, pos + 8, size, 1, palette)?;
+            let entries = native.view(palette);
+            for i in 1..size {
+                let a = native.u32(entries, i * 4 - 4);
+                let b = native.u32(entries, i * 4);
+                native.put_u32(palette, 4 * i, _wl_add(a, b));
+            }
+            let scale = if size <= 2 { 3 } else if size <= 4 { 2 } else if size <= 16 { 1 } else { 0 };
+            steps[count] = _WlStep(kind, width, scale, size);
+            width = _wl_grid(width, scale);
+        }
+        count += 1;
+    }
+    let end = _wl_main(data, pos + 1, width, h, out)?;
+    let maps = native.view(work);
+    let pixels = native.view(out);
+    while count != 0 {
+        count -= 1;
+        let step = steps[count];
+        if step.kind < 2 {
+            let map = native.slice(maps, space * step.kind, space);
+            _wl_unfilter(out, map, step, h)?;
+        } else if step.kind == 2 {
+            for i in 0..(step.width * h) {
+                let color = native.u32(pixels, i * 4);
+                let green = (color >> 8) & 255;
+                native.put_u32(out, i * 4, _wl_add(color, green * 0x10001));
+            }
+        } else {
+            _wl_palette(out, native.slice(maps, 2 * space, 1024), step, h);
+        }
+    }
+    ok(end)
+}
+
+fn _wl_unpack(native.View data, int pos, int w, int h, native.Buffer out) -> result<unit> {
+    let space = 4 * _wl_grid(w, 2) * _wl_grid(h, 2);
+    storage(2 * space + 1024, |work| {
+        _wl_parse(data, pos, w, h, out, work, space)
+    })?;
+    ok(())
+}
+
+fn _wl_dimensions(native.View data) -> result<(int, int)> {
+    if native.length(data) < 5 || native.u8(data, 0) != 47 || native.u8(data, 4) >= 32 {
+        return err("invalid WebP lossless header");
+    }
+    let word = _raster_le32(data, 1);
+    let w = 1 + (word & 16383);
+    let h = 1 + ((word >> 14) & 16383);
+    dimensions(w, h)?;
+    ok((w, h))
+}

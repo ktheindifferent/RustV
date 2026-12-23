@@ -1008,6 +1008,8 @@ The native, compiled web and playground paths share `core/raster.rv`. Borrow RGB
 
 `core/raster_tiff.rv` handles TIFF. The reader checks block arrays before drawing. TIFF shares zlib validation with PNG and LZW expansion with GIF. Pass RGB components directly for JPEG strips marked as RGB. The optional graphics lock still needs `jpeg-decoder` 0.3.2. Run `python3 tools/contracts.py stdlib.raster_tiff`.
 
+`core/raster_webp.rv` handles lossless WebP. Lossless WebP shares canonical prefix tables with DEFLATE. The [bitstream specification](https://www.rfc-editor.org/rfc/rfc9649.html#section-3) uses zero bits for single-symbol trees. The writer subtracts green before left prediction and measures pixel runs twice to bound memory. Run `python3 tools/contracts.py stdlib.raster_webp`.
+
 ## Cryptography
 
 `stdlib/modules/crypto.rs` calls the AWS-LC provider already used by native TLS. `crypto.seal` asks the provider to generate the nonce. The ciphertext with its appended tag works with `crypto.open` and the existing `encoding.open_aes256_gcm` spelling. `python3 tests/crypto.py` runs fixed independent test inputs on each compiler stage and optionally checks fresh output with the Python `cryptography` package. Keep secrets out of examples, logs and fixtures.

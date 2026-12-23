@@ -173,7 +173,9 @@ def generate_graphics(generated, translate):
               "raster_gif", "raster_palette", "raster_gif_write", "raster_jpeg",
               "raster_jpeg_layout", "raster_jpeg_tables", "raster_jpeg_dct", "raster_jpeg_scan",
               "raster_jpeg_pixels", "raster_jpeg_write", "raster_tiff", "raster_tiff_layout",
-              "raster_lzw", "raster_tiff_write", "inflate", "deflate")
+              "raster_lzw", "raster_tiff_write", "raster_webp", "raster_webp_prefix",
+              "raster_webp_lossless", "raster_webp_transform", "raster_webp_codes", "raster_webp_write",
+              "inflate", "deflate")
     translate("raster", [ROOT / "core" / (name + ".rv") for name in raster], "emit-sync", "--inline")
     qr = ("qr", "qr_data", "qr_ecc", "qr_grid", "qr_repair", "qr_decode",
           "qr_threshold", "qr_finder", "qr_groups", "qr_project", "qr_scan")

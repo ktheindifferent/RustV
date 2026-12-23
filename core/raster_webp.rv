@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RFC 9649. Read the first image or animation frame from bounded RIFF
+// chunks. The image is drawn onto a transparent logical canvas.
+use native;
+
+copy struct _Webp(int w, int h, int x, int y, int width, int height,
+                  int start, int size, bool lossless, int alpha, int alphas);
+
+fn _wp_u24(native.View data, int pos) -> int {
+    _read16(data, pos) | (native.u8(data, pos + 2) << 16)
+}
+
+fn _wp_layout(native.View data) -> result<_Webp> {
+    if native.length(data) < 20 || !_prefix(data, b"RIFF") || _be32(data, 8) != 0x57454250 {
+        return err("invalid WebP container");
+    }
+    let mut end = 8 + _raster_le32(data, 4);
+    if end > native.length(data) { return err("truncated WebP container"); }
+    let mut w = 0;
+    let mut h = 0;
+    let mut x = 0;
+    let mut y = 0;
+    let mut width = 0;
+    let mut height = 0;
+    let mut alpha = 0;
+    let mut alphas = 0;
+    let mut animation = false;
+    let mut frame = false;
+    let mut pos = 12;
+    while pos + 8 <= end {
+        let tag = _be32(data, pos);
+        let n = _raster_le32(data, pos + 4);
+        let start = pos + 8;
+        let next = start + n + (n & 1);
+        if next > end { return err("truncated WebP chunk"); }
+        if tag == 0x56503858 {
+            if n != 10 || pos != 12 { return err("invalid extended WebP header"); }
+            w = _wp_u24(data, start + 4) + 1;
+            h = _wp_u24(data, start + 7) + 1;
+            dimensions(w, h)?;
+            animation = (native.u8(data, start) & 2) != 0;
+        } else if tag == 0x414e4d46 {
+            if !animation || frame || n < 16 { return err("invalid WebP frame"); }
+            x = 2 * _wp_u24(data, start);
+            y = 2 * _wp_u24(data, start + 3);
+            width = 1 + _wp_u24(data, start + 6);
+            height = 1 + _wp_u24(data, start + 9);
+            if x + width > w || y + height > h { return err("WebP frame exceeds canvas"); }
+            frame = true;
+            alpha = 0;
+            alphas = 0;
+            pos = start + 16;
+            end = start + n;
+            continue;
+        } else if tag == 0x414c5048 {
+            if alpha != 0 || n < 1 { return err("invalid WebP alpha chunk"); }
+            alpha = start;
+            alphas = n;
+        } else if tag == 0x5650384c || tag == 0x56503820 {
+            if animation && !frame { return err("missing WebP animation frame"); }
+            let lossless = tag == 0x5650384c;
+            let payload = native.slice(data, start, n);
+            let mut a = 0;
+            let mut b = 0;
+            if lossless {
+                let (lw, lh) = _wl_dimensions(payload)?;
+                a = lw;
+                b = lh;
+            } else {
+                if n < 10 || _wp_u24(payload, 3) != 0x2a019d { return err("invalid VP8 start"); }
+                a = _read16(payload, 6) & 16383;
+                b = _read16(payload, 8) & 16383;
+                dimensions(a, b)?;
+            }
+            if w == 0 {
+                w = a;
+                h = b;
+            }
+            if !frame {
+                width = w;
+                height = h;
+            }
+            if a != width || b != height { return err("WebP dimensions differ"); }
+            return ok(_Webp(w, h, x, y, width, height, start, n, lossless, alpha, alphas));
+        }
+        pos = next;
+    }
+    err("missing WebP image")
+}
+
+fn _wp_place(native.Buffer out, _Webp frame) {
+    if frame.w == frame.width && frame.h == frame.height { return; }
+    let data = native.view(out);
+    let mut row = frame.h;
+    let stride = frame.w * 4;
+    let count = frame.width * 4;
+    let pad = frame.x * 4;
+    while row > 0 {
+        row -= 1;
+        let at = row * stride;
+        if row < frame.y || row >= frame.y + frame.height {
+            native.fill_u8(out, at, stride, 0);
+        } else {
+            native.copy(out, at + pad, data, (row - frame.y) * count, count);
+            native.fill_u8(out, at, pad, 0);
+            native.fill_u8(out, at + pad + count, stride - pad - count, 0);
+        }
+    }
+}
+
+fn _read_webp(native.View data) -> result<image> {
+    let frame = _wp_layout(data)?;
+    if !frame.lossless { return unpack(data, "webp"); }
+    let payload = native.slice(data, frame.start, frame.size);
+    canvas(frame.w, frame.h, |out| {
+        _wl_unpack(payload, 40, frame.width, frame.height, out)?;
+        let words = native.view(out);
+        for i in 0..(frame.width * frame.height) {
+            let pixel = native.u32(words, i * 4);
+            native.put_u32(out, 4 * i, _word(((pixel & 0xffffff) << 8) | (pixel >> 24)));
+        }
+        _wp_place(out, frame);
+        ok(())
+    })
+}
