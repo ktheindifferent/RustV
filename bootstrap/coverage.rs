@@ -57,6 +57,14 @@ pub(super) fn pattern_gap(axes: Vec<Axis>, count: usize, mut budget: usize) -> D
         }
         Some(false)
     }
+    // A partial projection cannot certify a match. Keep these bounds
+    // aligned with pattern_matrix and compiler/coverage.rv.
+    if count > 512 || axes.len() > 48 || axes.iter().any(|axis| {
+        axis.size == 0 || axis.low.len() != count || axis.high.len() != count ||
+            axis.low.iter().zip(&axis.high).any(|(&lo, &hi)| lo >= hi || hi > axis.size)
+    }) {
+        return Decision::Unknown;
+    }
     let mut path = Vec::new();
     let rows: Vec<_> = (0..count).collect();
     match visit(&axes, &rows, &mut budget, &mut path) {

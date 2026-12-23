@@ -5,16 +5,30 @@
 struct PatternAxis(int size, list<int> low, list<int> high);
 struct PatternSearch(int state, list<int> path, int remaining);
 
-// States are covered (0), missing (1) and budget exhausted (2). An unknown
+// Match the projection limits in bootstrap/pattern_matrix.rs. A partial
+// row must never be mistaken for a wildcard.
+fn pattern_axis_shape(PatternAxis axis, int count) -> bool {
+    axis.size > 0 && list_len(axis.low) == count && list_len(axis.high) == count
+}
+
+// States are covered (0), missing (1) and unknown (2). An unknown
 // result never certifies a projected match as safe.
 fn search_patterns(list<PatternAxis> axes, list<int> last, list<int> rows,
                    int depth, int budget) -> PatternSearch {
     let mut left = budget;
-    if list_len(rows) == 0 { return PatternSearch(1, [], left); }
-    for row in rows {
-        if last[row] <= depth { return PatternSearch(0, [], left); }
+    let size = list_len(axes);
+    if size > 48 || depth > size || list_len(last) > 512 || list_len(rows) > 512 {
+        return PatternSearch(2, [], 0);
     }
+    if list_len(rows) == 0 { return PatternSearch(1, [], left); }
+    let mut covered = false;
+    for row in rows {
+        if row >= list_len(last) || last[row] > size { return PatternSearch(2, [], 0); }
+        if last[row] <= depth { covered = true; }
+    }
+    if covered { return PatternSearch(0, [], left); }
     let axis = axes[depth];
+    if !pattern_axis_shape(axis, list_len(last)) { return PatternSearch(2, [], 0); }
     let mut choice = 0;
     while choice < axis.size {
         if left < list_len(rows) { return PatternSearch(2, [], 0); }
@@ -24,6 +38,7 @@ fn search_patterns(list<PatternAxis> axes, list<int> last, list<int> rows,
         for row in rows {
             let low = axis.low[row];
             let high = axis.high[row];
+            if low >= high || high > axis.size { return PatternSearch(2, [], 0); }
             if choice < low {
                 if low < next { next = low; }
             } else if choice < high {
@@ -45,12 +60,19 @@ fn search_patterns(list<PatternAxis> axes, list<int> last, list<int> rows,
 }
 
 fn pattern_gap(list<PatternAxis> axes, int count, int budget) -> PatternSearch {
+    if count > 512 || list_len(axes) > 48 { return PatternSearch(2, [], 0); }
+    for axis in axes {
+        if !pattern_axis_shape(axis, count) { return PatternSearch(2, [], 0); }
+    }
     let mut rows = list<int>();
     let mut last = list<int>();
     for row in 0..count {
         let mut end = 0;
         for pos, axis in axes {
-            if axis.low[row] != 0 || axis.high[row] != axis.size { end = pos + 1; }
+            let low = axis.low[row];
+            let high = axis.high[row];
+            if low >= high || high > axis.size { return PatternSearch(2, [], 0); }
+            if low != 0 || high != axis.size { end = pos + 1; }
         }
         push(rows, row);
         push(last, end);

@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_match_rectangles() -> result<unit> {
+    trials(|n| {
+        let width = 1+n%6;
+        let height = 1+draw(n,0)%5;
+        let count = 1+draw(n,1)%9;
+        let mut xs = list<int>();
+        let mut ys = list<int>();
+        let mut ends = list<int>();
+        let mut tops = list<int>();
+        let mut cells = [false;width*height];
+        for row in 0..count {
+            let first = draw(n,2+row*4)%width;
+            let base = draw(n,3+row*4)%height;
+            let last = first+1+draw(n,4+row*4)%(width-first);
+            let top = base+1+draw(n,5+row*4)%(height-base);
+            push(xs,first);
+            push(ys,base);
+            push(ends,last);
+            push(tops,top);
+            for x in first..last {
+                for y in base..top { cells[x*height+y] = true; }
+            }
+        }
+        let axes = [PatternAxis(width,xs,ends),PatternAxis(height,ys,tops)];
+        let mut missing = none::<int>();
+        for pos,covered in cells {
+            if !covered { missing = some(pos); break; }
+        }
+        let full = pattern_gap(axes,count,1024);
+        test.expect(full.remaining <= 1024,"match budget increased");
+        if let some(pos) = missing {
+            test.equal(full.state,1);
+            // The search may omit a whole uncovered suffix.
+            let path = full.path;
+            test.expect(list_len(path) >= 1 && list_len(path) <= 2,"witness size");
+            test.equal(path[0],pos/height);
+            test.equal(option_unwrap_or(list_get(path,1),0),pos%height);
+        } else {
+            test.equal((full.state,full.path),(0,[]));
+        }
+        let budget = n%25;
+        let partial = pattern_gap(axes,count,budget);
+        if partial.state == 2 {
+            test.equal((partial.remaining,partial.path),(0,[]));
+        } else {
+            test.equal((partial.state,partial.path),(full.state,full.path));
+            test.expect(partial.remaining <= budget,"partial match budget increased");
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_pattern_limits() -> result<unit> {
+    trials(|n| {
+        let axis = PatternAxis(2,[0],[1]);
+        let depth = 1+n%48;
+        let axes = [axis;depth];
+        let found = pattern_gap(axes,1,depth+1);
+        test.equal((found.state,found.path,found.remaining),(1,[..[0;depth-1],1],0));
+        let short = pattern_gap(axes,1,depth);
+        test.equal((short.state,short.path,short.remaining),(2,[],0));
+        let wide = PatternAxis(MAX_INT,[0],[MAX_INT-1]);
+        let last = pattern_gap([wide],1,2);
+        test.equal((last.state,last.path,last.remaining),(1,[MAX_INT-1],0));
+        let complete = PatternAxis(2,[0;512],[2;512]);
+        test.expect(pattern_axis_shape(complete,512),"full row table");
+        test.equal(pattern_gap([complete],512,0).state,0);
+        test.equal(pattern_gap([axis;48],1,49).state,1);
+        for invalid in [pattern_gap([axis;49],1,n),pattern_gap([],513,n),pattern_gap([],MAX_INT,n),
+                        search_patterns(axes,[depth],[0],depth+1,n),
+                        search_patterns(axes,[depth],[1],0,n),
+                        search_patterns(axes,[depth+1],[0],0,n),
+                        search_patterns(axes,[depth],[0,MAX_INT],0,n),
+                        search_patterns(axes,[depth,depth],[1],0,n)] {
+            test.equal((invalid.state,invalid.path,invalid.remaining),(2,[],0));
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_short_pattern_tables() -> result<unit> {
+    trials(|n| {
+        let end = 1+n%255;
+        let missing = PatternAxis(end,[0],[]);
+        for axis in [missing,PatternAxis(end,[],[end]),PatternAxis(0,[0],[0]),
+                     PatternAxis(end,[0,0],[end,end]),PatternAxis(end,[end],[end]),
+                     PatternAxis(end,[end],[0]),PatternAxis(end,[0],[end+1])] {
+            let found = pattern_gap([axis],1,10);
+            test.equal((found.state,found.remaining,found.path),(2,0,[]));
+            test.equal(search_patterns([axis],[1],[0],0,10).state,2);
+        }
+        // A full interval on the first row must not hide a short table
+        // or an invalid interval on a later row.
+        let valid = PatternAxis(end,[0,0],[end,end]);
+        let bad = PatternAxis(end,[0,0],[end,end+1]);
+        test.equal(pattern_gap([valid,bad],2,n).state,2);
+        test.equal(pattern_gap([valid,missing],2,n).state,2);
+        test.equal(pattern_gap([valid,valid],2,n).state,0);
+        ok(())
+    })
+}

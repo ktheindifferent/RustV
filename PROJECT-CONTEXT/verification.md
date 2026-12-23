@@ -458,6 +458,13 @@ indexing a term or expanding its descendants in `compiler/inference.rv`.
 Test a missing root, a short child table and a valid last argument. The
 solver must skip incomplete constraints and preserve independent links.
 
+Run `python3 tools/contracts.py compiler.matrices compiler.control compiler.patterns --seed 621705 --cases 1024`
+and `python3 tests/pattern_coverage.py`. Keep the 512 rows and 48 axes in
+`compiler/coverage.rv` and `bootstrap/coverage.rs` aligned with the
+projection in `bootstrap/pattern_matrix.rs`. Reject bad intervals before
+pruning wildcard rows. State 2 means an unknown result. The rectangle
+oracle can fill in zero for the unvisited suffix of the first gap.
+
 Run `python3 tools/contracts.py compiler.diagnostics compiler.control compiler.headers --seed 481099 --cases 1024`,
 `python3 tests/recovery.py` and `python3 tests/source_diagnostics.py`.
 Nested returns and guards must preserve the outer token positions. A
