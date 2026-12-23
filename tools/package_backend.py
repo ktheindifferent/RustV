@@ -126,6 +126,9 @@ if lantern:
         raise SystemExit("Lantern SDK requires make compiler-lantern")
     for example in (root / "examples/lantern").glob("*.rv"):
         files[str(example.relative_to(root))] = example
+        replay = example.with_suffix(".json")
+        if replay.is_file():
+            files[str(replay.relative_to(root))] = replay
     if options.web:
         target = visual.parent / "lantern-web"
         if lantern_package.include_sources(files, target, build / "lantern-web-src", "lantern-web") != licensed:

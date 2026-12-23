@@ -153,6 +153,11 @@ the playground and the compiled web player.
 
 ## Backends
 
+`tools/package_backend.py` adds an adjacent `.json` replay for each
+`examples/lantern/*.rv` in the Linux Lantern SDKs. The public lesson
+manifest covers only some examples. Check the extracted Lantern Web
+kit from its root with `./rustv web --replay examples/lantern/loop_room.json examples/lantern/loop_room.rv -o loop.html`.
+
 See [architecture](architecture.md) for the engine package boundary and
 [verification](verification.md) for build prerequisites. Use an isolated
 local engine SDK for native preview and compiled WebAssembly checks. Keep

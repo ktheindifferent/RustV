@@ -530,7 +530,7 @@ This short timer resumes automatically. In Tea Break, `update` remembers a pause
 
 ![Signal Desk showing six selected cells and an hourly chart for Reed Cove](assets/signal-desk.png)
 
-Run the app with a Lantern SDK. For an offline web page with a replay, add the Lantern Web component.
+Run the app with a Lantern SDK. The Linux Lantern SDK includes the matching replay files beside the examples in `examples/lantern`. For an offline web page with a replay, add the Lantern Web component.
 
 ```sh
 rustv run examples/lantern/signal_desk.rv
