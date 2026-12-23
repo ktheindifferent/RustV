@@ -109,8 +109,10 @@ python3 tools/contracts.py stdlib.arduino --seed 35781 --cases 256
 
 The [runtime guard tests](../tests/contracts/language/guards.rv)
 start child processes to try invalid reads and writes, malformed UTF-8
-boundaries and arithmetic errors. Each check requires the expected exit
-status and diagnostic. A crash, timeout or unexpected success fails the
+boundaries and arithmetic errors. Generated checks also vary which byte
+of a multibyte character is cut, which nested row receives a write and
+which operands overflow a generic eight-bit addition. Each check requires
+the expected exit status and diagnostic. A crash, timeout or unexpected success fails the
 case. Valid controls must continue normally.
 
 ## Check native and SDL kernels

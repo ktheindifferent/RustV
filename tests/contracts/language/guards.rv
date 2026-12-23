@@ -2,6 +2,11 @@
 use std bytes;
 use std process;
 use std test;
+use std text;
+
+// Use the declared width even when arithmetic is inside a generic function.
+fn guard_sum<T: integer>(T first, T second) -> T { first + second }
+fn guard_negate<T: signed>(T value) -> T { -value }
 
 // The native runner executes one test per process. A child inherits the
 // case name and receives a separate operation and input through argv.
@@ -10,6 +15,10 @@ fn guard_child(text op, int n) -> result<unit> {
     let mut fixed = array[10, 20, 30];
     let mut data = b"abc";
     let utf8 = "aéz";
+    let small = option_ok_or(to_i8(1 + n % 127), "signed argument")?;
+    let octet = option_ok_or(to_u8(1 + n % 255), "byte argument")?;
+    let prefix = text.repeat("q", n % 17);
+    let letters = prefix + "🌱雪";
     match op {
         "valid" {
             values[n] = 255;
@@ -26,10 +35,47 @@ fn guard_child(text op, int n) -> result<unit> {
         "byte-write" { data[n] = 1; }
         "byte-value" { data[0] = n; }
         "byte-add" { data[0] += n; }
+        "byte-product" { data[n % 3] *= 3 + n % 253; }
+        "nested" {
+            let mut rows = [b"ab", b"cd"];
+            rows[n % 2][n] += 1;
+        }
         "list-range" { print(int_text(list_len(values[..=n]))); }
         "byte-range" { print(int_text(bytes.len(bytes.index_range(data, 0, some(n), true)))); }
         "reverse" { print(int_text(bytes.len(data[n..0]))); }
         "utf8" { print(utf8[..n]); }
+        "utf8-start" { print(letters[n%17 + 1 + n%3..]); }
+        "utf8-end" { print(letters[..=n%17 + 4 + n%2]); }
+        "list-reversed" { print(int_text(list_len(values[1 + n%3..0]))); }
+        "unsigned-sum" {
+            let total = guard_sum(255u8, octet);
+            print(f"{total}");
+        }
+        "signed-sum" {
+            let total = guard_sum(127i8, small);
+            print(f"{total}");
+        }
+        "signed-negate" {
+            let minimum = -127i8 - small;
+            let flipped = guard_negate(minimum);
+            print(f"{flipped}");
+        }
+        "signed-rem" {
+            let value = -128i8 % -small;
+            print(f"{value}");
+        }
+        "last-valid" {
+            // Exercise the same operators at the last representable result.
+            if guard_sum(255u8 - octet, octet) != 255u8 ||
+                guard_sum(127i8 - small, small) != 127i8 ||
+                guard_negate(-small) != small ||
+                letters[n%17..=n%17 + 3] != "🌱" || letters[n%17 + 4..] != "雪" {
+                return err("valid width or UTF-8 boundary");
+            }
+            data[n%3] = 255;
+            print(int_text(data[n%3]));
+            return ok(());
+        }
         "add" { print(int_text(MAX_INT + n)); }
         "sub" { print(int_text(0 - n)); }
         "mul" { print(int_text(MAX_INT * n)); }
@@ -88,8 +134,28 @@ fn test_language_checked_failures() -> result<unit> {
     require_guard("div", 0, "divide by zero")?;
     require_guard("rem", 0, "remainder")?;
     require_guard("signed-div", 1, "overflow")?;
+    require_guard("signed-negate", 0, "overflow")?;
+    require_guard("signed-rem", 0, "overflow")?;
+    let more = [
+        ("byte-product", "byte value outside 0..=255"),
+        ("utf8-start", "off a UTF-8 boundary"), ("utf8-end", "off a UTF-8 boundary"),
+        ("list-reversed", "list range out of bounds"),
+        ("unsigned-sum", "overflow"), ("signed-sum", "overflow"), ("last-valid", "")
+    ];
+    for (op, diagnostic) in more { require_guard(op, MAX_INT, diagnostic)?; }
+    require_guard("nested", 2, "byte index out of bounds")?;
     trials(|n| {
-        let (op, diagnostic) = indices[draw(n, 0) % list_len(indices)];
-        if n < 3 { require_guard("valid", n, "") } else { require_guard(op, n, diagnostic) }
+        let which = draw(n, 0) % (list_len(indices) + list_len(more) + 1);
+        if which < list_len(indices) {
+            let (op, diagnostic) = indices[which];
+            if n < 3 { return require_guard("valid", n, ""); }
+            return require_guard(op, n, diagnostic);
+        }
+        let index = which - list_len(indices);
+        if index == list_len(more) {
+            return require_guard("nested", if n < 2 { 2 } else { n }, "byte index out of bounds");
+        }
+        let (op, diagnostic) = more[index];
+        require_guard(op, n, diagnostic)
     })
 }

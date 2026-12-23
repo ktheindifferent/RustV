@@ -380,6 +380,9 @@ Run `python3 tools/contracts.py stdlib.adapters --cases 2048`.
 The [guard cases](../tests/contracts/language/guards.rv) use
 `process.start_self` to exercise checked failures. Require both the
 diagnostic and exit code, with valid control runs for the same operations.
+Keep the signed negation and remainder inputs dynamic. A constant expression
+could fail at compile time and skip the runtime guard. The `last-valid`
+case also checks the last valid integer result and a whole UTF-8 character.
 Run `python3 tools/contracts.py language.guards --replay 18446744073709551615`
 when changing native bounds checks or runtime diagnostics.
 
