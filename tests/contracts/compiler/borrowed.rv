@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Resolved inputs supplied to read-only lowering. Model the name, place
+// and emitted index separately so a source token cannot stand in for a
+// validated integer or a compiler binding.
+use std test;
+
+fn read_fixture(list<text> words, text receiver, text key, bool slice) -> list<ReadToken> {
+    let mut tokens = list<ReadToken>();
+    for word in words {
+        let row = word == receiver;
+        let place = if row || word == key { "p_"+word } else { "" };
+        let integer = if is_ok(parse_int(word)) { word+"u64" } else { "" };
+        push(tokens,ReadToken(word,place,row,row,slice,integer));
+    }
+    tokens
+}
+
+fn lowered_read(text target, int arity, list<ReadToken> words, text arg) -> option<text> {
+    read_value(read_operation(target,arity),target,words,arg)
+}
+
+fn test_compiler_read_conversions() -> result<unit> {
+    trials(|n| {
+        let row = "item"+int_text(n);
+        let key = "key"+int_text(draw(n,0));
+        let fields = [row,".",key,".",int_text(n%8)];
+        let tokens = read_fixture(fields,row,key,false);
+        let argument = "p_"+row+".p_"+key+"."+int_text(n%8);
+        let place = "&"+argument;
+        let input = "String::as_str("+place+")";
+        let call = read_fixture([row,"(",")"],row,key,false);
+        let prefix = "rustv_modules::text::rv_";
+        for (name,body) in [("lines","lines().map(str::to_owned)"),
+                            ("iter_words","split_whitespace().map(str::to_owned)"),
+                            ("iter_codepoints","chars().map(u64::from)")] {
+            test.equal(read_text_loop(prefix+name,tokens),some(input+"."+body));
+            test.equal(read_text_loop(prefix+name,call),none());
+            test.equal(read_text_loop(prefix+name,read_fixture([key],row,key,false)),none());
+        }
+        let parse = if n%2 == 0 { "rv_parse_int" } else { "rv_parse_i64" };
+        let format = if n%2 == 0 { "rv_int_text" } else { "rv_i64_text" };
+        test.equal(lowered_read(format,1,tokens,argument),some("RvRead::"+format+"("+argument+")"));
+        test.equal(lowered_read(parse,1,tokens,argument),some("RvRead::"+parse+"("+input+")"));
+        test.equal(lowered_read(parse,1,call,argument+"()"),
+            some("RvRead::"+parse+"(String::as_str(&("+argument+"())))"));
+        test.equal(lowered_read(prefix+"view_len",1,tokens,argument),
+            some("rustv_modules::text::View::byte_len("+place+")"));
+        let op = ["rv_list_first","rv_list_last","rv_map_len","rv_set_len"][n%4];
+        test.equal(lowered_read(op,1,tokens,argument),some("RvRead::"+op+"("+place+")"));
+        test.equal(lowered_read(op,1,call,argument),none());
+        test.equal(lowered_read(op,2,tokens,argument),none());
+        test.equal(lowered_read(format+"_"+row,1,tokens,argument),none());
+
+        let json = "rustv_modules::json::Value::";
+        for (name,suffix) in [("int","as_u64"),("real","as_f64"),("bool","as_bool"),
+                              ("is_i64","is_i64"),("is_null","is_null"),("text","as_str")] {
+            let extra = if name == "text" { ".map(str::to_owned)" } else { "" };
+            test.equal(read_json(name,tokens,1),some(json+suffix+"("+place+")"+extra));
+            test.equal(read_json(name,call,1),none());
+        }
+        test.equal(read_json(row,tokens,1),none());
+        for action in ["get","pointer"] {
+            let literal = "\"/"+int_text(n)+"\"";
+            let lookup = read_fixture([..fields,",",literal,","],row,key,false);
+            test.equal(read_json(action,lookup,2),some(json+action+"("+place+", "+literal+").cloned()"));
+            for bad in [[..fields,",",key,"(",")"],[row,"(",")",",",literal],[..fields,","]] {
+                test.equal(read_json(action,read_fixture(bad,row,key,false),2),none());
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_buffer_arguments() -> result<unit> {
+    trials(|n| {
+        let row = "source"+int_text(n);
+        let key = "match"+int_text(draw(n,0));
+        let field = "content"+int_text(draw(n,1));
+        let words = [row,".",field];
+        let source = read_fixture(words,row,key,false);
+        let both = read_fixture([..words,",",key,","],row,key,false);
+        let later = read_fixture([..words,",",key,"(",")"],row,key,false);
+        let prefix = "rustv_modules::text::rv_";
+        let bytes = "rustv_modules::bytes::rv_";
+        let place = "&p_"+row+".p_"+field;
+        let input = "String::as_str("+place+")";
+        for (name,action) in [("byte_len","len() as u64"),("char_count","chars().count() as u64"),
+                              ("ascii_digits","bytes().all(|b| b.is_ascii_digit())"),
+                              ("ascii_hex","bytes().all(|b| b.is_ascii_hexdigit())")] {
+            test.equal(lowered_read(prefix+name,1,source,""),some("("+input+"."+action+")"));
+            test.equal(lowered_read(prefix+name,1,both,""),none());
+        }
+        let arc = "std::sync::Arc::<[u8]>::as_ref";
+        test.equal(lowered_read(bytes+"len",1,source,""),some("("+arc+"("+place+").len() as u64)"));
+        for (target,op,cast) in [(prefix+"starts_with","starts_with","String::as_str"),
+                                  (prefix+"ends_with","ends_with","String::as_str"),
+                                  ("rv_text_contains","contains","String::as_str"),
+                                  (bytes+"starts_with","starts_with",arc),
+                                  (bytes+"ends_with","ends_with",arc)] {
+            test.equal(lowered_read(target,2,both,""),
+                       some("("+cast+"("+place+")."+op+"("+cast+"(&p_"+key+")))"));
+            test.equal(lowered_read(target,2,later,""),none());
+            test.equal(lowered_read(target,2,source,""),none());
+            let extra = read_fixture([..words,",",key,",",key],row,key,false);
+            test.equal(lowered_read(target,2,extra,""),none());
+            let computed = read_fixture([row,"(",")",",",key],row,key,false);
+            test.equal(lowered_read(target,2,computed,""),none());
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_read_indices() -> result<unit> {
+    trials(|n| {
+        let row = "rows"+int_text(n);
+        let key = "index"+int_text(draw(n,0));
+        let slice = n%2 == 0;
+        let method = if slice { "slice_ref" } else { "element_ref" };
+        let digits = int_text(n);
+        let element = "RvList::"+method+"(&p_"+row+","+digits+"u64)";
+        let fields = [row,"[",digits,"]"];
+        let selected = read_fixture(fields,row,key,slice);
+        test.equal(read_reference(selected,0,4),some(element));
+        test.equal(read_end(selected,0,MAX_INT),4);
+        let mut unknown = selected;
+        unknown[0].place = "";
+        test.equal(read_reference(unknown,0,4),none());
+        test.equal(lowered_read("rv_list_first",1,selected,""),some("RvRead::rv_list_first("+element+")"));
+        test.equal(lowered_read("rv_list_first",1,unknown,""),none());
+        let mut missing = selected;
+        missing[2].integer = "";
+        test.equal(read_reference(missing,0,4),none());
+        missing[2].word = key;
+        test.equal(read_reference(missing,0,4),none());
+        let right = read_fixture([..fields,",",key,","],row,key,slice);
+        test.equal(lowered_read("rv_text_byte_at",2,right,"p_"+key),
+                   some("RvRead::rv_text_byte_at(String::as_str("+element+"),p_"+key+")"));
+        let index = [row,"[",key,".","value","]"];
+        let place = "RvList::"+method+"(&p_"+row+",p_"+key+".p_value)";
+        let items = read_fixture([..index,",",digits],row,key,slice);
+        test.equal(lowered_read("rv_map_get",2,items,digits+"u64"),
+                   some("RvRead::rv_map_get("+place+",&"+digits+"u64)"));
+        let property = read_fixture([..index,",",key,".","value"],row,key,slice);
+        test.equal(lowered_read("rv_set_contains",2,property,""),
+                   some("RvRead::rv_set_contains("+place+",&p_"+key+".p_value)"));
+        for bad in [[row,"[",digits,"(",")","]",",",key],[key,"[",digits,"]",",",key],
+                    [row,"(",")",",",key],[row,",",key,"(",")"],[row,",",row,"[","]"]] {
+            let words = read_fixture(bad,row,key,slice);
+            for target in ["rv_text_byte_at","rv_list_get","rv_map_contains"] {
+                test.equal(lowered_read(target,2,words,"arg"),none());
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_join_arity() -> result<unit> {
+    trials(|n| {
+        let row = "pieces"+int_text(n);
+        let key = "part"+int_text(draw(n,0));
+        let sep = "\"/"+int_text(n)+"\"";
+        let direct = read_fixture([row,",",sep,","],row,key,false);
+        test.equal(lowered_read("rv_text_join",2,direct,""),
+                   some("RvList::<String>::as_slice(&p_"+row+").join("+sep+")"));
+        let count = if n >= 63 && n <= 64 { n } else if n == MAX_INT { 65 } else { n%11 };
+        let mut pieces = ["["];
+        let mut expected = list<text>();
+        for i in 0..count {
+            if i > 0 { push(pieces,","); }
+            if i%2 == 0 {
+                let index = int_text(draw(n,i));
+                list_extend(pieces,[row,"[",index,"]"]);
+                push(expected,"String::as_str(RvList::element_ref(&p_"+row+","+index+"u64))");
+            } else {
+                let literal = "\""+int_text(i)+"\"";
+                push(pieces,literal);
+                push(expected,literal);
+            }
+        }
+        if count > 0 && n%3 == 0 { push(pieces,","); }
+        let expression = read_fixture([..pieces,"]",",",sep],row,key,false);
+        let want = if count == 0 || count > 64 { none() }
+                   else { some("["+text_join(expected,",")+"].join("+sep+")") };
+        test.equal(lowered_read("rv_text_join",2,expression,""),want);
+        for invalid in [[],[row],[row,",",key,"(",")"],[row,"(",")",",",sep],
+                        ["[",key,"]"],["[",key,"]",",",row,"(",")"],["[",row,"[",key,"]",",",sep]] {
+            test.equal(read_join(read_fixture(invalid,row,key,false)),none());
+        }
+        ok(())
+    })
+}
+
+fn safe_compare(list<text> left, list<text> right, text name, text key) -> bool {
+    // Both streams start at the token adjacent to the expression.
+    read_comparison(|i| {
+        test.expect(i <= list_len(left),"left lookahead");
+        option_unwrap_or(list_get(left,i),"")
+    },|i| {
+        test.expect(i <= list_len(right),"right lookahead");
+        option_unwrap_or(list_get(right,i),"")
+    },|word| word == name || word == key)
+}
+
+fn test_compiler_comparison_order() -> result<unit> {
+    trials(|n| {
+        let name = "root"+int_text(n);
+        let key = "index"+int_text(draw(n,0));
+        let digits = int_text(n);
+        let start = ["if","while","return","&&","("][n%5];
+        let stop = ["{",";","||",")",","][draw(n,1)%5];
+        let op = ["!=","==","<",">","<=",">="][draw(n,2)%6];
+        let after = [op,name,".",key,".",digits,stop];
+        let before = [op,digits,".",key,".",name,start];
+        test.expect(safe_compare([start],after,name,key) && safe_compare(before,[stop],name,key),
+                    "local field on either side");
+        test.expect(safe_compare([start],[">","=",key,stop],name,key) &&
+                    safe_compare(["=",">",digits,start],[stop],name,key),"split comparison");
+        test.expect(safe_compare([start],[op,"none","(",")",stop],name,key) &&
+                    safe_compare([op,")","(","none",start],[stop],name,key),"empty option");
+        for index in [digits,key,"unknown"] {
+            let previous = [op,"]",index,"[",name,start];
+            test.equal(safe_compare(previous,[stop],name,key),index != "unknown");
+            let upcoming = [op,name,"[",index,"]",stop];
+            test.expect(!safe_compare([start],upcoming,name,key),"defer an unevaluated index");
+        }
+        for other in ["unknown","call"+digits] {
+            test.expect(!safe_compare([start],[op,other,stop],name,key) &&
+                        !safe_compare([op,other,start],[stop],name,key),"unresolved name");
+        }
+        test.expect(!safe_compare(["+"],after,name,key) && !safe_compare(before,["+"],name,key),
+                    "comparison inside a larger expression");
+        test.expect(!safe_compare([name],[stop],name,key),"missing operator");
+        ok(())
+    })
+}

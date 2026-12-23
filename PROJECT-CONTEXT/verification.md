@@ -408,6 +408,13 @@ token positions across shifted prefixes and truncated lists. In
 the 32-bit limit in `decimal_length`. A shift in parentheses inside the
 dimension must not close the array type.
 
+Run `python3 tools/contracts.py compiler.borrowed compiler.reads compiler.view_reads --seed 88311 --cases 512`
+and `python3 tests/borrowed_reads.py`, `python3 tests/indexed_reads.py`
+and `python3 tests/buffer_reads.py` for borrowed reads. Generated inputs
+in `tests/contracts/compiler/borrowed.rv` distinguish a token, its
+resolved local and a checked integer. Keep calls in the second argument
+on the snapshot path when they could change the receiver.
+
 Run `python3 tools/contracts.py compiler.bounds compiler.calls --seed 265411 --cases 1024`
 to check method selection, parameter suggestions and `where` insertion
 positions. Keep the concrete type table independent of the implication
