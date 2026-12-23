@@ -314,6 +314,13 @@ when a Linux launcher starts a private loader. Keep the loader and real
 entry point in the same directory. For source builds, the bundle target
 rejects `sdk_path()`. Imported prebuilt code can still require an SDK.
 
+`bootstrap/work.rs` owns command scratch directories. On Windows a child
+can finish before all handles close. Hold a directory handle without
+delete sharing while clearing its contents so a second build cannot
+reuse the path during retries. Unlink directory links without descending.
+Report permanent failures to stderr. `python3 tests/application_bundle.py`
+runs the cleanup tests and checks for leftovers after each command.
+
 In `bootstrap/compiler.rs`, the distribution flag disables link reuse
 and absolute runtime paths for the bundled Linux backend. Keep normal
 builds and `RUSTV_RUNTIME_SDK` behavior independent. Use the matched

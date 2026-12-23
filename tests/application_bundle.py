@@ -88,6 +88,8 @@ def exercise(driver, work):
         run = subprocess.run([driver, *args], cwd=work, capture_output=True,
                              text=True, encoding="utf-8", timeout=300)
         assert (run.returncode != 0) == bool(error) and error in run.stderr, run
+        leftovers = [p.name for p in work.glob(".rustv-*")]
+        assert not leftovers, (args, leftovers, run.stderr)
         return run.stdout
 
     bundled = (driver.parent / "backend/lib/librustv_sdk.so").is_file()
@@ -156,7 +158,6 @@ fn main() -> result<int> {
     config.write_text(config.read_text().replace("data/station.txt", "SHA256SUMS"))
     call("bundle", project, "-o", failed, error="duplicate application file")
     assert not failed.exists()
-    assert not list(work.glob(".rustv-*"))
     shutil.rmtree(source)
     elsewhere = work / "moved here"
     elsewhere.mkdir()
@@ -179,6 +180,12 @@ fn main() -> result<int> {
 
 
 if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="RustV cleanup ") as tmp:
+        tests = Path(tmp) / ("work" + SUFFIX)
+        source = Path(__file__).resolve().parents[1] / "bootstrap/work.rs"
+        subprocess.run(["rustc", "--edition=2021", "--test", source, "-o", tests],
+                       cwd=tmp, check=True, timeout=120)
+        subprocess.run([tests], cwd=tmp, check=True, timeout=30)
     for compiler in STAGES:
         with tempfile.TemporaryDirectory(prefix="RustV bundle ") as tmp:
             exercise(compiler, Path(tmp))

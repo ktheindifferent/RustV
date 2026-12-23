@@ -188,6 +188,8 @@
 
 ### Fixed
 
+- On Windows the compiler now retries temporary file cleanup for up to two seconds when an executable or library is still in use. Unresolved cleanup errors name the directory in a warning. Published applications and build outputs stay in place.
+
 - [`fs.watch_paths`](docs/api/fs.md#fswatch_paths) now keeps nested shallow watches in either order. Previously, listing a parent first could hide edits inside its child directory. RustV now processes inotify events on Linux and Android, FSEvents on macOS and directory notifications on Windows, including names with unpaired UTF-16 surrogates. A failed replacement on these platforms keeps the previous watches active. Linux and Android skip symbolic links below each selected root. Installed SDK checks exercise both orders, streamed JSON and Unicode interpolation.
 
 - Native SDK builds no longer require `crossbeam-channel` and `filetime` artifacts on platforms using RustV file notifications. The offline mirror retains the sources for other platforms. Rust hosts that imported either transitive dependency should declare it in their Cargo manifest.

@@ -6,8 +6,10 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
 
+#[path = "work.rs"]
+mod work;
+pub(super) use work::Work;
 #[path = "starters.rs"]
 mod starters;
 #[path = "exercises.rs"]
@@ -182,60 +184,6 @@ pub(super) fn new(args: &[OsString]) -> Result<()> {
     println!("Save a frame with rustv1 preview{replay} {project:?} -o preview.png");
     println!("Build with the Lantern Web SDK using rustv1 web{replay} {project:?} -o game.html");
     Ok(())
-}
-
-// A unique directory also contains the compiler's temporary outputs. Never
-// reuse another process's directory or place a binary beside a user's sources.
-pub(super) struct Work(pub(super) PathBuf);
-
-impl Work {
-    pub(super) fn new(parent: &Path) -> Result<Self> {
-        Self::stage(parent, None)
-    }
-
-    // rustc tracks the entire output path in its incremental dependency
-    // graph. Prefer a repeatable directory when caching, but only if this
-    // invocation created it. A busy or stale name forces a private fallback.
-    pub(super) fn stage(parent: &Path, key: Option<&Path>) -> Result<Self> {
-        let builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        let builder = {
-            use std::os::unix::fs::DirBuilderExt;
-            let mut builder = builder;
-            builder.mode(0o700);
-            builder
-        };
-        if let Some(key) = key {
-            use std::hash::{DefaultHasher, Hash, Hasher};
-            let mut hasher = DefaultHasher::new();
-            key.hash(&mut hasher);
-            let dir = parent.join(format!(".rustv-build-{:016x}", hasher.finish()));
-            match builder.create(&dir) {
-                Ok(()) => return Ok(Self(dir)),
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
-                Err(e) => return Err(format!("cannot create {}: {e}", dir.display())),
-            }
-        }
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        for n in 0..64 {
-            let dir = parent.join(format!(".rustv-{}-{stamp}-{n}", std::process::id()));
-            match builder.create(&dir) {
-                Ok(()) => return Ok(Self(dir)),
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(format!("cannot create {}: {e}", dir.display())),
-            }
-        }
-        Err("cannot choose a temporary build directory".into())
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
 }
 
 fn flag(args: &mut Vec<OsString>, key: &str) -> Result<bool> {
