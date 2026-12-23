@@ -83,6 +83,20 @@ Run `python3 tools/contracts.py stdlib.ui stdlib.layout stdlib.forms stdlib.data
 
 Run `python3 tools/contracts.py stdlib.datagrid stdlib.ui stdlib.layout`. On the [Lantern SDK](lantern.md), run `build/lantern-local/rustv1 test examples/lantern/signal_desk.rv`. Set `RUSTV_LANTERN_REPLAY=examples/lantern/signal_desk.json` and a fresh `RUSTV_LANTERN_PREVIEW_FILE`. The last frame shows six selected cells across rows 93 to 95 and Reed Cove at 04:00. Check the same recording in both web exports.
 
+## Signal plots
+
+`core/plot.rv` keeps coordinates independent of the renderer. Windows
+are half open and refer to the original recording. Keep projection and
+pointer rounding in sync. The integer inverse of the pixel map bounds
+each group, splitting at gaps even inside one column. Return first,
+minimum, maximum and last in temporal order without duplicate indices.
+Compute triggers and statistics on the source to retain narrow features.
+
+Run `python3 tools/contracts.py stdlib.plot --stage 2 --cases 512`
+for randomized projection against a forward scan, zoom anchoring,
+extreme scale bounds, discontinuities and threshold interpolation.
+See [the plot guide](../docs/api/plot.md).
+
 ## Digital filters
 
 `core/dsp.rv` keeps normalized, real second-order sections separate from

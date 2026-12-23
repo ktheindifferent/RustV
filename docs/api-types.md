@@ -1008,6 +1008,34 @@ The state for the next packet and the interleaved output from [PCM filtering](ap
 
 `dsp.Filter next` · `list<f32> samples`
 
+### `plot.Window`
+
+A half-open [visible range](api/plot.md#inspect-and-move-a-window) with `int total` samples in the recording, `int first` and `int end` indices and `int count` visible samples.
+
+### `plot.Scale`
+
+The finite bounds `f64 low` and `f64 high` and the flag `bool logarithmic`. Use [linear](api/plot.md#draw-a-trace) or [logarithmic](api/plot.md#read-a-logarithmic-scale) coordinates.
+
+### `plot.Mark`
+
+A grid label with `f64 value` and `int pixel` measured down from the top of the plot. See [scale marks](api/plot.md#read-a-logarithmic-scale).
+
+### `plot.Trace`
+
+Finite [samples](api/plot.md#draw-a-trace) with explicit breaks. Projection, measurement and triggers can reuse the same recording.
+
+### `plot.Summary`
+
+The [visible statistics](api/plot.md#measure-a-signal-and-find-triggers) include `int count`, the original indices `int minimum` and `int maximum`, and the values `f64 low`, `f64 high`, `f64 mean`, `f64 rms` and `f64 deviation`.
+
+### `plot.Point`
+
+A [projected sample](api/plot.md#draw-a-trace) with `int index`, `f64 value`, `int x`, `int y`, `bool start` and `bool clipped`. The start flag marks the first point of each continuous segment.
+
+### `plot.Crossing`
+
+The bracketing indices `int left`, `int right` and fractional sample coordinate `f64 position` for a [trigger](api/plot.md#measure-a-signal-and-find-triggers).
+
 ### `pcm.Bin`
 
 One complex value in a [Fourier transform](api/pcm.md#recover-the-original-samples).

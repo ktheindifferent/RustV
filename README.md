@@ -278,7 +278,7 @@ To try the [HTTP server](examples/server.rv), run `rustv run examples/server.rv`
 * [Color and palettes](docs/color.md) covers conversion, contrast, terminal swatches and LanternEngine gradients.
 * [Identifiers](docs/identifiers.md) covers UUIDs, ULIDs, MongoDB ObjectIds, CUIDs and NanoIDs.
 * [QR codes and images](docs/qr.md) demonstrates rendering, scanning and bitmap conversion.
-* [Standard API](docs/standard.md) covers async tasks, channels, JSON, CSV, HTTP, URLs, XML, filesystem globs, logging, error chains, encoding, audio and [digital filters](docs/api/dsp.md).
+* [Standard API](docs/standard.md) covers async tasks, channels, JSON, CSV, HTTP, URLs, XML, filesystem globs, logging, error chains, encoding, audio, [digital filters](docs/api/dsp.md) and [signal plots](docs/api/plot.md).
 * [SQLite snapshots](docs/sqlite.md) and [loopback HTTP](docs/local-http.md) use precompiled SDK packages.
 * [Native toolchain and Rust imports](docs/toolchain.md) covers SDK packaging, Cargo interoperability, bootstrap stages and benchmarks.
 * [Language guide](docs/language.md) covers control flow, typed collections, optional values, [callbacks](docs/language.md#inline-callbacks), [generic functions](docs/language.md#generic-functions) and [generic records and enums](docs/language.md#generic-records-and-enums).

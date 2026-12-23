@@ -199,6 +199,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`music` · Write and transpose a melody](api/music.md)
 - [`pcm` · Process audio samples](api/pcm.md)
 - [`physics` · Simulate rigid bodies in two dimensions](api/physics.md)
+- [`plot` · Plot sampled signals](api/plot.md)
 - [`qr` · Create and scan QR codes](api/qr.md)
 - [`raster` · Decode, edit and encode images](api/raster.md)
 - [`resample` · Sample pixels and numeric signals](api/resample.md)

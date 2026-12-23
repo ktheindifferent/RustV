@@ -1,0 +1,351 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Pixel geometry for sampled signals. A window is half open. Treat the
+// first and last pixel as sample centres so the endpoints never drift.
+use std math;
+
+copy struct Window(int total, int first, int end, int count, private int extent);
+copy struct Scale(f64 low, f64 high, bool logarithmic, private f64 start, private f64 stop);
+copy struct Mark(f64 value, int pixel);
+eq struct Trace(private list<f64> samples, private list<int> breaks);
+copy struct Summary(int count, int minimum, int maximum, f64 low, f64 high,
+    f64 mean, f64 rms, f64 deviation);
+copy struct Point(int index, f64 value, int x, int y, bool start, bool clipped);
+copy struct Crossing(int left, int right, f64 position);
+
+const SAMPLES = 16777216;
+const PIXELS = 65536;
+const OUTPUT = 1048576;
+
+fn window(int total, int first, int count) -> result<Window> {
+    if total > SAMPLES || count == 0 || first >= total || count > total-first {
+        return err("expected a nonempty slice of at most 16777216 samples");
+    }
+    ok(Window(total,first,first+count,count,count-1))
+}
+
+fn _valid(int pixels) -> bool { pixels > 0 && pixels <= PIXELS }
+
+fn _map(int offset, int from, int to) -> int {
+    if from == 0 { return to/2; }
+    (offset*to + from/2) / from
+}
+
+fn index_at(Window w, int width, int x) -> option<int> {
+    if !_valid(width) || x >= width { return none(); }
+    some(w.first + _map(x,width-1,w.extent))
+}
+
+fn column(Window w, int width, int index) -> option<int> {
+    if !_valid(width) || index < w.first || index >= w.end { return none(); }
+    some(_map(index-w.first,w.extent,width-1))
+}
+
+// Keep the sample under the pointer fixed unless an edge is reached.
+fn zoom(Window w, int width, int x, int count) -> result<Window> {
+    let some(anchor) = index_at(w,width,x) else { return err("zoom point is outside the plot"); };
+    if count == 0 || count > w.total { return err("invalid zoom span"); }
+    let left = math.saturating_sub(anchor,_map(x,width-1,count-1));
+    window(w.total,if left > w.total-count { w.total-count } else { left },count)
+}
+
+fn shift(Window w, bool forward, int count) -> Window {
+    let room = w.total-w.end;
+    let mut first = math.saturating_sub(w.first,count);
+    if forward { first = if count > room { w.total-w.count } else { w.first+count }; }
+    Window(w.total,first,first+w.count,w.count,w.extent)
+}
+
+// Drag the content. Pass the original window on every move of a gesture.
+fn pan(Window w, int width, int from, int to) -> result<Window> {
+    let some(a) = index_at(w,width,from) else { return err("drag begins outside the plot"); };
+    let some(b) = index_at(w,width,to) else { return err("drag ends outside the plot"); };
+    if a < b { return ok(shift(w,false,b-a)); }
+    ok(shift(w,true,a-b))
+}
+
+fn select(Window w, int width, int from, int to) -> result<Window> {
+    let some(a) = index_at(w,width,from) else { return err("selection begins outside the plot"); };
+    let some(b) = index_at(w,width,to) else { return err("selection ends outside the plot"); };
+    if a < b { return window(w.total,a,b-a+1); }
+    window(w.total,b,a-b+1)
+}
+
+fn linear(f64 low, f64 high) -> result<Scale> {
+    if !math.finite64(low) || !math.finite64(high) || low >= high {
+        return err("expected increasing finite bounds");
+    }
+    ok(Scale(low,high,false,low,high))
+}
+
+fn logarithmic(f64 low, f64 high) -> result<Scale> {
+    let _ = linear(low,high)?;
+    if low <= 0f64 { return err("expected positive log bounds"); }
+    let a = math.log10_64(low);
+    let b = math.log10_64(high);
+    if !math.finite64(a) || !math.finite64(b) || a >= b {
+        return err("log bounds are indistinguishable at this precision");
+    }
+    ok(Scale(low,high,true,a,b))
+}
+
+fn _ratio(f64 value, f64 low, f64 high) -> f64 {
+    if value <= low { return 0f64; }
+    if value >= high { return 1f64; }
+    let span = high-low;
+    if math.finite64(span) { return (value-low)/span; }
+    (value*0.5f64-low*0.5f64)/(high*0.5f64-low*0.5f64)
+}
+
+fn _fraction(Scale s, f64 value) -> f64 {
+    if s.logarithmic { return _ratio(math.log10_64(value),s.start,s.stop); }
+    _ratio(value,s.start,s.stop)
+}
+
+fn _row(Scale s, int height, f64 value) -> int {
+    let offset = _fraction(s,value)*math.real(height-1);
+    height-1-math.saturating_int64(math.round64(offset))
+}
+
+fn row(Scale s, int height, f64 value) -> option<int> {
+    if !_valid(height) || !math.finite64(value) || value < s.low || value > s.high { return none(); }
+    some(_row(s,height,value))
+}
+
+fn _mix(f64 low, f64 high, f64 t) -> f64 {
+    if low < 0f64 && high > 0f64 { return low*(1f64-t)+high*t; }
+    low+(high-low)*t
+}
+
+fn _value(Scale s, f64 t) -> f64 {
+    if t <= 0f64 { return s.low; }
+    if t >= 1f64 { return s.high; }
+    let v = _mix(s.start,s.stop,t);
+    let value = if s.logarithmic { math.pow64(10f64,v) } else { v };
+    if value < s.low { return s.low; }
+    if value > s.high || !math.finite64(value) { return s.high; }
+    value
+}
+
+fn value_at(Scale s, int height, int y) -> option<f64> {
+    if !_valid(height) || y >= height { return none(); }
+    if height == 1 { return some(_value(s,0.5f64)); }
+    some(_value(s,math.real(height-1-y)/math.real(height-1)))
+}
+
+fn marks(Scale s, int height, int divisions) -> result<list<Mark>> {
+    if !_valid(height) || divisions == 0 || divisions >= height || divisions > 256 {
+        return err("expected 1 to 256 divisions and at least one pixel per interval");
+    }
+    let mut result = list<Mark>();
+    for i in 0..divisions+1 {
+        let value = _value(s,math.real(i)/math.real(divisions));
+        if i > 0 && value <= result[i-1].value { return err("indistinguishable marks"); }
+        push(result,Mark(value,height-1-_map(i,divisions,height-1)));
+    }
+    ok(result)
+}
+
+fn trace(list<f64> samples, list<int> breaks) -> result<Trace> {
+    let total = list_len(samples);
+    if total == 0 || total > SAMPLES { return err("expected 1 to 16777216 samples"); }
+    let mut previous = 0;
+    for edge in breaks {
+        if edge <= previous || edge >= total { return err("expected increasing interior break indices"); }
+        previous = edge;
+    }
+    for sample in samples {
+        if !math.finite64(sample) { return err("nonfinite sample"); }
+    }
+    ok(Trace(samples,breaks))
+}
+
+fn length(Trace line) -> int { list_len(line.samples) }
+
+fn sample(Trace line, int index) -> option<f64> {
+    if index >= list_len(line.samples) { return none(); }
+    some(line.samples[index])
+}
+
+fn _size(Trace line, Window w) -> result<unit> {
+    if list_len(line.samples) != w.total { return err("window belongs to a different sample count"); }
+    ok(())
+}
+
+fn _next(list<int> breaks, int first) -> int {
+    let mut lo = 0;
+    let mut hi = list_len(breaks);
+    while lo < hi {
+        let i = (lo+hi)/2;
+        if breaks[i] <= first { lo = i+1; } else { hi = i; }
+    }
+    lo
+}
+
+// Recover the round-off in a floating-point addition. Keep this
+// scalar so that a full scan does not allocate per observation.
+fn _residue(f64 a, f64 b, f64 sum) -> f64 {
+    // TwoSum recovers each operand's low part without comparing magnitudes.
+    (a-(sum-(sum-a)))+(b-(sum-a))
+}
+
+fn _root(f64 sum, f64 count) -> f64 {
+    let v = sum/count;
+    if v > 1f64 { return 1f64; }
+    math.sqrt64(v)
+}
+
+fn _bounds(Trace line, Window w) -> (int,int) {
+    let mut bottom = w.first;
+    let mut top = w.first;
+    for i in w.first..w.end {
+        if line.samples[i] < line.samples[bottom] { bottom = i; }
+        if line.samples[i] > line.samples[top] { top = i; }
+    }
+    (bottom,top)
+}
+
+fn summarize(Trace line, Window w) -> result<Summary> {
+    _size(line,w)?;
+    let (bottom,top) = _bounds(line,w);
+    let low = line.samples[bottom];
+    let high = line.samples[top];
+    if low == high { return ok(Summary(w.count,bottom,top,low,high,low,math.abs64(low),0f64)); }
+    let scale = if math.abs64(low) > math.abs64(high) { math.abs64(low) } else { math.abs64(high) };
+    let center = _mix(low,high,0.5f64);
+    let count = math.real(w.count);
+    let mut sum = 0f64;
+    let mut centered = 0f64;
+    let mut squares = 0f64;
+    let mut tail = 0f64;
+    let mut drift = 0f64;
+    let mut energy = 0f64;
+    for i in w.first..w.end {
+        let value = line.samples[i];
+        let x = value/scale;
+        let z = (value-center)/scale;
+        tail += _residue(sum,x,sum+x);
+        drift += _residue(centered,z,centered+z);
+        energy += _residue(squares,x*x,squares+x*x);
+        sum += x;
+        centered += z;
+        squares += x*x;
+    }
+    let average = (sum+tail)/count;
+    let offset = (centered+drift)/count;
+    let mut variance = 0f64;
+    let mut remainder = 0f64;
+    for i in w.first..w.end {
+        let d = (line.samples[i]-center)/scale-offset;
+        remainder += _residue(variance,d*d,variance+d*d);
+        variance += d*d;
+    }
+    let mut mean = if average >= 1f64 { high } else if average <= -1f64 { low } else { average*scale };
+    if mean < low { mean = low; }
+    if mean > high { mean = high; }
+    ok(Summary(w.count,bottom,top,low,high,mean,scale*_root(squares+energy,count),scale*_root(variance+remainder,count)))
+}
+
+// Pad a constant trace relative to its magnitude. At the extremes of
+// floating point keep the unpadded endpoint if padding would overflow.
+fn fit(Trace line, Window w, f64 padding) -> result<Scale> {
+    if !math.finite64(padding) || padding < 0f64 || padding > 1f64 {
+        return err("expected a padding fraction from 0 to 1");
+    }
+    _size(line,w)?;
+    let (bottom,top) = _bounds(line,w);
+    let a = line.samples[bottom];
+    let b = line.samples[top];
+    let mut margin = b*padding-a*padding;
+    if a == b {
+        let fraction = if padding > 0.05f64 { padding } else { 0.05f64 };
+        margin = math.abs64(a)*fraction;
+        if margin == 0f64 { margin = if a == 0f64 { 1f64 } else { math.abs64(a) }; }
+    }
+    let low = a-margin;
+    let high = b+margin;
+    linear(if math.finite64(low) { low } else { a },if math.finite64(high) { high } else { b })
+}
+
+
+// Preserve temporal order inside each column. A discontinuity starts
+// a fresh column group even if both sides land on the same pixel.
+fn project(Trace line, Window w, Scale axis, int width, int height) -> result<list<Point>> {
+    _size(line,w)?;
+    if !_valid(width) || !_valid(height) { return err("expected dimensions from 1 to 65536 pixels"); }
+    let mut points = list<Point>();
+    let mut edge = _next(line.breaks,w.first);
+    let mut first = w.first;
+    let mut start = true;
+    while first < w.end {
+        if edge < list_len(line.breaks) && first == line.breaks[edge] {
+            start = true;
+            edge += 1;
+        }
+        let x = _map(first-w.first,w.extent,width-1);
+        let mut bottom = first;
+        let mut top = first;
+        // Invert the rounded pixel mapping once per group. The first
+        // sample in the next column can be several pixels away.
+        let mut end = w.end;
+        if x+1 < width && w.extent != 0 {
+            let limit = (x+1)*w.extent - w.extent/2;
+            end = w.first + (limit+width-2)/(width-1);
+        }
+        if edge < list_len(line.breaks) && line.breaks[edge] < end { end = line.breaks[edge]; }
+        for i in first+1..end {
+            if line.samples[i] < line.samples[bottom] { bottom = i; }
+            if line.samples[i] > line.samples[top] { top = i; }
+        }
+        if axis.logarithmic && line.samples[bottom] <= 0f64 {
+            return err("logarithmic plots require positive samples");
+        }
+        let earlier = if bottom < top { bottom } else { top };
+        let later = if bottom < top { top } else { bottom };
+        let mut previous = w.total;
+        for part in 0..4 {
+            let index = if part == 0 { first } else if part == 1 { earlier }
+                else if part == 2 { later } else { end-1 };
+            if index == previous { continue; }
+            if list_len(points) >= OUTPUT { return err("plot exceeds 1048576 points"); }
+            let value = line.samples[index];
+            let y = _row(axis,height,value);
+            let clipped = value < axis.low || value > axis.high;
+            push(points,Point(index,value,x,y,start,clipped));
+            start = false;
+            previous = index;
+        }
+        first = end;
+    }
+    ok(points)
+}
+
+// Arm on the far side of the hysteresis band. Interpolate between
+// adjacent observations only. Breaks discard any pending trigger.
+fn crossings(Trace line, Window w, f64 level, f64 hysteresis, bool rising) -> result<list<Crossing>> {
+    _size(line,w)?;
+    let reset = if rising { level-hysteresis } else { level+hysteresis };
+    if !math.finite64(level) || !math.finite64(hysteresis) || hysteresis < 0f64 || !math.finite64(reset) {
+        return err("expected finite trigger bounds and nonnegative hysteresis");
+    }
+    let mut edge = _next(line.breaks,w.first);
+    let mut found = list<Crossing>();
+    let mut armed = false;
+    for i in w.first+1..w.end {
+        if edge < list_len(line.breaks) && line.breaks[edge] == i {
+            edge += 1;
+            armed = false;
+            continue;
+        }
+        let a = line.samples[i-1];
+        let b = line.samples[i];
+        if (rising && a <= reset) || (!rising && a >= reset) { armed = true; }
+        if !armed { continue; }
+        if (rising && a < level && b >= level) || (!rising && a > level && b <= level) {
+            if list_len(found) >= OUTPUT { return err("plot exceeds 1048576 crossings"); }
+            let fraction = if rising { _ratio(level,a,b) } else { 1f64-_ratio(level,b,a) };
+            push(found,Crossing(i-1,i,math.real(i-1)+fraction));
+            armed = false;
+        }
+    }
+    ok(found)
+}
