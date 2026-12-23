@@ -153,3 +153,21 @@ fn test_raster_qoi() -> result<unit> {
         ok(())
     })
 }
+
+fn test_raster_png() -> result<unit> {
+    let signature = hex"89504e470d0a1a0a";
+    test.expect(is_err(raster.decode(signature)), "PNG without header");
+    trials(|n| {
+        let w = 1 + n % 13;
+        let h = 1 + draw(n,1) % 11;
+        let data = sample_bytes(n,w*h*4);
+        let image = image_rgba(w,h,data)?;
+        let encoded = raster.encode(image,"apng")?;
+        test.equal(encoded[..8],signature);
+        test.equal(image_bytes(raster.decode_as(encoded,"PNG")?),data);
+        let broken = bytes.concat(encoded[..29],bytes.concat(hex"00000000",encoded[33..]));
+        test.expect(is_err(raster.decode(broken)), "PNG checksum");
+        test.expect(is_err(raster.decode(encoded[..bytes.len(encoded)-1])), "missing PNG trailer");
+        ok(())
+    })
+}

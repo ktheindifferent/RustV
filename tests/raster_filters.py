@@ -6,6 +6,7 @@ import random
 import tempfile
 
 from module_examples import ROOT, STAGES, examples, run
+from raster_png import check_png
 
 
 def svgz(work):
@@ -86,6 +87,7 @@ with tempfile.TemporaryDirectory() as directory:
     for driver in STAGES:
         assert run(work, ROOT / "tests/filters.rv", driver) == "RGBA filters and overlays\n"
     compare(work)
+    check_png(work)
     svgz(work)
     count = examples(work, "raster", 5)
 print(f"SVGZ limits, alpha, saturation limits, clipping, 50 reference filters and {count} raster examples passed")

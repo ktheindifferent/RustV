@@ -35,6 +35,20 @@ fn main() -> result<unit> {
     if let ok(bad) = raster.threshold(rows, 256) {
         return err("cutoff");
     }
+    for format in ["png", "qoi"] {
+        let encoded = raster.encode(rows, format)?;
+        if image_bytes(raster.decode(encoded)?) != image_bytes(rows) ||
+            image_bytes(raster.decode_as(encoded, format)?) != image_bytes(rows) {
+            return err("lossless image channels");
+        }
+    }
+    let checker = raster.resize(rows, 6, 2, "nearest")?;
+    if image_bytes(raster.thumbnail(checker, 3, 1)?) != image_bytes(rows) ||
+        image_bytes(raster.rotate(raster.rotate(rows, 90)?, 270)?) != image_bytes(rows) {
+        return err("resampling or rotation");
+    }
+    let inked = raster.decode(hex"716f696600000003000000010300c0feff0000c00000000000000001")?;
+    if image_bytes(inked) != hex"000000ffff0000ffff0000ff" { return err("RGB run"); }
     print("RGBA filters and overlays");
     return ok(());
 }

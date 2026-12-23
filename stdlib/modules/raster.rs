@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Still-image codecs and transforms shared by CLI tools and Lantern sprites.
+#[cfg(not(target_family = "wasm"))]
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
 #[cfg(not(target_family = "wasm"))]
 use resvg::{tiny_skia, usvg};
 use rustv_std::{prelude::TaskFuture, worker, Image};
-use std::{io::Cursor, sync::Arc};
+#[cfg(not(target_family = "wasm"))]
+use std::io::Cursor;
+use std::sync::Arc;
 
 #[cfg(not(target_family = "wasm"))]
 #[path = "../compression.rs"]
@@ -29,13 +32,15 @@ pub(super) fn size(width: u64, height: u64) -> Result<(u32, u32), String> {
     Ok((width as u32, height as u32))
 }
 
-pub(super) fn pixels(source: Image) -> Result<RgbaImage, String> {
+#[cfg(not(target_family = "wasm"))]
+fn pixels(source: Image) -> Result<RgbaImage, String> {
     let (w, h, bytes) = source.rgba_pixels();
     let (w, h) = size(w as u64, h as u64)?;
     RgbaImage::from_raw(w, h, bytes).ok_or_else(|| "invalid RGBA pixels".to_string())
 }
 
-pub(super) fn texture(pixels: RgbaImage) -> Result<Image, String> {
+#[cfg(not(target_family = "wasm"))]
+fn texture(pixels: RgbaImage) -> Result<Image, String> {
     Image::from_rgba(
         pixels.width() as u64,
         pixels.height() as u64,
@@ -43,11 +48,14 @@ pub(super) fn texture(pixels: RgbaImage) -> Result<Image, String> {
     )
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn extension(format: &str) -> Result<ImageFormat, String> {
     ImageFormat::from_extension(format).ok_or_else(|| format!("unknown image format '{format}'"))
 }
 
-fn decode(bytes: &[u8], format: ImageFormat) -> Result<Image, String> {
+#[cfg(not(target_family = "wasm"))]
+fn decode(bytes: &[u8], name: &str) -> Result<Image, String> {
+    let format = extension(name)?;
     if format == ImageFormat::Bmp {
         return super::sdl::bitmap::decode(bytes);
     }
@@ -67,6 +75,23 @@ fn decode(bytes: &[u8], format: ImageFormat) -> Result<Image, String> {
     texture(decoded.into_rgba8())
 }
 
+#[cfg(target_family = "wasm")]
+fn decode(bytes: &[u8], name: &str) -> Result<Image, String> {
+    if name == "bmp" {
+        return super::sdl::bitmap::decode(bytes);
+    }
+    Err(format!("unsupported web image format '{name}'"))
+}
+
+#[cfg(target_family = "wasm")]
+fn encode(source: Image, name: &str, _: bool) -> Result<Arc<[u8]>, String> {
+    if name == "bmp" {
+        return super::sdl::bitmap::encode(source);
+    }
+    Err(format!("unsupported web image format '{name}'"))
+}
+
+#[cfg(target_family = "wasm")]
 pub(crate) fn decode_bytes(data: &[u8]) -> Result<Image, String> {
     transforms::rv__decode(transforms::native::View::Read(data))
 }
@@ -125,6 +150,7 @@ pub fn rv_encode(source: Image, format: String) -> TaskFuture<Result<Arc<[u8]>, 
     Box::pin(worker(move || transforms::rv_encode(source, format)))
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn encode(source: Image, name: &str, rgb: bool) -> Result<Arc<[u8]>, String> {
     let codec = extension(name)?;
     if codec == ImageFormat::Bmp {

@@ -12,7 +12,6 @@ mod transforms {
 mod host {
     use super::transforms::native::{Buffer, View};
     use super::{size, Image};
-
     use std::sync::Arc;
 
     fn input(data: View<'_>) -> Result<&[u8], String> {
@@ -30,7 +29,7 @@ mod host {
     }
 
     pub(super) fn rv_unpack(data: View, name: String) -> Result<Image, String> {
-        super::decode(input(data)?, super::extension(&name)?)
+        super::decode(input(data)?, &name)
     }
 
     pub(super) fn rv_compress(source: Image, name: String, rgb: bool) -> Result<Arc<[u8]>, String> {
@@ -75,6 +74,21 @@ mod host {
             return Err("image encoder exceeded the output buffer".into());
         }
         Ok(Arc::from(&bytes[..len as usize]))
+    }
+
+    pub(super) fn rv_pixel_limit() -> u64 {
+        super::PIXELS
+    }
+
+    pub(super) fn rv_storage(
+        count: u64,
+        action: impl Fn(Buffer) -> Result<u64, String>,
+    ) -> Result<u64, String> {
+        let mut scratch = Vec::new();
+        let count = usize::try_from(count).map_err(|e| e.to_string())?;
+        scratch.try_reserve_exact(count).map_err(|e| e.to_string())?;
+        scratch.resize(count, 0);
+        action(Buffer::new(&mut scratch))
     }
 
     pub(super) fn rv_scratch(count: u64, apply: impl Fn(super::transforms::native::F32Buffer)) {
