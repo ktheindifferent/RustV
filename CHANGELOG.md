@@ -125,7 +125,7 @@
 
 - [Staged file writes](docs/api/fs.md#fscreate_text), archives, new SQLite databases and Parquet output now check the original file identity before publication and cleanup. If another file takes its place, publication fails and leaves that replacement alone. Keep the staging directory stable during the final check and rename. Desktop sessions, document extraction and Git LFS use private temporary handles with RustV cleanup. Rust hosts that import `tempfile` directly should declare it in Cargo.
 
-- Native and compiled web programs use RustV for [JSON Pointer escaping and validation](docs/api/json.md#read-and-change-a-nested-value), [inclusive number checks and fixed-point output](docs/api/json.md#check-a-measurement). Reading, replacing and removing typed fields share one pointer parser. RustV now formats paths, types and positions in decoding errors. The [JSON contracts](tests/contracts/stdlib/json.rv) check escaped field names, byte columns, array bounds and the original value after a replacement. Rust hosts that import `serde_path_to_error` directly should declare it in Cargo.
+- Native and compiled web programs use RustV for [JSON Pointer escaping and validation](docs/api/json.md#read-and-change-a-nested-value), [inclusive number checks and fixed-point output](docs/api/json.md#check-a-measurement). Reading, replacing and removing typed fields share one pointer parser. RustV also checks [raw fragments](docs/api/json.md#jsonraw_field) and finds stream boundaries. The playground supports `json.raw_field` and `json.raw_array`. Wrong container types now get a direct array or object error. RustV now formats paths, types and positions in decoding errors. The [JSON contracts](tests/contracts/stdlib/json.rv) check escaped field names, byte columns, array bounds and the original value after a replacement. Rust hosts that import `serde_path_to_error` directly should declare it in Cargo.
 
 - [Regular expressions](docs/api/regex.md#capture-a-field-and-its-position) now compile, search and expand captures in RustV on native and browser targets. The playground also supports `regex.replace_bytes`. Streamed replacements still reset the limit for each record. Pattern diagnostics and compiled size estimates have changed. Rust hosts using `regex` directly should declare their own dependency and use the SDK functions for opaque RustV patterns.
 
@@ -205,6 +205,7 @@
 
 ### Fixed
 
+- [Incremental JSON streams](docs/api/json.md#feed-a-stream-in-chunks) wait for another chunk after a minus sign, decimal point or incomplete exponent. Finishing still reports a truncated number.
 - Rust hosts linking the standard SDK can include `emit-sync --slices` code with native numeric tables again. This fixes the Lantern build with the built-in console font.
 - `rustv check --fast` now reports `E0109` on a type parameter used with type arguments, including inside a `where` clause. [Generated diagnostics](docs/contract-tests.md#check-pattern-matching-and-diagnostics) verify the source span and check that a generic record in the same position still compiles.
 

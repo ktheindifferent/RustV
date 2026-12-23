@@ -94,6 +94,7 @@ pub mod regex {
 #[cfg(feature = "full")]
 mod json_snapshot;
 pub mod json;
+mod json_scan;
 mod ip;
 mod url_scope;
 pub mod url {

@@ -1200,6 +1200,20 @@ fn data(op: &str, v: &Value) -> Reply {
                 .map(|input| input.0)
                 .map_err(|e| e.to_string())
         }
+        "json.raw_field" | "json.raw_array" => {
+            use crate::json_scan::rustv as scan;
+            if string(a)?.len() > MAX_TEXT {
+                return Err("raw JSON exceeds the playground text limit".into());
+            }
+            if op == "json.raw_field" {
+                return Ok(Value::String(scan::rv_raw_field(text(a)?, text(b)?)?));
+            }
+            let elements = scan::rv_raw_array(text(a)?)?;
+            if elements.as_slice().len() > MAX_ITEMS {
+                return Err("too many raw JSON elements for the playground".into());
+            }
+            Ok(json!(elements.as_slice()))
+        }
         "json.parse" => save(Object::Json(Arc::new(
             serde_json::from_str(string(a)?).map_err(|e| e.to_string())?,
         ))),

@@ -120,6 +120,8 @@ mod qr;
 mod raster;
 #[path = "../stdlib/modules/sdl.rs"]
 mod sdl;
+#[path = "../stdlib/modules/json_scan.rs"]
+mod json_scan;
 #[path = "../stdlib/modules/json_value.rs"]
 mod json;
 #[path = "../stdlib/modules/toml.rs"]

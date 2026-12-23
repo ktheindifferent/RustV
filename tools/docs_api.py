@@ -137,6 +137,8 @@ def rustv_sources():
     yield "regex", ROOT / "core/regex_api.rv"
     yield "regex", ROOT / "core/regex_rewrite.rv"
     yield "json", ROOT / "core/json_path.rv"
+    yield "json", ROOT / "core/json_raw.rv"
+    yield "json", ROOT / "core/json_stream.rv"
     yield "toml", ROOT / "core/toml_document.rv"
     yield "toml", ROOT / "core/toml_edit.rv"
     yield "toml", ROOT / "core/toml_tables.rv"

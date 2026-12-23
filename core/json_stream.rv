@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Reads share a snapshot. Only feeding an unread suffix and a nonempty
+// chunk at the same time needs a new allocation.
+host fn joined(bytes data, int start, bytes chunk) -> result<bytes>;
+
+struct Stream(private bytes data, private int position, private int base,
+              private int record, private bool sealed);
+
+fn stream_bytes(bytes data) -> Stream {
+    Stream(data, 0, 0, 0, true)
+}
+
+fn stream(text text) -> Stream {
+    stream_bytes(text_data(text))
+}
+
+fn buffer() -> Stream {
+    Stream(b"", 0, 0, 0, false)
+}
+
+fn offset(Stream stream) -> int { stream.base + stream.position }
+fn buffered(Stream stream) -> int { length(stream.data) - stream.position }
+
+fn feed(Stream stream, bytes chunk) -> result<Stream> {
+    if stream.sealed { return err("cannot feed a finished JSON stream"); }
+    if length(chunk) == 0 { return ok(stream); }
+    if length(chunk) > ~0 - stream.base - length(stream.data) {
+        return err("JSON stream offset overflow");
+    }
+    let data = if buffered(stream) == 0 { chunk }
+        else { joined(stream.data, stream.position, chunk)? };
+    ok(Stream(data, 0, offset(stream), stream.record, false))
+}
+
+fn finish(Stream stream) -> Stream {
+    Stream(stream.data, stream.position, stream.base, stream.record, true)
+}
+
+fn _record_error(Stream cursor, int start, text issue) -> text {
+    let number = cursor.record + 1;
+    let byte = cursor.base + start;
+    f"record {number} at byte {byte}: {issue}"
+}
+
+// A byte stream may stop partway through a scalar. Check UTF-8 only
+// after the raw value closes, before handing the record to a decoder.
+fn _invalid_byte(bytes data, mut int at, int end) -> option<int> {
+    while at < end {
+        if byte_at(data, at) < 128 { at += 1; continue; }
+        let (code, next) = _utf8_point(data, at, end);
+        if is_none(code) { return some(at); }
+        at = next;
+    }
+    none()
+}
+
+fn _read_span(Stream cursor) -> result<option<(int, int, Stream)>> {
+    let size = length(cursor.data);
+    let start = _skip(cursor.data, cursor.position);
+    if start == size { return ok(none()); }
+    let src = _Source(cursor.data, cursor.position, size, !cursor.sealed);
+    let end = match _raw_end(src, start) {
+        err(issue) {
+            if issue == "" { return ok(none()); }
+            return err(_record_error(cursor, start, issue));
+        }
+        ok(next) { next }
+    };
+    if let some(at) = _invalid_byte(cursor.data, start, end) {
+        let issue = _unexpected(src, at, "invalid unicode code point");
+        return err(_record_error(cursor, start, issue));
+    }
+    // A number can grow at the next feed. Booleans and null are complete
+    // words. All three require a delimiter if another byte is present.
+    let first = byte_at(cursor.data, start);
+    if first != 34 && first != 91 && first != 123 {
+        if src.open && end == size && (first == 45 || _digit(first)) { return ok(none()); }
+        let ch = byte_at(cursor.data, end);
+        if ch != 256 && !_space(ch) && ch != 34 && ch != 44 && ch != 58
+            && ch != 91 && ch != 93 && ch != 123 && ch != 125 {
+            let issue = _unexpected(src, end, "trailing characters");
+            return err(_record_error(cursor, start, issue));
+        }
+    }
+    let rest = Stream(cursor.data, end, cursor.base, cursor.record + 1, cursor.sealed);
+    ok(some((start, end, rest)))
+}

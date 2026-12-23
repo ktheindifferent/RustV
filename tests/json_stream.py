@@ -15,6 +15,8 @@ with TemporaryDirectory(prefix="RustV json ") as directory:
         "Read and change a nested value": 'stock/box {"stock/box":[5]}\n',
         "Read records one at a time": "4 4 11 8\n",
         "Feed a stream in chunks": "123 4 0\n",
+        "Preserve original field spelling": "1.00\n2e+03\n",
+        "Remove fields by name": '{"name":"tea"}\n',
         "Exchange JSON Lines": "milk\n",
     })
 print("JSON paths, typed streams, chunk boundaries and four reference examples passed")

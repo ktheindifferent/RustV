@@ -320,7 +320,7 @@ Count bytes still held for reading, including any trailing whitespace.
 
 ### `json.finish`
 
-Mark the input complete. A subsequent read reports unfinished JSON as an error. Finishing an already complete stream leaves it unchanged.
+Mark the input complete. An open stream waits for digits after a minus sign, a decimal point or an exponent marker. Once finished, a read reports incomplete numbers and other unfinished JSON as errors. Finishing an already complete stream leaves it unchanged.
 
 ## Exchange JSON Lines
 
@@ -387,28 +387,46 @@ Check whether a JSON integer fits the signed 64-bit range. A negative integer ca
 
 ## Preserve original field spelling
 
-Use the raw operations when the source spelling matters. The exponent in the first element is preserved. The final example removes fields matching a name policy from a separate dynamic value.
+Use the raw operations when the source spelling matters. The reader keeps the decimal places in the first item and the exponent in the second.
+
+```rustv playground
+use std json;
+
+fn main() -> result<unit> {
+    let raw = "{\"values\": [1.00, 2e+03]}";
+    let values = json.raw_array(json.raw_field(raw, "values")?)?;
+    for item in values { print(item); }
+    return ok(());
+}
+```
+
+```text
+1.00
+2e+03
+```
+
+### `json.raw_field`
+
+Extract the original JSON text of one named object field, preserving the value’s representation. Keys compare after unescaping. Repeated keys return the last value and the reader checks the entire object before returning it. A missing key, malformed JSON or non-object returns an error.
+
+### `json.raw_array`
+
+Split a JSON array into original JSON fragments for each element. Delimiters between elements are excluded. Invalid input and non-arrays return errors. Both raw operations accept at most 128 KiB of input in the playground, where `raw_array` can return up to 16,384 elements.
+
+## Remove fields by name
+
+Remove every field whose name contains `internal` or includes a `debug` segment. The original value is still available.
 
 ```rustv
 use std json;
 
 fn main() -> result<unit> {
-    let raw = "{\"values\":[1e2,3],\"debug_note\":\"sample\"}";
-    let field = json.raw_field(raw, "values")?;
-    for item in json.raw_array(field)? { print(item); }
-    let public = json.redact_keys(json.parse(raw)?, ["internal"], ["debug"]);
+    let value = json.parse("{\"name\":\"tea\",\"debug_note\":\"sample\",\"internalId\":3}")?;
+    let public = json.redact_keys(value, ["internal"], ["debug"]);
     print(json.encode(public));
     return ok(());
 }
 ```
-
-### `json.raw_field`
-
-Extract the original JSON text of one named object field, preserving the value’s representation. A missing key, malformed JSON or non-object returns an error.
-
-### `json.raw_array`
-
-Split a JSON array into original JSON fragments for each element. Delimiters between elements are excluded. Invalid input and non-arrays return errors.
 
 ### `json.redact_keys`
 

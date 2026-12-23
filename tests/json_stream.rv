@@ -104,7 +104,36 @@ fn read_row(json.Stream cursor) -> result<unit> {
     ok(())
 }
 
+fn check_stream_splits() -> result<unit> {
+    let raw = "{\"\\uD83C\\uDF75\":[-12.5e-03, \"茶🍵\", false, null, {\"x\":1}]}";
+    let data = encoding.bytes(raw);
+    let expected = json.encode(json.parse(raw)?);
+    for split in 0..bytes.len(data) {
+        let some(left) = bytes.get_range(data, 0, some(split), false) else { return err("left"); };
+        let some(right) = bytes.get_range(data, split, none(), false) else { return err("right"); };
+        let open = json.feed(json.buffer(), left)?;
+        if is_some(json.next(open)?) { return err(f"partial value at {split}"); }
+        let ready = json.feed(open, right)?;
+        let some((item, rest)) = json.next(ready)? else { return err("record disappeared"); };
+        if json.encode(item) != expected || json.buffered(rest) != 0 || json.offset(rest) != bytes.len(data) {
+            return err(f"record changed at {split}");
+        }
+        if json.offset(open) != 0 || json.buffered(open) != split { return err("cursor changed"); }
+    }
+    let first = json.feed(json.buffer(), b" 42 \n [")?;
+    let some((id, rest)) = json.next_record::<int>(first)? else { return err("missing ID"); };
+    if id != 42 { return err("wrong ID"); }
+    let err(message) = json.next(json.feed(rest, b"false x]")?) else { return err("separator"); };
+    if message != "record 2 at byte 6: expected `,` or `]` at line 2 column 9" { return err(message); }
+    let nested = text.repeat("[", 4096) + "1" + text.repeat("]", 4096);
+    let parts = json.raw_array(nested)?;
+    if list_len(parts) != 1 || text.byte_len(parts[0]) != 8191 { return err("deep syntax"); }
+    ok(())
+}
+
+
 fn main() -> result<unit> {
+    check_stream_splits()?;
     check_paths()?;
     check_diagnostics()?;
     let raw = "{\"sku\":\"茶🍵\",\"quantity\":2}";

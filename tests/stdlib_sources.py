@@ -36,6 +36,9 @@ def main():
             "text.lower", "text.upper", "text.identifier_words", "text.is_alphanumeric",
             "text.parse_radix", "text.from_codepoints"} <= set(functions["text"]["rustv"])
     assert {"json.pointer_parts", "json.pointer_text", "json.fixed", "json.number_between"} <= set(functions["json"]["rustv"])
+    assert {"json.raw_array", "json.raw_field", "json.stream", "json.stream_bytes", "json.buffer",
+            "json.feed", "json.finish", "json.offset", "json.buffered"} <= set(functions["json"]["rustv"])
+    assert not any(item["name"] == "json.Stream" for item in api)
     assert "fs.watch_paths" in functions["fs"]["rustv"]
     assert len(functions["regex"]["rustv"]) == 10
     assert functions["regex"]["other"] == ["regex.replace_records"]

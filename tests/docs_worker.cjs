@@ -575,6 +575,14 @@ fn main() -> result<unit> {
     }
     assert.match(request(["sdl.memory", [0, 1], "grow"], [1]).Err, /24 MiB/);
     assert.equal(request(["sdl.stream_size", file]).Ok, full.length);
+    const object = '{"x":0,"\\u0078": [ 1e+02, -0, "茶", [ ] ] }';
+    const pieces = request(["json.raw_field", object, "x"]).Ok;
+    assert.equal(pieces, '[ 1e+02, -0, "茶", [ ] ]');
+    assert.deepEqual(request(["json.raw_array", pieces]).Ok, ["1e+02", "-0", '"茶"', "[ ]"]);
+    assert.match(request(["json.raw_field", '{"x":1,"bad":]', "x"]).Err, /expected value/);
+    assert.match(request(["json.raw_array", "[" + "0,".repeat(16384) + "0]"]).Err,
+        /too many raw JSON elements/);
+    assert.match(request(["json.raw_array", " ".repeat(131072) + "[]"]).Err, /text limit/);
     const pattern = request(["regex.compile", "(?P<name>.+)"]).Ok;
     const replace = (text, rule) => request(["regex.replace", pattern, text, rule, "0", false]);
     assert.equal(replace("雪", "$$:$name:$1").Ok, "$:雪:雪");

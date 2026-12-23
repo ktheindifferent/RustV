@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std encoding;
 use std json;
 use std text;
 use std test;
@@ -122,6 +124,82 @@ fn test_json_path_bounds() -> result<unit> {
         test.equal(json.decode_at::<int>(value, padded), err("$" + member + ": expected an array index"));
         let too_large = json.pointer_text([key, "18446744073709551616"]);
         test.equal(json.decode_at::<int>(value, too_large), err("$" + member + ": expected an array index"));
+        ok(())
+    })
+}
+
+fn test_json_original_fragments() -> result<unit> {
+    let doc = "{\"one\":1,\"\\u006fne\":[ 1e+010, -0, 1.00 ],\"end\":true}";
+    test.equal(json.raw_field(doc, "one")?, "[ 1e+010, -0, 1.00 ]");
+    test.equal(json.raw_array(json.raw_field(doc, "one")?)?, ["1e+010", "-0", "1.00"]);
+    test.equal(json.raw_field(doc, "missing"), err("missing JSON field missing"));
+    test.equal(json.raw_array("[]")?, list<text>());
+    test.equal(json.raw_array("[1E99999, \"\\uD800\"]")?, ["1E99999", "\"\\uD800\""]);
+    test.equal(json.raw_field("{\"\\uD83C\\uDF75\":false}", "🍵")?, "false");
+    for bad in ["{}", "[0 1]", "[[],]", "[1,]", "[1]false", "[\"\\x\"]", "[\"abc\n\"]"] {
+        test.expect(is_err(json.raw_array(bad)), "accepted " + bad);
+    }
+    for bad in ["[]", "{\"x\":1,}", "{\"x\":0,\"a\":[1 2]}", "{\"x\":0} []",
+                "{\"x\":0,\"\\ud800\":1}", "{\"\\udc00\":1}", "{\"x\":1,\"a\":01}"] {
+        test.expect(is_err(json.raw_field(bad, "x")), "accepted " + bad);
+    }
+    trials(|n| {
+        let key = sample_text(n) + "🍵";
+        let name = json.encode(json.value(key)?);
+        let number = int_text(n) + ".001e-100";
+        let nested = "{\"\\u0020\":[false, true, null, -1e+2]}";
+        let raw = "[ " + name + " , " + number + ", " + nested + "\t]";
+        let object = "{\"x\":0," + name + ":null, " + name + ":\n " + raw + " }";
+        test.equal(json.raw_field(object, key)?, raw);
+        test.equal(json.raw_array(raw)?, [name, number, nested]);
+        test.equal(json.raw_field("{\"\\uD83C\\uDF75\":" + number + "}", "🍵")?, number);
+        test.expect(is_err(json.raw_array(raw + "0")), "trailing input");
+        test.expect(is_err(json.raw_field("{\"x\":1.0e-}", key)), "missing exponent");
+        test.expect(is_err(json.raw_field("{\"f\":true,}", key)), "trailing comma");
+        ok(())
+    })
+}
+
+fn test_json_incremental_numbers() -> result<unit> {
+    for raw in ["-", "1.", "1E", "1e+", "-1.0e-", "[1e-", "{\"n\":0."] {
+        let waiting = json.feed(json.buffer(), encoding.bytes(raw))?;
+        test.expect(is_none(json.next(waiting)?), "premature number");
+        test.expect(is_err(json.next(json.finish(waiting))), "truncated number");
+    }
+    for raw in ["1. ", "1e+ ", "--1", "00", "1.x", "truefalse", "[1e,2]"] {
+        test.expect(is_err(json.next(json.feed(json.buffer(), encoding.bytes(raw))?)), "accepted " + raw);
+    }
+    trials(|n| {
+        let raw = encoding.bytes("[true,\"\\u0041🍵\"," + int_text(n) + "]");
+        let split = 1 + draw(n, 2) % (bytes.len(raw) - 1);
+        let some(a) = bytes.get_range(raw, 0, some(split), false) else { return err("left"); };
+        let some(b) = bytes.get_range(raw, split, none(), false) else { return err("right"); };
+        let incomplete = json.feed(json.buffer(), a)?;
+        test.expect(is_none(json.next(incomplete)?), "unclosed array");
+        test.expect(is_err(json.next(json.finish(incomplete))), "truncated array");
+        let some((row, after)) = json.next(json.feed(incomplete, b)?)? else { return err("lost array"); };
+        test.equal(json.encode(row), "[true,\"A🍵\"," + int_text(n) + "]");
+        test.equal(json.buffered(after), 0);
+        let first = " " + int_text(n);
+        let left = json.feed(json.buffer(), encoding.bytes(first + " -1.0e-"))?;
+        let some((value, rest)) = json.next_record::<int>(left)? else { return err("first number"); };
+        test.equal(value, n);
+        test.equal(json.offset(rest), text.byte_len(first));
+        test.equal(json.buffered(rest), 7);
+        test.expect(is_none(json.next(rest)?), "partial exponent");
+        let right = json.feed(rest, b"1 true")?;
+        let some((number, tail)) = json.next(right)? else { return err("missing number"); };
+        test.equal(json.real(number), some(-0.1f64));
+        test.equal(json.offset(tail), text.byte_len(first) + 8);
+        let some((flag, done)) = json.next_record::<bool>(tail)? else { return err("missing flag"); };
+        test.expect(flag, "wrong flag");
+        test.equal(json.buffered(done), 0);
+        test.expect(is_none(json.next(json.finish(done))?), "trailing record");
+        test.expect(is_err(json.feed(json.stream(""), b"")), "sealed feed");
+        let replay = json.stream_bytes(encoding.bytes(first));
+        test.expect(is_some(json.next(replay)?), "replay");
+        test.expect(is_err(json.next(json.stream("[false,]"))), "trailing comma");
+        test.expect(is_err(json.next(json.stream_bytes(hex"22ff22"))), "invalid UTF-8");
         ok(())
     })
 }

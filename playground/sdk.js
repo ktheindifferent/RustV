@@ -358,6 +358,8 @@ function sdkBindings(vm, def) {
     }
     fallible("json.parse toml.parse", "text", json);
     fallible("json.parse_bytes", "bytes", json);
+    fallible("json.raw_field", "text text");
+    fallible("json.raw_array", "text");
     bind("json.encode json.is_null", "json.Value");
     def("json.encode_record_pretty", "*",
         (item, at) => recordJson(vm, item, true, invoke, at));

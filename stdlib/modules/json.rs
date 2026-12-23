@@ -3,10 +3,7 @@
 pub use super::json_snapshot::{rv_read_zstd, rv_store_zstd};
 #[path = "json_events.rs"]
 mod events;
-mod paths {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/json_path.rs"));
-}
-use paths::rustv as syntax;
+use crate::json_scan::rustv as syntax;
 
 #[allow(unused_parens, unused_braces)]
 mod values {
@@ -57,21 +54,6 @@ pub async fn rv_encode_pretty<T: serde::Serialize>(value: T) -> Result<String, S
 }
 pub async fn rv_real(value: Value) -> Option<f64> {
     value.as_f64()
-}
-pub async fn rv_raw_array(text: String) -> Result<super::RvList<String>, String> {
-    let items: Vec<Box<serde_json::value::RawValue>> =
-        serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    Ok(super::RvList::new(
-        items.into_iter().map(|raw| raw.get().to_owned()).collect(),
-    ))
-}
-pub async fn rv_raw_field(text: String, key: String) -> Result<String, String> {
-    let mut fields: std::collections::BTreeMap<String, Box<serde_json::value::RawValue>> =
-        serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    fields
-        .remove(&key)
-        .map(|value| value.get().to_owned())
-        .ok_or_else(|| format!("missing JSON field {key}"))
 }
 pub async fn rv_parse_bytes(bytes: super::Arc<[u8]>) -> Result<Value, String> {
     serde_json::from_slice(&bytes).map_err(|e| e.to_string())

@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Raw JSON keeps the spelling of numbers, strings and nested containers.
+// Only object keys requested by the caller need to become Unicode text.
+host fn text_data(text input) -> bytes;
+host fn length(bytes data) -> int;
+host fn fragment(bytes data, int start, int end) -> text;
+
+struct _Source(bytes data, int origin, int end, bool open);
+
+fn _source(text input) -> _Source {
+    let data = text_data(input);
+    _Source(data, 0, length(data), false)
+}
+
+fn _space(int ch) -> bool {
+    ch == 32 || ch == 10 || ch == 13 || ch == 9
+}
+
+fn _skip(bytes data, mut int at) -> int {
+    while _space(byte_at(data, at)) { at += 1; }
+    at
+}
+
+// Columns count bytes from the last LF. Each read starts a new diagnostic
+// at the cursor, even when several records share one input allocation.
+fn _problem(_Source src, int at, text message) -> text {
+    let mut line = 1;
+    let mut column = 0;
+    for i in src.origin..at {
+        if byte_at(src.data, i) == 10 { line += 1; column = 0; }
+        else { column += 1; }
+    }
+    f"{message} at line {line} column {column}"
+}
+
+fn _unexpected(_Source src, int at, text message) -> text {
+    _problem(src, at + 1, message)
+}
+
+// An empty failure is internal to the scanner. Only an open stream can
+// request more bytes. A finished input always gets a concrete diagnostic.
+fn _short(_Source src, text what) -> text {
+    if src.open { return ""; }
+    _problem(src, src.end, "EOF while parsing " + what)
+}
+
+fn _digit(int ch) -> bool {
+    ch >= 48 && ch <= 57
+}
+
+fn _digits(_Source src, mut int at) -> result<int> {
+    if at == src.end {
+        if src.open { return err(""); }
+        return err(_problem(src, at, "invalid number"));
+    }
+    if !_digit(byte_at(src.data, at)) { return err(_unexpected(src, at, "invalid number")); }
+    at += 1;
+    while _digit(byte_at(src.data, at)) { at += 1; }
+    ok(at)
+}
+
+fn _number_end(_Source src, mut int at) -> result<int> {
+    if byte_at(src.data, at) == 45 { at += 1; }
+    if byte_at(src.data, at) == 48 {
+        at += 1;
+        if _digit(byte_at(src.data, at)) { return err(_unexpected(src, at, "invalid number")); }
+    } else { at = _digits(src, at)?; }
+    if byte_at(src.data, at) == 46 { at = _digits(src, at + 1)?; }
+    let exponent = byte_at(src.data, at);
+    if exponent == 69 || exponent == 101 {
+        at += 1;
+        let sign = byte_at(src.data, at);
+        if sign == 45 || sign == 43 { at += 1; }
+        at = _digits(src, at)?;
+    }
+    ok(at)
+}
+
+fn _literal_end(_Source src, mut int at, text literal) -> result<int> {
+    let mut i = 0;
+    while text_byte_at(literal, i) != 256 {
+        if at == src.end { return err(_short(src, "a value")); }
+        if byte_at(src.data, at) != text_byte_at(literal, i) {
+            return err(_unexpected(src, at, "expected ident"));
+        }
+        i += 1;
+        at += 1;
+    }
+    ok(at)
+}
+
+fn _hex_unit(_Source src, int at) -> result<int> {
+    if src.end - at < 4 { return err(_short(src, "a string")); }
+    let mut unit = 0;
+    for i in at..at + 4 {
+        let ch = byte_at(src.data, i);
+        unit *= 16;
+        if _digit(ch) { unit += ch - 48; }
+        else if ch >= 65 && ch <= 70 { unit += ch - 55; }
+        else if ch >= 97 && ch <= 102 { unit += ch - 87; }
+        else { return err(_problem(src, at + 4, "invalid escape")); }
+    }
+    ok(unit)
+}
+
+// In a raw fragment an escaped UTF-16 unit is just source text. A decoded
+// string instead needs a well-formed pair for every supplementary scalar.
+fn _escape_point(_Source src, int at, bool decode) -> result<(int, int)> {
+    if at == src.end { return err(_short(src, "a string")); }
+    let ch = byte_at(src.data, at);
+    match ch {
+        34 | 47 | 92 { return ok((ch, at + 1)); }
+        98 { return ok((8, at + 1)); }
+        102 { return ok((12, at + 1)); }
+        110 { return ok((10, at + 1)); }
+        114 { return ok((13, at + 1)); }
+        116 { return ok((9, at + 1)); }
+        117 {}
+        _ { return err(_unexpected(src, at, "invalid escape")); }
+    }
+    let high = _hex_unit(src, at + 1)?;
+    let next = at + 5;
+    if !decode || high < 0xd800 || high > 0xdfff { return ok((high, next)); }
+    if high >= 0xdc00 {
+        return err(_problem(src, next, "lone leading surrogate in hex escape"));
+    }
+    if next == src.end { return err(_short(src, "a string")); }
+    if byte_at(src.data, next) != 92 || byte_at(src.data, next + 1) != 117 {
+        return err(_unexpected(src, next, "unexpected end of hex escape"));
+    }
+    let low = _hex_unit(src, next + 2)?;
+    if low < 0xdc00 || low > 0xdfff {
+        return err(_problem(src, next + 6, "lone leading surrogate in hex escape"));
+    }
+    ok((0x10000 + (high - 0xd800) * 1024 + (low - 0xdc00), next + 6))
+}
+
+fn _quoted(_Source src, int start, bool decode) -> result<(int, text)> {
+    let mut at = start + 1;
+    let mut value = "";
+    while at < src.end {
+        let ch = byte_at(src.data, at);
+        if ch == 34 { return ok((at + 1, value)); }
+        if ch == 92 {
+            let (point, next) = _escape_point(src, at + 1, decode)?;
+            if decode { text_push_codepoint(value, point); }
+            at = next;
+        } else if ch < 32 {
+            return err(_problem(src, at, "control character (\\u0000-\\u001F) found while parsing a string"));
+        } else if !decode || ch < 128 {
+            if decode { text_push_codepoint(value, ch); }
+            at += 1;
+        } else {
+            let (point, next) = _utf8_point(src.data, at, src.end);
+            let some(code) = point else {
+                if next == src.end { return err(_short(src, "a string")); }
+                return err(_unexpected(src, at, "invalid unicode code point"));
+            };
+            text_push_codepoint(value, code);
+            at = next;
+        }
+    }
+    err(_short(src, "a string"))
+}
+
+fn _key(_Source src, int at, bool decode) -> result<(int, text)> {
+    if at == src.end { return err(_short(src, "an object")); }
+    if byte_at(src.data, at) != 34 { return err(_unexpected(src, at, "key must be a string")); }
+    let (end, key) = _quoted(src, at, decode)?;
+    let colon = _skip(src.data, end);
+    if colon == src.end { return err(_short(src, "an object")); }
+    if byte_at(src.data, colon) != 58 { return err(_unexpected(src, colon, "expected `:`")); }
+    ok((_skip(src.data, colon + 1), key))
+}
+
+fn _atom(_Source src, int at) -> result<int> {
+    let ch = byte_at(src.data, at);
+    match ch {
+        34 { let (end, _) = _quoted(src, at, false)?; ok(end) }
+        102 { _literal_end(src, at, "false") }
+        110 { _literal_end(src, at, "null") }
+        116 { _literal_end(src, at, "true") }
+        256 { err(_short(src, "a value")) }
+        _ {
+            if ch == 45 || _digit(ch) { return _number_end(src, at); }
+            err(_unexpected(src, at, "expected value"))
+        }
+    }
+}
+
+fn _separator(_Source src, int at, int close) -> result<unit> {
+    if at == src.end {
+        return err(_short(src, if close == 93 { "a list" } else { "an object" }));
+    }
+    if byte_at(src.data, at) != 44 {
+        let issue = if close == 93 { "expected `,` or `]`" } else { "expected `,` or `}`" };
+        return err(_unexpected(src, at, issue));
+    }
+    ok(())
+}
+
+// Skip exactly one value without parsing numbers into machine types. Every
+// open container needs only its closing delimiter, regardless of nesting.
+fn _raw_end(_Source src, mut int at) -> result<int> {
+    let mut stack = list<int>();
+    loop {
+        let ch = byte_at(src.data, at);
+        if ch == 91 || ch == 123 {
+            let close = ch + 2;
+            at = _skip(src.data, at + 1);
+            if at == src.end {
+                return err(_short(src, if close == 93 { "a list" } else { "an object" }));
+            }
+            if byte_at(src.data, at) == close { at += 1; }
+            else {
+                push(stack, close);
+                if close == 125 { at = _key(src, at, false)?.0; }
+                continue;
+            }
+        } else { at = _atom(src, at)?; }
+        loop {
+            let some(close) = list_pop(stack) else { return ok(at); };
+            at = _skip(src.data, at);
+            if byte_at(src.data, at) == close { at += 1; continue; }
+            _separator(src, at, close)?;
+            push(stack, close);
+            at = _skip(src.data, at + 1);
+            if close == 125 { at = _key(src, at, false)?.0; }
+            break;
+        }
+    }
+}
+
+fn _complete(_Source src, int end) -> result<unit> {
+    let next = _skip(src.data, end);
+    if next != src.end { return err(_unexpected(src, next, "trailing characters")); }
+    ok(())
+}

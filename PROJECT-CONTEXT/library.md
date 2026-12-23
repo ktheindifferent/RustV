@@ -494,8 +494,17 @@ the parent. On failure return events innermost first. `core/json_path.rv`
 renders the path, type names and location synchronously using the shared
 Unicode runtime. Keep the visitor on the Rust side while records use
 Serde. `json_typed.rs` checks for trailing input on single-value reads.
-Open streams in `json_stream.rs` wait when a chunk ends in a number.
-Cursors share input and retain their own byte offsets.
+
+`core/json_scan.rv` walks a raw value with an explicit stack. Only keys
+selected for comparison need to decode UTF-16 escapes. `core/json_raw.rv`
+keeps source spelling and checks the full container even after a hit.
+`core/json_stream.rv` waits at a numeric prefix and validates the complete
+record's UTF-8 before returning its byte range. Empty scanner errors mean
+more data is needed and never reach a user. Cursors share an immutable
+byte snapshot. `stdlib/modules/json_stream.rs` still decodes the selected
+span through Serde. `tests/contracts/stdlib/json.rv` checks byte offsets,
+record boundaries and raw fragments. `tests/docs_worker.cjs` checks
+playground limits.
 
 Run `python3 tests/json_stream.py` after `make compiler build/rustv2`. `tests/lantern_component.py` runs the same program with the installed WebAssembly runtime. `tests/library_reference.py` runs examples extracted by heading from the native reference. `docs/highlight.js` resolves the example links, including `::<...>` calls.
 
