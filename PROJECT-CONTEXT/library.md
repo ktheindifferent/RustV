@@ -984,8 +984,10 @@ rescans at least every two seconds. Use the 200 ms polling fallback
 for trees over 512 entries, special files and descriptor limits.
 `watch_poll.rs` owns the worker and metadata calls. Run
 `python3 tools/contracts.py stdlib.watch_snapshot --stage 2` for
-synthetic changes and `make check-standard` for live edits, including
-the polling path on systems with a native watcher.
+synthetic changes. `make check-standard` runs `tests/watch_events.rs`
+for the shared queue, polling on native stream hosts and Linux moves.
+`python3 tests/file_streams.py` exercises recursive roots, replacement
+and file filters against the active backend on every host.
 
 ## Tasks
 

@@ -929,11 +929,10 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/test-mesh
 	rustc --edition=2021 --test tests/stamp.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib -o build/test-stamp
 	build/test-stamp
-	rustc --edition=2021 --test stdlib/modules/watch_events.rs $(STD_FLAGS) \
+	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 --test tests/watch_events.rs $(STD_FLAGS) \
+	    --extern rustv_modules=build/librustv_modules.rlib \
 	    --extern tokio=build/$$(grep '^stdlib-deps/libtokio-' build/sdk-deps.list) -o build/test-watch-events
 	build/test-watch-events
-	rustc --edition=2021 --test tests/watch_linux.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib -o build/test-watch-linux
-	build/test-watch-linux
 	python3 tests/lantern_package.py
 	python3 tests/generated_sources.py
 	python3 tests/vendor_sources.py
