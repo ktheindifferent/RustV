@@ -4,6 +4,7 @@ use std tensor as t;
 use std math;
 use std bytes as buf;
 use std encoding;
+use std text;
 
 fn st_header(text value, bytes body) -> bytes {
     let header = encoding.bytes(value);
@@ -154,6 +155,116 @@ fn test_safetensors_generated_archive() -> result<unit> {
             is_ok(st.parse(joined[..draw(n, 7) % buf.len(joined)])) ||
             is_ok(st.read_slice(archive, label, start, rows + 1)) {
             return err("byte region or range check");
+        }
+        ok(())
+    })
+}
+
+// Use binary64 neighbors around the exact midpoint of two normal 16-bit
+// floats. Converting to binary32 first would lose both neighboring values.
+fn test_safetensors_generated_rounding() -> result<unit> {
+    trials(|n| {
+        let negative = (n & 1) != 0;
+        let sign = if negative { 1 << 63 } else { 0 };
+        for (dtype, bias, width) in [("F16",15,10), ("BF16",127,7)] {
+            let exponent = 1 + draw(n,0) % (2*bias - 1);
+            let fraction = draw(n,1) % (1 << width);
+            let code = (if negative { 32768 } else { 0 }) + (exponent << width) + fraction;
+            let shift = 52 - width;
+            let base = sign | ((1023 + exponent - bias) << 52) | (fraction << shift);
+            let middle = base + (1 << (shift - 1));
+            let values = t.create([3], [math.from_bits64(middle - 1), math.from_bits64(middle),
+                                       math.from_bits64(middle + 1)])?;
+            let raw = st.source("x", values, dtype)?;
+            let expected = [code, code + (fraction & 1), code + 1];
+            if buf.len(raw.data) != 6 { return err("16-bit output width"); }
+            let file = st.build([raw],map<text,text>())?;
+            let roundtrip = t.data(st.read(st.parse(file)?,"x")?);
+            for i, bits in expected {
+                let exact = base + ((bits - code) << shift);
+                if encoding.read_uint_le(raw.data,2*i,2) != some(bits) ||
+                    math.bits64(roundtrip[i]) != exact {
+                    return err(f"{dtype} midpoint rounding at {i}");
+                }
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_safetensors_integer_slices() -> result<unit> {
+    let limit = 1 << 53;
+    trials(|n| {
+        let boundary = limit - 1 + n%3;
+        let word = if n & 2 == 0 { n } else { boundary };
+        let negative = MAX_INT - boundary + 1;
+        let payload = buf.join([encoding.u64_le(word),encoding.u64_le(negative)], b"");
+        let signed = st.Source("i","I64",[2,1],payload);
+        let unsigned = st.Source("u","U64",[2,1],payload);
+        let flag = st.Source("f","BOOL",[1],option_ok_or(buf.from_octets([n & 255]),"byte")?);
+        let file = st.build([signed,unsigned,flag],map<text,text>())?;
+        let archive = st.parse(file)?;
+        let flag_value = st.read(archive,"f");
+        if is_ok(flag_value) != ((n & 255) < 2) { return err("invalid boolean conversion"); }
+        if let ok(bit) = flag_value {
+            if t.data(bit) != [math.real(n & 255)] { return err("wrong boolean"); }
+        }
+        for i, bits in [word,negative] {
+            for name in ["u","i"] {
+                let minus = name == "i" && bits >= 1 << 63;
+                let magnitude = if minus { MAX_INT - bits + 1 } else { bits };
+                let row = st.read_slice(archive,name,i,i+1);
+                if is_ok(row) != (magnitude <= limit) { return err("integer conversion limit"); }
+                if let ok(decoded) = row {
+                    let number = if minus { -math.real(magnitude) } else { math.real(magnitude) };
+                    if t.shape(decoded) != [1,1] || t.data(decoded) != [number] {
+                        return err("signedness or byte order");
+                    }
+                }
+            }
+        }
+        if st.raw(archive,"i")? != payload || st.raw(archive,"u")? != payload ||
+            is_ok(st.read(archive,"u")) || is_ok(st.read_slice(archive,"i",1,MAX_INT)) {
+            return err("raw data changed or invalid range accepted");
+        }
+        ok(())
+    })
+}
+
+fn test_safetensors_directory_limits() -> result<unit> {
+    let key = text.repeat("é",2048);
+    let value = text.repeat("🌱",16384);
+    let named = st.Source(key,"U8",[1],b"x");
+    let file = st.build([named],map[key => value])?;
+    let archive = st.parse(file)?;
+    if st.raw(archive,key)? != b"x" || st.metadata(archive) != map[key => value] ||
+        is_ok(st.build([named],map[key+"x" => value])) ||
+        is_ok(st.build([named],map[key => value+"x"])) ||
+        is_ok(st.build([st.Source(key+"x","U8",[1],b"x")],map<text,text>())) {
+        return err("UTF-8 byte limits for names and metadata");
+    }
+    trials(|n| {
+        // A zero dimension keeps the payload empty even at the axis limit.
+        let dim = [0,1,0x7fffffff,0x80000000,MAX_INT,n][n%6];
+        let rank = 30 + draw(n,0)%5;
+        let mut dims = [1; rank];
+        dims[n % rank] = 0;
+        dims[(n % rank + 1)%rank] = dim;
+        let allowed = rank <= 32 && dim <= 0x7fffffff;
+        let item = st.Source("empty","F64",dims,b"");
+        let built = st.build([item],map<text,text>());
+        let shape = text_join([for d in dims { int_text(d) }],",");
+        let header = "{\"empty\":{\"dtype\":\"F64\",\"shape\":[" + shape + "],\"data_offsets\":[0,0]}}";
+        let parsed = st.parse(st_header(header,b""));
+        if is_ok(built) != allowed || is_ok(parsed) != allowed {
+            return err("rank or dimension bound");
+        }
+        if let ok(model) = parsed {
+            let info = option_ok_or(st.stat(model,"empty"),"missing empty row")?;
+            if info.shape != dims || info.size != 0 || info.count != 0 ||
+                st.raw(model,"empty")? != b"" || is_ok(st.read(model,"empty")) {
+                return err("empty tensor directory or dense conversion");
+            }
         }
         ok(())
     })

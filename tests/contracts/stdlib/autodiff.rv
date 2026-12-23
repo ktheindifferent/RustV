@@ -2,6 +2,7 @@
 use std autodiff as ad;
 use std tensor as t;
 use std math;
+use std safetensors;
 
 fn ad_values(list<int> dims, int seed) -> result<t.Tensor> {
     let mut count = 1;
@@ -328,6 +329,94 @@ fn test_autodiff_generated_training() -> result<unit> {
         let restored = ad.resume(ad.checkpoint(next)?)?;
         if ad.updates(restored) != 1 || restored != next ||
             ad.parameters(model) != map["kernel" => kernel] { return err("checkpoint round trip"); }
+        ok(())
+    })
+}
+
+// For a dot product the derivative with respect to the weight is the input.
+// A scaled 3-4-5 triangle gives an exact norm independent of the optimizer.
+fn test_autodiff_adam_update() -> result<unit> {
+    let start = ad.graph(["w","x"])?;
+    let g = ad.sum(ad.multiply(start,"terms","w","x")?,"loss","terms",0)?;
+    trials(|n| {
+        let unit = math.real(1 + n%128);
+        let weights = [math.real(n%31) - 15f64,math.real(draw(n,0)%31) - 15f64];
+        let w = t.create([2],weights)?;
+        let x = t.create([2],[3f64*unit,-4f64*unit])?;
+        let trace = ad.run(g,map["w" => w,"x" => x],"loss")?;
+        let grads = ad.gradients(trace)?;
+        let expected = 3f64*unit*weights[0] - 4f64*unit*weights[1];
+        if t.data(ad.output(trace)) != [expected] || ad.gradient(grads,"w")? != x ||
+            ad.gradient(grads,"x")? != w { return err("dot product or derivative"); }
+        let state = ad.adam(map["w" => w])?;
+        let rate = math.real(1 + draw(n,1)%32)/256f64;
+        let clip = [0f64,unit,5f64*unit,6f64*unit][n%4];
+        let scale = if clip == unit { unit/5f64 } else { unit };
+        let stepped = ad.step(state,grads,rate,clip)?;
+        let saved = ad.checkpoint(stepped)?;
+        let after = t.data(option_ok_or(map_get(saved,"value/w"),"missing weight")?);
+        let first = t.data(option_ok_or(map_get(saved,"first/w"),"missing first moment")?);
+        let second = t.data(option_ok_or(map_get(saved,"second/w"),"missing second moment")?);
+        for i, d in [3f64*scale,-4f64*scale] {
+            let estimate = weights[i] - rate*d/(math.abs64(d)+1e-8f64);
+            if math.abs64(after[i] - estimate) > 1e-12f64 ||
+                math.abs64(first[i] - 0.1f64*d) > 1e-12f64 ||
+                math.abs64(second[i] - 0.001f64*d*d) > 1e-10f64 {
+                return err(f"clipped Adam update at {i}");
+            }
+        }
+        let bytes = safetensors.encode(saved,"F64",map["format" => "adam"])?;
+        let resumed = ad.resume(safetensors.tensors(safetensors.parse(bytes)?)?)?;
+        if resumed != stepped || ad.updates(resumed) != 1 || ad.updates(state) != 0 ||
+            ad.parameters(state) != map["w" => w] || is_ok(ad.step(resumed,grads,rate,clip)) {
+            return err("checkpoint changed the model or accepted stale gradients");
+        }
+        let invalid = [-rate,math.from_bits64(0x7ff0000000000000),math.from_bits64(0x7ff8000000000001)][n%3];
+        if is_ok(ad.step(state,grads,rate,invalid)) || is_ok(ad.step(state,grads,invalid,clip)) ||
+            is_ok(ad.step(state,grads,0f64,clip)) { return err("invalid update setting"); }
+        let mut near_end = ad.checkpoint(state)?;
+        put(near_end,"adam/step",t.filled(list<int>(),9007199254740990f64)?);
+        let last = ad.step(ad.resume(near_end)?,grads,rate,clip)?;
+        put(near_end,"adam/step",t.filled(list<int>(),9007199254740991f64)?);
+        if ad.updates(last) != 9007199254740991 || is_ok(ad.step(ad.resume(near_end)?,grads,rate,clip)) {
+            return err("optimizer step count crossed the exact integer limit");
+        }
+        ok(())
+    })
+}
+
+fn test_autodiff_gather_bounds() -> result<unit> {
+    let g = ad.graph(["x"])?;
+    trials(|n| {
+        let size = 1 + n%17;
+        let data = [for i in 0..size { math.real(i) - 8f64 }];
+        let input = t.create([size],data)?;
+        let values = map["x" => input];
+        let one = draw(n,0) % size;
+        let indices = [size-1,one,0,one];
+        let plan = ad.gather(g,"pick","x",0,indices)?;
+        let pass = ad.run(plan,values,"pick")?;
+        let seed = [1f64,2f64,-1f64,4f64];
+        let mut reference = [0f64;size];
+        for i,index in indices { reference[index] += seed[i]; }
+        let grad = ad.backward(pass,t.create([4],seed)?)?;
+        if ad.output(pass) != t.create([4],[for index in indices { data[index] }])? ||
+            ad.gradient(grad,"x")? != t.create([size],reference)? ||
+            is_ok(ad.backward(pass,t.create([2,2],seed)?)) || is_ok(ad.gradients(pass)) {
+            return err("gather, repeated index gradient or seed shape");
+        }
+        for bad in [size,MAX_INT,n] {
+            let possible = ad.gather(g,"test","x",0,[bad]);
+            let accepted = if let ok(candidate) = possible { is_ok(ad.run(candidate,values,"test")) } else { false };
+            if accepted != (bad < size) { return err("gather outside input"); }
+        }
+        let wrong_axis = ad.gather(g,"bad","x",1,[0]);
+        if let ok(other) = wrong_axis {
+            if is_ok(ad.run(other,values,"bad")) { return err("accepted out-of-rank axis"); }
+        }
+        if ad.value(pass,"x")? != input || is_ok(ad.run(g,values,"pick")) {
+            return err("earlier graph or input mutated");
+        }
         ok(())
     })
 }

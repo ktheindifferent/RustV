@@ -115,6 +115,14 @@ python3 tools/contracts.py stdlib.disk stdlib.fat stdlib.initrd kernel.initrd --
 python3 tools/contracts.py stdlib.arduino --seed 35781 --cases 256
 ```
 
+The [autodiff tests](../tests/contracts/stdlib/autodiff.rv) compare
+derivatives with finite differences and exact dot-product gradients.
+They check clipping and restore Adam checkpoints from lossless files.
+The [SafeTensors checks](../tests/contracts/stdlib/safetensors.rv) verify
+UTF-8 byte limits, tensor sizes, slice boundaries and rounding on either
+side of a tie in both 16-bit floating-point formats.
+Run `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors --cases 1024`.
+
 The [physics checks](../tests/contracts/stdlib/physics.rv) compare elapsed
 ticks with an integer clock, check adjacent floating-point values at input
 limits and verify cast order when two objects are hit at the same time.

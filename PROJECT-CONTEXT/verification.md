@@ -219,7 +219,10 @@ and output extents. Use `trials` in `tests/contracts/support.rv` for bounded
 generated inputs. Include the support file when running the application
 library tests directly, for example
 `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/tensor.rv`.
-Keep test names unique across files. Run
+Keep test names unique across files. For gradients and model files, run
+`python3 tools/contracts.py stdlib.autodiff stdlib.safetensors --seed 49204 --cases 1024`.
+The clipping reference uses a 3-4-5 triangle. Compute rounding inputs from
+binary64 bits so a binary32 conversion cannot erase midpoint neighbors. Run
 `python3 tools/contracts.py stdlib.physics --seed 30981 --cases 512`
 for world capacity, contact, clock and query checks. The clock oracle
 uses exact multiples of 1/1024 second for integer ticks and remainders.
