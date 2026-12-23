@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Decode one block at a time. All planes share the final RGBA buffer.
+// The interleaved and planar paths both undo prediction at sample depth.
+use native;
+
+fn _t_packbits(native.View src, native.Buffer out) -> result<unit> {
+    let length = native.capacity(out);
+    let mut pos = 0;
+    let mut written = 0;
+    while pos < native.length(src) {
+        let code = native.u8(src, pos);
+        pos += 1;
+        if code == 128 { continue; }
+        let count = if code < 128 { code + 1 } else { 257 - code };
+        if count > length - written { return err("TIFF run exceeds block size"); }
+        if code < 128 {
+            if !native.copy(out, written, src, pos, count) { return err("short TIFF literal"); }
+            pos += count;
+        } else {
+            if pos >= native.length(src) { return err("short TIFF repeat"); }
+            native.fill_u8(out, written, count, native.u8(src, pos));
+            pos += 1;
+        }
+        written += count;
+    }
+    if written != length { return err("incomplete TIFF PackBits data"); }
+    ok(())
+}
+
+fn _t_pixel(_TSpec t, int x, int y) -> int {
+    let tag = t.orientation;
+    let flip_x = tag == 2 || tag == 3 || tag == 7 || tag == 8;
+    let flip_y = tag == 3 || tag == 4 || tag == 6 || tag == 7;
+    let u = if flip_x { t.w - x - 1 } else { x };
+    let v = if flip_y { t.h - y - 1 } else { y };
+    if tag <= 4 { 4 * (v * t.w + u) } else { 4 * (u * t.h + v) }
+}
+
+fn _t_sample(native.View data, int origin, int index, int bits, bool be) -> int {
+    if bits == 8 { return native.u8(data, origin + index); }
+    if bits == 16 { return _t16(data, origin + index * 2, be); }
+    let first = index * bits;
+    let byte = native.u8(data, origin + first / 8);
+    (byte >> (8 - bits - (first & 7))) & ((1 << bits) - 1)
+}
+
+fn _t_scatter(native.View data, _TSpec t, _TGrid g, native.Buffer out,
+              native.View raw, int block, int height, int stride) {
+    let per_plane = g.columns * g.rows;
+    let origin_x = (block % g.columns) * g.width;
+    let origin_y = ((block % per_plane) / g.columns) * g.height;
+    let channels = if t.planar { 1 } else { t.samples };
+    let start = block / per_plane;
+    let maximum = (1 << t.bits) - 1;
+    for y in 0..height {
+        if origin_y + y >= t.h { break; }
+        let mut previous = [0, 0, 0, 0];
+        for x in 0..g.width {
+            if origin_x + x >= t.w { break; }
+            let to = _t_pixel(t, origin_x + x, origin_y + y);
+            for i in 0..channels {
+                let mut value = _t_sample(raw, stride * y, channels * x + i, t.bits, t.be);
+                if t.predictor == 2 {
+                    value = (value + previous[i]) & maximum;
+                    previous[i] = value;
+                }
+                let c = start + i;
+                let byte = (255 * value + maximum / 2) / maximum;
+                if t.color == 3 {
+                    for plane in 0..3 {
+                        let index = plane * (maximum + 1) + value;
+                        let item = _t_at(data, t.palette, index, t.be);
+                        native.put_u8(out, to + plane, (item + 128) / 257);
+                    }
+                } else if t.color < 2 {
+                    if c == 0 {
+                        native.fill_u8(out, to, 3, if t.color == 0 { 255 - byte } else { byte });
+                    } else { native.put_u8(out, to + 3, byte); }
+                } else { native.put_u8(out, to + c, byte); }
+            }
+        }
+    }
+}
+
+fn _t_finish(native.Buffer out, _TSpec t) {
+    if t.color != 5 && !t.associated { return; }
+    let data = native.view(out);
+    for i in 0..(t.w * t.h) {
+        let to = i * 4;
+        let a = native.u8(data, to + 3);
+        if t.color == 5 {
+            for c in 0..3 {
+                let ink = native.u8(data, to + c);
+                native.put_u8(out, to + c, (255 - ink) * (255 - a) / 255);
+            }
+            native.put_u8(out, to + 3, 255);
+        } else if a < 255 {
+            for c in 0..3 {
+                let sample = native.u8(data, to + c);
+                let value = if a == 0 { 0 } else if sample >= a { 255 } else { (255 * sample + a / 2) / a };
+                native.put_u8(out, to + c, value);
+            }
+        }
+    }
+}
+
+// JPEG tables can be shared by all strips. Join the marker sequences,
+// leaving the JPEG decoder responsible for the entropy-coded samples.
+fn _t_jpeg(native.View data, _TSpec t, native.View src) -> result<image> {
+    if !_prefix(src, hex"ffd8") { return err("missing TIFF JPEG start"); }
+    let count = t.tables.count;
+    if count == 0 { return _read_jpeg(src, t.color == 2); }
+    let tables = native.slice(data, t.tables.start, count);
+    if count < 4 { return err("short TIFF JPEG tables"); }
+    let total = count + native.length(src) - 4;
+    if !_prefix(tables, hex"ffd8") || _be16(tables, count - 2) != 0xffd9 ||
+       total > pixel_limit() * 4 { return err("invalid TIFF JPEG tables"); }
+    let file = encoded(total, |file_out| {
+        native.copy(file_out, 0, tables, 0, count - 2);
+        native.copy(file_out, count - 2, src, 2, native.length(src) - 2);
+        ok(total)
+    })?;
+    payload(file, |jpeg| { _read_jpeg(jpeg, t.color == 2) })
+}
+
+fn _t_photo(native.View data, _TSpec t, _TGrid g, native.Buffer out,
+            native.View src, int block, int height) -> result<unit> {
+    let part = _t_jpeg(data, t, src)?;
+    let left = (block % g.columns) * g.width;
+    let top = (block / g.columns) * g.height;
+    inspect(part, |rgba, cols, lines| {
+        if cols != g.width || lines != height { return err("TIFF JPEG dimensions differ"); }
+        for y in 0..lines {
+            if top + y >= t.h { break; }
+            for x in 0..cols {
+                if left + x >= t.w { break; }
+                let offset = _t_pixel(t, left + x, top + y);
+                let from = (y * cols + x) * 4;
+                if t.color == 0 {
+                    native.fill_u8(out, offset, 3, 255 - native.u8(rgba, from));
+                } else { native.copy(out, offset, rgba, from, 3); }
+            }
+        }
+        ok(())
+    })
+}
+
+fn _t_blocks(native.View data, _TSpec t, _TGrid g, native.Buffer out,
+             native.Buffer work, native.Buffer table, int stride) -> result<int> {
+    for block in 0..g.offsets.count {
+        let offset = _t_at(data, g.offsets, block, t.be);
+        let bytes_in = _t_at(data, g.lengths, block, t.be);
+        if bytes_in == 0 || offset + bytes_in > native.length(data) {
+            return err("invalid TIFF block range");
+        }
+        let src = native.slice(data, offset, bytes_in);
+        let mut height = g.height;
+        if !g.tiled {
+            let top = (block % g.rows) * g.height;
+            if top + height > t.h { height = t.h - top; }
+        }
+        let length = stride * height;
+        if t.codec == 1 {
+            if bytes_in < length { return err("short uncompressed TIFF block"); }
+            _t_scatter(data, t, g, out, src, block, height, stride);
+        } else if t.codec == 7 {
+            _t_photo(data, t, g, out, src, block, height)?;
+        } else {
+            let raw = native.region(work, 0, length);
+            if t.codec == 5 {
+                _t_lzw(src, raw, table)?;
+            } else if t.codec == 32773 {
+                _t_packbits(src, raw)?;
+            } else { _expand_image(src, raw, table)?; }
+            _t_scatter(data, t, g, out, native.view(raw), block, height, stride);
+        }
+    }
+    ok(0)
+}
+
+fn _read_tiff(native.View data) -> result<image> {
+    let dir = _t_directory(data)?;
+    let t = _t_spec(data, dir)?;
+    let g = _t_grid(data, dir, t)?;
+    let channels = if t.planar { 1 } else { t.samples };
+    let stride = (g.width * channels * t.bits + 7) / 8;
+    let space = if t.codec == 1 || t.codec == 7 { 0 } else { stride * g.height };
+    let table = if t.codec == 5 { 16384 } else if t.codec == 8 || t.codec == 32946 {
+        inflate_workspace()
+    } else { 0 };
+    if space > 4 * pixel_limit() { return err("TIFF block exceeds pixel buffer limit"); }
+    let w = if t.orientation <= 4 { t.w } else { t.h };
+    let h = if t.orientation <= 4 { t.h } else { t.w };
+    canvas(w, h, |out| {
+        native.fill_u8(out, 0, w * h * 4, 255);
+        storage(space + table, |work| {
+            _t_blocks(data, t, g, out, native.region(work, 0, space),
+                      native.region(work, space, table), stride)
+        })?;
+        _t_finish(out, t);
+        ok(())
+    })
+}

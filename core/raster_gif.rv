@@ -124,31 +124,14 @@ fn _gif_codes(native.View data, native.Buffer out, native.Buffer work, _Gif t) -
             if drawn != total { return err("incomplete GIF image"); }
             return ok(drawn);
         }
-        if code > next || (code == next && previous == 4096) { return err("invalid GIF code"); }
-        // The first reference to the next dictionary entry expands to
-        // the previous string followed by its own first byte.
-        let special = code == next;
-        let mut node = if special { previous } else { code };
-        let mut count = 0;
-        while node >= clear {
-            if node < clear + 2 || node >= next || count >= 4095 {
-                return err("invalid GIF prefix");
-            }
-            native.put_u8(work, 12288 + count, native.u8(table, 8192 + node));
-            count += 1;
-            node = native.u16(table, 2 * node);
-        }
-        let size = count + (if special { 2 } else { 1 });
-        if size > total - drawn { return err("GIF code exceeds frame"); }
-        native.put_u8(work, 12288 + count, node);
+        let (node, count) = _lzw_string(work, clear, next, previous, code, total - drawn)?;
+        let size = count + (if code == next { 2 } else { 1 });
         for i in 0..size {
-            let color = if i > count { node } else { native.u8(table, 12288 + count - i) };
+            let color = _lzw_byte(table, node, count, i);
             if !_gif_sample(data, out, t, drawn, color) { return err("GIF palette index out of range"); }
             drawn += 1;
         }
         if previous != 4096 && next < 4096 {
-            native.put_u16(work, 2 * next, previous);
-            native.put_u8(work, 8192 + next, node);
             next += 1;
             if next == 1 << bits && bits < 12 { bits += 1; }
         }

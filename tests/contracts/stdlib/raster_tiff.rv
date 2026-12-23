@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std encoding;
+use std raster;
+use std test;
+
+// A big-endian 3 by 2 grayscale strip viewed after a clockwise rotation.
+// Construct its directory independently of the little-endian RGBA writer.
+fn tiff_gray(int compression, bytes body) -> result<bytes> {
+    let header = hex"4d4d002a000000080009";
+    let shape = hex"010000030000000100030000010100030000000100020000010200030000000100080000";
+    let codec = bytes.join([hex"0103000300000001", encoding.uint_be(compression,2)?,hex"0000"],b"");
+    let color = hex"01060003000000010001000001110004000000010000007a";
+    let lines = hex"011200030000000100060000011600040000000100000002";
+    let counts = bytes.concat(hex"0117000400000001",encoding.uint_be(bytes.len(body),4)?);
+    ok(bytes.join([header,shape,codec,color,lines,counts,hex"00000000",body],b""))
+}
+
+fn test_tiff_strips() -> result<unit> {
+    let plain = hex"102030102030";
+    // LZW codes 256, 16, 32, 48, 258, 48, 257, most significant bit first.
+    let lzw = hex"800404030810c202";
+    let runs = hex"800210203002102030";
+    let zlib = hex"789c1350301050300000026600c1";
+    let expected = hex"101010ff101010ff202020ff202020ff303030ff303030ff";
+    for file in [tiff_gray(1,plain)?,tiff_gray(32773,runs)?,tiff_gray(5,lzw)?,
+                 tiff_gray(8,zlib)?,tiff_gray(32946,zlib)?] {
+        let decoded = raster.decode(file)?;
+        test.equal(image_width(decoded),2);
+        test.equal(image_height(decoded),3);
+        test.equal(image_bytes(decoded),expected);
+        test.expect(is_err(raster.decode(file[0..(bytes.len(file)-1)])),"short strip");
+    }
+    test.expect(is_err(raster.decode(tiff_gray(5,hex"800040")?)),"incomplete LZW");
+    test.expect(is_err(raster.decode(tiff_gray(32773,hex"fa90")?)),"long PackBits run");
+    test.expect(is_err(raster.decode(tiff_gray(8,hex"789c1350301050300000026600c2")?)),"bad Adler");
+    test.expect(is_err(raster.decode(hex"49492b00080000000800000001000000")),"large directory offset");
+    ok(())
+}
+
+fn test_tiff_rgba() -> result<unit> {
+    trials(|n| {
+        let w = 1 + draw(n,0) % 47;
+        let h = 1 + draw(n,1) % 31;
+        let mut colors = list<int>();
+        for i in 0..(w*h) { push(colors,draw(n,i+2) & 0xffffffff); }
+        let source = image_from_pixels(w,h,colors)?;
+        let encoded = raster.encode(source,"tif")?;
+        test.equal(encoded[0..4],hex"49492a00");
+        test.equal(image_bytes(raster.decode_as(encoded,"TIFF")?),image_bytes(source));
+        test.equal(image_bytes(raster.decode(encoded)?),image_bytes(source));
+        ok(())
+    })
+}
+
+fn test_tiff_jpeg() -> result<unit> {
+    // LibTIFF stores this RGB strip with shared tables. Treating the
+    // three samples as YCbCr produces unrelated colors.
+    let file = bytes.join([
+        hex"49492a0032000000ffd8ffc00011080008000803521100471100421100ffda000c03520047004200",
+        hex"003f00f17a2bdaebffd90b0000010300010000000800000001010300010000000800000002010300",
+        hex"03000000bc0000000301030001000000070000000601030001000000020000001101040001000000",
+        hex"0800000015010300010000000300000016010300010000000800000017010400010000002a000000",
+        hex"1c01030001000000010000005b01070021010000c200000000000000080008000800ffd8ffdb0043",
+        hex"00080606070605080707070909080a0c140d0c0b0b0c1912130f141d1a1f1e1d1a1c1c20242e2720",
+        hex"222c231c1c2837292c30313434341f27393d38323c2e333432ffc4001f0000010501010101010100",
+        hex"000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01",
+        hex"020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a1617",
+        hex"18191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a",
+        hex"737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7",
+        hex"b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9",
+        hex"faffd9"
+    ],b"");
+    let decoded = raster.decode(file)?;
+    test.equal(image_pixel(decoded,0,0),0x1880ebff);
+    test.equal(image_pixel(decoded,7,7),0x1880ebff);
+    ok(())
+}

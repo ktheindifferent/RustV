@@ -1006,6 +1006,8 @@ The native, compiled web and playground paths share `core/raster.rv`. Borrow RGB
 
 `core/raster_jpeg.rv` handles JPEG. Use [T.81](https://www.w3.org/Graphics/JPEG/itu-t81.pdf) Annexes B, C, F and G for marker and scan order. The first scan of each component snapshots its quantizer. Progressive decoding transforms blocks in ascending address order to reuse coefficient storage. The writer uses Annex K tables. Run `python3 tools/contracts.py stdlib.raster_jpeg`.
 
+`core/raster_tiff.rv` handles TIFF. The reader checks block arrays before drawing. TIFF shares zlib validation with PNG and LZW expansion with GIF. Pass RGB components directly for JPEG strips marked as RGB. The optional graphics lock still needs `jpeg-decoder` 0.3.2. Run `python3 tools/contracts.py stdlib.raster_tiff`.
+
 ## Cryptography
 
 `stdlib/modules/crypto.rs` calls the AWS-LC provider already used by native TLS. `crypto.seal` asks the provider to generate the nonce. The ciphertext with its appended tag works with `crypto.open` and the existing `encoding.open_aes256_gcm` spelling. `python3 tests/crypto.py` runs fixed independent test inputs on each compiler stage and optionally checks fresh output with the Python `cryptography` package. Keep secrets out of examples, logs and fixtures.

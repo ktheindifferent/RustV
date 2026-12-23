@@ -354,7 +354,8 @@ RASTER_SOURCES := core/raster.rv core/raster_resize.rv core/raster_format.rv cor
 	core/raster_pnm.rv core/raster_dds.rv core/raster_hdr.rv core/raster_ico.rv \
 	core/raster_gif.rv core/raster_palette.rv core/raster_gif_write.rv core/raster_jpeg.rv \
 	core/raster_jpeg_layout.rv core/raster_jpeg_tables.rv core/raster_jpeg_dct.rv core/raster_jpeg_scan.rv \
-	core/raster_jpeg_pixels.rv core/raster_jpeg_write.rv core/inflate.rv core/deflate.rv
+	core/raster_jpeg_pixels.rv core/raster_jpeg_write.rv core/raster_tiff.rv core/raster_tiff_layout.rv \
+	core/raster_lzw.rv core/raster_tiff_write.rv core/inflate.rv core/deflate.rv
 build/raster.rs: $(RASTER_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(RASTER_SOURCES))
 

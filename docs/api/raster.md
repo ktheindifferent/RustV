@@ -45,6 +45,7 @@ The following formats also work on native, web and playground targets.
 | `ico` | Read the highest color depth, then the largest area. Write one PNG-backed icon at up to 256 pixels per side. |
 | `gif` | Decode the first frame on the logical canvas. Write one frame. Fully transparent pixels share one palette entry and all other pixels are opaque. More than 256 colors require palette reduction. |
 | `jpg`, `jpeg` | Read eight-bit Huffman-coded sequential and progressive frames. Write a baseline JPEG at quality 75 with full color sampling. JPEG discards alpha. |
+| `tif`, `tiff` | Read the first page with orientation. Classic TIFF and BigTIFF support unsigned samples, tiled and planar data, PackBits, LZW and Deflate. JPEG strips and tiles use the same RustV decoder as standalone files. Write one uncompressed RGBA strip with straight alpha. |
 
 ### `raster.decode`
 

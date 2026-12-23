@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// GIF and TIFF share LZW prefix expansion. The bit order, initial
+// alphabet, width transitions and pixel destinations differ.
+use native;
+
+fn _lzw_string(native.Buffer work, int clear, int next, int previous,
+               int code, int remaining) -> result<(int, int)> {
+    let table = native.view(work);
+    if code > next || (code == next && previous == 4096) { return err("invalid LZW code"); }
+    // The first reference to the next dictionary entry expands to
+    // the previous string followed by its own first byte.
+    let special = code == next;
+    let mut node = if special { previous } else { code };
+    let mut count = 0;
+    while node >= clear {
+        if node < clear + 2 || node >= next || count >= 4095 {
+            return err("invalid LZW prefix");
+        }
+        native.put_u8(work, 12288 + count, native.u8(table, 8192 + node));
+        count += 1;
+        node = native.u16(table, 2 * node);
+    }
+    let size = count + (if special { 2 } else { 1 });
+    if size > remaining { return err("LZW code exceeds frame"); }
+    native.put_u8(work, 12288 + count, node);
+    if previous != 4096 && next < 4096 {
+        native.put_u16(work, 2 * next, previous);
+        native.put_u8(work, 8192 + next, node);
+    }
+    ok((node, count))
+}
+
+fn _lzw_byte(native.View table, int first, int count, int index) -> int {
+    if index > count { first } else { native.u8(table, 12288 + count - index) }
+}
+
+fn _t_lzw(native.View src, native.Buffer out, native.Buffer work) -> result<unit> {
+    let table = native.view(work);
+    let length = native.capacity(out);
+    let mut pos = 0;
+    let mut written = 0;
+    let mut bits = 9;
+    let mut next = 258;
+    let mut previous = 4096;
+    while pos + bits <= native.length(src) * 8 {
+        let at = pos / 8;
+        let window = (_be16(src, at) << 8) | native.u8(src, at + 2);
+        let code = (window >> (24 - bits - (pos & 7))) & ((1 << bits) - 1);
+        pos += bits;
+        if code == 256 {
+            next = 258;
+            bits = 9;
+            previous = 4096;
+            continue;
+        }
+        if code == 257 {
+            if written != length { return err("short TIFF LZW block"); }
+            return ok(());
+        }
+        let (first, count) = _lzw_string(work, 256, next, previous, code, length - written)?;
+        let size = count + (if code == next { 2 } else { 1 });
+        for i in 0..size {
+            native.put_u8(out, written + i, _lzw_byte(table, first, count, i));
+        }
+        written += size;
+        if previous != 4096 && next < 4096 {
+            next += 1;
+            if next + 1 == 1 << bits && bits < 12 { bits += 1; }
+        }
+        previous = code;
+    }
+    err("missing TIFF LZW end code")
+}

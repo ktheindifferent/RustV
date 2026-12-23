@@ -236,21 +236,27 @@ fn _unpack_pass(native.View source, _Png info, native.Buffer raw, native.Buffer 
     ok(pos)
 }
 
-fn _png_expand(native.View source, _Png info, native.View compressed, native.Buffer out,
-               native.Buffer raw, native.Buffer table) -> result<int> {
+fn _expand_image(native.View compressed, native.Buffer raw, native.Buffer table) -> result<unit> {
     let size = native.length(compressed);
+    if size < 6 { return err("truncated image zlib stream"); }
     let header = _be16(compressed, 0);
     if (header >> 12) > 7 || ((header >> 8) & 15) != 8 || (header & 32) != 0 || header % 31 != 0 {
-        return err("invalid PNG zlib header");
+        return err("invalid image zlib header");
     }
     let length = native.capacity(raw);
     let stream = inflate(native.slice(compressed, 0, size - 4), 2, 0, length, raw, table);
     if stream.status != 0 || stream.written != length || stream.end != size - 4 {
-        return err("invalid PNG compressed data");
+        return err("invalid compressed image data");
     }
     if native.adler32(native.view(raw)) != _be32(compressed, size - 4) {
-        return err("invalid PNG data checksum");
+        return err("invalid image data checksum");
     }
+    ok(())
+}
+
+fn _png_expand(native.View source, _Png info, native.View compressed, native.Buffer out,
+               native.Buffer raw, native.Buffer table) -> result<int> {
+    _expand_image(compressed, raw, table)?;
     if !info.interlaced { return _unpack_pass(source, info, raw, out, _pass(info, 7), 0); }
     let mut pos = 0;
     for i in 0..7 {

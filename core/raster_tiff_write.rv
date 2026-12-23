@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One classic little-endian strip. Store straight alpha explicitly and
+// keep every sample byte verbatim, including RGB under transparent pixels.
+use native;
+
+fn _t_entry(native.Buffer out, int index, int tag, int kind, int count, int value) {
+    let at = 10 + 12 * index;
+    _little16(out, at, tag);
+    _little16(out, at + 2, kind);
+    _raster_set32(out, at + 4, count);
+    _raster_set32(out, at + 8, value);
+}
+
+fn _write_tiff(image source) -> result<bytes> {
+    let (width, height) = shape(source)?;
+    let length = width * height * 4;
+    let start = 208;
+    encode_pixels(source, start + length, |data, out| {
+        native.fill_u8(out, 0, start, 0);
+        native.copy(out, 0, hex"49492a00080000000e00", 0, 10);
+        _t_entry(out, 0, 256, 4, 1, width);
+        _t_entry(out, 1, 257, 4, 1, height);
+        _t_entry(out, 2, 258, 3, 4, 184);
+        _t_entry(out, 3, 259, 3, 1, 1);
+        _t_entry(out, 4, 262, 3, 1, 2);
+        _t_entry(out, 5, 273, 4, 1, start);
+        _t_entry(out, 6, 277, 3, 1, 4);
+        _t_entry(out, 7, 278, 4, 1, height);
+        _t_entry(out, 8, 279, 4, 1, length);
+        _t_entry(out, 9, 282, 5, 1, 192);
+        _t_entry(out, 10, 283, 5, 1, 200);
+        _t_entry(out, 11, 284, 3, 1, 1);
+        _t_entry(out, 12, 296, 3, 1, 1);
+        _t_entry(out, 13, 338, 3, 1, 2);
+        for i in 0..4 {
+            _little16(out, 184 + 2 * i, 8);
+            _raster_set32(out, 192 + 4 * i, 1);
+        }
+        native.copy(out, start, data, 0, length);
+        ok(start + length)
+    })
+}
