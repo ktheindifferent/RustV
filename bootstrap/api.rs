@@ -2,21 +2,19 @@
 //! Select the two public APIs without executing either project's code.
 //! The comparator is a RustV program. It uses the compiler's own source
 //! scanner and generic bound rules, including in the standalone Rust seed.
-use super::{launch::Work, lsp, run_args, Result};
+use super::{
+    launch::{self, Work},
+    lsp, Result,
+};
 use std::{env, ffi::OsString, fs, path::PathBuf, process::Command};
 
 const USAGE: &str = "usage: rustv api diff [--json] [--locked] OLD NEW\n\
     Compare two project directories, RustV sources or rustv doc --json files.\n\
     Exit 0 for compatible, 1 for breaking and 2 for unknown.";
-const SOURCE: &str = concat!(
-    include_str!("../tools/api_diff.rv"),
-    "\n",
-    include_str!("../compiler/scanner.rv"),
-    "\n",
-    include_str!("../compiler/integers.rv"),
-    "\n",
-    include_str!("../compiler/parameters.rv"),
-);
+const SOURCES: &[(&str, &str)] = &[
+    ("api_diff.rv", include_str!("../tools/api_diff.rv")),
+    ("parameters.rv", include_str!("../compiler/parameters.rv")),
+];
 
 fn materialize(input: &OsString, work: &Work, name: &str, locked: bool) -> Result<PathBuf> {
     let path = PathBuf::from(input);
@@ -55,19 +53,8 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     let work = Work::new(&env::temp_dir())?;
     let left = materialize(old, &work, "old.json", locked)?;
     let right = materialize(new, &work, "new.json", locked)?;
-    let program = work.0.join("api_diff.rv");
     let exe = work.0.join(format!("api_diff{}", env::consts::EXE_SUFFIX));
-    fs::write(&program, SOURCE).map_err(|e| format!("cannot stage API checker: {e}"))?;
-    run_args(
-        vec![
-            "build".into(),
-            "--sdk-only".into(),
-            program.into_os_string(),
-            "-o".into(),
-            exe.clone().into_os_string(),
-        ],
-        None,
-    )?;
+    launch::build_scanner_tool(&work, &exe, SOURCES)?;
     let status = Command::new(exe)
         .arg(left)
         .arg(right)

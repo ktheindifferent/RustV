@@ -155,6 +155,8 @@ Run `python3 tests/project_docs.py` across all three stages. With Playwright ins
 
 ### Library comparisons
 
+Keep each source in `build_scanner_tool` in `bootstrap/launch.rs` separate. The native console and API comparison embed the scanner and integer reader. Concatenating these sources puts imports after functions and prevents both commands from starting. Run `python3 tests/api_diff.py`, `python3 tests/console.py` and `python3 tests/station_project.py build/rustv1` to check both commands and an offline library upgrade.
+
 `bootstrap/api.rs` accepts either stored exports or in-memory snapshots from `lsp/documentation.rs`. The `required` flag distinguishes a semicolon from a body on a trait method. Keep this optional for reading older `rustv-doc-v1` files. The driver compiles `tools/api_diff.rv` with `compiler/scanner.rv`, `integers.rv` and `parameters.rv` in a temporary directory. This keeps classification and both reports in RustV on all compiler stages. Match public items by qualified name and kind. A changed relationship or signature outside the supported comparisons needs a review. Run `python3 tests/api_diff.py` and compare two actual exports with `rustv api diff --json OLD.json NEW.json`.
 
 ## Native language server

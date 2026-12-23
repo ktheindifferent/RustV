@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Stage the driver, project and catalog for a RustV console session.
-use super::{driver_path, json::quote, launch::Work, lockfile, lsp, run_args, workspace, Result};
+use super::{
+    driver_path,
+    json::quote,
+    launch::{self, Work},
+    lockfile, lsp, workspace, Result,
+};
 use std::{env, ffi::OsString, fs, path::Path, process::Command};
 
 pub(super) const USAGE: &str = "rustv console [--locked] [LIBRARY]";
-const SOURCE: &str = concat!(
-    include_str!("../tools/console.rv"),
-    "\n",
-    include_str!("../compiler/scanner.rv"),
-    "\n",
-    include_str!("../compiler/integers.rv"),
-    "\n",
-    include_str!("../compiler/names.rv"),
-    "\n",
-    include_str!("../compiler/fields.rv"),
-);
+const SOURCES: &[(&str, &str)] = &[
+    ("console.rv", include_str!("../tools/console.rv")),
+    ("names.rv", include_str!("../compiler/names.rv")),
+    ("fields.rv", include_str!("../compiler/fields.rv")),
+];
 
 fn write(path: &Path, contents: &str) -> Result<()> {
     fs::write(path, contents).map_err(|e| format!("cannot prepare console {}: {e}", path.display()))
@@ -70,20 +69,9 @@ pub(super) fn run(options: &[OsString]) -> Result<()> {
     write(&work.0.join("library.json"), &api)?;
     write(&work.0.join("standard.json"), &lsp::console_signatures())?;
 
-    let source = work.0.join("session.rv");
     let program = work.0.join(format!("session{}", env::consts::EXE_SUFFIX));
     let evaluator = work.0.join(format!("evaluate{}", env::consts::EXE_SUFFIX));
-    write(&source, SOURCE)?;
-    run_args(
-        vec![
-            "build".into(),
-            "--sdk-only".into(),
-            source.into_os_string(),
-            "-o".into(),
-            program.clone().into_os_string(),
-        ],
-        None,
-    )?;
+    launch::build_scanner_tool(&work, &program, SOURCES)?;
     let status = Command::new(program)
         .arg(driver_path()?)
         .arg(&work.0)

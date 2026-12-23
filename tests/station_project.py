@@ -85,6 +85,7 @@ def upgrade(driver, work):
     assert "1 passed" in run(driver, client, "test", "--locked")
     before = client / "vendor/readings-1.0.0/package"
     diff = run(driver, work, "api", "diff", "--json", before, STATIONS / "readings", status=1)
+    assert diff.lstrip().startswith("{"), diff
     changes = {(c["code"], c["symbol"]) for c in json.loads(diff)["changes"]}
     assert {("renamed-argument", "station.valid"), ("removed", "station.Reading.humidity")} <= changes
     install("readings", "sensors", "--replace")

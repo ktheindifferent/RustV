@@ -211,6 +211,7 @@
 
 ### Fixed
 
+- `rustv api diff` and `rustv console` compile each embedded source separately so imports in shared compiler code work in an installed SDK.
 - Assignments such as `w = buffer.append(w, b"x")?` can reuse the writer with byte and hex literals. This avoids copying all preceding chunks on each append. [Buffer tests](tests/contracts/stdlib/buffer.rv) check saved writers, overlapping patches and exact capacity limits.
 
 - [Incremental JSON streams](docs/api/json.md#feed-a-stream-in-chunks) wait for another chunk after a minus sign, decimal point or incomplete exponent. Finishing still reports a truncated number.

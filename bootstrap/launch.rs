@@ -19,6 +19,28 @@ pub(super) const FLIGHT_TEST: &[u8] = include_bytes!("starter_tests/flight_test.
 
 const USAGE: &str = "usage: rustv1 new --lantern [--template NAME] [--with-demo] [--with-tests] DIRECTORY | new --lantern --list [--json] | run [-O] [--tasks FILE] SOURCE... [-- ARG...] | preview [-O] [--frame N] SOURCE... -o IMAGE.png [-- ARG...]";
 
+// Embedded tools share the scanner. Stage separate sources so each file
+// can bring its own imports, aliases and diagnostics into the build.
+pub(super) fn build_scanner_tool(
+    work: &Work,
+    output: &Path,
+    sources: &[(&str, &str)],
+) -> Result<()> {
+    let scanner = [
+        ("scanner.rv", include_str!("../compiler/scanner.rv")),
+        ("integers.rv", include_str!("../compiler/integers.rv")),
+    ];
+    let mut args = vec!["build".into(), "--sdk-only".into()];
+    for &(name, source) in sources.iter().chain(&scanner) {
+        let path = work.0.join(name);
+        fs::write(&path, source).map_err(|e| format!("cannot stage {}: {e}", path.display()))?;
+        args.push(path.into_os_string());
+    }
+    args.push("-o".into());
+    args.push(output.as_os_str().to_owned());
+    super::run_args(args, None)
+}
+
 // A native list describes the installed SDK. The other lists describe
 // source imports accepted by the emitters, even before installing a target.
 pub(super) fn list_modules(options: &[OsString]) -> Result<()> {
