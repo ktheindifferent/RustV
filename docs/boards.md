@@ -128,6 +128,25 @@ To inspect the individual words, read the capture with [`wire.decoder(wire.Forma
 | 8 | Microseconds spent acquiring both readings |
 | 10 | Low byte for the interval in milliseconds. Flags `0x1000` for a missed period, `0x2000` for resuming, `0x4000` for demo data and `0x8000` for an input error. |
 
+## Inspect a recording
+
+[Trace Report](../examples/iot/trace_report.rv) reads a complete capture up to 1 MiB. It prints the number of sample pairs, continuous runs and known losses. It also shows the range, first peak index and rising edge count on each input. To try it from the source checkout, run `make check-arduino` and use the Uno recording.
+
+```sh
+build/rustv1 build examples/iot/trace_report.rv -o build/trace-report
+build/trace-report build/avr-trace-uno.out
+build/trace-report build/avr-trace-uno.out --csv > build/readings.csv
+build/trace-report build/avr-trace-uno.out --scope > build/recording.txt
+```
+
+The CSV includes the raw counter, milliseconds since the start of each run, both ADC values and timing flags. A blank loss count means the number of missing pairs is unknown. Use `--scope` for recordings up to 49,152 bytes. It writes an [RVADC1 transfer](api/sensors.md#read-two-adc-channels) in lines of at most 960 characters.
+
+With a Lantern SDK, open [Trace Scope](lantern.md#inspect-two-sensor-channels) and pass the text as one argument. In a browser, send one line at a time in the game's text box. Keep the final period. The scope checks the entire transfer before replacing the current plot.
+
+```sh
+rustv run examples/lantern/trace_scope.rv -- --capture "$(cat build/recording.txt)"
+```
+
 ## Board operations
 
 Declare only the functions you need. For example, `host fn digital_write(int pin, bool high);` and `host fn analog_read(int channel) -> u16;`. Parameter names can differ. Types and arity must match this table.

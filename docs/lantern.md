@@ -541,6 +541,27 @@ Drag across several cells or extend the selection with Shift and the arrow keys.
 
 The [grid](api/datagrid.md) stores display positions. Signal Desk keeps a separate list of record IDs and rebuilds it only when sorting or filtering changes. The [renderer](api/lantern.md#browse-a-table) receives nine rows even near the end of the data. For a remote source, request the visible interval from your service and keep an independent limit on clipboard exports.
 
+## Inspect two sensor channels
+
+[Trace Scope](../examples/lantern/trace_scope.rv) opens with two triangle waves. Follow the [board guide](boards.md#inspect-a-recording) to load your own capture, or build a browser copy with a [recorded session](../examples/lantern/trace_scope.json).
+
+```sh
+rustv run examples/lantern/trace_scope.rv
+rustv web --replay examples/lantern/trace_scope.json examples/lantern/trace_scope.rv -o scope.html
+```
+
+| Action | Control |
+| --- | --- |
+| Read both raw inputs and the board clock | Move over the chart. Click to pin or release. Step with Left and Right. |
+| Select a window | Drag across the overview strip, or click it to center on a sample. |
+| Zoom and pan | Use the wheel or Up and Down. Drag the main chart to pan. Home fits the recording. |
+| Inspect one channel | Choose A or B. Space advances to the next rise through 512 after the signal reaches 488 or lower. |
+| Smooth the displayed samples | F toggles the low-pass filter. Each continuous run has its own filter history. |
+| Copy visible raw readings | Press Ctrl+C or Command+C where clipboard access is available. |
+| Cancel an import or reload the example | Escape discards unfinished text. D loads the demo. |
+
+The horizontal axis counts sample pairs. A gap or a rate change starts another run. The summary follows the visible samples and the trigger count covers the recording. Filtering updates the summary and triggers. The cursor and CSV always use the original readings.
+
 ## Mix a loop in nested panes
 
 [Loop Room](../examples/lantern/loop_room.rv) is a six-voice step sequencer. Press **Play** and drag across the grid to add notes. Start a drag on a lit pad to erase. Each column lasts an eighth note. Click **Shift steps** to rotate the active loop by one column. Changing the loop length keeps the unused steps for later.

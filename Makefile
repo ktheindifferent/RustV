@@ -157,6 +157,7 @@ check-arduino: compiler-arduino
 	build/rustv1 run tests/arduino_timing.rv build/arduino-trace.rv
 	build/rustv1 run tests/arduino_qemu.rv
 	build/rustv1 run examples/iot/climate_log.rv -- sht3x temperature build/avr-climate.out build/temperature.csv
+	build/rustv1 run examples/iot/trace_report.rv -- build/avr-trace-uno.out
 
 build/rustv: build/rustv1
 	ln -sfn rustv1 "$@"
@@ -1131,6 +1132,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/ui.rv tests/contracts/stdlib/datagrid.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/devices.rv tests/contracts/stdlib/wire.rv tests/contracts/stdlib/mqtt.rv tests/contracts/stdlib/sensors.rv tests/contracts/stdlib/sensor_trace.rv
 	build/rustv1 check --fast examples/iot/climate_log.rv
+	build/rustv1 test examples/iot/trace_report.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/source.rv tests/contracts/stdlib/firmware.rv tests/contracts/stdlib/arduino.rv
 	build/rustv1 check --fast --lib examples/arduino/light_probe.rv
 	build/rustv1 check --fast --lib examples/arduino/trace.rv
@@ -1388,6 +1390,7 @@ check-lantern: compiler-lantern
 	python3 tests/launch.py build/lantern-local
 	python3 tests/lantern.py build/lantern-local
 	build/lantern-local/rustv1 test examples/ai/flags.rv examples/ai/flag_lab.rv
+	build/lantern-local/rustv1 test examples/lantern/trace_scope.rv
 
 sdk-linux-lantern: $(LINUX_SDK_INPUTS) check-lantern
 	python3 tools/package_backend.py --lantern

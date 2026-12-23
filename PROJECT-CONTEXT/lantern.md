@@ -151,6 +151,12 @@ tick. Keep the pause on focus loss during play. `tests/pearlight.cjs`
 compares the first grove after a returning tap with a keyboard start in
 the playground and the compiled web player.
 
+## Two-channel scope
+
+[Trace Scope](application-libraries.md#trace-scope) links a board recording
+to Lantern. Replay `examples/lantern/trace_scope.json` with the adjacent
+source to exercise zoom, selection, panning, filtering and edge navigation.
+
 ## Backends
 
 `tools/package_backend.py` adds an adjacent `.json` replay for each

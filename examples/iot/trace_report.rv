@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Inspect a saved Trace recording on the host. All output goes to stdout.
+use std bytes as buf;
+use std fs;
+use std io;
+use std math;
+use std plot;
+use std sensors;
+use std text;
+
+fn report_channel(list<sensors.Observation> rows, int channel) -> result<unit> {
+    let data = sensors.trace_channel(rows,channel)?;
+    let line = plot.trace(data,sensors.trace_breaks(rows))?;
+    let all = plot.window(plot.length(line),0,plot.length(line))?;
+    let s = plot.summarize(line,all)?;
+    let a = math.saturating_int64(s.low);
+    let b = math.saturating_int64(s.high);
+    let hits = plot.crossings(line,all,512f64,24f64,true)?;
+    io.write_line(f"A{channel}   {a}..{b}   first peak at {s.maximum}   rising crossings {list_len(hits)}")
+}
+
+fn export_table(list<sensors.Observation> rows) -> result<unit> {
+    io.write_line("run,run_ms,sequence,millis,a0,a1,micros,interval_ms,late,resumed,demo,input_error,missing")?;
+    let mut run = 0;
+    for r in rows {
+        if r.start { run += 1; }
+        let s = r.sample;
+        let mut lost = "";
+        if let some(count) = r.missing { lost = int_text(count); }
+        io.write_line(f"{run},{r.run_ms},{s.sequence},{s.millis},{s.a},{s.b},{s.micros},{s.interval}," +
+            f"{s.late},{s.resumed},{s.demo},{s.input_error},{lost}")?;
+    }
+    ok(())
+}
+
+// Keep the entire output reversible, even in the browser's 1024-byte
+// input field. The transfer is ASCII, so byte cuts never split a scalar.
+fn scope_parts(bytes input) -> result<list<text>> {
+    let body = sensors.trace_export(input)?;
+    let mut lines = list<text>();
+    let mut offset = 0;
+    while text.byte_len(body)-offset > 960 {
+        push(lines,body[offset..offset+960]);
+        offset += 960;
+    }
+    push(lines,body[offset..]);
+    ok(lines)
+}
+
+fn main() -> result<unit> {
+    let files = args();
+    let usage = "trace_report FILE.slip [--csv | --scope]";
+    if list_len(files) < 1 || list_len(files) > 2 { return err(usage); }
+    let input = fs.read_regular_bounded(files[0],1048576)?;
+    if list_len(files) == 2 {
+        if files[1] == path("--csv") { return export_table(sensors.trace_decode(input)?); }
+        if files[1] != path("--scope") { return err(usage); }
+        for part in scope_parts(input)? { io.write_line(part)?; }
+        return ok(());
+    }
+    let rows = sensors.trace_decode(input)?;
+    let mut lost = 0;
+    for row in rows { lost += option_unwrap_or(row.missing,0); }
+    let runs = 1+list_len(sensors.trace_breaks(rows));
+    io.write_line(f"Pairs {list_len(rows)}   runs {runs}   known losses {lost}")?;
+    report_channel(rows,0)?;
+    report_channel(rows,1)
+}
+
+fn test_scope_transfer() -> result<unit> {
+    let mut packets = list<bytes>();
+    for k in 0..256 {
+        let pair = sensors.SamplePair(k,(65524+4*k)%65536,k,1023-k,123,4,false,false,false,false);
+        push(packets,sensors.trace_frame(pair)?);
+    }
+    let raw = buf.join(packets,b"");
+    let parts = scope_parts(raw)?;
+    if list_len(parts)<2 { return err("expected multiple lines"); }
+    let mut body = "";
+    for i, part in parts {
+        if text.byte_len(part)>960 || part=="" || (i+1<list_len(parts) && text.byte_len(part)!=960) {
+            return err("unexpected line length");
+        }
+        text_append(body,part+"\r\n");
+    }
+    if sensors.trace_import(body)? != sensors.trace_decode(raw)? || is_ok(scope_parts(b"")) {
+        return err("recording transfer");
+    }
+    ok(())
+}

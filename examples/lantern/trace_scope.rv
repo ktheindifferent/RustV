@@ -1,0 +1,560 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A two-channel oscilloscope for saved ADC recordings. The display
+// uses sample indices. Hover to read the actual board time and values.
+use lantern as art;
+use std dsp;
+use std math;
+use std plot;
+use std sensors;
+use std text;
+
+const BASE = 0x0c1420;
+const PANEL = 0x152233;
+const WELL = 0x0b1722;
+const EDGE = 0x2b4253;
+const MUTED = 0x93aabd;
+const WHITE = 0xf3f8fb;
+const AQUA = 0x59e8cc;
+const GOLD = 0xffbf6b;
+const WIDTH = 641;
+const HEIGHT = 257;
+const LEFT = 68;
+const TOP = 152;
+const STRIP = 462;
+
+struct Data(list<sensors.SamplePair> pairs, list<int> breaks, text title);
+struct Channel(plot.Trace line, list<plot.Point> path, list<plot.Point> overview,
+    list<plot.Crossing> hits, plot.Summary stats);
+copy struct Gesture(bool strip, int x, plot.Window origin, bool moved);
+struct Scope(Data data, plot.Window viewport, Channel a, Channel b, bool smooth, bool second,
+    int cursor, bool pinned, option<Gesture> drag, int armed, text pending, text status);
+
+fn triangle(int index) -> int {
+    let i = index%64;
+    32*(if i < 32 { i } else { 63-i })
+}
+
+fn example_data() -> Data {
+    let pairs = [for i in 0..256 {
+        sensors.SamplePair(i,4*(i+1),triangle(i),triangle(i+12),0,4,false,false,true,false)
+    }];
+    Data(pairs,[],"Triangle pair")
+}
+
+fn recording(text source) -> result<Data> {
+    let rows = sensors.trace_import(source)?;
+    ok(Data([for r in rows { r.sample }],sensors.trace_breaks(rows),"Board capture"))
+}
+
+// Reset filter history on either side of a discontinuity. The cutoff
+// is a fraction of each run's sample rate, even after a rate change.
+fn smooth_runs(list<f64> raw, list<int> breaks) -> result<list<f64>> {
+    let stages = dsp.butterworth_low_pass(1f64,0.055f64,2)?;
+    let mut values = list<f64>();
+    let mut ends = breaks;
+    push(ends,list_len(raw));
+    let mut first = 0;
+    for end in ends {
+        let count = end-first;
+        if count < 3 {
+            for i in first..end { push(values,raw[i]); }
+        } else {
+            let padding = if count > 12 { 12 } else { count-1 };
+            let block = dsp.zero_phase(stages,1,raw[first..end],padding)?;
+            for value in block { push(values,value); }
+        }
+        first = end;
+    }
+    ok(values)
+}
+
+fn vertical() -> result<plot.Scale> { plot.linear(0f64,1023f64) }
+
+fn channel(Data data, bool second, bool smooth, plot.Window w) -> result<Channel> {
+    let raw = [for pair in data.pairs { math.real(if second { pair.b } else { pair.a }) }];
+    let values = if smooth { smooth_runs(raw,data.breaks)? } else { raw };
+    let line = plot.trace(values,data.breaks)?;
+    let all = plot.window(w.total,0,w.total)?;
+    let axis = vertical()?;
+    let path = plot.project(line,w,axis,WIDTH,HEIGHT)?;
+    let overview = plot.project(line,all,axis,WIDTH,43)?;
+    let hits = plot.crossings(line,all,512f64,24f64,true)?;
+    ok(Channel(line,path,overview,hits,plot.summarize(line,w)?))
+}
+
+fn show(mut Channel c, plot.Window w) -> result<Channel> {
+    c.path = plot.project(c.line,w,vertical()?,WIDTH,HEIGHT)?;
+    c.stats = plot.summarize(c.line,w)?;
+    ok(c)
+}
+
+fn open_scope(Data data) -> result<Scope> {
+    let count = list_len(data.pairs);
+    let w = plot.window(count,0,count)?;
+    let a = channel(data,false,false,w)?;
+    let b = channel(data,true,false,w)?;
+    ok(Scope(data,w,a,b,false,false,count/3,false,none(),0,"","Move over the chart to inspect a sample"))
+}
+
+fn change_view(mut Scope s, plot.Window w) -> result<Scope> {
+    if s.viewport != w {
+        s.viewport = w;
+        s.a = show(s.a,w)?;
+        s.b = show(s.b,w)?;
+        if s.cursor < w.first { s.cursor = w.first; }
+        if s.cursor >= w.end { s.cursor = w.end-1; }
+    }
+    ok(s)
+}
+
+fn zoom(Scope s, int x, bool closer) -> result<Scope> {
+    let w = s.viewport;
+    let mut count = if closer { (w.count+1)/2 } else { w.count*2 };
+    if count < 4 { count = 4; }
+    if count > w.total { count = w.total; }
+    change_view(s,plot.zoom(w,WIDTH,x,count)?)
+}
+
+fn next_edge(mut Scope s) -> result<Scope> {
+    let hits = if s.second { s.b.hits } else { s.a.hits };
+    let some(first) = list_first(hits) else {
+        s.status = "No rising crossings at 512";
+        return ok(s);
+    };
+    let mut index = first.right;
+    for hit in hits {
+        if hit.right > s.cursor { index = hit.right; break; }
+    }
+    let w = s.viewport;
+    let mut start = math.saturating_sub(index,w.count/2);
+    if start > w.total-w.count { start = w.total-w.count; }
+    s.cursor = index;
+    s.pinned = true;
+    s.status = "Pinned the first sample at or above 512";
+    change_view(s,plot.window(w.total,start,w.count)?)
+}
+
+fn inside(int x, int y, int px, int py, int w, int h) -> bool {
+    x >= px && x < px+w && y >= py && y < py+h
+}
+
+fn local_x(int x) -> int {
+    if x < LEFT { return 0; }
+    if x >= LEFT+WIDTH { return WIDTH-1; }
+    x-LEFT
+}
+
+fn whole(Scope s) -> result<plot.Window> {
+    plot.window(s.viewport.total,0,s.viewport.total)
+}
+
+fn copy_rows(Scope s) -> text {
+    let mut csv = "sequence,millis,a0,a1,micros,interval_ms\n";
+    for i in s.viewport.first..s.viewport.end {
+        let p = s.data.pairs[i];
+        text_append(csv,f"{p.sequence},{p.millis},{p.a},{p.b},{p.micros},{p.interval}\n");
+    }
+    csv
+}
+
+fn filter_scope(mut Scope s) -> result<Scope> {
+    s.smooth = !s.smooth;
+    s.a = channel(s.data,false,s.smooth,s.viewport)?;
+    s.b = channel(s.data,true,s.smooth,s.viewport)?;
+    s.status = if s.smooth { "Smoothed each run separately. Cursor shows raw data" }
+        else { "Showing unfiltered samples" };
+    ok(s)
+}
+
+fn control(int x, int y) -> int {
+    if inside(x,y,888,24,112,36) { return 1; }
+    if inside(x,y,776,122,97,42) { return 2; }
+    if inside(x,y,881,122,97,42) { return 3; }
+    if inside(x,y,72,91,108,37) { return 4; }
+    if inside(x,y,623,91,86,37) { return 5; }
+    if inside(x,y,573,91,42,37) { return 6; }
+    if inside(x,y,523,91,42,37) { return 7; }
+    if inside(x,y,776,459,202,45) { return 8; }
+    0
+}
+
+// One paste or several pieces. A final period commits a complete
+// recording only after the byte count and both levels of CRC agree.
+fn accept(mut Scope s, text chunk) -> result<Scope> {
+    s.drag = none();
+    s.armed = 0;
+    if text.starts_with(chunk,"RVADC1 ") { s.pending = ""; }
+    if text.byte_len(chunk) > 66000 {
+        s.pending = "";
+        s.status = "Capture too large. Kept the previous recording";
+        return ok(s);
+    }
+    let part = text_replace(text_replace(chunk,"\n",""),"\r","");
+    text_append(s.pending,part);
+    if text.byte_len(s.pending) > 65600 {
+        s.pending = "";
+        s.status = "Capture too large. Kept the previous recording";
+        return ok(s);
+    }
+    if !text.ends_with(s.pending,".") {
+        s.status = "Paste the next part or press Esc to cancel";
+        return ok(s);
+    }
+    match recording(s.pending) {
+        ok(data) {
+            let mut loaded = open_scope(data)?;
+            loaded.status = "Loaded a checked dual channel recording";
+            ok(loaded)
+        }
+        err(_) {
+            s.pending = "";
+            s.status = "Bad capture. Kept the previous recording";
+            ok(s)
+        }
+    }
+}
+
+fn interact(mut Scope s, art.Input e) -> result<Scope> {
+    if e.focus_lost { s.drag = none(); s.armed = 0; return ok(s); }
+    if e.text != "" && (s.pending != "" || text.starts_with(e.text,"RVADC1 ")) {
+        return accept(s,e.text);
+    }
+    if s.pending != "" {
+        if art.pressed(e,"Escape") {
+            s.pending = "";
+            s.status = "Import cancelled";
+        }
+        return ok(s);
+    }
+    let x = math.saturating_int(if e.clicked { e.click_x } else { e.mouse_x });
+    let y = math.saturating_int(if e.clicked { e.click_y } else { e.mouse_y });
+    let column = local_x(x);
+    let chart = inside(x,y,LEFT,TOP,WIDTH,HEIGHT);
+    let strip = inside(x,y,LEFT,STRIP,WIDTH,43);
+    let hit = control(x,y);
+    if e.left_pressed { s.armed = hit; }
+    let action_id = if (e.left_released && hit == s.armed) || e.clicked { hit } else { 0 };
+    if e.left_released || !e.left { s.armed = 0; }
+    if e.left_pressed && (chart || strip) {
+        s.drag = some(Gesture(strip,column,s.viewport,false));
+    }
+    if let some(action) = s.drag {
+        let moved = action.moved || column+3 < action.x || action.x+3 < column;
+        if moved {
+            if action.strip {
+                s = change_view(s,plot.select(whole(s)?,WIDTH,action.x,column)?)?;
+                s.status = "Selected a range in the overview";
+            } else {
+                s = change_view(s,plot.pan(action.origin,WIDTH,action.x,column)?)?;
+                s.status = "Panned the visible window";
+            }
+        }
+        s.cursor = option_unwrap_or(plot.index_at(s.viewport,WIDTH,column),s.cursor);
+        s.drag = some(Gesture(action.strip,action.x,action.origin,moved));
+        if e.left_released || !e.left {
+            s.drag = none();
+            if !moved {
+                if action.strip {
+                    let position = option_unwrap_or(plot.index_at(whole(s)?,WIDTH,column),0);
+                    let anchor = math.saturating_sub(position,s.viewport.count/2);
+                    let range = plot.shift(plot.window(s.viewport.total,0,s.viewport.count)?,true,anchor);
+                    s = change_view(s,range)?;
+                    s.cursor = position;
+                    s.pinned = true;
+                    s.status = "Centered the window on a sample";
+                } else {
+                    s.pinned = !s.pinned;
+                    s.status = if s.pinned { "Cursor pinned. Click again to release" } else { "Cursor follows pointer" };
+                }
+            }
+        }
+        return ok(s);
+    }
+    if chart && !s.pinned { s.cursor = option_unwrap_or(plot.index_at(s.viewport,WIDTH,column),s.cursor); }
+    if art.pressed(e,"D") || action_id == 1 {
+        return open_scope(example_data());
+    }
+    if art.pressed(e,"A") || action_id == 2 { s.second = false; }
+    if art.pressed(e,"B") || action_id == 3 { s.second = true; }
+    if art.pressed(e,"F") || action_id == 4 {
+        s = filter_scope(s)?;
+    }
+    if art.pressed(e,"Home") || action_id == 5 {
+        s = change_view(s,whole(s)?)?;
+        s.pinned = false;
+        s.status = "Showing the full recording";
+    }
+    let closer = art.pressed(e,"Up") || action_id == 6;
+    let wider = art.pressed(e,"Down") || action_id == 7;
+    if closer || wider || (chart && e.wheel != 0.0) {
+        let anchor = if chart { column } else { option_unwrap_or(plot.column(s.viewport,WIDTH,s.cursor),WIDTH/2) };
+        s = zoom(s,anchor,closer || (!wider && e.wheel > 0.0))?;
+        s.status = "Drag the plot to pan. Fit restores the full view";
+    }
+    if art.pressed(e,"Left") || art.pressed(e,"Right") {
+        let forward = art.pressed(e,"Right");
+        if forward && s.cursor+1 < s.viewport.total { s.cursor += 1; }
+        if !forward && s.cursor > 0 { s.cursor -= 1; }
+        if s.cursor < s.viewport.first || s.cursor >= s.viewport.end {
+            s = change_view(s,plot.shift(s.viewport,forward,1))?;
+        }
+        s.pinned = true;
+        s.status = "Stepping through recorded samples";
+    }
+    if art.pressed(e,"Space") || action_id == 8 { s = next_edge(s)?; }
+    let copy = art.pressed(e,"C") && (art.down(e,"LeftCtrl") || art.down(e,"RightCtrl") ||
+        art.down(e,"LeftGui") || art.down(e,"RightGui"));
+    if copy && art.copy_selection(e,copy_rows(s))? { s.status = "Copied the visible readings as CSV"; }
+    ok(s)
+}
+
+fn label(art.Frame p, int x, int y, text word, int color) -> result<unit> {
+    art.label(p,math.from_int(x),math.from_int(y),word,color,art.typeface("comfortable",1))
+}
+
+fn rule(art.Frame p, int x, int y, int width, int height, int color) -> result<unit> {
+    art.rect(p,math.from_int(x),math.from_int(y),width,height,color)
+}
+
+fn button(art.Frame p, art.Input e, int x, int y, int w, int h, int inset,
+    text word, int fill, int color) -> result<unit> {
+    let over = inside(math.saturating_int(e.mouse_x),math.saturating_int(e.mouse_y),x,y,w,h);
+    art.rounded_rect(p,math.from_int(x),math.from_int(y),w,h,8,fill)?;
+    if over { art.rounded_outline(p,math.from_int(x),math.from_int(y),w,h,8,WHITE)?; }
+    label(p,x+inset,y+h/2-9,word,color)
+}
+
+fn polyline(art.Frame p, list<plot.Point> points, int y, int color, bool bold) -> result<unit> {
+    let mut x0 = 0.0;
+    let mut y0 = 0.0;
+    for t in points {
+        let x1 = math.from_int(LEFT+t.x);
+        let y1 = math.from_int(y+t.y);
+        if t.start {
+            art.circle(p,x1,y1,1.5,color)?;
+        } else {
+            art.line(p,x0,y0,x1,y1,color)?;
+            if bold { art.line(p,x0,y0+1.0,x1,y1+1.0,color)?; }
+        }
+        x0 = x1;
+        y0 = y1;
+    }
+    ok(())
+}
+
+fn tag(art.Frame p, int x, int at, Channel c, int color) -> result<unit> {
+    let raw = option_unwrap_or(plot.sample(c.line,at),0f64);
+    let y = math.saturating_int64(math.round64(raw*256f64/1023f64));
+    let py = if y > 256 { TOP } else { TOP+256-y };
+    art.circle(p,math.from_int(x),math.from_int(py),6.0,BASE)?;
+    art.circle(p,math.from_int(x),math.from_int(py),4.0,color)
+}
+
+fn chart(art.Frame p, Scope s) -> result<unit> {
+    let w = s.viewport;
+    rule(p,LEFT,TOP,WIDTH,HEIGHT,WELL)?;
+    for i in 0..17 {
+        rule(p,LEFT+40*i,TOP,1,HEIGHT,if i%2 == 0 { EDGE } else { 0x1a2a38 })?;
+    }
+    for i in 0..9 {
+        rule(p,LEFT,TOP+32*i,WIDTH,1,if i%2 == 0 { EDGE } else { 0x1a2a38 })?;
+    }
+    for i, name in ["1023","768","512","256","0"] {
+        art.text(p,33.0,148.0+math.from_int(64*i),1,name,MUTED)?;
+    }
+    let c = if s.second { s.b } else { s.a };
+    let color = if s.second { GOLD } else { AQUA };
+    for hit in c.hits {
+        if let some(x) = plot.column(w,WIDTH,hit.right) {
+            if hit.left >= w.first {
+                rule(p,LEFT+x,TOP,1,9,color)?;
+                art.circle(p,math.from_int(LEFT+x),152.0,2.0,color)?;
+            }
+        }
+    }
+    if s.second {
+        polyline(p,s.a.path,TOP,AQUA,false)?;
+        polyline(p,s.b.path,TOP,GOLD,true)?;
+    } else {
+        polyline(p,s.b.path,TOP,GOLD,false)?;
+        polyline(p,s.a.path,TOP,AQUA,true)?;
+    }
+    let x = LEFT+option_unwrap_or(plot.column(w,WIDTH,s.cursor),0);
+    rule(p,x,TOP,1,HEIGHT,WHITE)?;
+    tag(p,x,s.cursor,s.a,AQUA)?;
+    tag(p,x,s.cursor,s.b,GOLD)?;
+    let end = w.end-1;
+    label(p,LEFT,416,f"#{w.first}",MUTED)?;
+    label(p,316,416,f"{w.count} samples",MUTED)?;
+    let word = f"#{end}";
+    label(p,708-9*text.byte_len(word),416,word,MUTED)?;
+    let all = whole(s)?;
+    let a = option_unwrap_or(plot.column(all,WIDTH,w.first),0);
+    let b = option_unwrap_or(plot.column(all,WIDTH,end),WIDTH-1);
+    rule(p,LEFT,STRIP-5,WIDTH,53,WELL)?;
+    rule(p,LEFT+a,STRIP-5,1+b-a,53,0x284452)?;
+    polyline(p,s.a.overview,STRIP,0x459d91,false)?;
+    polyline(p,s.b.overview,STRIP,0xac8960,false)?;
+    rule(p,LEFT+a,STRIP-5,2,53,AQUA)?;
+    rule(p,LEFT+b,STRIP-5,2,53,AQUA)?;
+    label(p,LEFT,523,"Drag overview to select",MUTED)?;
+    label(p,509,523,"Wheel to zoom",MUTED)
+}
+
+fn display(f64 value) -> text {
+    let n = math.saturating_int64(math.round64(math.abs64(value)));
+    if n != 0 && value < 0f64 { return "-"+int_text(n); }
+    int_text(n)
+}
+
+fn details(art.Frame p, art.Input e, Scope s) -> result<unit> {
+    let sample = s.data.pairs[s.cursor];
+    let c = if s.second { s.b } else { s.a };
+    let color = if s.second { GOLD } else { AQUA };
+    label(p,776,90,"RAW AT CURSOR",MUTED)?;
+    button(p,e,776,122,97,42,11,f"A0  {sample.a}",if s.second { WELL } else { AQUA },
+        if s.second { AQUA } else { BASE })?;
+    button(p,e,881,122,97,42,11,f"A1  {sample.b}",if s.second { GOLD } else { WELL },
+        if s.second { BASE } else { GOLD })?;
+    label(p,776,184,f"#{s.cursor}    {sample.millis} ms",WHITE)?;
+    let pin = if s.pinned { "Pinned" } else { "Free" };
+    label(p,776,211,f"Step {sample.interval} ms   {pin}",MUTED)?;
+    rule(p,776,251,202,1,EDGE)?;
+    let name = if s.second { "A1" } else { "A0" };
+    label(p,776,270,name+"  /  VISIBLE",color)?;
+    let stats = c.stats;
+    let low = display(stats.low);
+    let high = display(stats.high);
+    let rms = math.saturating_int64(math.round64(stats.rms));
+    let avg = display(stats.mean);
+    label(p,776,307,"Range",MUTED)?;
+    label(p,872,307,f"{low} - {high}",WHITE)?;
+    label(p,776,338,"Mean",MUTED)?;
+    label(p,872,338,avg,WHITE)?;
+    label(p,776,369,"RMS",MUTED)?;
+    label(p,872,369,int_text(rms),WHITE)?;
+    rule(p,776,412,202,1,EDGE)?;
+    label(p,776,427,f"{list_len(c.hits)} rises at 512",MUTED)?;
+    button(p,e,776,459,202,45,25,"Next rising edge",color,BASE)?;
+    label(p,776,523,"Space / next edge",MUTED)
+}
+
+fn frame(art.Frame p, art.Input e, Scope old) -> result<option<Scope>> {
+    let s = interact(old,e)?;
+    art.clear(p,BASE);
+    for i in 0..5 {
+        let height = [12,26,38,22,10][i];
+        art.rounded_rect(p,26.0+math.from_int(i*8),40.0-math.from_int(height)/2.0,5,height,2,
+            if i < 3 { AQUA } else { GOLD })?;
+    }
+    art.label(p,82.0,21.0,"Trace Scope",WHITE,art.typeface("comfortable",2))?;
+    label(p,300,31,s.data.title,MUTED)?;
+    let total = s.viewport.total;
+    let runs = 1+list_len(s.data.breaks);
+    label(p,600,31,f"Pairs {total}    Runs {runs}",MUTED)?;
+    button(p,e,888,24,112,36,15,"Load demo",EDGE,WHITE)?;
+    art.rounded_rect(p,20.0,76.0,716,484,15,PANEL)?;
+    art.rounded_rect(p,754.0,76.0,246,484,15,PANEL)?;
+    button(p,e,72,91,108,37,19,"Smooth",if s.smooth { AQUA } else { EDGE },
+        if s.smooth { BASE } else { WHITE })?;
+    label(p,204,101,if s.smooth { "Low pass   /   zero phase" } else { "Raw   /   10 bit ADC" },MUTED)?;
+    button(p,e,523,91,42,37,17,"-",EDGE,WHITE)?;
+    button(p,e,573,91,42,37,17,"+",EDGE,WHITE)?;
+    button(p,e,623,91,86,37,27,"Fit",EDGE,WHITE)?;
+    chart(p,s)?;
+    details(p,e,s)?;
+    art.circle(p,29.0,585.0,4.0,if s.pinned { GOLD } else { AQUA })?;
+    label(p,44,576,s.status,WHITE)?;
+    label(p,642,576,"Drag to pan   /   Ctrl+C copies CSV",MUTED)?;
+    ok(some(s))
+}
+
+fn starting_data(list<path> options) -> result<Data> {
+    let mut data = none::<Data>();
+    let mut i = 0;
+    let n = list_len(options);
+    while i < n {
+        let flag = options[i];
+        i += 1;
+        if flag == path("--silent") { continue; }
+        if flag != path("--capture") || i == n || is_some(data) {
+            return err("expected one quoted recording after --capture");
+        }
+        data = some(recording(path_text(options[i])?)?);
+        i += 1;
+    }
+    if let some(loaded) = data { return ok(loaded); }
+    ok(example_data())
+}
+
+fn main() -> result<unit> {
+    let mut window = art.window("Trace Scope",1024,610);
+    window.fps = 30;
+    window.scale = 1;
+    window.text_input = true;
+    art.run(window,open_scope(starting_data(args())?)?,frame)
+}
+
+fn test_scope_session() -> result<unit> {
+    let mut s = open_scope(example_data())?;
+    if s.viewport.count != 256 || list_len(s.a.hits) != 4 { return err("initial viewport"); }
+    s = zoom(s,WIDTH/2,true)?;
+    if s.viewport.count != 128 { return err("zoom in"); }
+    s = next_edge(s)?;
+    if !s.pinned || s.cursor != 144 || s.viewport.first != 80 { return err("rising edge"); }
+    s = change_view(s,plot.window(256,231,25)?)?;
+    if s.cursor != 231 { return err("clamp the cursor when panning"); }
+    s = next_edge(s)?;
+    if s.cursor != 16 || s.viewport.first != 4 { return err("wrap to first trigger"); }
+    s = filter_scope(s)?;
+    if !s.smooth || s.cursor != 16 || s.data.pairs[16].a != 512 {
+        return err("preserve underlying samples when filtering");
+    }
+    let rows = text_split(copy_rows(s),"\n");
+    if list_len(rows) != 27 || rows[1] != "4,20,128,512,0,4" { return err("sample export"); }
+    ok(())
+}
+
+fn test_scope_import() -> result<unit> {
+    let s = open_scope(example_data())?;
+    let pair = s.data.pairs[2];
+    let message = sensors.trace_export(sensors.trace_frame(pair)?)?;
+    let draft = accept(s,message[..12]+"\r\n")?;
+    let bad = accept(draft,".")?;
+    if draft.pending == "" || bad.pending != "" || bad.data.pairs != s.data.pairs ||
+        bad.viewport != s.viewport || bad.cursor != s.cursor {
+        return err("reject partial input without replacing the current recording");
+    }
+    let ready = accept(draft,message[12..])?;
+    if ready.data.pairs != [pair] || ready.pending != "" || ready.cursor != 0 {
+        return err("submit a recording in two pieces");
+    }
+    let via_args = starting_data([path("--capture"),path(message)])?;
+    let flag = path("--capture");
+    let silent = path("--silent");
+    if via_args.pairs != [pair] || starting_data([silent,flag,path(message)])?.pairs != [pair] ||
+        starting_data([flag,path(message),silent])?.pairs != [pair] ||
+        is_ok(starting_data([silent,flag,path("bad")])) || is_ok(starting_data([flag])) ||
+        is_ok(starting_data([flag,path(message),flag,path(message)])) ||
+        is_ok(starting_data([path("--typo")])) ||
+        is_ok(recording("RVADC1 1 1 AA==.")) { return err("command line import"); }
+    let still = next_edge(filter_scope(zoom(ready,WIDTH-1,true)?)?)?;
+    if still.cursor != 0 || still.viewport.count != 1 || list_len(still.b.hits) != 0 {
+        return err("singleton controls");
+    }
+    ok(())
+}
+
+fn test_scope_boundaries() -> result<unit> {
+    let raw = [20f64,20f64,20f64,20f64,999f64,999f64,999f64,17f64,5f64,6f64];
+    let filtered = smooth_runs(raw,[4,7,8])?;
+    for i in 0..list_len(raw) {
+        if filtered[i] < raw[i]-0.000001f64 || filtered[i] > raw[i]+0.000001f64 {
+            return err("filter crossed a recording gap");
+        }
+    }
+    if is_ok(open_scope(Data([],[],""))) { return err("empty recording"); }
+    if control(775,480) != 0 || control(776,480) != 8 || control(978,480) != 0 ||
+        local_x(0) != 0 || local_x(1023) != WIDTH-1 { return err("pointer bounds"); }
+    ok(())
+}

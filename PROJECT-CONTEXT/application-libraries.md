@@ -135,6 +135,18 @@ Track that minimum during the existing scan, including for mixed signs.
 Keep the result at least as large as the absolute mean.
 See [the plot guide](../docs/api/plot.md).
 
+### Trace Scope
+
+`examples/iot/trace_report.rv` converts the same bounded file to a
+summary, CSV or checked text. Each transfer line fits the browser
+text input. `examples/lantern/trace_scope.rv` collects lines and
+replaces the plot after `sensors.trace_import` succeeds. Plot
+windows use indices so a changing sample rate never fabricates
+elapsed time. Filter each run separately and export raw samples.
+Run `build/rustv1 test examples/iot/trace_report.rv` and, after
+`make compiler-lantern`, `build/lantern-local/rustv1 test examples/lantern/trace_scope.rv`.
+See [the walkthrough](../docs/boards.md#inspect-a-recording).
+
 ## Digital filters
 
 `core/dsp.rv` keeps normalized, real second-order sections separate from
