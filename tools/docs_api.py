@@ -126,7 +126,7 @@ READ_ONLY = {"bytes": ("SplitPair", "AsciiRun", "AsciiRuns"), "cli": ("Diagnosti
              "color": ("Components", "Named", "Iteration", "Palette"), "navigation": ("Route",), "safetensors": ("Entry",), "physics": ("Body", "Contact", "Event", "Hit"), "forms": ("Field", "Issue",), "layout": ("Scroll", "Row",), "ui": ("Control", "Event", "Line",), "webapp": ("Match", "ByteRange",), "devices": ("Poll", "Press", "Rotation", "Summary",), "wire": ("Batch",), "mqtt": ("Packet", "Batch", "Step",), "source": ("Token", "Section",), "firmware": ("Uf2",), "arduino": ("Profile", "Pin", "Serial", "Program",), "elf": ("Member", "Header", "Section", "Segment", "Plan",), "pe": ("Region", "Header",), "uefi": ("Summary",), "disk": ("Legacy", "Header",), "fat": ("Geometry", "Entry", "Report",), "neural": ("Gradient",), "seq": ("Partition",),
              "datagrid": ("Window", "Region"),
              "sensors": ("Plan", "Climate", "Probe", "Environment"),
-             "packed": ("Field",), "multipart": ("Batch", "Piece"), "sse": ("Batch",), "regex": ("Match",),
+             "packed": ("Field",), "multipart": ("Batch", "Piece"), "sse": ("Batch",), "regex": ("Match",), "storage": ("Save",),
              "terminal": ("Colors", "Size"), "text": ("SplitPair",),
              "url": ("Ip",), "uuid": ("Timestamp",), "wav": ("Info",), "xml": ("Item",)}
 
@@ -140,6 +140,7 @@ def rustv_sources():
     yield "json", ROOT / "core/json_path.rv"
     yield "json", ROOT / "core/json_raw.rv"
     yield "json", ROOT / "core/json_stream.rv"
+    yield "storage", ROOT / "core/storage.rv"
     yield "toml", ROOT / "core/toml_document.rv"
     yield "toml", ROOT / "core/toml_edit.rv"
     yield "toml", ROOT / "core/toml_tables.rv"

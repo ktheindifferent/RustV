@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Operate on a private snapshot under the host's namespace lock. A write
+// returns a replacement only when the slot contents actually change.
+use std text as utf8;
+
+type _Slots = map<text, text>;
+type _Saves = map<text, _Slots>;
+
+host fn locked<T>(text app, fn(_Slots) -> result<(T, option<_Slots>)> operation) -> result<T>;
+host fn disk_host() -> bool;
+host fn assigned(text name) -> bool;
+host fn session_backed() -> bool;
+
+fn _use_disk() -> bool {
+    disk_host() && !assigned("RUSTV_LANTERN_PREVIEW_FILE") &&
+        !assigned("RUSTV_LANTERN_RECORD") && !assigned("RUSTV_LANTERN_REPLAY")
+}
+
+fn persistent() -> bool { _use_disk() || session_backed() }
+
+fn _name(text input) -> result<unit> {
+    let issue = "storage names need 1 to 64 lowercase ASCII letters, digits, dots, dashes or underscores, starting with a letter or digit";
+    let size = utf8.byte_len(input);
+    if size == 0 || size > 64 { return err(issue); }
+    for i in 0..size {
+        let ch = text_byte_at(input, i);
+        if (ch >= 97 && ch <= 122) || _digit(ch) { continue; }
+        if i == 0 || (ch != 45 && ch != 46 && ch != 95) { return err(issue); }
+    }
+    ok(())
+}
+
+fn _value_size(text value) -> result<unit> {
+    if utf8.byte_len(value) > 32768 { return err("storage value exceeds 32 KiB"); }
+    ok(())
+}
+
+fn _budget(_Saves saves) -> result<unit> {
+    if map_len(saves) > 16 { return err("a session can use up to 16 storage namespaces"); }
+    let mut total = 0;
+    for app, slots in saves {
+        _name(app)?;
+        if map_len(slots) > 128 { return err("storage exceeds 128 slots"); }
+        let mut size = 0;
+        for key, value in slots {
+            _name(key)?;
+            _value_size(value)?;
+            size += utf8.byte_len(key) + utf8.byte_len(value);
+        }
+        if size > 131072 { return err("storage exceeds 128 KiB"); }
+        total += size;
+    }
+    if total > 131072 { return err("session storage exceeds 128 KiB"); }
+    ok(())
+}
+
+fn _update<T>(text app, mut _Saves saves, fn(_Slots) -> result<(T, option<_Slots>)> operation)
+        -> result<(T, option<_Saves>)> {
+    let slots = option_unwrap_or(map_get(saves, app), map<text, text>());
+    let (value, replacement) = operation(slots)?;
+    let some(next) = replacement else { return ok((value, none())); };
+    if map_len(next) == 0 { let _ = map_take(saves, app); }
+    else { put(saves, app, next); }
+    _budget(saves)?;
+    ok((value, some(saves)))
+}
+
+fn load(text app, text key) -> result<option<text>> {
+    _name(key)?;
+    _name(app)?;
+    locked(app, |slots| ok((map_get(slots, key), none())))
+}
+
+fn keys(text app) -> result<list<text>> {
+    _name(app)?;
+    locked(app, |slots| ok((map_keys(slots), none())))
+}
+
+
+fn _change(mut _Slots slots, text key, text value) -> option<_Slots> {
+    if map_get(slots, key) == some(value) { return none(); }
+    put(slots, key, value);
+    some(slots)
+}
+
+fn save(text app, text key, text value) -> result<unit> {
+    _name(key)?;
+    _value_size(value)?;
+    _name(app)?;
+    locked(app, |slots| ok(((), _change(slots, key, value))))
+}
+
+fn _remove(mut _Slots slots, text key) -> result<(bool, option<_Slots>)> {
+    if is_none(map_take(slots, key)) { return ok((false, none())); }
+    ok((true, some(slots)))
+}
+
+fn remove(text app, text key) -> result<bool> {
+    _name(key)?;
+    _name(app)?;
+    locked(app, |slots| _remove(slots, key))
+}
+
+fn best(text app, text key, int score) -> result<int> {
+    _name(key)?;
+    _name(app)?;
+    locked(app, |slots| {
+        if let some(raw) = map_get(slots, key) {
+            let ok(high) = parse_int(raw) else { return err("saved score must be an int"); };
+            if high >= score { return ok((high, none())); }
+        }
+        ok((score, _change(slots, key, int_text(score))))
+    })
+}
+
+// A save holds original JSON fragments. Converting its data to a dynamic
+// value could lose integer precision or change the spelling of a number.
+struct Save(int version, text data);
+
+fn _version(text input) -> result<int> {
+    let ok(value) = parse_int(input) else { return err("expected an unsigned save version"); };
+    ok(value)
+}
+
+fn _read_save(text input) -> result<Save> {
+    let src = _source(input);
+    // Previous record readers also accepted positional fields.
+    if byte_at(src.data, _skip(src.data, 0)) == 91 {
+        let parts = raw_array(input)?;
+        if list_len(parts) != 2 { return err("expected a version and data"); }
+        return ok(Save(_version(parts[0])?, parts[1]));
+    }
+    let mut at = _opening(src, 123)?;
+    let mut version = none::<int>();
+    let mut data = none::<text>();
+    while byte_at(src.data, at) != 125 {
+        let (start, key) = _key(src, at, true)?;
+        let end = _raw_end(src, start)?;
+        if key == "version" {
+            if is_some(version) { return err("duplicate field `version`"); }
+            version = some(_version(fragment(src.data, start, end))?);
+        } else if key == "data" {
+            if is_some(data) { return err("duplicate field `data`"); }
+            data = some(fragment(src.data, start, end));
+        } else { return err("unexpected save field " + key); }
+        at = _advance(src, end, 125)?;
+    }
+    _complete(src, at + 1)?;
+    ok(Save(option_ok_or(version, "missing field `version`")?,
+            option_ok_or(data, "missing field `data`")?))
+}
+
+fn _envelope(text input, int supported) -> result<Save> {
+    match _read_save(input) {
+        err(issue) { err("invalid versioned save: " + issue) }
+        ok(saved) {
+            if saved.version > supported {
+                let version = saved.version;
+                return err(f"save version {version} is newer than supported version {supported}");
+            }
+            ok(saved)
+        }
+    }
+}
+
+fn load_versioned(text app, text key, int supported) -> result<option<Save>> {
+    let some(input) = load(app, key)? else { return ok(none()); };
+    ok(some(_envelope(input, supported)?))
+}
+
+fn _save_payload(text data) -> result<text> {
+    let src = _source(data);
+    let start = _skip(src.data, 0);
+    let end = _raw_end(src, start)?;
+    _complete(src, end)?;
+    ok(fragment(src.data, start, end))
+}
+
+fn save_versioned(text app, text key, int version, text data) -> result<unit> {
+    _name(key)?;
+    _value_size(data)?;
+    let raw = match _save_payload(data) {
+        err(issue) { return err("invalid save JSON: " + issue); }
+        ok(value) { value }
+    };
+    let value = "{\"version\":" + int_text(version) + ",\"data\":" + raw + "}";
+    _value_size(value)?;
+    _name(app)?;
+    locked(app, |slots| {
+        // Check the latest version while still holding the namespace lock.
+        if let some(old) = map_get(slots, key) { _envelope(old, version)?; }
+        ok(((), _change(slots, key, value)))
+    })
+}
+
+// Disk files contain one namespace. The web player restores all namespaces
+// from a single object. Both formats contain only strings at the leaves.
+fn _read_slots(_Source src, int start) -> result<(int, _Slots)> {
+    if byte_at(src.data, start) != 123 { return err("expected saved slots"); }
+    let mut at = _skip(src.data, start + 1);
+    let mut slots = map<text, text>();
+    while byte_at(src.data, at) != 125 {
+        let (pos, key) = _key(src, at, true)?;
+        if byte_at(src.data, pos) != 34 { return err("expected stored text"); }
+        let (end, value) = _quoted(src, pos, true)?;
+        put(slots, key, value);
+        at = _advance(src, end, 125)?;
+    }
+    ok((at + 1, slots))
+}
+
+fn _read_saves(text input, option<text> namespace) -> result<_Saves> {
+    let src = _source(input);
+    let mut saves = map<text, _Slots>();
+    if let some(app) = namespace {
+        let (end, slots) = _read_slots(src, _skip(src.data, 0))?;
+        _complete(src, end)?;
+        put(saves, app, slots);
+    } else {
+        let mut at = _opening(src, 123)?;
+        while byte_at(src.data, at) != 125 {
+            let (start, app) = _key(src, at, true)?;
+            let (end, slots) = _read_slots(src, start)?;
+            put(saves, app, slots);
+            at = _advance(src, end, 125)?;
+        }
+        _complete(src, at + 1)?;
+    }
+    ok(saves)
+}
+
+fn _restore(text input, option<text> namespace) -> result<_Saves> {
+    let ok(saves) = _read_saves(input, namespace) else {
+        let app = option_unwrap_or(namespace, "session");
+        return err("invalid saved data for " + app);
+    };
+    _budget(saves)?;
+    ok(saves)
+}
+
+// Ordered map iteration keeps the existing file format byte-for-byte,
+// including the compact empty object when the last slot is removed.
+fn _save_file(_Saves saves, text app) -> text {
+    let some(slots) = map_get(saves, app) else { return "{}"; };
+    let mut out = "{";
+    let mut first = true;
+    for key, value in slots {
+        if !first { text_append(out, ","); }
+        first = false;
+        text_append(out, _json_string(key));
+        text_append(out, ":");
+        text_append(out, _json_string(value));
+    }
+    out + "}"
+}

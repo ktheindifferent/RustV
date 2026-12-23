@@ -12,6 +12,8 @@ module.exports = function saves(open) {
         assert.equal(first.saves, undefined);
         assert.equal(first.invalidSaves, undefined);
     }
+    const escaped = open({saves: '{"d\\u0065mo":{"visits":"3","\\u0076isits":"7","label":"\\ud83c\\udf75\\n"}}'});
+    assert.deepEqual(escaped.first.saves, {demo: {visits: "8", label: "🍵\n"}});
     const blank = open({saves: "{}"});
     assert.deepEqual(blank.first.saves, saved(1));
     const {first, step} = open({saves: snapshot});
@@ -24,7 +26,7 @@ module.exports = function saves(open) {
     assert.deepEqual(first.saves, saved(8), "snapshots are independent");
     assert.deepEqual(step({keys: ["Backspace"]}).saves, {});
     const large = {a: "x".repeat(32768), b: "y".repeat(32768)};
-    for (const saves of ["{", "[]", '{"bad app":{"flag":"ok"}}', '{"demo":{"visits":3}}',
+    for (const saves of ['{"demo":{"bad":"\\ud800"}}', '{"demo":{"a":"a",}}', "{", "[]", '{"bad app":{"flag":"ok"}}', '{"demo":{"visits":3}}',
         JSON.stringify({demo: {key: "a".repeat(32769)}}), JSON.stringify({a: large, b: large})]) {
         const {first} = open({saves});
         assert.equal(first.invalidSaves, true, first.error);

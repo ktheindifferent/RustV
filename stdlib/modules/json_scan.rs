@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Byte snapshots shared by the native and browser SDKs.
 mod host {
+    pub(super) use crate::storage::{rv_assigned, rv_disk_host, rv_locked, rv_session_backed};
     use std::sync::Arc;
 
     pub(super) fn rv_text_data(input: String) -> Arc<[u8]> {

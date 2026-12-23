@@ -39,6 +39,9 @@ def main():
     assert {"json.raw_array", "json.raw_field", "json.stream", "json.stream_bytes", "json.buffer",
             "json.feed", "json.finish", "json.offset", "json.buffered"} <= set(functions["json"]["rustv"])
     assert not any(item["name"] == "json.Stream" for item in api)
+    assert not functions["storage"]["other"]
+    assert len(functions["storage"]["rustv"]) == 8
+    assert not any(item["name"] == "storage.Save" for item in api)
     assert "fs.watch_paths" in functions["fs"]["rustv"]
     assert len(functions["regex"]["rustv"]) == 10
     assert functions["regex"]["other"] == ["regex.replace_records"]

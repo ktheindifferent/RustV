@@ -19,7 +19,9 @@ mod host {
         let endpoint = reqwest::Url::parse("http://127.0.0.1:1/fixture").unwrap();
         assert_eq!(endpoint.path(), "/fixture");
         assert_eq!(png::ColorType::Rgba.samples(), 4);
-        let config: Config = serde_json::from_str(include_str!("settings.json")).unwrap();
+        let raw: &serde_json::value::RawValue =
+            serde_json::from_str(include_str!("settings.json")).unwrap();
+        let config: Config = serde_json::from_str(raw.get()).unwrap();
         assert!(serde_json::to_string(&config).unwrap().contains("value"));
         config.value
     }

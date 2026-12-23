@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std env;
+use std storage;
+use std test;
+
+fn test_storage_contract() -> result<unit> {
+    // The runner gives these writes their own directory. Refuse to use
+    // the user's application data when the suite runs on its own.
+    let some(work) = env.get("RUSTV_CONTRACT_STORAGE") else {
+        return err("use tools/contracts.py stdlib.storage to isolate the save directory");
+    };
+    if env.get("RUSTV_STORAGE_DIR") != some(work) {
+        return err("missing temporary storage directory");
+    }
+    let app = "storage-trials";
+    test.expect(storage.persistent(), "native trial directory");
+    for bad in ["", ".hidden", "A", "_", "key/name", "user:slot", "🍵"] {
+        test.expect(is_err(storage.keys(bad)), "bad namespace " + bad);
+        test.expect(is_err(storage.save(app, bad, "")), "bad key " + bad);
+    }
+    trials(|n| {
+        let name = "game_" + int_text(n);
+        let value = sample_text(n) + "\n\t\u{0}\"\\🍵";
+        test.expect(storage.persistent(), "durable session");
+        test.expect(is_none(storage.load(app, name)?), "slot exists before save");
+        storage.save(app, name, value)?;
+        storage.save(app, name, value)?;
+        test.equal(storage.load(app, name)?, some(value));
+        test.equal(storage.keys(app)?, [name]);
+        test.expect(is_err(storage.best(app, name, n)), "accepted non-numeric score");
+        test.expect(storage.remove(app, name)?, "missing slot");
+        test.expect(!storage.remove(app, name)?, "slot survived removal");
+        let score = n % 1024;
+        test.equal(storage.best(app, name, score)?, score);
+        test.equal(storage.best(app, name, 0)?, score);
+        test.equal(storage.best(app, name, score + 1)?, score + 1);
+        test.expect(storage.remove(app, name)?, "missing score");
+        let raw = "[ " + int_text(n) + ", -0, 1.0e+9999 ]";
+        storage.save_versioned(app, name, 2, " \t" + raw + "\n")?;
+        let some(saved) = storage.load_versioned(app, name, 2)? else { return err("lost save"); };
+        test.equal(saved.version, 2);
+        test.equal(saved.data, raw);
+        test.expect(is_err(storage.load_versioned(app, name, 1)), "read a newer version");
+        test.expect(is_err(storage.save_versioned(app, name, 1, "null")), "replaced a newer version");
+        test.expect(is_err(storage.save_versioned(app, name, 2, "[0,")), "replaced with invalid data");
+        test.equal(storage.load(app, name)?, some("{\"version\":2,\"data\":" + raw + "}"));
+        test.expect(storage.remove(app, name)?, "missing save");
+        test.expect(is_none(storage.load_versioned(app, name, 2)?), "versioned save survived removal");
+        ok(())
+    })
+}

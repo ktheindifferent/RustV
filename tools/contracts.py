@@ -614,6 +614,12 @@ def run_batch(suites, args, measurement=None, root=ROOT):
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         work = Path(tmp)
         env["TMPDIR"] = tmp
+        if any(suite["name"] == "stdlib.storage" for suite in suites):
+            # Keep save transactions in the trial directory, even when
+            # running the checks from a game preview or a replay.
+            for name in ("RUSTV_LANTERN_PREVIEW_FILE", "RUSTV_LANTERN_RECORD", "RUSTV_LANTERN_REPLAY"):
+                env.pop(name, None)
+            env.update(RUSTV_STORAGE_DIR=tmp, RUSTV_CONTRACT_STORAGE=tmp)
         companions = [companion(name, work, root) for s in suites for name in COMPANIONS.get(s["name"], ())]
         command.extend(companions)
         command.extend(tests / HOST_MODULES[p.stem] for p in companions if p.stem in HOST_MODULES)

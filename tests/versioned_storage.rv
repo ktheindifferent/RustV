@@ -22,6 +22,27 @@ fn main() -> result<unit> {
         if save.version != 2 { return err("wrong version"); }
         print(save.data);
     } else { return err("missing v2"); }
+    // A positional record was readable by older SDKs. Named records
+    // unescape their keys but leave the raw data spelling unchanged.
+    for doc in ["[18446744073709551615, [1e9999, -0]]",
+                "{\"data\": [1e9999, -0], \"\\u0076ersion\":18446744073709551615}"] {
+        storage.save(app, key, doc)?;
+        let some(legacy) = storage.load_versioned(app, key, 18446744073709551615)? else {
+            return err("large version missing");
+        };
+        if legacy.version != 18446744073709551615 || legacy.data != "[1e9999, -0]" {
+            return err("raw save changed");
+        }
+    }
+    for bad in ["[1]", "[1,null,0]", "{\"version\":1,\"version\":2,\"data\":null}",
+                "{\"version\":0,\"data\":0,\"data\":1}", "{\"version\":1,\"data\":0,\"extra\":0}",
+                "{\"version\":-0,\"data\":true}", "{\"version\":1e0,\"data\":true}",
+                "{\"version\":18446744073709551616,\"data\":null}", "{\"data\":{}}"] {
+        storage.save(app, key, bad)?;
+        if !is_err(storage.load_versioned(app, key, 3)) ||
+           !is_err(storage.save_versioned(app, key, 3, "{}")) ||
+           storage.load(app, key)? != some(bad) { return err("damaged save changed"); }
+    }
     storage.save(app, key, "damaged")?;
     if let ok(_) = storage.save_versioned(app, key, 3, "{}") { return err("overwrite"); }
     if storage.load(app, key)? != some("damaged") { return err("changed"); }

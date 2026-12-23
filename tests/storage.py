@@ -83,12 +83,18 @@ def exercise(work, stage):
         list(pool.map(high, [3, 12, 5, 4, 6, 1, 7, 11, 2, 9, 0, 10, 8]))
     slots = json.loads(target.read_bytes())
     assert slots == {"points": "512", **{f"slot{i}": str(i) for i in range(13)}}, slots
+    # Keep the original compact, sorted UTF-8 representation. The
+    # control escapes exercise the same writer as typed JSON paths.
+    slots["label"] = 'snow 茶🍵\t\n\b\f"\\'
+    run("save", "label", slots["label"])
+    expected = json.dumps(slots, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    assert target.read_bytes() == expected
     if os.name == "nt":
         windows_owner(root)
     assert run("load") == "512"
     run("remove")
     assert run("load") == "missing"
-    for bad in [b"{", b'{"bad key":"x"}', b'{"points":1}', b"x" * (800 * 1024)]:
+    for bad in [b'{"key":"\\ud800"}', b'{"key":"\xff"}', b'{"key":"text",}', b"{", b'{"bad key":"x"}', b'{"points":1}', b"x" * (800 * 1024)]:
         target.write_bytes(bad)
         run("best", "4", fail=True)
         assert target.read_bytes() == bad

@@ -114,7 +114,7 @@ Upgraded version 1 at level 2
 
 ### `storage.load_versioned`
 
-Read a [versioned save](../api-types.md#storagesave). A missing slot returns `ok(none())`. A malformed envelope or a version above `supported` returns an error. Inspect `version` before decoding `data` into a record. Reading alone never upgrades a slot.
+Read a [versioned save](../api-types.md#storagesave). A missing slot returns `ok(none())`. A malformed envelope or a version above `supported` returns an error. Inspect `version` before decoding `data` into a record. Reading alone never upgrades a slot. Saves preserve number spellings and whitespace inside the payload. The reader accepts older two-element `[version, data]` saves. New saves use an object with exactly one `version` and one `data` field.
 
 ### `storage.save_versioned`
 
