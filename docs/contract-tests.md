@@ -810,6 +810,16 @@ Array checks distinguish the 32-bit unsigned length limit from the
 64-bit input used to generate each test. The nesting tests consume
 exactly 96 levels and check the diagnostic one level further.
 
+The [type count tests](../tests/contracts/compiler/types.rv) exercise
+the full unsigned range without allocating a type list of that size.
+The source generator builds calls and references with up to 128 type
+arguments. A comma inside a tuple, callback or array belongs to that
+argument. Each stage must reject the same invalid call, print the
+expected count and highlight the closing bracket. An empty list points
+to the opening bracket. Valid programs must emit identical code.
+Run `python3 tests/compiler_fuzz.py --arguments --native --seed 0 --cases 1024`
+or replay a single generated file with `--seed 24 --cases 1`.
+
 ## Check statement and expression parsing
 
 ```sh

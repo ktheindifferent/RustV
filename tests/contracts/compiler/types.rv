@@ -44,6 +44,11 @@ fn test_compiler_type_tokens() -> result<unit> {
     trials(|n| {
         let name = "item_" + int_text(n);
         test.equal(type_name_at([name], 0).code, name);
+        let bad = int_text(n);
+        let invalid = type_name_at(["Row", bad, name], 1);
+        test.equal((invalid.next, invalid.code, invalid.error), (2, "", "expected identifier, got " + bad));
+        let stale = type_name_at([name], n | 1);
+        test.equal((stale.next, stale.code, stale.error), (1, "", "unexpected end of file"));
         test.expect(!reserved_name(name) && !reserved_type(name), "unreserved name");
         let typ = ["array", "<", "int", ",", int_text(n), ">"];
         let parsed = parse_type(typ, 0, [], [], aliases, true, false, 0);
@@ -364,5 +369,38 @@ fn test_compiler_explicit_type_counts() -> result<unit> {
     test.equal(type_argument_issue("csv","encode",1,2), "typed CSV expects 1 type argument, got 2");
     test.equal(type_argument_issue("json","store_zstd",1,2), "json.store_zstd expects 1 type argument, got 2");
     test.equal(type_argument_issue("seq","map",2,1), "seq.map expects 2 type arguments, got 1");
-    ok(())
+    trials(|n| {
+        // Keep both valid counts and an invalid count even on a single
+        // replay. The generated count can span the full unsigned range.
+        for actual in [0, 1, 2, n | 4, n] {
+            let digits = int_text(actual);
+            let one = " expects 1 type argument, got " + digits;
+            for name in ["some", "none"] {
+                let expected = if actual == 1 { "" } else { name + one };
+                test.equal(type_argument_issue("", name, 1, actual), expected);
+            }
+            for name in ["ok", "err"] {
+                let expected = if actual == 1 || actual == 2 { "" } else {
+                    name + " expects 1 or 2 type arguments, got " + digits
+                };
+                test.equal(type_argument_issue("", name, 1, actual), expected);
+            }
+            for (owner, method, label) in [
+                ("csv", "decode", "typed CSV"), ("json", "decode_at", "JSON decoding"),
+                ("http", "read_json", "JSON decoding"), ("json", "store_zstd", "json.store_zstd"),
+                ("http", "decode", "http.decode"), ("wire", "read_json", "wire.read_json")
+            ] {
+                let expected = if actual == 1 { "" } else { label + one };
+                test.equal(type_argument_issue(owner, method, 1, actual), expected);
+            }
+            let plural = if actual == 2 { "" } else { "seq.map expects 2 type arguments, got " + digits };
+            test.equal(type_argument_issue("seq", "map", 2, actual), plural);
+        }
+        let method = "task_" + int_text(draw(n, 1));
+        let suffix = if n == 1 { " argument" } else { " arguments" };
+        let label = "jobs." + method + " expects " + int_text(n) + " type" + suffix + ", got ";
+        test.equal(type_argument_issue("jobs", method, n, n), "");
+        test.equal(type_argument_issue("jobs", method, n, n ^ 1), label + int_text(n ^ 1));
+        ok(())
+    })
 }

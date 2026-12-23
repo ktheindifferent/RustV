@@ -87,6 +87,71 @@ def generate_record(seed):
     return f"// 🫖 seed {seed}\n{RECORD_IMPORTS}{body}", error
 
 
+# The expected counts describe the public signatures independently of
+# the compiler's generated signature table. Each type below is one slot,
+# including commas inside callbacks, arrays, tuples and nested applications.
+ARGUMENT_TYPES = [
+    "int", "text", "list<list<bool>>", "(text, int)", "map<int, list<(int, text)>>",
+    "fn(int, int) -> bool", "array<u8, 4>", "option<result<int, text>>",
+]
+ARGUMENT_CALLS = [
+    ("", "some", 1), ("", "none", 1), ("", "ok", 1), ("", "err", 1),
+    ("csv", "encode", 1), ("csv", "decode_with", 1),
+    ("json", "decode", 1), ("json", "decode_at", 1), ("json", "decode_bytes", 1),
+    ("json", "decode_lines", 1), ("json", "from_value", 1), ("json", "next_record", 1),
+    ("json", "read_zstd", 1), ("json", "store_zstd", 1), ("json", "encode_record", 1),
+    ("http", "read_json", 1), ("seq", "map", 2), ("seq", "try_map", 3),
+]
+ARGUMENT_CONTROLS = [
+    ("", "some::<list<int>>([1, 2])"), ("", "none::<(text, int)>()"),
+    ("", "err::<list<int>>(\"bad\")"), ("", "ok::<int, text>(1)"),
+    ("json", 'decode::<list<(text, int)>>("[]")'), ("json", "decode::<map<int, text>>"),
+    ("json", 'decode_bytes::<list<list<int>>>(b"[]")'),
+    ("seq", "map::<int, int>([1, 2], |x| x + 1)"),
+]
+
+
+def generate_arguments(seed):
+    rng = random.Random(seed)
+    error = None
+    if seed % 11 == 0:
+        module, expression = rng.choice(ARGUMENT_CONTROLS)
+    else:
+        module, name, count = rng.choice(ARGUMENT_CALLS)
+        result = name in {"ok", "err"}
+        sizes = [0, 1, 2, 3, 4, 7, 8, 15, 16, 31, 32, 63, 64, 65, 128]
+        actual = rng.choice([n for n in sizes if n != count and not (result and n == 2)])
+        arguments = ", ".join(rng.choices(ARGUMENT_TYPES, k=actual))
+        if actual and rng.choice([True, False]):
+            arguments += ","
+        expression = f"{name}::<{arguments}>"
+        if not module or rng.choice([True, False]):
+            expression += "()"
+        if not actual:
+            error = "expected at least one type argument"
+        elif result:
+            error = f"{name} expects 1 or 2 type arguments, got {actual}"
+        else:
+            if not module:
+                label = name
+            elif module == "csv":
+                label = "typed CSV"
+            elif module == "http" or name in {"decode", "decode_at", "decode_bytes",
+                                               "decode_lines", "from_value", "next_record"}:
+                label = "JSON decoding"
+            else:
+                label = f"{module}.{name}"
+            suffix = "" if count == 1 else "s"
+            error = f"{label} expects {count} type argument{suffix}, got {actual}"
+    header = ""
+    if module:
+        alias = rng.choice([module, "api"])
+        rename = "" if alias == module else " as api"
+        header = f"use std {module}{rename};\n"
+        expression = f"{alias}.{expression}"
+    return f'// 🫖 seed {seed}\n{header}fn sample() {{ let word = "雪"; let item = {expression}; }}\n', error
+
+
 def generate_float(seed):
     """Keep a valid control every eleven seeds, including rounding ties."""
     rng = random.Random(seed)
@@ -153,10 +218,10 @@ def generate(seed, declarations=False):
     return "// 🫖 seed " + str(seed) + "\n" + " ".join(tokens) + "\n", edits
 
 
-def exercise(root, drivers, seed, declarations=False, floats=False, records=False):
+def exercise(root, drivers, seed, declarations=False, floats=False, records=False, arguments=False):
     expected = None
-    if records:
-        text, expected = generate_record(seed)
+    if records or arguments:
+        text, expected = generate_record(seed) if records else generate_arguments(seed)
         edits = expected is not None
     else:
         text, edits = generate_float(seed) if floats else generate(seed, declarations)
@@ -175,7 +240,14 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
             rows = response["diagnostics"]
             assert response["ok"] == (not rows) == (proc.returncode == 0), response
             assert len(rows) <= 64 and (edits or not rows), rows
-            if expected:
+            if arguments and expected:
+                # Empty brackets fail at the opening '<'. An arity mismatch
+                # is known only after the last complete argument was read.
+                pos = raw.index(b"::<") + 2 if b"::<>" in raw else raw.rindex(b">")
+                assert len(rows) == 1 and rows[0]["message"] == expected, (driver, expected, response)
+                location = rows[0]["location"]
+                assert (location["start"], location["end"]) == (pos, pos + 1), (driver, pos, response)
+            elif expected:
                 assert any(expected in row["message"] for row in rows), (driver, expected, response)
             for row in rows:
                 at = row["location"]
@@ -186,10 +258,9 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
                 assert at["column"] == len(prefix.rsplit("\n", 1)[-1]) + 1, row
             assert baseline is None or baseline == response, (driver, baseline, response)
             baseline = response
-            if (floats or records) and response["ok"]:
-                # The seed and later stages have independent decimal
-                # conversions and record metadata emitters.
-                emit = ["emit-module"] if records else ["emit-sync", "--inline"]
+            if (floats or records or arguments) and response["ok"]:
+                # Compare lowering in addition to the frontend diagnostics.
+                emit = ["emit-sync", "--inline"] if floats else ["emit-module"]
                 subprocess.run([driver, *emit, path, "-o", output],
                                check=True, capture_output=True, timeout=10)
                 code = output.read_bytes()
@@ -224,6 +295,7 @@ def main():
     corpus.add_argument("--declarations", action="store_true", help="mutate headers, constraints and array sizes")
     corpus.add_argument("--floats", action="store_true", help="mutate numeric literals and compare emitted code")
     corpus.add_argument("--records", action="store_true", help="check record attributes and emitted schemas")
+    corpus.add_argument("--arguments", action="store_true", help="check explicit type counts and aliases")
     cli.add_argument("--native", action="store_true",
                      help="also type-check each distinct accepted case with the last native driver")
     cli.add_argument("--seed", type=int, default=1000)
@@ -236,7 +308,8 @@ def main():
     with TemporaryDirectory(prefix="RustV compiler cases ") as tmp, ThreadPoolExecutor(args.jobs) as pool:
         seeds = range(args.seed, args.seed + args.cases)
         root = Path(tmp)
-        results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations, args.floats, args.records), seeds)
+        results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations, args.floats,
+                                                 args.records, args.arguments), seeds)
         total = 0
         distinct = {}
         for seed, text in zip(seeds, results):
