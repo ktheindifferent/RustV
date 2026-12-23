@@ -54,3 +54,141 @@ fn test_compiler_unification() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_shared_graphs() -> result<unit> {
+    let unknown = TypeTerm(TypeKind::Variable, 0, 0);
+    let scalar = TypeTerm(TypeKind::Text, 0, 0);
+    let items = [11, 12];
+    for kind in [TypeKind::List, TypeKind::Set, TypeKind::Iterator(3)] {
+        let source = TypeTerm(kind, 0, 1);
+        test.equal(projected_type(source, items, Projection::IterIndex(7)), 7);
+        test.equal(projected_type(source, items, Projection::IterValue(7, 8)), 11);
+    }
+    for kind in [TypeKind::Array, TypeKind::Keys, TypeKind::Values] {
+        let source = TypeTerm(kind, 0, 2);
+        test.equal(projected_type(source, items, Projection::IterIndex(7)), 7);
+        test.equal(projected_type(source, items, Projection::IterValue(7, 8)), if kind == TypeKind::Values {
+            12
+        } else {
+            11
+        });
+    }
+    test.equal(projected_type(TypeTerm(TypeKind::Bytes, 0, 0), items, Projection::IterValue(7, 8)), 7);
+    test.equal(projected_type(unknown, items, Projection::IterIndex(7)), 0);
+    trials(|n| {
+        // A linear table describes an exponentially wide expanded tuple.
+        // Both the occurs check and unification must follow shared nodes.
+        let depth = 2 + n % 48;
+        let mut terms = [unknown, unknown, scalar, scalar];
+        let mut parts = list<int>();
+        let mut left = 1;
+        let mut right = 2;
+        for i in 0..depth {
+            push(terms, TypeTerm(TypeKind::Tuple, list_len(parts), 2));
+            list_extend(parts, [left, left]);
+            left = list_len(terms) - 1;
+            push(terms, TypeTerm(TypeKind::Tuple, list_len(parts), 2));
+            list_extend(parts, [right, right]);
+            right = list_len(terms) - 1;
+        }
+        let ids = [for i in 0..list_len(terms) {
+            i
+        }];
+        test.expect(can_bind_type(terms, parts, ids, 1, left) == BindingCheck::Recursive, "nested cycle");
+        test.expect(can_bind_type(terms, parts, ids, 1, right) == BindingCheck::Valid, "valid nested tuple");
+        let mut hidden = parts;
+        hidden[3] = 0;
+        test.expect(can_bind_type(terms, hidden, ids, 1, right) == BindingCheck::Opaque, "hidden opaque member");
+        let answer = infer_types(terms, parts, [TypeEdge(left, right, Projection::Direct)]);
+        test.equal(list_len(answer.conflicts), 0);
+        test.equal(type_root(answer.links, 1), 2);
+        test.equal(type_root(answer.links, 3), 3);
+        let clash = infer_types(terms, parts, [TypeEdge(left, 2, Projection::Direct),
+            TypeEdge(left, right, Projection::Direct)]);
+        test.equal(list_len(clash.conflicts), 1);
+        test.equal(clash.conflicts[0].edge, 0);
+        test.equal(type_root(clash.links, 1), 2);
+        ok(())
+    })
+}
+
+fn test_compiler_solver_edges() -> result<unit> {
+    let opaque = TypeTerm(TypeKind::Variable, 0, 0);
+    let scalar = TypeTerm(TypeKind::Text, 0, 0);
+    let bytes_type = TypeTerm(TypeKind::Bytes, 0, 0);
+    let pair = TypeTerm(TypeKind::Tuple, 0, 2);
+    let terms = [opaque, opaque, opaque, opaque, opaque, scalar, bytes_type, pair,
+        TypeTerm(TypeKind::Tuple, 2, 2), TypeTerm(TypeKind::List, 4, 1)];
+    let parts = [5, 5, 6, 2, 0];
+    let ids = [for i in 0..list_len(terms) {
+        i
+    }];
+    test.expect(can_bind_type(terms, parts, ids, 1, 7) == BindingCheck::Valid, "leaf tuple");
+    // Fail the first pair in a tuple with a second pair still pending.
+    // The abandoned pair must not bind variable 2 while solving edge 1.
+    let fail = infer_types(terms, parts, [TypeEdge(7, 8, Projection::Direct), TypeEdge(5, 1, Projection::Direct)]);
+    test.equal(list_len(fail.conflicts), 1);
+    test.equal(fail.conflicts[0].edge, 0);
+    test.equal((fail.links[1], fail.links[2]), (5, 2));
+    let merged = infer_types(terms, parts, [
+        TypeEdge(1, 2, Projection::Direct), TypeEdge(3, 1, Projection::Direct),
+        TypeEdge(1, 4, Projection::Direct), TypeEdge(1, 9, Projection::Direct)
+    ]);
+    for i in 1..5 {
+        test.equal(type_root(merged.links, i), 1);
+    }
+    test.equal(list_len(merged.conflicts), 0);
+    let ready = infer_types(terms, parts, [TypeEdge(2, 7, Projection::Tuple(0))]);
+    test.equal((ready.links[2], list_len(ready.waiting)), (5, 0));
+    trials(|n| {
+        let items = [0, n, 23];
+        let list_type = TypeTerm(TypeKind::List, 1, 1);
+        test.equal(projected_type(bytes_type, [], Projection::Item(n)), n);
+        test.equal(projected_type(TypeTerm(TypeKind::Array, 1, 2), items, Projection::Item(7)), n);
+        test.equal(projected_type(list_type, items, Projection::Item(7)), n);
+        test.equal(projected_type(list_type, items, Projection::Direct), 0);
+        for kind in [TypeKind::Variable, TypeKind::List, TypeKind::Array, TypeKind::Keys,
+            TypeKind::Map, TypeKind::Result, TypeKind::Function] {
+            let empty = TypeTerm(kind, 0, 0);
+            test.equal(projected_type(empty, [], Projection::IterValue(n, n)), 0);
+            test.equal(projected_type(empty, [], Projection::Payload), 0);
+            test.equal(projected_type(empty, [], Projection::Error), 0);
+            test.equal(projected_type(empty, [], Projection::Output), 0);
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_invalid_type_offsets() -> result<unit> {
+    let fields = [4, 7];
+    trials(|n| {
+        let term = TypeTerm(TypeKind::Function, n, 2);
+        let size = TypeTerm(TypeKind::Tuple, 1, n);
+        test.equal(projected_type(term, fields, Projection::Input(0)), if n == 0 {
+            4
+        } else {
+            0
+        });
+        test.equal(projected_type(term, fields, Projection::Output), if n == 0 {
+            7
+        } else {
+            0
+        });
+        test.equal(projected_type(size, fields, Projection::Tuple(0)), if n == 1 {
+            7
+        } else {
+            0
+        });
+        test.equal(type_root([0, 2, 2], n), if n == 1 || n == 2 {
+            2
+        } else {
+            0
+        });
+        test.equal(type_root([0, n, 2], 1), if n == 1 || n == 2 {
+            n
+        } else {
+            0
+        });
+        ok(())
+    })
+}

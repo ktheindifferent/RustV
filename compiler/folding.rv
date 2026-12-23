@@ -2,13 +2,17 @@
 // Fold only total operations on two known constants. Width one means
 // bool. Retain the original instruction on overflow or zero division.
 fn fold_operation(Opcode op, int width, int a, int right, int b) -> option<int> {
+    // Validate the width before reducing a shift count or forming a mask.
+    // A value outside its declared width cannot be folded safely.
+    if width == 0 || width > 64 { return none(); }
+    let limit = 0xffff_ffff_ffff_ffff >> (64 - width);
+    if a > limit { return none(); }
     if op == Opcode::ShiftLeft || op == Opcode::ShiftRight {
         if width == 1 || right != 64 { return none(); }
         if op == Opcode::ShiftRight { return some(a >> (b % width)); }
-        let limit = 0xffff_ffff_ffff_ffff >> (64 - width);
         return some((a << (b % width)) & limit);
     }
-    if width != right { return none(); }
+    if width != right || b > limit { return none(); }
     if op == Opcode::Equal { return some(if a == b { 1 } else { 0 }); }
     if op == Opcode::Unequal { return some(if a != b { 1 } else { 0 }); }
     if width == 1 {
@@ -16,7 +20,6 @@ fn fold_operation(Opcode op, int width, int a, int right, int b) -> option<int> 
         if op == Opcode::Or { return some(a | b); }
         return none();
     }
-    let limit = 0xffff_ffff_ffff_ffff >> (64 - width);
     match op {
         Opcode::Add { if b <= limit - a { some(a + b) } else { none() } }
         Opcode::Subtract { if b <= a { some(a - b) } else { none() } }

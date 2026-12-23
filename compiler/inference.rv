@@ -21,6 +21,7 @@ struct InferredTypes(list<int> links, list<TypeConflict> conflicts, list<int> wa
 fn type_root(list<int> links, int id) -> int {
     let mut pos = id;
     for _ in 0..list_len(links) {
+        if pos >= list_len(links) { return 0; }
         let next = links[pos];
         if next == pos { return pos; }
         pos = next;
@@ -61,6 +62,10 @@ fn can_bind_type(list<TypeTerm> terms, list<int> parts, list<int> links, int var
 // A generic call or a list element can be a receiver. Resolve its type
 // using earlier constraints before selecting the next part of the value.
 fn projected_type(TypeTerm source, list<int> parts, Projection access) -> int {
+    // Terms from an incomplete table must stay opaque. Check the
+    // remaining length without adding two untrusted offsets.
+    let size = list_len(parts);
+    if source.start > size || source.arity > size - source.start { return 0; }
     match access {
         Projection::Item(byte_type) {
             if source.kind == TypeKind::Bytes { return byte_type; }

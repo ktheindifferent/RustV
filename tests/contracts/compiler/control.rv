@@ -111,3 +111,63 @@ fn test_compiler_exhaustiveness() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_nested_exits() -> result<unit> {
+    let block = FlowAction::Block;
+    let close = FlowAction::Close;
+    let stop = FlowAction::Stop;
+    test.equal(flow_fallthrough([block, FlowAction::Repeat, block, FlowAction::BreakLoop, close, close, close]), [6]);
+    test.equal(flow_fallthrough([block, FlowAction::Attempt, block, FlowAction::Propagate, stop, close, close, close]), [7]);
+    test.equal(flow_fallthrough([block, FlowAction::Attempt, FlowAction::Propagate, stop, close, close]), [5]);
+    test.equal(flow_fallthrough([block, FlowAction::Attempt, stop, close, close]), list<int>());
+    test.equal(flow_fallthrough([block, FlowAction::Choice, FlowAction::Guard, close, close, close]), list<int>());
+    test.equal(flow_fallthrough([block, FlowAction::Choice, block, FlowAction::Tail, close, close, close]), [6]);
+    for kind in [FlowAction::Optional, FlowAction::Fallback, FlowAction::Iterate] {
+        test.equal(flow_fallthrough([block, kind, stop, close, close]), [4]);
+    }
+    trials(|n| {
+        let size = n % 32 + 1;
+        let mut rules = [for i in 1..size {
+            LayoutRule(i - 1, i, [])
+        }];
+        let initial = draw(n, 0) % size;
+        push(rules, LayoutRule(size - 1, initial, []));
+        let mut waiting = [for i in 0..size {
+            0
+        }];
+        let mut expected = [for i in initial..size {
+            i
+        }];
+        push(expected, initial);
+        test.equal(layout_cycle(size, rules, waiting), expected);
+        waiting[size - 1] = 1;
+        test.equal(layout_cycle(size, rules, waiting), list<int>());
+        let axis = PatternAxis(size + 1, [0], [size]);
+        let answer = search_patterns([axis], [1], [0], 0, n);
+        if n < 2 {
+            test.equal(answer.state, 2);
+        }
+        else {
+            test.equal(answer.state, 1);
+            test.equal(answer.path, [size]);
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_nested_pattern_budget() -> result<unit> {
+    let axis = PatternAxis(2, [0], [1]);
+    let gap = pattern_gap([axis, axis], 1, 1);
+    test.equal((gap.state, gap.remaining), (2, 0));
+    test.equal(pattern_gap([axis, axis], 1, 3).state, 1);
+    ok(())
+}
+
+fn test_compiler_shared_layout_targets() -> result<unit> {
+    let joins = [LayoutRule(0, 1, []), LayoutRule(0, 2, []), LayoutRule(1, 2, [])];
+    test.equal(layout_cycle(3, joins, [0, 0, 0]), list<int>());
+    let duplicate = solve_layout(1, 2, [LayoutRule(0, 1, []), LayoutRule(0, 1, []), LayoutRule(0, 2, [0])]);
+    test.equal(duplicate.active, [true, true]);
+    test.equal(list_len(duplicate.cycle), 0);
+    ok(())
+}

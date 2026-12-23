@@ -117,3 +117,48 @@ fn test_compiler_bound_matrix() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_bound_suggestions() -> result<unit> {
+    test.equal(parameter_problem("Self::Item", [], "<="), "associated type Self::Item requires \x60ord\x60 on its trait declaration");
+    test.equal(parameter_problem("Self", [], "hash"), "default method requires \x60Self: hash\x60, which the trait does not guarantee");
+    trials(|n| {
+        let name = "T" + int_text(n);
+        let trait_name = "Read" + int_text(n);
+        let some(member) = required_method([Requirement(trait_name, [name], false)], trait_name) else {
+            return err("missing");
+        };
+        test.equal(member.labels, [name]);
+        let projected = projection_type(["Value"], name, 0);
+        test.equal(projected.code, "rv_" + name + "::rv_Value");
+        test.equal(parameter_problem(name, [], "show"), "declare \x60" + name + ": show\x60 in the type parameters");
+        let (bound, suffix) = [("hash", "RvHash"), ("ord", "Ord"), ("add", "RvAdd"), ("number", "RvNumber"),
+            ("signed", "RvSigned"), ("show", "RvTextPart"), (trait_name, "rv_" + trait_name)][n % 7];
+        let BoundProof::Implied = bound_proof(bound, bound) else {
+            return err("reflexive bound");
+        };
+        let parsed = parse_bounds([bound, "+", "send", ","], 0, name, false, [trait_name]);
+        test.equal(parsed.code, " + " + suffix + " + Send + Sync + 'static");
+        test.equal(parsed.next, 3);
+        test.expect(parse_bounds([bound, "+", bound], 0, name, false, [trait_name]).error != "", "repeated bound");
+        ok(())
+    })
+}
+
+fn test_compiler_inherited_requirements() -> result<unit> {
+    let wrong = check_contract("Key", [Requirement("id", [], false)], [Requirement("id", ["x"], false)]);
+    test.equal(wrong.message, "method Key.id expects 0 arguments");
+    for (declared, needed) in [("integer", "number"), ("float", "add"), ("hash", "eq"),
+        ("integer", "ord"), ("integer", "hash"), ("float", "signed")] {
+        let BoundProof::Implied = bound_proof(declared, needed) else {
+            return err("missing implication");
+        };
+    }
+    trials(|n| {
+        // The final node cannot run until both branches of the diamond
+        // have propagated the common parent and their distinct masks.
+        let (masks, cycle) = inherited_bounds([[], [0], [0], [1, 2]], [n, 1, 2, 4]);
+        test.equal(masks, [n, n | 1, n | 2, n | 7]);
+        test.equal(list_len(cycle), 0);
+        ok(())
+    })
+}

@@ -144,3 +144,87 @@ fn test_compiler_diagnostic_positions() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_header_recovery() -> result<unit> {
+    test.equal(implementation_owner(["pkg", ".", "Trait", "for", "Owner"], 0, 5), 4);
+    test.expect(is_err(length_parameters(["enum", "Bad", "<", "const", "N", ">", "{", "A", "}"])), "const enum");
+    test.equal(flow_warnings(["if", "is_ok", "==", "true", "{", "}"]), [(1, 4)]);
+    test.equal(flow_warnings(["while", "x", "||", "x", "{", "}"]), [(1, 5)]);
+    let broken = ["{", "if", "ok", "{", "}", "let", "bad", "=", ";", "}"];
+    let Recovery::Remove(start, end) = recovery_plan(broken, 0, 9, 8, false) else {
+        return err("lost recovery");
+    };
+    test.equal((start, end), (5, 9));
+    test.equal(bound_end(["T", "]"], 0, 2), 1);
+    test.equal(bound_end(["Map", "<", "K", ",", "V", ">", ","], 0, 7), 6);
+    test.expect(where_predicates(["<", "T", ">", "where", "T", "eq"], 0, 3, 6).error != "", "missing colon");
+    test.expect(where_predicates(["<", "T", ">", "where"], 0, 3, 4).error != "", "empty where");
+    trials(|n| {
+        let first = "T" + int_text(n);
+        let name = "V" + int_text(n);
+        let header = ["<", first, ",", name, ">", "where", first, ":", "eq", ",", name, ":", "send", "{"];
+        let clause = where_predicates(header, 0, 5, 13);
+        test.equal(clause.error, "");
+        test.equal((clause.end, list_len(clause.bounds)), (13, 2));
+        test.equal((clause.bounds[0].insert, clause.bounds[1].insert), (2, 4));
+        test.equal(bound_end(header, 1, 5), 2);
+        let mut block = [for i in 0..n % 20 + 1 {
+            "{"
+        }];
+        let count = list_len(block);
+        list_extend(block, [for i in 0..count {
+            "}"
+        }]);
+        test.equal(length_scope(block, 0), 2 * count - 1);
+        let fields = ["(", name, "x", "=", "f", "(", first, ",", name, ")", ",", "int", "n", ")"];
+        test.equal(scan_default(4, 13, |i| fields[i]), 10);
+        test.equal(parameter_spans(0, 13, |i| text_byte_at(fields[i], 0), |i| default_end(fields, i, 13)),
+            [(1, 2, 10), (11, 12, 13)]);
+        let words = ["enum", name, "{", first, ",", name, "(", "int", ")", "}", "impl", first, "for", name, "{"];
+        test.equal(implementation_owner(words, 11, 14), 13);
+        let variants = variant_spans(words, 2);
+        test.equal(list_len(variants), 2);
+        test.equal((variants[1].name, variants[1].close), (5, 8));
+        test.expect(!statement_start(name) && statement_start(["let", "continue", "spawn", "return"][n % 4]), "statement keyword");
+        ok(())
+    })
+}
+
+fn test_compiler_partial_headers_and_recovery() -> result<unit> {
+    let symbols = variant_spans(["{", "Row", "(", "(", "int", ",", "int", ")", ")", "}"], 0);
+    test.equal((list_len(symbols), symbols[0].close), (1, 8));
+    test.expect(is_err(length_parameters(["fn", "f", "<", "const", "N", ":", "int", ">", "(", ")", "{", "}"])),
+        "annotated const parameter");
+    let clause = where_predicates(["<", ",", ">", "where", "T", ":", "eq"], 0, 3, 7);
+    test.expect(clause.error != "" && clause.end <= 7, "empty parameter");
+    let let_mut = ["{", "let", "mut", "x", "=", ";", "return", "0", ";", "}"];
+    let Recovery::Remove(first, last) = recovery_plan(let_mut, 0, 9, 5, false)
+    else {
+        return err("unused mutable binding");
+    };
+    test.equal((first, last), (1, 6));
+    let Recovery::Body = recovery_plan(["{", "let", "mut", ";", "}"], 0, 4, 3, false)
+    else {
+        return err("incomplete binding");
+    };
+    ok(())
+}
+
+fn test_compiler_nested_header_delimiters() -> result<unit> {
+    let nested = ["array","<","map","<","int",",","text",">",",","3",">"];
+    test.equal(array_lengths(nested), [(9, 10)]);
+    test.equal(definition_ranges(["trait", "Read", "{", "fn", "f", "(", ")", "{", "}", "}"]), [(1, 9)]);
+    test.equal(after_arguments(["<", "(", "x", "<", "y", ")", ">"], 0, 7), 7);
+    test.equal(after_arguments(["<", ")", ">", "T"], 0, 4), 3);
+    let impl_tokens = ["impl", "<", "const", "N", ">", "Row", "<", "N", ">", "{", "}"];
+    let ok(items) = length_parameters(impl_tokens) else { return err("impl length"); };
+    test.equal((list_len(items), items[0].name, items[0].slot), (1, 3, 0));
+    test.equal(flow_warnings(["{", "return", ";", "}"]), list<(int, int)>());
+    test.equal(flow_warnings(["if", "a", "&&", "b", "{", "}"]), list<(int, int)>());
+    let Recovery::Body = recovery_plan(["{", "let", "x", "?", ";", "}"], 0, 5, 3, false)
+        else { return err("bad initializer"); };
+    let Recovery::Remove(a, b) = recovery_plan(["{", "f", "(", ")", ";", "}"], 0, 5, 2, false)
+        else { return err("bad expression"); };
+    test.equal((a, b), (1, 5));
+    ok(())
+}

@@ -305,11 +305,17 @@ fn reductions(levels: Vec<u64>) -> Vec<(u64, u64)> {
 #[cfg(not(rv_scanner))]
 fn fold(op: Op, width: u64, a: u64, right: u64, b: u64) -> Option<u64> {
     use Op::*;
+    if !(1..=64).contains(&width) {
+        return None;
+    }
     let limit = u64::MAX >> (64 - width);
+    if a > limit {
+        return None;
+    }
     Some(match op {
         v_ShiftLeft if width > 1 && right == 64 => (a << (b % width)) & limit,
         v_ShiftRight if width > 1 && right == 64 => a >> (b % width),
-        _ if width != right => return None,
+        _ if width != right || b > limit => return None,
         v_Equal => (a == b) as u64,
         v_Unequal => (a != b) as u64,
         v_And if width == 1 => a & b,
@@ -329,6 +335,23 @@ fn fold(op: Op, width: u64, a: u64, right: u64, b: u64) -> Option<u64> {
         v_GreaterEqual => (a >= b) as u64,
         _ => return None,
     })
+}
+
+#[cfg(all(test, not(rv_scanner)))]
+#[test]
+fn folding_bounds() {
+    for width in [0, 65, u64::MAX] {
+        assert_eq!(fold(Op::v_ShiftRight, width, 1, 64, 0), None);
+        assert_eq!(fold(Op::v_ShiftLeft, width, 1, 64, 1), None);
+        assert_eq!(fold(Op::v_Add, width, 0, width, 0), None);
+    }
+    for width in [1, 8, 16, 32] {
+        let n = 1 << width;
+        assert_eq!(fold(Op::v_Equal, width, n, width, 0), None);
+        assert_eq!(fold(Op::v_Equal, width, 0, width, n), None);
+        assert_eq!(fold(Op::v_Equal, width, n - 1, width, n - 1), Some(1));
+    }
+    assert_eq!(fold(Op::v_ShiftLeft, 8, 1, 64, u64::MAX), Some(128));
 }
 
 #[cfg(not(rv_scanner))]

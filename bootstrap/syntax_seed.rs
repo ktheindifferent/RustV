@@ -460,6 +460,9 @@ pub(super) fn pattern_head(
     library: bool,
 ) -> (rv_PatternHead, usize) {
     use rv_PatternHead::*;
+    if start >= words.len() {
+        return (v_Failure("unexpected end of file".into()), words.len());
+    }
     let at = |i| words.get(i).map(String::as_str).unwrap_or("");
     let word = at(start);
     let pos = start + 1;
@@ -522,7 +525,7 @@ pub(super) fn pattern_path(words: Arc<Vec<String>>, start: usize) -> (rv_Pattern
     }
     let name = match pattern_name(&words, start) {
         Ok(name) => name,
-        Err(message) => return (v_Failure(message), (start + 1).min(words.len())),
+        Err(message) => return (v_Failure(message), start.saturating_add(1).min(words.len())),
     };
     match at(start + 1) {
         "(" => (v_Tuple(name), start + 2),
@@ -552,9 +555,21 @@ pub(super) fn pattern_field(words: Arc<Vec<String>>, start: usize) -> (rv_Patter
         };
     }
     match pattern_name(&words, start) {
-        Err(message) => (v_Failure(message), (start + 1).min(words.len())),
+        Err(message) => (v_Failure(message), start.saturating_add(1).min(words.len())),
         Ok(name) if at(start + 1) == ":" => (v_Named(name), start + 2),
         Ok(name) => (v_Short(name), start + 1),
+    }
+}
+
+#[test]
+fn pattern_bounds() {
+    let words = Arc::new(vec!["_".into()]);
+    for start in [1, 2, usize::MAX] {
+        let (head, next) = pattern_head(words.clone(), start, 0, true, true, true);
+        assert!(matches!(head, rv_PatternHead::v_Failure(_)));
+        assert_eq!(next, words.len());
+        assert_eq!(pattern_path(words.clone(), start).1, words.len());
+        assert_eq!(pattern_field(words.clone(), start).1, words.len());
     }
 }
 

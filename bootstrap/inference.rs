@@ -143,6 +143,9 @@ pub(super) struct Solution {
 
 pub(super) fn root(links: &[Id], mut id: Id) -> Id {
     for _ in 0..links.len() {
+        if id >= links.len() as Id {
+            return UNKNOWN;
+        }
         let next = links[id as usize];
         if next == id {
             return id;
@@ -150,6 +153,14 @@ pub(super) fn root(links: &[Id], mut id: Id) -> Id {
         id = next;
     }
     UNKNOWN
+}
+
+#[test]
+fn type_root_bounds() {
+    assert_eq!(root(&[0, 1], Id::MAX), UNKNOWN);
+    assert_eq!(root(&[0, 2], 1), UNKNOWN);
+    assert_eq!(root(&[0, 2, 1], 2), UNKNOWN);
+    assert_eq!(root(&[0, 2, 2], 1), 2);
 }
 
 #[cfg(rv_scanner)]

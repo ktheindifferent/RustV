@@ -46,3 +46,33 @@ fn test_scanner_tokens() -> result<unit> {
         ok(())
     })
 }
+
+fn test_scanner_numeric_boundaries() -> result<unit> {
+    test.equal(number_span(b"7f34", 0, 55).end, 1);
+    for space in ["\u{85}", "\u{a0}", "\u{1680}", "\u{2009}", "\u{2028}", "\u{202f}", "\u{3000}"] {
+        let raw = encoding.bytes(space + "x");
+        let spans = scan_tokens(raw);
+        test.equal(list_len(spans), 1);
+        test.equal((spans[0].start, spans[0].end), (bytes.len(raw) - 1, bytes.len(raw)));
+    }
+    trials(|n| {
+        let digits = int_text(n);
+        let range = scan_tokens(encoding.bytes(digits + "..4"));
+        test.equal(list_len(range), 3);
+        test.equal(range[1].end - range[1].start, 2);
+        for candidate in ["0x" + digits + "Z", "0b" + digits, "0o" + digits, digits + ".5e-10f64",
+            digits + "E+4f32", digits + ".0f32", digits + "e1", digits + "f64", digits + "u8", digits + "i16"] {
+            // Base-prefixed invalid digits are intentionally kept together
+            // until the parser can diagnose the full candidate.
+            let raw = encoding.bytes(candidate + "..=1");
+            let end = bytes.len(raw) - 4;
+            let token = number_span(raw, 0, byte_at(raw, 0));
+            test.equal((token.kind, token.end), (2, end));
+            let spans = scan_tokens(raw);
+            test.equal(list_len(spans), 3);
+            test.equal((spans[1].start, spans[1].end), (end, end + 3));
+            test.equal(spans[2].end, bytes.len(raw));
+        }
+        ok(())
+    })
+}

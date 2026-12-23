@@ -187,3 +187,162 @@ fn test_compiler_list_transfer_bounds() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_read_targets() -> result<unit> {
+    let ReadOp::Text = read_operation("rv_text_contains", 2) else {
+        return err("text predicate");
+    };
+    let single = binding_tokens(["s"]);
+    let two = binding_tokens(["s", ",", "i"]);
+    let text_mod = "rustv_modules::text::rv_";
+    let bytes_mod = "rustv_modules::bytes::rv_";
+    let borrowed = "String::as_str(&p_s)";
+    let buffer = "std::sync::Arc::<[u8]>::as_ref(&p_s)";
+    for (op, suffix) in [("char_count", "chars().count() as u64"), ("ascii_digits", "bytes().all(|b| b.is_ascii_digit())"),
+        ("ascii_hex", "bytes().all(|b| b.is_ascii_hexdigit())")] {
+        let target = text_mod + op;
+        test.equal(read_value(read_operation(target, 1), target, single, "x"), some("(" + borrowed + "." + suffix + ")"));
+    }
+    test.equal(read_value(read_operation(bytes_mod + "len", 1), bytes_mod + "len", single, "x"),
+        some("(" + buffer + ".len() as u64)"));
+    test.equal(read_value(read_operation("rv_parse_int", 1), "rv_parse_int", single, "x"),
+        some("RvRead::rv_parse_int(" + borrowed + ")"));
+    test.equal(read_value(ReadOp::Parse, "rv_parse_i64", [], "expr()"),
+        some("RvRead::rv_parse_i64(String::as_str(&(expr())))"));
+    test.equal(read_value(read_operation("rv_int_text", 1), "rv_int_text", single, "x"), some("RvRead::rv_int_text(x)"));
+    test.equal(read_value(read_operation("rv_map_len", 1), "rv_map_len", single, "x"), some("RvRead::rv_map_len(&p_s)"));
+    test.equal(read_value(read_operation("rv_list_contains", 2), "rv_list_contains", two, "x"),
+        some("RvRead::rv_list_contains(&p_s,&p_i)"));
+    test.equal(read_pair(false, "rv_map_get", binding_tokens(["s", ",", "7"]), "7u64"),
+        some("RvRead::rv_map_get(&p_s,&7u64)"));
+    test.equal(read_pair(true, "rv_text_byte_at", binding_tokens(["s", "[", "0", "]", ",", "i"]), "p_i"),
+        some("RvRead::rv_text_byte_at(String::as_str(RvList::element_ref(&p_s,0u64)),p_i)"));
+    test.equal(read_value(read_operation("rv_text_join", 2), "rv_text_join", two, "x"),
+        some("RvList::<String>::as_slice(&p_s).join(String::as_str(&p_i))"));
+    test.equal(read_buffer(false, "rv_text_contains", two), some("(" + borrowed + ".contains(String::as_str(&p_i)))"));
+    for op in ["starts_with", "ends_with"] {
+        let target = bytes_mod + op;
+        test.equal(read_value(read_operation(target, 2), target, two, ""),
+            some("(" + buffer + "." + op + "(std::sync::Arc::<[u8]>::as_ref(&p_i)))"));
+    }
+    for (op, conversion) in [("int", "as_u64"), ("real", "as_f64"), ("bool", "as_bool"),
+        ("is_i64", "is_i64"), ("is_null", "is_null")] {
+        test.equal(read_json(op, single, 1), some("rustv_modules::json::Value::" + conversion + "(&p_s)"));
+    }
+    test.equal(read_json("text", single, 1), some("rustv_modules::json::Value::as_str(&p_s).map(str::to_owned)"));
+    test.expect(is_none(read_json("bad", single, 1)) && is_none(read_json("get", single, 2)), "invalid operands");
+    test.expect(is_none(read_buffer(true, bytes_mod + "len", binding_tokens(["s", ",", "s", ",", "i"]))), "extra argument");
+    test.expect(is_none(read_pair(true, "rv_list_get", binding_tokens(["s", ",", "i", "(", ")"]), "i()")), "effectful index");
+    test.expect(is_none(read_join(binding_tokens(["[", "s", "[", "0", "]", "]"]))), "missing separator");
+    test.expect(is_none(read_join(single)), "missing second argument");
+    test.equal(read_text_loop(text_mod + "iter_codepoints", single), some(borrowed + ".chars().map(u64::from)"));
+    test.equal(read_text_loop(text_mod + "iter_words", single), some(borrowed + ".split_whitespace().map(str::to_owned)"));
+    trials(|n| {
+        let value = int_text(n);
+        let tokens = binding_tokens(["s", ".", value]);
+        test.equal(read_field("p_s", tokens, 1, 3), some("p_s." + value));
+        test.equal(read_reference(tokens, 0, 3), some("&p_s." + value));
+        test.equal(read_text(tokens, 0, 3), some("String::as_str(&p_s." + value + ")"));
+        test.equal(read_piece(true, tokens, 0, 3), some("std::sync::Arc::<[u8]>::as_ref(&p_s." + value + ")"));
+        let target = "unknown_" + value;
+        test.expect(is_none(read_text_loop(target, tokens)) && is_none(read_buffer(false, target, tokens)), "unknown read target");
+        test.expect(is_none(read_buffer(false, target, two)) && is_none(read_json(target, two, n % 3)), "bad call");
+        test.expect(is_none(read_value(read_operation(target, n % 3), target, single, "x")), "unknown operation");
+        let local = n % 2 == 0;
+        let member = ReadToken("v", "p_v", true, true, local, "");
+        let row = [member, binding_tokens(["["])[0], single[0], binding_tokens(["]"])[0]];
+        let reference = read_list(local, "p_v", "p_s");
+        test.equal(read_reference(row, 0, 4), some(reference));
+        test.equal(read_reference(row, 0, 3), none());
+        test.expect(is_none(read_reference(binding_tokens(["i", "[", "0", "]"]), 0, 4)), "unindexed place");
+        let mut path = row;
+        list_extend(path, binding_tokens([".", "name"]));
+        test.equal(read_reference(path, 0, 6), some("&" + reference + ".p_name"));
+        let op = ["+", "-", "*", "/", "%", "&", "^", "|", "?", "."][n % 10];
+        test.equal(read_offset(binding_tokens(["s", op, "1"]), 0, 3), op != "?");
+        let word = if local {
+            "=="
+        } else {
+            target
+        };
+        test.equal(read_comparator(word), local);
+        test.equal(read_left_edge(if local {
+            "while"
+        } else {
+            word
+        }), local);
+        test.equal(read_right_edge(if local {
+            ";"
+        } else {
+            word
+        }), local);
+        test.expect(read_literal(value) && !read_literal(target), "literal classification");
+        ok(())
+    })
+}
+
+fn test_compiler_comparison_neighbors() -> result<unit> {
+    for (left, right, valid) in [
+        (["("], [">", "=", "s", ")"], true),
+        (["return"], ["==", "none", "(", ")", ";"], true),
+        (["if"], ["!=", "none", "(", ")", "+"], false),
+        (["==", ")", "(", "none", "if"], ["{"], true),
+        (["=", ">", "v", ".", "s", "("], [")"], true),
+        (["!=", "7", ","], ["+"], false),
+        (["==", "unknown", ","], [";"], false),
+        (["unrelated"], [";"], false),
+        (["==", "]", "?", "[", "s", ","], [";"], false)
+    ] {
+        test.equal(read_comparison(|i| type_token(left, i), |i| type_token(right, i), |s| s == "s"), valid);
+    }
+    ok(())
+}
+
+fn test_compiler_unsafe_reads_keep_snapshot() -> result<unit> {
+    // A computed/missing operand is not a stable place. Borrowing it could
+    // change evaluation order or let a mutation alter a previous operand.
+    let unsupported = binding_tokens(["f", "(", ")"]);
+    let left = binding_tokens(["f", "(", ")", ",", "s"]);
+    let right = binding_tokens(["s", ",", "f", "(", ")"]);
+    test.expect(!read_offset([], 0, 0), "empty offset");
+    test.equal(read_reference(binding_tokens(["s", "[", "?", "]"]), 0, 4), none());
+    test.equal(read_text_loop("rustv_modules::text::rv_iter_lines", binding_tokens(["s", "."])), none());
+    test.equal(read_json("get", left, 2), none());
+    test.equal(read_join(left), none());
+    test.equal(read_join(right), none());
+    test.equal(read_join(binding_tokens(["[", "s", "]", ",", "?"])), none());
+    test.equal(read_piece(true, unsupported, 0, 3), none());
+    test.equal(read_buffer(true, "rustv_modules::bytes::rv_len", unsupported), none());
+    test.equal(read_buffer(false, "rv_text_contains", right), none());
+    test.equal(read_pair(true, "rv_text_byte_at", binding_tokens(["]", ",", "0"]), "0"), none());
+    test.equal(read_pair(false, "rv_list_contains", right, "x"), none());
+    test.expect(!read_comparison(|i| "(", |i| ["==", "unknown", ")"][i], |s| false), "unbound word");
+    ok(())
+}
+
+fn test_compiler_rejects_incomplete_moves() -> result<unit> {
+    test.equal(rebind_argument(["x", "=", "tools", ".", "put", "(", "x", ")", ";"], 0), 6);
+    for tokens in [["?", "(", ")"], ["f", "(", ")"], ["f", "(", ")", ";", "later"],
+        ["f", "(", "?", ")", ";", "}"]] {
+        test.equal(return_end(tokens, 0, true, |name| false), 0);
+    }
+    for tokens in [["add", "!", "out", ",", "x", ")", ";"], ["add", "(", "out", ")", ";"],
+        ["add", "(", "out", ",", "out", ")", ";"], ["add", "(", "out", ",", "x"],
+        ["add", "(", "out", ",", "1", ")", ";"]] {
+        test.equal(final_input(tokens, 0, 0), 0);
+    }
+    ok(())
+}
+
+fn test_compiler_read_cutoffs() -> result<unit> {
+    test.equal(read_json("get", binding_tokens(["s", ",", "?"]), 2), none());
+    let mut words = ["["];
+    for i in 0..64 { list_extend(words, ["s", ","]); }
+    let mut within = words;
+    list_extend(within, ["]", ",", "s"]);
+    list_extend(words, ["i", "]", ",", "s"]);
+    test.expect(is_some(read_join(binding_tokens(within))), "64 items");
+    test.expect(is_none(read_join(binding_tokens(words))), "more than 64 items");
+    test.equal(rebind_argument(["x", "=", "y", ";"], 0), 0);
+    ok(())
+}

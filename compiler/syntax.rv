@@ -23,6 +23,7 @@ struct ParsedStatement(Statement form, int next);
 // Stop at the end of the place, before parsing the right-hand expression.
 fn assignment_at(list<text> tokens, int start) -> bool {
     let count = list_len(tokens);
+    if start >= count { return false; }
     let mut pos = start + 1;
     while pos < count {
         if tokens[pos] == "." {
@@ -201,8 +202,11 @@ fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool syn
     let end = list_len(tokens);
     if pos >= end { return ParsedPrimary(Primary::Failure("unexpected end of file"), pos); }
     let next = pos + 1;
-    if pos + 2 < end && tokens[pos] == "none" && tokens[next] == "(" && tokens[pos + 2] == ")" {
-        return ParsedPrimary(Primary::Code("Option::None"), pos + 3);
+    if tokens[pos] == "none" && next < end && tokens[next] == "(" {
+        let close = type_token(tokens, next + 1);
+        if close == "" { return ParsedPrimary(Primary::Failure("unexpected end of file"), next + 1); }
+        if close != ")" { return ParsedPrimary(Primary::Failure(required_token(close, ")")), next + 2); }
+        return ParsedPrimary(Primary::Code("Option::None"), next + 2);
     }
     // The caller already has this token. Return a tag for numbers and names
     // and only take an owned spelling when the result uses it.
@@ -260,13 +264,9 @@ fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool syn
         if tokens[pos] == "some" { return wrap_primary("Option::Some(", ")", false, next + 1); }
         if tokens[pos] == "ok" { return wrap_primary("Result::Ok(", ")", false, next + 1); }
         if tokens[pos] == "err" { return wrap_primary("Result::Err(", ")", false, next + 1); }
-        if tokens[pos] == "none" || tokens[pos] == "embed_bytes" || tokens[pos] == "embed_text" {
+        if tokens[pos] == "embed_bytes" || tokens[pos] == "embed_text" {
             let arg = type_token(tokens, next + 1);
             if arg == "" { return ParsedPrimary(Primary::Failure("unexpected end of file"), next + 1); }
-            if tokens[pos] == "none" {
-                if arg != ")" { return ParsedPrimary(Primary::Failure(required_token(arg, ")")), next + 2); }
-                return ParsedPrimary(Primary::Code("Option::None"), next + 2);
-            }
             return ParsedPrimary(Primary::Embedded::{path: arg, string: tokens[pos] == "embed_text"}, next + 2);
         }
     }

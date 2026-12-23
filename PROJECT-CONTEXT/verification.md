@@ -219,6 +219,22 @@ pass all frontend files to `rustv test --lcov`. Only lines inside
 `compiler/` count toward the reported execution totals. Test the driver
 separately with the randomized frontend checks above.
 
+The declaration fuzzer found a stage disagreement with
+`python3 tests/compiler_fuzz.py --declarations --seed 20344765 --cases 1`.
+When a closing angle is missing, the type parser can see an interpolation
+token before constant evaluation. In `compiler/types.rv` only the full
+`@#` prefix identifies a resolved const length. Keep the malformed
+example in `tests/const_lengths.py` and the token checks in
+`tests/contracts/compiler/types.rv`. The pattern and inference suites
+also call the internal parsers and solvers with stale cursors, missing
+fields and invalid links. Those states need not be reachable from source.
+
+In `tests/contracts/language/control.rv`, slot snapshots make order and
+cleanup observable across `defer`, `?`, loop exits and default arguments.
+`language/generics.rv` checks associated types, empty arrays, callback
+captures and early termination. Run `python3 tools/contracts.py language`
+on each stage when changing evaluation order.
+
 Use `make check-contracts` for the stage 2 gate and offline report, or
 `make test-lab` for interactive selection. [Test Lab](../tools/test_lab/main.rv)
 reads the catalog at startup. Its RustV server validates an explicit

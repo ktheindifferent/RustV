@@ -120,3 +120,82 @@ fn test_compiler_invocations() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_callbacks_and_fallbacks() -> result<unit> {
+    for word in ["|", "||"] {
+        test.expect(!callback_value([word], 0, true, true, true), "closure prefix");
+    }
+    for word in ["if", "match", "("] {
+        test.expect(callback_value([word], 0, false, false, false), "value prefix");
+    }
+    test.expect(!callback_value(["f", "(", ")", ";"], 0, false, false, false), "ordinary call");
+    test.expect(callback_once(["{", "{", "f", "}", "}"], 0, 2, "f"), "nested use");
+    let contract = MethodCandidate(false, false, true, true, false);
+    let direct = MethodCandidate(true, false, false, true, true);
+    let private = MethodCandidate(true, false, false, false, false);
+    let MethodChoice::Use(fallback) = select_method(false, false, [contract, contract]) else {
+        return err("trait fallback");
+    };
+    test.equal(fallback, 0);
+    let MethodChoice::Use(preferred) = select_method(false, false, [contract, direct, direct]) else {
+        return err("no concrete method");
+    };
+    test.equal(preferred, 1);
+    let MethodChoice::Hidden(index) = select_method(false, false, [contract, private]) else {
+        return err("lost visibility");
+    };
+    test.equal(index, 1);
+    let call = MethodCall(0, 0, 0, 0, 1, [0], 0, 2, true);
+    for i in [0, 1] {
+        let MethodInput::Opaque = method_input(call, i) else {
+            return err("unresolved argument");
+        };
+    }
+    let some(checked) = check_method(call, 2, true, false, false) else {
+        return err("associated call");
+    };
+    test.equal(method_expression(checked, "T", "f", "::<X>", "x,y", "", 7),
+        "Box::pin(rustv_std::trace::located(&__RUSTV_SITES[6], T::__defaults_rv_f::<X>(x,y))).await");
+    trials(|n| {
+        let id = "T" + int_text(n);
+        for (name, target) in [("set", "RvSet"), ("box", "RvBox"), ("option", "Option")] {
+            let actual = closure_input(name, "", [id], false);
+            test.equal(actual, target + "<" + id + ">");
+            test.equal(closure_signature(["x"], [actual], false), "x: " + actual);
+        }
+        for (name, target) in [("map", "RvMap"), ("map_key_view", "RvMapKeys"), ("map_value_view", "RvMapValues"),
+            ("array", "RvArray"), ("result", "std::result::Result")] {
+            test.equal(closure_input(name, "", ["X", id], false), target + "<X," + id + ">");
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_callback_sources() -> result<unit> {
+    let associated = MethodCandidate(true, true, false, true, true);
+    let MethodChoice::Missing = select_method(false, false, [associated])
+    else {
+        return err("associated function selected as a method");
+    };
+    test.expect(callback_once(["{", "f", "loop", "{", "}", "}"], 0, 1, "f"), "loop after callback");
+    for words in [["f"], ["f", "."], ["f", ".", "x"], ["f", ","], ["f", "(", ")"],
+        ["f", "(", "(", "x", ")"], ["f", "(", "x", ")", ","]] {
+        test.expect(!callback_value(words, 0, false, false, false), "unexpected callback");
+    }
+    for words in [["f", ".", "x", "("], ["f", "[", "0", "]"],
+        ["f", "(", "g", "(", ")", ")", "[", "0", "]"]] {
+        test.expect(callback_value(words, 0, false, false, false), "callback expression");
+    }
+    trials(|n| {
+        let name = "Action" + int_text(n);
+        test.expect(callback_value([name], 0, true, false, false), "local closure");
+        test.expect(callback_value([name, "(", ")"], 0, false, true, true), "factory");
+        test.equal(closure_input("custom", name, [], false), name);
+        let arity = n % 5;
+        let (params, args, types) = reference_arguments(1, [(0, arity, true)], false, true);
+        test.equal(params, ["arg0"]);
+        test.equal(args, params);
+        test.equal(types, ["RvFunction<" + tuple_type(["_"; arity]) + ",_>"]);
+        ok(())
+    })
+}

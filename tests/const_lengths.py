@@ -28,6 +28,9 @@ BAD = [
     (PAIR + "fn use_it(int x) { pair::<x>(array[0;3], array[1;3]); }", "constant int"),
     (PAIR + "fn other(array<int, N> items) {}", "constant int"),
     ("fn bad<T>(array<int,T> xs) {}", "constant int"),
+    # Declaration fuzz seed 20344765. Without a closing bracket the type
+    # parser sees the interpolation marker before constant evaluation.
+    ('fn bad() -> array<int, f"🙂{n}" {}', "an array length must be a constant int"),
     ("fn bad<const N, const M>(array<int,N> xs) {}", "only one const length"),
     ("struct Bad<const N: int>(int x);", "expected const N"),
     ("trait Bad<const N> { fn size(self) -> int; }", "const lengths require a function"),

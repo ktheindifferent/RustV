@@ -171,9 +171,11 @@
 
 - The playground checks its 128 KiB output limit before copying each part of a regex replacement, including the unchanged suffix.
 
-- The RustV type checker returns an unknown type for an out-of-range callback input even at the largest integer index. This matches the bootstrap checker and avoids an overflow when excluding the result slot.
+- The type checker treats out-of-range callback inputs, incomplete type argument tables and invalid type links as unknown. Looking up the largest integer index no longer overflows.
 
-- Both compilers now skip list and value transfer optimizations when given incomplete token streams or stale positions. These checks prevent out-of-bounds reads and index arithmetic overflow in the lookahead.
+- The compilers reject stale pattern positions and skip list and value transfer optimizations on incomplete input. Assignment lookahead checks its starting position. Constant folding skips invalid integer widths and values outside their declared range, including zero-width shifts.
+
+- An incomplete array type with an interpolated length now reports the invalid length at the same token in every compiler stage.
 
 - A filesystem glob with an internal root prefix longer than the pattern now produces an empty result. This prevents a stale starting position from returning the root as a match.
 

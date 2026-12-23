@@ -101,3 +101,78 @@ fn test_compiler_interpolation() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_escape_context() -> result<unit> {
+    let Escape::Value(tab) = escape_step(Escape::Start, 116)? else {
+        return err("tab escape");
+    };
+    test.equal(tab, 9);
+    let literal = encoding.bytes("// f\"ignored\"\nf\"{ { \\\"legacy\\\" } } { \"ok\" }\"");
+    let nested = nested_strings(literal, 3);
+    test.equal(list_len(nested), 1);
+    test.equal(literal[nested[0].start..nested[0].end], b"\"ok\"");
+    for invalid in [b"8.", b".x", b"7.3q", b"3z"] {
+        test.expect(is_err(format_tail(invalid, false)), "format style");
+    }
+    trials(|n| {
+        let Escape::Value(saved) = escape_step(Escape::Value(n % 128), 256)? else {
+            return err("completed escape");
+        };
+        test.equal(saved, n % 128);
+        let width = int_text(n % 1024 + 1);
+        let suffix = ["X", "b", "o", "x"][n % 4];
+        test.equal(format_tail(encoding.bytes(width + suffix), false)?, width + suffix);
+        let kind = ["i8", "i16", "i32", "i64", "u32", "int", "f32", "other"][n % 8];
+        test.equal(integer_type(kind), n % 8 < 6);
+        test.equal(signed_integer_type(kind), n % 8 < 4);
+        test.equal(signed_literal(int_text(n) + kind), n % 8 < 4);
+        test.expect(!signed_literal(int_text(n) + "i64x"), "trailing characters");
+        let prefix = if n % 2 == 0 {
+            " f"
+        } else {
+            "af"
+        };
+        let bytes = encoding.bytes(prefix + "\"x\"");
+        test.equal(formatted_quote(bytes, 2), n % 2 == 0);
+        ok(())
+    })
+}
+
+fn test_compiler_literal_suffixes() -> result<unit> {
+    test.expect(is_err(escape_step(Escape::High, 103)), "invalid first hex digit");
+    test.expect(is_err(escape_step(Escape::Brace, 125)), "missing opening brace");
+    test.expect(is_err(escape_step(Escape::Low(1), 103)), "invalid second hex digit");
+    test.expect(is_err(escape_step(Escape::Unicode(65, 2, false), 0x110000)), "missing brace");
+    test.equal(suffix_end(b"u8", 0), 2);
+    test.equal(hex_value(70), 15);
+    let Magnitude::Overflow = parse_magnitude("260", 25) else {
+        return err("overflow lost on last digit");
+    };
+    let nested = encoding.bytes("f\"{{{ f\"{ \"x\" }\" }\"");
+    let inner = nested_strings(nested, 2);
+    test.equal(list_len(inner), 1);
+    test.equal((inner[0].start, inner[0].end), (7, 16));
+    trials(|n| {
+        let width = int_text(1 + n % 1024);
+        let precision = "." + int_text(n % 21);
+        for tail in ["", precision + "e", precision + "E", precision + "%"] {
+            test.equal(format_tail(encoding.bytes(width + tail), true)?, width + tail);
+        }
+        test.equal(format_tail(encoding.bytes(width + "%"), false)?, width + ".0%");
+        ok(())
+    })
+}
+
+fn test_compiler_escape_delimiters() -> result<unit> {
+    for (code, expected) in [(110, 10), (114, 13), (116, 9), (48, 0), (39, 39), (34, 34), (92, 92)] {
+        let Escape::Value(value) = escape_step(Escape::Start, code)? else { return err("literal escape"); };
+        test.equal(value, expected);
+    }
+    let expr = encoding.bytes("fn(\"\\\"}:\", {x}):04}");
+    let end = bytes.len(expr) - 1;
+    test.equal(interpolation_end(expr, 0), some((end, some(end - 3))));
+    test.equal(list_len(nested_strings(b"\"\\\"abc\n", 1)), 0);
+    let invalid = scan_tokens(b"\"unfinished");
+    test.equal((list_len(invalid), invalid[0].start, invalid[0].end), (1, 0, 0));
+    ok(())
+}

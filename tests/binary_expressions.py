@@ -53,7 +53,10 @@ fn main() -> int {
         subprocess.run([driver, "emit-module", source, "-o", output], check=True)
         body = output.read_text()
         assert 'String::from("beta")' not in body, body
-        assert 'String::from("alphabet")' in body and 'String::from("yes")' in body, body
+        # A slice can borrow the source literal. The conditional still
+        # produces an owned value for both alternatives.
+        assert 'RvRead::rv_text_slice("alphabet",' in body and 'String::from("alphabet")' not in body, body
+        assert 'String::from("yes")' in body and 'String::from("no")' in body, body
         app = Path(tmp) / "compare"
         subprocess.run([driver, "build", source, "-o", app], check=True)
         subprocess.run([app], check=True)

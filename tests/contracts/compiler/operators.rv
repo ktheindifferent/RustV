@@ -76,3 +76,64 @@ fn test_compiler_operator_order() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_option_rendering() -> result<unit> {
+    let missing = "Option::None";
+    let eq = Opcode::Equal;
+    let ne = Opcode::Unequal;
+    for (op, result) in [(eq, "true"), (ne, "false")] {
+        test.equal(binary_pair(missing, op, missing), result);
+        test.equal(binary_expression([missing, missing], [BinaryStep(op, 0, 1, 0)]), result);
+    }
+    trials(|n| {
+        let item = "p_v" + int_text(n);
+        let op = if n % 2 == 0 {
+            eq
+        } else {
+            ne
+        };
+        let call = if n % 2 == 0 {
+            "is_none"
+        } else {
+            "is_some"
+        };
+        let expected = "::core::option::Option::" + call + "(&(" + item + "))";
+        test.equal(binary_pair(missing, op, item), expected);
+        test.equal(binary_expression([item, missing], [BinaryStep(op, 0, 1, 0)]), expected);
+        test.equal(binary_expression([missing, item], [BinaryStep(op, 0, 1, 0)]), expected);
+        let update = n % 3 == 1;
+        let scalar = n % 2 == 0;
+        let planned = plan_operation(Opcode::Add, update, false, scalar);
+        test.equal(planned.snapshot, update && !scalar);
+        test.equal(planned.rule == OperandRule::Append, update);
+        let op2 = [Opcode::Add, Opcode::Divide, Opcode::Equal, Opcode::BitAnd][n % 4];
+        let level = [8, 9, 3, 6][n % 4];
+        test.equal(binary_operator(op2), level);
+        let lhs = binary_open("", op2) + item;
+        let pair = binary_close(binary_middle(lhs, op2) + "x", op2);
+        test.equal(pair, binary_pair(item, op2, "x"));
+        test.equal(fold_operation(Opcode::Store, 64, n, 64, 0), none::<int>());
+        ok(())
+    })
+}
+
+fn test_compiler_constant_ranges() -> result<unit> {
+    for bad in [0, 65, MAX_INT] {
+        test.equal(fold_operation(Opcode::ShiftRight, bad, 1, 64, 0), none::<int>());
+        test.equal(fold_operation(Opcode::ShiftLeft, bad, 1, 64, 1), none::<int>());
+        test.equal(fold_operation(Opcode::Add, bad, 0, bad, 0), none::<int>());
+    }
+    trials(|n| {
+        let width = [1, 8, 16, 32][n % 4];
+        let first_bad = 1 << width;
+        let limit = first_bad - 1;
+        let extra = n | first_bad;
+        for op in [Opcode::Equal, Opcode::Add, Opcode::Less, Opcode::BitOr] {
+            test.equal(fold_operation(op, width, extra, width, limit), none::<int>());
+            test.equal(fold_operation(op, width, limit, width, extra), none::<int>());
+        }
+        test.equal(fold_operation(Opcode::ShiftLeft, width, extra, 64, n), none::<int>());
+        test.equal(fold_operation(Opcode::Equal, width, limit, width, limit), some(1));
+        ok(())
+    })
+}

@@ -116,3 +116,174 @@ fn test_compiler_records() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_literal_and_pattern_heads() -> result<unit> {
+    for (words, expected) in [(["none", "("], "unexpected end of file"),
+        (["none", "(", "x", ")"], "expected ), got x")] {
+        let parsed = parse_primary(words, 0, false, false, false);
+        let Primary::Failure(message) = parsed.form else {
+            return err("malformed none()");
+        };
+        test.equal((message, parsed.next), (expected, if list_len(words) == 2 {
+            2
+        } else {
+            3
+        }));
+    }
+    for token in [",", ";", ")", "]", "}"] {
+        let Primary::Failure(message) = parse_primary([token], 0, false, false, false).form
+        else {
+            return err("delimiter parsed as expression");
+        };
+        test.expect(text_contains(message, "expected an expression"), "delimiter message");
+    }
+    for kind in ["option", "result"] {
+        let Primary::TryBlock(target) = parse_primary(["try", kind], 0, false, false, false).form
+        else {
+            return err("try type");
+        };
+        test.equal(target, kind);
+    }
+    test.equal(parse_primary(["await_rust", "("], 0, false, false, false).next, 2);
+    for words in [["map", "["], ["set", "<", "int", ">", "(", ")"], ["array", "["]] {
+        let Primary::Collection(kind) = parse_primary(words, 0, false, false, false).form
+        else {
+            return err("collection head");
+        };
+        test.equal(kind, words[0]);
+    }
+    for word in ["true", "false"] {
+        let PatternHead::Boolean(value) = parse_pattern_head([word], 0, 0, false, false, false).form
+        else {
+            return err("bool pattern");
+        };
+        test.equal(value, word == "true");
+    }
+    for words in [["]"], ["unknown"], ["some", ";"], ["none", "(", "value"], ["none", "("], ["err"]] {
+        let parsed = parse_pattern_head(words, 0, 0, false, false, false);
+        let PatternHead::Failure(message) = parsed.form else {
+            return err("invalid pattern");
+        };
+        test.expect(message != "" && parsed.next <= list_len(words), "pattern error extent");
+    }
+    trials(|n| {
+        let literal = "\"" + int_text(n) + "\"";
+        test.equal(byte_expression(literal, false, true), some("rustv_modules::native::literal(" + literal + ".as_bytes())"));
+        let Primary::Code(value) = parse_primary([literal], 0, false, false, false).form
+        else {
+            return err("string");
+        };
+        test.equal(value, literal_code([literal], 0, literal, "", false));
+        test.equal(parse_primary(["b", literal], 0, false, false, false).next, 2);
+        test.expect(!collection_at(["<", int_text(n), ">", "(", ")"], 0, true), "integer as type argument");
+        test.equal(wrap_primary("(", ")", true, n).next, n);
+        test.equal(required_token(int_text(n), "("), "expected (, got " + int_text(n));
+        let id = "F" + int_text(n);
+        test.equal(record_layout(["struct", id, "(", "int", id, ")", ";"]), some([4]));
+        let alias = "(\"old\",\"" + id + "\")";
+        let schema = render_csv_schema(id, "", "", [CsvField(id, "u64", "")], ["u64"], [alias], true);
+        test.expect(text_contains(schema, "ALIASES:") && text_contains(schema, "&[" + alias + "]"), "CSV alias");
+        ok(())
+    })
+}
+
+fn test_compiler_pattern_cursors() -> result<unit> {
+    let PatternHead::List = parse_pattern_head(["["], 0, 0, false, false, false).form else {
+        return err("list");
+    };
+    let PatternHead::Tuple = parse_pattern_head(["("], 0, 0, false, false, false).form else {
+        return err("tuple");
+    };
+    let PatternHead::Literal = parse_pattern_head(["\"\""], 0, 0, false, false, false).form else {
+        return err("literal");
+    };
+    let PatternHead::Integer = parse_pattern_head(["-"], 0, 0, false, false, false).form else {
+        return err("integer");
+    };
+    let PatternHead::Imported = parse_pattern_head(["Row"], 0, 0, false, true, false).form else {
+        return err("import");
+    };
+    let PatternHead::Local = parse_pattern_head(["value"], 0, 1, false, false, false).form else {
+        return err("binding");
+    };
+    let PatternPath::Record = parse_pattern_path(["{"], 0).form else {
+        return err("record");
+    };
+    let PatternPath::Tuple(name) = parse_pattern_path(["Pair", "("], 0).form else {
+        return err("tuple variant");
+    };
+    test.equal(name, "Pair");
+    trials(|n| {
+        let stale = if n == 0 {
+            1
+        } else {
+            n
+        };
+        test.expect(!assignment_at(["x"], stale), "assignment past EOF");
+        let head = parse_pattern_head(["x"], stale, 0, true, true, true);
+        let PatternHead::Failure(message) = head.form else {
+            return err("pattern past EOF");
+        };
+        test.equal((message, head.next), ("unexpected end of file", 1));
+        test.equal(parse_pattern_path(["x"], stale).next, 1);
+        test.equal(parse_pattern_field(["x"], stale).next, 1);
+        ok(())
+    })
+}
+
+fn test_compiler_expression_disambiguation() -> result<unit> {
+    test.expect(assignment_at(["n", "^", "=", "1"], 0) && assignment_at(["n", "<", "<=", "1"], 0),
+        "split assignment operator");
+    test.expect(collection_at(["<", "list", "<", "T", ">", ">", "["], 0, true), "nested collection");
+    let token = "\"a\"";
+    test.equal(literal_code(["+", token, "=="], 1, token, "==", false), "String::from(" + token + ")");
+    let Primary::Number = parse_primary(["42"], 0, false, false, false).form else {
+        return err("number");
+    };
+    let Primary::Loop = parse_primary(["loop", "{"], 0, false, false, false).form else {
+        return err("loop");
+    };
+    let Primary::Code(unit_code) = parse_primary(["(", ")"], 0, false, false, false).form
+    else {
+        return err("unit");
+    };
+    test.equal(unit_code, "()");
+    for (key, code) in [("owned", ").to_owned()"), ("rust_result", ").map_err(|error| error.to_string())")] {
+        let Primary::Wrap::{right, ..}
+        = parse_primary([key, "("], 0, false, false, false).form
+        else {
+            return err("wrapping");
+        };
+        test.equal(right, code);
+    }
+    for tokens in [["enum", "X", "(", ")", ";"], ["struct", "X", "{", "}", ";"],
+        ["struct", "X", "(", ">", "name", ")", ";"]] {
+        test.expect(is_none(record_layout(tokens)), "invalid record layout");
+    }
+    let record = render_record("R", "", false, false, "", "", [], [], []);
+    test.expect(text_contains(record, "pub async fn rv_R()"), "async constructor");
+    ok(())
+}
+
+fn test_compiler_keyword_positions() -> result<unit> {
+    let Statement::Loop = parse_statement(["loop", "{"], 0, false).form else { return err("loop"); };
+    let Statement::Exit(exit) = parse_statement(["continue", ";"], 0, true).form else { return err("exit"); };
+    test.equal(exit, "continue");
+    let Statement::Branch(is_if) = parse_statement(["if"], 0, false).form else { return err("branch"); };
+    test.expect(is_if, "lost if");
+    let Statement::Evaluate = parse_statement(["x"], 0, false).form else { return err("expression"); };
+    let Primary::Conditional = parse_primary(["if"], 0, false, false, false).form else { return err("if"); };
+    let Primary::List = parse_primary(["["], 0, false, false, false).form else { return err("list"); };
+    let Primary::Wrap::{left, ..} = parse_primary(["-", "x"], 0, false, false, false).form
+        else { return err("negative expression"); };
+    test.equal(left, "(-");
+    for (head, expected) in [("borrow", "&("), ("some", "Option::Some("), ("err", "Result::Err(")] {
+        let Primary::Wrap::{left: code, ..} = parse_primary([head, "("], 0, false, false, false).form
+            else { return err("prefix code"); };
+        test.equal(code, expected);
+    }
+    let PatternHead::Failure(message) = parse_pattern_head(["_"], 0, 97, false, false, false).form
+        else { return err("pattern too deep"); };
+    test.equal(message, "pattern nesting exceeds 96 levels");
+    ok(())
+}

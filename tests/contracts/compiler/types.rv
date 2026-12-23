@@ -178,3 +178,138 @@ fn test_compiler_nested_type_grammar() -> result<unit> {
         ok(())
     })
 }
+
+// Full dynamic program for optimal string alignment, independent of the
+// compiler's two-edit search. A transposition consumes both characters.
+fn reference_alignment(list<int> a, list<int> b) -> int {
+    let width = list_len(b) + 1;
+    let mut costs = [for i in 0..width {
+        i
+    }];
+    for i in 1..list_len(a) + 1 {
+        push(costs, i);
+        for j in 1..width {
+            let above = (i - 1) * width + j;
+            let left = i * width + j - 1;
+            let mut cost = costs[above - 1] + if a[i - 1] == b[j - 1] {
+                0
+            } else {
+                1
+            };
+            if costs[left] + 1 < cost {
+                cost = costs[left] + 1;
+            }
+            if costs[above] + 1 < cost {
+                cost = costs[above] + 1;
+            }
+            if i > 1 && j > 1 && a[i - 2] == b[j - 1] && a[i - 1] == b[j - 2] {
+                let swap = costs[(i - 2) * width + j - 2] + 1;
+                if swap < cost {
+                    cost = swap;
+                }
+            }
+            push(costs, cost);
+        }
+    }
+    costs[list_len(costs) - 1]
+}
+
+fn test_compiler_spelling_and_type_names() -> result<unit> {
+    let aliases = map<text, text>();
+    // Replacement plus adjacent swap and replacement plus insertion.
+    test.equal(spelling_distance(3, 3, 2, |i, j| [0, 1, 2][i] == [3, 2, 1][j]), 2);
+    test.equal(spelling_distance(2, 3, 2, |i, j| [0, 1][i] == [2, 3, 1][j]), 2);
+    trials(|n| {
+        let a = [for i in 0..draw(n, 0) % 9 {
+            draw(n, 2 + i) % 4
+        }];
+        let b = [for j in 0..draw(n, 1) % 9 {
+            draw(n, 11 + j) % 4
+        }];
+        let distance = reference_alignment(a, b);
+        for limit in [1, 2] {
+            let actual = spelling_distance(list_len(a), list_len(b), limit, |i, j| a[i] == b[j]);
+            test.equal(actual, if distance > limit {
+                limit + 1
+            } else {
+                distance
+            });
+        }
+        let name = "Unknown" + int_text(n);
+        test.equal(builtin_type(name), "");
+        test.equal(type_token([name], n), if n == 0 {
+            name
+        } else {
+            ""
+        });
+        test.equal(tuple_type([name]), "(" + name + ",)");
+        test.equal(expected_type_token([name], 0, ">").error, "expected >, got " + name);
+        let item = named_type("Row", ["<", name, ">"], 0, [], [], aliases, false, false, 0);
+        test.equal((item.code, item.next), ("Row<rv_" + name + ">", 3));
+        let params = parse_type_parameters([name, ",", "T", ">"], 0, "Row", false, false, []);
+        test.equal(params.names, ["rv_" + name, "rv_T"]);
+        let expr = ["call", "(", "1", ",", name, ")", ",", "int"];
+        test.equal(default_end(expr, 0, list_len(expr)), 6);
+        ok(())
+    })
+}
+
+fn test_compiler_const_length_tokens() -> result<unit> {
+    let aliases = map<text, text>();
+    for marker in ["@text", "@}", "@", "@N"] {
+        let input = ["array", "<", "int", ",", marker, ">"];
+        let parsed = parse_type(input, 0, [], [], aliases, false, false, 0);
+        test.equal((parsed.error, parsed.next), ("an array length must be a constant int", 5));
+    }
+    trials(|n| {
+        let dim = "N" + int_text(n);
+        let input = ["array", "<", "int", ",", "@#" + dim, ">"];
+        let parsed = parse_type(input, 0, [], [], aliases, false, false, 0);
+        test.equal((parsed.code, parsed.next), ("RvArray<u64,rv_" + dim + ">", 6));
+        ok(())
+    })
+}
+
+fn test_compiler_malformed_generics_and_callbacks() -> result<unit> {
+    let aliases = map<text, text>();
+    for (name, code) in [("Self", "Self"), ("path", "std::path::PathBuf"), ("Mount", "RvMount"),
+        ("Space", "RvSpace"), ("image", "Image"), ("model", "glb::Handle"),
+        ("bytes", "std::sync::Arc<[u8]>")] {
+        test.equal(builtin_type(name), code);
+    }
+    for invalid in [["<", ")"], ["<", "int"], ["<", "int", "!"]] {
+        let result = named_type("Row", invalid, 0, [], [], aliases, false, false, 0);
+        test.expect(result.error != "" && result.next <= list_len(invalid), "invalid generic argument");
+    }
+    let nested = parse_type([], 0, [], [], aliases, false, false, 97);
+    test.equal((nested.next, nested.error), (0, "type nesting exceeds 96 levels"));
+    for words in [["array", "<", "int", ","], ["task", ".", "Slot", "<", "bool"]] {
+        let short = parse_type(words, 0, ["task"], [], aliases, false, false, 0);
+        test.equal((short.next, short.error), (list_len(words), "unexpected end of file"));
+    }
+    let valid = parse_type_parameters(["T", ":", "eq", ">"], 0, "Row", false, false, []);
+    test.equal((valid.names, valid.error), (["rv_T"], ""));
+    let bad = parse_type_parameters(["T", ":", "missing", ">"], 0, "Row", false, false, []);
+    test.expect(bad.error != "" && bad.next <= 4, "unknown bound");
+    let malformed = parse_signature(["fn", "(", "}", ")"], 0, [], [], aliases, false, false);
+    test.expect(malformed.output.error != "" && malformed.output.next == 3, "callback input");
+    let words = ["fn", "(", "int", ")", "-", ">", "bool", "ok", ")"];
+    let callback = parse_signature(words, 0, [], [], aliases, false, false);
+    test.equal(callback.params[0].code, "impl std::ops::AsyncFn(u64) -> bool");
+    test.equal(signature_layout([";", "int", "leak", ")"], 0, 4).count, 0);
+    ok(())
+}
+
+fn test_compiler_module_type_edges() -> result<unit> {
+    let aliases = map<text, text>();
+    let bound = parse_bounds(["show", "+", "Row"], 0, "T", false, ["Row"]);
+    test.expect(bound.error == "" && text_contains(bound.code, "rv_Row"), "combined user bound");
+    let deep = parse_type(["int"], 0, [], [], aliases, false, false, 97);
+    test.equal((deep.next, deep.error), (1, "type nesting exceeds 96 levels"));
+    let mapping = parse_type(["map", "<", "int", ",", "text", ">"], 0, [], [], aliases, false, false, 0);
+    test.equal(mapping.code, "RvMap<u64,String>");
+    test.equal(default_end(["x", "<", "y", ",", "other"], 0, 5), 3);
+    let missing = parse_signature([")", "-"], 0, [], [], aliases, false, false);
+    test.equal((missing.output.next, missing.output.error), (2, "unexpected end of file"));
+    ok(())
+}

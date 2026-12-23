@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+trait ContractLookup {
+    type Item;
+    fn lookup(self, int i) -> option<Self::Item>;
+    fn repeated(self, int i) -> (option<Self::Item>, option<Self::Item>) {
+        (self.lookup(i), self.lookup(i))
+    }
+}
+
+struct FixedWindow<T, const N>(array<T, N> items);
+impl<T, const N> ContractLookup for FixedWindow<T, N> {
+    type Item = T;
+    fn lookup(self, int i) -> option<T> { array_get(self.items, i) }
+}
+
+struct DynamicWindow<T>(list<T> items);
+impl<T> ContractLookup for DynamicWindow<T> {
+    type Item = T;
+    fn lookup(self, int i) -> option<T> { list_get(self.items, i) }
+}
+
+fn checked_lookup<S>(S source, int index) -> option<S::Item> where S: ContractLookup {
+    let (first, _) = source.repeated(index);
+    first
+}
+
+fn visit_window<T, const N>(array<T, N> items, mut fn(T) -> unit visit) {
+    for i in 0..N { visit(items[i]); }
+}
+
+fn test_language_generic_views() -> result<unit> {
+    let empty = FixedWindow::<int, 0>(array<int>[]);
+    trials(|n| {
+        let name = sample_text(n);
+        let items = array[name, "", name + "\0雪", int_text(n)];
+        let fixed = FixedWindow(items);
+        let mut data = [name, "", name + "\0雪", int_text(n)];
+        let dynamic = DynamicWindow(data);
+        let mut collected = list<text>();
+        visit_window(items, |value| { push(collected, value); });
+        visit_window(empty.items, |unused| { push(collected, "overflow"); });
+        test.equal(collected, data);
+        list_truncate(data, 0);
+        test.equal(list_len(data), 0);
+        for key in [n % 4, 4, n, MAX_INT] {
+            let expected = if key < 4 { some(collected[key]) } else { none() };
+            test.equal(checked_lookup(empty, key), none::<int>());
+            test.equal(checked_lookup(dynamic, key), expected);
+            test.equal(checked_lookup(fixed, key), expected);
+            test.equal(fixed.repeated(key), (expected, expected));
+        }
+        ok(())
+    })
+}
+
+fn reduce_prefix(list<int> values, mut fn(int) -> result<int, int> step) -> result<list<int>, int> {
+    let mut out = list<int>();
+    for value in values { push(out, step(value)?); }
+    ok(out)
+}
+
+fn test_language_mutable_callback_boundaries() -> result<unit> {
+    trials(|n| {
+        let count = n % 13;
+        let limit = draw(n, 22) % 15;
+        let values = [for i in 0..count { draw(n, i) }];
+        let mut calls = 0;
+        let mut visited = list<int>();
+        let answer = reduce_prefix(values, |item| {
+            push(visited, item);
+            let index = calls;
+            calls += 1;
+            if index >= limit { return err(index); }
+            ok(item ^ n)
+        });
+        if limit < count {
+            test.equal(answer, err(limit));
+            test.equal(calls, limit + 1);
+        } else {
+            test.equal(answer, ok([for item in values { item ^ n }]));
+            test.equal(calls, count);
+        }
+        test.equal(visited, values[..calls]);
+        let mut captured = n;
+        let apply: fn(int) -> int = |x| x ^ captured;
+        captured ^= 1;
+        test.equal(apply(captured), 1);
+        ok(())
+    })
+}
