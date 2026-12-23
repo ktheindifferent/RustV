@@ -32,6 +32,14 @@ METHOD = re.compile(
     r"^(?:async )?fn rv_(\w+)\b[^{;\n]*\{", re.M)
 MARK = "RustV measured "
 
+# The standalone codec crates have no rustv_std dependency. Emit their
+# normal sources in the SDK and measure the same files in the slice tests.
+CODEC_MODULES = {
+    "zstandard.rs": ("zstd_tables", "zstd_write", "zstd_bits", "zstd_literals",
+                     "zstd_read", "zstd_checksum", "zstd_frame", "zstd_pages"),
+    "snappy.rs": ("snappy",),
+}
+
 
 def trial_environment(args):
     """Use the same explicit input window for native and slice tests."""
@@ -106,10 +114,19 @@ def emit_modules(root, targets, sites=None):
     shutil.copy2(BUILD / "rustv0", build / "rustv0")
     env = os.environ.copy()
     env.pop("RUSTV_CONTRACT_SDK", None)
+
+    def emit(outputs):
+        if outputs:
+            subprocess.run(["make", "--no-print-directory", "-o", "build/rustv0",
+                            *(target.relative_to(root) for target in outputs)], cwd=root, env=env, check=True)
+
     if sites is not None:
+        # Even a codec with no requested sites embeds native helpers
+        # such as cpio that also appear in measured SDK modules.
+        emit([target for target in targets if target.name in CODEC_MODULES])
+        targets = [target for target in targets if target.name not in CODEC_MODULES]
         env["RUSTV_CONTRACT_SDK"] = " ".join(sorted(sites.files))
-    subprocess.run(["make", "--no-print-directory", "-o", "build/rustv0",
-                    *(target.relative_to(root) for target in targets)], cwd=root, env=env, check=True)
+    emit(targets)
 
 
 def instrument(generated, names):
@@ -247,13 +264,14 @@ class Measurement:
         inputs_text = [path for path, mod in public_sources.items() if mod == "text"]
         inputs_text.extend(["core/byte_search.rv", "core/decimal.rv", "core/decimal_shortest.rv"])
         if self.detailed:
-            files = {path for output, sources in modules for path in sources}
+            files = {path for output, sources in modules if output.name not in CODEC_MODULES
+                     for path in sources}
             files.update(inputs_text)
             files.update(path.relative_to(self.root).as_posix() for path in docs_api.lantern_sources(self.root))
             self.sites = contract_sites.SdkCoverage(files)
         emit_modules(self.root, [output for output, sources in modules if sources] + [lantern], self.sites)
         for output, sources in modules:
-            names = symbols(sources)
+            names = {} if output.name in CODEC_MODULES else symbols(sources)
             dest = self.sdk / output.name
             if names:
                 code = instrument(output.read_text(encoding="utf-8"), names)
@@ -267,8 +285,8 @@ class Measurement:
                     self.sites.register(code)
                 dest.write_text(code, encoding="utf-8")
             else:
-                # Optional ports and the pinned SDL adapter have no SDK
-                # probes. The kernel suites compile their own slice sources.
+                # Optional ports and slice modules have no SDK probes.
+                # Only outputs without sources use the existing build.
                 shutil.copyfile(output if sources else BUILD / output.name, dest)
         if missing := self.public - entries:
             raise ValueError("No native probe for " + ", ".join(sorted(missing)))

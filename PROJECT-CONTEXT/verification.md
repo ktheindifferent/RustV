@@ -515,6 +515,16 @@ Lantern from the snapshot before inserting probes. Only uninstrumented
 ports and the SDL adapter reuse normal build outputs. The kernel tests
 compile their slice sources separately.
 
+Run `python3 tools/contracts.py kernel.snappy kernel.zstandard --stage 2 --cases 1024 --seed 917338 --sdk-coverage`.
+The standalone Parquet codec crates cannot call `rustv_std` probes.
+`tools/contract_coverage.py` emits their normal SDK files from the
+snapshot. `tools/contract_kernels.py` measures these sources in the
+slice build. Keep `CODEC_MODULES` in Makefile order. The discovery
+test compares both file lists and checks that each export has a direct
+test call. Use distinct private names in this combined build, which
+also links `core/random_draw.rv`. For independent decoder checks see
+`tests/contracts/kernel/zstandard.rv` and `tests/zstandard.py`.
+
 Use `python3 tools/contracts.py compiler.cursors stdlib.ui_view --stage 2 --sdk-coverage --cases 128`
 and `make check-contracts CONTRACT_FLAGS="--require-all --sdk-coverage"`.
 `tools/contract_coverage.py` and `tools/contract_kernels.py` set

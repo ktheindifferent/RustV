@@ -17,8 +17,9 @@ DECLARATION = re.compile(r"^(export )?fn (\w+)\b", re.M)
 
 
 def sources(root):
-    # Same order as SDL_KERNELS, followed by the audio and lighting modules.
-    extra = ("mesh", "ink", "stamp", "sound", "notes", "light_pass")
+    # Keep the build order within SDL_KERNELS and each codec.
+    codecs = (name for group in contract_coverage.CODEC_MODULES.values() for name in group)
+    extra = ("mesh", "ink", "stamp", "sound", "notes", "light_pass", *codecs)
     return [*sorted((root / "stdlib/sdl/src").glob("*.rv")),
             *(root / "core" / f"{name}.rv" for name in extra)]
 

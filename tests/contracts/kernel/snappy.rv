@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Raw Snappy blocks carry a varint size and a sequence of literals
+// and back references. All byte budgets here are independent of it.
+use native;
+
+export fn test_kernel_snappy_sizes(int n, native.View data, native.Buffer arena,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = match n%12 {
+        0 { 0 } 1 { 127 } 2 { 128 } 3 { 16383 } 4 { 16384 }
+        5 { 2097151 } 6 { 2097152 } 7 { 268435455 } 8 { 268435456 }
+        9 { 0xffffffff } _ { n&0xffffffff }
+    };
+    if snappy_space() != 65536 || snappy_bound(size) != size+10 ||
+       snappy_bound(0x100000000) != 0 || snappy_bound(~0) != 0 {
+        return violation(report,b"Snappy allocation limits");
+    }
+    let mut num = size;
+    let mut prefix = 0;
+    loop {
+        let low = num%128;
+        num /= 128;
+        native.put_u8(work,prefix,if num == 0 { low } else { 128+low });
+        prefix += 1;
+        if num == 0 { break; }
+    }
+    let bytes = native.view(work);
+    let info = snappy_size(native.slice(bytes,0,prefix));
+    if !info.valid || info.size != size || info.prefix != prefix {
+        return violation(report,b"Snappy varint value or extent");
+    }
+    for length in 0..prefix {
+        if snappy_size(native.slice(bytes,0,length)).valid {
+            return violation(report,b"accepted partial varint");
+        }
+    }
+    native.fill_u8(work,0,4,128);
+    native.put_u8(work,4,16+_draw(n,1)%240);
+    let over = native.slice(bytes,0,5);
+    if snappy_size(over).valid || snappy_unpack(over,arena) != 0 ||
+       snappy_unpack(hex"ffffffff0f",arena) != 0 || !guard(native.region(arena,0,16),0) {
+        return violation(report,b"invalid or oversized length");
+    }
+    0
+}
+
+// Hand-build all three copy tag widths. A valid copy may extend farther
+// than the history it reads, including a one-byte run.
+export fn test_kernel_snappy_copies(int n, native.View data, native.Buffer arena,
+    native.Buffer work, native.Buffer report) -> int {
+    let base = 1+n%45;
+    let kind = 1+_draw(n,0)%3;
+    let distance = 1+_draw(n,1)%base;
+    let count = if kind == 1 { 4+_draw(n,2)%8 } else { 1+_draw(n,2)%64 };
+    let tag = if kind == 1 { (count-4)*4+1 } else { (count-1)*4+kind };
+    let width = if kind == 3 { 4 } else { kind };
+    let size = base+count;
+    let out = native.region(arena,0,size);
+    native.put_u8(work,0,size);
+    native.put_u8(work,1,(base-1)*4);
+    for i in 0..base { native.put_u8(work,2+i,17+i); }
+    native.put_u8(work,2+base,tag);
+    native.put_u32(work,3+base,distance);
+    let length = 3+base+width;
+    let block = native.slice(native.view(work),0,length);
+    if snappy_unpack(block,out) != size+1 || !guard(native.region(arena,size,16),0) {
+        return violation(report,b"Snappy copy count");
+    }
+    for i in 0..size {
+        let index = if i < base { i } else { base-distance+(i-base)%distance };
+        if native.u8(native.view(out),i) != 17+index {
+            return violation(report,b"Snappy overlapping copy");
+        }
+    }
+    if snappy_unpack(native.slice(block,0,length-1),out) != 0 {
+        return violation(report,b"accepted a partial copy tag");
+    }
+    native.put_u8(work,0,size-1);
+    if snappy_unpack(block,out) != 0 { return violation(report,b"copy past declared size"); }
+    native.put_u8(work,0,size);
+    native.put_u32(work,3+base,0);
+    if snappy_unpack(block,out) != 0 { return violation(report,b"zero copy offset"); }
+    native.put_u32(work,3+base,base+1);
+    if snappy_unpack(block,out) != 0 || !guard(native.region(arena,size,16),0) {
+        return violation(report,b"copy before the first byte");
+    }
+    0
+}
+
+export fn test_kernel_snappy_roundtrip(int n, native.View data, native.Buffer arena,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = match n%10 {
+        0 { 0 } 1 { 4 } 2 { 60 } 3 { 61 } 4 { 256 } 5 { 257 }
+        6 { 4096 } 7 { 64+_draw(n,8)%401 } _ { native.length(data) }
+    };
+    let available = native.length(data);
+    let prefix = if size < available { size } else { available };
+    native.copy(work,0,data,0,prefix);
+    if size > prefix { native.fill_u8(work,prefix,size-prefix,n&255); }
+    if n%10 == 7 {
+        for i in 0..size { native.put_u8(work,i,i%7); }
+    }
+    let plain = native.slice(native.view(work),0,size);
+    let table = native.region(arena,0,65536);
+    let packet = native.region(arena,65552,size+10);
+    let out = native.region(arena,71700,size);
+    if snappy_pack(plain,native.region(packet,0,size+9),table) != 0 ||
+       snappy_pack(plain,packet,native.region(table,0,65535)) != 0 ||
+       !guard(packet,0) { return violation(report,b"writer accepted short buffer"); }
+    let length = snappy_pack(plain,packet,table);
+    if length == 0 || length > size+10 || (n%10 == 7 && length >= size) ||
+       !guard(native.region(arena,65536,16),0) ||
+       !guard(native.region(arena,65552+size+10,16),0) {
+        return violation(report,b"Snappy writer extent");
+    }
+    let block = native.slice(native.view(packet),0,length);
+    let info = snappy_size(block);
+    if !info.valid || info.size != size || info.prefix > length ||
+       (size > 0 && snappy_unpack(block,native.region(out,0,size-1)) != 0) ||
+       !guard(out,0) || snappy_unpack(block,out) != size+1 ||
+       !native.equal(plain,native.view(out)) {
+        return violation(report,b"Snappy reconstruction");
+    }
+    let short = native.slice(block,0,_draw(n,7)%length);
+    if snappy_unpack(short,out) != 0 ||
+       snappy_unpack(native.slice(native.view(packet),0,length+1),out) != 0 {
+        return violation(report,b"incomplete or extra Snappy data");
+    }
+    let pos = _draw(n,5)%length;
+    native.put_u8(packet,pos,native.u8(block,pos)^(1<<(_draw(n,6)%8)));
+    let changed = snappy_size(block);
+    let actual = snappy_unpack(block,out);
+    if (actual != 0 && (!changed.valid || changed.size > size || actual != changed.size+1)) ||
+       !guard(native.region(arena,71700+size,16),0) {
+        return violation(report,b"mutated Snappy extent");
+    }
+    0
+}
+
+// Literal lengths store the byte count minus one. Exercise both sides
+// of the 16-bit and 24-bit boundaries with independent size prefixes.
+export fn test_kernel_snappy_long_literals(int n, native.View data, native.Buffer arena,
+    native.Buffer work, native.Buffer report) -> int {
+    let large = n < 2;
+    let size = if large { 16777216+n } else { 65535+n%4 };
+    let extent = size+32;
+    let source = native.region(arena,0,size);
+    let packet = native.region(arena,extent,size+9);
+    let out = native.region(arena,2*extent,size);
+    native.fill_u8(source,0,size,n&255);
+    native.copy(source,size-native.length(data),data,0,native.length(data));
+    let prefix = if large { 4 } else { 3 };
+    native.put_u8(packet,0,(size&127)|128);
+    native.put_u8(packet,1,((size>>7)&127)|128);
+    native.put_u8(packet,2,if large { 128 } else { size>>14 });
+    if large { native.put_u8(packet,3,8); }
+    let width = if size <= 65536 { 2 } else if size <= 16777216 { 3 } else { 4 };
+    let input = native.view(source);
+    let used = _literal(packet,prefix,input,0,size);
+    let encoded = native.slice(native.view(packet),0,used);
+    if used != prefix+1+width+size || native.u8(encoded,prefix) != (59+width)*4 ||
+       snappy_unpack(encoded,out) != size+1 || !native.equal(input,native.view(out)) ||
+       !guard(native.region(arena,size,16),0) ||
+       !guard(native.region(arena,extent+used,16),0) ||
+       !guard(native.region(arena,2*extent+size,16),0) {
+        return violation(report,b"Snappy long literal width");
+    }
+    for i in 0..width {
+        if native.u8(encoded,prefix+1+i) != (((size-1)>>(8*i))&255) {
+            return violation(report,b"Snappy literal size byte");
+        }
+    }
+    // Four length bytes can describe a short literal. Then supply an
+    // extent beyond the input and truncate the length itself.
+    native.put_u8(work,0,1);
+    native.put_u8(work,1,252);
+    native.put_u32(work,2,0);
+    native.put_u8(work,6,n&255);
+    let small = native.slice(native.view(work),0,7);
+    if snappy_unpack(small,out) != 2 || native.u8(native.view(out),0) != (n&255) {
+        return violation(report,b"Snappy four-byte literal tag");
+    }
+    native.put_u32(work,2,0xffffffff);
+    if snappy_unpack(small,out) != 0 ||
+       snappy_unpack(native.slice(small,0,2+n%4),out) != 0 {
+        return violation(report,b"invalid long literal or truncated length");
+    }
+    0
+}

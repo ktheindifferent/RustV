@@ -32,6 +32,13 @@ assert "test_lantern_neighbors" in routes["cases"]
 fields, = contracts.select(report["suites"], ["kernel.fields"])
 assert "kernel.native.put_bits" in fields["calls"]
 assert "test_kernel_bit_fields" in fields["cases"]
+outputs = {output.name: sources for output, sources in contract_coverage.inputs()}
+for target, group in contract_coverage.CODEC_MODULES.items():
+    assert outputs[target] == [f"core/{stem}.rv" for stem in group]
+    suite, = contracts.select(report["suites"], ["kernel." + Path(target).stem])
+    public = {"kernel." + name for stem in group for exported, name in
+              contract_kernels.DECLARATION.findall((ROOT / f"core/{stem}.rv").read_text()) if exported}
+    assert public and public <= set(suite["calls"]), public - set(suite["calls"])
 assert len(contracts.select(report["suites"], ["stdlib.bytes"])[0]["calls"]) == 35
 limits, = contracts.select(report["suites"], ["stdlib.json_limits"])
 assert {"json.parse", "json.pointer", "json.replace_at", "json.remove_at"} <= set(limits["calls"])
@@ -677,7 +684,12 @@ fn test_fixed() -> bool { "trials(" != "" }
     code = path.read_text(encoding="utf-8")
     path.write_text(code.replace("    length(value)\n}", "    424242\n}", 1), encoding="utf-8")
     output = first / "build/bytes.rs"
-    contract_coverage.emit_modules(first, [output])
+    codecs = [first / "build" / name for name in contract_coverage.CODEC_MODULES]
+    sites = contract_sites.SdkCoverage({"core/bytes.rv", "core/cpio.rv"})
+    contract_coverage.emit_modules(first, [output, *codecs], sites)
+    assert "contract_probes::site" in output.read_text(encoding="utf-8")
+    for codec in codecs:
+        assert "contract_probes::" not in codec.read_text(encoding="utf-8")
     body = output.read_text(encoding="utf-8").split("pub fn rv_len(", 1)[1].split("\n}", 1)[0]
     assert "424242" in body
     assert "424242" not in (frozen / "core/bytes.rv").read_text(encoding="utf-8")

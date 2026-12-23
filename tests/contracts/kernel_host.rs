@@ -83,15 +83,23 @@ fn main() {
         .expect("unknown kernel test");
     let seed: u64 = env::var("RUSTV_SEED").unwrap().parse().unwrap();
     let count: u64 = env::var("RUSTV_CASES").unwrap().parse().unwrap();
-    // Keep larger workspaces independent of trial inputs.
+    // Fixed workspace limits. Only two edge cases need large literals.
     let capacity = match name.as_str() {
         "test_kernel_editor_capacity" => 4120 + 16, // largest editor and untouched tail
         "test_kernel_delivery_capacity" => 40 + 80 * 64 + 16, // full work queue and untouched tail
         case if case.starts_with("test_kernel_pages_") => 1 << 20, // private EFI tables
+        case if case.starts_with("test_kernel_zstd_") => 9 * 131072, // codec buffers with gaps
+        "test_kernel_snappy_long_literals" => 3 * (65538 + 32),
+        case if case.starts_with("test_kernel_snappy_") => 131072, // table, output and input
         _ => 4096,
     };
     let run = |n| {
         eprintln!("RustV trial {n}");
+        let capacity = if name == "test_kernel_snappy_long_literals" && n < 2 {
+            3 * (16777217 + 32)
+        } else {
+            capacity
+        };
         if let Err(error) = trial(*case, n, capacity) {
             panic!("{error}");
         }

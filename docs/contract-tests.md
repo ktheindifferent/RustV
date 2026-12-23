@@ -566,6 +566,31 @@ Use `language.packed` for a hosted program and `kernel.records` for a
 native buffer. The native test checks that a bad final element cannot
 change even the first byte. Use `kernel.packed` for SDL pixel formats.
 
+## Check compression kernels
+
+```sh
+python3 tools/contracts.py kernel.snappy kernel.zstandard --stage 2 --cases 1024 --seed 917338 --sdk-coverage
+python3 tools/contracts.py kernel.snappy --replay 1
+```
+
+The [Snappy trials](../tests/contracts/kernel/snappy.rv) build literal
+and copy tags independently of the encoder. They check overlapping
+copies, partial lengths, invalid history offsets and the number of
+bytes written. Inputs `0` and `1` check the last three-byte literal
+length and the first four-byte one using about 48 MiB per trial.
+Other inputs check both sides of 64 KiB.
+
+The [Zstandard trials](../tests/contracts/kernel/zstandard.rv) decode
+a frame made by the `zstd` command and compare its content with an
+independent byte sequence. They also exercise the streaming and
+page interfaces around the 128 KiB block boundary. Modified data can
+still be a valid stream. In that case the tests check reported lengths,
+input consumption and guard bytes around the buffers.
+
+Use **Kernel coverage by function** in Test Lab to inspect these codecs.
+The SDK uses standalone codec libraries. The kernel suites compile
+the same RustV sources with measurement enabled.
+
 ## Check native and SDL kernels
 
 ```sh
@@ -635,7 +660,7 @@ length, bytes and position and verifies that a stale handle cannot
 control a new occupant of a full queue.
 
 Every kernel run measures entry into public native functions and exports
-from the SDL, rendering and audio sources. The JSON `kernel` object
+from the SDL, compression, rendering and audio sources. The JSON `kernel` object
 reports these entries separately from helpers and from the standard
 library inventory. An unselected suite can account for missing entries.
 

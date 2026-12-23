@@ -1,0 +1,351 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Use the streaming codec itself, with a fixed arena independent of
+// frame declarations. Disjoint regions leave untouched gaps around
+// the work space, decoded block, history and encoded frame.
+use native;
+
+fn _zs_guards(native.Buffer arena) -> bool {
+    for i in 0..16 {
+        let data = native.view(arena);
+        if native.u8(data, 681984+i) != 0xa5 || native.u8(data, 749984+i) != 0xa5 ||
+           native.u8(data, 881072+i) != 0xa5 || native.u8(data, 899984+i) != 0xa5 ||
+           native.u8(data, 1031072+i) != 0xa5 || native.u8(data, 1039984+i) != 0xa5 ||
+           native.u8(data, 1171084+i) != 0xa5 { return false; }
+    }
+    true
+}
+
+// Codes 1..8 come from the codec. 9 means truncated input. Larger
+// values are test failures, even when a mutation happens to decode.
+fn _zs_decode(native.View source, native.Buffer arena, native.View plain, bool compare) -> int {
+    let scratch = native.region(arena, 0, 141312);
+    let output = native.region(arena, 750000, 131072);
+    let history = native.region(arena, 900000, 131072);
+    let mut step = zstd_begin(scratch);
+    if step.error != 0 || step.need != 4 || step.boundary { return 10; }
+    let mut used = 0;
+    let mut produced = 0;
+    let mut keep = 0;
+    let len = native.length(source);
+    // A zero-length block still consumes a three-byte header.
+    for i in 0..(2*len+4) {
+        if step.error != 0 {
+            if step.error > 8 || step.need != 0 || step.skip != 0 || step.history != 0 ||
+               step.written != 0 || step.boundary { return 11; }
+            return step.error;
+        }
+        if step.need > 131072 || step.history > 131072 || step.written > 131072 ||
+           (step.boundary && step.need != 4) || (step.skip > 0 && !step.boundary) { return 12; }
+        if compare {
+            if step.written > native.length(plain)-produced ||
+               !native.equal(native.slice(plain,produced,step.written),
+                             native.slice(native.view(output),0,step.written)) { return 13; }
+            produced += step.written;
+        }
+        if step.skip > len-used { return 9; }
+        used += step.skip;
+        if step.boundary && used == len {
+            if compare && produced != native.length(plain) { return 14; }
+            return 0;
+        }
+        if step.need > len-used { return 9; }
+        let part = native.slice(source,used,step.need);
+        used += step.need;
+        // Supply only the history requested so far, just like the driver.
+        if step.history > keep { keep = step.history; }
+        step = zstd_next(part,scratch,native.region(history,0,keep),output,17);
+    }
+    15
+}
+
+export fn test_kernel_zstd_roundtrip(int n, native.View data, native.Buffer arena,
+    native.Buffer work, native.Buffer report) -> int {
+    if zstd_block_size() != 131072 || zstd_decode_space() != 141312 || zstd_encode_space() != 681984 {
+        return violation(report,b"unexpected codec capacity");
+    }
+    let scratch = native.region(arena,0,681984);
+    let packet = native.region(arena,1040000,131084);
+    let head = native.region(packet,0,6);
+    if zstd_header(head) != 6 || !native.equal(native.view(head),hex"28b52ffd0038") ||
+       !zstd_encode_init(scratch) { return violation(report,b"writer setup"); }
+    let size = native.length(data);
+    let mode = n%4;
+    let count = if mode == 0 { size } else { 64 + size };
+    if mode == 0 { native.copy(work,0,data,0,size); }
+    else if mode == 1 { native.fill_u8(work,0,count,n&255); }
+    else if mode == 3 {
+        for i in 0..count { native.put_u8(work,i,(i/13)%16); }
+    }
+    else {
+        let period = 2 + _draw(n,7)%11;
+        for i in 0..count { native.put_u8(work,i,i%period); }
+    }
+    let plain = native.slice(native.view(work),0,count);
+    let body = native.region(packet,6,count+6);
+    let length = zstd_encode_block(plain,body,scratch,if n%2 == 0 { 1 } else { 3 },true);
+    if length < 3 || length > count+3 || !guard(native.region(packet,6+count+6,16),0) {
+        return violation(report,b"encoded size or output bounds");
+    }
+    let tag = native.u8(native.view(body),0);
+    if tag&1 == 0 || (mode == 1 && (tag&6 != 2 || length != 4)) ||
+       (mode == 2 && tag&6 != 4) {
+        return violation(report,b"last block or compression kind");
+    }
+    let full = native.slice(native.view(packet),0,6+length);
+    if _zs_decode(full,arena,plain,true) != 0 || !_zs_guards(arena) {
+        return violation(report,b"frame round trip or guard");
+    }
+    if _zs_decode(native.slice(full,0,_draw(n,8)%(6+length)),arena,plain,true) != 9 {
+        return violation(report,b"incomplete frame accepted");
+    }
+    0
+}
+
+// The independent frame comes from zstd -3 --check --stream-size=400.
+// Generate the expected bytes from the recurrence, without using either
+// compression implementation. The frame has four Huffman streams.
+export fn test_kernel_zstd_reference(int n, native.View data, native.Buffer arena,
+    native.Buffer work, native.Buffer report) -> int {
+    let packet = native.region(arena,1040000,131084);
+    let mut state = 113;
+    for i in 0..400 {
+        state = (state*25173+13849)%65536;
+        native.put_u8(work,i,192+(state>>8)%17);
+    }
+    let plain = native.slice(native.view(work),0,400);
+    native.copy(packet,0,hex"28b52ffd6490004507000619390ee039999999999929371b00005023330034003400ef12c2cb4d5f",0,40);
+    native.copy(packet,40,hex"e42ac87eca70a3275d7c798c5c53a584a389cbef856dd53ba7fc64cb66cfe44eea24fb73693369b0",0,40);
+    native.copy(packet,80,hex"2345a8e128b607b2d68f4a0d4ce4b6bdd74fc7e9a8e2e9f69b877ef0849d1810da3dec140010bc72",0,40);
+    native.copy(packet,120,hex"efd49c172910bbc1935ac065e9a6708d03f86f6bf79c13a8007a569c4a4c2f6a5409d8095a259a2f",0,40);
+    native.copy(packet,160,hex"826eef0b6e18835763c7ee2b88bdf2cb1ef07f1de198b8aa23d6a6b003e1fa0a80312ea65b4a89dc",0,40);
+    native.copy(packet,200,hex"bc722af70be0024d5efd3188079eac70b475c6c98a0eee1bee595661688991afa74a36d877879153",0,40);
+    native.copy(packet,240,hex"05000374226e",0,6);
+    let frame = native.slice(native.view(packet),0,246);
+    if _zs_decode(frame,arena,plain,true) != 0 { return violation(report,b"reference data"); }
+    let bit = 1 << (_draw(n,0)%8);
+    let index = 242 + n%4;
+    let byte = native.u8(frame,index);
+    native.put_u8(packet,index,byte^bit);
+    if _zs_decode(frame,arena,plain,true) != 7 { return violation(report,b"checksum mismatch"); }
+    native.put_u8(packet,index,byte);
+
+    // Alter the compressed payload. An accepted stream still has the
+    // original decoded size and checksum. Check its actual bytes too.
+    let at = 10 + _draw(n,1)%232;
+    native.put_u8(packet,at,native.u8(frame,at)^bit);
+    let code = _zs_decode(frame,arena,plain,false);
+    if code > 9 || (code == 0 && _zs_decode(frame,arena,plain,true) != 0) {
+        return violation(report,b"mutated payload or output bounds");
+    }
+
+    // Split the same bytes across three uncompressed blocks, varying
+    // alignment and the amount of checksum state carried between calls.
+    native.copy(packet,0,hex"28b52ffd0438",0,6);
+    let first = n%401;
+    let second = _draw(n,2)%(401-first);
+    let mut used = 0;
+    let mut pos = 6;
+    for i in 0..3 {
+        let count = if i == 0 { first } else if i == 1 { second } else { 400-used };
+        let last = if i == 2 { 1 } else { 0 };
+        native.put_u32(packet,pos,(count<<3)|last);
+        native.copy(packet,pos+3,plain,used,count);
+        used += count;
+        pos += 3+count;
+    }
+    native.copy(packet,pos,hex"0374226e",0,4);
+    if _zs_decode(native.slice(native.view(packet),0,pos+4),arena,plain,true) != 0 ||
+       !_zs_guards(arena) { return violation(report,b"block split changed decoded bytes"); }
+    0
+}
+
+export fn test_kernel_zstd_limits(int n, native.View data, native.Buffer arena,
+    native.Buffer work, native.Buffer report) -> int {
+    let writer = native.region(arena,0,681984);
+    let reader = native.region(arena,0,141312);
+    let packet = native.region(arena,1040000,131084);
+    let output = native.region(arena,750000,131072);
+    let history = native.region(arena,900000,131072);
+    let small = native.region(writer,0,681983 - n%681984);
+    let short = native.region(reader,0,141311 - _draw(n,1)%141312);
+    let tiny = native.region(output,0,131071 - _draw(n,2)%131072);
+    let count = native.length(data);
+    if zstd_header(native.region(packet,0,n%6)) != 0 || zstd_encode_init(small) ||
+       zstd_encode_block(data,packet,small,1,false) != 0 ||
+       zstd_encode_block(data,native.region(packet,0,count+5),writer,3,false) != 0 ||
+       zstd_encode_block(native.slice(native.view(arena),750000,131073),packet,writer,1,true) != 0 ||
+       zstd_begin(short).error != 8 || !guard(native.region(packet,0,16),0) ||
+       !guard(native.region(reader,0,64),0) {
+        return violation(report,b"insufficient codec space or oversized input");
+    }
+    let magic = hex"28b52ffd";
+    if zstd_begin(reader).error != 0 || zstd_next(magic,short,history,output,17).error != 8 ||
+       zstd_next(magic,reader,history,tiny,17).error != 8 ||
+       zstd_next(magic,reader,history,output,32+n%32).error != 8 ||
+       zstd_next(b"abc",reader,history,output,17).error != 8 ||
+       zstd_next(b"abcde",reader,history,output,17).error != 8 ||
+       zstd_next(magic,reader,history,output,17).need != 1 {
+        return violation(report,b"block, input or window bounds");
+    }
+    // Rejected headers cover magic, reserved flag, dictionary, window,
+    // reserved block kind, declared size and checksum, respectively.
+    if _zs_decode(b"XXXX",arena,b"",true) != 1 ||
+       _zs_decode(hex"28b52ffd08",arena,b"",true) != 2 ||
+       _zs_decode(hex"28b52ffd210100",arena,b"",true) != 3 ||
+       _zs_decode(hex"28b52ffde0ffffffffffffffff",arena,b"",true) != 4 ||
+       _zs_decode(hex"28b52ffd0040",arena,b"",true) != 4 ||
+       _zs_decode(hex"28b52ffd2001070000",arena,b"",true) != 5 ||
+       _zs_decode(hex"28b52ffd2001010000",arena,b"",true) != 6 ||
+       _zs_decode(hex"28b52ffd240001000000000000",arena,b"",true) != 7 ||
+       _zs_decode(hex"28b52ffd240001000099e9d851",arena,b"",true) != 0 {
+        return violation(report,b"invalid frame classification");
+    }
+    // Never allocate in proportion to a four-byte skip request.
+    native.put_u32(packet,0,0x184d2a50+(n&15));
+    native.put_u32(packet,4,count);
+    native.copy(packet,8,data,0,count);
+    let full = native.slice(native.view(packet),0,8+count);
+    if _zs_decode(full,arena,b"",true) != 0 { return violation(report,b"skip extent"); }
+    native.put_u32(packet,4,if n&1 == 0 { count+1 } else { 0xffffffff });
+    if _zs_decode(full,arena,b"",true) != 9 || !_zs_guards(arena) {
+        return violation(report,b"truncated skip");
+    }
+    0
+}
+
+// Exercise exact single-block capacities and a sequence of checks on
+// the same workspace. A final block does not need a history buffer.
+export fn test_kernel_zstd_block_edges(int n, native.View data, native.Buffer arena,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = match n%8 {
+        0 { 131072 }
+        1 { 131071 }
+        2 { 4096 }
+        3 { 4095 }
+        4 { 32 }
+        5 { 31 }
+        6 { 12 }
+        _ { _draw(n,13)%131073 }
+    };
+    let writer = native.region(arena,0,681984);
+    let source = native.region(arena,900000,size);
+    let packet = native.region(arena,1040000,131084);
+    let body = native.region(packet,6,size+6);
+    let pattern = 4 + _draw(n,10)%32;
+    // Interleaving random input and repeats gives distinct sequence
+    // lengths and changes the number of bits used by the offset table.
+    let random = native.length(data);
+    let mut pos = 0;
+    while pos < size {
+        let remain = size-pos;
+        let take = if remain < pattern { remain } else { pattern };
+        if random >= take && (pos/pattern)%3 == 0 {
+            native.copy(source,pos,data,(pos/3)%(random-take+1),take);
+        } else { native.fill_u8(source,pos,take,(pos/pattern)&255); }
+        pos += take;
+    }
+    if !zstd_encode_init(writer) || zstd_header(packet) != 6 {
+        return violation(report,b"block setup");
+    }
+    let plain = native.view(source);
+    let count = zstd_encode_block(plain,body,writer,1+2*(n&1),true);
+    if count < 3 || count > size+3 || !guard(native.region(arena,1040012+size,16),0) ||
+       _zs_decode(native.slice(native.view(packet),0,count+6),arena,plain,true) != 0 ||
+       !_zs_guards(arena) {
+        return violation(report,b"single-block extent or reconstructed bytes");
+    }
+    0
+}
+
+// A Parquet page stores its size. The destination belongs to the
+// caller and the decoder uses a separate fixed-size block for staging.
+export fn test_kernel_zstd_pages(int n, native.View data, native.Buffer arena,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = match n%12 {
+        0 { 0 } 1 { 1 } 2 { 255 } 3 { 256 } 4 { 257 }
+        5 { 65791 } 6 { 65792 } 7 { 65793 }
+        8 { 131071 } 9 { 131072 } 10 { 131073 } _ { _draw(n,12)%131074 }
+    };
+    let bound = zstd_page_bound(size);
+    if bound != size + (if size > 131072 { 19 } else { 16 }) {
+        return violation(report,b"block capacity calculation");
+    }
+    let writer = native.region(arena,0,681984);
+    let source = native.region(arena,900000,size);
+    let packet = native.region(arena,1040000,bound);
+    let varied = native.length(data);
+    let take = if varied < size { varied } else { size };
+    native.copy(source,0,data,0,take);
+    native.fill_u8(source,take,size-take,n&255);
+    let bytes = native.view(source);
+    if !zstd_encode_init(writer) ||
+       zstd_pack_page(bytes,native.region(packet,0,bound-1),writer,1) != 0 ||
+       !guard(native.region(packet,0,16),0) {
+        return violation(report,b"short page output");
+    }
+    let count = zstd_pack_page(bytes,packet,writer,1+2*(n&1));
+    if count == 0 || count > bound || !guard(native.region(arena,1040000+bound,16),0) {
+        return violation(report,b"encoded page length");
+    }
+    let compressed = native.slice(native.view(packet),0,count);
+    let meta = zstd_content_size(compressed);
+    if !meta.valid || !meta.known || meta.size != size {
+        return violation(report,b"declared page length");
+    }
+    let reader = native.region(arena,0,141312);
+    let page = native.region(arena,160000,size);
+    let block = native.region(arena,750000,131072);
+    native.fill_u8(arena,160000+size,16,0xa5);
+    if zstd_unpack_page(native.slice(compressed,0,count-1),page,reader,block) != 0 ||
+       zstd_unpack_page(compressed,page,native.region(reader,0,141311),block) != 0 ||
+       zstd_unpack_page(compressed,page,reader,native.region(block,0,131071)) != 0 ||
+       (size > 0 && zstd_unpack_page(compressed,native.region(page,0,size-1),reader,block) != 0) {
+        return violation(report,b"page input, workspace or output limit");
+    }
+    if zstd_unpack_page(compressed,page,reader,block) != size+1 ||
+       !native.equal(native.view(page),bytes) || !guard(native.region(arena,160000+size,16),0) {
+        return violation(report,b"decoded page extent or content");
+    }
+    0
+}
+
+export fn test_kernel_zstd_page_sizes(int n, native.View data, native.Buffer arena,
+    native.Buffer work, native.Buffer report) -> int {
+    let limit = 0x7fffffff;
+    if zstd_page_bound(limit) != limit+3*16384+13 || zstd_page_bound(limit+1) != 0 ||
+       (n > limit && zstd_page_bound(n) != 0) {
+        return violation(report,b"page signed size limit");
+    }
+    let tag = ((n%4)<<6) | (if n&4 == 0 { 0 } else { 32 }) | ((n>>3)&3);
+    let dict = if (tag&3) == 3 { 4 } else { tag&3 };
+    let start = (if tag&32 == 0 { 6 } else { 5 }) + dict;
+    let width = if tag>>6 != 0 { 1 << (tag>>6) } else if tag&32 == 0 { 0 } else { 1 };
+    native.put_u32(work,0,0xfd2fb528);
+    native.put_u8(work,4,tag);
+    native.put_u64(work,start,n);
+    let mut expected = 0;
+    for i in 0..width { expected = expected | ((n>>(8*i))&255)<<(8*i); }
+    if width == 2 { expected += 256; }
+    let end = start+width;
+    let header = native.slice(native.view(work),0,end);
+    let info = zstd_content_size(header);
+    if !info.valid || info.known != (width > 0) || info.size != expected ||
+       zstd_content_size(native.slice(header,0,end-1)).valid {
+        return violation(report,b"frame size, dictionary or header width");
+    }
+    native.put_u8(work,4,tag|8);
+    if zstd_content_size(header).valid || zstd_content_size(b"wrong").valid ||
+       zstd_content_size(hex"502a4d18000000").valid ||
+       !zstd_content_size(hex"502a4d1800000000").valid {
+        return violation(report,b"reserved bit, magic or skip header");
+    }
+    let reader = native.region(arena,0,141312);
+    let block = native.region(arena,750000,131072);
+    let page = native.region(arena,160000,6);
+    let frames = hex"28b52ffd2003190000616263502a4d18010000002128b52ffd20031b00007a";
+    if zstd_unpack_page(frames,page,reader,block) != 7 ||
+       !native.equal(native.view(page),b"abczzz") || !_zs_guards(arena) {
+        return violation(report,b"page concatenation or skip");
+    }
+    0
+}
