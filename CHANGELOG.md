@@ -170,7 +170,7 @@
 
 - [Filesystem globs and in-memory filters](docs/api/glob.md) now run in RustV. On Windows [`cli.parse_args`](docs/api/cli.md#cliparse_args) uses RustV for quoting and wildcard expansion and runs directory searches on a worker. A question mark still matches a Unicode character in a filesystem pattern and a byte in a slash-separated filter. Rust hosts using the removed `glob` or `wild` bindings should declare them in Cargo.
 
-- Later compiler stages use RustV to check integer suffixes and ranges, round decimal literals at their declared precision, check and emit native numeric tables, read data modifiers and emit enums, derived traits, byte literals, typed CSV schemas and [record attributes and defaults](docs/language.md#migrate-json-and-csv-records), recognize reserved names and find the end of expression fields and format suffixes in interpolated strings. The native console shares those rules.
+- Generated [integer tests](tests/contracts/compiler/literals.rv) now include uppercase hexadecimal words and truncated eight-bit suffixes. Later compiler stages use RustV to check integer suffixes and ranges, round decimal literals at their declared precision, check and emit native numeric tables, read data modifiers and emit enums, derived traits, byte literals, typed CSV schemas and [record attributes and defaults](docs/language.md#migrate-json-and-csv-records), recognize reserved names and find the end of expression fields and format suffixes in interpolated strings. The native console shares those rules.
 
 - Portable native SDKs now include [`std process`](docs/api/process.md) for launching programs, capturing command output and exchanging lines with child processes. Executables and shells come from the host.
 
